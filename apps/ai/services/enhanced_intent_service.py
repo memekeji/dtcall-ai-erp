@@ -355,6 +355,18 @@ class EnhancedIntentService:
                 'delete': {'full_code': 'user.delete_quality_check', 'exists': True},
             },
         },
+        'datacollection': {
+            'name': '数据采集',
+            'module': '生产管理',
+            'list_url': '/production/data/',
+            'create_url': '/production/data/add/',
+            'edit_url_template': None,
+            'write_operations': {'create'},
+            'permission': {
+                'query': {'full_code': 'user.view_datacollection', 'exists': True},
+                'create': {'full_code': 'user.add_datacollection', 'exists': True},
+            },
+        },
         'followup': {
             'name': '跟进记录',
             'module': '客户管理',
@@ -1154,7 +1166,7 @@ class EnhancedIntentService:
             return {
                 'has_permission': False,
                 'required_permission': 'explicit_confirmation',
-                'message': '数据新增、修改、删除需要在业务页面中确认后执行'
+                'message': '数据新增、修改、删除需要先生成操作预览，用户确认后由系统直接执行'
             }
 
         if not data_type:
@@ -1282,6 +1294,13 @@ class EnhancedIntentService:
                 intent_result,
                 context=conversation_context,
             )
+
+            if result.get('requires_confirmation') and result.get('action_plan'):
+                return {
+                    **result,
+                    'intent_type': result.get('intent') or 'DATA_CREATE',
+                    'confidence': intent_result.get('confidence', 0.0),
+                }
 
             if result.get('success'):
                 return {

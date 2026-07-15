@@ -2778,7 +2778,7 @@ class ProjectMCPCapabilityAPIView(LoginRequiredMixin, View):
         capabilities = project_mcp_service.get_capability_catalog()
         matched_capabilities = project_mcp_service.match_capabilities(
             query,
-            {'intent': 'DATA_QUERY'} if query else {},
+            {},
         ) if query else []
         return JsonResponse({
             'success': True,

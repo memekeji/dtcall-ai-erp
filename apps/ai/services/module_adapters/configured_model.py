@@ -119,6 +119,23 @@ class ConfiguredModelModuleAdapter(AIBaseModuleAdapter):
                 'defective_quantity': ('defective', 'unqualified_quantity'),
             },
         },
+        'datacollection': {
+            'app_label': 'production', 'model_name': 'DataCollection',
+            'required': {'task_id', 'equipment_id', 'parameter_name', 'parameter_value', 'unit'},
+            'allowed': {
+                'task_id', 'equipment_id', 'parameter_name', 'parameter_value', 'unit',
+                'standard_min', 'standard_max', 'is_normal', 'collect_time', 'created_by_id',
+            },
+            'create_defaults': {'created_by_id': _user_id},
+            'force_default_fields': {'created_by_id'},
+            'system_fields': {'created_by_id'},
+            'aliases': {
+                'task_id': ('production_task_id',),
+                'equipment_id': ('device_id',),
+                'parameter_name': ('name', 'metric_name'),
+                'parameter_value': ('value', 'metric_value'),
+            },
+        },
         'employee_care': {
             'app_label': 'user', 'model_name': 'EmployeeCare',
             'required': {'employee_id', 'care_type', 'title', 'content', 'care_date'},
@@ -327,8 +344,11 @@ class ConfiguredModelModuleAdapter(AIBaseModuleAdapter):
 
     def normalize_create_changes(self, entities, changes, user=None, query=''):
         normalized = self._normalize_aliases(entities, changes)
+        forced = set(self.CONFIG[self.resource].get('force_default_fields') or set())
         for key, value in (self.CONFIG[self.resource].get('create_defaults') or {}).items():
-            if key not in self.allowed_fields or normalized.get(key) not in (None, ''):
+            if key not in self.allowed_fields:
+                continue
+            if key not in forced and normalized.get(key) not in (None, ''):
                 continue
             normalized[key] = value(user) if callable(value) else value
         return normalized
@@ -472,8 +492,9 @@ class ConfiguredModelModuleAdapter(AIBaseModuleAdapter):
             for key, value in (changes or {}).items():
                 payload[key] = self._convert_field_value(key, value)
             if not partial:
+                forced = set(self.CONFIG[self.resource].get('force_default_fields') or set())
                 for key, value in (self.CONFIG[self.resource].get('create_defaults') or {}).items():
-                    if key not in payload or payload[key] in (None, ''):
+                    if key in forced or key not in payload or payload[key] in (None, ''):
                         payload[key] = value(user) if callable(value) else value
                 for field in self.required_create_fields:
                     if payload.get(field) in (None, ''):

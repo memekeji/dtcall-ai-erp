@@ -14,12 +14,6 @@ class AIConfig(AppConfig):
         # 只在主进程中执行，避免在迁移等操作时执行
         import sys
         
-        # 注册业务工具
-        try:
-            logger.info("成功加载AI业务工具(Function Calling)")
-        except ImportError as e:
-            logger.warning(f"加载AI业务工具失败: {e}")
-
         # 检查是否在迁移过程中，避免访问未创建的数据库表
         if 'migrate' in sys.argv or 'makemigrations' in sys.argv:
             return

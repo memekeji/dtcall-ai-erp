@@ -110,6 +110,25 @@ class AIServiceSourceQualityTests(SimpleTestCase):
 
 
 class AILegacyWritePathCompatibilityTests(SimpleTestCase):
+    def test_production_ai_code_has_no_business_page_write_rejection(self):
+        ai_root = Path(__file__).parent
+        obsolete_phrases = (
+            '需要在对应业务页面核对并确认后执行',
+            '需要在业务页面中确认后执行',
+            '不会直接新增业务数据',
+            'AI工具执行已被安全策略禁用',
+        )
+        offenders = []
+        for path in ai_root.rglob('*.py'):
+            if path.name == 'tests.py':
+                continue
+            source = path.read_text(encoding='utf-8')
+            for phrase in obsolete_phrases:
+                if phrase in source:
+                    offenders.append(f'{path.relative_to(ai_root)}: {phrase}')
+
+        self.assertEqual(offenders, [])
+
     def test_legacy_data_assistant_returns_unified_confirmation_plan(self):
         from apps.ai.services.intelligent_assistant import IntelligentDataAssistant
 
@@ -3545,6 +3564,21 @@ class AIConfigurationSourceTests(SimpleTestCase):
 
         self.assertEqual(matched[0]['id'], 'write.document.publish')
 
+    def test_project_mcp_infers_create_operation_from_plain_language(self):
+        from apps.ai.services.project_mcp_service import project_mcp_service
+
+        matched = project_mcp_service.match_capabilities('新增数据采集')
+
+        self.assertEqual([item['id'] for item in matched], ['write.datacollection.create'])
+
+    def test_project_mcp_keeps_status_question_in_query_mode(self):
+        from apps.ai.services.project_mcp_service import project_mcp_service
+
+        matched = project_mcp_service.match_capabilities('停用设备有哪些')
+
+        self.assertTrue(matched)
+        self.assertTrue(all(item['intent_mode'] == 'query' for item in matched))
+
     def test_ai_intent_prompt_includes_project_mcp_capability_context(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
@@ -4600,6 +4634,22 @@ class AIConfigurationSourceTests(SimpleTestCase):
         self.assertEqual(payload['protocol'], 'project-mcp')
         self.assertTrue(any(item['resource'] == 'approval_task' for item in payload['matched_capabilities']))
 
+    def test_project_mcp_capability_api_matches_plain_write_request(self):
+        from apps.ai.views import ProjectMCPCapabilityAPIView
+
+        factory = RequestFactory()
+        request = factory.get('/ai/project-mcp/capabilities/?q=新增数据采集')
+        request.user = SimpleNamespace(is_authenticated=True, has_perm=lambda perm: True)
+
+        response = ProjectMCPCapabilityAPIView.as_view()(request)
+        payload = json.loads(response.content.decode('utf-8'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['id'] for item in payload['matched_capabilities']],
+            ['write.datacollection.create'],
+        )
+
 
 class STTDatabaseOnlyConfigTests(SimpleTestCase):
     def test_openai_stt_does_not_fallback_to_settings_when_database_missing(self):
@@ -4613,6 +4663,44 @@ class STTDatabaseOnlyConfigTests(SimpleTestCase):
 
 
 class AIQueryServiceIntentCoverageTests(SimpleTestCase):
+    def test_process_query_converts_plain_write_request_to_confirmation_plan(self):
+        from apps.ai.services.query_service import QueryService
+
+        user = SimpleNamespace(id=7, is_authenticated=True)
+
+        result = QueryService().process_query(
+            user,
+            '新增客户，名称为全链路测试客户',
+        )
+
+        self.assertTrue(result['success'])
+        self.assertTrue(result['requires_confirmation'])
+        self.assertEqual(result['action_plan']['resource'], 'customer')
+        self.assertEqual(result['action_plan']['operation'], 'create')
+        self.assertEqual(result['action_plan']['changes']['name'], '全链路测试客户')
+        self.assertNotIn('业务页面', result['message'])
+
+    def test_misrouted_write_query_preserves_executable_confirmation_plan(self):
+        from apps.ai.services.enhanced_intent_service import EnhancedIntentService
+
+        service = EnhancedIntentService()
+        user = SimpleNamespace(id=7, is_authenticated=True)
+
+        result = service._handle_data_query(
+            user,
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'query',
+                'confidence': 0.4,
+            },
+            '新增客户，名称为全链路测试客户',
+        )
+
+        self.assertTrue(result['success'])
+        self.assertTrue(result['requires_confirmation'])
+        self.assertEqual(result['action_plan']['resource'], 'customer')
+        self.assertEqual(result['action_plan']['operation'], 'create')
+
     def test_recognize_disk_share_plain_language(self):
         from apps.ai.services.query_service import QueryService
 
@@ -8882,6 +8970,65 @@ class AIActionGatewayCustomerDispatchTests(SimpleTestCase):
 
 
 class AIActionGatewayProjectCoverageTests(SimpleTestCase):
+    def test_recognizable_resources_are_write_capable_or_explicitly_read_only(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+        from apps.ai.services.enhanced_intent_service import EnhancedIntentService
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        recognizable = {data_type for data_type, _keywords in AIIntentClassifier.DATA_TYPE_KEYWORDS}
+        write_capable = set(EnhancedIntentService.BUSINESS_HANDOFF_CONFIG)
+        aliases = {'expense', 'finance', 'income', 'production'}
+        uncovered = recognizable - write_capable - aliases
+
+        self.assertEqual(
+            uncovered,
+            ProjectMCPService.READ_ONLY_RESOURCES,
+        )
+
+    def test_datacollection_create_has_schema_and_executable_adapter(self):
+        from apps.ai.services.action_contracts import AIActionRequest
+        from apps.ai.services.action_gateway import AIActionGateway
+        from apps.ai.services.project_mcp_service import project_mcp_service
+
+        capability = next(
+            item for item in project_mcp_service.get_capability_catalog()
+            if item['id'] == 'write.datacollection.create'
+        )
+        self.assertEqual(
+            set(capability['input_schema']['required']),
+            {'task_id', 'equipment_id', 'parameter_name', 'parameter_value', 'unit'},
+        )
+        self.assertNotIn('created_by_id', capability['input_schema']['properties'])
+
+        adapter = AIActionGateway().get_adapter('datacollection')
+        action = AIActionRequest(
+            resource='datacollection',
+            operation='create',
+            changes={
+                'task_id': 3,
+                'equipment_id': 5,
+                'parameter_name': '温度',
+                'parameter_value': '36.5000',
+                'unit': '℃',
+                'created_by_id': 999,
+            },
+        )
+        with patch.object(
+            adapter.permission_guard,
+            'check_action_permission',
+            return_value=SimpleNamespace(allowed=True, reason='allowed'),
+        ):
+            result = adapter.preview(
+                action,
+                user=SimpleNamespace(id=7, is_authenticated=True),
+            )
+
+        self.assertTrue(result['success'])
+        change_set = result['change_set'][0]
+        self.assertEqual(change_set['model_name'], 'DataCollection')
+        self.assertEqual(change_set['change_type'], 'create')
+        self.assertEqual(change_set['after_snapshot']['created_by_id'], 7)
+
     def test_every_mcp_write_resource_has_an_action_adapter(self):
         from apps.ai.services.action_gateway import AIActionGateway
         from apps.ai.services.project_mcp_service import project_mcp_service

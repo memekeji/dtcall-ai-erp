@@ -528,12 +528,9 @@ class QueryService:
         try:
             intent_result = intent_result or {}
             specific_intent, specific_entities = self.resolve_specific_intent(query, intent_result, context=context)
-            if specific_entities.get('requires_business_page_confirmation'):
-                return {
-                    'success': False,
-                    'message': '数据新增、修改、删除需要在对应业务页面核对并确认后执行',
-                    'requires_confirmation': True
-                }
+            write_intent = specific_entities.pop('write_intent', None)
+            if write_intent:
+                return self._build_write_confirmation_result(user, query, write_intent)
 
             if not self.check_permission(user, 'data_query'):
                 return {
@@ -574,6 +571,39 @@ class QueryService:
                 'success': False,
                 'message': '查询过程中发生错误，请稍后重试'
             }
+
+    def _build_write_confirmation_result(
+            self,
+            user: User,
+            query: str,
+            write_intent: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        intent_result = dict(write_intent or {})
+        intent_result['original_query'] = query
+        intent_result['requires_confirmation'] = True
+        intent_result['message'] = '请确认本次操作，确认后系统将直接执行并保留单条回退记录。'
+        confirmation_payload = confirmation_service.build_confirmation_payload(
+            intent_result,
+            user=user,
+        )
+        if not confirmation_payload:
+            return {
+                'success': False,
+                'message': '已识别到数据写入意图，但缺少明确的业务类型，请补充要操作的数据。',
+                'requires_confirmation': True,
+            }
+        return {
+            'success': True,
+            'message': intent_result['message'],
+            'requires_confirmation': True,
+            'intent': intent_result.get('intent'),
+            'action': intent_result.get('action'),
+            'data_type': intent_result.get('data_type'),
+            'entities': intent_result.get('entities') or {},
+            'original_query': query,
+            **confirmation_payload,
+        }
 
     def resolve_specific_intent(
             self,
@@ -1028,8 +1058,13 @@ class QueryService:
         intent = None
         owned_scope_keywords = ['我负责的', '我名下的', '我的']
 
-        if any(keyword in query_lower for keyword in ['添加', '新增', '创建', '增加', '修改', '更新', '删除', '移除', '作废']):
-            return 'ai_chat', {'requires_business_page_confirmation': True}
+        if self._is_explicit_legacy_write_request(query_lower):
+            from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+            classifier = AIIntentClassifier()
+            write_intent = classifier._build_rule_based_business_result(query, '查询入口写操作兜底')
+            if write_intent and write_intent.get('action') in {'create', 'update', 'delete'}:
+                return 'ai_chat', {'write_intent': write_intent}
         # 通用问候意图
         if any(keyword in query_lower for keyword in ['你好', '您好', 'hi', 'hello', '早上好', '下午好', '晚上好']):
             intent = 'greeting'
@@ -1914,6 +1949,22 @@ class QueryService:
             return 'contract_total', entities
 
         return intent, entities
+
+    @staticmethod
+    def _is_explicit_legacy_write_request(query_lower: str) -> bool:
+        query_markers = (
+            '查询', '查看', '查一下', '查下', '看一下', '看下', '看看', '统计',
+            '多少', '几个', '有哪些', '列表', '记录', '已提交', '已审批', '已发布',
+        )
+        if any(marker in query_lower for marker in query_markers):
+            return False
+
+        write_markers = (
+            '添加', '新增', '创建', '增加', '新建', '录入', '登记',
+            '修改', '更新', '更改', '调整', '编辑', '改成', '变更为',
+            '删除', '移除', '删掉', '清除',
+        )
+        return any(marker in query_lower for marker in write_markers)
 
     def _extract_customer_name_from_order_query(self, query_lower: str) -> str | None:
         direct_match = re.search(r'(.+?)的订单', query_lower)
@@ -3633,26 +3684,6 @@ class QueryService:
             'page': page,
             'page_size': page_size,
             'data_type': 'invoice'
-        }
-
-    def handle_add_order(
-            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
-        """处理添加订单请求"""
-        return {
-            'type': 'error',
-            'message': '订单创建需要在对应业务页面核对并确认后执行',
-            'data_type': 'order',
-            'requires_confirmation': True
-        }
-
-    def handle_add_followup(
-            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
-        """处理添加客户跟进记录请求"""
-        return {
-            'type': 'error',
-            'message': '跟进记录创建需要在对应业务页面核对并确认后执行',
-            'data_type': 'followup',
-            'requires_confirmation': True
         }
 
     # 员工相关处理函数

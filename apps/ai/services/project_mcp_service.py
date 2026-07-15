@@ -7,6 +7,8 @@ from typing import Any
 class ProjectMCPService:
     """项目级 MCP 能力目录服务。"""
 
+    READ_ONLY_RESOURCES = {'ai_task', 'approval_flow_edge', 'approval_record'}
+
     RESOURCE_METADATA = {
         'customer': {'label': '客户', 'module': '客户管理', 'aliases': ['客户', '客资', '线索']},
         'order': {'label': '客户订单', 'module': '客户管理', 'aliases': ['订单', '销售单', '成交订单']},
@@ -124,7 +126,7 @@ class ProjectMCPService:
         query_lower = str(query or '').lower()
         catalog = self.get_capability_catalog()
         resources = self._collect_candidate_resources(query_lower, intent_result)
-        desired_operations = self._resolve_desired_operations(intent_result)
+        desired_operations = self._resolve_desired_operations(intent_result, query_lower)
 
         matched = []
         if resources:
@@ -284,7 +286,10 @@ class ProjectMCPService:
                     resources.append(resource)
         return resources
 
-    def _resolve_desired_operations(self, intent_result: dict[str, Any]) -> list[str]:
+    def _resolve_desired_operations(
+            self,
+            intent_result: dict[str, Any],
+            query_lower: str = '') -> list[str]:
         action = intent_result.get('action')
         if action in {'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock', 'list', 'detail', 'count', 'summary'}:
             return [action]
@@ -296,7 +301,38 @@ class ProjectMCPService:
             return ['update', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']
         if intent_result.get('intent') == 'DATA_DELETE':
             return ['delete']
+        inferred = self._infer_operation_from_query(query_lower)
+        if inferred:
+            return [inferred]
         return []
+
+    @staticmethod
+    def _infer_operation_from_query(query_lower: str) -> str | None:
+        if any(marker in query_lower for marker in ('多少', '几个', '数量', '总数', '统计', '合计')):
+            return 'count'
+        if any(marker in query_lower for marker in ('详情', '明细')):
+            return 'detail'
+        if any(marker in query_lower for marker in (
+                '查询', '查看', '查一下', '查下', '看一下', '看下', '看看',
+                '有哪些', '列表', '记录', '待审批', '待办', '我发起的', '我提交的',
+                '已提交', '已审批', '已发布')):
+            return 'list'
+
+        operation_markers = (
+            ('withdraw', ('撤回审批', '撤回流程', '撤回申请')),
+            ('reject', ('驳回审批', '拒绝审批', '退回审批')),
+            ('approve', ('审批通过', '审核通过', '批准通过', '处理预警')),
+            ('publish', ('发布公告', '发布公文', '下发公文')),
+            ('stock', ('入库确认', '出库确认', '执行入库', '执行出库')),
+            ('delete', ('删除', '移除', '删掉', '清除')),
+            ('update', ('修改', '更新', '更改', '调整', '编辑', '改成', '变更为')),
+            ('create', ('添加', '新增', '创建', '增加', '新建', '录入', '登记')),
+            ('submit', ('提交审批', '提交任务', '提交汇报', '送审', '提审')),
+        )
+        for operation, markers in operation_markers:
+            if any(marker in query_lower for marker in markers):
+                return operation
+        return None
 
     def _public_capability(self, capability: dict[str, Any]) -> dict[str, Any]:
         public = {
@@ -362,6 +398,7 @@ class ProjectMCPService:
         if isinstance(config, dict):
             selected = config.get(resource) or config.get(adapter_resource) or {}
             fields.update(selected.get('allowed_fields') or selected.get('allowed') or set())
+            fields.difference_update(selected.get('system_fields') or set())
         return fields
 
     def _field_schema(self, adapter, field_name: str) -> dict[str, Any]:
