@@ -503,9 +503,9 @@ class EnterpriseContact(EnterpriseRecord):
     def clean(self):
         super().clean()
         errors = {}
-        if not self.source_url.strip():
+        if not (self.source_url or "").strip():
             errors["source_url"] = "联系人必须提供公开来源 URL。"
-        if not self.public_purpose.strip():
+        if not (self.public_purpose or "").strip():
             errors["public_purpose"] = "联系人必须说明公开业务用途。"
         if errors:
             raise ValidationError(errors)

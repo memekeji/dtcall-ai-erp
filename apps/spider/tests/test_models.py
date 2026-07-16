@@ -147,6 +147,32 @@ class AcquisitionModelTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "公开业务用途"):
             contact.full_clean()
 
+    def test_contact_rejects_none_public_source_url_with_validation_error(self):
+        contact = EnterpriseContact(
+            profile=self.create_profile(),
+            name="张经理",
+            email="sales@example.com",
+            type=EnterpriseContact.Type.BUSINESS,
+            public_purpose="公开销售咨询",
+            source_url=None,
+        )
+
+        with self.assertRaisesMessage(ValidationError, "公开来源 URL"):
+            contact.full_clean()
+
+    def test_contact_rejects_none_public_purpose_with_validation_error(self):
+        contact = EnterpriseContact(
+            profile=self.create_profile(),
+            name="张经理",
+            phone="021-55550000",
+            type=EnterpriseContact.Type.BUSINESS,
+            public_purpose=None,
+            source_url="https://example.com/contact",
+        )
+
+        with self.assertRaisesMessage(ValidationError, "公开业务用途"):
+            contact.full_clean()
+
     def test_task_allows_only_explicit_transitions(self):
         task = self.create_task()
 
