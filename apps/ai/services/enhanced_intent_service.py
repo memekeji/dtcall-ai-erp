@@ -1308,6 +1308,8 @@ class EnhancedIntentService:
                     'intent_type': 'DATA_QUERY',
                     'result': result['result'],
                     'data': result.get('data'),
+                    'components': result.get('components') or [],
+                    'display_summary': result.get('display_summary'),
                     'confidence': intent_result.get('confidence', 0.0),
                     'specific_intent': result.get('specific_intent')
                 }
@@ -1648,6 +1650,11 @@ class EnhancedIntentService:
         business_task = None
 
         if self._is_mutating_intent(intent_result):
+            intent_result = self._enrich_mutating_target(
+                intent_result,
+                query,
+                user=user,
+            )
             business_task = self._build_business_handoff(
                 user, intent_result, query) if user else self._build_unknown_business_handoff(intent_result, query)
             if business_task:
@@ -1722,6 +1729,35 @@ class EnhancedIntentService:
             intent_result.get('action') in self.MUTATING_ACTIONS or
             intent_result.get('intent') in self.MUTATING_INTENTS
         )
+
+    @staticmethod
+    def _enrich_mutating_target(
+            intent_result: Dict[str, Any], query: str, user: User = None) -> Dict[str, Any]:
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        enriched = dict(intent_result or {})
+        if enriched.get('action') == 'create' or enriched.get('intent') == 'DATA_CREATE':
+            return enriched
+        entities = dict(enriched.get('entities') or {})
+        if any(entities.get(key) not in (None, '', []) for key in (
+                'object_ids', 'object_id', 'record_id', 'id')):
+            return enriched
+
+        request_payload = {
+            **enriched,
+            'entities': entities,
+            'original_query': query,
+            'requires_confirmation': True,
+        }
+        action_request = confirmation_service.build_action_request(
+            request_payload,
+            user=user,
+        )
+        if action_request and action_request.object_ids:
+            entities['object_ids'] = list(action_request.object_ids)
+            entities['object_id'] = action_request.object_ids[0]
+            enriched['entities'] = entities
+        return enriched
 
     def _build_business_handoff(
             self, user: User, intent_result: Dict[str, Any], query: str) -> Dict[str, Any]:
