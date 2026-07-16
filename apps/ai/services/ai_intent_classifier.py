@@ -495,6 +495,8 @@ class AIIntentClassifier:
 8. 界面操作仅限刷新、返回、打开助手、切换主题、总结页面，归类为 UI_ACTION。
 9. 不能确定时 intent 返回 AI_CHAT，action 返回 chat，confidence 不得超过 0.55。
 10. create/update/delete 的 requires_confirmation 必须为 true。
+11. 查询同时涉及多个业务数据类型时，data_type 返回最直接的查询对象，并在 entities.candidate_data_types 中按业务主次列出所有参与查询的数据类型；单一数据查询不要返回该字段。
+12. “每个客户对应的订单”“仓库及其库存”“项目的文档和工时”“审批的记录与待办”等表达属于关联组合查询，candidate_data_types 必须包含主对象和全部关联对象。
 
 {project_mcp_context}"""
 
@@ -507,7 +509,7 @@ class AIIntentClassifier:
   "confidence": 0.0,
   "action": "query|count|list|detail|summary|create|update|delete|approve|reject|submit|publish|withdraw|stock|chat|knowledge_search|ui_refresh|ui_back|ui_open_assistant|ui_theme_dark|ui_theme_light|ui_summarize_page|unknown",
   "data_type": null,
-  "entities": {{}},
+  "entities": {{"candidate_data_types": ["仅在多数据类型组合查询时填写所有参与查询的数据类型"]}},
   "time_range": null,
   "status": null,
   "customer_name": null,
@@ -1038,12 +1040,15 @@ class AIIntentClassifier:
                 r'客户[：:]\s*([\u4e00-\u9fa5\w]+)',
                 r'客户名称[：:]\s*([\u4e00-\u9fa5\w]+)',
                 r'帮我.*客户\s+([\u4e00-\u9fa5]+)',
+                r'(?:帮我|麻烦|请)?(?:看看|看下|查下|查一下|查询|查看|只看)?\s*([\u4e00-\u9fa5A-Za-z0-9（）()·&\-]{2,80}?)(?:这个|该)客户',
             ]
             for pattern in customer_patterns:
                 match = re.search(pattern, query or '')
                 if match:
                     result['customer_name'] = match.group(1)[:80]
                     break
+        if result.get('customer_name'):
+            result['entities'].setdefault('customer_name', result['customer_name'])
 
         # 提取金额实体
         if not result.get('extracted_amount'):

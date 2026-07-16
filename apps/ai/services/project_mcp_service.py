@@ -8,6 +8,12 @@ class ProjectMCPService:
     """项目级 MCP 能力目录服务。"""
 
     READ_ONLY_RESOURCES = {'ai_task', 'approval_flow_edge', 'approval_record'}
+    RELATED_QUERY_RESOURCES = {
+        'customer': {'order', 'contract', 'project', 'invoice', 'followup', 'contact'},
+        'warehouse': {'inventory', 'stockin', 'stockout', 'alert'},
+        'project': {'project_document', 'workhour'},
+        'approval': {'approval_record', 'approval_task'},
+    }
 
     RESOURCE_METADATA = {
         'customer': {'label': '客户', 'module': '客户管理', 'aliases': ['客户', '客资', '线索']},
@@ -108,6 +114,7 @@ class ProjectMCPService:
     def build_runtime_context(self, query: str, intent_result: dict[str, Any] | None = None) -> dict[str, Any]:
         intent_result = intent_result or {}
         matched_capabilities = self.match_capabilities(query, intent_result)
+        query_plan = self.build_query_plan(query, intent_result)
         skill_hints = []
         for capability in matched_capabilities:
             for tag in capability.get('skill_tags') or []:
@@ -119,6 +126,72 @@ class ProjectMCPService:
             'protocol': 'project-mcp',
             'matched_capabilities': matched_capabilities,
             'skill_hints': skill_hints,
+            'query_plan': query_plan,
+        }
+
+    def build_query_plan(
+            self,
+            query: str,
+            intent_result: dict[str, Any] | None = None) -> dict[str, Any]:
+        intent_result = intent_result or {}
+        query_lower = str(query or '').lower()
+        action = intent_result.get('action') or self._infer_operation_from_query(query_lower) or 'list'
+        resources = self._collect_candidate_resources(query_lower, intent_result)
+        resources = [
+            resource for resource in resources
+            if resource in self.RESOURCE_METADATA
+        ]
+
+        if (
+                intent_result.get('intent') not in {None, 'DATA_QUERY'} or
+                action not in {'list', 'detail', 'count', 'summary', 'query'} or
+                len(resources) < 2):
+            return {
+                'type': 'single',
+                'mode': 'single',
+                'resources': resources[:1],
+                'root_resource': resources[0] if resources else None,
+                'action': action,
+            }
+
+        related_root = None
+        for candidate_root, related_resources in self.RELATED_QUERY_RESOURCES.items():
+            if candidate_root in resources and any(
+                    resource in related_resources for resource in resources):
+                related_root = candidate_root
+                break
+
+        root_aliases = []
+        if related_root:
+            metadata = self.RESOURCE_METADATA.get(related_root) or {}
+            root_aliases = [metadata.get('label'), *(metadata.get('aliases') or [])]
+        root_scoped = any(
+            f'{prefix}{alias}'.lower() in query_lower
+            for prefix in ('每个', '每一', '各个', '逐个')
+            for alias in root_aliases
+            if alias
+        )
+        separate_sections = (
+            any(marker in query_lower for marker in ('分别', '各有', '各自', '单独', '分开'))
+            and not root_scoped
+        )
+        root_resource = None if separate_sections else related_root
+
+        if root_resource:
+            ordered_resources = [root_resource] + [
+                resource for resource in resources if resource != root_resource
+            ]
+            mode = 'related'
+        else:
+            ordered_resources = resources
+            mode = 'parallel'
+
+        return {
+            'type': 'composite',
+            'mode': mode,
+            'resources': ordered_resources[:6],
+            'root_resource': root_resource,
+            'action': 'list' if action in {'query', 'detail'} else action,
         }
 
     def match_capabilities(self, query: str, intent_result: dict[str, Any] | None = None, limit: int = 5) -> list[dict[str, Any]]:
@@ -277,9 +350,14 @@ class ProjectMCPService:
         primary = intent_result.get('data_type')
         if primary:
             resources.append(primary)
-        for candidate in (intent_result.get('entities') or {}).get('candidate_data_types') or []:
+        explicit_candidates = (intent_result.get('entities') or {}).get('candidate_data_types') or []
+        for candidate in explicit_candidates:
             if candidate not in resources:
                 resources.append(candidate)
+        if primary and not explicit_candidates:
+            return resources
+        if len(resources) > 1:
+            return resources
         for resource, metadata in self.RESOURCE_METADATA.items():
             if any(alias.lower() in query_lower for alias in metadata.get('aliases') or []):
                 if resource not in resources:

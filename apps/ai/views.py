@@ -2441,7 +2441,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         yield self._serialize_stream_event('done', payload)
 
     def _serialize_stream_event(self, event_name, payload):
-        return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        from django.core.serializers.json import DjangoJSONEncoder
+        return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False, cls=DjangoJSONEncoder)}\n\n"
 
     def _chunk_stream_text(self, text, chunk_size=12):
         normalized = str(text or '')
