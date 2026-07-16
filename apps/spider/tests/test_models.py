@@ -265,6 +265,38 @@ class AcquisitionModelTests(TestCase):
                     with transaction.atomic():
                         EnterpriseContact.objects.create(profile=profile, **values)
 
+    def test_contact_database_rejects_whitespace_only_source_url(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EnterpriseContact.objects.create(
+                    profile=self.create_profile(),
+                    name="张经理",
+                    source_url="   ",
+                    public_purpose="公开销售咨询",
+                )
+
+    def test_contact_database_rejects_whitespace_only_public_purpose(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EnterpriseContact.objects.create(
+                    profile=self.create_profile(),
+                    name="张经理",
+                    source_url="https://example.com/contact",
+                    public_purpose="   ",
+                )
+
+    def test_contact_database_rejects_whitespace_only_public_identity(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EnterpriseContact.objects.create(
+                    profile=self.create_profile(),
+                    name="   ",
+                    phone=" ",
+                    email="  ",
+                    source_url="https://example.com/contact",
+                    public_purpose="公开销售咨询",
+                )
+
     def test_task_allows_only_explicit_transitions(self):
         task = self.create_task()
 
@@ -315,6 +347,30 @@ class AcquisitionModelTests(TestCase):
         }
         EnterpriseContact.objects.create(**legacy_values)
         EnterpriseContact.objects.create(**legacy_values)
+
+    def test_retry_identity_rejects_key_without_source_document(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EnterpriseContact.objects.create(
+                    profile=self.create_profile(),
+                    source_record_key="contact-sales-01",
+                    name="张经理",
+                    source_url="https://example.com/contact",
+                    public_purpose="公开销售咨询",
+                )
+
+    def test_retry_identity_rejects_source_document_without_key(self):
+        document, _ = self.create_document()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EnterpriseContact.objects.create(
+                    profile=self.create_profile(),
+                    source_document=document,
+                    name="张经理",
+                    source_url="https://example.com/contact",
+                    public_purpose="公开销售咨询",
+                )
 
     def test_quality_ranges_are_validated_by_models(self):
         profile = self.create_profile()

@@ -2,6 +2,8 @@
 
 import django.core.validators
 import django.db.models.deletion
+import django.db.models.functions.text
+import django.db.models.lookups
 from django.db import migrations, models
 
 
@@ -1532,6 +1534,23 @@ class Migration(migrations.Migration):
                 name="spider_enterprisetender_retry_uniq",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="enterprisetender",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisetender_retry_pair",
+            ),
+        ),
         migrations.AddIndex(
             model_name="enterpriseshareholder",
             index=models.Index(
@@ -1543,6 +1562,23 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("profile", "source_document", "source_record_key"),
                 name="spider_enterpriseshareholder_retry_uniq",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="enterpriseshareholder",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterpriseshareholder_retry_pair",
             ),
         ),
         migrations.AddConstraint(
@@ -1571,6 +1607,23 @@ class Migration(migrations.Migration):
                 name="spider_enterprisenews_retry_uniq",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="enterprisenews",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisenews_retry_pair",
+            ),
+        ),
         migrations.AddIndex(
             model_name="enterprisekeyperson",
             index=models.Index(
@@ -1582,6 +1635,23 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("profile", "source_document", "source_record_key"),
                 name="spider_enterprisekeyperson_retry_uniq",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="enterprisekeyperson",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisekeyperson_retry_pair",
             ),
         ),
         migrations.AddIndex(
@@ -1597,6 +1667,23 @@ class Migration(migrations.Migration):
                 name="spider_enterprisejobposting_retry_uniq",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="enterprisejobposting",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisejobposting_retry_pair",
+            ),
+        ),
         migrations.AddIndex(
             model_name="enterpriseipasset",
             index=models.Index(
@@ -1608,6 +1695,23 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("profile", "source_document", "source_record_key"),
                 name="spider_enterpriseipasset_retry_uniq",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="enterpriseipasset",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterpriseipasset_retry_pair",
             ),
         ),
         migrations.AddIndex(
@@ -1623,6 +1727,23 @@ class Migration(migrations.Migration):
                 name="spider_enterprisefinancing_retry_uniq",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="enterprisefinancing",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisefinancing_retry_pair",
+            ),
+        ),
         migrations.AddIndex(
             model_name="enterprisefiling",
             index=models.Index(
@@ -1636,6 +1757,23 @@ class Migration(migrations.Migration):
                 name="spider_enterprisefiling_retry_uniq",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="enterprisefiling",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisefiling_retry_pair",
+            ),
+        ),
         migrations.AddIndex(
             model_name="enterprisedigitalproduct",
             index=models.Index(
@@ -1647,6 +1785,23 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("profile", "source_document", "source_record_key"),
                 name="spider_enterprisedigitalproduct_retry_uniq",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="enterprisedigitalproduct",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisedigitalproduct_retry_pair",
             ),
         ),
         migrations.AddIndex(
@@ -1666,14 +1821,41 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="enterprisecontact",
             constraint=models.CheckConstraint(
-                condition=models.Q(("source_url", ""), _negated=True),
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisecontact_retry_pair",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="enterprisecontact",
+            constraint=models.CheckConstraint(
+                condition=django.db.models.lookups.GreaterThan(
+                    django.db.models.functions.text.Length(
+                        django.db.models.functions.text.Trim(models.F("source_url"))
+                    ),
+                    0,
+                ),
                 name="spider_contact_source_url_not_empty",
             ),
         ),
         migrations.AddConstraint(
             model_name="enterprisecontact",
             constraint=models.CheckConstraint(
-                condition=models.Q(("public_purpose", ""), _negated=True),
+                condition=django.db.models.lookups.GreaterThan(
+                    django.db.models.functions.text.Length(
+                        django.db.models.functions.text.Trim(models.F("public_purpose"))
+                    ),
+                    0,
+                ),
                 name="spider_contact_purpose_not_empty",
             ),
         ),
@@ -1681,9 +1863,24 @@ class Migration(migrations.Migration):
             model_name="enterprisecontact",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    models.Q(("name", ""), _negated=True),
-                    models.Q(("phone", ""), _negated=True),
-                    models.Q(("email", ""), _negated=True),
+                    django.db.models.lookups.GreaterThan(
+                        django.db.models.functions.text.Length(
+                            django.db.models.functions.text.Trim(models.F("name"))
+                        ),
+                        0,
+                    ),
+                    django.db.models.lookups.GreaterThan(
+                        django.db.models.functions.text.Length(
+                            django.db.models.functions.text.Trim(models.F("phone"))
+                        ),
+                        0,
+                    ),
+                    django.db.models.lookups.GreaterThan(
+                        django.db.models.functions.text.Length(
+                            django.db.models.functions.text.Trim(models.F("email"))
+                        ),
+                        0,
+                    ),
                     _connector="OR",
                 ),
                 name="spider_contact_public_identity",
@@ -1707,6 +1904,23 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("profile", "source_document", "source_record_key"),
                 name="spider_enterprisecertificate_retry_uniq",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="enterprisecertificate",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("source_document__isnull", True),
+                        ("source_record_key__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_document__isnull", False),
+                        ("source_record_key__isnull", False),
+                    ),
+                    _connector="OR",
+                ),
+                name="spider_enterprisecertificate_retry_pair",
             ),
         ),
     ]

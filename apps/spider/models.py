@@ -4,6 +4,8 @@ from urllib.parse import urlsplit, urlunsplit
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models.functions import Length, Trim
+from django.db.models.lookups import GreaterThan
 from django.utils import timezone
 
 
@@ -531,6 +533,19 @@ class EnterpriseRecord(TimestampedModel):
                 fields=["profile", "source_document", "source_record_key"],
                 name="spider_%(class)s_retry_uniq",
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        source_document__isnull=True,
+                        source_record_key__isnull=True,
+                    )
+                    | models.Q(
+                        source_document__isnull=False,
+                        source_record_key__isnull=False,
+                    )
+                ),
+                name="spider_%(class)s_retry_pair",
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -588,18 +603,24 @@ class EnterpriseContact(EnterpriseRecord):
         verbose_name_plural = verbose_name
         constraints = EnterpriseRecord.Meta.constraints + [
             models.CheckConstraint(
-                condition=~models.Q(source_url=""),
+                condition=GreaterThan(
+                    Length(Trim(models.F("source_url"))),
+                    0,
+                ),
                 name="spider_contact_source_url_not_empty",
             ),
             models.CheckConstraint(
-                condition=~models.Q(public_purpose=""),
+                condition=GreaterThan(
+                    Length(Trim(models.F("public_purpose"))),
+                    0,
+                ),
                 name="spider_contact_purpose_not_empty",
             ),
             models.CheckConstraint(
                 condition=(
-                    ~models.Q(name="")
-                    | ~models.Q(phone="")
-                    | ~models.Q(email="")
+                    GreaterThan(Length(Trim(models.F("name"))), 0)
+                    | GreaterThan(Length(Trim(models.F("phone"))), 0)
+                    | GreaterThan(Length(Trim(models.F("email"))), 0)
                 ),
                 name="spider_contact_public_identity",
             ),
