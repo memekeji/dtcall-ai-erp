@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.exceptions import ValidationError
 
 
 class Company(models.Model):
@@ -33,3 +34,614 @@ class Company(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class TimestampedModel(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
+
+    class Meta:
+        abstract = True
+
+
+class AcquisitionTask(TimestampedModel):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "草稿"
+        QUEUED = "queued", "排队中"
+        PLANNING = "planning", "规划中"
+        RUNNING = "running", "采集中"
+        ENRICHING = "enriching", "补全中"
+        QUALIFYING = "qualifying", "准入评估中"
+        COMPLETED = "completed", "已完成"
+        PARTIAL = "partial", "部分完成"
+        FAILED = "failed", "失败"
+        CANCELLED = "cancelled", "已取消"
+
+    TRANSITIONS = {
+        Status.DRAFT: {Status.QUEUED, Status.CANCELLED},
+        Status.QUEUED: {Status.PLANNING, Status.CANCELLED},
+        Status.PLANNING: {
+            Status.RUNNING,
+            Status.FAILED,
+            Status.CANCELLED,
+        },
+        Status.RUNNING: {
+            Status.ENRICHING,
+            Status.FAILED,
+            Status.CANCELLED,
+        },
+        Status.ENRICHING: {
+            Status.QUALIFYING,
+            Status.FAILED,
+            Status.CANCELLED,
+        },
+        Status.QUALIFYING: {
+            Status.COMPLETED,
+            Status.PARTIAL,
+            Status.FAILED,
+            Status.CANCELLED,
+        },
+        Status.COMPLETED: set(),
+        Status.PARTIAL: set(),
+        Status.FAILED: set(),
+        Status.CANCELLED: set(),
+    }
+
+    name = models.CharField(max_length=200, verbose_name="任务名称")
+    target_description = models.TextField(verbose_name="目标客户描述")
+    target_count = models.PositiveIntegerField(default=100, verbose_name="期望数量")
+    target_spec = models.JSONField(default=dict, blank=True, verbose_name="目标条件")
+    source_config = models.JSONField(default=dict, blank=True, verbose_name="来源配置")
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.DRAFT,
+        verbose_name="状态",
+    )
+    priority = models.PositiveSmallIntegerField(default=100, verbose_name="优先级")
+    next_run_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="下次运行时间",
+    )
+
+    class Meta:
+        verbose_name = "客户采集任务"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(
+                fields=["status", "next_run_at"],
+                name="spider_task_status_next_idx",
+            ),
+        ]
+
+    def transition_to(self, new_status):
+        new_status = str(new_status)
+        if new_status not in self.Status.values:
+            raise ValidationError({"status": f"未知的任务状态：{new_status}"})
+        if new_status not in self.TRANSITIONS.get(self.status, set()):
+            raise ValidationError(
+                {"status": f"不允许从 {self.status} 转换为 {new_status}"}
+            )
+        self.status = new_status
+        self.save(update_fields=["status", "updated_at"])
+
+    def __str__(self):
+        return self.name
+
+
+class AcquisitionRun(TimestampedModel):
+    class Status(models.TextChoices):
+        PENDING = "pending", "待运行"
+        RUNNING = "running", "运行中"
+        COMPLETED = "completed", "已完成"
+        PARTIAL = "partial", "部分完成"
+        FAILED = "failed", "失败"
+        CANCELLED = "cancelled", "已取消"
+
+    task = models.ForeignKey(
+        AcquisitionTask,
+        on_delete=models.CASCADE,
+        related_name="runs",
+        verbose_name="采集任务",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        verbose_name="状态",
+    )
+    attempt = models.PositiveIntegerField(default=1, verbose_name="尝试次数")
+    lease_owner = models.CharField(max_length=200, blank=True, verbose_name="租约持有者")
+    lease_expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="租约过期时间",
+    )
+    heartbeat_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="最近心跳时间",
+    )
+    cancel_requested_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="请求取消时间",
+    )
+    cursor = models.JSONField(default=dict, blank=True, verbose_name="采集游标")
+    progress = models.JSONField(default=dict, blank=True, verbose_name="运行进度")
+    stats = models.JSONField(default=dict, blank=True, verbose_name="运行统计")
+    error = models.TextField(blank=True, verbose_name="错误摘要")
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name="开始时间")
+    finished_at = models.DateTimeField(null=True, blank=True, verbose_name="结束时间")
+
+    class Meta:
+        verbose_name = "客户采集运行"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(
+                fields=["status", "lease_expires_at"],
+                name="spider_run_status_lease_idx",
+            ),
+        ]
+
+
+class AcquisitionStep(TimestampedModel):
+    class Status(models.TextChoices):
+        PENDING = "pending", "待运行"
+        RUNNING = "running", "运行中"
+        COMPLETED = "completed", "已完成"
+        SKIPPED = "skipped", "已跳过"
+        FAILED = "failed", "失败"
+        CANCELLED = "cancelled", "已取消"
+
+    run = models.ForeignKey(
+        AcquisitionRun,
+        on_delete=models.CASCADE,
+        related_name="steps",
+        verbose_name="采集运行",
+    )
+    source_key = models.CharField(max_length=100, verbose_name="来源标识")
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        verbose_name="状态",
+    )
+    attempt = models.PositiveIntegerField(default=0, verbose_name="尝试次数")
+    cursor = models.JSONField(default=dict, blank=True, verbose_name="来源游标")
+    stats = models.JSONField(default=dict, blank=True, verbose_name="步骤统计")
+    error = models.TextField(blank=True, verbose_name="错误摘要")
+    next_run_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="下次运行时间",
+    )
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name="开始时间")
+    finished_at = models.DateTimeField(null=True, blank=True, verbose_name="结束时间")
+
+    class Meta:
+        verbose_name = "客户采集步骤"
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "source_key"],
+                name="spider_step_run_source_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["status", "next_run_at"],
+                name="spider_step_status_next_idx",
+            ),
+        ]
+
+
+class SourceDocument(TimestampedModel):
+    class Status(models.TextChoices):
+        FETCHED = "fetched", "已获取"
+        EXTRACTED = "extracted", "已提取"
+        REJECTED = "rejected", "已拒绝"
+        FAILED = "failed", "失败"
+
+    step = models.ForeignKey(
+        AcquisitionStep,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="documents",
+        verbose_name="采集步骤",
+    )
+    source_key = models.CharField(max_length=100, verbose_name="来源标识")
+    source_url = models.URLField(max_length=1000, verbose_name="来源 URL")
+    observed_at = models.DateTimeField(verbose_name="采集时间")
+    content_hash = models.CharField(max_length=128, verbose_name="内容哈希")
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.FETCHED,
+        verbose_name="状态",
+    )
+    content_text = models.TextField(blank=True, verbose_name="裁剪后的公开文本")
+    metadata = models.JSONField(default=dict, blank=True, verbose_name="来源元数据")
+    source_record_key = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name="来源记录标识",
+    )
+
+    class Meta:
+        verbose_name = "来源文档"
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source_key", "source_record_key", "content_hash"],
+                condition=~models.Q(source_record_key=""),
+                name="spider_doc_record_hash_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=["source_key", "source_url", "content_hash"],
+                condition=models.Q(source_record_key=""),
+                name="spider_doc_url_hash_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["source_key", "source_record_key"],
+                name="spider_doc_source_record_idx",
+            ),
+            models.Index(
+                fields=["status", "observed_at"],
+                name="spider_doc_status_seen_idx",
+            ),
+        ]
+
+
+class EnterpriseProfile(TimestampedModel):
+    customer = models.OneToOneField(
+        "customer.Customer",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="enterprise_profile",
+        verbose_name="客户",
+    )
+    name = models.CharField(max_length=255, db_index=True, verbose_name="企业名称")
+    normalized_name = models.CharField(
+        max_length=255,
+        blank=True,
+        db_index=True,
+        verbose_name="规范化企业名称",
+    )
+    former_names = models.TextField(blank=True, verbose_name="曾用名")
+    unified_credit_code = models.CharField(
+        max_length=32,
+        blank=True,
+        verbose_name="统一社会信用代码",
+    )
+    legal_person = models.CharField(max_length=100, blank=True, verbose_name="法定代表人")
+    establishment_date = models.DateField(null=True, blank=True, verbose_name="成立日期")
+    registration_status = models.CharField(max_length=100, blank=True, verbose_name="登记状态")
+    enterprise_type = models.CharField(max_length=100, blank=True, verbose_name="企业类型")
+    registered_capital = models.CharField(max_length=100, blank=True, verbose_name="注册资本")
+    paid_in_capital = models.CharField(max_length=100, blank=True, verbose_name="实缴资本")
+    registered_address = models.CharField(max_length=500, blank=True, verbose_name="注册地址")
+    operating_address = models.CharField(max_length=500, blank=True, verbose_name="经营地址")
+    industry_code = models.CharField(max_length=50, blank=True, verbose_name="国标行业代码")
+    industry_name = models.CharField(max_length=200, blank=True, verbose_name="国标行业")
+    company_size = models.CharField(max_length=100, blank=True, verbose_name="企业规模")
+    insured_employee_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="参保人数",
+    )
+    taxpayer_qualification = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="纳税人资质",
+    )
+    business_scope = models.TextField(blank=True, verbose_name="经营范围")
+    website = models.URLField(max_length=1000, blank=True, verbose_name="官网")
+    filing_domain = models.CharField(
+        max_length=255,
+        blank=True,
+        db_index=True,
+        verbose_name="备案主域名",
+    )
+    completeness = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=0,
+        verbose_name="完整度",
+    )
+    confidence = models.DecimalField(
+        max_digits=5,
+        decimal_places=4,
+        default=0,
+        verbose_name="可信度",
+    )
+    marketing_eligible = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="可营销",
+    )
+    last_refreshed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="最后刷新时间",
+    )
+
+    class Meta:
+        verbose_name = "企业档案"
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(
+                fields=["unified_credit_code"],
+                condition=~models.Q(unified_credit_code=""),
+                name="spider_profile_credit_uniq",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class FieldEvidence(TimestampedModel):
+    profile = models.ForeignKey(
+        EnterpriseProfile,
+        on_delete=models.CASCADE,
+        related_name="field_evidence",
+        verbose_name="企业档案",
+    )
+    document = models.ForeignKey(
+        SourceDocument,
+        on_delete=models.CASCADE,
+        related_name="field_evidence",
+        verbose_name="来源文档",
+    )
+    field_name = models.CharField(max_length=100, verbose_name="字段名")
+    field_value = models.TextField(verbose_name="字段值")
+    evidence_snippet = models.TextField(blank=True, verbose_name="证据片段")
+    confidence = models.DecimalField(
+        max_digits=5,
+        decimal_places=4,
+        default=0,
+        verbose_name="置信度",
+    )
+    observed_at = models.DateTimeField(verbose_name="采集时间")
+    is_current = models.BooleanField(default=True, verbose_name="当前证据")
+    is_conflicting = models.BooleanField(default=False, verbose_name="冲突证据")
+
+    class Meta:
+        verbose_name = "字段证据"
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "document", "field_name", "field_value"],
+                name="spider_evidence_value_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["profile", "field_name", "is_current"],
+                name="spider_evidence_current_idx",
+            ),
+        ]
+
+
+class EnterpriseRecord(TimestampedModel):
+    profile = models.ForeignKey(
+        EnterpriseProfile,
+        on_delete=models.CASCADE,
+        related_name="%(class)ss",
+        verbose_name="企业档案",
+    )
+    document = models.ForeignKey(
+        SourceDocument,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="%(class)ss",
+        verbose_name="来源文档",
+    )
+    source_url = models.URLField(max_length=1000, blank=True, verbose_name="来源 URL")
+    observed_at = models.DateTimeField(null=True, blank=True, verbose_name="采集时间")
+
+    class Meta:
+        abstract = True
+
+
+class EnterpriseContact(EnterpriseRecord):
+    class Type(models.TextChoices):
+        BUSINESS = "business", "业务"
+        SALES = "sales", "销售"
+        PROCUREMENT = "procurement", "采购"
+        RECRUITMENT = "recruitment", "招聘"
+        MANAGEMENT = "management", "管理层"
+        OTHER = "other", "其他"
+
+    class VerificationStatus(models.TextChoices):
+        UNVERIFIED = "unverified", "未验证"
+        VERIFIED = "verified", "已验证"
+        INVALID = "invalid", "无效"
+        CONFLICTING = "conflicting", "冲突"
+
+    name = models.CharField(max_length=100, blank=True, verbose_name="姓名")
+    position = models.CharField(max_length=100, blank=True, verbose_name="职位")
+    phone = models.CharField(max_length=100, blank=True, verbose_name="电话")
+    email = models.EmailField(max_length=255, blank=True, verbose_name="邮箱")
+    type = models.CharField(
+        max_length=20,
+        choices=Type.choices,
+        default=Type.BUSINESS,
+        verbose_name="联系人类型",
+    )
+    public_purpose = models.CharField(max_length=255, blank=True, verbose_name="公开业务用途")
+    verification_status = models.CharField(
+        max_length=20,
+        choices=VerificationStatus.choices,
+        default=VerificationStatus.UNVERIFIED,
+        verbose_name="验证状态",
+    )
+    confidence = models.DecimalField(
+        max_digits=5,
+        decimal_places=4,
+        default=0,
+        verbose_name="置信度",
+    )
+
+    class Meta:
+        verbose_name = "企业联系人"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(
+                fields=["profile", "verification_status"],
+                name="spider_contact_verify_idx",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if not self.source_url.strip():
+            errors["source_url"] = "联系人必须提供公开来源 URL。"
+        if not self.public_purpose.strip():
+            errors["public_purpose"] = "联系人必须说明公开业务用途。"
+        if errors:
+            raise ValidationError(errors)
+
+
+class EnterpriseShareholder(EnterpriseRecord):
+    name = models.CharField(max_length=255, verbose_name="股东名称")
+    ownership_ratio = models.DecimalField(
+        max_digits=7,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        verbose_name="持股比例",
+    )
+    subscribed_capital = models.CharField(max_length=100, blank=True, verbose_name="认缴额")
+
+    class Meta:
+        verbose_name = "企业股东"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "name"], name="spider_shareholder_name_idx")]
+
+
+class EnterpriseKeyPerson(EnterpriseRecord):
+    name = models.CharField(max_length=100, verbose_name="姓名")
+    position = models.CharField(max_length=100, blank=True, verbose_name="职位")
+
+    class Meta:
+        verbose_name = "企业主要人员"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "name"], name="spider_key_person_name_idx")]
+
+
+class EnterpriseTender(EnterpriseRecord):
+    project_name = models.CharField(max_length=500, verbose_name="项目名称")
+    tender_date = models.DateField(null=True, blank=True, verbose_name="项目日期")
+    purchaser = models.CharField(max_length=255, blank=True, verbose_name="采购单位")
+    winning_bidder = models.CharField(max_length=255, blank=True, verbose_name="中标单位")
+    amount = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="金额",
+    )
+    contact_name = models.CharField(max_length=100, blank=True, verbose_name="联系人")
+    contact_phone = models.CharField(max_length=100, blank=True, verbose_name="联系电话")
+
+    class Meta:
+        verbose_name = "企业招投标记录"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "tender_date"], name="spider_tender_date_idx")]
+
+
+class EnterpriseJobPosting(EnterpriseRecord):
+    title = models.CharField(max_length=255, verbose_name="岗位")
+    salary = models.CharField(max_length=100, blank=True, verbose_name="薪资")
+    education = models.CharField(max_length=100, blank=True, verbose_name="学历")
+    experience = models.CharField(max_length=100, blank=True, verbose_name="经验")
+    location = models.CharField(max_length=255, blank=True, verbose_name="地区")
+    status = models.CharField(max_length=50, blank=True, verbose_name="状态")
+
+    class Meta:
+        verbose_name = "企业招聘信息"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "status"], name="spider_job_status_idx")]
+
+
+class EnterpriseNews(EnterpriseRecord):
+    title = models.CharField(max_length=500, verbose_name="标题")
+    published_at = models.DateTimeField(null=True, blank=True, verbose_name="发布日期")
+    sentiment = models.CharField(max_length=50, blank=True, verbose_name="情感")
+    risk_tag = models.CharField(max_length=100, blank=True, verbose_name="风险标签")
+
+    class Meta:
+        verbose_name = "企业新闻"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "published_at"], name="spider_news_date_idx")]
+
+
+class EnterpriseIPAsset(EnterpriseRecord):
+    asset_type = models.CharField(max_length=50, verbose_name="资产类型")
+    name = models.CharField(max_length=500, verbose_name="名称")
+    registration_number = models.CharField(max_length=100, blank=True, verbose_name="登记号")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+
+    class Meta:
+        verbose_name = "企业知识产权"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "asset_type"], name="spider_ip_asset_type_idx")]
+
+
+class EnterpriseFiling(EnterpriseRecord):
+    website_name = models.CharField(max_length=255, blank=True, verbose_name="网站名称")
+    domain = models.CharField(max_length=255, verbose_name="域名")
+    filing_number = models.CharField(max_length=100, blank=True, verbose_name="备案号")
+    status = models.CharField(max_length=100, blank=True, verbose_name="备案状态")
+
+    class Meta:
+        verbose_name = "企业备案"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "domain"], name="spider_filing_domain_idx")]
+
+
+class EnterpriseFinancing(EnterpriseRecord):
+    round = models.CharField(max_length=100, blank=True, verbose_name="融资轮次")
+    financing_date = models.DateField(null=True, blank=True, verbose_name="融资日期")
+    amount = models.CharField(max_length=100, blank=True, verbose_name="融资金额")
+    investor_name = models.CharField(max_length=255, blank=True, verbose_name="投资方")
+
+    class Meta:
+        verbose_name = "企业融资"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "financing_date"], name="spider_financing_date_idx")]
+
+
+class EnterpriseCertificate(EnterpriseRecord):
+    name = models.CharField(max_length=255, verbose_name="证书或许可名称")
+    certificate_number = models.CharField(max_length=100, blank=True, verbose_name="证书编号")
+    valid_from = models.DateField(null=True, blank=True, verbose_name="生效日期")
+    valid_until = models.DateField(null=True, blank=True, verbose_name="有效期至")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+
+    class Meta:
+        verbose_name = "企业证书许可"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "valid_until"], name="spider_cert_valid_until_idx")]
+
+
+class EnterpriseDigitalProduct(EnterpriseRecord):
+    product_type = models.CharField(max_length=50, verbose_name="产品类型")
+    name = models.CharField(max_length=255, verbose_name="名称")
+    public_url = models.URLField(max_length=1000, blank=True, verbose_name="公开链接")
+    public_account = models.CharField(max_length=255, blank=True, verbose_name="公开账号")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+
+    class Meta:
+        verbose_name = "企业数字产品"
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=["profile", "product_type"], name="spider_digital_type_idx")]
