@@ -1,5 +1,10 @@
-from django.db import models
+import hashlib
+from urllib.parse import urlsplit, urlunsplit
+
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
 
 
 class Company(models.Model):
@@ -119,12 +124,22 @@ class AcquisitionTask(TimestampedModel):
         new_status = str(new_status)
         if new_status not in self.Status.values:
             raise ValidationError({"status": f"未知的任务状态：{new_status}"})
-        if new_status not in self.TRANSITIONS.get(self.status, set()):
+        current_status = str(self.status)
+        if new_status not in self.TRANSITIONS.get(current_status, set()):
             raise ValidationError(
-                {"status": f"不允许从 {self.status} 转换为 {new_status}"}
+                {"status": f"不允许从 {current_status} 转换为 {new_status}"}
             )
+
+        updated_at = timezone.now()
+        updated = type(self).objects.filter(
+            pk=self.pk,
+            status=current_status,
+        ).update(status=new_status, updated_at=updated_at)
+        if not updated:
+            raise ValidationError({"status": "任务状态已发生变化，请刷新后重试。"})
+
         self.status = new_status
-        self.save(update_fields=["status", "updated_at"])
+        self.updated_at = updated_at
 
     def __str__(self):
         return self.name
@@ -254,6 +269,12 @@ class SourceDocument(TimestampedModel):
     )
     source_key = models.CharField(max_length=100, verbose_name="来源标识")
     source_url = models.URLField(max_length=1000, verbose_name="来源 URL")
+    identity_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        editable=False,
+        verbose_name="来源身份哈希",
+    )
     observed_at = models.DateTimeField(verbose_name="采集时间")
     content_hash = models.CharField(max_length=128, verbose_name="内容哈希")
     status = models.CharField(
@@ -273,18 +294,6 @@ class SourceDocument(TimestampedModel):
     class Meta:
         verbose_name = "来源文档"
         verbose_name_plural = verbose_name
-        constraints = [
-            models.UniqueConstraint(
-                fields=["source_key", "source_record_key", "content_hash"],
-                condition=~models.Q(source_record_key=""),
-                name="spider_doc_record_hash_uniq",
-            ),
-            models.UniqueConstraint(
-                fields=["source_key", "source_url", "content_hash"],
-                condition=models.Q(source_record_key=""),
-                name="spider_doc_url_hash_uniq",
-            ),
-        ]
         indexes = [
             models.Index(
                 fields=["source_key", "source_record_key"],
@@ -295,6 +304,44 @@ class SourceDocument(TimestampedModel):
                 name="spider_doc_status_seen_idx",
             ),
         ]
+
+    @staticmethod
+    def _normalize_identity_component(value):
+        return (value or "").strip().casefold()
+
+    @classmethod
+    def _normalize_source_url(cls, value):
+        parsed = urlsplit((value or "").strip())
+        return urlunsplit(
+            (
+                parsed.scheme.casefold(),
+                parsed.netloc.casefold(),
+                parsed.path,
+                parsed.query,
+                "",
+            )
+        )
+
+    def build_identity_hash(self):
+        source_key = self._normalize_identity_component(self.source_key)
+        source_record_key = self._normalize_identity_component(
+            self.source_record_key
+        )
+        if source_record_key:
+            source_identity = f"record:{source_record_key}"
+        else:
+            source_identity = f"url:{self._normalize_source_url(self.source_url)}"
+        content_hash = self._normalize_identity_component(self.content_hash)
+        identity = "\x1f".join((source_key, source_identity, content_hash))
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def save(self, *args, **kwargs):
+        self.identity_hash = self.build_identity_hash()
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "identity_hash"
+            }
+        super().save(*args, **kwargs)
 
 
 class EnterpriseProfile(TimestampedModel):
@@ -316,7 +363,9 @@ class EnterpriseProfile(TimestampedModel):
     former_names = models.TextField(blank=True, verbose_name="曾用名")
     unified_credit_code = models.CharField(
         max_length=32,
+        null=True,
         blank=True,
+        unique=True,
         verbose_name="统一社会信用代码",
     )
     legal_person = models.CharField(max_length=100, blank=True, verbose_name="法定代表人")
@@ -352,12 +401,14 @@ class EnterpriseProfile(TimestampedModel):
         max_digits=5,
         decimal_places=2,
         default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(1)],
         verbose_name="完整度",
     )
     confidence = models.DecimalField(
         max_digits=5,
         decimal_places=4,
         default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(1)],
         verbose_name="可信度",
     )
     marketing_eligible = models.BooleanField(
@@ -375,12 +426,26 @@ class EnterpriseProfile(TimestampedModel):
         verbose_name = "企业档案"
         verbose_name_plural = verbose_name
         constraints = [
-            models.UniqueConstraint(
-                fields=["unified_credit_code"],
-                condition=~models.Q(unified_credit_code=""),
-                name="spider_profile_credit_uniq",
+            models.CheckConstraint(
+                condition=models.Q(completeness__gte=0)
+                & models.Q(completeness__lte=1),
+                name="spider_profile_completeness_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(confidence__gte=0)
+                & models.Q(confidence__lte=1),
+                name="spider_profile_confidence_range",
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        normalized_code = (self.unified_credit_code or "").strip()
+        self.unified_credit_code = normalized_code or None
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "unified_credit_code"
+            }
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name
@@ -406,6 +471,7 @@ class FieldEvidence(TimestampedModel):
         max_digits=5,
         decimal_places=4,
         default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(1)],
         verbose_name="置信度",
     )
     observed_at = models.DateTimeField(verbose_name="采集时间")
@@ -417,8 +483,13 @@ class FieldEvidence(TimestampedModel):
         verbose_name_plural = verbose_name
         constraints = [
             models.UniqueConstraint(
-                fields=["profile", "document", "field_name", "field_value"],
-                name="spider_evidence_value_uniq",
+                fields=["profile", "document", "field_name"],
+                name="spider_evidence_field_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(confidence__gte=0)
+                & models.Q(confidence__lte=1),
+                name="spider_evidence_confidence_range",
             ),
         ]
         indexes = [
@@ -436,7 +507,7 @@ class EnterpriseRecord(TimestampedModel):
         related_name="%(class)ss",
         verbose_name="企业档案",
     )
-    document = models.ForeignKey(
+    source_document = models.ForeignKey(
         SourceDocument,
         on_delete=models.SET_NULL,
         null=True,
@@ -444,11 +515,32 @@ class EnterpriseRecord(TimestampedModel):
         related_name="%(class)ss",
         verbose_name="来源文档",
     )
+    source_record_key = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name="来源记录标识",
+    )
     source_url = models.URLField(max_length=1000, blank=True, verbose_name="来源 URL")
     observed_at = models.DateTimeField(null=True, blank=True, verbose_name="采集时间")
 
     class Meta:
         abstract = True
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "source_document", "source_record_key"],
+                name="spider_%(class)s_retry_uniq",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        normalized_key = (self.source_record_key or "").strip()
+        self.source_record_key = normalized_key or None
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "source_record_key"
+            }
+        super().save(*args, **kwargs)
 
 
 class EnterpriseContact(EnterpriseRecord):
@@ -487,12 +579,36 @@ class EnterpriseContact(EnterpriseRecord):
         max_digits=5,
         decimal_places=4,
         default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(1)],
         verbose_name="置信度",
     )
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业联系人"
         verbose_name_plural = verbose_name
+        constraints = EnterpriseRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=~models.Q(source_url=""),
+                name="spider_contact_source_url_not_empty",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(public_purpose=""),
+                name="spider_contact_purpose_not_empty",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(name="")
+                    | ~models.Q(phone="")
+                    | ~models.Q(email="")
+                ),
+                name="spider_contact_public_identity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(confidence__gte=0)
+                & models.Q(confidence__lte=1),
+                name="spider_contact_confidence_range",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["profile", "verification_status"],
@@ -507,6 +623,10 @@ class EnterpriseContact(EnterpriseRecord):
             errors["source_url"] = "联系人必须提供公开来源 URL。"
         if not (self.public_purpose or "").strip():
             errors["public_purpose"] = "联系人必须说明公开业务用途。"
+        if not any(
+            (value or "").strip() for value in (self.name, self.phone, self.email)
+        ):
+            errors["name"] = "联系人必须提供姓名、电话或邮箱中的至少一项。"
         if errors:
             raise ValidationError(errors)
 
@@ -518,13 +638,26 @@ class EnterpriseShareholder(EnterpriseRecord):
         decimal_places=4,
         null=True,
         blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
         verbose_name="持股比例",
     )
     subscribed_capital = models.CharField(max_length=100, blank=True, verbose_name="认缴额")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业股东"
         verbose_name_plural = verbose_name
+        constraints = EnterpriseRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(ownership_ratio__isnull=True)
+                    | (
+                        models.Q(ownership_ratio__gte=0)
+                        & models.Q(ownership_ratio__lte=100)
+                    )
+                ),
+                name="spider_shareholder_ownership_range",
+            ),
+        ]
         indexes = [models.Index(fields=["profile", "name"], name="spider_shareholder_name_idx")]
 
 
@@ -532,7 +665,7 @@ class EnterpriseKeyPerson(EnterpriseRecord):
     name = models.CharField(max_length=100, verbose_name="姓名")
     position = models.CharField(max_length=100, blank=True, verbose_name="职位")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业主要人员"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "name"], name="spider_key_person_name_idx")]
@@ -553,7 +686,7 @@ class EnterpriseTender(EnterpriseRecord):
     contact_name = models.CharField(max_length=100, blank=True, verbose_name="联系人")
     contact_phone = models.CharField(max_length=100, blank=True, verbose_name="联系电话")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业招投标记录"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "tender_date"], name="spider_tender_date_idx")]
@@ -567,7 +700,7 @@ class EnterpriseJobPosting(EnterpriseRecord):
     location = models.CharField(max_length=255, blank=True, verbose_name="地区")
     status = models.CharField(max_length=50, blank=True, verbose_name="状态")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业招聘信息"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "status"], name="spider_job_status_idx")]
@@ -579,7 +712,7 @@ class EnterpriseNews(EnterpriseRecord):
     sentiment = models.CharField(max_length=50, blank=True, verbose_name="情感")
     risk_tag = models.CharField(max_length=100, blank=True, verbose_name="风险标签")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业新闻"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "published_at"], name="spider_news_date_idx")]
@@ -591,7 +724,7 @@ class EnterpriseIPAsset(EnterpriseRecord):
     registration_number = models.CharField(max_length=100, blank=True, verbose_name="登记号")
     status = models.CharField(max_length=100, blank=True, verbose_name="状态")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业知识产权"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "asset_type"], name="spider_ip_asset_type_idx")]
@@ -603,7 +736,7 @@ class EnterpriseFiling(EnterpriseRecord):
     filing_number = models.CharField(max_length=100, blank=True, verbose_name="备案号")
     status = models.CharField(max_length=100, blank=True, verbose_name="备案状态")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业备案"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "domain"], name="spider_filing_domain_idx")]
@@ -615,7 +748,7 @@ class EnterpriseFinancing(EnterpriseRecord):
     amount = models.CharField(max_length=100, blank=True, verbose_name="融资金额")
     investor_name = models.CharField(max_length=255, blank=True, verbose_name="投资方")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业融资"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "financing_date"], name="spider_financing_date_idx")]
@@ -628,7 +761,7 @@ class EnterpriseCertificate(EnterpriseRecord):
     valid_until = models.DateField(null=True, blank=True, verbose_name="有效期至")
     status = models.CharField(max_length=100, blank=True, verbose_name="状态")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业证书许可"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "valid_until"], name="spider_cert_valid_until_idx")]
@@ -641,7 +774,7 @@ class EnterpriseDigitalProduct(EnterpriseRecord):
     public_account = models.CharField(max_length=255, blank=True, verbose_name="公开账号")
     status = models.CharField(max_length=100, blank=True, verbose_name="状态")
 
-    class Meta:
+    class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业数字产品"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "product_type"], name="spider_digital_type_idx")]

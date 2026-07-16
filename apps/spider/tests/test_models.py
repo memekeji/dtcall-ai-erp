@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
@@ -77,9 +78,21 @@ class AcquisitionModelTests(TestCase):
         )
 
     def test_credit_code_is_unique_only_when_non_empty(self):
-        self.create_profile(unified_credit_code="")
+        empty_profile = self.create_profile(unified_credit_code="")
         self.create_profile(name="上海空代码企业二", unified_credit_code="")
+        whitespace_profile = self.create_profile(
+            name="上海空白代码企业",
+            unified_credit_code="   ",
+        )
         self.create_profile(unified_credit_code="91310000TEST000001")
+
+        empty_profile.refresh_from_db()
+        whitespace_profile.refresh_from_db()
+        self.assertIsNone(empty_profile.unified_credit_code)
+        self.assertIsNone(whitespace_profile.unified_credit_code)
+        credit_field = EnterpriseProfile._meta.get_field("unified_credit_code")
+        self.assertTrue(credit_field.null)
+        self.assertTrue(credit_field.unique)
 
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
@@ -91,16 +104,54 @@ class AcquisitionModelTests(TestCase):
     def test_source_document_has_idempotent_identity(self):
         document, _ = self.create_document()
 
+        self.assertEqual(len(document.identity_hash), 64)
+
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 SourceDocument.objects.create(
-                    source_key=document.source_key,
-                    source_url=document.source_url,
-                    source_record_key=document.source_record_key,
+                    source_key=" COMPANY_WEBSITE ",
+                    source_url="HTTPS://EXAMPLE.COM/about#company",
+                    source_record_key=" about-page ",
                     observed_at=timezone.now(),
-                    content_hash=document.content_hash,
+                    content_hash=" SHA256:DOCUMENT-V1 ",
                     content_text=document.content_text,
                 )
+
+        identity_field = SourceDocument._meta.get_field("identity_hash")
+        self.assertTrue(identity_field.unique)
+        for constraint in SourceDocument._meta.constraints:
+            self.assertNotIn("source_url", constraint.fields)
+
+    def test_field_evidence_identity_does_not_index_text_value(self):
+        profile = self.create_profile()
+        document, observed_at = self.create_document()
+        FieldEvidence.objects.create(
+            profile=profile,
+            document=document,
+            field_name="registration_status",
+            field_value="存续",
+            observed_at=observed_at,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                FieldEvidence.objects.create(
+                    profile=profile,
+                    document=document,
+                    field_name="registration_status",
+                    field_value="在营",
+                    observed_at=observed_at,
+                )
+
+        evidence_constraint = next(
+            constraint
+            for constraint in FieldEvidence._meta.constraints
+            if constraint.name == "spider_evidence_field_uniq"
+        )
+        self.assertEqual(
+            evidence_constraint.fields,
+            ("profile", "document", "field_name"),
+        )
 
     def test_field_evidence_keeps_source_url_and_observed_time(self):
         profile = self.create_profile()
@@ -173,6 +224,47 @@ class AcquisitionModelTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "公开业务用途"):
             contact.full_clean()
 
+    def test_contact_requires_at_least_one_public_identity(self):
+        contact = EnterpriseContact(
+            profile=self.create_profile(),
+            name="",
+            phone="",
+            email="",
+            public_purpose="公开业务咨询",
+            source_url="https://example.com/contact",
+        )
+
+        with self.assertRaisesMessage(ValidationError, "姓名、电话或邮箱"):
+            contact.full_clean()
+
+    def test_contact_database_constraints_reject_missing_public_fields(self):
+        profile = self.create_profile()
+        invalid_contacts = (
+            {
+                "name": "张经理",
+                "source_url": "",
+                "public_purpose": "公开销售咨询",
+            },
+            {
+                "name": "张经理",
+                "source_url": "https://example.com/contact",
+                "public_purpose": "",
+            },
+            {
+                "name": "",
+                "phone": "",
+                "email": "",
+                "source_url": "https://example.com/contact",
+                "public_purpose": "公开销售咨询",
+            },
+        )
+
+        for values in invalid_contacts:
+            with self.subTest(values=values):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        EnterpriseContact.objects.create(profile=profile, **values)
+
     def test_task_allows_only_explicit_transitions(self):
         task = self.create_task()
 
@@ -186,6 +278,170 @@ class AcquisitionModelTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.status, AcquisitionTask.Status.QUEUED)
         self.assertTrue(issubclass(AcquisitionTask.Status, models.TextChoices))
+
+    def test_task_transition_rejects_stale_instance(self):
+        task = self.create_task()
+        stale_task = AcquisitionTask.objects.get(pk=task.pk)
+        task.transition_to(AcquisitionTask.Status.QUEUED)
+
+        with self.assertRaisesMessage(ValidationError, "状态已发生变化"):
+            stale_task.transition_to(AcquisitionTask.Status.CANCELLED)
+
+        stale_task.refresh_from_db()
+        self.assertEqual(stale_task.status, AcquisitionTask.Status.QUEUED)
+
+    def test_repeated_record_retry_identity_prevents_duplicates(self):
+        profile = self.create_profile()
+        document, _ = self.create_document()
+        values = {
+            "profile": profile,
+            "source_document": document,
+            "source_record_key": "contact-sales-01",
+            "name": "张经理",
+            "email": "sales@example.com",
+            "public_purpose": "公开销售咨询",
+            "source_url": "https://example.com/contact",
+        }
+        EnterpriseContact.objects.create(**values)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EnterpriseContact.objects.create(**values)
+
+        legacy_values = {
+            key: value
+            for key, value in values.items()
+            if key not in {"source_document", "source_record_key"}
+        }
+        EnterpriseContact.objects.create(**legacy_values)
+        EnterpriseContact.objects.create(**legacy_values)
+
+    def test_quality_ranges_are_validated_by_models(self):
+        profile = self.create_profile()
+        document, observed_at = self.create_document()
+        invalid_instances = (
+            (
+                EnterpriseProfile(name="完整度越界企业", completeness=Decimal("1.0001")),
+                "completeness",
+            ),
+            (
+                EnterpriseProfile(name="可信度越界企业", confidence=Decimal("-0.0001")),
+                "confidence",
+            ),
+            (
+                FieldEvidence(
+                    profile=profile,
+                    document=document,
+                    field_name="name",
+                    field_value=profile.name,
+                    observed_at=observed_at,
+                    confidence=Decimal("1.0001"),
+                ),
+                "confidence",
+            ),
+            (
+                EnterpriseContact(
+                    profile=profile,
+                    name="张经理",
+                    source_url="https://example.com/contact",
+                    public_purpose="公开销售咨询",
+                    confidence=Decimal("-0.0001"),
+                ),
+                "confidence",
+            ),
+            (
+                EnterpriseShareholder(
+                    profile=profile,
+                    name="示例股东",
+                    ownership_ratio=Decimal("100.0001"),
+                ),
+                "ownership_ratio",
+            ),
+        )
+
+        for instance, field_name in invalid_instances:
+            with self.subTest(model=type(instance).__name__, field=field_name):
+                with self.assertRaises(ValidationError) as context:
+                    instance.full_clean()
+                self.assertIn(field_name, context.exception.message_dict)
+
+    def test_quality_ranges_are_enforced_by_database(self):
+        invalid_profiles = (
+            {
+                "name": "完整度数据库越界企业",
+                "completeness": Decimal("1.0001"),
+            },
+            {
+                "name": "可信度数据库越界企业",
+                "confidence": Decimal("-0.0001"),
+            },
+        )
+        for values in invalid_profiles:
+            with self.subTest(values=values):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        EnterpriseProfile.objects.create(**values)
+
+        profile = self.create_profile()
+        document, observed_at = self.create_document()
+        invalid_records = (
+            (
+                FieldEvidence.objects,
+                {
+                    "profile": profile,
+                    "document": document,
+                    "field_name": "name",
+                    "field_value": profile.name,
+                    "observed_at": observed_at,
+                    "confidence": Decimal("1.0001"),
+                },
+            ),
+            (
+                EnterpriseContact.objects,
+                {
+                    "profile": profile,
+                    "name": "张经理",
+                    "source_url": "https://example.com/contact",
+                    "public_purpose": "公开销售咨询",
+                    "confidence": Decimal("-0.0001"),
+                },
+            ),
+            (
+                EnterpriseShareholder.objects,
+                {
+                    "profile": profile,
+                    "name": "示例股东",
+                    "ownership_ratio": Decimal("100.0001"),
+                },
+            ),
+        )
+        for manager, values in invalid_records:
+            with self.subTest(model=manager.model.__name__):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        manager.create(**values)
+
+    def test_tender_crud_cascade_and_source_provenance(self):
+        profile = self.create_profile()
+        document, _ = self.create_document()
+        tender = EnterpriseTender.objects.create(
+            profile=profile,
+            source_document=document,
+            source_record_key="tender-2026-001",
+            source_url=document.source_url,
+            project_name="自动化生产线采购项目",
+            amount=Decimal("100000.00"),
+        )
+
+        tender.amount = Decimal("120000.00")
+        tender.save(update_fields=["amount", "updated_at"])
+        tender.refresh_from_db()
+        self.assertEqual(tender.amount, Decimal("120000.00"))
+        self.assertEqual(tender.source_document.source_url, document.source_url)
+
+        profile.delete()
+        self.assertFalse(EnterpriseTender.objects.filter(pk=tender.pk).exists())
+        self.assertTrue(SourceDocument.objects.filter(pk=document.pk).exists())
 
     def test_all_relational_business_models_are_available(self):
         repeated_models = (
