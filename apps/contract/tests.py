@@ -122,6 +122,26 @@ class ContractScanUploadTests(TestCase):
         contract = Contract.objects.get(code='HT-20260716-ALIAS-001')
         self.assertEqual(contract.cate_id, 12)
 
+    def test_service_form_uses_ajax_submit_in_popup(self):
+        response = self.client.get(reverse('contract:service_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn("form.on('submit'", html)
+        self.assertIn('$.ajax', html)
+        self.assertIn('return false;', html)
+        self.assertNotIn('return true;', html)
+
+    def test_purchase_category_form_uses_ajax_submit_in_popup(self):
+        response = self.client.get(reverse('contract:purchase_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn("form.on('submit'", html)
+        self.assertIn('$.ajax', html)
+        self.assertIn('return false;', html)
+        self.assertNotIn('return true;', html)
+
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(
             code='HT-20260613-002',

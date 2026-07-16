@@ -157,8 +157,9 @@
 
 {% block script %}
 <script>
-layui.use(['form'], function(){
+layui.use(['form', 'layer'], function(){
     var form = layui.form;
+    var layer = layui.layer;
     
     // 表单验证
     form.verify({
@@ -171,7 +172,32 @@ layui.use(['form'], function(){
     
     // 表单提交
     form.on('submit', function(data){
-        return true;
+        $.ajax({
+            url: '{{ request.path }}',
+            type: 'POST',
+            data: data.field,
+            dataType: 'json',
+            headers: {
+                'X-CSRFToken': $('input[name=csrfmiddlewaretoken]').val(),
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            success: function(res) {
+                if(res.code == 0) {
+                    layer.msg(res.msg, {icon: 1, time: 1500}, function() {
+                        if (window.parent && window.parent.layui && window.parent.layui.table) {
+                            window.parent.layui.table.reload('dataTable');
+                        }
+                        closePopup();
+                    });
+                } else {
+                    layer.msg(res.msg, {icon: 2, time: 1500});
+                }
+            },
+            error: function() {
+                layer.msg('保存失败，请检查采购分类信息后重试', {icon: 2, time: 1500});
+            }
+        });
+        return false;
     });
 });
 </script>
