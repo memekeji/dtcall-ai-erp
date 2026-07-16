@@ -453,6 +453,10 @@ def _build_purchase_payload(params, request_user=None, require_all=True):
 
 
 def _build_contract_payload(params, request_user=None, require_all=True):
+    if 'cate_id' not in params and 'category_id' in params:
+        params = params.copy()
+        params['cate_id'] = params.get('category_id')
+
     field_names = [
         'pid', 'code', 'name', 'cate_id', 'types', 'subject_id',
         'customer_id', 'customer', 'contact_name', 'contact_mobile',

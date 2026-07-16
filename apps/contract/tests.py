@@ -93,6 +93,35 @@ class ContractScanUploadTests(TestCase):
         with contract.scan_file.open('rb') as saved_file:
             self.assertEqual(saved_file.read(), b'%PDF-1.4 signed contract scan')
 
+    def test_sales_contract_add_submit_button_is_inside_form(self):
+        response = self.client.get(reverse('contract:contract_sales_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        form_start = html.index('<form class="layui-form"')
+        form_end = html.index('</form>', form_start)
+        submit_button = html.index('lay-submit lay-filter="contractForm"', form_start)
+
+        self.assertLess(submit_button, form_end)
+
+    def test_sales_contract_add_accepts_category_id_alias(self):
+        response = self.client.post(reverse('contract:contract_sales_add'), {
+            'code': 'HT-20260716-ALIAS-001',
+            'name': '分类别名合同',
+            'category_id': '12',
+            'types': '1',
+            'customer_id': '100',
+            'customer': '测试客户',
+            'cost': '1200.00',
+            'sign_time': '2026-07-16 09:00:00',
+            'start_time': '2026-07-16 09:00:00',
+            'end_time': '2026-08-16 09:00:00',
+        })
+
+        self.assertEqual(response.json()['code'], 0)
+        contract = Contract.objects.get(code='HT-20260716-ALIAS-001')
+        self.assertEqual(contract.cate_id, 12)
+
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(
             code='HT-20260613-002',
