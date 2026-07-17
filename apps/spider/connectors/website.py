@@ -94,7 +94,8 @@ EXTERNAL_OWNERSHIP_MARKERS = (
     "外部平台",
 )
 EXTERNAL_SERVICE_ENTITY_PATTERN = re.compile(
-    r"(?:地图|导航|快递|物流|外卖|支付|打车|票务)(?:服务|平台)?"
+    r"(?P<entity>[A-Za-z0-9\u4e00-\u9fff]{2,30}?"
+    r"(?:地图|导航|快递|物流|外卖|支付|打车|票务)(?:服务|平台)?)"
 )
 COMPANY_OWNERSHIP_PATTERN = re.compile(
     r"(?:本公司|我司|本企业|公司(?:自有|官方|销售|商务|业务|招聘|采购))"
@@ -104,6 +105,20 @@ CONTACT_PAGE_PATH_PATTERN = re.compile(
     re.IGNORECASE,
 )
 CONTACT_PAGE_HEADING_MARKERS = ("联系我们", "联系方式", "contact us")
+IDENTITY_PAGE_LABELS = (
+    "联系我们",
+    "联系方式",
+    "管理团队",
+    "新闻中心",
+    "产品中心",
+    "关于我们",
+    "contact us",
+    "home",
+    "首页",
+)
+COMPANY_SUFFIX_PATTERN = re.compile(
+    r"(?:有限责任公司|股份有限公司|有限公司|集团有限公司|集团|公司|企业)$"
+)
 
 
 class WebsiteConnector(Connector):
@@ -152,7 +167,17 @@ class WebsiteConnector(Connector):
         if not self._robots_allowed(start_url):
             return (), None
 
-        homepage = self._request_document(start_url, depth=0)
+        spec_identity = self._normalize_site_identity(
+            str(spec.get("company_name", ""))
+        )
+        homepage = self._request_document(
+            start_url,
+            depth=0,
+            site_identity=spec_identity,
+        )
+        site_identity = spec_identity or str(
+            homepage.metadata.get("site_identity", "")
+        )
         canonical_url = self._canonical_url(homepage) or start_url
         canonical_domain = urlsplit(canonical_url).hostname or ""
         canonical_origin = self._origin(canonical_url)
@@ -163,6 +188,7 @@ class WebsiteConnector(Connector):
             canonical_domain=canonical_domain,
             content_type=homepage.content_type,
             depth=0,
+            site_identity=site_identity,
         )
         self._document_cache[homepage.source_url] = homepage
 
@@ -190,6 +216,7 @@ class WebsiteConnector(Connector):
                     url,
                     depth=depth,
                     canonical_domain=canonical_domain,
+                    site_identity=site_identity,
                 )
             except InvalidSourceData:
                 continue
@@ -229,6 +256,7 @@ class WebsiteConnector(Connector):
             canonical_domain=str(
                 candidate.metadata.get("canonical_domain", "")
             ),
+            site_identity=str(candidate.metadata.get("site_identity", "")),
         )
 
     def extract(self, document: FetchedDocument) -> tuple[FieldCandidate, ...]:
@@ -298,10 +326,14 @@ class WebsiteConnector(Connector):
         canonical_domain: str = "",
         content_type: str = "text/html; charset=utf-8",
         depth: int = 0,
+        site_identity: str = "",
     ) -> FetchedDocument:
         observed_at = self._clock()
         if not isinstance(observed_at, datetime):
             raise TypeError("clock must return a datetime")
+        normalized_identity = self._normalize_site_identity(site_identity)
+        if not normalized_identity:
+            normalized_identity = self._site_identity_from_html(content)
         return FetchedDocument(
             source_key=self.key,
             source_url=self._normalize_url(source_url),
@@ -312,6 +344,7 @@ class WebsiteConnector(Connector):
             metadata={
                 "canonical_domain": canonical_domain,
                 "depth": depth,
+                "site_identity": normalized_identity,
             },
         )
 
@@ -356,6 +389,7 @@ class WebsiteConnector(Connector):
         *,
         depth: int,
         canonical_domain: str = "",
+        site_identity: str = "",
     ) -> FetchedDocument:
         if self._client is None:
             raise RuntimeError("website client is not initialized")
@@ -369,6 +403,7 @@ class WebsiteConnector(Connector):
             canonical_domain=canonical_domain,
             content_type=response.headers.get("content-type", ""),
             depth=depth,
+            site_identity=site_identity,
         )
         self._document_cache[document.source_url] = document
         return document
@@ -503,9 +538,11 @@ class WebsiteConnector(Connector):
     ) -> dict[str, Any] | None:
         text = " ".join(block.stripped_strings)
         canonical_domain = str(document.metadata.get("canonical_domain", ""))
+        site_identity = str(document.metadata.get("site_identity", ""))
         if not text or self._has_external_service_ownership(
             block,
             canonical_domain,
+            site_identity,
         ):
             return None
         public_purpose, contact_type = self._public_purpose(text)
@@ -621,15 +658,24 @@ class WebsiteConnector(Connector):
     def _has_external_service_ownership(
         block: Tag,
         website_domain: str,
+        site_identity: str,
     ) -> bool:
         text = block.get_text(" ", strip=True)
         if any(marker in text for marker in EXTERNAL_OWNERSHIP_MARKERS):
             return True
-        if (
-            EXTERNAL_SERVICE_ENTITY_PATTERN.search(text)
-            and not COMPANY_OWNERSHIP_PATTERN.search(text)
-        ):
-            return True
+        service_entity = EXTERNAL_SERVICE_ENTITY_PATTERN.search(text)
+        if service_entity and not COMPANY_OWNERSHIP_PATTERN.search(text):
+            entity_identity = WebsiteConnector._normalize_site_identity(
+                service_entity.group("entity")
+            )
+            normalized_site_identity = WebsiteConnector._normalize_site_identity(
+                site_identity
+            )
+            if not normalized_site_identity or not (
+                entity_identity in normalized_site_identity
+                or normalized_site_identity in entity_identity
+            ):
+                return True
         website_root = registrable_domain(website_domain)
         for anchor in block.find_all("a", href=True):
             parsed = urlsplit(str(anchor["href"]))
@@ -641,6 +687,36 @@ class WebsiteConnector(Connector):
             ):
                 return True
         return False
+
+    @classmethod
+    def _site_identity_from_html(cls, content: bytes) -> str:
+        soup = BeautifulSoup(content, "html.parser")
+        candidates = [
+            tag.get_text(" ", strip=True)
+            for tag in soup.find_all("h1")
+        ]
+        if soup.title:
+            candidates.append(soup.title.get_text(" ", strip=True))
+        for candidate in candidates:
+            for part in re.split(r"\s*[-_|｜]\s*", candidate):
+                normalized = cls._normalize_site_identity(part)
+                if normalized:
+                    return normalized
+        return ""
+
+    @staticmethod
+    def _normalize_site_identity(value: str) -> str:
+        normalized = re.sub(
+            r"[^A-Za-z0-9\u4e00-\u9fff]",
+            "",
+            (value or "").casefold(),
+        )
+        for label in IDENTITY_PAGE_LABELS:
+            normalized = normalized.replace(
+                re.sub(r"\s+", "", label.casefold()),
+                "",
+            )
+        return COMPANY_SUFFIX_PATTERN.sub("", normalized)
 
     @staticmethod
     def _is_hidden_element(tag: Tag) -> bool:

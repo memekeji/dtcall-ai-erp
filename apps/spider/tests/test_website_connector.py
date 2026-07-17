@@ -345,6 +345,83 @@ class WebsiteConnectorTests(SimpleTestCase):
             ["4001234567"],
         )
 
+    def test_official_service_industry_company_contact_is_retained(self):
+        html = """
+            <html><head><title>迅达物流 - 联系我们</title></head><body>
+              <h1>迅达物流</h1>
+              <p>迅达物流商务合作电话：400-123-4567</p>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(
+            [candidate.value["phone"] for candidate in contacts],
+            ["4001234567"],
+        )
+
+    def test_homepage_identity_is_propagated_to_contact_documents(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/"): (
+                "text/html",
+                "<html><title>迅达物流</title><body>"
+                '<h1>迅达物流</h1><a href="/contact">联系我们</a>'
+                "</body></html>",
+            ),
+            ("example.com", "/contact"): (
+                "text/html",
+                "<html><h1>联系我们</h1>"
+                "<p>迅达物流商务合作电话：400-123-4567</p></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        contacts = connector.collect({"website_url": "https://example.com/"})
+
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].value["phone"], "4001234567")
+
+    def test_spec_identity_does_not_leak_to_the_next_collect(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/"): (
+                "text/html",
+                '<html><body><a href="/contact">联系我们</a></body></html>',
+            ),
+            ("example.com", "/contact"): (
+                "text/html",
+                "<html><h1>联系我们</h1>"
+                "<p>迅达物流商务合作电话：400-123-4567</p></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        owned = connector.collect(
+            {
+                "website_url": "https://example.com/",
+                "company_name": "迅达物流有限公司",
+            }
+        )
+        unknown = connector.collect({"website_url": "https://example.com/"})
+
+        self.assertEqual(len(owned), 1)
+        self.assertEqual(unknown, ())
+
     def test_contact_page_context_supplies_public_purpose_fallback(self):
         html = """
             <html><head><title>联系我们</title></head><body>
