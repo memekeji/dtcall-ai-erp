@@ -24,6 +24,19 @@ def _should_skip_auto_start():
     return False
 
 
+def _is_context_enabled(context):
+    raw_contexts = os.environ.get(
+        'PROJECT_RISK_REFRESH_AUTOSTART_CONTEXTS',
+        'runserver',
+    )
+    enabled_contexts = {
+        item.strip().lower()
+        for item in raw_contexts.split(',')
+        if item.strip()
+    }
+    return context.lower() in enabled_contexts
+
+
 def _build_scheduler_command():
     hour = os.environ.get('PROJECT_RISK_REFRESH_HOUR', '12').strip() or '12'
     minute = os.environ.get('PROJECT_RISK_REFRESH_MINUTE', '0').strip() or '0'
@@ -43,6 +56,8 @@ def _build_scheduler_command():
 
 def start_project_risk_scheduler_subprocess(*, context='runserver'):
     if _should_skip_auto_start():
+        return False
+    if not _is_context_enabled(context):
         return False
 
     if context == 'runserver':

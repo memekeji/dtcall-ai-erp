@@ -62,6 +62,17 @@ class DatabaseConfigurationTests(SimpleTestCase):
             "SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ZERO_DATE'",
         )
 
+    def test_mysql_database_options_normalize_double_quoted_set_sql_mode(self):
+        from dtcall import settings as dtcall_settings
+
+        with patch.dict(os.environ, {'MYSQL_INIT_COMMAND': "SET sql_mode=''STRICT_TRANS_TABLES''"}):
+            options = dtcall_settings._database_options('django.db.backends.mysql')
+
+        self.assertEqual(
+            options['init_command'],
+            "SET sql_mode='STRICT_TRANS_TABLES'",
+        )
+
     def test_mysql_database_options_normalize_double_quoted_init_command(self):
         from dtcall import settings as dtcall_settings
 
@@ -136,6 +147,25 @@ class DatabaseConfigurationTests(SimpleTestCase):
                 with patch('dtcall.startup_tasks.subprocess.Popen') as popen:
                     started = startup_tasks.start_project_risk_scheduler_subprocess(
                         context='runserver'
+                    )
+
+        self.assertFalse(started)
+        popen.assert_not_called()
+
+    def test_wsgi_does_not_auto_start_project_risk_scheduler_by_default(self):
+        from dtcall import startup_tasks
+
+        with patch.dict(
+            os.environ,
+            {'AUTO_START_PROJECT_RISK_REFRESH_SCHEDULER': 'true'},
+            clear=False,
+        ):
+            os.environ.pop('DTCALL_PROJECT_RISK_SCHEDULER_STARTED', None)
+            os.environ.pop('DTCALL_PROJECT_RISK_SCHEDULER_CHILD', None)
+            with patch.object(startup_tasks.sys, 'argv', ['gunicorn', 'dtcall.wsgi:application']):
+                with patch('dtcall.startup_tasks.subprocess.Popen') as popen:
+                    started = startup_tasks.start_project_risk_scheduler_subprocess(
+                        context='wsgi'
                     )
 
         self.assertFalse(started)
