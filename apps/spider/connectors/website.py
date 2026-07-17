@@ -150,10 +150,10 @@ COMPANY_SUFFIX_PATTERN = re.compile(
 class _WebsiteSession:
     domain: str
     client: SafeHttpClient
-    document_cache: OrderedDict[str, "_CachedResponse"] = dataclass_field(
+    document_cache: OrderedDict[tuple[str, str], "_CachedResponse"] = dataclass_field(
         default_factory=OrderedDict
     )
-    robots: dict[str, Protego] = dataclass_field(default_factory=dict)
+    robots: OrderedDict[str, Protego] = dataclass_field(default_factory=OrderedDict)
     lock: Any = dataclass_field(default_factory=RLock, repr=False)
     active_count: int = 0
 
@@ -193,6 +193,7 @@ class WebsiteConnector(Connector):
         self.max_pages = max_pages
         self.max_depth = max_depth
         self.max_sessions = max_sessions
+        self.robots_cache_limit = max_pages * PENDING_LINK_FACTOR
         self._transport = transport
         self._resolver = resolver
         self._minimum_interval_seconds = minimum_interval_seconds
@@ -306,7 +307,10 @@ class WebsiteConnector(Connector):
                 source_url=document.source_url,
                 source_record_key=document.source_url,
                 observed_at=document.observed_at,
-                metadata=document.metadata,
+                metadata={
+                    **document.metadata,
+                    "content_hash": document.content_hash,
+                },
             )
             for document in documents
         )
@@ -316,12 +320,16 @@ class WebsiteConnector(Connector):
         hostname = urlsplit(candidate.source_url).hostname or ""
         session = self._acquire_session(registrable_domain(hostname))
         try:
+            cache_key = (
+                candidate.source_url,
+                str(candidate.metadata.get("content_hash", "")),
+            )
             with session.lock:
-                cached = session.document_cache.get(candidate.source_url)
+                cached = session.document_cache.get(cache_key)
                 if cached is not None:
-                    session.document_cache.move_to_end(candidate.source_url)
+                    session.document_cache.move_to_end(cache_key)
             if cached is None:
-                fetched = self._request_document(
+                return self._request_document(
                     session,
                     candidate.source_url,
                     depth=int(candidate.metadata.get("depth", 0)),
@@ -330,7 +338,6 @@ class WebsiteConnector(Connector):
                     ),
                     site_identity=str(candidate.metadata.get("site_identity", "")),
                 )
-                cached = _CachedResponse(fetched.content, fetched.content_type)
             return self._document_for_candidate(candidate, cached)
         finally:
             self._release_session(session)
@@ -410,17 +417,19 @@ class WebsiteConnector(Connector):
         normalized_identity = self._normalize_site_identity(site_identity)
         if not normalized_identity:
             normalized_identity = self._site_identity_from_html(content)
+        content_hash = hashlib.sha256(content).hexdigest()
         return FetchedDocument(
             source_key=self.key,
             source_url=self._normalize_url(source_url),
             observed_at=observed_at,
             content=content,
             content_type=content_type,
-            content_hash=hashlib.sha256(content).hexdigest(),
+            content_hash=content_hash,
             metadata={
                 "canonical_domain": canonical_domain,
                 "depth": depth,
                 "site_identity": normalized_identity,
+                "content_hash": content_hash,
             },
         )
 
@@ -514,13 +523,6 @@ class WebsiteConnector(Connector):
             content=response.content,
             content_type=response.headers.get("content-type", ""),
         )
-        with session.lock:
-            cache_key = self._normalize_url(url)
-            session.document_cache[cache_key] = cached
-            session.document_cache.move_to_end(cache_key)
-            cache_limit = self.max_pages * PENDING_LINK_FACTOR
-            while len(session.document_cache) > cache_limit:
-                session.document_cache.popitem(last=False)
         document = self.document_from_html(
             url,
             cached.content,
@@ -529,6 +531,13 @@ class WebsiteConnector(Connector):
             depth=depth,
             site_identity=site_identity,
         )
+        with session.lock:
+            cache_key = (document.source_url, document.content_hash)
+            session.document_cache[cache_key] = cached
+            session.document_cache.move_to_end(cache_key)
+            cache_limit = self.max_pages * PENDING_LINK_FACTOR
+            while len(session.document_cache) > cache_limit:
+                session.document_cache.popitem(last=False)
         return document
 
     def _document_for_candidate(
@@ -553,6 +562,10 @@ class WebsiteConnector(Connector):
             if parser is None:
                 parser = Protego.parse(self._fetch_robots_rules(session, origin))
                 session.robots[origin] = parser
+                while len(session.robots) > self.robots_cache_limit:
+                    session.robots.popitem(last=False)
+            else:
+                session.robots.move_to_end(origin)
         return parser.can_fetch(url, self._user_agent)
 
     def _fetch_robots_rules(
@@ -606,10 +619,13 @@ class WebsiteConnector(Connector):
         )
         if not isinstance(canonical, Tag) or not canonical.get("href"):
             return ""
-        candidate = self._normalize_url(
-            urljoin(document.source_url, str(canonical["href"]))
-        )
-        parsed = urlsplit(candidate)
+        try:
+            candidate = self._normalize_url(
+                urljoin(document.source_url, str(canonical["href"]))
+            )
+            parsed = urlsplit(candidate)
+        except (SourceAccessRestricted, UnicodeError, ValueError):
+            return ""
         if (
             parsed.scheme != "https"
             or registrable_domain(parsed.hostname or "") != allowed_domain

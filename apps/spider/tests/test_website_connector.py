@@ -177,6 +177,36 @@ class WebsiteConnectorTests(SimpleTestCase):
             ["https://example.com/", "https://example.com/contact"],
         )
 
+    def test_malformed_canonical_is_ignored_before_valid_link_discovery(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/"): (
+                "text/html",
+                "<html><head>"
+                '<link rel="canonical" href="https://[broken">'
+                "</head><body>"
+                '<a href="/contact">联系我们</a>'
+                "</body></html>",
+            ),
+            ("example.com", "/contact"): (
+                "text/html",
+                "<html><body>valid contact page</body></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        candidates, _ = connector.discover({"website_url": "https://example.com/"})
+
+        self.assertEqual(
+            [candidate.source_url for candidate in candidates],
+            ["https://example.com/", "https://example.com/contact"],
+        )
+        self.assertEqual(candidates[0].metadata["canonical_domain"], "example.com")
+
     def test_private_suffix_tenants_are_not_treated_as_the_same_site(self):
         site = OfflineWebsite()
         site.pages = {
@@ -588,6 +618,32 @@ class WebsiteConnectorTests(SimpleTestCase):
                     requests,
                     ["/robots.txt", "/"] if status == 404 else ["/robots.txt"],
                 )
+
+    def test_robots_cache_is_lru_bounded_across_many_origins(self):
+        def handler(request):
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<html><body>public page</body></html>",
+            )
+
+        connector = self.make_connector(handler, max_pages=1)
+
+        for index in range(20):
+            connector.discover({"website_url": f"https://s{index}.example.com/"})
+
+        session = connector._sessions["example.com"]
+        self.assertLessEqual(len(session.robots), connector.max_pages * 4)
+        self.assertEqual(
+            tuple(session.robots),
+            tuple(f"https://s{index}.example.com" for index in range(16, 20)),
+        )
 
     def test_extracts_visible_public_contacts_with_roles_and_deduplicates(self):
         site = OfflineWebsite()
@@ -1073,6 +1129,105 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(second[0].metadata["site_identity"], "乙方科技")
         self.assertEqual(document.observed_at, first[0].observed_at)
         self.assertEqual(document.metadata, first[0].metadata)
+
+    def test_fetch_uses_candidate_content_version_from_cache(self):
+        state = {"content": b"<html><body>version one</body></html>"}
+
+        def handler(request):
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=state["content"],
+            )
+
+        observed_times = iter(OBSERVED_AT.replace(second=second) for second in range(4))
+        connector = self.make_connector(
+            handler,
+            max_pages=1,
+            clock=lambda: next(observed_times),
+        )
+
+        first, _ = connector.discover(
+            {
+                "website_url": "https://example.com/",
+                "company_name": "甲方科技有限公司",
+            }
+        )
+        state["content"] = b"<html><body>version two</body></html>"
+        second, _ = connector.discover(
+            {
+                "website_url": "https://example.com/",
+                "company_name": "乙方科技有限公司",
+            }
+        )
+
+        self.assertIn("content_hash", first[0].metadata)
+        document = connector.fetch(first[0])
+
+        self.assertNotEqual(
+            first[0].metadata["content_hash"],
+            second[0].metadata["content_hash"],
+        )
+        self.assertEqual(document.content, b"<html><body>version one</body></html>")
+        self.assertEqual(document.content_hash, first[0].metadata["content_hash"])
+        self.assertEqual(document.observed_at, first[0].observed_at)
+
+    def test_fetch_returns_actual_observation_after_version_cache_miss(self):
+        state = {"content": b""}
+        requests = []
+
+        def handler(request):
+            requests.append(request.url.path)
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=state["content"],
+            )
+
+        observed_times = iter(
+            OBSERVED_AT.replace(second=second) for second in range(11)
+        )
+        connector = self.make_connector(
+            handler,
+            max_pages=1,
+            clock=lambda: next(observed_times),
+        )
+
+        candidates = []
+        for version in range(1, 6):
+            state["content"] = f"<html><body>version {version}</body></html>".encode()
+            discovered, _ = connector.discover(
+                {
+                    "website_url": "https://example.com/",
+                    "company_name": "甲方科技有限公司",
+                }
+            )
+            candidates.append(discovered[0])
+
+        self.assertIn("content_hash", candidates[0].metadata)
+        state["content"] = b"<html><body>version 6</body></html>"
+        document = connector.fetch(candidates[0])
+
+        self.assertEqual(document.content, state["content"])
+        self.assertNotEqual(document.observed_at, candidates[0].observed_at)
+        self.assertNotEqual(
+            document.content_hash,
+            candidates[0].metadata["content_hash"],
+        )
+        self.assertEqual(document.metadata["site_identity"], "甲方科技")
+        self.assertEqual(requests.count("/"), 6)
 
     def test_contact_page_context_supplies_public_purpose_fallback(self):
         html = """
