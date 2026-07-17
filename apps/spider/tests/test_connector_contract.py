@@ -152,6 +152,30 @@ class ConnectorValueObjectTests(SimpleTestCase):
 
         self.assertEqual(candidate.metadata["page"], 1)
 
+    def test_field_candidate_value_is_recursively_frozen(self):
+        supplied = {
+            "contacts": [
+                {"name": "Public contact", "channels": ["email"]},
+            ],
+        }
+        candidate = FieldCandidate(
+            source_key="public-example",
+            source_url="https://example.com/item",
+            observed_at=OBSERVED_AT,
+            value=supplied,
+        )
+
+        supplied["contacts"][0]["name"] = "Changed outside"
+        supplied["contacts"].append({"name": "Another contact"})
+
+        self.assertEqual(candidate.value["contacts"][0]["name"], "Public contact")
+        self.assertEqual(candidate.value["contacts"][0]["channels"], ("email",))
+        self.assertEqual(len(candidate.value["contacts"]), 1)
+        with self.assertRaises(TypeError):
+            candidate.value["contacts"][0]["name"] = "Changed inside"
+        with self.assertRaises(AttributeError):
+            candidate.value["contacts"].append({"name": "Not allowed"})
+
     def test_connector_contract_has_typed_operations(self):
         connector = ExampleConnector()
 
@@ -237,6 +261,44 @@ class SafeHttpClientTests(SimpleTestCase):
         user_agent = requests[0].headers["user-agent"].lower()
         self.assertIn("dtcall", user_agent)
         self.assertIn("public", user_agent)
+
+    def test_request_headers_cannot_replace_or_remove_product_user_agent(self):
+        requests = []
+        product_user_agent = "dtcall-public-connector/9.9 (compliance contact)"
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(200, content=b"ok")
+
+        client, _ = self.make_client(
+            handler,
+            minimum_interval_seconds=0,
+            user_agent=product_user_agent,
+        )
+
+        client.get(
+            "https://example.com/replaced",
+            headers={
+                "User-Agent": "generic-client/1.0",
+                "X-Request-Id": "replacement-attempt",
+            },
+        )
+        client.get(
+            "https://example.com/removed",
+            headers={
+                "User-Agent": "",
+                "X-Request-Id": "removal-attempt",
+            },
+        )
+
+        self.assertEqual(
+            [request.headers["user-agent"] for request in requests],
+            [product_user_agent, product_user_agent],
+        )
+        self.assertEqual(
+            [request.headers["x-request-id"] for request in requests],
+            ["replacement-attempt", "removal-attempt"],
+        )
 
     def test_rejects_non_https_credentials_unlisted_and_private_hosts(self):
         def fail_if_called(request):

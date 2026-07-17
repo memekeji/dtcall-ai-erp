@@ -87,6 +87,10 @@ class FieldCandidate(_SourceObservation):
     evidence_snippet: str = ""
     confidence: float | None = None
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        object.__setattr__(self, "value", _freeze(self.value))
+
 
 @dataclass(frozen=True, kw_only=True)
 class ComplianceDeclaration:

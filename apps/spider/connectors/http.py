@@ -56,6 +56,8 @@ class SafeHttpClient:
         if not user_agent.strip():
             raise ValueError("user_agent is required")
 
+        self._user_agent = user_agent.strip()
+
         if callable(transport) and not isinstance(
             transport,
             httpx.BaseTransport,
@@ -68,7 +70,7 @@ class SafeHttpClient:
             pool=connect_timeout,
         )
         self._client = httpx.Client(
-            headers={"User-Agent": user_agent},
+            headers={"User-Agent": self._user_agent},
             timeout=timeout,
             transport=transport,
             follow_redirects=False,
@@ -89,8 +91,14 @@ class SafeHttpClient:
     ) -> httpx.Response:
         self._validate_url(url)
         self._wait_for_source_interval()
+        request_headers = httpx.Headers(headers)
+        request_headers["User-Agent"] = self._user_agent
         try:
-            with self._client.stream("GET", url, headers=headers) as response:
+            with self._client.stream(
+                "GET",
+                url,
+                headers=request_headers,
+            ) as response:
                 self._classify_status(response)
                 content = self._read_limited(response)
                 result = httpx.Response(
