@@ -221,6 +221,61 @@ class PublicSourceConnectorTests(SimpleTestCase):
         self.assertIn("后置证据项目", record_evidence)
         self.assertIn("010-45678901", record_evidence)
 
+    def test_normalized_fields_use_raw_evidence_after_long_prefix(self):
+        long_prefix = "前置公开说明" * 240
+        tender = TenderPublicConnector()
+        tender_html = (
+            "<article class='tender-record'>"
+            f"<p>{long_prefix}</p><dl>"
+            "<dt>项目名称</dt><dd>归一化证据项目</dd>"
+            "<dt>中标金额</dt><dd>128万元</dd>"
+            "<dt>中标日期</dt><dd>2026年03月03日</dd>"
+            "</dl></article>"
+        )
+        tender_document = tender.document_from_html(
+            "https://public.example.test/normalized-evidence",
+            tender_html,
+            observed_at=OBSERVED_AT,
+        )
+
+        tender_candidates = {}
+        for candidate in tender.extract(tender_document):
+            tender_candidates[candidate.field_name] = candidate
+
+        amount = tender_candidates["amount"]
+        tender_date = tender_candidates["tender_date"]
+        record = tender_candidates["tender_record"].value
+        self.assertEqual(amount.value, "1280000.00")
+        self.assertIn("中标金额", amount.evidence_snippet)
+        self.assertIn("128万元", amount.evidence_snippet)
+        self.assertIn("中标日期", tender_date.evidence_snippet)
+        self.assertIn("2026年03月03日", tender_date.evidence_snippet)
+        self.assertEqual(record["amount_raw"], "128万元")
+        self.assertEqual(record["date_raw"], "2026年03月03日")
+
+        registry = RegistryPublicConnector()
+        registry_html = (
+            "<main>"
+            f"<p>{long_prefix}</p><dl>"
+            "<dt>企业名称</dt><dd>日期证据企业</dd>"
+            "<dt>成立日期</dt><dd>2020年06月18日</dd>"
+            "</dl></main>"
+        )
+        registry_document = registry.document_from_html(
+            "https://public.example.test/registry-date-evidence",
+            registry_html,
+            observed_at=OBSERVED_AT,
+        )
+
+        registry_candidates = {}
+        for candidate in registry.extract(registry_document):
+            registry_candidates[candidate.field_name] = candidate
+
+        establishment = registry_candidates["establishment_date"]
+        self.assertEqual(establishment.value, date(2020, 6, 18))
+        self.assertIn("成立日期", establishment.evidence_snippet)
+        self.assertIn("2020年06月18日", establishment.evidence_snippet)
+
     def test_recruitment_extracts_signal_and_discovery_candidate(self):
         connector = RecruitmentPublicConnector()
         document = self.document(connector, "recruitment.html")

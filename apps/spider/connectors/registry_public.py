@@ -331,24 +331,30 @@ class PublicSourceConnector(Connector):
         values: Mapping[str, Any],
         *,
         evidence_snippet: str,
+        evidence_values: Mapping[str, Any] | None = None,
         confidence: float = 0.95,
     ) -> tuple[FieldCandidate, ...]:
-        return tuple(
-            FieldCandidate(
-                source_key=self.key,
-                source_url=document.source_url,
-                observed_at=document.observed_at,
-                field_name=field_name,
-                value=value,
-                evidence_snippet=self._evidence_window(
-                    evidence_snippet,
-                    value,
-                ),
-                confidence=confidence,
+        candidates = []
+        evidence_values = evidence_values or {}
+        for field_name, value in values.items():
+            if value in (None, "", (), {}):
+                continue
+            evidence_value = evidence_values.get(field_name, value)
+            candidates.append(
+                FieldCandidate(
+                    source_key=self.key,
+                    source_url=document.source_url,
+                    observed_at=document.observed_at,
+                    field_name=field_name,
+                    value=value,
+                    evidence_snippet=self._evidence_window(
+                        evidence_snippet,
+                        evidence_value,
+                    ),
+                    confidence=confidence,
+                )
             )
-            for field_name, value in values.items()
-            if value not in (None, "", (), {})
-        )
+        return tuple(candidates)
 
     @classmethod
     def _evidence_window(cls, text: str, value: Any) -> str:
@@ -438,6 +444,11 @@ class RegistryPublicConnector(PublicSourceConnector):
             "住所",
             "地址",
         )
+        establishment_date_raw = self._first(
+            labeled,
+            "成立日期",
+            "注册日期",
+        )
         values = {
             "enterprise_name": self._first(
                 labeled,
@@ -454,9 +465,7 @@ class RegistryPublicConnector(PublicSourceConnector):
             "legal_representative": legal_person,
             "legal_person": legal_person,
             "registered_capital": self._first(labeled, "注册资本"),
-            "establishment_date": self._parse_date(
-                self._first(labeled, "成立日期", "注册日期")
-            ),
+            "establishment_date": self._parse_date(establishment_date_raw),
             "address": registered_address,
             "registered_address": registered_address,
             "business_scope": self._first(labeled, "经营范围"),
@@ -465,6 +474,9 @@ class RegistryPublicConnector(PublicSourceConnector):
             document,
             values,
             evidence_snippet=soup.get_text(" ", strip=True),
+            evidence_values={
+                "establishment_date": establishment_date_raw,
+            },
         )
 
 

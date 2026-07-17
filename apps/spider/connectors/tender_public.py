@@ -73,6 +73,10 @@ class TenderPublicConnector(PublicSourceConnector):
                         "contact_email": record["contact_email"],
                     },
                     evidence_snippet=record["evidence_snippet"],
+                    evidence_values={
+                        "amount": record["amount_raw"],
+                        "tender_date": record["date_raw"],
+                    },
                 )
             )
         return tuple(candidates)
@@ -126,6 +130,7 @@ class TenderPublicConnector(PublicSourceConnector):
         )
         amount_raw = self._first(labeled, "中标金额", "成交金额", "金额")
         normalized_amount = self._normalize_amount(amount_raw)
+        date_raw = self._first(labeled, "中标日期", "公告日期", "日期")
         project_name = self._first(labeled, "项目名称", "招标项目")
         if not project_name:
             heading = block.find(("h1", "h2", "h3"))
@@ -142,9 +147,8 @@ class TenderPublicConnector(PublicSourceConnector):
             "winning_bidder": self._first(labeled, "中标单位", "供应商", "成交单位"),
             "amount": normalized_amount,
             "amount_raw": amount_raw,
-            "tender_date": self._parse_date(
-                self._first(labeled, "中标日期", "公告日期", "日期")
-            ),
+            "tender_date": self._parse_date(date_raw),
+            "date_raw": date_raw,
             "contact_name": contact["name"],
             "contact_phone": contact["phone"],
             "contact_email": contact["email"],
