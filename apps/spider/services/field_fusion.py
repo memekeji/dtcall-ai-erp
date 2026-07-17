@@ -87,9 +87,9 @@ def _display_value(field_name: str, value: Any) -> str:
         "valid_until",
     }:
         normalized = normalize_date(value)
-        return (
-            normalized.isoformat() if normalized else str(value or "").strip()
-        )
+        if normalized:
+            return normalized.isoformat()
+        return str(value or "").strip()
     return str(value or "").strip()
 
 
@@ -97,15 +97,23 @@ def _comparable_value(evidence: FieldEvidence) -> Any:
     return normalize_field_value(evidence.field_name, evidence.field_value)
 
 
-def _rank(evidence: FieldEvidence) -> tuple[int, datetime, Decimal, int]:
+def _rank(
+    evidence: FieldEvidence,
+) -> tuple[int, datetime, Decimal, str, str]:
     observed_at = evidence.observed_at
     if observed_at.tzinfo is None:
         observed_at = observed_at.replace(tzinfo=timezone.utc)
+    comparable_value = _comparable_value(evidence)
+    if isinstance(comparable_value, datetime):
+        comparable_value = comparable_value.isoformat()
+    else:
+        comparable_value = str(comparable_value)
     return (
         source_authority(evidence.document.source_key),
         observed_at,
         evidence.confidence,
-        evidence.pk,
+        evidence.document.identity_hash,
+        comparable_value,
     )
 
 
@@ -115,12 +123,13 @@ def store_field_evidence(
     candidate: FieldCandidate,
 ) -> FieldEvidence:
     field_name = canonical_field_name(candidate.field_name)
+    field_value = _display_value(field_name, candidate.value)
     evidence, _ = FieldEvidence.objects.get_or_create(
         profile=profile,
         document=document,
         field_name=field_name,
+        field_value=field_value,
         defaults={
-            "field_value": _display_value(field_name, candidate.value),
             "evidence_snippet": candidate.evidence_snippet,
             "confidence": _confidence(candidate.confidence),
             "observed_at": _database_datetime(candidate.observed_at),
@@ -147,9 +156,8 @@ def fuse_profile_fields(
 ) -> tuple[str, ...]:
     changed_fields = []
     conflicts = []
-    for field_name in sorted(
-        {canonical_field_name(name) for name in field_names}
-    ):
+    canonical_fields = {canonical_field_name(name) for name in field_names}
+    for field_name in sorted(canonical_fields):
         evidences = list(
             FieldEvidence.objects.select_related("document").filter(
                 profile=profile,

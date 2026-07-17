@@ -122,7 +122,7 @@ class AcquisitionModelTests(TestCase):
         for constraint in SourceDocument._meta.constraints:
             self.assertNotIn("source_url", constraint.fields)
 
-    def test_field_evidence_identity_does_not_index_text_value(self):
+    def test_field_evidence_identity_includes_text_value(self):
         profile = self.create_profile()
         document, observed_at = self.create_document()
         FieldEvidence.objects.create(
@@ -132,6 +132,13 @@ class AcquisitionModelTests(TestCase):
             field_value="存续",
             observed_at=observed_at,
         )
+        FieldEvidence.objects.create(
+            profile=profile,
+            document=document,
+            field_name="registration_status",
+            field_value="在营",
+            observed_at=observed_at,
+        )
 
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
@@ -139,18 +146,20 @@ class AcquisitionModelTests(TestCase):
                     profile=profile,
                     document=document,
                     field_name="registration_status",
-                    field_value="在营",
+                    field_value="存续",
                     observed_at=observed_at,
                 )
+
+        self.assertEqual(FieldEvidence.objects.count(), 2)
 
         evidence_constraint = next(
             constraint
             for constraint in FieldEvidence._meta.constraints
-            if constraint.name == "spider_evidence_field_uniq"
+            if constraint.name == "spider_evidence_value_uniq"
         )
         self.assertEqual(
             evidence_constraint.fields,
-            ("profile", "document", "field_name"),
+            ("profile", "document", "field_name", "field_value"),
         )
 
     def test_field_evidence_keeps_source_url_and_observed_time(self):
@@ -198,7 +207,7 @@ class AcquisitionModelTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "公开业务用途"):
             contact.full_clean()
 
-    def test_contact_rejects_none_public_source_url_with_validation_error(self):
+    def test_contact_rejects_none_public_source_url(self):
         contact = EnterpriseContact(
             profile=self.create_profile(),
             name="张经理",
@@ -263,7 +272,10 @@ class AcquisitionModelTests(TestCase):
             with self.subTest(values=values):
                 with self.assertRaises(IntegrityError):
                     with transaction.atomic():
-                        EnterpriseContact.objects.create(profile=profile, **values)
+                        EnterpriseContact.objects.create(
+                            profile=profile,
+                            **values,
+                        )
 
     def test_contact_database_rejects_whitespace_only_source_url(self):
         with self.assertRaises(IntegrityError):
@@ -377,11 +389,17 @@ class AcquisitionModelTests(TestCase):
         document, observed_at = self.create_document()
         invalid_instances = (
             (
-                EnterpriseProfile(name="完整度越界企业", completeness=Decimal("1.0001")),
+                EnterpriseProfile(
+                    name="完整度越界企业",
+                    completeness=Decimal("1.0001"),
+                ),
                 "completeness",
             ),
             (
-                EnterpriseProfile(name="可信度越界企业", confidence=Decimal("-0.0001")),
+                EnterpriseProfile(
+                    name="可信度越界企业",
+                    confidence=Decimal("-0.0001"),
+                ),
                 "confidence",
             ),
             (
@@ -493,10 +511,15 @@ class AcquisitionModelTests(TestCase):
         tender.save(update_fields=["amount", "updated_at"])
         tender.refresh_from_db()
         self.assertEqual(tender.amount, Decimal("120000.00"))
-        self.assertEqual(tender.source_document.source_url, document.source_url)
+        self.assertEqual(
+            tender.source_document.source_url,
+            document.source_url,
+        )
 
         profile.delete()
-        self.assertFalse(EnterpriseTender.objects.filter(pk=tender.pk).exists())
+        self.assertFalse(
+            EnterpriseTender.objects.filter(pk=tender.pk).exists()
+        )
         self.assertTrue(SourceDocument.objects.filter(pk=document.pk).exists())
 
     def test_all_relational_business_models_are_available(self):

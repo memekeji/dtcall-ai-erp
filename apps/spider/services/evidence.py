@@ -100,11 +100,9 @@ def _resolution_metadata(result: ResolutionResult) -> dict[str, Any]:
 def _result_for_existing(document: SourceDocument) -> IngestionResult:
     metadata = document.metadata.get("resolution", {})
     profile_id = metadata.get("profile_id")
-    profile = (
-        EnterpriseProfile.objects.filter(pk=profile_id).first()
-        if profile_id
-        else None
-    )
+    profile = None
+    if profile_id:
+        profile = EnterpriseProfile.objects.filter(pk=profile_id).first()
     status_value = metadata.get("status", ResolutionStatus.REVIEW.value)
     try:
         status = ResolutionStatus(status_value)
@@ -153,33 +151,18 @@ def ingest_evidence(
         or ""
     ).strip()
 
-    unsaved_document = SourceDocument(
-        source_key=fetched_document.source_key,
-        source_url=fetched_document.source_url,
-        observed_at=_database_datetime(fetched_document.observed_at),
-        content_hash=content_hash,
-        source_record_key=source_record_key,
-    )
-    identity_hash = unsaved_document.build_identity_hash()
-    existing = (
-        SourceDocument.objects.select_for_update()
-        .filter(identity_hash=identity_hash)
-        .first()
-    )
-    if existing is not None:
-        return _result_for_existing(existing)
-
-    document = SourceDocument.objects.create(
-        source_key=fetched_document.source_key,
-        source_url=fetched_document.source_url,
-        observed_at=_database_datetime(fetched_document.observed_at),
-        content_hash=content_hash,
-        source_record_key=source_record_key,
-        content_text=fetched_document.content.decode(
-            "utf-8", errors="replace"
+    document_values = {
+        "source_key": fetched_document.source_key,
+        "source_url": fetched_document.source_url,
+        "observed_at": _database_datetime(fetched_document.observed_at),
+        "content_hash": content_hash,
+        "source_record_key": source_record_key,
+        "content_text": fetched_document.content.decode(
+            "utf-8",
+            errors="replace",
         )[:10000],
-        status=SourceDocument.Status.FETCHED,
-        metadata={
+        "status": SourceDocument.Status.FETCHED,
+        "metadata": {
             **_json_value(fetched_document.metadata),
             "content_type": fetched_document.content_type,
             "content_hash": content_hash,
@@ -188,7 +171,18 @@ def ingest_evidence(
                 _candidate_metadata(candidate) for candidate in candidates
             ],
         },
+    }
+    unsaved_document = SourceDocument(**document_values)
+    identity_hash = unsaved_document.build_identity_hash()
+    document, created = SourceDocument.objects.get_or_create(
+        identity_hash=identity_hash,
+        defaults=document_values,
     )
+    if not created:
+        document = SourceDocument.objects.select_for_update().get(
+            pk=document.pk,
+        )
+        return _result_for_existing(document)
 
     identity = _identity(candidates)
     resolution = resolve_enterprise(
@@ -215,13 +209,9 @@ def ingest_evidence(
 
     conflicts: tuple[str, ...] = ()
     if profile is not None:
-        seen_fields = set()
         stored_field_names = []
         for candidate in candidates:
             field_name = canonical_field_name(candidate.field_name)
-            if field_name in seen_fields:
-                continue
-            seen_fields.add(field_name)
             store_field_evidence(profile, document, candidate)
             stored_field_names.append(field_name)
         conflicts = fuse_profile_fields(profile, stored_field_names)
@@ -231,9 +221,8 @@ def ingest_evidence(
 
     document.metadata["resolution"] = _resolution_metadata(resolution)
     document.metadata["merge_reason"] = resolution.reason
-    document.metadata["conflict_status"] = bool(
-        conflicts or resolution.hard_conflict
-    )
+    has_conflict = bool(conflicts or resolution.hard_conflict)
+    document.metadata["conflict_status"] = has_conflict
     document.metadata["conflicting_fields"] = list(conflicts)
     document.save(update_fields={"status", "metadata", "updated_at"})
 

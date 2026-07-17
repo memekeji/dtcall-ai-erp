@@ -485,8 +485,8 @@ class FieldEvidence(TimestampedModel):
         verbose_name_plural = verbose_name
         constraints = [
             models.UniqueConstraint(
-                fields=["profile", "document", "field_name"],
-                name="spider_evidence_field_uniq",
+                fields=["profile", "document", "field_name", "field_value"],
+                name="spider_evidence_value_uniq",
             ),
             models.CheckConstraint(
                 condition=models.Q(confidence__gte=0)

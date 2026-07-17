@@ -115,7 +115,8 @@ def _identity_value(identity: Mapping[str, Any], *field_names: str) -> Any:
 
 
 def _profile_score(
-    profile: EnterpriseProfile, identity: Mapping[str, Any]
+    profile: EnterpriseProfile,
+    identity: Mapping[str, Any],
 ) -> float:
     incoming_name = normalize_company_name(
         _identity_value(identity, "enterprise_name", "company_name", "name")
@@ -131,7 +132,7 @@ def _profile_score(
     )
 
     profile_name = normalize_company_name(
-        profile.normalized_name or profile.name
+        profile.normalized_name or profile.name,
     )
     score = 0.0
     if incoming_name and incoming_name == profile_name:
@@ -145,7 +146,7 @@ def _profile_score(
     ):
         score += 0.2
     if incoming_domain and incoming_domain == normalize_domain(
-        profile.filing_domain
+        profile.filing_domain,
     ):
         score = min(1.0, score + 0.1)
     return round(score, 4)
@@ -164,10 +165,8 @@ def resolve_enterprise(
 
     if incoming_code:
         for profile in profiles:
-            if (
-                normalize_credit_code(profile.unified_credit_code)
-                == incoming_code
-            ):
+            profile_code = normalize_credit_code(profile.unified_credit_code)
+            if profile_code == incoming_code:
                 return ResolutionResult(
                     status=ResolutionStatus.MATCHED,
                     profile=profile,

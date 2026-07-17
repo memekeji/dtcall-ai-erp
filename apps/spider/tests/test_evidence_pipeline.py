@@ -1,5 +1,6 @@
 import hashlib
 from datetime import date, datetime, timedelta, timezone as datetime_timezone
+from unittest.mock import patch
 
 from django.test import TestCase
 
@@ -127,16 +128,22 @@ class EvidencePipelineTests(TestCase):
         document = self._document(content=b"similar company")
         candidates = (
             self._candidate(
-                document, "enterprise_name", "上海星河科技有限公司"
+                document,
+                "enterprise_name",
+                "上海星河科技有限公司",
             ),
             self._candidate(
-                document, "registered_address", "上海市徐汇区漕溪北路8号"
+                document,
+                "registered_address",
+                "上海市徐汇区漕溪北路8号",
             ),
             self._candidate(document, "legal_person", "李四"),
         )
 
         result = ingest_evidence(
-            document, candidates, source_record_key="record-1"
+            document,
+            candidates,
+            source_record_key="record-1",
         )
 
         self.assertEqual(result.resolution.status, ResolutionStatus.REVIEW)
@@ -202,6 +209,96 @@ class EvidencePipelineTests(TestCase):
             {first.source_url, second.source_url},
         )
 
+    def test_one_document_keeps_multiple_values_for_same_canonical_field(self):
+        profile = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+            unified_credit_code="91310101MA02XYZ789",
+        )
+        document = self._document(content=b"two registered addresses")
+
+        ingest_evidence(
+            document,
+            (
+                self._candidate(
+                    document,
+                    "unified_credit_code",
+                    profile.unified_credit_code,
+                ),
+                self._candidate(
+                    document,
+                    "registered_address",
+                    "上海市浦东新区世纪大道1号",
+                ),
+                self._candidate(
+                    document,
+                    "address",
+                    "上海市徐汇区漕溪北路8号",
+                ),
+                self._candidate(
+                    document,
+                    "registered_address",
+                    "上海市浦东新区世纪大道1号",
+                ),
+            ),
+            source_record_key="company-two-addresses",
+        )
+
+        evidences = FieldEvidence.objects.filter(
+            profile=profile,
+            field_name="registered_address",
+        )
+        self.assertEqual(evidences.count(), 2)
+        self.assertEqual(
+            {item.field_value for item in evidences},
+            {
+                "上海市浦东新区世纪大道1号",
+                "上海市徐汇区漕溪北路8号",
+            },
+        )
+        self.assertTrue(all(item.is_conflicting for item in evidences))
+
+    def test_equal_rank_conflict_winner_is_independent_of_ingest_order(self):
+        def current_value(order):
+            profile = EnterpriseProfile.objects.create(
+                name="上海星河科技有限公司",
+                normalized_name="上海星河科技有限公司",
+                unified_credit_code="91310101MA02XYZ789",
+            )
+            observations = {
+                "a": (b"address-a", "上海市浦东新区世纪大道1号"),
+                "b": (b"address-b", "上海市徐汇区漕溪北路8号"),
+            }
+            for key in order:
+                content, address = observations[key]
+                document = self._document(content=content)
+                ingest_evidence(
+                    document,
+                    (
+                        self._candidate(
+                            document,
+                            "unified_credit_code",
+                            profile.unified_credit_code,
+                        ),
+                        self._candidate(
+                            document,
+                            "registered_address",
+                            address,
+                        ),
+                    ),
+                    source_record_key=f"equal-rank-{key}",
+                )
+            winner = FieldEvidence.objects.get(
+                profile=profile,
+                field_name="registered_address",
+                is_current=True,
+            ).field_value
+            profile.delete()
+            SourceDocument.objects.all().delete()
+            return winner
+
+        self.assertEqual(current_value("ab"), current_value("ba"))
+
     def test_newer_authoritative_value_becomes_current(self):
         profile = EnterpriseProfile.objects.create(
             name="上海星河科技有限公司",
@@ -223,7 +320,10 @@ class EvidencePipelineTests(TestCase):
                     website, "unified_credit_code", profile.unified_credit_code
                 ),
                 self._candidate(
-                    website, "legal_person", "李四", confidence=0.95
+                    website,
+                    "legal_person",
+                    "李四",
+                    confidence=0.95,
                 ),
             ),
             source_record_key="company-1",
@@ -237,7 +337,10 @@ class EvidencePipelineTests(TestCase):
                     profile.unified_credit_code,
                 ),
                 self._candidate(
-                    registry, "legal_person", "张三", confidence=0.9
+                    registry,
+                    "legal_person",
+                    "张三",
+                    confidence=0.9,
                 ),
             ),
             source_record_key="company-1",
@@ -268,18 +371,63 @@ class EvidencePipelineTests(TestCase):
         )
 
         first = ingest_evidence(
-            document, candidates, source_record_key="company-1"
+            document,
+            candidates,
+            source_record_key="company-1",
         )
         second = ingest_evidence(
-            document, candidates, source_record_key="company-1"
+            document,
+            candidates,
+            source_record_key="company-1",
         )
 
         self.assertFalse(first.idempotent)
         self.assertTrue(second.idempotent)
         self.assertEqual(first.document.pk, second.document.pk)
         self.assertEqual(SourceDocument.objects.count(), 1)
-        self.assertEqual(
-            FieldEvidence.objects.filter(profile=profile).count(), 2
-        )
+        evidences = FieldEvidence.objects.filter(profile=profile)
+        self.assertEqual(evidences.count(), 2)
         self.assertEqual(first.document.content_hash, document.content_hash)
         self.assertEqual(first.document.source_record_key, "company-1")
+
+    def test_concurrent_identity_winner_is_reused(self):
+        profile = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+            unified_credit_code="91310101MA02XYZ789",
+        )
+        document = self._document(content=b"concurrent registry record")
+        source_record_key = "concurrent-company-1"
+        existing = SourceDocument.objects.create(
+            source_key=document.source_key,
+            source_url=document.source_url,
+            observed_at=document.observed_at.replace(tzinfo=None),
+            content_hash=document.content_hash,
+            source_record_key=source_record_key,
+            status=SourceDocument.Status.EXTRACTED,
+            metadata={
+                "resolution": {
+                    "status": "matched",
+                    "reason": "credit_code_exact",
+                    "score": 1.0,
+                    "hard_conflict": False,
+                    "profile_id": profile.pk,
+                }
+            },
+        )
+
+        with patch.object(
+            SourceDocument.objects,
+            "get_or_create",
+            return_value=(existing, False),
+        ) as raced_get_or_create:
+            result = ingest_evidence(
+                document,
+                (),
+                source_record_key=source_record_key,
+            )
+
+        raced_get_or_create.assert_called_once()
+        self.assertTrue(result.idempotent)
+        self.assertEqual(result.document, existing)
+        self.assertEqual(SourceDocument.objects.count(), 1)
