@@ -100,6 +100,24 @@ EXTERNAL_SERVICE_ENTITY_PATTERN = re.compile(
 COMPANY_OWNERSHIP_PATTERN = re.compile(
     r"(?:本公司|我司|本企业|公司(?:自有|官方|销售|商务|业务|招聘|采购))"
 )
+OWNERSHIP_CONTEXT_TAGS = frozenset(
+    {"address", "article", "div", "li", "p", "section", "td", "th", "tr"}
+)
+OWNERSHIP_ENTITY_BRIDGES = frozenset(
+    {
+        "",
+        "的",
+        "自有",
+        "官方",
+        "销售",
+        "商务",
+        "业务",
+        "招聘",
+        "采购",
+        "旗下",
+        "旗下的",
+    }
+)
 CONTACT_PAGE_PATH_PATTERN = re.compile(
     r"(?:^|/)(?:contact(?:-us)?|contacts?|lianxi)(?:/|$)",
     re.IGNORECASE,
@@ -663,17 +681,15 @@ class WebsiteConnector(Connector):
         text = block.get_text(" ", strip=True)
         if any(marker in text for marker in EXTERNAL_OWNERSHIP_MARKERS):
             return True
-        service_entities = {
-            WebsiteConnector._normalize_site_identity(match.group("entity"))
-            for match in EXTERNAL_SERVICE_ENTITY_PATTERN.finditer(text)
-        }
-        if service_entities and not COMPANY_OWNERSHIP_PATTERN.search(text):
-            normalized_site_identity = WebsiteConnector._normalize_site_identity(
-                site_identity
-            )
-            if not normalized_site_identity or any(
-                entity_identity not in normalized_site_identity
-                for entity_identity in service_entities
+        normalized_site_identity = WebsiteConnector._normalize_site_identity(
+            site_identity
+        )
+        for entity_identity, locally_owned in (
+            WebsiteConnector._service_entity_ownerships(block)
+        ):
+            if not locally_owned and (
+                not normalized_site_identity
+                or entity_identity not in normalized_site_identity
             ):
                 return True
         website_root = registrable_domain(website_domain)
@@ -687,6 +703,60 @@ class WebsiteConnector(Connector):
             ):
                 return True
         return False
+
+    @staticmethod
+    def _service_entity_ownerships(
+        block: Tag,
+    ) -> tuple[tuple[str, bool], ...]:
+        contexts = []
+        seen_contexts = set()
+        for node in block.find_all(string=True):
+            if not EXTERNAL_SERVICE_ENTITY_PATTERN.search(str(node).strip()):
+                continue
+            context = node.parent
+            while (
+                isinstance(context, Tag)
+                and context is not block
+                and context.name not in OWNERSHIP_CONTEXT_TAGS
+            ):
+                context = context.parent
+            if not isinstance(context, Tag) or id(context) in seen_contexts:
+                continue
+            seen_contexts.add(id(context))
+            contexts.append(context)
+
+        entities = []
+        for context in contexts:
+            context_text = context.get_text(" ", strip=True)
+            for match in EXTERNAL_SERVICE_ENTITY_PATTERN.finditer(context_text):
+                ownership_matches = tuple(
+                    COMPANY_OWNERSHIP_PATTERN.finditer(
+                        context_text,
+                        0,
+                        match.start(),
+                    )
+                )
+                locally_owned = bool(
+                    COMPANY_OWNERSHIP_PATTERN.search(match.group("entity"))
+                )
+                if ownership_matches and not locally_owned:
+                    bridge = re.sub(
+                        r"[^A-Za-z0-9\u4e00-\u9fff]",
+                        "",
+                        context_text[
+                            ownership_matches[-1].end() : match.start()
+                        ],
+                    )
+                    locally_owned = bridge in OWNERSHIP_ENTITY_BRIDGES
+                entities.append(
+                    (
+                        WebsiteConnector._normalize_site_identity(
+                            match.group("entity")
+                        ),
+                        locally_owned,
+                    )
+                )
+        return tuple(entities)
 
     @classmethod
     def _site_identity_from_html(cls, content: bytes) -> str:

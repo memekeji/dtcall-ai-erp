@@ -345,6 +345,26 @@ class WebsiteConnectorTests(SimpleTestCase):
             ["4001234567"],
         )
 
+    def test_company_ownership_elsewhere_does_not_own_external_phone(self):
+        html = """
+            <html><body>
+              <div class="contact-card">
+                <p>本公司联系方式</p>
+                <p>百度地图商务合作电话：400-099-8998</p>
+              </div>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(contacts, ())
+
     def test_site_identity_elsewhere_in_block_does_not_own_external_phone(self):
         html = """
             <html><head><title>迅达物流 - 联系我们</title></head><body>
