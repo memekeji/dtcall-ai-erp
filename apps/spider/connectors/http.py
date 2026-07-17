@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import ipaddress
+import time
+from collections.abc import Callable, Iterable
+from urllib.parse import urlsplit
+
+import httpx
+
+from .base import (
+    InvalidSourceData,
+    RetryableSourceError,
+    SourceAccessRestricted,
+    SourceRateLimited,
+)
+
+
+DEFAULT_USER_AGENT = (
+    "dtcall-public-source-connector/1.0 "
+    "(compliant public-data acquisition)"
+)
+
+
+class SafeHttpClient:
+    def __init__(
+        self,
+        *,
+        source_key: str,
+        allowed_hostnames: Iterable[str],
+        connect_timeout: float = 5.0,
+        read_timeout: float = 15.0,
+        max_response_bytes: int = 5 * 1024 * 1024,
+        minimum_interval_seconds: float = 1.0,
+        user_agent: str = DEFAULT_USER_AGENT,
+        require_https: bool = True,
+        transport: httpx.BaseTransport | Callable | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if not source_key.strip():
+            raise ValueError("source_key is required")
+        self.source_key = source_key.strip()
+        self.allowed_hostnames = frozenset(
+            self._normalize_hostname(hostname)
+            for hostname in allowed_hostnames
+            if hostname and hostname.strip(".")
+        )
+        if not self.allowed_hostnames:
+            raise ValueError("at least one allowed hostname is required")
+        if connect_timeout <= 0 or read_timeout <= 0:
+            raise ValueError("connect and read timeouts must be positive")
+        if max_response_bytes <= 0:
+            raise ValueError("max_response_bytes must be positive")
+        if minimum_interval_seconds < 0:
+            raise ValueError("minimum_interval_seconds cannot be negative")
+        if not user_agent.strip():
+            raise ValueError("user_agent is required")
+
+        if callable(transport) and not isinstance(
+            transport,
+            httpx.BaseTransport,
+        ):
+            transport = httpx.MockTransport(transport)
+        timeout = httpx.Timeout(
+            connect=connect_timeout,
+            read=read_timeout,
+            write=read_timeout,
+            pool=connect_timeout,
+        )
+        self._client = httpx.Client(
+            headers={"User-Agent": user_agent},
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+        )
+        self.max_response_bytes = max_response_bytes
+        self.minimum_interval_seconds = minimum_interval_seconds
+        self.require_https = require_https
+        self._clock = clock
+        self._sleeper = sleeper
+        self._last_request_at: float | None = None
+
+    def get(
+        self,
+        url: str,
+        *,
+        expected_content_types: Iterable[str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        self._validate_url(url)
+        self._wait_for_source_interval()
+        try:
+            with self._client.stream("GET", url, headers=headers) as response:
+                self._classify_status(response)
+                content = self._read_limited(response)
+                result = httpx.Response(
+                    response.status_code,
+                    headers=response.headers,
+                    content=content,
+                    request=response.request,
+                    extensions=response.extensions,
+                )
+        except (SourceAccessRestricted, SourceRateLimited, InvalidSourceData):
+            raise
+        except RetryableSourceError:
+            raise
+        except httpx.HTTPError as exc:
+            raise RetryableSourceError(
+                f'{self.source_key} request failed: {exc}'
+            ) from exc
+
+        self._reject_access_page(result)
+        self._validate_content_type(result, expected_content_types)
+        return result
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "SafeHttpClient":
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
+
+    def _validate_url(self, url: str) -> None:
+        if not isinstance(url, str) or not url.strip():
+            raise SourceAccessRestricted("request URL is required")
+        try:
+            parsed = urlsplit(url)
+            hostname = parsed.hostname
+            parsed.port
+        except ValueError as exc:
+            raise SourceAccessRestricted(f"invalid request URL: {exc}") from exc
+
+        allowed_schemes = {"https"} if self.require_https else {"http", "https"}
+        if parsed.scheme.lower() not in allowed_schemes:
+            raise SourceAccessRestricted(
+                "source URL must use HTTPS"
+                if self.require_https
+                else "source URL must use HTTP or HTTPS"
+            )
+        if parsed.username is not None or parsed.password is not None:
+            raise SourceAccessRestricted("credentials in source URLs are forbidden")
+        if not hostname:
+            raise SourceAccessRestricted("source URL hostname is required")
+
+        normalized = self._normalize_hostname(hostname)
+        if self._is_private_hostname(normalized):
+            raise SourceAccessRestricted("private source hostnames are forbidden")
+        if not any(
+            normalized == allowed or normalized.endswith(f".{allowed}")
+            for allowed in self.allowed_hostnames
+        ):
+            raise SourceAccessRestricted(
+                f'source hostname "{normalized}" is not allowed'
+            )
+
+    def _wait_for_source_interval(self) -> None:
+        now = self._clock()
+        if self._last_request_at is not None:
+            elapsed = now - self._last_request_at
+            remaining = self.minimum_interval_seconds - elapsed
+            if remaining > 0:
+                self._sleeper(remaining)
+                now = max(self._clock(), self._last_request_at + remaining)
+        self._last_request_at = now
+
+    def _classify_status(self, response: httpx.Response) -> None:
+        status = response.status_code
+        if status == 429:
+            raise SourceRateLimited(
+                f"{self.source_key} returned HTTP 429",
+                retry_after=response.headers.get("retry-after"),
+            )
+        if status in (401, 403):
+            raise SourceAccessRestricted(
+                f"{self.source_key} requires authorization or blocks access "
+                f"(HTTP {status})"
+            )
+        if 500 <= status <= 599:
+            raise RetryableSourceError(
+                f"{self.source_key} returned HTTP {status}"
+            )
+        if 400 <= status <= 499:
+            raise InvalidSourceData(
+                f"{self.source_key} returned HTTP {status}"
+            )
+
+    def _read_limited(self, response: httpx.Response) -> bytes:
+        content_length = response.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > self.max_response_bytes:
+                    raise InvalidSourceData(
+                        f"{self.source_key} response exceeds "
+                        f"{self.max_response_bytes} bytes"
+                    )
+            except ValueError:
+                pass
+
+        chunks = []
+        size = 0
+        for chunk in response.iter_bytes():
+            size += len(chunk)
+            if size > self.max_response_bytes:
+                raise InvalidSourceData(
+                    f"{self.source_key} response exceeds "
+                    f"{self.max_response_bytes} bytes"
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    def _reject_access_page(self, response: httpx.Response) -> None:
+        content_type = response.headers.get("content-type", "").lower()
+        if "html" not in content_type:
+            return
+        text = response.text.casefold()
+        markers = (
+            "login required",
+            "sign in to continue",
+            "access denied",
+            "verify you are human",
+            "captcha",
+            "请输入验证码",
+            "安全验证",
+            "请先登录",
+            "登录后继续",
+            "访问受限",
+            "访问限制",
+        )
+        if any(marker in text for marker in markers):
+            raise SourceAccessRestricted(
+                f"{self.source_key} returned a login, CAPTCHA, or access page"
+            )
+
+    def _validate_content_type(
+        self,
+        response: httpx.Response,
+        expected_content_types: Iterable[str] | None,
+    ) -> None:
+        if expected_content_types is None:
+            return
+        expected = {
+            content_type.casefold().split(";", 1)[0].strip()
+            for content_type in expected_content_types
+        }
+        actual = (
+            response.headers.get("content-type", "")
+            .casefold()
+            .split(";", 1)[0]
+            .strip()
+        )
+        if actual not in expected:
+            raise InvalidSourceData(
+                f'{self.source_key} returned unexpected content type "{actual}"'
+            )
+
+    @staticmethod
+    def _normalize_hostname(hostname: str) -> str:
+        return hostname.strip().strip(".").casefold().encode("idna").decode("ascii")
+
+    @staticmethod
+    def _is_private_hostname(hostname: str) -> bool:
+        if hostname == "localhost" or hostname.endswith(".localhost"):
+            return True
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            return False
+        return not address.is_global

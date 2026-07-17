@@ -1,0 +1,352 @@
+from dataclasses import FrozenInstanceError
+from datetime import datetime, timezone
+
+import httpx
+from django.test import SimpleTestCase
+
+from apps.spider.connectors.base import (
+    ComplianceDeclaration,
+    Connector,
+    ConnectorCapabilities,
+    ConnectorDisabled,
+    ConnectorHealth,
+    DiscoveredCandidate,
+    FetchedDocument,
+    FieldCandidate,
+    InvalidSourceData,
+    RetryableSourceError,
+    SourceAccessRestricted,
+    SourceRateLimited,
+)
+from apps.spider.connectors.http import SafeHttpClient
+from apps.spider.connectors.registry import ConnectorRegistry
+
+
+OBSERVED_AT = datetime(2026, 7, 17, 8, 30, tzinfo=timezone.utc)
+
+
+class ExampleConnector(Connector):
+    def __init__(
+        self,
+        key="public-example",
+        *,
+        enabled=True,
+        automated_access=True,
+    ):
+        self.key = key
+        self.enabled = enabled
+        self.compliance = ComplianceDeclaration(
+            allows_automated_access=automated_access,
+            terms_url="https://example.com/terms",
+            note="Public pages may be accessed automatically.",
+        )
+
+    def discover(self, spec, cursor=None):
+        return (), None
+
+    def fetch(self, candidate):
+        return FetchedDocument(
+            source_key=self.key,
+            source_url=candidate.source_url,
+            observed_at=OBSERVED_AT,
+            content=b"example",
+        )
+
+    def extract(self, document):
+        return ()
+
+    def health_check(self):
+        return ConnectorHealth(available=True, detail="available")
+
+    def capabilities(self):
+        return ConnectorCapabilities(
+            fields=("name",),
+            regions=("CN",),
+            refresh_interval_seconds=3600,
+        )
+
+
+class ConnectorRegistryTests(SimpleTestCase):
+    def test_registry_returns_only_enabled_compliant_connectors(self):
+        enabled = ExampleConnector("enabled")
+        disabled = ExampleConnector("disabled", enabled=False)
+        restricted = ExampleConnector("restricted", automated_access=False)
+        registry = ConnectorRegistry([enabled, disabled, restricted])
+
+        self.assertEqual(registry.enabled_connectors(), (enabled,))
+
+        with self.assertRaises(ConnectorDisabled):
+            registry.get("disabled")
+        with self.assertRaises(ConnectorDisabled):
+            registry.get("restricted")
+
+    def test_duplicate_connector_keys_are_rejected(self):
+        registry = ConnectorRegistry([ExampleConnector("duplicate")])
+
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            registry.register(ExampleConnector("duplicate"))
+
+
+class ConnectorValueObjectTests(SimpleTestCase):
+    def test_result_types_require_source_identity_and_observation_time(self):
+        result_types = (
+            DiscoveredCandidate,
+            FetchedDocument,
+            FieldCandidate,
+        )
+
+        for result_type in result_types:
+            with self.subTest(result_type=result_type.__name__):
+                with self.assertRaises(TypeError):
+                    result_type()
+                for values in (
+                    {
+                        "source_key": "",
+                        "source_url": "https://example.com/item",
+                        "observed_at": OBSERVED_AT,
+                    },
+                    {
+                        "source_key": "public-example",
+                        "source_url": "",
+                        "observed_at": OBSERVED_AT,
+                    },
+                    {
+                        "source_key": "public-example",
+                        "source_url": "https://example.com/item",
+                        "observed_at": None,
+                    },
+                ):
+                    with self.assertRaises((TypeError, ValueError)):
+                        result_type(**values)
+
+    def test_result_types_are_immutable_with_isolated_read_only_metadata(self):
+        first = DiscoveredCandidate(
+            source_key="public-example",
+            source_url="https://example.com/one",
+            observed_at=OBSERVED_AT,
+        )
+        second = DiscoveredCandidate(
+            source_key="public-example",
+            source_url="https://example.com/two",
+            observed_at=OBSERVED_AT,
+        )
+
+        with self.assertRaises(FrozenInstanceError):
+            first.source_key = "changed"
+        with self.assertRaises(TypeError):
+            first.metadata["unsafe"] = True
+        self.assertEqual(dict(first.metadata), {})
+        self.assertEqual(dict(second.metadata), {})
+        self.assertIsNot(first.metadata, second.metadata)
+
+    def test_metadata_is_copied_before_becoming_read_only(self):
+        supplied = {"page": 1}
+        candidate = FieldCandidate(
+            source_key="public-example",
+            source_url="https://example.com/item",
+            observed_at=OBSERVED_AT,
+            metadata=supplied,
+        )
+
+        supplied["page"] = 2
+
+        self.assertEqual(candidate.metadata["page"], 1)
+
+    def test_connector_contract_has_typed_operations(self):
+        connector = ExampleConnector()
+
+        self.assertEqual(connector.discover({}, None), ((), None))
+        self.assertEqual(connector.extract(connector.fetch(
+            DiscoveredCandidate(
+                source_key=connector.key,
+                source_url="https://example.com/item",
+                observed_at=OBSERVED_AT,
+            )
+        )), ())
+        self.assertIsInstance(connector.health_check(), ConnectorHealth)
+        self.assertIsInstance(
+            connector.capabilities(),
+            ConnectorCapabilities,
+        )
+
+    def test_standardized_exceptions_expose_retryability(self):
+        self.assertTrue(RetryableSourceError("temporary").retryable)
+        self.assertTrue(SourceRateLimited("slow down").retryable)
+        for error in (
+            SourceAccessRestricted("login required"),
+            InvalidSourceData("invalid"),
+            ConnectorDisabled("disabled"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.assertFalse(error.retryable)
+
+
+class FakeClock:
+    def __init__(self, current=100.0):
+        self.current = current
+        self.sleeps = []
+
+    def __call__(self):
+        return self.current
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.current += seconds
+
+
+class SafeHttpClientTests(SimpleTestCase):
+    def make_client(self, handler, **overrides):
+        clock = overrides.pop("clock", FakeClock())
+        values = {
+            "source_key": "public-example",
+            "allowed_hostnames": ("example.com",),
+            "connect_timeout": 1.25,
+            "read_timeout": 3.5,
+            "max_response_bytes": 64,
+            "minimum_interval_seconds": 2.0,
+            "transport": httpx.MockTransport(handler),
+            "clock": clock,
+            "sleeper": clock.sleep,
+        }
+        values.update(overrides)
+        return SafeHttpClient(**values), clock
+
+    def test_applies_timeouts_descriptive_user_agent_and_rate_limit(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/plain"},
+                content=b"public data",
+            )
+
+        client, clock = self.make_client(handler)
+
+        first = client.get("https://example.com/one")
+        second = client.get("https://sub.example.com/two")
+
+        self.assertEqual(first.content, b"public data")
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(clock.sleeps, [2.0])
+        self.assertEqual(len(requests), 2)
+        timeout = requests[0].extensions["timeout"]
+        self.assertEqual(timeout["connect"], 1.25)
+        self.assertEqual(timeout["read"], 3.5)
+        user_agent = requests[0].headers["user-agent"].lower()
+        self.assertIn("dtcall", user_agent)
+        self.assertIn("public", user_agent)
+
+    def test_rejects_non_https_credentials_unlisted_and_private_hosts(self):
+        def fail_if_called(request):
+            self.fail(f"transport must not receive {request.url}")
+
+        client, _ = self.make_client(fail_if_called)
+
+        for url in (
+            "http://example.com/item",
+            "file:///etc/passwd",
+            "https://user:password@example.com/item",
+            "https://example.com.evil.test/item",
+            "https://127.0.0.1/item",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(SourceAccessRestricted):
+                    client.get(url)
+
+    def test_allowlist_uses_exact_host_or_true_subdomain(self):
+        seen = []
+
+        def handler(request):
+            seen.append(request.url.host)
+            return httpx.Response(200, content=b"ok")
+
+        client, _ = self.make_client(handler, minimum_interval_seconds=0)
+
+        client.get("https://example.com/item")
+        client.get("https://a.b.example.com/item")
+
+        self.assertEqual(seen, ["example.com", "a.b.example.com"])
+
+    def test_transport_clock_and_sleeper_are_injected_without_live_network(self):
+        clock = FakeClock(5.0)
+        sleeps = []
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(200, content=b"ok")
+
+        client, _ = self.make_client(
+            handler,
+            clock=clock,
+            sleeper=lambda seconds: sleeps.append(seconds),
+        )
+
+        client.get("https://example.com/one")
+        clock.current = 6.0
+        client.get("https://example.com/two")
+
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(sleeps, [1.0])
+
+    def test_classifies_retryable_status_codes(self):
+        for status, error_type in (
+            (429, SourceRateLimited),
+            (500, RetryableSourceError),
+            (503, RetryableSourceError),
+        ):
+            with self.subTest(status=status):
+                client, _ = self.make_client(
+                    lambda request, status=status: httpx.Response(
+                        status,
+                        headers={"retry-after": "12"},
+                    )
+                )
+                with self.assertRaises(error_type) as raised:
+                    client.get("https://example.com/item")
+                self.assertTrue(raised.exception.retryable)
+
+    def test_classifies_auth_statuses_and_access_pages_as_permanent(self):
+        responses = (
+            httpx.Response(401),
+            httpx.Response(403),
+            httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<html><title>Login required</title></html>",
+            ),
+            httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<html>请输入验证码后继续访问</html>",
+            ),
+        )
+
+        for response in responses:
+            with self.subTest(status=response.status_code, body=response.text):
+                client, _ = self.make_client(lambda request: response)
+                with self.assertRaises(SourceAccessRestricted) as raised:
+                    client.get("https://example.com/item")
+                self.assertFalse(raised.exception.retryable)
+
+    def test_rejects_oversized_or_unexpected_content(self):
+        oversized, _ = self.make_client(
+            lambda request: httpx.Response(200, content=b"x" * 65)
+        )
+        unexpected, _ = self.make_client(
+            lambda request: httpx.Response(
+                200,
+                headers={"content-type": "image/png"},
+                content=b"png",
+            )
+        )
+
+        with self.assertRaises(InvalidSourceData):
+            oversized.get("https://example.com/large")
+        with self.assertRaises(InvalidSourceData):
+            unexpected.get(
+                "https://example.com/data",
+                expected_content_types=("application/json",),
+            )
