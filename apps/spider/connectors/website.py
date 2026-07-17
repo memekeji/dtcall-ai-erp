@@ -663,17 +663,17 @@ class WebsiteConnector(Connector):
         text = block.get_text(" ", strip=True)
         if any(marker in text for marker in EXTERNAL_OWNERSHIP_MARKERS):
             return True
-        service_entity = EXTERNAL_SERVICE_ENTITY_PATTERN.search(text)
-        if service_entity and not COMPANY_OWNERSHIP_PATTERN.search(text):
-            entity_identity = WebsiteConnector._normalize_site_identity(
-                service_entity.group("entity")
-            )
+        service_entities = {
+            WebsiteConnector._normalize_site_identity(match.group("entity"))
+            for match in EXTERNAL_SERVICE_ENTITY_PATTERN.finditer(text)
+        }
+        if service_entities and not COMPANY_OWNERSHIP_PATTERN.search(text):
             normalized_site_identity = WebsiteConnector._normalize_site_identity(
                 site_identity
             )
-            if not normalized_site_identity or not (
-                entity_identity in normalized_site_identity
-                or normalized_site_identity in entity_identity
+            if not normalized_site_identity or any(
+                entity_identity not in normalized_site_identity
+                for entity_identity in service_entities
             ):
                 return True
         website_root = registrable_domain(website_domain)
@@ -691,12 +691,13 @@ class WebsiteConnector(Connector):
     @classmethod
     def _site_identity_from_html(cls, content: bytes) -> str:
         soup = BeautifulSoup(content, "html.parser")
-        candidates = [
-            tag.get_text(" ", strip=True)
-            for tag in soup.find_all("h1")
-        ]
+        candidates = []
         if soup.title:
             candidates.append(soup.title.get_text(" ", strip=True))
+        candidates.extend(
+            tag.get_text(" ", strip=True)
+            for tag in soup.find_all("h1")
+        )
         for candidate in candidates:
             for part in re.split(r"\s*[-_|｜]\s*", candidate):
                 normalized = cls._normalize_site_identity(part)

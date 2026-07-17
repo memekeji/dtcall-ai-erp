@@ -345,6 +345,27 @@ class WebsiteConnectorTests(SimpleTestCase):
             ["4001234567"],
         )
 
+    def test_site_identity_elsewhere_in_block_does_not_own_external_phone(self):
+        html = """
+            <html><head><title>迅达物流 - 联系我们</title></head><body>
+              <h1>迅达物流</h1>
+              <div class="contact-card">
+                <p>迅达物流官网</p>
+                <p>百度地图商务合作电话：400-099-8998</p>
+              </div>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(contacts, ())
+
     def test_official_service_industry_company_contact_is_retained(self):
         html = """
             <html><head><title>迅达物流 - 联系我们</title></head><body>
@@ -377,6 +398,32 @@ class WebsiteConnectorTests(SimpleTestCase):
                 "text/html",
                 "<html><title>迅达物流</title><body>"
                 '<h1>迅达物流</h1><a href="/contact">联系我们</a>'
+                "</body></html>",
+            ),
+            ("example.com", "/contact"): (
+                "text/html",
+                "<html><h1>联系我们</h1>"
+                "<p>迅达物流商务合作电话：400-123-4567</p></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        contacts = connector.collect({"website_url": "https://example.com/"})
+
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].value["phone"], "4001234567")
+
+    def test_homepage_title_identity_precedes_marketing_h1(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/"): (
+                "text/html",
+                "<html><title>迅达物流</title><body>"
+                '<h1>让供应链更简单</h1><a href="/contact">联系我们</a>'
                 "</body></html>",
             ),
             ("example.com", "/contact"): (
