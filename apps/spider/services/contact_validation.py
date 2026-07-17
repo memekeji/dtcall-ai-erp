@@ -3,20 +3,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import tldextract
 
-COMMON_SECOND_LEVEL_SUFFIXES = frozenset(
-    {
-        "ac.cn",
-        "com.cn",
-        "edu.cn",
-        "gov.cn",
-        "net.cn",
-        "org.cn",
-        "co.uk",
-        "org.uk",
-        "com.hk",
-        "com.tw",
-    }
+_DOMAIN_EXTRACTOR = tldextract.TLDExtract(
+    suffix_list_urls=(),
+    include_psl_private_domains=True,
 )
 EMAIL_PATTERN = re.compile(
     r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
@@ -37,14 +28,11 @@ class ContactValidationResult:
 
 
 def registrable_domain(hostname: str) -> str:
-    labels = hostname.strip().strip(".").casefold().split(".")
-    labels = [label for label in labels if label]
-    if len(labels) <= 2:
-        return ".".join(labels)
-    suffix = ".".join(labels[-2:])
-    if suffix in COMMON_SECOND_LEVEL_SUFFIXES:
-        return ".".join(labels[-3:])
-    return ".".join(labels[-2:])
+    normalized = hostname.strip().strip(".").casefold()
+    extracted = _DOMAIN_EXTRACTOR(normalized)
+    if extracted.domain and extracted.suffix:
+        return f"{extracted.domain}.{extracted.suffix}"
+    return normalized
 
 
 def validate_email(
@@ -52,7 +40,14 @@ def validate_email(
     website_domain: str | None = None,
 ) -> ContactValidationResult:
     normalized = (value or "").strip().casefold()
-    if not EMAIL_PATTERN.fullmatch(normalized):
+    local_part = normalized.partition("@")[0]
+    if (
+        not EMAIL_PATTERN.fullmatch(normalized)
+        or len(local_part) > 64
+        or local_part.startswith(".")
+        or local_part.endswith(".")
+        or ".." in local_part
+    ):
         return ContactValidationResult(
             normalized_value=normalized,
             status="invalid",

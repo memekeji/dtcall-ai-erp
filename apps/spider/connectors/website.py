@@ -228,6 +228,9 @@ class WebsiteConnector(Connector):
         soup = BeautifulSoup(document.content, "html.parser")
         for hidden in soup.select("script, style, noscript, template"):
             hidden.decompose()
+        for hidden in soup.find_all(self._is_hidden_element):
+            if hidden.parent is not None:
+                hidden.decompose()
 
         records = []
         seen_blocks = set()
@@ -427,7 +430,9 @@ class WebsiteConnector(Connector):
 
     def _contact_blocks(self, soup: BeautifulSoup) -> tuple[Tag, ...]:
         blocks = []
-        for tag in soup.find_all(("address", "article", "div", "li", "p", "tr")):
+        for tag in soup.find_all(
+            ("address", "article", "div", "li", "p", "section", "tr")
+        ):
             if not isinstance(tag, Tag):
                 continue
             text = tag.get_text(" ", strip=True)
@@ -451,7 +456,17 @@ class WebsiteConnector(Connector):
             )
             if container is not None:
                 blocks.append(container)
-        return tuple(blocks)
+        unique_blocks = tuple(dict.fromkeys(blocks))
+        return tuple(
+            block
+            for block in unique_blocks
+            if not any(
+                block in descendant.parents
+                and self._is_semantic_contact_block(descendant)
+                for descendant in unique_blocks
+                if descendant is not block
+            )
+        )
 
     def _extract_record(
         self,
@@ -542,7 +557,7 @@ class WebsiteConnector(Connector):
             return "公开商务合作联系", "sales"
         if any(marker in folded for marker in ("管理", "董事长", "总经理")):
             return "公开企业管理联系", "management"
-        if any(marker in folded for marker in ("联系", "电话", "邮箱", "email")):
+        if any(marker in folded for marker in ("联系人", "公司联系", "企业联系")):
             return "公开业务联系", "business"
         return "", "other"
 
@@ -552,6 +567,32 @@ class WebsiteConnector(Connector):
             return False
         purpose, _ = cls._public_purpose(text)
         return bool(purpose)
+
+    @staticmethod
+    def _is_hidden_element(tag: Tag) -> bool:
+        if tag.has_attr("hidden"):
+            return True
+        if str(tag.get("aria-hidden", "")).strip().casefold() == "true":
+            return True
+        declarations = {}
+        for declaration in str(tag.get("style", "")).split(";"):
+            name, separator, value = declaration.partition(":")
+            if separator:
+                declarations[name.strip().casefold()] = (
+                    value.replace("!important", "").strip().casefold()
+                )
+        return (
+            declarations.get("display") == "none"
+            or declarations.get("visibility") in {"hidden", "collapse"}
+        )
+
+    @staticmethod
+    def _is_semantic_contact_block(tag: Tag) -> bool:
+        classes = " ".join(str(item) for item in tag.get("class", ()))
+        return bool(
+            EXPLICIT_CONTACT_CLASS.search(classes)
+            or POSITION_PATTERN.search(tag.get_text(" ", strip=True))
+        )
 
     @staticmethod
     def _deduplicate_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -112,6 +112,41 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertNotIn(("www.example.com", "/private/partners"), site.requests)
         self.assertFalse(any(host == "vendor.invalid" for host, _ in site.requests))
 
+    def test_private_suffix_tenants_are_not_treated_as_the_same_site(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("tenant.github.io", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("tenant.github.io", "/"): (
+                "text/html",
+                '<html><body><a href="https://evil.github.io/contact">'
+                "联系我们</a></body></html>",
+            ),
+            ("evil.github.io", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("evil.github.io", "/contact"): (
+                "text/html",
+                "<html><body>cross tenant</body></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=4, max_depth=1)
+
+        candidates, _ = connector.discover(
+            {"website_url": "https://tenant.github.io/"}
+        )
+
+        self.assertEqual(
+            [candidate.source_url for candidate in candidates],
+            ["https://tenant.github.io/"],
+        )
+        self.assertFalse(
+            any(host == "evil.github.io" for host, _ in site.requests)
+        )
+
     def test_bounds_depth_obeys_robots_and_skips_non_html(self):
         site = OfflineWebsite()
         content_type, homepage = site.pages[("example.com", "/")]
@@ -182,7 +217,7 @@ class WebsiteConnectorTests(SimpleTestCase):
         contacts = connector.collect({"website_url": "https://example.com/"})
         values = [dict(candidate.value) for candidate in contacts]
 
-        self.assertEqual(len(values), 3)
+        self.assertEqual(len(values), 4)
         zhang = next(value for value in values if value["name"] == "张伟")
         self.assertEqual(zhang["position"], "销售总监")
         self.assertEqual(zhang["email"], "sales@example.com")
@@ -197,6 +232,11 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(li_na["position"], "市场总监")
         self.assertEqual(li_na["email"], "li.na@example.com")
         self.assertEqual(li_na["phone"], "01088886666")
+
+        chen_hao = next(value for value in values if value["name"] == "陈浩")
+        self.assertEqual(chen_hao["position"], "技术总监")
+        self.assertEqual(chen_hao["email"], "chen.hao@example.com")
+        self.assertEqual(chen_hao["phone"], "02161234567")
 
         all_text = repr(values)
         self.assertNotIn("hidden@example.com", all_text)
@@ -229,6 +269,61 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(contacts[0].value["phone"], "02161234567")
         self.assertEqual(contacts[0].value["position"], "人力资源经理")
 
+    def test_hidden_dom_contacts_are_excluded(self):
+        html = """
+            <html><body>
+              <div hidden><p>隐藏销售 隐藏销售经理 hidden@example.com</p></div>
+              <div aria-hidden="true">
+                <p>无障碍隐藏销售经理 aria-hidden@example.com</p>
+              </div>
+              <div style="display: none">
+                <p>样式隐藏销售经理 display-none@example.com</p>
+              </div>
+              <div style="VISIBILITY:hidden">
+                <p>不可见销售经理 visibility-hidden@example.com</p>
+              </div>
+              <div><p>公开销售 王明 销售经理 visible@example.com</p></div>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(
+            [candidate.value["email"] for candidate in contacts],
+            ["visible@example.com"],
+        )
+
+    def test_only_explicit_business_purpose_phones_become_contacts(self):
+        html = """
+            <html><body>
+              <p>百度地图客服电话：400-099-8998</p>
+              <p>公司销售电话：400-123-4567</p>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(
+            [candidate.value["phone"] for candidate in contacts],
+            ["4001234567"],
+        )
+        self.assertEqual(
+            contacts[0].value["public_purpose"],
+            "公开商务合作联系",
+        )
+
 
 class ContactValidationTests(SimpleTestCase):
     def test_email_checks_syntax_and_relationship_without_dropping_uncertainty(self):
@@ -240,6 +335,18 @@ class ContactValidationTests(SimpleTestCase):
         self.assertEqual(related.status, "verified")
         self.assertEqual(unrelated.status, "unverified")
         self.assertEqual(malformed.status, "invalid")
+
+    def test_email_rejects_invalid_local_part_dot_placement(self):
+        for value in (
+            ".sales@example.com",
+            "sales.@example.com",
+            "sales..team@example.com",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    validate_email(value, "www.example.com").status,
+                    "invalid",
+                )
 
     def test_chinese_phone_validation_normalizes_supported_formats(self):
         mobile = validate_cn_phone("+86 138-0013-8000")
