@@ -7,6 +7,10 @@ from django.core.exceptions import ValidationError
 
 class AcquisitionSpecParser:
     VERSION = 1
+    MAX_EMPLOYEE_MIN = 10_000_000
+    MAX_WITHIN_YEARS = 100
+    MAX_LIST_ITEMS = 20
+    MAX_INDUSTRY_TERM_LENGTH = 100
 
     REGION_ALIASES = {
         "北京市": "北京",
@@ -152,7 +156,7 @@ class AcquisitionSpecParser:
 
     SIGNAL_ALIASES = (
         ("tender", ("招投标", "招标", "投标", "中标")),
-        ("recruitment", ("招聘", "招工", "岗位")),
+        ("recruitment", ("招聘", "招工")),
         ("icp", ("ICP备案", "ICP", "网站备案", "备案信息")),
         ("website", ("官方网站", "官网", "企业网站", "网站")),
         ("contact", ("联系人", "联系方式", "联系电话", "邮箱", "手机", "微信")),
@@ -169,13 +173,47 @@ class AcquisitionSpecParser:
     )
 
     EMPLOYEE_PATTERNS = (
-        re.compile(r"(?:员工|职工|人员|参保人数|企业规模)\s*(\d+)\s*(?:人|名)?\s*(?:及以上|以上|起|或以上|\+)", re.I),
-        re.compile(r"(?:员工|职工|人员|参保人数|企业规模)\s*(?:不少于|至少|不低于|大于等于)\s*(\d+)\s*(?:人|名)?", re.I),
-        re.compile(r"(?:不少于|至少|不低于|大于等于)\s*(\d+)\s*(?:人|名)\s*(?:员工|职工|人员)?", re.I),
-        re.compile(r"(\d+)\s*(?:人|名)\s*(?:及以上|以上|起|或以上|\+)", re.I),
+        re.compile(r"(?:员工|职工|人员|参保人数|企业规模)\s*([0-9]+)\s*(?:人|名)?\s*(?:及以上|以上|起|或以上|\+)", re.I),
+        re.compile(r"(?:员工|职工|人员|参保人数|企业规模)\s*(?:不少于|至少|不低于|大于等于)\s*([0-9]+)\s*(?:人|名)?", re.I),
+        re.compile(r"(?:不少于|至少|不低于|大于等于)\s*([0-9]+)\s*(?:人|名)\s*(?:员工|职工|人员)?", re.I),
+        re.compile(r"([0-9]+)\s*(?:人|名)\s*(?:及以上|以上|起|或以上|\+)", re.I),
     )
     RECENT_YEARS_PATTERN = re.compile(
-        r"(?:近|最近)\s*([一二两三四五六七八九十\d]+)\s*年"
+        r"(?:近|最近)\s*([一二两三四五六七八九十0-9]+)\s*年"
+    )
+    CLAUSE_SEPARATOR_PATTERN = re.compile(r"[，,。；;、\r\n]+")
+    NEGATION_PATTERN = re.compile(
+        r"(?:不需要|无需|不要|不要求|不含|排除|没有|无)[^，,。；;、]{0,8}$"
+    )
+    REGION_FALSE_POSITIVE_SUFFIXES = (
+        "大道",
+        "公路",
+        "街道",
+        "路",
+        "街",
+        "道",
+        "巷",
+        "弄",
+    )
+    SENSITIVE_TEXT_MARKERS = (
+        "api_key",
+        "api-key",
+        "apikey",
+        "sk-",
+        "token",
+        "secret",
+        "password",
+        "authorization",
+        "access_key",
+        "access-key",
+        "client_secret",
+        "client-secret",
+        "credential",
+        "bearer ",
+    )
+    CREDENTIAL_ASSIGNMENT_PATTERN = re.compile(
+        r"(?:^|[\s;&?])(?:key|client[_-]?id|private[_-]?key)\s*[:=]",
+        re.I,
     )
     CHINESE_DIGITS = {
         "一": 1,
@@ -199,7 +237,7 @@ class AcquisitionSpecParser:
             raise ValidationError("目标客户描述不能为空。")
 
         normalized_target = target.strip()
-        spec = self._parse_rules(normalized_target)
+        spec = self._validate_spec(self._parse_rules(normalized_target))
         if self.ai_enricher is None:
             return spec
 
@@ -211,26 +249,38 @@ class AcquisitionSpecParser:
                 spec["ai_enriched"] = True
         except Exception:
             return spec
-        return spec
+        return self._validate_spec(spec)
 
     def _parse_rules(self, target):
-        recent_years = self._extract_recent_years(target)
         signals = []
-        for signal_type, aliases in self.SIGNAL_ALIASES:
-            if any(alias.lower() in target.lower() for alias in aliases):
+        signal_types = set()
+        contact_channels = []
+        clauses = [
+            clause.strip()
+            for clause in self.CLAUSE_SEPARATOR_PATTERN.split(target)
+            if clause.strip()
+        ]
+        for clause in clauses:
+            recent_years = self._extract_recent_years(clause)
+            for signal_type, aliases in self.SIGNAL_ALIASES:
+                if signal_type in signal_types:
+                    continue
+                if not self._contains_positive_alias(clause, aliases):
+                    continue
                 signal = {"type": signal_type}
                 if recent_years is not None:
                     signal["within_years"] = recent_years
                 signals.append(signal)
-
-        contact_channels = [
-            channel
-            for channel, aliases in self.CONTACT_CHANNEL_ALIASES
-            if any(alias in target for alias in aliases)
-        ]
-        requires_contact = any(
-            signal["type"] == "contact" for signal in signals
-        )
+                signal_types.add(signal_type)
+                if signal_type == "contact":
+                    for channel, channel_aliases in self.CONTACT_CHANNEL_ALIASES:
+                        if (
+                            channel not in contact_channels
+                            and self._contains_positive_alias(
+                                clause, channel_aliases
+                            )
+                        ):
+                            contact_channels.append(channel)
 
         return {
             "version": self.VERSION,
@@ -241,7 +291,7 @@ class AcquisitionSpecParser:
             "employee_min": self._extract_employee_min(target),
             "signals": signals,
             "contact_requirement": {
-                "required": requires_contact,
+                "required": "contact" in signal_types,
                 "channels": contact_channels,
             },
             "ai_enriched": False,
@@ -250,9 +300,11 @@ class AcquisitionSpecParser:
     def _extract_regions(self, target):
         matches = []
         for alias, canonical in self.REGION_ALIASES.items():
-            start = target.find(alias)
-            if start >= 0:
-                matches.append((start, -len(alias), canonical))
+            for match in re.finditer(re.escape(alias), target):
+                suffix = target[match.end():]
+                if suffix.startswith(self.REGION_FALSE_POSITIVE_SUFFIXES):
+                    continue
+                matches.append((match.start(), -len(alias), canonical))
 
         regions = []
         for _, _, canonical in sorted(matches):
@@ -263,7 +315,13 @@ class AcquisitionSpecParser:
     def _extract_employee_min(self, target):
         matches = []
         for pattern in self.EMPLOYEE_PATTERNS:
-            matches.extend(int(value) for value in pattern.findall(target))
+            for value in pattern.findall(target):
+                employee_min = self._safe_bounded_int(
+                    value,
+                    self.MAX_EMPLOYEE_MIN,
+                )
+                if employee_min is not None:
+                    matches.append(employee_min)
         return max(matches) if matches else None
 
     def _extract_recent_years(self, target):
@@ -272,10 +330,43 @@ class AcquisitionSpecParser:
             return None
         value = match.group(1)
         if value.isdigit():
-            years = int(value)
+            years = self._safe_bounded_int(value, self.MAX_WITHIN_YEARS)
         else:
             years = self._parse_chinese_number(value)
-        return years if years and years > 0 else None
+        return self._validate_bounded_int(years, self.MAX_WITHIN_YEARS)
+
+    @classmethod
+    def _safe_bounded_int(cls, value, maximum):
+        if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+            return None
+        if len(value) > len(str(maximum)):
+            return None
+        return cls._validate_bounded_int(int(value), maximum)
+
+    @staticmethod
+    def _validate_bounded_int(value, maximum):
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 0 < value <= maximum
+        ):
+            return None
+        return value
+
+    def _contains_positive_alias(self, clause, aliases):
+        lowered_clause = clause.lower()
+        for alias in aliases:
+            lowered_alias = alias.lower()
+            start = 0
+            while True:
+                index = lowered_clause.find(lowered_alias, start)
+                if index < 0:
+                    break
+                prefix = clause[max(0, index - 16):index]
+                if not self.NEGATION_PATTERN.search(prefix):
+                    return True
+                start = index + len(lowered_alias)
+        return False
 
     def _parse_chinese_number(self, value):
         if value in self.CHINESE_DIGITS:
@@ -295,19 +386,17 @@ class AcquisitionSpecParser:
         if regions:
             validated["regions"] = regions
 
-        industry_terms = self._validate_string_list(
-            payload.get("industry_terms"),
-            max_length=100,
+        industry_terms = self._validate_industry_terms(
+            payload.get("industry_terms")
         )
         if industry_terms:
             validated["industry_terms"] = industry_terms
 
-        employee_min = payload.get("employee_min")
-        if (
-            isinstance(employee_min, int)
-            and not isinstance(employee_min, bool)
-            and 0 < employee_min <= 10_000_000
-        ):
+        employee_min = self._validate_bounded_int(
+            payload.get("employee_min"),
+            self.MAX_EMPLOYEE_MIN,
+        )
+        if employee_min is not None:
             validated["employee_min"] = employee_min
 
         signals = self._validate_signals(payload.get("signals"))
@@ -333,6 +422,31 @@ class AcquisitionSpecParser:
             raise ValueError("AI enrichment must be a JSON object")
         return raw_result
 
+    def _validate_spec(self, value):
+        if not isinstance(value, dict):
+            value = {}
+
+        contact = self._validate_contact_requirement(
+            value.get("contact_requirement")
+        )
+        return {
+            "version": self.VERSION,
+            "regions": self._validate_regions(value.get("regions")),
+            "industry_terms": self._validate_industry_terms(
+                value.get("industry_terms")
+            ),
+            "employee_min": self._validate_bounded_int(
+                value.get("employee_min"),
+                self.MAX_EMPLOYEE_MIN,
+            ),
+            "signals": self._validate_signals(value.get("signals")),
+            "contact_requirement": {
+                "required": contact.get("required", False),
+                "channels": contact.get("channels", []),
+            },
+            "ai_enriched": value.get("ai_enriched") is True,
+        }
+
     def _validate_regions(self, value):
         regions = self._validate_string_list(value, max_length=32)
         canonical_regions = []
@@ -342,12 +456,42 @@ class AcquisitionSpecParser:
                 canonical_regions.append(canonical)
         return canonical_regions
 
-    @staticmethod
-    def _validate_string_list(value, max_length):
+    def _validate_industry_terms(self, value):
+        if not isinstance(value, list):
+            return []
+        terms = []
+        for item in value:
+            if len(terms) >= self.MAX_LIST_ITEMS:
+                break
+            if not isinstance(item, str):
+                continue
+            item = item.strip()
+            if (
+                not item
+                or len(item) > self.MAX_INDUSTRY_TERM_LENGTH
+                or item in terms
+                or not self._is_safe_industry_term(item)
+            ):
+                continue
+            terms.append(item)
+        return terms
+
+    def _is_safe_industry_term(self, value):
+        lowered = value.casefold()
+        return (
+            not any(
+                marker in lowered for marker in self.SENSITIVE_TEXT_MARKERS
+            )
+            and self.CREDENTIAL_ASSIGNMENT_PATTERN.search(value) is None
+        )
+
+    def _validate_string_list(self, value, max_length):
         if not isinstance(value, list):
             return []
         validated = []
         for item in value:
+            if len(validated) >= self.MAX_LIST_ITEMS:
+                break
             if not isinstance(item, str):
                 continue
             item = item.strip()
@@ -361,6 +505,8 @@ class AcquisitionSpecParser:
             return []
         signals = []
         for item in value:
+            if len(signals) >= self.MAX_LIST_ITEMS:
+                break
             if not isinstance(item, dict) or item.get("type") not in self.SIGNAL_TYPES:
                 continue
             signal = {"type": item["type"]}
@@ -369,7 +515,7 @@ class AcquisitionSpecParser:
                 if (
                     not isinstance(within_years, int)
                     or isinstance(within_years, bool)
-                    or not 0 < within_years <= 100
+                    or not 0 < within_years <= self.MAX_WITHIN_YEARS
                 ):
                     continue
                 signal["within_years"] = within_years
@@ -389,7 +535,7 @@ class AcquisitionSpecParser:
                 for channel in value["channels"]
                 if isinstance(channel, str)
                 and channel in self.CONTACT_CHANNELS
-            ]
+            ][:self.MAX_LIST_ITEMS]
             validated["channels"] = list(dict.fromkeys(channels))
         return validated
 
