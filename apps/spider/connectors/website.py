@@ -4,14 +4,16 @@ import hashlib
 import heapq
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
 from itertools import count
+from threading import Lock, RLock
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
 from bs4 import BeautifulSoup, Tag
+from protego import Protego
 
 from apps.spider.services.contact_validation import (
     registrable_domain,
@@ -28,12 +30,16 @@ from .base import (
     FetchedDocument,
     FieldCandidate,
     InvalidSourceData,
+    RetryableSourceError,
     SourceAccessRestricted,
 )
 from .http import DEFAULT_USER_AGENT, SafeHttpClient
 
 
 HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
+MAX_ROBOTS_REDIRECTS = 3
+PENDING_LINK_FACTOR = 4
+ROBOTS_DISALLOW_ALL = "User-agent: *\nDisallow: /\n"
 LINK_HINTS = (
     ("contact", "联系", "商务", "销售"),
     ("about", "关于"),
@@ -139,6 +145,15 @@ COMPANY_SUFFIX_PATTERN = re.compile(
 )
 
 
+@dataclass
+class _WebsiteSession:
+    domain: str
+    client: SafeHttpClient
+    document_cache: dict[str, FetchedDocument] = dataclass_field(default_factory=dict)
+    robots: dict[str, Protego] = dataclass_field(default_factory=dict)
+    lock: Any = dataclass_field(default_factory=RLock, repr=False)
+
+
 class WebsiteConnector(Connector):
     key = "website"
     enabled = True
@@ -169,10 +184,8 @@ class WebsiteConnector(Connector):
         self._minimum_interval_seconds = minimum_interval_seconds
         self._user_agent = user_agent
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._client: SafeHttpClient | None = None
-        self._document_cache: dict[str, FetchedDocument] = {}
-        self._robots: dict[str, RobotFileParser] = {}
-        self._allowed_domain = ""
+        self._sessions: dict[str, _WebsiteSession] = {}
+        self._sessions_lock = Lock()
 
     def discover(
         self,
@@ -181,25 +194,33 @@ class WebsiteConnector(Connector):
     ) -> tuple[tuple[DiscoveredCandidate, ...], Any]:
         del cursor
         start_url = self._start_url(spec)
-        self._reset_for_domain(registrable_domain(urlsplit(start_url).hostname or ""))
-        if not self._robots_allowed(start_url):
+        session = self._session_for_domain(
+            registrable_domain(urlsplit(start_url).hostname or "")
+        )
+        if not self._robots_allowed(session, start_url):
             return (), None
 
-        spec_identity = self._normalize_site_identity(
-            str(spec.get("company_name", ""))
-        )
+        spec_identity = self._normalize_site_identity(str(spec.get("company_name", "")))
         homepage = self._request_document(
+            session,
             start_url,
             depth=0,
             site_identity=spec_identity,
         )
-        site_identity = spec_identity or str(
-            homepage.metadata.get("site_identity", "")
-        )
-        canonical_url = self._canonical_url(homepage) or start_url
+        site_identity = spec_identity or str(homepage.metadata.get("site_identity", ""))
+        canonical_url = self._canonical_url(homepage, session.domain) or start_url
         canonical_domain = urlsplit(canonical_url).hostname or ""
-        canonical_origin = self._origin(canonical_url)
-        self._robots_allowed(canonical_url)
+        canonical_parts = urlsplit(canonical_url)
+        source_parts = urlsplit(homepage.source_url)
+        homepage_link_base = urlunsplit(
+            (
+                canonical_parts.scheme,
+                canonical_parts.netloc,
+                source_parts.path,
+                source_parts.query,
+                "",
+            )
+        )
         homepage = self.document_from_html(
             homepage.source_url,
             homepage.content,
@@ -208,7 +229,8 @@ class WebsiteConnector(Connector):
             depth=0,
             site_identity=site_identity,
         )
-        self._document_cache[homepage.source_url] = homepage
+        with session.lock:
+            session.document_cache[homepage.source_url] = homepage
 
         documents = [homepage]
         attempted = 1
@@ -219,18 +241,23 @@ class WebsiteConnector(Connector):
             pending,
             queued,
             homepage,
-            base_url=canonical_origin + "/",
+            base_url=homepage_link_base,
             depth=1,
             sequence=sequence,
+            pending_limit=self.max_pages * PENDING_LINK_FACTOR,
+            allowed_domain=session.domain,
         )
 
         while pending and attempted < self.max_pages:
             _, _, depth, url = heapq.heappop(pending)
-            if depth > self.max_depth or not self._robots_allowed(url):
+            if depth > self.max_depth:
                 continue
             attempted += 1
+            if not self._robots_allowed(session, url):
+                continue
             try:
                 document = self._request_document(
+                    session,
                     url,
                     depth=depth,
                     canonical_domain=canonical_domain,
@@ -247,6 +274,8 @@ class WebsiteConnector(Connector):
                     base_url=document.source_url,
                     depth=depth + 1,
                     sequence=sequence,
+                    pending_limit=self.max_pages * PENDING_LINK_FACTOR,
+                    allowed_domain=session.domain,
                 )
 
         candidates = tuple(
@@ -262,18 +291,17 @@ class WebsiteConnector(Connector):
         return candidates, None
 
     def fetch(self, candidate: DiscoveredCandidate) -> FetchedDocument:
-        cached = self._document_cache.get(candidate.source_url)
-        if cached is not None:
-            return cached
-        if self._client is None:
-            hostname = urlsplit(candidate.source_url).hostname or ""
-            self._reset_for_domain(registrable_domain(hostname))
+        hostname = urlsplit(candidate.source_url).hostname or ""
+        session = self._session_for_domain(registrable_domain(hostname))
+        with session.lock:
+            cached = session.document_cache.get(candidate.source_url)
+            if cached is not None:
+                return cached
         return self._request_document(
+            session,
             candidate.source_url,
             depth=int(candidate.metadata.get("depth", 0)),
-            canonical_domain=str(
-                candidate.metadata.get("canonical_domain", "")
-            ),
+            canonical_domain=str(candidate.metadata.get("canonical_domain", "")),
             site_identity=str(candidate.metadata.get("site_identity", "")),
         )
 
@@ -381,37 +409,42 @@ class WebsiteConnector(Connector):
         )
 
     def close(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None
+        with self._sessions_lock:
+            sessions = tuple(self._sessions.values())
+            self._sessions = {}
+        for session in sessions:
+            session.client.close()
 
-    def _reset_for_domain(self, domain: str) -> None:
+    def _session_for_domain(self, domain: str) -> _WebsiteSession:
         if not domain:
             raise SourceAccessRestricted("website hostname is required")
-        self.close()
-        self._allowed_domain = domain
-        self._document_cache = {}
-        self._robots = {}
-        self._client = SafeHttpClient(
-            source_key=self.key,
-            allowed_hostnames=(domain,),
-            minimum_interval_seconds=self._minimum_interval_seconds,
-            user_agent=self._user_agent,
-            transport=self._transport,
-            resolver=self._resolver,
-        )
+        with self._sessions_lock:
+            session = self._sessions.get(domain)
+            if session is None:
+                session = _WebsiteSession(
+                    domain=domain,
+                    client=SafeHttpClient(
+                        source_key=self.key,
+                        allowed_hostnames=(domain,),
+                        minimum_interval_seconds=self._minimum_interval_seconds,
+                        user_agent=self._user_agent,
+                        transport=self._transport,
+                        resolver=self._resolver,
+                    ),
+                )
+                self._sessions[domain] = session
+            return session
 
     def _request_document(
         self,
+        session: _WebsiteSession,
         url: str,
         *,
         depth: int,
         canonical_domain: str = "",
         site_identity: str = "",
     ) -> FetchedDocument:
-        if self._client is None:
-            raise RuntimeError("website client is not initialized")
-        response = self._client.get(
+        response = session.client.get(
             url,
             expected_content_types=HTML_CONTENT_TYPES,
         )
@@ -423,30 +456,63 @@ class WebsiteConnector(Connector):
             depth=depth,
             site_identity=site_identity,
         )
-        self._document_cache[document.source_url] = document
+        with session.lock:
+            session.document_cache[document.source_url] = document
         return document
 
-    def _robots_allowed(self, url: str) -> bool:
+    def _robots_allowed(self, session: _WebsiteSession, url: str) -> bool:
         origin = self._origin(url)
-        parser = self._robots.get(origin)
-        if parser is None:
-            parser = RobotFileParser()
-            parser.set_url(origin + "/robots.txt")
-            try:
-                if self._client is None:
-                    raise RuntimeError("website client is not initialized")
-                response = self._client.get(
-                    parser.url,
-                    expected_content_types=("text/plain", "text/html"),
-                )
-            except InvalidSourceData:
-                parser.parse([])
-            else:
-                parser.parse(response.text.splitlines())
-            self._robots[origin] = parser
-        return parser.can_fetch(self._user_agent, url)
+        with session.lock:
+            parser = session.robots.get(origin)
+            if parser is None:
+                parser = Protego.parse(self._fetch_robots_rules(session, origin))
+                session.robots[origin] = parser
+        return parser.can_fetch(url, self._user_agent)
 
-    def _canonical_url(self, document: FetchedDocument) -> str:
+    def _fetch_robots_rules(
+        self,
+        session: _WebsiteSession,
+        origin: str,
+    ) -> str:
+        current_url = origin + "/robots.txt"
+        seen = {current_url}
+        for redirect_count in range(MAX_ROBOTS_REDIRECTS + 1):
+            try:
+                response = session.client.get(current_url)
+            except InvalidSourceData:
+                return ""
+            except (RetryableSourceError, SourceAccessRestricted):
+                return ROBOTS_DISALLOW_ALL
+
+            if 200 <= response.status_code < 300:
+                return response.text
+            if not 300 <= response.status_code < 400:
+                return ROBOTS_DISALLOW_ALL
+            if redirect_count == MAX_ROBOTS_REDIRECTS:
+                return ROBOTS_DISALLOW_ALL
+
+            location = response.headers.get("location", "").strip()
+            try:
+                target = self._normalize_url(urljoin(current_url, location))
+            except (SourceAccessRestricted, ValueError):
+                return ROBOTS_DISALLOW_ALL
+            parsed = urlsplit(target)
+            if (
+                not location
+                or parsed.scheme != "https"
+                or registrable_domain(parsed.hostname or "") != session.domain
+                or target in seen
+            ):
+                return ROBOTS_DISALLOW_ALL
+            seen.add(target)
+            current_url = target
+        return ROBOTS_DISALLOW_ALL
+
+    def _canonical_url(
+        self,
+        document: FetchedDocument,
+        allowed_domain: str,
+    ) -> str:
         soup = BeautifulSoup(document.content, "html.parser")
         canonical = soup.find(
             "link",
@@ -460,7 +526,7 @@ class WebsiteConnector(Connector):
         parsed = urlsplit(candidate)
         if (
             parsed.scheme != "https"
-            or registrable_domain(parsed.hostname or "") != self._allowed_domain
+            or registrable_domain(parsed.hostname or "") != allowed_domain
         ):
             return ""
         return candidate
@@ -474,22 +540,37 @@ class WebsiteConnector(Connector):
         base_url: str,
         depth: int,
         sequence: count,
+        pending_limit: int,
+        allowed_domain: str,
     ) -> None:
         soup = BeautifulSoup(document.content, "html.parser")
+        link_base_url = base_url
+        base = soup.find("base", href=True)
+        if isinstance(base, Tag):
+            try:
+                candidate_base = self._normalize_url(
+                    urljoin(base_url, str(base["href"]).strip())
+                )
+            except (SourceAccessRestricted, ValueError):
+                candidate_base = ""
+            parsed_base = urlsplit(candidate_base)
+            if (
+                parsed_base.scheme == "https"
+                and registrable_domain(parsed_base.hostname or "") == allowed_domain
+            ):
+                link_base_url = candidate_base
         for anchor in soup.find_all("a", href=True):
             href = str(anchor["href"]).strip()
             if href.casefold().startswith(("mailto:", "tel:", "javascript:")):
                 continue
-            url = self._normalize_url(urljoin(base_url, href))
+            url = self._normalize_url(urljoin(link_base_url, href))
             parsed = urlsplit(url)
             if (
                 parsed.scheme != "https"
-                or registrable_domain(parsed.hostname or "") != self._allowed_domain
+                or registrable_domain(parsed.hostname or "") != allowed_domain
                 or self._has_non_html_extension(parsed.path)
                 or url in queued
             ):
-                continue
-            if not self._robots_allowed(url):
                 continue
             queued.add(url)
             priority = self._link_priority(anchor.get_text(" ", strip=True), url)
@@ -497,6 +578,11 @@ class WebsiteConnector(Connector):
                 pending,
                 (priority, next(sequence), depth, url),
             )
+            if len(pending) > pending_limit:
+                dropped = max(pending)
+                pending.remove(dropped)
+                heapq.heapify(pending)
+                queued.remove(dropped[3])
 
     def _contact_blocks(
         self,
@@ -519,9 +605,7 @@ class WebsiteConnector(Connector):
             )
             explicit = bool(EXPLICIT_CONTACT_CLASS.search(classes))
             if has_contact_value and (
-                explicit
-                or self._has_business_context(text)
-                or allow_page_fallback
+                explicit or self._has_business_context(text) or allow_page_fallback
             ):
                 blocks.append(tag)
         for anchor in soup.find_all("a", href=re.compile(r"^(?:mailto|tel):", re.I)):
@@ -542,6 +626,8 @@ class WebsiteConnector(Connector):
             if not any(
                 block in descendant.parents
                 and self._is_semantic_contact_block(descendant)
+                and self._contact_channel_values(block)
+                <= self._contact_channel_values(descendant)
                 for descendant in unique_blocks
                 if descendant is not block
             )
@@ -559,7 +645,6 @@ class WebsiteConnector(Connector):
         site_identity = str(document.metadata.get("site_identity", ""))
         if not text or self._has_external_service_ownership(
             block,
-            canonical_domain,
             site_identity,
         ):
             return None
@@ -596,9 +681,11 @@ class WebsiteConnector(Connector):
         status = (
             "invalid"
             if statuses and all(item == "invalid" for item in statuses)
-            else "unverified"
-            if any(item != "verified" for item in statuses) or not statuses
-            else "verified"
+            else (
+                "unverified"
+                if any(item != "verified" for item in statuses) or not statuses
+                else "verified"
+            )
         )
         evidence = re.sub(r"\s+", " ", text).strip()[:500]
         return {
@@ -623,7 +710,9 @@ class WebsiteConnector(Connector):
         if position_match is None:
             return ""
         prefix = text[: position_match.start()].strip()
-        chinese_names = re.findall(r"(?<![\u4e00-\u9fff])[\u4e00-\u9fff]{2,4}(?![\u4e00-\u9fff])", prefix)
+        chinese_names = re.findall(
+            r"(?<![\u4e00-\u9fff])[\u4e00-\u9fff]{2,4}(?![\u4e00-\u9fff])", prefix
+        )
         if chinese_names:
             return chinese_names[-1]
         english_names = re.findall(
@@ -663,8 +752,7 @@ class WebsiteConnector(Connector):
     ) -> tuple[str, str] | None:
         path = urlsplit(source_url).path
         headings = " ".join(
-            tag.get_text(" ", strip=True)
-            for tag in soup.find_all(("title", "h1"))
+            tag.get_text(" ", strip=True) for tag in soup.find_all(("title", "h1"))
         ).casefold()
         if CONTACT_PAGE_PATH_PATTERN.search(path) or any(
             marker in headings for marker in CONTACT_PAGE_HEADING_MARKERS
@@ -675,7 +763,6 @@ class WebsiteConnector(Connector):
     @staticmethod
     def _has_external_service_ownership(
         block: Tag,
-        website_domain: str,
         site_identity: str,
     ) -> bool:
         text = block.get_text(" ", strip=True)
@@ -684,22 +771,13 @@ class WebsiteConnector(Connector):
         normalized_site_identity = WebsiteConnector._normalize_site_identity(
             site_identity
         )
-        for entity_identity, locally_owned in (
-            WebsiteConnector._service_entity_ownerships(block)
-        ):
+        for (
+            entity_identity,
+            locally_owned,
+        ) in WebsiteConnector._service_entity_ownerships(block):
             if not locally_owned and (
                 not normalized_site_identity
                 or entity_identity not in normalized_site_identity
-            ):
-                return True
-        website_root = registrable_domain(website_domain)
-        for anchor in block.find_all("a", href=True):
-            parsed = urlsplit(str(anchor["href"]))
-            if (
-                parsed.scheme in {"http", "https"}
-                and parsed.hostname
-                and website_root
-                and registrable_domain(parsed.hostname) != website_root
             ):
                 return True
         return False
@@ -743,9 +821,7 @@ class WebsiteConnector(Connector):
                     bridge = re.sub(
                         r"[^A-Za-z0-9\u4e00-\u9fff]",
                         "",
-                        context_text[
-                            ownership_matches[-1].end() : match.start()
-                        ],
+                        context_text[ownership_matches[-1].end() : match.start()],
                     )
                     locally_owned = bridge in OWNERSHIP_ENTITY_BRIDGES
                 entities.append(
@@ -764,10 +840,7 @@ class WebsiteConnector(Connector):
         candidates = []
         if soup.title:
             candidates.append(soup.title.get_text(" ", strip=True))
-        candidates.extend(
-            tag.get_text(" ", strip=True)
-            for tag in soup.find_all("h1")
-        )
+        candidates.extend(tag.get_text(" ", strip=True) for tag in soup.find_all("h1"))
         for candidate in candidates:
             for part in re.split(r"\s*[-_|｜]\s*", candidate):
                 normalized = cls._normalize_site_identity(part)
@@ -802,10 +875,9 @@ class WebsiteConnector(Connector):
                 declarations[name.strip().casefold()] = (
                     value.replace("!important", "").strip().casefold()
                 )
-        return (
-            declarations.get("display") == "none"
-            or declarations.get("visibility") in {"hidden", "collapse"}
-        )
+        return declarations.get("display") == "none" or declarations.get(
+            "visibility"
+        ) in {"hidden", "collapse"}
 
     @staticmethod
     def _is_semantic_contact_block(tag: Tag) -> bool:
@@ -814,6 +886,29 @@ class WebsiteConnector(Connector):
             EXPLICIT_CONTACT_CLASS.search(classes)
             or POSITION_PATTERN.search(tag.get_text(" ", strip=True))
         )
+
+    @staticmethod
+    def _contact_channel_values(tag: Tag) -> set[str]:
+        text = tag.get_text(" ", strip=True)
+        values = {"email:" + email.casefold() for email in EMAIL_FINDER.findall(text)}
+        values.update(
+            "email:" + str(anchor["href"])[7:].split("?", 1)[0].strip().casefold()
+            for anchor in tag.find_all("a", href=re.compile(r"^mailto:", re.I))
+        )
+        values.update(
+            "phone:" + re.sub(r"\D", "", match.group(0))
+            for match in PHONE_FINDER.finditer(text)
+        )
+        values.update(
+            "phone:"
+            + re.sub(
+                r"\D",
+                "",
+                str(anchor["href"])[4:].split("?", 1)[0],
+            )
+            for anchor in tag.find_all("a", href=re.compile(r"^tel:", re.I))
+        )
+        return values
 
     @staticmethod
     def _deduplicate_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -825,6 +920,10 @@ class WebsiteConnector(Connector):
                     for existing in result
                     if WebsiteConnector._record_keys(existing)
                     & WebsiteConnector._record_keys(record)
+                    and WebsiteConnector._names_are_compatible(
+                        existing,
+                        record,
+                    )
                 ),
                 None,
             )
@@ -847,19 +946,17 @@ class WebsiteConnector(Connector):
                 if not duplicate[field] and record[field]:
                     duplicate[field] = record[field]
             duplicate["validation"].update(
-                {
-                    key: value
-                    for key, value in record["validation"].items()
-                    if value
-                }
+                {key: value for key, value in record["validation"].items() if value}
             )
             statuses = tuple(duplicate["validation"].values())
             status = (
                 "invalid"
                 if statuses and all(item == "invalid" for item in statuses)
-                else "unverified"
-                if any(item != "verified" for item in statuses) or not statuses
-                else "verified"
+                else (
+                    "unverified"
+                    if any(item != "verified" for item in statuses) or not statuses
+                    else "verified"
+                )
             )
             duplicate["verification_status"] = status
             duplicate["confidence"] = {
@@ -913,6 +1010,10 @@ class WebsiteConnector(Connector):
                     index
                     for index, existing in enumerate(keys)
                     if candidate_keys & existing
+                    and WebsiteConnector._names_are_compatible(
+                        result[index].value,
+                        candidate.value,
+                    )
                 ),
                 None,
             )
@@ -934,6 +1035,15 @@ class WebsiteConnector(Connector):
             bool(str(value.get(field, "")).strip())
             for field in ("name", "position", "phone", "email")
         )
+
+    @staticmethod
+    def _names_are_compatible(
+        first: Mapping[str, Any],
+        second: Mapping[str, Any],
+    ) -> bool:
+        first_name = str(first.get("name", "")).strip().casefold()
+        second_name = str(second.get("name", "")).strip().casefold()
+        return not first_name or not second_name or first_name == second_name
 
     @staticmethod
     def _record_keys(record: Mapping[str, Any]) -> set[str]:
@@ -975,7 +1085,9 @@ class WebsiteConnector(Connector):
             raise SourceAccessRestricted("website hostname is required")
         port = f":{parsed.port}" if parsed.port else ""
         path = parsed.path or "/"
-        return urlunsplit((parsed.scheme.casefold(), hostname + port, path, parsed.query, ""))
+        return urlunsplit(
+            (parsed.scheme.casefold(), hostname + port, path, parsed.query, "")
+        )
 
     @staticmethod
     def _origin(url: str) -> str:

@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Barrier
 
 import httpx
 from django.test import SimpleTestCase
@@ -90,9 +92,7 @@ class WebsiteConnectorTests(SimpleTestCase):
         site = OfflineWebsite()
         connector = self.make_connector(site, max_pages=4, max_depth=1)
 
-        candidates, cursor = connector.discover(
-            {"website_url": "https://example.com/"}
-        )
+        candidates, cursor = connector.discover({"website_url": "https://example.com/"})
 
         self.assertIsNone(cursor)
         self.assertEqual(
@@ -111,6 +111,42 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertNotIn(("www.example.com", "/products"), site.requests)
         self.assertNotIn(("www.example.com", "/private/partners"), site.requests)
         self.assertFalse(any(host == "vendor.invalid" for host, _ in site.requests))
+
+    def test_relative_links_use_document_url_instead_of_canonical_url(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/company/index"): (
+                "text/html",
+                "<html><head><link rel='canonical' href='/company/'></head>"
+                "<body><a href='contact'>联系我们</a></body></html>",
+            ),
+            ("example.com", "/company/contact"): (
+                "text/html",
+                "<html><body>correct contact page</body></html>",
+            ),
+            ("example.com", "/contact"): (
+                "text/html",
+                "<html><body>wrong contact page</body></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        candidates, _ = connector.discover(
+            {"website_url": "https://example.com/company/index"}
+        )
+
+        self.assertEqual(
+            [candidate.source_url for candidate in candidates],
+            [
+                "https://example.com/company/index",
+                "https://example.com/company/contact",
+            ],
+        )
+        self.assertNotIn(("example.com", "/contact"), site.requests)
 
     def test_private_suffix_tenants_are_not_treated_as_the_same_site(self):
         site = OfflineWebsite()
@@ -135,17 +171,13 @@ class WebsiteConnectorTests(SimpleTestCase):
         }
         connector = self.make_connector(site, max_pages=4, max_depth=1)
 
-        candidates, _ = connector.discover(
-            {"website_url": "https://tenant.github.io/"}
-        )
+        candidates, _ = connector.discover({"website_url": "https://tenant.github.io/"})
 
         self.assertEqual(
             [candidate.source_url for candidate in candidates],
             ["https://tenant.github.io/"],
         )
-        self.assertFalse(
-            any(host == "evil.github.io" for host, _ in site.requests)
-        )
+        self.assertFalse(any(host == "evil.github.io" for host, _ in site.requests))
 
     def test_bounds_depth_obeys_robots_and_skips_non_html(self):
         site = OfflineWebsite()
@@ -171,9 +203,7 @@ class WebsiteConnectorTests(SimpleTestCase):
         )
         connector = self.make_connector(site, max_pages=10, max_depth=1)
 
-        candidates, _ = connector.discover(
-            {"website_url": "https://example.com/"}
-        )
+        candidates, _ = connector.discover({"website_url": "https://example.com/"})
 
         urls = {candidate.source_url for candidate in candidates}
         self.assertNotIn("https://www.example.com/contact/deep", urls)
@@ -184,6 +214,105 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertNotIn("https://www.example.com/download", urls)
         self.assertLessEqual(len(candidates), 10)
 
+    def test_max_pages_bounds_robots_requests_for_many_origins(self):
+        requests = []
+
+        def handler(request):
+            host = request.headers["host"].split(":", 1)[0]
+            key = (host, request.url.path)
+            requests.append(key)
+            if key == ("example.com", "/robots.txt"):
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            if key == ("example.com", "/"):
+                links = "".join(
+                    f'<a href="https://{subdomain}.example.com/contact">' "联系我们</a>"
+                    for subdomain in ("one", "two", "three", "four")
+                )
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text=f"<html><body>{links}</body></html>",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/plain"},
+                text="User-agent: *\nAllow: /\n",
+            )
+
+        connector = self.make_connector(handler, max_pages=1, max_depth=1)
+
+        candidates, _ = connector.discover({"website_url": "https://example.com/"})
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(
+            requests,
+            [("example.com", "/robots.txt"), ("example.com", "/")],
+        )
+
+    def test_discovering_another_domain_does_not_break_fetch_for_first_domain(self):
+        def handler(request):
+            host = request.headers["host"].split(":", 1)[0]
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text=f"<html><body>{host}</body></html>",
+            )
+
+        connector = self.make_connector(handler, max_pages=1)
+        first, _ = connector.discover({"website_url": "https://alpha.com/"})
+        connector.discover({"website_url": "https://beta.com/"})
+
+        document = connector.fetch(first[0])
+
+        self.assertEqual(document.source_url, "https://alpha.com/")
+        self.assertIn(b"alpha.com", document.content)
+
+    def test_concurrent_domains_use_independent_sessions(self):
+        robots_barrier = Barrier(2)
+
+        def handler(request):
+            host = request.headers["host"].split(":", 1)[0]
+            if request.url.path == "/robots.txt":
+                robots_barrier.wait(timeout=5)
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text=f"<html><body>{host}</body></html>",
+            )
+
+        connector = self.make_connector(handler, max_pages=1)
+        domains = ("alpha.com", "beta.com")
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(
+                    connector.discover,
+                    {"website_url": f"https://{domain}/"},
+                )
+                for domain in domains
+            ]
+            discovered = [future.result(timeout=5)[0] for future in futures]
+
+        self.assertEqual(
+            [candidates[0].source_url for candidates in discovered],
+            ["https://alpha.com/", "https://beta.com/"],
+        )
+
     def test_canonical_host_robots_rules_stop_canonical_page_traversal(self):
         site = OfflineWebsite()
         site.pages[("www.example.com", "/robots.txt")] = (
@@ -192,15 +321,178 @@ class WebsiteConnectorTests(SimpleTestCase):
         )
         connector = self.make_connector(site, max_pages=10, max_depth=2)
 
-        candidates, _ = connector.discover(
-            {"website_url": "https://example.com/"}
-        )
+        candidates, _ = connector.discover({"website_url": "https://example.com/"})
 
         self.assertEqual(
             [candidate.source_url for candidate in candidates],
             ["https://example.com/"],
         )
         self.assertNotIn(("www.example.com", "/contact"), site.requests)
+
+    def test_robots_follows_same_site_https_redirect_and_honors_wildcard(self):
+        requests = []
+
+        def handler(request):
+            host = request.headers["host"].split(":", 1)[0]
+            key = (host, request.url.path)
+            requests.append(key)
+            if key == ("example.com", "/robots.txt"):
+                return httpx.Response(
+                    302,
+                    headers={
+                        "location": "https://www.example.com/robots.txt",
+                    },
+                )
+            if key == ("www.example.com", "/robots.txt"):
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nDisallow: /*.pdf$\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<html><body>must not be requested</body></html>",
+            )
+
+        connector = self.make_connector(handler)
+
+        candidates, _ = connector.discover(
+            {"website_url": "https://example.com/files/manual.pdf"}
+        )
+
+        self.assertEqual(candidates, ())
+        self.assertEqual(
+            requests,
+            [
+                ("example.com", "/robots.txt"),
+                ("www.example.com", "/robots.txt"),
+            ],
+        )
+
+    def test_robots_accepts_valid_rules_without_relying_on_mime(self):
+        for content_type in ("text/html", "", "application/octet-stream"):
+            with self.subTest(content_type=content_type or "missing"):
+                requests = []
+
+                def handler(request):
+                    key = (
+                        request.headers["host"].split(":", 1)[0],
+                        request.url.path,
+                    )
+                    requests.append(key)
+                    if key[1] == "/robots.txt":
+                        headers = {"content-type": content_type} if content_type else {}
+                        return httpx.Response(
+                            200,
+                            headers=headers,
+                            text="User-agent: *\nDisallow: /blocked\n",
+                        )
+                    return httpx.Response(
+                        200,
+                        headers={"content-type": "text/html"},
+                        text="<html><body>must not be requested</body></html>",
+                    )
+
+                connector = self.make_connector(handler)
+
+                candidates, _ = connector.discover(
+                    {"website_url": "https://example.com/blocked"}
+                )
+
+                self.assertEqual(candidates, ())
+                self.assertEqual(requests, [("example.com", "/robots.txt")])
+
+    def test_robots_rejects_unsafe_or_excessive_redirects(self):
+        redirect_targets = (
+            "https://outside.invalid/robots.txt",
+            "http://www.example.com/robots.txt",
+            "https://example.com/robots.txt",
+        )
+        for target in redirect_targets:
+            with self.subTest(target=target):
+                requests = []
+
+                def handler(request):
+                    key = (
+                        request.headers["host"].split(":", 1)[0],
+                        request.url.path,
+                    )
+                    requests.append(key)
+                    if key[1] == "/robots.txt":
+                        return httpx.Response(
+                            302,
+                            headers={"location": target},
+                        )
+                    return httpx.Response(
+                        200,
+                        headers={"content-type": "text/html"},
+                        text="<html><body>must not be requested</body></html>",
+                    )
+
+                connector = self.make_connector(handler)
+
+                candidates, _ = connector.discover(
+                    {"website_url": "https://example.com/"}
+                )
+
+                self.assertEqual(candidates, ())
+                self.assertEqual(requests, [("example.com", "/robots.txt")])
+
+    def test_robots_limits_redirect_count(self):
+        requests = []
+
+        def handler(request):
+            path = request.url.path
+            requests.append(path)
+            if path == "/robots.txt":
+                next_path = "/robots-1"
+            elif path.startswith("/robots-"):
+                next_path = f"/robots-{int(path.rsplit('-', 1)[1]) + 1}"
+            else:
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text="<html><body>must not be requested</body></html>",
+                )
+            return httpx.Response(302, headers={"location": next_path})
+
+        connector = self.make_connector(handler)
+
+        candidates, _ = connector.discover({"website_url": "https://example.com/"})
+
+        self.assertEqual(candidates, ())
+        self.assertEqual(
+            requests,
+            ["/robots.txt", "/robots-1", "/robots-2", "/robots-3"],
+        )
+
+    def test_robots_status_failures_use_conservative_semantics(self):
+        for status, expected_count in ((404, 1), (403, 0), (500, 0)):
+            with self.subTest(status=status):
+                requests = []
+
+                def handler(request):
+                    requests.append(request.url.path)
+                    if request.url.path == "/robots.txt":
+                        return httpx.Response(status)
+                    return httpx.Response(
+                        200,
+                        headers={"content-type": "text/html"},
+                        text="<html><body>public page</body></html>",
+                    )
+
+                connector = self.make_connector(handler, max_pages=1)
+
+                candidates, _ = connector.discover(
+                    {"website_url": "https://example.com/"}
+                )
+
+                self.assertEqual(len(candidates), expected_count)
+                self.assertEqual(
+                    requests,
+                    ["/robots.txt", "/"] if status == 404 else ["/robots.txt"],
+                )
 
     def test_extracts_visible_public_contacts_with_roles_and_deduplicates(self):
         site = OfflineWebsite()
@@ -268,6 +560,100 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(contacts[0].value["email"], "jobs@example.com")
         self.assertEqual(contacts[0].value["phone"], "02161234567")
         self.assertEqual(contacts[0].value["position"], "人力资源经理")
+
+    def test_parent_contact_card_aggregates_channels_from_sibling_blocks(self):
+        html = """
+            <html><body>
+              <div class="contact-card">
+                <div class="person">
+                  <p>张伟 销售经理</p>
+                  <a href="mailto:sales@example.com">销售邮箱</a>
+                </div>
+                <p>销售电话：<a href="tel:021-61234567">立即联系</a></p>
+              </div>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].value["name"], "张伟")
+        self.assertEqual(contacts[0].value["position"], "销售经理")
+        self.assertEqual(contacts[0].value["email"], "sales@example.com")
+        self.assertEqual(contacts[0].value["phone"], "02161234567")
+
+    def test_named_contacts_are_not_merged_by_a_shared_company_phone(self):
+        html = """
+            <html><body>
+              <div class="contact-card">
+                <p>张伟 销售经理</p>
+                <p>销售邮箱 sales@example.com</p>
+                <p>公司总机 010-88886666</p>
+              </div>
+              <div class="contact-card">
+                <p>李娜 市场总监</p>
+                <p>媒体邮箱 media@example.com</p>
+                <p>公司总机 010-88886666</p>
+              </div>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(
+            [candidate.value["name"] for candidate in contacts],
+            ["张伟", "李娜"],
+        )
+        self.assertEqual(
+            [candidate.value["email"] for candidate in contacts],
+            ["sales@example.com", "media@example.com"],
+        )
+
+    def test_collect_keeps_conflicting_names_that_share_a_company_phone(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/"): (
+                "text/html",
+                "<html><body><div class='contact-card'>"
+                "<p>张伟 销售经理 sales@example.com 010-88886666</p>"
+                "</div><a href='/media'>媒体联系</a></body></html>",
+            ),
+            ("example.com", "/media"): (
+                "text/html",
+                "<html><body><div class='contact-card'>"
+                "<p>李娜 市场总监 媒体邮箱 media@example.com "
+                "010-88886666</p>"
+                "</div></body></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        contacts = connector.collect({"website_url": "https://example.com/"})
+
+        self.assertEqual(
+            [candidate.value["name"] for candidate in contacts],
+            ["张伟", "李娜"],
+        )
+        self.assertEqual(
+            [candidate.value["email"] for candidate in contacts],
+            ["sales@example.com", "media@example.com"],
+        )
 
     def test_hidden_dom_contacts_are_excluded(self):
         html = """
@@ -344,6 +730,29 @@ class WebsiteConnectorTests(SimpleTestCase):
             [candidate.value["phone"] for candidate in contacts],
             ["4001234567"],
         )
+
+    def test_external_profile_links_do_not_discard_official_contact(self):
+        html = """
+            <html><body>
+              <p class="contact-card">
+                张伟 销售经理 sales@example.com
+                <a href="https://www.linkedin.com/in/zhang-wei">LinkedIn</a>
+                <a href="https://weixin.qq.com/company/example">微信公众号</a>
+              </p>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].value["name"], "张伟")
+        self.assertEqual(contacts[0].value["email"], "sales@example.com")
 
     def test_company_ownership_elsewhere_does_not_own_external_phone(self):
         html = """
