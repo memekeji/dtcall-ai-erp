@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from inspect import signature
 from pathlib import Path
 from threading import Barrier
 
@@ -148,6 +149,34 @@ class WebsiteConnectorTests(SimpleTestCase):
         )
         self.assertNotIn(("example.com", "/contact"), site.requests)
 
+    def test_malformed_link_is_skipped_before_later_valid_link(self):
+        site = OfflineWebsite()
+        site.pages = {
+            ("example.com", "/robots.txt"): (
+                "text/plain",
+                "User-agent: *\nAllow: /\n",
+            ),
+            ("example.com", "/"): (
+                "text/html",
+                "<html><body>"
+                '<a href="https://[broken">损坏链接</a>'
+                '<a href="/contact">联系我们</a>'
+                "</body></html>",
+            ),
+            ("example.com", "/contact"): (
+                "text/html",
+                "<html><body>valid contact page</body></html>",
+            ),
+        }
+        connector = self.make_connector(site, max_pages=2, max_depth=1)
+
+        candidates, _ = connector.discover({"website_url": "https://example.com/"})
+
+        self.assertEqual(
+            [candidate.source_url for candidate in candidates],
+            ["https://example.com/", "https://example.com/contact"],
+        )
+
     def test_private_suffix_tenants_are_not_treated_as_the_same_site(self):
         site = OfflineWebsite()
         site.pages = {
@@ -295,7 +324,7 @@ class WebsiteConnectorTests(SimpleTestCase):
                 text=f"<html><body>{host}</body></html>",
             )
 
-        connector = self.make_connector(handler, max_pages=1)
+        connector = self.make_connector(handler, max_pages=1, max_sessions=1)
         domains = ("alpha.com", "beta.com")
 
         with ThreadPoolExecutor(max_workers=2) as executor:
@@ -311,6 +340,70 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(
             [candidates[0].source_url for candidates in discovered],
             ["https://alpha.com/", "https://beta.com/"],
+        )
+        self.assertLessEqual(len(connector._sessions), 1)
+
+    def test_sessions_are_lru_bounded_across_many_domains(self):
+        self.assertIn(
+            "max_sessions",
+            signature(WebsiteConnector.__init__).parameters,
+        )
+
+        def handler(request):
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<html><body>public page</body></html>",
+            )
+
+        connector = self.make_connector(
+            handler,
+            max_pages=1,
+            max_sessions=4,
+        )
+
+        for index in range(24):
+            connector.discover({"website_url": f"https://company-{index}.com/"})
+            self.assertLessEqual(len(connector._sessions), 4)
+
+        self.assertEqual(
+            tuple(connector._sessions),
+            tuple(f"company-{index}.com" for index in range(20, 24)),
+        )
+
+    def test_document_cache_is_lru_bounded_within_one_session(self):
+        def handler(request):
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<html><body>public page</body></html>",
+            )
+
+        connector = self.make_connector(
+            handler,
+            max_pages=1,
+            max_sessions=2,
+        )
+
+        for index in range(20):
+            connector.discover({"website_url": f"https://example.com/page-{index}"})
+
+        session = connector._sessions["example.com"]
+        self.assertLessEqual(
+            len(session.document_cache),
+            connector.max_pages * 4,
         )
 
     def test_canonical_host_robots_rules_stop_canonical_page_traversal(self):
@@ -589,6 +682,58 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(contacts[0].value["position"], "销售经理")
         self.assertEqual(contacts[0].value["email"], "sales@example.com")
         self.assertEqual(contacts[0].value["phone"], "02161234567")
+
+    def test_multiple_child_contacts_do_not_break_single_card_aggregation(self):
+        connector = self.make_connector(OfflineWebsite())
+
+        team_document = connector.document_from_html(
+            "https://www.example.com/team",
+            """
+                <html><body><div class="team-list">
+                  <div class="person">
+                    <p>张伟 销售经理</p>
+                    <p>销售邮箱 sales@example.com</p>
+                  </div>
+                  <div class="person">
+                    <p>李娜 市场总监</p>
+                    <p>媒体联系 +86 138-0013-8000</p>
+                  </div>
+                </div></body></html>
+            """.encode(),
+            canonical_domain="www.example.com",
+        )
+        single_document = connector.document_from_html(
+            "https://www.example.com/contact",
+            """
+                <html><body><div class="contact-card">
+                  <div class="person">
+                    <p>王明 销售经理</p>
+                    <p>销售邮箱 wang@example.com</p>
+                  </div>
+                  <p>销售电话 021-61234567</p>
+                </div></body></html>
+            """.encode(),
+            canonical_domain="www.example.com",
+        )
+
+        team_contacts = connector.extract(team_document)
+        single_contacts = connector.extract(single_document)
+
+        team_values = {
+            candidate.value["name"]: candidate.value
+            for candidate in team_contacts
+            if candidate.value["name"]
+        }
+        self.assertEqual(set(team_values), {"张伟", "李娜"})
+        self.assertEqual(team_values["张伟"]["email"], "sales@example.com")
+        self.assertEqual(team_values["张伟"]["phone"], "")
+        self.assertEqual(team_values["李娜"]["email"], "")
+        self.assertEqual(team_values["李娜"]["phone"], "+8613800138000")
+
+        self.assertEqual(len(single_contacts), 1)
+        self.assertEqual(single_contacts[0].value["name"], "王明")
+        self.assertEqual(single_contacts[0].value["email"], "wang@example.com")
+        self.assertEqual(single_contacts[0].value["phone"], "02161234567")
 
     def test_named_contacts_are_not_merged_by_a_shared_company_phone(self):
         html = """
@@ -899,6 +1044,35 @@ class WebsiteConnectorTests(SimpleTestCase):
 
         self.assertEqual(len(owned), 1)
         self.assertEqual(unknown, ())
+
+    def test_fetch_rebuilds_cached_document_with_candidate_identity(self):
+        site = OfflineWebsite()
+        observed_times = iter(OBSERVED_AT.replace(minute=minute) for minute in range(4))
+        connector = self.make_connector(
+            site,
+            max_pages=1,
+            clock=lambda: next(observed_times),
+        )
+
+        first, _ = connector.discover(
+            {
+                "website_url": "https://example.com/",
+                "company_name": "甲方科技有限公司",
+            }
+        )
+        second, _ = connector.discover(
+            {
+                "website_url": "https://example.com/",
+                "company_name": "乙方科技有限公司",
+            }
+        )
+
+        document = connector.fetch(first[0])
+
+        self.assertEqual(first[0].metadata["site_identity"], "甲方科技")
+        self.assertEqual(second[0].metadata["site_identity"], "乙方科技")
+        self.assertEqual(document.observed_at, first[0].observed_at)
+        self.assertEqual(document.metadata, first[0].metadata)
 
     def test_contact_page_context_supplies_public_purpose_fallback(self):
         html = """

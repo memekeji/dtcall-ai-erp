@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import re
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
@@ -149,9 +150,18 @@ COMPANY_SUFFIX_PATTERN = re.compile(
 class _WebsiteSession:
     domain: str
     client: SafeHttpClient
-    document_cache: dict[str, FetchedDocument] = dataclass_field(default_factory=dict)
+    document_cache: OrderedDict[str, "_CachedResponse"] = dataclass_field(
+        default_factory=OrderedDict
+    )
     robots: dict[str, Protego] = dataclass_field(default_factory=dict)
     lock: Any = dataclass_field(default_factory=RLock, repr=False)
+    active_count: int = 0
+
+
+@dataclass(frozen=True)
+class _CachedResponse:
+    content: bytes
+    content_type: str
 
 
 class WebsiteConnector(Connector):
@@ -167,6 +177,7 @@ class WebsiteConnector(Connector):
         *,
         max_pages: int = 12,
         max_depth: int = 2,
+        max_sessions: int = 8,
         transport: httpx.BaseTransport | Callable | None = None,
         resolver: Callable[[str], tuple[str, ...]] | None = None,
         minimum_interval_seconds: float = 1.0,
@@ -177,14 +188,17 @@ class WebsiteConnector(Connector):
             raise ValueError("max_pages must be positive")
         if max_depth < 0:
             raise ValueError("max_depth cannot be negative")
+        if max_sessions <= 0:
+            raise ValueError("max_sessions must be positive")
         self.max_pages = max_pages
         self.max_depth = max_depth
+        self.max_sessions = max_sessions
         self._transport = transport
         self._resolver = resolver
         self._minimum_interval_seconds = minimum_interval_seconds
         self._user_agent = user_agent
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._sessions: dict[str, _WebsiteSession] = {}
+        self._sessions: OrderedDict[str, _WebsiteSession] = OrderedDict()
         self._sessions_lock = Lock()
 
     def discover(
@@ -194,9 +208,20 @@ class WebsiteConnector(Connector):
     ) -> tuple[tuple[DiscoveredCandidate, ...], Any]:
         del cursor
         start_url = self._start_url(spec)
-        session = self._session_for_domain(
+        session = self._acquire_session(
             registrable_domain(urlsplit(start_url).hostname or "")
         )
+        try:
+            return self._discover_with_session(spec, start_url, session)
+        finally:
+            self._release_session(session)
+
+    def _discover_with_session(
+        self,
+        spec: Mapping[str, Any],
+        start_url: str,
+        session: _WebsiteSession,
+    ) -> tuple[tuple[DiscoveredCandidate, ...], Any]:
         if not self._robots_allowed(session, start_url):
             return (), None
 
@@ -229,9 +254,6 @@ class WebsiteConnector(Connector):
             depth=0,
             site_identity=site_identity,
         )
-        with session.lock:
-            session.document_cache[homepage.source_url] = homepage
-
         documents = [homepage]
         attempted = 1
         queued = {homepage.source_url}
@@ -292,18 +314,26 @@ class WebsiteConnector(Connector):
 
     def fetch(self, candidate: DiscoveredCandidate) -> FetchedDocument:
         hostname = urlsplit(candidate.source_url).hostname or ""
-        session = self._session_for_domain(registrable_domain(hostname))
-        with session.lock:
-            cached = session.document_cache.get(candidate.source_url)
-            if cached is not None:
-                return cached
-        return self._request_document(
-            session,
-            candidate.source_url,
-            depth=int(candidate.metadata.get("depth", 0)),
-            canonical_domain=str(candidate.metadata.get("canonical_domain", "")),
-            site_identity=str(candidate.metadata.get("site_identity", "")),
-        )
+        session = self._acquire_session(registrable_domain(hostname))
+        try:
+            with session.lock:
+                cached = session.document_cache.get(candidate.source_url)
+                if cached is not None:
+                    session.document_cache.move_to_end(candidate.source_url)
+            if cached is None:
+                fetched = self._request_document(
+                    session,
+                    candidate.source_url,
+                    depth=int(candidate.metadata.get("depth", 0)),
+                    canonical_domain=str(
+                        candidate.metadata.get("canonical_domain", "")
+                    ),
+                    site_identity=str(candidate.metadata.get("site_identity", "")),
+                )
+                cached = _CachedResponse(fetched.content, fetched.content_type)
+            return self._document_for_candidate(candidate, cached)
+        finally:
+            self._release_session(session)
 
     def extract(self, document: FetchedDocument) -> tuple[FieldCandidate, ...]:
         if self._media_type(document.content_type) not in HTML_CONTENT_TYPES:
@@ -411,11 +441,11 @@ class WebsiteConnector(Connector):
     def close(self) -> None:
         with self._sessions_lock:
             sessions = tuple(self._sessions.values())
-            self._sessions = {}
+            self._sessions = OrderedDict()
         for session in sessions:
             session.client.close()
 
-    def _session_for_domain(self, domain: str) -> _WebsiteSession:
+    def _acquire_session(self, domain: str) -> _WebsiteSession:
         if not domain:
             raise SourceAccessRestricted("website hostname is required")
         with self._sessions_lock:
@@ -433,7 +463,39 @@ class WebsiteConnector(Connector):
                     ),
                 )
                 self._sessions[domain] = session
-            return session
+            session.active_count += 1
+            self._sessions.move_to_end(domain)
+            evicted = self._evict_idle_sessions_locked()
+        self._close_sessions(evicted)
+        return session
+
+    def _release_session(self, session: _WebsiteSession) -> None:
+        with self._sessions_lock:
+            current = self._sessions.get(session.domain)
+            if current is session:
+                session.active_count -= 1
+                self._sessions.move_to_end(session.domain)
+            elif session.active_count > 0:
+                session.active_count -= 1
+            evicted = self._evict_idle_sessions_locked()
+        self._close_sessions(evicted)
+
+    def _evict_idle_sessions_locked(self) -> tuple[_WebsiteSession, ...]:
+        evicted = []
+        while len(self._sessions) > self.max_sessions:
+            for domain, session in tuple(self._sessions.items()):
+                if session.active_count == 0:
+                    self._sessions.pop(domain)
+                    evicted.append(session)
+                    break
+            else:
+                break
+        return tuple(evicted)
+
+    @staticmethod
+    def _close_sessions(sessions: tuple[_WebsiteSession, ...]) -> None:
+        for session in sessions:
+            session.client.close()
 
     def _request_document(
         self,
@@ -448,17 +510,41 @@ class WebsiteConnector(Connector):
             url,
             expected_content_types=HTML_CONTENT_TYPES,
         )
+        cached = _CachedResponse(
+            content=response.content,
+            content_type=response.headers.get("content-type", ""),
+        )
+        with session.lock:
+            cache_key = self._normalize_url(url)
+            session.document_cache[cache_key] = cached
+            session.document_cache.move_to_end(cache_key)
+            cache_limit = self.max_pages * PENDING_LINK_FACTOR
+            while len(session.document_cache) > cache_limit:
+                session.document_cache.popitem(last=False)
         document = self.document_from_html(
             url,
-            response.content,
+            cached.content,
             canonical_domain=canonical_domain,
-            content_type=response.headers.get("content-type", ""),
+            content_type=cached.content_type,
             depth=depth,
             site_identity=site_identity,
         )
-        with session.lock:
-            session.document_cache[document.source_url] = document
         return document
+
+    def _document_for_candidate(
+        self,
+        candidate: DiscoveredCandidate,
+        cached: _CachedResponse,
+    ) -> FetchedDocument:
+        return FetchedDocument(
+            source_key=self.key,
+            source_url=candidate.source_url,
+            observed_at=candidate.observed_at,
+            content=cached.content,
+            content_type=cached.content_type,
+            content_hash=hashlib.sha256(cached.content).hexdigest(),
+            metadata=candidate.metadata,
+        )
 
     def _robots_allowed(self, session: _WebsiteSession, url: str) -> bool:
         origin = self._origin(url)
@@ -563,8 +649,11 @@ class WebsiteConnector(Connector):
             href = str(anchor["href"]).strip()
             if href.casefold().startswith(("mailto:", "tel:", "javascript:")):
                 continue
-            url = self._normalize_url(urljoin(link_base_url, href))
-            parsed = urlsplit(url)
+            try:
+                url = self._normalize_url(urljoin(link_base_url, href))
+                parsed = urlsplit(url)
+            except (SourceAccessRestricted, UnicodeError, ValueError):
+                continue
             if (
                 parsed.scheme != "https"
                 or registrable_domain(parsed.hostname or "") != allowed_domain
@@ -623,13 +712,9 @@ class WebsiteConnector(Connector):
         return tuple(
             block
             for block in unique_blocks
-            if not any(
-                block in descendant.parents
-                and self._is_semantic_contact_block(descendant)
-                and self._contact_channel_values(block)
-                <= self._contact_channel_values(descendant)
-                for descendant in unique_blocks
-                if descendant is not block
+            if not self._should_prune_contact_parent(
+                block,
+                unique_blocks,
             )
         )
 
@@ -885,6 +970,35 @@ class WebsiteConnector(Connector):
         return bool(
             EXPLICIT_CONTACT_CLASS.search(classes)
             or POSITION_PATTERN.search(tag.get_text(" ", strip=True))
+        )
+
+    @classmethod
+    def _should_prune_contact_parent(
+        cls,
+        block: Tag,
+        blocks: tuple[Tag, ...],
+    ) -> bool:
+        semantic_descendants = tuple(
+            descendant
+            for descendant in blocks
+            if descendant is not block
+            and block in descendant.parents
+            and cls._is_semantic_contact_block(descendant)
+        )
+        independent_descendants = tuple(
+            descendant
+            for descendant in semantic_descendants
+            if not any(
+                ancestor is not descendant and ancestor in descendant.parents
+                for ancestor in semantic_descendants
+            )
+        )
+        if len(independent_descendants) > 1:
+            return True
+        parent_channels = cls._contact_channel_values(block)
+        return any(
+            parent_channels <= cls._contact_channel_values(descendant)
+            for descendant in semantic_descendants
         )
 
     @staticmethod
