@@ -31,6 +31,7 @@ ACCESS_PAGE_MARKERS = (
     "login required",
     "sign in to continue",
     "access denied",
+    "restricted access",
     "verify you are human",
     "captcha",
     "请输入验证码",
@@ -192,7 +193,7 @@ class PublicSourceConnector(Connector):
     def capabilities(self) -> ConnectorCapabilities:
         return ConnectorCapabilities(
             fields=self.capability_fields,
-            regions=("CN",),
+            regions=(),
             refresh_interval_seconds=self.refresh_interval_seconds,
         )
 

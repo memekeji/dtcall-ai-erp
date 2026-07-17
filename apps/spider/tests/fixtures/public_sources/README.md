@@ -11,3 +11,4 @@ The samples preserve the fields needed by the parsers:
 - `tender.html`: project, purchaser, winning bidder, amount, date, and public contact.
 - `recruitment.html`: job title, salary, education, experience, region, and public contact.
 - `restricted.html`: a login/CAPTCHA response that must never parse as an empty result.
+- `restricted_access.html`: a minimal English access-restriction response.

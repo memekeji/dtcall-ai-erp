@@ -158,6 +158,12 @@ class Connector(ABC):
     ) -> tuple[FieldCandidate, ...]:
         raise NotImplementedError
 
+    def discover_from_document(
+        self,
+        document: FetchedDocument,
+    ) -> tuple[DiscoveredCandidate, ...]:
+        return ()
+
     @abstractmethod
     def health_check(self) -> ConnectorHealth:
         raise NotImplementedError

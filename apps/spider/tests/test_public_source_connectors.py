@@ -5,6 +5,7 @@ import httpx
 from django.test import SimpleTestCase
 
 from apps.spider.connectors.base import (
+    Connector,
     ConnectorDisabled,
     SourceAccessRestricted,
 )
@@ -59,6 +60,26 @@ class PublicSourceConnectorTests(SimpleTestCase):
                     connector.fetch(
                         connector.candidate_from_url("https://example.test")
                     )
+
+    def test_disabled_and_restricted_sources_claim_no_region_coverage(self):
+        connectors = (
+            RegistryPublicConnector(),
+            IcpPublicConnector(),
+            TenderPublicConnector(),
+            RecruitmentPublicConnector(),
+        )
+
+        for connector in connectors:
+            with self.subTest(connector=connector.key):
+                self.assertFalse(connector.enabled)
+                self.assertEqual(connector.capabilities().regions, ())
+                document = self.document(
+                    connector,
+                    "restricted_access.html",
+                )
+                with self.assertRaises(SourceAccessRestricted):
+                    connector.extract(document)
+                self.assertEqual(connector.capabilities().regions, ())
 
     def test_registry_fixture_extracts_enterprise_identity_fields(self):
         connector = RegistryPublicConnector()
@@ -132,6 +153,41 @@ class PublicSourceConnectorTests(SimpleTestCase):
         )
         self.assertTrue(records[0].metadata["business_signal"])
 
+    def test_connector_contract_exposes_secondary_discovery(self):
+        self.assertIn("discover_from_document", Connector.__dict__)
+
+        registry: Connector = RegistryPublicConnector()
+        registry_document = self.document(registry, "registry.html")
+        secondary_discovery = registry.discover_from_document
+        registry_candidates = secondary_discovery(registry_document)
+        self.assertEqual(registry_candidates, ())
+
+        cases = (
+            (
+                TenderPublicConnector(),
+                "tender.html",
+                {
+                    "示例市公共服务中心",
+                    "示例星河科技有限公司",
+                },
+            ),
+            (
+                RecruitmentPublicConnector(),
+                "recruitment.html",
+                {"示例星河科技有限公司"},
+            ),
+        )
+        for concrete_connector, fixture, expected_names in cases:
+            connector: Connector = concrete_connector
+            document = self.document(connector, fixture)
+
+            candidates = connector.discover_from_document(document)
+
+            self.assertEqual(
+                {candidate.source_record_key for candidate in candidates},
+                expected_names,
+            )
+
     def test_restricted_pages_raise_instead_of_becoming_empty_success(self):
         for connector, filename in (
             (RegistryPublicConnector(), "restricted.html"),
@@ -142,6 +198,23 @@ class PublicSourceConnectorTests(SimpleTestCase):
             with self.subTest(connector=connector.key):
                 with self.assertRaises(SourceAccessRestricted):
                     connector.extract(self.document(connector, filename))
+
+    def test_plain_english_restricted_access_page_raises(self):
+        connectors = (
+            RegistryPublicConnector(),
+            IcpPublicConnector(),
+            TenderPublicConnector(),
+            RecruitmentPublicConnector(),
+        )
+
+        for connector in connectors:
+            with self.subTest(connector=connector.key):
+                document = self.document(
+                    connector,
+                    "restricted_access.html",
+                )
+                with self.assertRaises(SourceAccessRestricted):
+                    connector.extract(document)
 
     def test_configured_fetch_uses_safe_http_client(self):
         requests = []
