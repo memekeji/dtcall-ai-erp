@@ -132,6 +132,28 @@ class AcquisitionSpecParserTests(SimpleTestCase):
             with self.subTest(target=target):
                 self.assertEqual(parser.parse(target)["signals"], [])
 
+    def test_signal_negation_allows_only_known_function_word_bridges(self):
+        parser = AcquisitionSpecParser()
+
+        no_tender = parser.parse("不需要有招标记录")
+        no_contact = parser.parse("无需提供联系方式")
+        no_recruitment = parser.parse("没有任何招聘信息")
+
+        self.assertEqual(no_tender["signals"], [])
+        self.assertEqual(no_contact["signals"], [])
+        self.assertEqual(
+            no_contact["contact_requirement"],
+            {"required": False, "channels": []},
+        )
+        self.assertEqual(no_recruitment["signals"], [])
+
+        wuxi = parser.parse("无锡有官网和联系人")
+        self.assertEqual(wuxi["regions"], ["无锡"])
+        self.assertEqual(
+            wuxi["signals"],
+            [{"type": "website"}, {"type": "contact"}],
+        )
+
     def test_repeated_rule_signals_consolidate_with_strictest_years(self):
         parser = AcquisitionSpecParser()
 
@@ -157,6 +179,28 @@ class AcquisitionSpecParserTests(SimpleTestCase):
 
         self.assertEqual(road["regions"], [])
         self.assertEqual(region["regions"], ["上海"])
+
+    def test_region_aliases_resolve_longest_before_road_context_rejection(self):
+        parser = AcquisitionSpecParser()
+
+        direct_road = parser.parse("北京市路企业")
+        compound_road = parser.parse("北京市东路企业")
+        normal_region = parser.parse("北京市企业")
+
+        self.assertEqual(direct_road["regions"], [])
+        self.assertEqual(compound_road["regions"], [])
+        self.assertEqual(normal_region["regions"], ["北京"])
+
+    def test_employee_min_respects_clause_aware_negation(self):
+        parser = AcquisitionSpecParser()
+
+        not_required = parser.parse("不要求员工50人以上")
+        unnecessary = parser.parse("无需员工100人以上")
+        positive = parser.parse("员工50人以上")
+
+        self.assertIsNone(not_required["employee_min"])
+        self.assertIsNone(unnecessary["employee_min"])
+        self.assertEqual(positive["employee_min"], 50)
 
     def test_positive_tender_and_recruitment_terms_are_preserved(self):
         spec = AcquisitionSpecParser().parse(

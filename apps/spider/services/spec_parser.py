@@ -192,6 +192,16 @@ class AcquisitionSpecParser:
         "没有",
         "无",
     )
+    NEGATION_BRIDGE_WORDS = (
+        "有",
+        "提供",
+        "包含",
+        "具备",
+        "任何",
+        "相关",
+    )
+    MAX_NEGATION_BRIDGE_WORDS = 2
+    EMPLOYEE_LABEL_PATTERN = r"(?:员工|职工|人员|参保人数|企业规模)"
     REGION_FALSE_POSITIVE_SUFFIXES = (
         "大道",
         "公路",
@@ -201,6 +211,9 @@ class AcquisitionSpecParser:
         "道",
         "巷",
         "弄",
+    )
+    REGION_COMPOUND_ROAD_PATTERN = re.compile(
+        r"^[\u4e00-\u9fff]{0,4}(?:大道|公路|街道|路|街|道|巷|弄)(?:企业|公司|$)"
     )
     SENSITIVE_TEXT_MARKERS = (
         "api_key",
@@ -308,16 +321,35 @@ class AcquisitionSpecParser:
         }
 
     def _extract_regions(self, target):
-        matches = []
+        candidates = []
         for alias, canonical in self.REGION_ALIASES.items():
             for match in re.finditer(re.escape(alias), target):
-                suffix = target[match.end():]
-                if suffix.startswith(self.REGION_FALSE_POSITIVE_SUFFIXES):
-                    continue
-                matches.append((match.start(), -len(alias), canonical))
+                candidates.append(
+                    (match.start(), match.end(), canonical)
+                )
+
+        matches = []
+        consumed_spans = []
+        for start, end, canonical in sorted(
+            candidates,
+            key=lambda item: (item[0], -(item[1] - item[0])),
+        ):
+            if any(
+                consumed_start <= start and end <= consumed_end
+                for consumed_start, consumed_end in consumed_spans
+            ):
+                continue
+            consumed_spans.append((start, end))
+            suffix = target[end:]
+            if (
+                suffix.startswith(self.REGION_FALSE_POSITIVE_SUFFIXES)
+                or self.REGION_COMPOUND_ROAD_PATTERN.match(suffix)
+            ):
+                continue
+            matches.append((start, canonical))
 
         regions = []
-        for _, _, canonical in sorted(matches):
+        for _, canonical in sorted(matches):
             if canonical not in regions:
                 regions.append(canonical)
         return regions
@@ -325,7 +357,13 @@ class AcquisitionSpecParser:
     def _extract_employee_min(self, target):
         matches = []
         for pattern in self.EMPLOYEE_PATTERNS:
-            for value in pattern.findall(target):
+            for match in pattern.finditer(target):
+                if self._is_employee_candidate_negated(
+                    target,
+                    match.start(),
+                ):
+                    continue
+                value = match.group(1)
                 employee_min = self._safe_bounded_int(
                     value,
                     self.MAX_EMPLOYEE_MIN,
@@ -333,6 +371,15 @@ class AcquisitionSpecParser:
                 if employee_min is not None:
                     matches.append(employee_min)
         return max(matches) if matches else None
+
+    def _is_employee_candidate_negated(self, target, candidate_start):
+        clause_prefix = self.CLAUSE_SEPARATOR_PATTERN.split(
+            target[:candidate_start]
+        )[-1]
+        pattern = self._negation_prefix_pattern(
+            optional_suffix=self.EMPLOYEE_LABEL_PATTERN,
+        )
+        return pattern.search(clause_prefix) is not None
 
     def _extract_recent_years(self, target):
         match = self.RECENT_YEARS_PATTERN.search(target)
@@ -391,9 +438,9 @@ class AcquisitionSpecParser:
         negated_spans = []
         for prefix in self.DIRECT_NEGATION_PREFIXES:
             for alias in aliases:
-                pattern = re.compile(
-                    re.escape(prefix) + r"\s*(" + re.escape(alias) + r")",
-                    re.I,
+                pattern = self._negation_prefix_pattern(
+                    prefix=prefix,
+                    capture_suffix=re.escape(alias),
                 )
                 negated_spans.extend(
                     match.span(1) for match in pattern.finditer(clause)
@@ -426,6 +473,30 @@ class AcquisitionSpecParser:
             ):
                 spans.append(span)
         return spans
+
+    def _negation_prefix_pattern(
+        self,
+        prefix=None,
+        capture_suffix=None,
+        optional_suffix=None,
+    ):
+        prefixes = (prefix,) if prefix else self.DIRECT_NEGATION_PREFIXES
+        prefix_pattern = "(?:" + "|".join(
+            re.escape(item) for item in prefixes
+        ) + ")"
+        bridge_pattern = "(?:(?:" + "|".join(
+            re.escape(item) for item in self.NEGATION_BRIDGE_WORDS
+        ) + r")\s*){0," + str(self.MAX_NEGATION_BRIDGE_WORDS) + "}"
+        if capture_suffix is not None:
+            suffix_pattern = "(" + capture_suffix + ")"
+            ending_pattern = ""
+        else:
+            suffix_pattern = "(?:" + optional_suffix + ")?" if optional_suffix else ""
+            ending_pattern = r"\s*$"
+        return re.compile(
+            prefix_pattern + r"\s*" + bridge_pattern + suffix_pattern + ending_pattern,
+            re.I,
+        )
 
     def _parse_chinese_number(self, value):
         if value in self.CHINESE_DIGITS:
