@@ -202,7 +202,7 @@ class ProjectMCPService:
             query_lower, root_resource, ordered_resources
         )
         relation_item_filters = self._infer_relation_item_filters(
-            query_lower, root_resource, ordered_resources
+            query_lower, root_resource, ordered_resources, intent_result
         )
         relation_filters = self._infer_relation_filters(
             query_lower, root_resource, ordered_resources
@@ -380,6 +380,11 @@ class ProjectMCPService:
         for resource in resources:
             if resource == root_resource:
                 continue
+            if (
+                    resource == 'order' and
+                    any(marker in query_lower for marker in ('成交金额', '销售金额', '销售额')) and
+                    any(marker in query_lower for marker in ('前', '排行', '排名', '最高', '从高到低'))):
+                return {'resource': resource, 'metric': 'amount', 'direction': 'desc'}
             for alias in self._resource_aliases(resource):
                 if f'{alias}最多' in query_lower:
                     return {'resource': resource, 'metric': 'count', 'direction': 'desc'}
@@ -456,14 +461,48 @@ class ProjectMCPService:
             if resource in date_fields
         }
 
-    @staticmethod
     def _infer_relation_item_filters(
+            self,
             query_lower: str,
             root_resource: str | None,
-            resources: list[str]) -> dict[str, dict[str, Any]]:
+            resources: list[str],
+            intent_result: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
         if not root_resource:
             return {}
         filters = {}
+        intent_result = intent_result or {}
+        entities = intent_result.get('entities') or {}
+        if 'order' in resources:
+            order_filters = {}
+            status = intent_result.get('status') or entities.get('status')
+            status_aliases = {
+                '已完成': 'completed', '完成': 'completed', 'completed': 'completed',
+                '已取消': 'cancelled', '取消': 'cancelled', 'cancelled': 'cancelled',
+                '处理中': 'processing', 'processing': 'processing',
+                '已确认': 'confirmed', 'confirmed': 'confirmed',
+            }
+            normalized_status = status_aliases.get(str(status or '').strip().lower())
+            if normalized_status:
+                order_filters['status'] = normalized_status
+            elif any(marker in query_lower for marker in ('已完成订单', '完成订单', '成交订单', '成交金额')):
+                order_filters['status'] = 'completed'
+            elif any(marker in query_lower for marker in ('已取消订单', '取消订单')):
+                order_filters['status'] = 'cancelled'
+
+            time_range = intent_result.get('time_range') or entities.get('time_range')
+            if not time_range:
+                for marker, value in (
+                        ('上个月', 'last_month'), ('上月', 'last_month'),
+                        ('本个月', 'this_month'), ('本月', 'this_month'),
+                        ('昨天', 'yesterday'), ('今天', 'today'),
+                        ('上周', 'last_week'), ('本周', 'this_week')):
+                    if marker in query_lower:
+                        time_range = value
+                        break
+            if time_range:
+                order_filters['time_range'] = time_range
+            if order_filters:
+                filters['order'] = order_filters
         if (
                 'inventory' in resources and
                 '可用库存' in query_lower and

@@ -4794,6 +4794,27 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
 
         self.assertEqual(result['data_type'], 'customer')
 
+    def test_classifier_completes_customer_order_candidates_for_deal_amount_ranking(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+        result = AIIntentClassifier()._enhance_result(
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'confidence': 0.95,
+                'entities': {},
+                'source': 'ai',
+            },
+            '成交金额最高的前3个客户',
+        )
+
+        self.assertEqual(result['data_type'], 'order')
+        self.assertEqual(
+            result['entities']['candidate_data_types'],
+            ['order', 'customer'],
+        )
+
     def test_project_mcp_plans_relation_filters_sorts_and_aggregates(self):
         from apps.ai.services.project_mcp_service import ProjectMCPService
 
@@ -4865,6 +4886,49 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             inventory_plan['relation_item_join'],
             {'resources': ['inventory', 'alert'], 'field': 'item_code'},
         )
+
+    def test_project_mcp_plans_order_status_time_and_deal_amount_ranking(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        service = ProjectMCPService()
+        base_intent = {
+            'intent': 'DATA_QUERY',
+            'action': 'summary',
+            'data_type': 'order',
+            'entities': {'candidate_data_types': ['customer', 'order']},
+        }
+        plain_plan = service.build_query_plan(
+            '上个月每个客户已完成订单的总金额',
+            base_intent,
+        )
+        entity_plan = service.build_query_plan(
+            '每个客户的订单金额',
+            {
+                **base_intent,
+                'status': '已取消',
+                'time_range': 'this_month',
+            },
+        )
+        rank_plan = service.build_query_plan(
+            '成交金额最高的前3个客户',
+            base_intent,
+        )
+
+        self.assertEqual(
+            plain_plan['relation_item_filters']['order'],
+            {'status': 'completed', 'time_range': 'last_month'},
+        )
+        self.assertEqual(plain_plan['relation_filters'], {'order': 'exists'})
+        self.assertEqual(
+            entity_plan['relation_item_filters']['order'],
+            {'status': 'cancelled', 'time_range': 'this_month'},
+        )
+        self.assertEqual(
+            rank_plan['relation_sort'],
+            {'resource': 'order', 'metric': 'amount', 'direction': 'desc'},
+        )
+        self.assertEqual(rank_plan['relation_item_filters']['order']['status'], 'completed')
+        self.assertEqual(rank_plan['limit'], 3)
 
     def test_project_mcp_infers_department_root_and_project_metrics(self):
         from apps.ai.services.project_mcp_service import ProjectMCPService
@@ -15439,6 +15503,295 @@ class AICompositeQueryExecutionTests(TestCase):
             [item['root']['name'] for item in result['data']['items']],
             ['我发起且待我审批'],
         )
+
+    def test_customer_composite_applies_order_status_and_last_month_filters(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        current_month_start = date.today().replace(day=1)
+        last_month_date = (current_month_start - timedelta(days=1)).replace(day=15)
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-LAST-MONTH-COMPLETED',
+            product_name='上月已完成服务',
+            amount=Decimal('5100.00'),
+            order_date=last_month_date,
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-LAST-MONTH-CANCELLED',
+            product_name='上月已取消服务',
+            amount=Decimal('9900.00'),
+            order_date=last_month_date,
+            status='cancelled',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-THIS-MONTH-COMPLETED',
+            product_name='本月已完成服务',
+            amount=Decimal('8800.00'),
+            order_date=date.today(),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '上个月每个客户已完成订单的总金额',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['data']['total'], 1)
+        alpha_orders = result['data']['items'][0]['relations']['order']
+        self.assertEqual(alpha_orders['total'], 1)
+        self.assertEqual(alpha_orders['aggregates']['amount'], Decimal('5100.00'))
+        self.assertEqual(alpha_orders['items'][0]['order_number'], 'HD-LAST-MONTH-COMPLETED')
+
+    def test_customer_composite_sorts_top_customers_by_completed_order_amount(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-DEAL-ORDER',
+            product_name='华东成交服务',
+            amount=Decimal('800.00'),
+            order_date=date.today(),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.beta_customer,
+            order_number='HN-DEAL-ORDER',
+            product_name='华南成交服务',
+            amount=Decimal('7200.00'),
+            order_date=date.today(),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '成交金额最高的前1个客户',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['data']['items']), 1)
+        self.assertEqual(result['data']['items'][0]['root']['name'], '华南数据有限公司')
+        self.assertEqual(
+            result['data']['items'][0]['relations']['order']['aggregates']['amount'],
+            Decimal('7200.00'),
+        )
+
+    def test_composite_query_rejects_when_any_related_resource_is_unauthorized(self):
+        from apps.ai.services.query_service import QueryService
+
+        service = QueryService()
+        allowed_intents = {'data_query', 'customer'}
+        with patch.object(
+            service,
+            'check_permission',
+            side_effect=lambda user, intent: intent in allowed_intents,
+        ):
+            result = service.process_query(
+                self.user,
+                '查询全部客户以及每个客户对应的订单',
+                self._intent_result(),
+            )
+
+        self.assertFalse(result['success'])
+        self.assertEqual(result['message'], '您没有权限访问客户订单数据')
+
+    def test_customer_composite_respects_non_superuser_data_scope(self):
+        from django.contrib.auth import get_user_model
+        from django.core.serializers.json import DjangoJSONEncoder
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer, CustomerOrder
+
+        scoped_user = get_user_model().objects.create_user(username='composite-scoped-user')
+        other_user = get_user_model().objects.create_user(username='composite-other-user')
+        visible_customer = Customer.objects.create(
+            name='范围内客户', belong_uid=scoped_user.id, delete_time=0)
+        hidden_customer = Customer.objects.create(
+            name='范围外客户', belong_uid=other_user.id, delete_time=0)
+        CustomerOrder.objects.create(
+            customer=visible_customer,
+            order_number='VISIBLE-ORDER',
+            product_name='可见服务',
+            amount=Decimal('100.00'),
+            order_date=date.today(),
+            create_user=scoped_user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=hidden_customer,
+            order_number='HIDDEN-ORDER',
+            product_name='不可见服务',
+            amount=Decimal('9999.00'),
+            order_date=date.today(),
+            create_user=other_user,
+            delete_time=0,
+        )
+
+        service = QueryService()
+        with patch.object(service, 'check_permission', return_value=True):
+            result = service.process_query(
+                scoped_user,
+                '查询全部客户以及每个客户对应的订单',
+                self._intent_result(),
+            )
+
+        customer_names = {
+            item['root']['name'] for item in result['data']['items']
+        }
+        serialized_result = json.dumps(result['data'], ensure_ascii=False, cls=DjangoJSONEncoder)
+        self.assertEqual(customer_names, {'范围内客户'})
+        self.assertNotIn('HIDDEN-ORDER', serialized_result)
+
+    def test_customer_composite_applies_model_supplied_order_filters(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-CANCELLED-ORDER',
+            product_name='已取消服务',
+            amount=Decimal('4500.00'),
+            order_date=date.today(),
+            status='cancelled',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '每个客户的订单金额',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'status': '已取消',
+                'time_range': 'this_month',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['data']['items']), 1)
+        relation = result['data']['items'][0]['relations']['order']
+        self.assertEqual(relation['total'], 1)
+        self.assertEqual(relation['aggregates']['amount'], Decimal('4500.00'))
+        self.assertEqual(relation['items'][0]['order_number'], 'HD-CANCELLED-ORDER')
+
+    def test_customer_composite_groups_all_supported_crm_relations(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Contract
+        from apps.customer.models import Contact, FollowRecord
+
+        Contact.objects.create(
+            customer=self.alpha_customer,
+            contact_person='王经理',
+            phone='13800138001',
+            is_primary=True,
+        )
+        FollowRecord.objects.create(
+            customer=self.alpha_customer,
+            follow_type='visit',
+            content='现场确认实施范围',
+            follow_user=self.user,
+        )
+        Contract.objects.create(
+            code='HD-CRM-CONTRACT',
+            name='华东综合服务合同',
+            customer_id=self.alpha_customer.id,
+            customer=self.alpha_customer.name,
+            cost=Decimal('6300.00'),
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '查询华东科技客户的联系人、跟进记录、订单和合同',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'customer',
+                'customer_name': '华东科技',
+                'source': 'ai',
+                'entities': {
+                    'customer_name': '华东科技',
+                    'candidate_data_types': [
+                        'customer', 'contact', 'followup', 'order', 'contract',
+                    ],
+                },
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['data']['items']), 1)
+        relations = result['data']['items'][0]['relations']
+        self.assertEqual(relations['contact']['items'][0]['name'], '王经理')
+        self.assertEqual(relations['followup']['items'][0]['content'], '现场确认实施范围')
+        self.assertEqual(relations['order']['items'][0]['order_number'], 'HD-ORDER-001')
+        self.assertEqual(relations['contract']['items'][0]['contract_number'], 'HD-CRM-CONTRACT')
+
+    def test_confirmation_blocks_ambiguous_or_incomplete_write_requests(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        cases = [
+            {
+                'action': 'update',
+                'data_type': 'order',
+                'original_query': '把订单状态改成已完成',
+                'entities': {'changes': {'status': 'completed'}},
+            },
+            {
+                'action': 'delete',
+                'data_type': 'customer',
+                'original_query': '删除客户',
+                'entities': {},
+            },
+            {
+                'action': 'create',
+                'data_type': 'customer',
+                'original_query': '新增一个客户',
+                'entities': {},
+            },
+        ]
+
+        for intent_result in cases:
+            with self.subTest(query=intent_result['original_query']):
+                self.assertEqual(
+                    confirmation_service.build_confirmation_payload(
+                        intent_result,
+                        user=self.user,
+                    ),
+                    {},
+                )
 
 
 

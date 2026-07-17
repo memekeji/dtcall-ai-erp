@@ -3496,6 +3496,7 @@ class QueryService:
             orders = self._filter_customer_order_queryset(
                 CustomerOrder.objects.select_related('customer'), user, entities
             ).filter(customer_id__in=customer_ids).order_by('-order_date', '-id')
+            orders = self._apply_relation_item_filters(orders, 'order', query_plan)
             relation_maps['order'] = self._group_related_items(
                 orders,
                 'customer_id',
@@ -4038,12 +4039,17 @@ class QueryService:
                 relation['items'] = filtered_items
                 relation['total'] = len(filtered_items)
 
-    @staticmethod
-    def _apply_relation_item_filters(queryset, resource, query_plan):
+    def _apply_relation_item_filters(self, queryset, resource, query_plan):
         filters = ((query_plan or {}).get('relation_item_filters') or {}).get(resource) or {}
         if not filters:
             return queryset
         normalized_filters = dict(filters)
+        time_range = normalized_filters.pop('time_range', None)
+        if resource == 'order' and time_range:
+            start_at, end_at = self._resolve_time_range(time_range)
+            if start_at and end_at:
+                normalized_filters['order_date__gte'] = start_at.date()
+                normalized_filters['order_date__lt'] = end_at.date()
         if resource == 'alert' and normalized_filters.get('status') == 'pending':
             normalized_filters['status'] = 1
         return queryset.filter(**normalized_filters)
