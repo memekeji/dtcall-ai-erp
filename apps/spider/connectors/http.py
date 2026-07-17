@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
+import threading
 import time
 from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
@@ -29,6 +31,7 @@ class SafeHttpClient:
         allowed_hostnames: Iterable[str],
         connect_timeout: float = 5.0,
         read_timeout: float = 15.0,
+        total_timeout: float = 30.0,
         max_response_bytes: int = 5 * 1024 * 1024,
         minimum_interval_seconds: float = 1.0,
         user_agent: str = DEFAULT_USER_AGENT,
@@ -36,6 +39,7 @@ class SafeHttpClient:
         transport: httpx.BaseTransport | Callable | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
+        resolver: Callable[[str], Iterable[str]] | None = None,
     ) -> None:
         if not source_key.strip():
             raise ValueError("source_key is required")
@@ -47,8 +51,8 @@ class SafeHttpClient:
         )
         if not self.allowed_hostnames:
             raise ValueError("at least one allowed hostname is required")
-        if connect_timeout <= 0 or read_timeout <= 0:
-            raise ValueError("connect and read timeouts must be positive")
+        if connect_timeout <= 0 or read_timeout <= 0 or total_timeout <= 0:
+            raise ValueError("connect, read, and total timeouts must be positive")
         if max_response_bytes <= 0:
             raise ValueError("max_response_bytes must be positive")
         if minimum_interval_seconds < 0:
@@ -76,11 +80,14 @@ class SafeHttpClient:
             follow_redirects=False,
         )
         self.max_response_bytes = max_response_bytes
+        self.total_timeout = total_timeout
         self.minimum_interval_seconds = minimum_interval_seconds
         self.require_https = require_https
         self._clock = clock
         self._sleeper = sleeper
+        self._resolver = resolver or self._resolve_hostname
         self._last_request_at: float | None = None
+        self._rate_limit_lock = threading.Lock()
 
     def get(
         self,
@@ -91,6 +98,7 @@ class SafeHttpClient:
     ) -> httpx.Response:
         self._validate_url(url)
         self._wait_for_source_interval()
+        started_at = self._clock()
         request_headers = httpx.Headers(headers)
         request_headers["User-Agent"] = self._user_agent
         try:
@@ -100,7 +108,7 @@ class SafeHttpClient:
                 headers=request_headers,
             ) as response:
                 self._classify_status(response)
-                content = self._read_limited(response)
+                content = self._read_limited(response, started_at=started_at)
                 result = httpx.Response(
                     response.status_code,
                     headers=response.headers,
@@ -162,19 +170,25 @@ class SafeHttpClient:
             raise SourceAccessRestricted(
                 f'source hostname "{normalized}" is not allowed'
             )
+        self._validate_resolved_addresses(normalized)
 
     def _wait_for_source_interval(self) -> None:
-        now = self._clock()
-        if self._last_request_at is not None:
-            elapsed = now - self._last_request_at
-            remaining = self.minimum_interval_seconds - elapsed
-            if remaining > 0:
-                self._sleeper(remaining)
-                now = max(self._clock(), self._last_request_at + remaining)
-        self._last_request_at = now
+        with self._rate_limit_lock:
+            now = self._clock()
+            if self._last_request_at is not None:
+                elapsed = now - self._last_request_at
+                remaining = self.minimum_interval_seconds - elapsed
+                if remaining > 0:
+                    self._sleeper(remaining)
+                    now = max(self._clock(), self._last_request_at + remaining)
+            self._last_request_at = now
 
     def _classify_status(self, response: httpx.Response) -> None:
         status = response.status_code
+        if status == 408:
+            raise RetryableSourceError(
+                f"{self.source_key} returned HTTP 408"
+            )
         if status == 429:
             raise SourceRateLimited(
                 f"{self.source_key} returned HTTP 429",
@@ -194,7 +208,12 @@ class SafeHttpClient:
                 f"{self.source_key} returned HTTP {status}"
             )
 
-    def _read_limited(self, response: httpx.Response) -> bytes:
+    def _read_limited(
+        self,
+        response: httpx.Response,
+        *,
+        started_at: float,
+    ) -> bytes:
         content_length = response.headers.get("content-length")
         if content_length:
             try:
@@ -209,6 +228,10 @@ class SafeHttpClient:
         chunks = []
         size = 0
         for chunk in response.iter_bytes():
+            if self._clock() - started_at > self.total_timeout:
+                raise RetryableSourceError(
+                    f"{self.source_key} response exceeded total timeout"
+                )
             size += len(chunk)
             if size > self.max_response_bytes:
                 raise InvalidSourceData(
@@ -276,3 +299,42 @@ class SafeHttpClient:
         except ValueError:
             return False
         return not address.is_global
+
+    @staticmethod
+    def _resolve_hostname(hostname: str) -> tuple[str, ...]:
+        try:
+            records = socket.getaddrinfo(
+                hostname,
+                None,
+                type=socket.SOCK_STREAM,
+            )
+        except OSError as exc:
+            raise SourceAccessRestricted(
+                f'cannot safely resolve source hostname "{hostname}"'
+            ) from exc
+        return tuple(dict.fromkeys(record[4][0] for record in records))
+
+    def _validate_resolved_addresses(self, hostname: str) -> None:
+        try:
+            addresses = tuple(self._resolver(hostname))
+        except SourceAccessRestricted:
+            raise
+        except Exception as exc:
+            raise SourceAccessRestricted(
+                f'cannot safely resolve source hostname "{hostname}"'
+            ) from exc
+        if not addresses:
+            raise SourceAccessRestricted(
+                f'source hostname "{hostname}" did not resolve'
+            )
+        for raw_address in addresses:
+            try:
+                address = ipaddress.ip_address(raw_address)
+            except ValueError as exc:
+                raise SourceAccessRestricted(
+                    f'source hostname "{hostname}" resolved invalid address'
+                ) from exc
+            if not address.is_global:
+                raise SourceAccessRestricted(
+                    f'source hostname "{hostname}" resolved private address'
+                )

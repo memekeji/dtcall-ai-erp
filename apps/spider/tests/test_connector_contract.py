@@ -1,5 +1,6 @@
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
+import threading
 
 import httpx
 from django.test import SimpleTestCase
@@ -79,6 +80,8 @@ class ConnectorRegistryTests(SimpleTestCase):
             registry.get("disabled")
         with self.assertRaises(ConnectorDisabled):
             registry.get("restricted")
+
+        self.assertEqual(registry.all_connectors(), (enabled,))
 
     def test_duplicate_connector_keys_are_rejected(self):
         registry = ConnectorRegistry([ExampleConnector("duplicate")])
@@ -176,6 +179,33 @@ class ConnectorValueObjectTests(SimpleTestCase):
         with self.assertRaises(AttributeError):
             candidate.value["contacts"].append({"name": "Not allowed"})
 
+    def test_result_values_copy_bytes_and_reject_unknown_mutable_objects(self):
+        supplied = bytearray(b"public data")
+        document = FetchedDocument(
+            source_key="public-example",
+            source_url="https://example.com/item",
+            observed_at=OBSERVED_AT,
+            content=supplied,
+        )
+        candidate = FieldCandidate(
+            source_key="public-example",
+            source_url="https://example.com/item",
+            observed_at=OBSERVED_AT,
+            value=bytearray(b"field value"),
+        )
+
+        supplied[0] = 0
+
+        self.assertEqual(document.content, b"public data")
+        self.assertEqual(candidate.value, b"field value")
+        with self.assertRaises(TypeError):
+            FieldCandidate(
+                source_key="public-example",
+                source_url="https://example.com/item",
+                observed_at=OBSERVED_AT,
+                value=threading.Event(),
+            )
+
     def test_connector_contract_has_typed_operations(self):
         connector = ExampleConnector()
 
@@ -221,6 +251,9 @@ class FakeClock:
 class SafeHttpClientTests(SimpleTestCase):
     def make_client(self, handler, **overrides):
         clock = overrides.pop("clock", FakeClock())
+        sleeper = overrides.pop("sleeper", None)
+        if sleeper is None:
+            sleeper = clock.sleep
         values = {
             "source_key": "public-example",
             "allowed_hostnames": ("example.com",),
@@ -230,7 +263,8 @@ class SafeHttpClientTests(SimpleTestCase):
             "minimum_interval_seconds": 2.0,
             "transport": httpx.MockTransport(handler),
             "clock": clock,
-            "sleeper": clock.sleep,
+            "sleeper": sleeper,
+            "resolver": lambda hostname: ("93.184.216.34",),
         }
         values.update(overrides)
         return SafeHttpClient(**values), clock
@@ -317,6 +351,25 @@ class SafeHttpClientTests(SimpleTestCase):
                 with self.assertRaises(SourceAccessRestricted):
                     client.get(url)
 
+    def test_rejects_allowlisted_hostname_when_dns_resolves_private(self):
+        def fail_if_called(request):
+            self.fail(f"transport must not receive {request.url}")
+
+        for address in (
+            "127.0.0.1",
+            "10.0.0.8",
+            "169.254.169.254",
+            "::1",
+            "fc00::1",
+        ):
+            with self.subTest(address=address):
+                client, _ = self.make_client(
+                    fail_if_called,
+                    resolver=lambda hostname, address=address: (address,),
+                )
+                with self.assertRaises(SourceAccessRestricted):
+                    client.get("https://example.com/item")
+
     def test_allowlist_uses_exact_host_or_true_subdomain(self):
         seen = []
 
@@ -353,8 +406,41 @@ class SafeHttpClientTests(SimpleTestCase):
         self.assertEqual(len(requests), 2)
         self.assertEqual(sleeps, [1.0])
 
+    def test_rate_limit_reservations_are_concurrency_safe(self):
+        sleeps = []
+        sleep_lock = threading.Lock()
+
+        def record_sleep(seconds):
+            with sleep_lock:
+                sleeps.append(seconds)
+
+        client, _ = self.make_client(
+            lambda request: httpx.Response(200, content=b"ok"),
+            minimum_interval_seconds=2,
+            clock=lambda: 100.0,
+            sleeper=record_sleep,
+        )
+        errors = []
+
+        def request():
+            try:
+                client.get("https://example.com/item")
+            except Exception as exc:  # pragma: no cover - asserted below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=request) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=3)
+
+        self.assertFalse(errors)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(sleeps, [2.0])
+
     def test_classifies_retryable_status_codes(self):
         for status, error_type in (
+            (408, RetryableSourceError),
             (429, SourceRateLimited),
             (500, RetryableSourceError),
             (503, RetryableSourceError),
@@ -369,6 +455,25 @@ class SafeHttpClientTests(SimpleTestCase):
                 with self.assertRaises(error_type) as raised:
                     client.get("https://example.com/item")
                 self.assertTrue(raised.exception.retryable)
+
+    def test_total_deadline_stops_slow_streaming_response(self):
+        clock = FakeClock(10.0)
+
+        class SlowStream(httpx.SyncByteStream):
+            def __iter__(self):
+                for chunk in (b"one", b"two", b"three"):
+                    clock.current += 0.6
+                    yield chunk
+
+        client, _ = self.make_client(
+            lambda request: httpx.Response(200, stream=SlowStream()),
+            clock=clock,
+            minimum_interval_seconds=0,
+            total_timeout=1.0,
+        )
+
+        with self.assertRaises(RetryableSourceError):
+            client.get("https://example.com/slow")
 
     def test_classifies_auth_statuses_and_access_pages_as_permanent(self):
         responses = (

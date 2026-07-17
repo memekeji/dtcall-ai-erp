@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Any, Mapping
 
@@ -44,7 +45,14 @@ def _freeze(value: Any) -> Any:
         return tuple(_freeze(item) for item in value)
     if isinstance(value, (set, frozenset)):
         return frozenset(_freeze(item) for item in value)
-    return value
+    if isinstance(value, bytearray):
+        return bytes(value)
+    if value is None or isinstance(
+        value,
+        (bool, int, float, str, bytes, date, datetime, Decimal),
+    ):
+        return value
+    raise TypeError(f"unsupported mutable value type: {type(value).__name__}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -78,6 +86,12 @@ class FetchedDocument(_SourceObservation):
     content: bytes = b""
     content_type: str = ""
     content_hash: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not isinstance(self.content, (bytes, bytearray)):
+            raise TypeError("content must be bytes")
+        object.__setattr__(self, "content", bytes(self.content))
 
 
 @dataclass(frozen=True, kw_only=True)

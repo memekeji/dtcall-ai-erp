@@ -22,7 +22,7 @@ class ConnectorRegistry:
         return connector
 
     def all_connectors(self) -> tuple[Connector, ...]:
-        return tuple(self._connectors.values())
+        return self.enabled_connectors()
 
     def enabled_connectors(self) -> tuple[Connector, ...]:
         return tuple(
