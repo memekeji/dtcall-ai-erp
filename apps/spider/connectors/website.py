@@ -1,0 +1,682 @@
+from __future__ import annotations
+
+import hashlib
+import heapq
+import re
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from itertools import count
+from typing import Any
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.robotparser import RobotFileParser
+
+import httpx
+from bs4 import BeautifulSoup, Tag
+
+from apps.spider.services.contact_validation import (
+    registrable_domain,
+    validate_cn_phone,
+    validate_email,
+)
+
+from .base import (
+    ComplianceDeclaration,
+    Connector,
+    ConnectorCapabilities,
+    ConnectorHealth,
+    DiscoveredCandidate,
+    FetchedDocument,
+    FieldCandidate,
+    InvalidSourceData,
+    SourceAccessRestricted,
+)
+from .http import DEFAULT_USER_AGENT, SafeHttpClient
+
+
+HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
+LINK_HINTS = (
+    ("contact", "联系", "商务", "销售"),
+    ("about", "关于"),
+    ("team", "团队"),
+    ("management", "管理层", "管理团队"),
+    ("news", "新闻", "媒体"),
+    ("qualification", "资质", "荣誉"),
+    ("product", "产品"),
+    ("recruitment", "招聘", "人才"),
+)
+NON_HTML_EXTENSIONS = frozenset(
+    {
+        ".7z",
+        ".avi",
+        ".doc",
+        ".docx",
+        ".gif",
+        ".jpeg",
+        ".jpg",
+        ".mp3",
+        ".mp4",
+        ".pdf",
+        ".png",
+        ".ppt",
+        ".pptx",
+        ".rar",
+        ".svg",
+        ".webp",
+        ".xls",
+        ".xlsx",
+        ".zip",
+    }
+)
+EMAIL_FINDER = re.compile(
+    r"(?<![\w.+-])[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"[a-z]{2,63}",
+    re.IGNORECASE,
+)
+PHONE_FINDER = re.compile(
+    r"(?<!\d)(?:\+?86[-\s]?)?1[3-9](?:[-\s]?\d){9}(?!\d)"
+    r"|(?<!\d)(?:\+?86[-\s]?)?0\d{2,3}[-\s]?\d{7,8}"
+    r"(?:[-\s]?\d{1,6})?(?!\d)"
+    r"|(?<!\d)(?:400|800)[-\s]?\d{3}[-\s]?\d{4}(?!\d)",
+)
+POSITION_PATTERN = re.compile(
+    r"(人力资源(?:经理|总监)|销售(?:经理|总监|顾问)|商务(?:经理|总监)|"
+    r"市场(?:经理|总监)|品牌(?:经理|总监)|采购(?:经理|总监)|"
+    r"运营(?:经理|总监)|技术(?:经理|总监)|客户经理|总经理|董事长|"
+    r"经理|总监|负责人|联系人)"
+)
+EXPLICIT_CONTACT_CLASS = re.compile(
+    r"(?:contact|person|staff|member|team|management)",
+    re.IGNORECASE,
+)
+THIRD_PARTY_MARKERS = (
+    "第三方",
+    "地图服务",
+    "快递查询",
+    "外部平台",
+)
+
+
+class WebsiteConnector(Connector):
+    key = "website"
+    enabled = True
+    compliance = ComplianceDeclaration(
+        allows_automated_access=True,
+        note="Only public HTML pages allowed by robots.txt are collected.",
+    )
+
+    def __init__(
+        self,
+        *,
+        max_pages: int = 12,
+        max_depth: int = 2,
+        transport: httpx.BaseTransport | Callable | None = None,
+        resolver: Callable[[str], tuple[str, ...]] | None = None,
+        minimum_interval_seconds: float = 1.0,
+        user_agent: str = DEFAULT_USER_AGENT,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        if max_pages <= 0:
+            raise ValueError("max_pages must be positive")
+        if max_depth < 0:
+            raise ValueError("max_depth cannot be negative")
+        self.max_pages = max_pages
+        self.max_depth = max_depth
+        self._transport = transport
+        self._resolver = resolver
+        self._minimum_interval_seconds = minimum_interval_seconds
+        self._user_agent = user_agent
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._client: SafeHttpClient | None = None
+        self._document_cache: dict[str, FetchedDocument] = {}
+        self._robots: dict[str, RobotFileParser] = {}
+        self._allowed_domain = ""
+
+    def discover(
+        self,
+        spec: Mapping[str, Any],
+        cursor: Any = None,
+    ) -> tuple[tuple[DiscoveredCandidate, ...], Any]:
+        del cursor
+        start_url = self._start_url(spec)
+        self._reset_for_domain(registrable_domain(urlsplit(start_url).hostname or ""))
+        if not self._robots_allowed(start_url):
+            return (), None
+
+        homepage = self._request_document(start_url, depth=0)
+        canonical_url = self._canonical_url(homepage) or start_url
+        canonical_domain = urlsplit(canonical_url).hostname or ""
+        canonical_origin = self._origin(canonical_url)
+        self._robots_allowed(canonical_url)
+        homepage = self.document_from_html(
+            homepage.source_url,
+            homepage.content,
+            canonical_domain=canonical_domain,
+            content_type=homepage.content_type,
+            depth=0,
+        )
+        self._document_cache[homepage.source_url] = homepage
+
+        documents = [homepage]
+        attempted = 1
+        queued = {homepage.source_url}
+        sequence = count()
+        pending: list[tuple[int, int, int, str]] = []
+        self._enqueue_links(
+            pending,
+            queued,
+            homepage,
+            base_url=canonical_origin + "/",
+            depth=1,
+            sequence=sequence,
+        )
+
+        while pending and attempted < self.max_pages:
+            _, _, depth, url = heapq.heappop(pending)
+            if depth > self.max_depth or not self._robots_allowed(url):
+                continue
+            attempted += 1
+            try:
+                document = self._request_document(
+                    url,
+                    depth=depth,
+                    canonical_domain=canonical_domain,
+                )
+            except InvalidSourceData:
+                continue
+            documents.append(document)
+            if depth < self.max_depth:
+                self._enqueue_links(
+                    pending,
+                    queued,
+                    document,
+                    base_url=document.source_url,
+                    depth=depth + 1,
+                    sequence=sequence,
+                )
+
+        candidates = tuple(
+            DiscoveredCandidate(
+                source_key=self.key,
+                source_url=document.source_url,
+                source_record_key=document.source_url,
+                observed_at=document.observed_at,
+                metadata=document.metadata,
+            )
+            for document in documents
+        )
+        return candidates, None
+
+    def fetch(self, candidate: DiscoveredCandidate) -> FetchedDocument:
+        cached = self._document_cache.get(candidate.source_url)
+        if cached is not None:
+            return cached
+        if self._client is None:
+            hostname = urlsplit(candidate.source_url).hostname or ""
+            self._reset_for_domain(registrable_domain(hostname))
+        return self._request_document(
+            candidate.source_url,
+            depth=int(candidate.metadata.get("depth", 0)),
+            canonical_domain=str(
+                candidate.metadata.get("canonical_domain", "")
+            ),
+        )
+
+    def extract(self, document: FetchedDocument) -> tuple[FieldCandidate, ...]:
+        if self._media_type(document.content_type) not in HTML_CONTENT_TYPES:
+            return ()
+        soup = BeautifulSoup(document.content, "html.parser")
+        for hidden in soup.select("script, style, noscript, template"):
+            hidden.decompose()
+
+        records = []
+        seen_blocks = set()
+        for block in self._contact_blocks(soup):
+            marker = id(block)
+            if marker in seen_blocks:
+                continue
+            seen_blocks.add(marker)
+            record = self._extract_record(block, document)
+            if record is not None:
+                records.append(record)
+        records = self._deduplicate_records(records)
+
+        return tuple(
+            FieldCandidate(
+                source_key=self.key,
+                source_url=record["source_url"],
+                observed_at=document.observed_at,
+                field_name="contact",
+                value={
+                    "name": record["name"],
+                    "position": record["position"],
+                    "phone": record["phone"],
+                    "email": record["email"],
+                    "type": record["type"],
+                    "public_purpose": record["public_purpose"],
+                    "verification_status": record["verification_status"],
+                },
+                evidence_snippet=record["evidence_snippet"],
+                confidence=record["confidence"],
+                metadata={"validation": record["validation"]},
+            )
+            for record in records
+        )
+
+    def collect(self, spec: Mapping[str, Any]) -> tuple[FieldCandidate, ...]:
+        candidates, _ = self.discover(spec)
+        contacts = []
+        for candidate in candidates:
+            contacts.extend(self.extract(self.fetch(candidate)))
+        return self._deduplicate_candidates(contacts)
+
+    def document_from_html(
+        self,
+        source_url: str,
+        content: bytes,
+        *,
+        canonical_domain: str = "",
+        content_type: str = "text/html; charset=utf-8",
+        depth: int = 0,
+    ) -> FetchedDocument:
+        observed_at = self._clock()
+        if not isinstance(observed_at, datetime):
+            raise TypeError("clock must return a datetime")
+        return FetchedDocument(
+            source_key=self.key,
+            source_url=self._normalize_url(source_url),
+            observed_at=observed_at,
+            content=content,
+            content_type=content_type,
+            content_hash=hashlib.sha256(content).hexdigest(),
+            metadata={
+                "canonical_domain": canonical_domain,
+                "depth": depth,
+            },
+        )
+
+    def health_check(self) -> ConnectorHealth:
+        return ConnectorHealth(
+            available=self.enabled,
+            detail="bounded public website crawler available",
+            checked_at=self._clock(),
+        )
+
+    def capabilities(self) -> ConnectorCapabilities:
+        return ConnectorCapabilities(
+            fields=("contact",),
+            regions=("CN",),
+            refresh_interval_seconds=86400,
+        )
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def _reset_for_domain(self, domain: str) -> None:
+        if not domain:
+            raise SourceAccessRestricted("website hostname is required")
+        self.close()
+        self._allowed_domain = domain
+        self._document_cache = {}
+        self._robots = {}
+        self._client = SafeHttpClient(
+            source_key=self.key,
+            allowed_hostnames=(domain,),
+            minimum_interval_seconds=self._minimum_interval_seconds,
+            user_agent=self._user_agent,
+            transport=self._transport,
+            resolver=self._resolver,
+        )
+
+    def _request_document(
+        self,
+        url: str,
+        *,
+        depth: int,
+        canonical_domain: str = "",
+    ) -> FetchedDocument:
+        if self._client is None:
+            raise RuntimeError("website client is not initialized")
+        response = self._client.get(
+            url,
+            expected_content_types=HTML_CONTENT_TYPES,
+        )
+        document = self.document_from_html(
+            url,
+            response.content,
+            canonical_domain=canonical_domain,
+            content_type=response.headers.get("content-type", ""),
+            depth=depth,
+        )
+        self._document_cache[document.source_url] = document
+        return document
+
+    def _robots_allowed(self, url: str) -> bool:
+        origin = self._origin(url)
+        parser = self._robots.get(origin)
+        if parser is None:
+            parser = RobotFileParser()
+            parser.set_url(origin + "/robots.txt")
+            try:
+                if self._client is None:
+                    raise RuntimeError("website client is not initialized")
+                response = self._client.get(
+                    parser.url,
+                    expected_content_types=("text/plain", "text/html"),
+                )
+            except InvalidSourceData:
+                parser.parse([])
+            else:
+                parser.parse(response.text.splitlines())
+            self._robots[origin] = parser
+        return parser.can_fetch(self._user_agent, url)
+
+    def _canonical_url(self, document: FetchedDocument) -> str:
+        soup = BeautifulSoup(document.content, "html.parser")
+        canonical = soup.find(
+            "link",
+            rel=lambda value: value and "canonical" in value,
+        )
+        if not isinstance(canonical, Tag) or not canonical.get("href"):
+            return ""
+        candidate = self._normalize_url(
+            urljoin(document.source_url, str(canonical["href"]))
+        )
+        parsed = urlsplit(candidate)
+        if (
+            parsed.scheme != "https"
+            or registrable_domain(parsed.hostname or "") != self._allowed_domain
+        ):
+            return ""
+        return candidate
+
+    def _enqueue_links(
+        self,
+        pending: list[tuple[int, int, int, str]],
+        queued: set[str],
+        document: FetchedDocument,
+        *,
+        base_url: str,
+        depth: int,
+        sequence: count,
+    ) -> None:
+        soup = BeautifulSoup(document.content, "html.parser")
+        for anchor in soup.find_all("a", href=True):
+            href = str(anchor["href"]).strip()
+            if href.casefold().startswith(("mailto:", "tel:", "javascript:")):
+                continue
+            url = self._normalize_url(urljoin(base_url, href))
+            parsed = urlsplit(url)
+            if (
+                parsed.scheme != "https"
+                or registrable_domain(parsed.hostname or "") != self._allowed_domain
+                or self._has_non_html_extension(parsed.path)
+                or url in queued
+            ):
+                continue
+            if not self._robots_allowed(url):
+                continue
+            queued.add(url)
+            priority = self._link_priority(anchor.get_text(" ", strip=True), url)
+            heapq.heappush(
+                pending,
+                (priority, next(sequence), depth, url),
+            )
+
+    def _contact_blocks(self, soup: BeautifulSoup) -> tuple[Tag, ...]:
+        blocks = []
+        for tag in soup.find_all(("address", "article", "div", "li", "p", "tr")):
+            if not isinstance(tag, Tag):
+                continue
+            text = tag.get_text(" ", strip=True)
+            classes = " ".join(str(item) for item in tag.get("class", ()))
+            has_contact_value = bool(
+                EMAIL_FINDER.search(text)
+                or PHONE_FINDER.search(text)
+                or tag.find("a", href=re.compile(r"^(?:mailto|tel):", re.I))
+            )
+            explicit = bool(EXPLICIT_CONTACT_CLASS.search(classes))
+            if has_contact_value and (explicit or self._has_business_context(text)):
+                blocks.append(tag)
+        for anchor in soup.find_all("a", href=re.compile(r"^(?:mailto|tel):", re.I)):
+            container = anchor.find_parent(
+                lambda tag: isinstance(tag, Tag)
+                and bool(
+                    EXPLICIT_CONTACT_CLASS.search(
+                        " ".join(str(item) for item in tag.get("class", ()))
+                    )
+                )
+            )
+            if container is not None:
+                blocks.append(container)
+        return tuple(blocks)
+
+    def _extract_record(
+        self,
+        block: Tag,
+        document: FetchedDocument,
+    ) -> dict[str, Any] | None:
+        text = " ".join(block.stripped_strings)
+        if not text or any(marker in text for marker in THIRD_PARTY_MARKERS):
+            return None
+        public_purpose, contact_type = self._public_purpose(text)
+        if not public_purpose:
+            return None
+
+        emails = [
+            str(anchor["href"])[7:].split("?", 1)[0]
+            for anchor in block.find_all("a", href=re.compile(r"^mailto:", re.I))
+        ]
+        emails.extend(EMAIL_FINDER.findall(text))
+        phones = [
+            str(anchor["href"])[4:].split("?", 1)[0]
+            for anchor in block.find_all("a", href=re.compile(r"^tel:", re.I))
+        ]
+        phones.extend(match.group(0) for match in PHONE_FINDER.finditer(text))
+
+        canonical_domain = str(document.metadata.get("canonical_domain", ""))
+        email_result = validate_email(emails[0], canonical_domain) if emails else None
+        phone_result = validate_cn_phone(phones[0]) if phones else None
+        position_match = POSITION_PATTERN.search(text)
+        position = position_match.group(1) if position_match else ""
+        name = self._name_before_position(text, position_match)
+        if not any((name, email_result, phone_result)):
+            return None
+
+        statuses = [
+            result.status
+            for result in (email_result, phone_result)
+            if result is not None
+        ]
+        status = (
+            "invalid"
+            if statuses and all(item == "invalid" for item in statuses)
+            else "unverified"
+            if any(item != "verified" for item in statuses) or not statuses
+            else "verified"
+        )
+        evidence = re.sub(r"\s+", " ", text).strip()[:500]
+        return {
+            "name": name,
+            "position": position,
+            "phone": phone_result.normalized_value if phone_result else "",
+            "email": email_result.normalized_value if email_result else "",
+            "type": contact_type,
+            "public_purpose": public_purpose,
+            "verification_status": status,
+            "confidence": {"verified": 0.9, "unverified": 0.6, "invalid": 0.2}[status],
+            "source_url": document.source_url,
+            "evidence_snippet": evidence,
+            "validation": {
+                "email": email_result.status if email_result else "",
+                "phone": phone_result.status if phone_result else "",
+            },
+        }
+
+    @staticmethod
+    def _name_before_position(text: str, position_match: re.Match | None) -> str:
+        if position_match is None:
+            return ""
+        prefix = text[: position_match.start()].strip()
+        chinese_names = re.findall(r"(?<![\u4e00-\u9fff])[\u4e00-\u9fff]{2,4}(?![\u4e00-\u9fff])", prefix)
+        if chinese_names:
+            return chinese_names[-1]
+        english_names = re.findall(
+            r"\b[A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+){0,2}\b",
+            prefix,
+        )
+        return english_names[-1] if english_names else ""
+
+    @staticmethod
+    def _public_purpose(text: str) -> tuple[str, str]:
+        folded = text.casefold()
+        if any(marker in folded for marker in ("招聘", "人才", "简历", "人力资源")):
+            return "公开招聘联系", "recruitment"
+        if any(marker in folded for marker in ("采购", "供应商")):
+            return "公开采购联系", "procurement"
+        if any(marker in folded for marker in ("新闻", "媒体", "品牌")):
+            return "公开媒体与品牌联系", "business"
+        if any(marker in folded for marker in ("销售", "商务", "合作", "咨询")):
+            return "公开商务合作联系", "sales"
+        if any(marker in folded for marker in ("管理", "董事长", "总经理")):
+            return "公开企业管理联系", "management"
+        if any(marker in folded for marker in ("联系", "电话", "邮箱", "email")):
+            return "公开业务联系", "business"
+        return "", "other"
+
+    @classmethod
+    def _has_business_context(cls, text: str) -> bool:
+        if any(marker in text for marker in THIRD_PARTY_MARKERS):
+            return False
+        purpose, _ = cls._public_purpose(text)
+        return bool(purpose)
+
+    @staticmethod
+    def _deduplicate_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        result = []
+        for record in records:
+            duplicate = next(
+                (
+                    existing
+                    for existing in result
+                    if WebsiteConnector._record_keys(existing)
+                    & WebsiteConnector._record_keys(record)
+                ),
+                None,
+            )
+            if duplicate is None:
+                result.append(record)
+                continue
+            for field in ("name", "position", "phone", "email"):
+                if not duplicate[field] and record[field]:
+                    duplicate[field] = record[field]
+            if record["verification_status"] == "verified":
+                duplicate["verification_status"] = "verified"
+                duplicate["confidence"] = max(
+                    duplicate["confidence"], record["confidence"]
+                )
+        return result
+
+    @staticmethod
+    def _deduplicate_candidates(
+        candidates: list[FieldCandidate],
+    ) -> tuple[FieldCandidate, ...]:
+        result = []
+        keys = []
+        for candidate in candidates:
+            candidate_keys = WebsiteConnector._value_keys(candidate.value)
+            duplicate_index = next(
+                (
+                    index
+                    for index, existing in enumerate(keys)
+                    if candidate_keys & existing
+                ),
+                None,
+            )
+            if duplicate_index is None:
+                result.append(candidate)
+                keys.append(candidate_keys)
+                continue
+            current = result[duplicate_index]
+            if WebsiteConnector._contact_richness(candidate.value) > (
+                WebsiteConnector._contact_richness(current.value)
+            ):
+                result[duplicate_index] = candidate
+                keys[duplicate_index] = candidate_keys
+        return tuple(result)
+
+    @staticmethod
+    def _contact_richness(value: Mapping[str, Any]) -> int:
+        return sum(
+            bool(str(value.get(field, "")).strip())
+            for field in ("name", "position", "phone", "email")
+        )
+
+    @staticmethod
+    def _record_keys(record: Mapping[str, Any]) -> set[str]:
+        return WebsiteConnector._value_keys(record)
+
+    @staticmethod
+    def _value_keys(value: Mapping[str, Any]) -> set[str]:
+        keys = set()
+        email = str(value.get("email", "")).casefold()
+        phone = re.sub(r"\D", "", str(value.get("phone", "")))
+        if phone.startswith("86") and len(phone) == 13:
+            phone = phone[2:]
+        if email:
+            keys.add("email:" + email)
+        if phone:
+            keys.add("phone:" + phone)
+        name = str(value.get("name", "")).strip().casefold()
+        position = str(value.get("position", "")).strip().casefold()
+        if name:
+            keys.add(f"person:{name}:{position}")
+        return keys
+
+    @staticmethod
+    def _start_url(spec: Mapping[str, Any]) -> str:
+        for field in ("website_url", "homepage_url", "website", "url"):
+            value = spec.get(field)
+            if isinstance(value, str) and value.strip():
+                normalized = WebsiteConnector._normalize_url(value)
+                if urlsplit(normalized).scheme != "https":
+                    raise SourceAccessRestricted("website URL must use HTTPS")
+                return normalized
+        raise InvalidSourceData("website URL is required")
+
+    @staticmethod
+    def _normalize_url(url: str) -> str:
+        parsed = urlsplit(url.strip())
+        hostname = (parsed.hostname or "").casefold().encode("idna").decode("ascii")
+        if not hostname:
+            raise SourceAccessRestricted("website hostname is required")
+        port = f":{parsed.port}" if parsed.port else ""
+        path = parsed.path or "/"
+        return urlunsplit((parsed.scheme.casefold(), hostname + port, path, parsed.query, ""))
+
+    @staticmethod
+    def _origin(url: str) -> str:
+        parsed = urlsplit(url)
+        return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+
+    @staticmethod
+    def _media_type(content_type: str) -> str:
+        return content_type.casefold().split(";", 1)[0].strip()
+
+    @staticmethod
+    def _has_non_html_extension(path: str) -> bool:
+        folded = path.casefold()
+        return any(folded.endswith(extension) for extension in NON_HTML_EXTENSIONS)
+
+    @staticmethod
+    def _link_priority(text: str, url: str) -> int:
+        haystack = f"{text} {urlsplit(url).path}".casefold()
+        for index, hints in enumerate(LINK_HINTS):
+            if any(hint in haystack for hint in hints):
+                return index
+        return len(LINK_HINTS)
+
+
+__all__ = ("WebsiteConnector",)

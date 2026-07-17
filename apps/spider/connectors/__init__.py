@@ -15,6 +15,7 @@ from .base import (
 )
 from .http import SafeHttpClient
 from .registry import ConnectorRegistry, registry
+from .website import WebsiteConnector
 
 __all__ = (
     "ComplianceDeclaration",
@@ -32,5 +33,6 @@ __all__ = (
     "SafeHttpClient",
     "SourceAccessRestricted",
     "SourceRateLimited",
+    "WebsiteConnector",
     "registry",
 )
