@@ -324,6 +324,52 @@ class WebsiteConnectorTests(SimpleTestCase):
             "公开商务合作联系",
         )
 
+    def test_external_service_ownership_overrides_business_wording(self):
+        html = """
+            <html><body>
+              <p>百度地图商务合作电话：400-099-8998</p>
+              <p>公司销售电话：400-123-4567</p>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(
+            [candidate.value["phone"] for candidate in contacts],
+            ["4001234567"],
+        )
+
+    def test_contact_page_context_supplies_public_purpose_fallback(self):
+        html = """
+            <html><head><title>联系我们</title></head><body>
+              <h1>联系我们</h1>
+              <p>电话：010-88886666</p>
+              <p>邮箱：service@example.com</p>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].value["phone"], "01088886666")
+        self.assertEqual(contacts[0].value["email"], "service@example.com")
+        self.assertEqual(
+            contacts[0].value["public_purpose"],
+            "公开业务联系",
+        )
+
 
 class ContactValidationTests(SimpleTestCase):
     def test_email_checks_syntax_and_relationship_without_dropping_uncertainty(self):

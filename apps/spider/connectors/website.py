@@ -89,12 +89,21 @@ EXPLICIT_CONTACT_CLASS = re.compile(
     r"(?:contact|person|staff|member|team|management)",
     re.IGNORECASE,
 )
-THIRD_PARTY_MARKERS = (
+EXTERNAL_OWNERSHIP_MARKERS = (
     "第三方",
-    "地图服务",
-    "快递查询",
     "外部平台",
 )
+EXTERNAL_SERVICE_ENTITY_PATTERN = re.compile(
+    r"(?:地图|导航|快递|物流|外卖|支付|打车|票务)(?:服务|平台)?"
+)
+COMPANY_OWNERSHIP_PATTERN = re.compile(
+    r"(?:本公司|我司|本企业|公司(?:自有|官方|销售|商务|业务|招聘|采购))"
+)
+CONTACT_PAGE_PATH_PATTERN = re.compile(
+    r"(?:^|/)(?:contact(?:-us)?|contacts?|lianxi)(?:/|$)",
+    re.IGNORECASE,
+)
+CONTACT_PAGE_HEADING_MARKERS = ("联系我们", "联系方式", "contact us")
 
 
 class WebsiteConnector(Connector):
@@ -232,14 +241,22 @@ class WebsiteConnector(Connector):
             if hidden.parent is not None:
                 hidden.decompose()
 
+        page_purpose = self._contact_page_purpose(soup, document.source_url)
         records = []
         seen_blocks = set()
-        for block in self._contact_blocks(soup):
+        for block in self._contact_blocks(
+            soup,
+            allow_page_fallback=bool(page_purpose),
+        ):
             marker = id(block)
             if marker in seen_blocks:
                 continue
             seen_blocks.add(marker)
-            record = self._extract_record(block, document)
+            record = self._extract_record(
+                block,
+                document,
+                page_purpose=page_purpose,
+            )
             if record is not None:
                 records.append(record)
         records = self._deduplicate_records(records)
@@ -428,7 +445,12 @@ class WebsiteConnector(Connector):
                 (priority, next(sequence), depth, url),
             )
 
-    def _contact_blocks(self, soup: BeautifulSoup) -> tuple[Tag, ...]:
+    def _contact_blocks(
+        self,
+        soup: BeautifulSoup,
+        *,
+        allow_page_fallback: bool = False,
+    ) -> tuple[Tag, ...]:
         blocks = []
         for tag in soup.find_all(
             ("address", "article", "div", "li", "p", "section", "tr")
@@ -443,7 +465,11 @@ class WebsiteConnector(Connector):
                 or tag.find("a", href=re.compile(r"^(?:mailto|tel):", re.I))
             )
             explicit = bool(EXPLICIT_CONTACT_CLASS.search(classes))
-            if has_contact_value and (explicit or self._has_business_context(text)):
+            if has_contact_value and (
+                explicit
+                or self._has_business_context(text)
+                or allow_page_fallback
+            ):
                 blocks.append(tag)
         for anchor in soup.find_all("a", href=re.compile(r"^(?:mailto|tel):", re.I)):
             container = anchor.find_parent(
@@ -472,11 +498,19 @@ class WebsiteConnector(Connector):
         self,
         block: Tag,
         document: FetchedDocument,
+        *,
+        page_purpose: tuple[str, str] | None = None,
     ) -> dict[str, Any] | None:
         text = " ".join(block.stripped_strings)
-        if not text or any(marker in text for marker in THIRD_PARTY_MARKERS):
+        canonical_domain = str(document.metadata.get("canonical_domain", ""))
+        if not text or self._has_external_service_ownership(
+            block,
+            canonical_domain,
+        ):
             return None
         public_purpose, contact_type = self._public_purpose(text)
+        if not public_purpose and page_purpose:
+            public_purpose, contact_type = page_purpose
         if not public_purpose:
             return None
 
@@ -491,7 +525,6 @@ class WebsiteConnector(Connector):
         ]
         phones.extend(match.group(0) for match in PHONE_FINDER.finditer(text))
 
-        canonical_domain = str(document.metadata.get("canonical_domain", ""))
         email_result = validate_email(emails[0], canonical_domain) if emails else None
         phone_result = validate_cn_phone(phones[0]) if phones else None
         position_match = POSITION_PATTERN.search(text)
@@ -563,10 +596,51 @@ class WebsiteConnector(Connector):
 
     @classmethod
     def _has_business_context(cls, text: str) -> bool:
-        if any(marker in text for marker in THIRD_PARTY_MARKERS):
+        if any(marker in text for marker in EXTERNAL_OWNERSHIP_MARKERS):
             return False
         purpose, _ = cls._public_purpose(text)
         return bool(purpose)
+
+    @staticmethod
+    def _contact_page_purpose(
+        soup: BeautifulSoup,
+        source_url: str,
+    ) -> tuple[str, str] | None:
+        path = urlsplit(source_url).path
+        headings = " ".join(
+            tag.get_text(" ", strip=True)
+            for tag in soup.find_all(("title", "h1"))
+        ).casefold()
+        if CONTACT_PAGE_PATH_PATTERN.search(path) or any(
+            marker in headings for marker in CONTACT_PAGE_HEADING_MARKERS
+        ):
+            return "公开业务联系", "business"
+        return None
+
+    @staticmethod
+    def _has_external_service_ownership(
+        block: Tag,
+        website_domain: str,
+    ) -> bool:
+        text = block.get_text(" ", strip=True)
+        if any(marker in text for marker in EXTERNAL_OWNERSHIP_MARKERS):
+            return True
+        if (
+            EXTERNAL_SERVICE_ENTITY_PATTERN.search(text)
+            and not COMPANY_OWNERSHIP_PATTERN.search(text)
+        ):
+            return True
+        website_root = registrable_domain(website_domain)
+        for anchor in block.find_all("a", href=True):
+            parsed = urlsplit(str(anchor["href"]))
+            if (
+                parsed.scheme in {"http", "https"}
+                and parsed.hostname
+                and website_root
+                and registrable_domain(parsed.hostname) != website_root
+            ):
+                return True
+        return False
 
     @staticmethod
     def _is_hidden_element(tag: Tag) -> bool:
@@ -608,17 +682,76 @@ class WebsiteConnector(Connector):
                 None,
             )
             if duplicate is None:
+                duplicate = next(
+                    (
+                        existing
+                        for existing in result
+                        if WebsiteConnector._can_merge_anonymous_channels(
+                            existing,
+                            record,
+                        )
+                    ),
+                    None,
+                )
+            if duplicate is None:
                 result.append(record)
                 continue
             for field in ("name", "position", "phone", "email"):
                 if not duplicate[field] and record[field]:
                     duplicate[field] = record[field]
-            if record["verification_status"] == "verified":
-                duplicate["verification_status"] = "verified"
-                duplicate["confidence"] = max(
-                    duplicate["confidence"], record["confidence"]
-                )
+            duplicate["validation"].update(
+                {
+                    key: value
+                    for key, value in record["validation"].items()
+                    if value
+                }
+            )
+            statuses = tuple(duplicate["validation"].values())
+            status = (
+                "invalid"
+                if statuses and all(item == "invalid" for item in statuses)
+                else "unverified"
+                if any(item != "verified" for item in statuses) or not statuses
+                else "verified"
+            )
+            duplicate["verification_status"] = status
+            duplicate["confidence"] = {
+                "verified": 0.9,
+                "unverified": 0.6,
+                "invalid": 0.2,
+            }[status]
+            if record["evidence_snippet"] not in duplicate["evidence_snippet"]:
+                duplicate["evidence_snippet"] = (
+                    f'{duplicate["evidence_snippet"]} | '
+                    f'{record["evidence_snippet"]}'
+                )[:500]
         return result
+
+    @staticmethod
+    def _can_merge_anonymous_channels(
+        first: Mapping[str, Any],
+        second: Mapping[str, Any],
+    ) -> bool:
+        if any(
+            str(record.get(field, "")).strip()
+            for record in (first, second)
+            for field in ("name", "position")
+        ):
+            return False
+        return bool(
+            first["source_url"] == second["source_url"]
+            and first["public_purpose"] == second["public_purpose"]
+            and (
+                bool(first["phone"])
+                and not first["email"]
+                and bool(second["email"])
+                and not second["phone"]
+                or bool(first["email"])
+                and not first["phone"]
+                and bool(second["phone"])
+                and not second["email"]
+            )
+        )
 
     @staticmethod
     def _deduplicate_candidates(
