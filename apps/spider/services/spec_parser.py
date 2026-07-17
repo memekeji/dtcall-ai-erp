@@ -182,8 +182,15 @@ class AcquisitionSpecParser:
         r"(?:近|最近)\s*([一二两三四五六七八九十0-9]+)\s*年"
     )
     CLAUSE_SEPARATOR_PATTERN = re.compile(r"[，,。；;、\r\n]+")
-    NEGATION_PATTERN = re.compile(
-        r"(?:不需要|无需|不要|不要求|不含|排除|没有|无)[^，,。；;、]{0,8}$"
+    DIRECT_NEGATION_PREFIXES = (
+        "不需要",
+        "不要求",
+        "无需",
+        "不要",
+        "不含",
+        "排除",
+        "没有",
+        "无",
     )
     REGION_FALSE_POSITIVE_SUFFIXES = (
         "大道",
@@ -261,26 +268,29 @@ class AcquisitionSpecParser:
             if clause.strip()
         ]
         for clause in clauses:
-            recent_years = self._extract_recent_years(clause)
             for signal_type, aliases in self.SIGNAL_ALIASES:
-                if signal_type in signal_types:
-                    continue
-                if not self._contains_positive_alias(clause, aliases):
-                    continue
-                signal = {"type": signal_type}
-                if recent_years is not None:
-                    signal["within_years"] = recent_years
-                signals.append(signal)
-                signal_types.add(signal_type)
-                if signal_type == "contact":
-                    for channel, channel_aliases in self.CONTACT_CHANNEL_ALIASES:
-                        if (
-                            channel not in contact_channels
-                            and self._contains_positive_alias(
-                                clause, channel_aliases
-                            )
-                        ):
-                            contact_channels.append(channel)
+                for start, _ in self._find_positive_alias_spans(
+                    clause,
+                    aliases,
+                ):
+                    signal = {"type": signal_type}
+                    recent_years = self._extract_recent_years_before(
+                        clause,
+                        start,
+                    )
+                    if recent_years is not None:
+                        signal["within_years"] = recent_years
+                    signals.append(signal)
+                    signal_types.add(signal_type)
+                    if signal_type == "contact":
+                        for channel, channel_aliases in self.CONTACT_CHANNEL_ALIASES:
+                            if (
+                                channel not in contact_channels
+                                and self._contains_positive_alias(
+                                    clause, channel_aliases
+                                )
+                            ):
+                                contact_channels.append(channel)
 
         return {
             "version": self.VERSION,
@@ -335,6 +345,26 @@ class AcquisitionSpecParser:
             years = self._parse_chinese_number(value)
         return self._validate_bounded_int(years, self.MAX_WITHIN_YEARS)
 
+    def _extract_recent_years_before(self, clause, signal_start):
+        years = None
+        for match in self.RECENT_YEARS_PATTERN.finditer(clause):
+            if match.end() > signal_start:
+                break
+            value = match.group(1)
+            if value.isdigit():
+                candidate = self._safe_bounded_int(
+                    value,
+                    self.MAX_WITHIN_YEARS,
+                )
+            else:
+                candidate = self._validate_bounded_int(
+                    self._parse_chinese_number(value),
+                    self.MAX_WITHIN_YEARS,
+                )
+            if candidate is not None:
+                years = candidate
+        return years
+
     @classmethod
     def _safe_bounded_int(cls, value, maximum):
         if not isinstance(value, str) or not value.isascii() or not value.isdigit():
@@ -354,7 +384,22 @@ class AcquisitionSpecParser:
         return value
 
     def _contains_positive_alias(self, clause, aliases):
+        return bool(self._find_positive_alias_spans(clause, aliases))
+
+    def _find_positive_alias_spans(self, clause, aliases):
         lowered_clause = clause.lower()
+        negated_spans = []
+        for prefix in self.DIRECT_NEGATION_PREFIXES:
+            for alias in aliases:
+                pattern = re.compile(
+                    re.escape(prefix) + r"\s*(" + re.escape(alias) + r")",
+                    re.I,
+                )
+                negated_spans.extend(
+                    match.span(1) for match in pattern.finditer(clause)
+                )
+
+        candidates = []
         for alias in aliases:
             lowered_alias = alias.lower()
             start = 0
@@ -362,11 +407,25 @@ class AcquisitionSpecParser:
                 index = lowered_clause.find(lowered_alias, start)
                 if index < 0:
                     break
-                prefix = clause[max(0, index - 16):index]
-                if not self.NEGATION_PATTERN.search(prefix):
-                    return True
+                span = (index, index + len(alias))
+                if not any(
+                    negated_start <= span[0] and span[1] <= negated_end
+                    for negated_start, negated_end in negated_spans
+                ):
+                    candidates.append(span)
                 start = index + len(lowered_alias)
-        return False
+
+        spans = []
+        for span in sorted(
+            candidates,
+            key=lambda item: (item[0], -(item[1] - item[0])),
+        ):
+            if not any(
+                existing[0] <= span[0] and span[1] <= existing[1]
+                for existing in spans
+            ):
+                spans.append(span)
+        return spans
 
     def _parse_chinese_number(self, value):
         if value in self.CHINESE_DIGITS:
@@ -426,8 +485,15 @@ class AcquisitionSpecParser:
         if not isinstance(value, dict):
             value = {}
 
+        signals = self._validate_signals(value.get("signals"))
         contact = self._validate_contact_requirement(
             value.get("contact_requirement")
+        )
+        channels = contact.get("channels", [])
+        requires_contact = (
+            contact.get("required") is True
+            or bool(channels)
+            or any(signal["type"] == "contact" for signal in signals)
         )
         return {
             "version": self.VERSION,
@@ -439,10 +505,10 @@ class AcquisitionSpecParser:
                 value.get("employee_min"),
                 self.MAX_EMPLOYEE_MIN,
             ),
-            "signals": self._validate_signals(value.get("signals")),
+            "signals": signals,
             "contact_requirement": {
-                "required": contact.get("required", False),
-                "channels": contact.get("channels", []),
+                "required": requires_contact,
+                "channels": channels,
             },
             "ai_enriched": value.get("ai_enriched") is True,
         }
@@ -504,6 +570,7 @@ class AcquisitionSpecParser:
         if not isinstance(value, list):
             return []
         signals = []
+        signals_by_type = {}
         for item in value:
             if len(signals) >= self.MAX_LIST_ITEMS:
                 break
@@ -519,8 +586,16 @@ class AcquisitionSpecParser:
                 ):
                     continue
                 signal["within_years"] = within_years
-            if signal not in signals:
+            existing = signals_by_type.get(signal["type"])
+            if existing is None:
                 signals.append(signal)
+                signals_by_type[signal["type"]] = signal
+                continue
+            if "within_years" in signal and (
+                "within_years" not in existing
+                or signal["within_years"] < existing["within_years"]
+            ):
+                existing["within_years"] = signal["within_years"]
         return signals
 
     def _validate_contact_requirement(self, value):
@@ -530,13 +605,17 @@ class AcquisitionSpecParser:
         if isinstance(value.get("required"), bool):
             validated["required"] = value["required"]
         if isinstance(value.get("channels"), list):
-            channels = [
-                channel
-                for channel in value["channels"]
-                if isinstance(channel, str)
-                and channel in self.CONTACT_CHANNELS
-            ][:self.MAX_LIST_ITEMS]
-            validated["channels"] = list(dict.fromkeys(channels))
+            channels = []
+            for channel in value["channels"]:
+                if len(channels) >= self.MAX_LIST_ITEMS:
+                    break
+                if (
+                    isinstance(channel, str)
+                    and channel in self.CONTACT_CHANNELS
+                    and channel not in channels
+                ):
+                    channels.append(channel)
+            validated["channels"] = channels
         return validated
 
     @staticmethod
@@ -552,7 +631,19 @@ class AcquisitionSpecParser:
         )
         if spec["employee_min"] is None and "employee_min" in ai_values:
             spec["employee_min"] = ai_values["employee_min"]
-        self._merge_unique(spec["signals"], ai_values.get("signals", []))
+        signals_by_type = {
+            signal["type"]: signal for signal in spec["signals"]
+        }
+        for signal in ai_values.get("signals", []):
+            existing = signals_by_type.get(signal["type"])
+            if existing is None:
+                spec["signals"].append(signal)
+                signals_by_type[signal["type"]] = signal
+            elif (
+                "within_years" not in existing
+                and "within_years" in signal
+            ):
+                existing["within_years"] = signal["within_years"]
 
         contact = ai_values.get("contact_requirement", {})
         if contact.get("required") is True:

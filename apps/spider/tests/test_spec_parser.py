@@ -100,6 +100,55 @@ class AcquisitionSpecParserTests(SimpleTestCase):
         )
         self.assertIn({"type": "contact"}, key_contact["signals"])
 
+    def test_wuxi_prefix_does_not_negate_positive_signals(self):
+        parser = AcquisitionSpecParser()
+
+        recruitment = parser.parse("无锡招聘企业")
+        website_contact = parser.parse("无锡有官网和联系人")
+
+        self.assertEqual(recruitment["regions"], ["无锡"])
+        self.assertEqual(recruitment["signals"], [{"type": "recruitment"}])
+        self.assertEqual(website_contact["regions"], ["无锡"])
+        self.assertEqual(
+            website_contact["signals"],
+            [{"type": "website"}, {"type": "contact"}],
+        )
+        self.assertEqual(
+            website_contact["contact_requirement"],
+            {"required": True, "channels": ["website"]},
+        )
+
+    def test_direct_signal_negations_remain_effective(self):
+        parser = AcquisitionSpecParser()
+
+        for target in (
+            "无需招标记录",
+            "不需要招标记录",
+            "不要招标记录",
+            "排除招标记录",
+            "没有招标记录",
+            "无招标记录",
+        ):
+            with self.subTest(target=target):
+                self.assertEqual(parser.parse(target)["signals"], [])
+
+    def test_repeated_rule_signals_consolidate_with_strictest_years(self):
+        parser = AcquisitionSpecParser()
+
+        missing_then_qualified = parser.parse("有招标记录，近三年中标")
+        multiple_qualified = parser.parse(
+            "近五年有招标记录，近三年中标，近四年投标"
+        )
+
+        self.assertEqual(
+            missing_then_qualified["signals"],
+            [{"type": "tender", "within_years": 3}],
+        )
+        self.assertEqual(
+            multiple_qualified["signals"],
+            [{"type": "tender", "within_years": 3}],
+        )
+
     def test_region_extraction_rejects_road_names_and_keeps_positive_region(self):
         parser = AcquisitionSpecParser()
 
@@ -206,6 +255,120 @@ class AcquisitionSpecParserTests(SimpleTestCase):
         self.assertNotIn("secret-value", serialized)
         self.assertNotIn("discard-me", serialized)
 
+    def test_rule_signal_wins_ai_conflict_and_ai_fills_missing_years(self):
+        def conflicting_ai(_target, _rule_spec):
+            return {
+                "signals": [
+                    {"type": "tender", "within_years": 1},
+                    {"type": "tender", "within_years": 2},
+                ]
+            }
+
+        rule_wins = AcquisitionSpecParser(ai_enricher=conflicting_ai).parse(
+            "近三年有招标记录"
+        )
+        ai_fills = AcquisitionSpecParser(ai_enricher=conflicting_ai).parse(
+            "有招标记录"
+        )
+
+        self.assertEqual(
+            rule_wins["signals"],
+            [{"type": "tender", "within_years": 3}],
+        )
+        self.assertEqual(
+            ai_fills["signals"],
+            [{"type": "tender", "within_years": 1}],
+        )
+
+    def test_ai_only_duplicate_signal_types_consolidate(self):
+        def duplicate_ai(_target, _rule_spec):
+            return {
+                "signals": [
+                    {"type": "tender", "within_years": 5},
+                    {"type": "website"},
+                    {"type": "tender", "within_years": 2},
+                    {"type": "website"},
+                ]
+            }
+
+        spec = AcquisitionSpecParser(ai_enricher=duplicate_ai).parse("上海企业")
+
+        self.assertEqual(
+            spec["signals"],
+            [
+                {"type": "tender", "within_years": 2},
+                {"type": "website"},
+            ],
+        )
+
+    def test_contact_signal_or_channels_force_required_true(self):
+        class ContradictoryRuleParser(AcquisitionSpecParser):
+            def _parse_rules(self, _target):
+                return {
+                    "signals": [
+                        {"type": "contact"},
+                        {"type": "contact"},
+                    ],
+                    "contact_requirement": {
+                        "required": False,
+                        "channels": [
+                            "phone",
+                            "phone",
+                            "invalid",
+                            "email",
+                        ],
+                    },
+                }
+
+        contact_signal = ContradictoryRuleParser().parse("有效目标")
+
+        def channels_only_ai(_target, _rule_spec):
+            return {
+                "contact_requirement": {
+                    "required": False,
+                    "channels": ["email", "email", "invalid", "phone"],
+                }
+            }
+
+        channels_only = AcquisitionSpecParser(
+            ai_enricher=channels_only_ai
+        ).parse("上海企业")
+
+        self.assertEqual(contact_signal["signals"], [{"type": "contact"}])
+        self.assertEqual(
+            contact_signal["contact_requirement"],
+            {"required": True, "channels": ["phone", "email"]},
+        )
+        self.assertEqual(
+            channels_only["contact_requirement"],
+            {"required": True, "channels": ["email", "phone"]},
+        )
+
+    def test_final_schema_has_at_most_one_signal_per_type(self):
+        class DuplicateSignalParser(AcquisitionSpecParser):
+            def _parse_rules(self, _target):
+                return {
+                    "signals": [
+                        {"type": "tender", "within_years": 5},
+                        {"type": "website"},
+                        {"type": "tender"},
+                        {"type": "tender", "within_years": 2},
+                        {"type": "website"},
+                    ]
+                }
+
+        spec = DuplicateSignalParser().parse("有效目标")
+
+        self.assertEqual(
+            spec["signals"],
+            [
+                {"type": "tender", "within_years": 2},
+                {"type": "website"},
+            ],
+        )
+        signal_types = [signal["type"] for signal in spec["signals"]]
+        self.assertEqual(len(signal_types), len(set(signal_types)))
+
     def test_ai_industry_terms_reject_credentials_and_enforce_list_bounds(self):
         normal_terms = [f"正常行业{i}" for i in range(25)]
         unsafe_terms = [
@@ -280,7 +443,7 @@ class AcquisitionSpecParserTests(SimpleTestCase):
                 "employee_min": None,
                 "signals": [{"type": "website"}],
                 "contact_requirement": {
-                    "required": False,
+                    "required": True,
                     "channels": ["phone"],
                 },
                 "ai_enriched": False,
