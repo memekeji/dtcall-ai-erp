@@ -61,6 +61,8 @@ class SafeHttpClient:
             raise ValueError("user_agent is required")
 
         self._user_agent = user_agent.strip()
+        self._connect_timeout = connect_timeout
+        self._read_timeout = read_timeout
 
         if callable(transport) and not isinstance(
             transport,
@@ -96,17 +98,28 @@ class SafeHttpClient:
         expected_content_types: Iterable[str] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
-        self._validate_url(url)
+        hostname, resolved_address = self._validate_url(url)
         self._wait_for_source_interval()
         started_at = self._clock()
         request_headers = httpx.Headers(headers)
         request_headers["User-Agent"] = self._user_agent
+        request_headers["Host"] = self._build_host_header(url, hostname)
+        pinned_url = httpx.URL(url).copy_with(host=resolved_address)
+        request = self._client.build_request(
+            "GET",
+            pinned_url,
+            headers=request_headers,
+        )
+        request.extensions["sni_hostname"] = hostname
+        request.extensions["timeout"] = {
+            "connect": min(self._connect_timeout, self.total_timeout),
+            "read": min(self._read_timeout, self.total_timeout),
+            "write": min(self._read_timeout, self.total_timeout),
+            "pool": min(self._connect_timeout, self.total_timeout),
+        }
         try:
-            with self._client.stream(
-                "GET",
-                url,
-                headers=request_headers,
-            ) as response:
+            response = self._client.send(request, stream=True)
+            try:
                 self._classify_status(response)
                 content = self._read_limited(response, started_at=started_at)
                 result = httpx.Response(
@@ -116,6 +129,8 @@ class SafeHttpClient:
                     request=response.request,
                     extensions=response.extensions,
                 )
+            finally:
+                response.close()
         except (SourceAccessRestricted, SourceRateLimited, InvalidSourceData):
             raise
         except RetryableSourceError:
@@ -138,7 +153,7 @@ class SafeHttpClient:
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         self.close()
 
-    def _validate_url(self, url: str) -> None:
+    def _validate_url(self, url: str) -> tuple[str, str]:
         if not isinstance(url, str) or not url.strip():
             raise SourceAccessRestricted("request URL is required")
         try:
@@ -170,7 +185,7 @@ class SafeHttpClient:
             raise SourceAccessRestricted(
                 f'source hostname "{normalized}" is not allowed'
             )
-        self._validate_resolved_addresses(normalized)
+        return normalized, self._validate_resolved_addresses(normalized)
 
     def _wait_for_source_interval(self) -> None:
         with self._rate_limit_lock:
@@ -314,7 +329,7 @@ class SafeHttpClient:
             ) from exc
         return tuple(dict.fromkeys(record[4][0] for record in records))
 
-    def _validate_resolved_addresses(self, hostname: str) -> None:
+    def _validate_resolved_addresses(self, hostname: str) -> str:
         try:
             addresses = tuple(self._resolver(hostname))
         except SourceAccessRestricted:
@@ -338,3 +353,12 @@ class SafeHttpClient:
                 raise SourceAccessRestricted(
                     f'source hostname "{hostname}" resolved private address'
                 )
+        return str(ipaddress.ip_address(addresses[0]))
+
+    @staticmethod
+    def _build_host_header(url: str, hostname: str) -> str:
+        parsed = urlsplit(url)
+        default_port = 443 if parsed.scheme.lower() == "https" else 80
+        if parsed.port is None or parsed.port == default_port:
+            return hostname
+        return f"{hostname}:{parsed.port}"

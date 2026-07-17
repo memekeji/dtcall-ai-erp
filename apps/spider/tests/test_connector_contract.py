@@ -374,7 +374,7 @@ class SafeHttpClientTests(SimpleTestCase):
         seen = []
 
         def handler(request):
-            seen.append(request.url.host)
+            seen.append((request.url.host, request.headers["host"]))
             return httpx.Response(200, content=b"ok")
 
         client, _ = self.make_client(handler, minimum_interval_seconds=0)
@@ -382,7 +382,33 @@ class SafeHttpClientTests(SimpleTestCase):
         client.get("https://example.com/item")
         client.get("https://a.b.example.com/item")
 
-        self.assertEqual(seen, ["example.com", "a.b.example.com"])
+        self.assertEqual(
+            seen,
+            [
+                ("93.184.216.34", "example.com"),
+                ("93.184.216.34", "a.b.example.com"),
+            ],
+        )
+
+    def test_request_is_pinned_to_validated_address_with_original_tls_name(self):
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, content=b"ok")
+
+        client, _ = self.make_client(
+            handler,
+            minimum_interval_seconds=0,
+            resolver=lambda hostname: ("93.184.216.99",),
+        )
+
+        client.get("https://sub.example.com/data?q=1")
+
+        request = seen[0]
+        self.assertEqual(request.url.host, "93.184.216.99")
+        self.assertEqual(request.headers["host"], "sub.example.com")
+        self.assertEqual(request.extensions["sni_hostname"], "sub.example.com")
 
     def test_transport_clock_and_sleeper_are_injected_without_live_network(self):
         clock = FakeClock(5.0)
@@ -474,6 +500,24 @@ class SafeHttpClientTests(SimpleTestCase):
 
         with self.assertRaises(RetryableSourceError):
             client.get("https://example.com/slow")
+
+    def test_total_timeout_caps_blocking_read_timeout(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(200, content=b"ok")
+
+        client, _ = self.make_client(
+            handler,
+            minimum_interval_seconds=0,
+            read_timeout=30.0,
+            total_timeout=1.5,
+        )
+
+        client.get("https://example.com/timeout")
+
+        self.assertEqual(requests[0].extensions["timeout"]["read"], 1.5)
 
     def test_classifies_auth_statuses_and_access_pages_as_permanent(self):
         responses = (
