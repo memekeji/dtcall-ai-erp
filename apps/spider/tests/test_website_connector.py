@@ -330,45 +330,47 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertNotIn(("www.example.com", "/contact"), site.requests)
 
     def test_robots_follows_same_site_https_redirect_and_honors_wildcard(self):
-        requests = []
+        for redirect_status in (301, 302):
+            with self.subTest(redirect_status=redirect_status):
+                requests = []
 
-        def handler(request):
-            host = request.headers["host"].split(":", 1)[0]
-            key = (host, request.url.path)
-            requests.append(key)
-            if key == ("example.com", "/robots.txt"):
-                return httpx.Response(
-                    302,
-                    headers={
-                        "location": "https://www.example.com/robots.txt",
-                    },
+                def handler(request):
+                    host = request.headers["host"].split(":", 1)[0]
+                    key = (host, request.url.path)
+                    requests.append(key)
+                    if key == ("example.com", "/robots.txt"):
+                        return httpx.Response(
+                            redirect_status,
+                            headers={
+                                "location": "https://www.example.com/robots.txt",
+                            },
+                        )
+                    if key == ("www.example.com", "/robots.txt"):
+                        return httpx.Response(
+                            200,
+                            headers={"content-type": "text/plain"},
+                            text="User-agent: *\nDisallow: /*.pdf$\n",
+                        )
+                    return httpx.Response(
+                        200,
+                        headers={"content-type": "text/html"},
+                        text="<html><body>must not be requested</body></html>",
+                    )
+
+                connector = self.make_connector(handler)
+
+                candidates, _ = connector.discover(
+                    {"website_url": "https://example.com/files/manual.pdf"}
                 )
-            if key == ("www.example.com", "/robots.txt"):
-                return httpx.Response(
-                    200,
-                    headers={"content-type": "text/plain"},
-                    text="User-agent: *\nDisallow: /*.pdf$\n",
+
+                self.assertEqual(candidates, ())
+                self.assertEqual(
+                    requests,
+                    [
+                        ("example.com", "/robots.txt"),
+                        ("www.example.com", "/robots.txt"),
+                    ],
                 )
-            return httpx.Response(
-                200,
-                headers={"content-type": "text/html"},
-                text="<html><body>must not be requested</body></html>",
-            )
-
-        connector = self.make_connector(handler)
-
-        candidates, _ = connector.discover(
-            {"website_url": "https://example.com/files/manual.pdf"}
-        )
-
-        self.assertEqual(candidates, ())
-        self.assertEqual(
-            requests,
-            [
-                ("example.com", "/robots.txt"),
-                ("www.example.com", "/robots.txt"),
-            ],
-        )
 
     def test_robots_accepts_valid_rules_without_relying_on_mime(self):
         for content_type in ("text/html", "", "application/octet-stream"):
@@ -386,7 +388,7 @@ class WebsiteConnectorTests(SimpleTestCase):
                         return httpx.Response(
                             200,
                             headers=headers,
-                            text="User-agent: *\nDisallow: /blocked\n",
+                            content=b"User-agent: *\nDisallow: /blocked\n",
                         )
                     return httpx.Response(
                         200,
