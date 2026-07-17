@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -8,9 +7,8 @@ from bs4 import Tag
 
 from .base import DiscoveredCandidate, FetchedDocument, FieldCandidate
 from .registry_public import (
-    EMAIL_PATTERN,
-    PHONE_PATTERN,
     PublicSourceConnector,
+    parse_public_contact,
     register_public_connector,
 )
 
@@ -93,6 +91,7 @@ class RecruitmentPublicConnector(PublicSourceConnector):
                         "business_signal": True,
                         "signal_type": "recruitment",
                         "job_title": record["title"],
+                        "content_hash": document.content_hash,
                     },
                 )
             )
@@ -102,12 +101,19 @@ class RecruitmentPublicConnector(PublicSourceConnector):
         blocks = soup.select(".job-record, [data-record-type='recruitment']")
         if not blocks:
             blocks = [soup]
-        return tuple(self._record(block) for block in blocks)
+        records = []
+        for block in blocks:
+            record = self._record(block)
+            if record["title"]:
+                records.append(record)
+        return tuple(records)
 
     def _record(self, block: Tag) -> Mapping[str, Any]:
         labeled = self._labeled_values(block)
-        contact_text = self._first(labeled, "公开联系人", "招聘联系人", "联系人")
-        contact = self._contact(contact_text)
+        contact = parse_public_contact(
+            labeled,
+            name_labels=("招聘联系人", "联系人"),
+        )
         title = self._first(labeled, "招聘岗位", "岗位", "职位名称")
         if not title:
             heading = block.find(("h1", "h2", "h3"))
@@ -128,18 +134,6 @@ class RecruitmentPublicConnector(PublicSourceConnector):
             "contact_phone": contact["phone"],
             "contact_email": contact["email"],
             "evidence_snippet": block.get_text(" ", strip=True),
-        }
-
-    @staticmethod
-    def _contact(value: str) -> dict[str, str]:
-        phone = PHONE_PATTERN.search(value)
-        email = EMAIL_PATTERN.search(value)
-        prefix = re.split(r"[,，;；]", value, maxsplit=1)[0].strip()
-        name = re.sub(r"^(?:公开|招聘)?联系人\s*[:：]?\s*", "", prefix).strip()
-        return {
-            "name": name,
-            "phone": phone.group().strip() if phone else "",
-            "email": email.group().strip() if email else "",
         }
 
 

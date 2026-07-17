@@ -9,10 +9,15 @@ from bs4 import Tag
 
 from .base import DiscoveredCandidate, FetchedDocument, FieldCandidate
 from .registry_public import (
-    EMAIL_PATTERN,
-    PHONE_PATTERN,
     PublicSourceConnector,
+    parse_public_contact,
     register_public_connector,
+)
+
+
+FOREIGN_CURRENCY_PATTERN = re.compile(
+    r"(?:USD|美元|EUR|欧元|HKD|港元|JPY|日元|GBP|英镑)",
+    re.IGNORECASE,
 )
 
 
@@ -96,6 +101,7 @@ class TenderPublicConnector(PublicSourceConnector):
                             "business_signal": True,
                             "signal_type": "tender",
                             "project_name": record["project_name"],
+                            "content_hash": document.content_hash,
                         },
                     )
                 )
@@ -105,23 +111,21 @@ class TenderPublicConnector(PublicSourceConnector):
         blocks = soup.select(".tender-record, [data-record-type='tender']")
         if not blocks:
             blocks = [soup]
-        return tuple(self._record(block) for block in blocks)
+        records = []
+        for block in blocks:
+            record = self._record(block)
+            if record["project_name"]:
+                records.append(record)
+        return tuple(records)
 
     def _record(self, block: Tag) -> Mapping[str, Any]:
         labeled = self._labeled_values(block)
-        contact_text = self._first(labeled, "公开联系人", "项目联系人", "联系人")
-        contact = self._contact(contact_text)
-        amount = self._first(labeled, "中标金额", "成交金额", "金额")
-        amount_match = re.search(r"\d[\d,]*(?:\.\d+)?", amount)
-        normalized_amount = ""
-        if amount_match:
-            try:
-                normalized_amount = format(
-                    Decimal(amount_match.group().replace(",", "")),
-                    ".2f",
-                )
-            except InvalidOperation:
-                normalized_amount = ""
+        contact = parse_public_contact(
+            labeled,
+            name_labels=("项目联系人", "采购联系人", "联系人"),
+        )
+        amount_raw = self._first(labeled, "中标金额", "成交金额", "金额")
+        normalized_amount = self._normalize_amount(amount_raw)
         project_name = self._first(labeled, "项目名称", "招标项目")
         if not project_name:
             heading = block.find(("h1", "h2", "h3"))
@@ -137,8 +141,9 @@ class TenderPublicConnector(PublicSourceConnector):
             ),
             "winning_bidder": self._first(labeled, "中标单位", "供应商", "成交单位"),
             "amount": normalized_amount,
+            "amount_raw": amount_raw,
             "tender_date": self._parse_date(
-                self._first(labeled, "日期", "中标日期", "公告日期")
+                self._first(labeled, "中标日期", "公告日期", "日期")
             ),
             "contact_name": contact["name"],
             "contact_phone": contact["phone"],
@@ -147,16 +152,29 @@ class TenderPublicConnector(PublicSourceConnector):
         }
 
     @staticmethod
-    def _contact(value: str) -> dict[str, str]:
-        phone = PHONE_PATTERN.search(value)
-        email = EMAIL_PATTERN.search(value)
-        prefix = re.split(r"[,，;；]", value, maxsplit=1)[0].strip()
-        name = re.sub(r"^(?:公开|项目)?联系人\s*[:：]?\s*", "", prefix).strip()
-        return {
-            "name": name,
-            "phone": phone.group().strip() if phone else "",
-            "email": email.group().strip() if email else "",
-        }
+    def _normalize_amount(value: str) -> str:
+        if not value or FOREIGN_CURRENCY_PATTERN.search(value):
+            return ""
+        compact = re.sub(r"\s+", "", value)
+        if "亿元" in compact or "亿人民币" in compact:
+            multiplier = Decimal("100000000")
+        elif "万元" in compact or "万人民币" in compact:
+            multiplier = Decimal("10000")
+        elif "元" in compact or any(
+            marker in compact.casefold()
+            for marker in ("人民币", "rmb", "cny", "￥", "¥")
+        ):
+            multiplier = Decimal("1")
+        else:
+            return ""
+        amount_match = re.search(r"\d[\d,]*(?:\.\d+)?", compact)
+        if not amount_match:
+            return ""
+        try:
+            amount = Decimal(amount_match.group().replace(",", ""))
+        except InvalidOperation:
+            return ""
+        return format(amount * multiplier, ".2f")
 
 
 register_public_connector(TenderPublicConnector())

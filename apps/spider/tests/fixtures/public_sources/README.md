@@ -12,3 +12,4 @@ The samples preserve the fields needed by the parsers:
 - `recruitment.html`: job title, salary, education, experience, region, and public contact.
 - `restricted.html`: a login/CAPTCHA response that must never parse as an empty result.
 - `restricted_access.html`: a minimal English access-restriction response.
+- `empty.html`: a lawful public page with no tender or recruitment record.

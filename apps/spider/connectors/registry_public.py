@@ -36,6 +36,13 @@ ACCESS_PAGE_MARKERS = (
     "captcha",
     "请输入验证码",
     "安全验证",
+    "人机验证",
+    "滑块验证",
+    "拖动滑块",
+    "checking your browser",
+    "check your browser",
+    "browser check",
+    "浏览器检查",
     "请先登录",
     "登录后继续",
     "访问受限",
@@ -48,6 +55,41 @@ EMAIL_PATTERN = re.compile(
 PHONE_PREFIX = r"(?<!\d)(?:\+?86[-\s]?)?"
 PHONE_BODY = r"(?:1[3-9](?:[-\s]?\d){9}|0\d{2,3}[-\s]?\d{7,8})(?!\d)"
 PHONE_PATTERN = re.compile(PHONE_PREFIX + PHONE_BODY)
+CONTACT_LABEL_PATTERN = re.compile(
+    r"^(?:(?:公开|项目|招聘|采购)?联系人(?:姓名)?|联系方式)\s*[:：]?\s*",
+    re.IGNORECASE,
+)
+
+
+def parse_public_contact(
+    values: Mapping[str, str],
+    *,
+    name_labels: tuple[str, ...],
+) -> dict[str, str]:
+    def first(*labels: str) -> str:
+        for label in labels:
+            value = values.get(label, "").strip()
+            if value:
+                return value
+        return ""
+
+    combined = first("公开联系人", "联系方式", *name_labels)
+    name_source = first(*name_labels, "公开联系人", "联系方式")
+    phone_source = first("联系电话", "电话", "手机", "手机号") or combined
+    email_source = first("电子邮箱", "邮箱", "Email", "email") or combined
+    phone_match = PHONE_PATTERN.search(phone_source)
+    email_match = EMAIL_PATTERN.search(email_source)
+    phone = phone_match.group().strip() if phone_match else ""
+    email = email_match.group().strip() if email_match else ""
+
+    name = PHONE_PATTERN.sub("", name_source)
+    name = EMAIL_PATTERN.sub("", name)
+    name = CONTACT_LABEL_PATTERN.sub("", name)
+    name = re.split(r"[,，;；|/\n]", name, maxsplit=1)[0]
+    name = name.strip(" \t:：,-")
+    if not any(character.isalpha() for character in name):
+        name = ""
+    return {"name": name, "phone": phone, "email": email}
 
 
 class PublicSourceConnector(Connector):
@@ -64,16 +106,19 @@ class PublicSourceConnector(Connector):
         production_url: str = "",
         access_allowed: bool = False,
         enabled: bool | None = None,
-        allowed_hostnames: Iterable[str] | None = None,
         minimum_interval_seconds: float | None = None,
         transport: httpx.BaseTransport | Callable | None = None,
         resolver: Callable[[str], Iterable[str]] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
+        if type(access_allowed) is not bool:
+            raise TypeError("access_allowed must be a bool")
+        if enabled is not None and type(enabled) is not bool:
+            raise TypeError("enabled must be a bool or None")
         self.production_url = production_url.strip()
         self.allowed_hostnames = tuple(
             hostname.strip().strip(".").casefold()
-            for hostname in (allowed_hostnames or self.allowed_hostnames)
+            for hostname in self.allowed_hostnames
             if hostname and hostname.strip(".")
         )
         if not self.allowed_hostnames:
@@ -88,7 +133,7 @@ class PublicSourceConnector(Connector):
         live_configured = all(configured_values)
         self.enabled = live_configured and enabled is not False
         self.compliance = ComplianceDeclaration(
-            allows_automated_access=bool(access_allowed),
+            allows_automated_access=access_allowed is True,
             terms_url=self.source_terms_url,
             note=self.source_terms_note,
         )
@@ -232,8 +277,10 @@ class PublicSourceConnector(Connector):
             raise TypeError("clock must return a datetime")
         return observed_at
 
-    @classmethod
-    def _soup(cls, document: FetchedDocument) -> BeautifulSoup:
+    def _soup(self, document: FetchedDocument) -> BeautifulSoup:
+        if document.source_key != self.key:
+            message = "document belongs to a different connector"
+            raise InvalidSourceData(message)
         media_type = document.content_type.casefold().split(";", 1)[0].strip()
         if media_type not in HTML_CONTENT_TYPES:
             message = f"{document.source_key} cannot parse content type"
@@ -293,12 +340,54 @@ class PublicSourceConnector(Connector):
                 observed_at=document.observed_at,
                 field_name=field_name,
                 value=value,
-                evidence_snippet=evidence_snippet[:1000],
+                evidence_snippet=self._evidence_window(
+                    evidence_snippet,
+                    value,
+                ),
                 confidence=confidence,
             )
             for field_name, value in values.items()
             if value not in (None, "", (), {})
         )
+
+    @classmethod
+    def _evidence_window(cls, text: str, value: Any) -> str:
+        needles = []
+        for needle in cls._evidence_needles(value):
+            if needle not in needles and needle.casefold() in text.casefold():
+                needles.append(needle)
+        if not needles:
+            return text[:1000]
+
+        folded = text.casefold()
+        window_size = max(80, 1000 // len(needles))
+        windows = []
+        for needle in needles:
+            index = folded.find(needle.casefold())
+            context = max(0, (window_size - len(needle)) // 2)
+            start = max(0, index - context)
+            end = min(len(text), index + len(needle) + context)
+            windows.append(text[start:end].strip())
+        return " ... ".join(windows)[:1000]
+
+    @classmethod
+    def _evidence_needles(cls, value: Any) -> tuple[str, ...]:
+        if isinstance(value, Mapping):
+            needles = []
+            for key, item in value.items():
+                if key == "evidence_snippet":
+                    continue
+                needles.extend(cls._evidence_needles(item))
+            return tuple(needles)
+        if isinstance(value, (tuple, list)):
+            needles = []
+            for item in value:
+                needles.extend(cls._evidence_needles(item))
+            return tuple(needles)
+        if value is None:
+            return ()
+        rendered = str(value).strip()
+        return (rendered,) if rendered else ()
 
     @staticmethod
     def _parse_date(value: str) -> date | None:
