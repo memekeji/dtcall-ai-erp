@@ -150,22 +150,32 @@ def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
     return values
 
 
-def _identity_lock_keys(identity: Mapping[str, Any]) -> tuple[str, ...]:
+def _identity_lock_keys(
+    candidates: Iterable[FieldCandidate],
+) -> tuple[str, ...]:
     identity_keys = set()
-    credit_code = normalize_credit_code(identity.get("unified_credit_code"))
-    if credit_code:
-        identity_keys.add(f"credit_code:{credit_code}")
-    filing_domain = normalize_domain(identity.get("filing_domain"))
-    if filing_domain:
-        identity_keys.add(f"domain:{filing_domain}")
-    normalized_name = normalize_company_name(identity.get("name"))
-    if normalized_name:
-        identity_keys.add(f"name:{normalized_name}")
+    for candidate in candidates:
+        field_name = canonical_field_name(candidate.field_name)
+        if field_name == "unified_credit_code":
+            normalized_value = normalize_credit_code(candidate.value)
+            key_prefix = "credit_code"
+        elif field_name == "filing_domain":
+            normalized_value = normalize_domain(candidate.value)
+            key_prefix = "domain"
+        elif field_name == "name":
+            normalized_value = normalize_company_name(candidate.value)
+            key_prefix = "name"
+        else:
+            continue
+        if normalized_value:
+            identity_keys.add(f"{key_prefix}:{normalized_value}")
     return tuple(sorted(identity_keys))
 
 
-def _lock_enterprise_identity(identity: Mapping[str, Any]) -> None:
-    for identity_key in _identity_lock_keys(identity):
+def _lock_enterprise_identity(
+    candidates: Iterable[FieldCandidate],
+) -> None:
+    for identity_key in _identity_lock_keys(candidates):
         encoded_key = identity_key.encode("utf-8")
         identity_hash = hashlib.sha256(encoded_key).hexdigest()
         identity_lock, _ = EnterpriseIdentityLock.objects.get_or_create(
@@ -307,7 +317,7 @@ def ingest_evidence(
         return _result_for_existing(document)
 
     identity = _identity(candidates)
-    _lock_enterprise_identity(identity)
+    _lock_enterprise_identity(candidates)
     resolution = resolve_enterprise(
         identity,
         queryset=_potential_profiles(identity),

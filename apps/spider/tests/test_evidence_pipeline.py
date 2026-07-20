@@ -1,9 +1,13 @@
 import hashlib
+import queue
+import threading
 from datetime import date, datetime, timedelta, timezone as datetime_timezone
 from decimal import Decimal
+from unittest import skipUnless
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase
 
 from apps.spider.connectors.base import (
     FetchedDocument,
@@ -24,6 +28,7 @@ from apps.spider.services.entity_resolution import (
     normalize_phone,
     resolve_enterprise,
 )
+from apps.spider.services import evidence as evidence_service
 from apps.spider.services.evidence import ingest_evidence
 from apps.spider.services.field_fusion import _confidence
 
@@ -529,7 +534,7 @@ class EvidencePipelineTests(TestCase):
             },
         )
 
-    def test_all_stable_identity_keys_are_locked_in_sorted_order(self):
+    def test_all_candidate_identity_keys_are_locked_in_sorted_order(self):
         document = self._document(content=b"credit identity")
 
         with patch.object(
@@ -540,18 +545,59 @@ class EvidencePipelineTests(TestCase):
             locked_rows.get.side_effect = (
                 lambda *, pk: EnterpriseIdentityLock.objects.get(pk=pk)
             )
-            ingest_evidence(
+            result = ingest_evidence(
                 document,
                 (
                     self._candidate(
                         document,
                         "name",
                         "上海星河科技有限公司",
+                        confidence=0.1,
+                    ),
+                    self._candidate(
+                        document,
+                        "company_name",
+                        "北京远山科技有限公司",
                     ),
                     self._candidate(
                         document,
                         "unified_credit_code",
                         " 91310101ma02xyz789 ",
+                        confidence=0.1,
+                    ),
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        "91110101MA01ABC123",
+                    ),
+                    self._candidate(
+                        document,
+                        "filing_domain",
+                        "https://www.Example.com/company",
+                        confidence=0.1,
+                    ),
+                    self._candidate(
+                        document,
+                        "website_domain",
+                        "https://alpha.example.com/about",
+                    ),
+                    self._candidate(
+                        document,
+                        "enterprise_name",
+                        "上海星河科技（有限公司）",
+                        confidence=0.2,
+                    ),
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        "91310101MA02XYZ789",
+                        confidence=0.2,
+                    ),
+                    self._candidate(
+                        document,
+                        "domain",
+                        "example.com",
+                        confidence=0.2,
                     ),
                 ),
             )
@@ -562,13 +608,28 @@ class EvidencePipelineTests(TestCase):
         locked_keys = []
         for pk in locked_pks:
             locked_keys.append(identity_locks.get(pk=pk).identity_key)
+        expected_keys = [
+            "credit_code:91110101MA01ABC123",
+            "credit_code:91310101MA02XYZ789",
+            "domain:alpha.example.com",
+            "domain:example.com",
+            "name:上海星河科技有限公司",
+            "name:北京远山科技有限公司",
+        ]
+        self.assertEqual(locked_keys, expected_keys)
         self.assertEqual(
-            locked_keys,
-            [
-                "credit_code:91310101MA02XYZ789",
-                "name:上海星河科技有限公司",
-            ],
+            set(
+                EnterpriseIdentityLock.objects.values_list(
+                    "identity_key",
+                    flat=True,
+                )
+            ),
+            set(expected_keys),
         )
+        result.profile.refresh_from_db()
+        self.assertEqual(result.profile.name, "北京远山科技有限公司")
+        self.assertEqual(result.profile.unified_credit_code, "91110101MA01ABC123")
+        self.assertEqual(result.profile.filing_domain, "alpha.example.com")
 
     def test_name_lock_is_shared_when_credit_code_is_missing(self):
         with_code = self._document(content=b"identity-with-code")
@@ -906,44 +967,157 @@ class EvidencePipelineTests(TestCase):
         self.assertEqual(invalid_evidence.count(), 4)
         self.assertFalse(invalid_evidence.filter(is_current=True).exists())
 
-    def test_concurrent_identity_winner_is_reused(self):
-        profile = EnterpriseProfile.objects.create(
-            name="上海星河科技有限公司",
-            normalized_name="上海星河科技有限公司",
-            unified_credit_code="91310101MA02XYZ789",
+    def test_identity_lock_precedes_resolution_and_profile_is_reused(self):
+        documents = (
+            self._document(content=b"concurrent registry record 1"),
+            self._document(content=b"concurrent registry record 2"),
         )
-        document = self._document(content=b"concurrent registry record")
-        source_record_key = "concurrent-company-1"
-        existing = SourceDocument.objects.create(
-            source_key=document.source_key,
-            source_url=document.source_url,
-            observed_at=document.observed_at.replace(tzinfo=None),
-            content_hash=document.content_hash,
-            source_record_key=source_record_key,
-            status=SourceDocument.Status.EXTRACTED,
-            metadata={
-                "resolution": {
-                    "status": "matched",
-                    "reason": "credit_code_exact",
-                    "score": 1.0,
-                    "hard_conflict": False,
-                    "profile_id": profile.pk,
-                }
-            },
+        events = []
+        original_lock = evidence_service._lock_enterprise_identity
+        original_resolve = evidence_service.resolve_enterprise
+        original_create = evidence_service._create_profile
+
+        def record_lock(candidates):
+            events.append("lock")
+            return original_lock(candidates)
+
+        def record_resolve(*args, **kwargs):
+            events.append("resolve")
+            return original_resolve(*args, **kwargs)
+
+        def record_create(identity):
+            events.append("create")
+            return original_create(identity)
+
+        with (
+            patch.object(
+                evidence_service,
+                "_lock_enterprise_identity",
+                side_effect=record_lock,
+            ),
+            patch.object(
+                evidence_service,
+                "resolve_enterprise",
+                side_effect=record_resolve,
+            ),
+            patch.object(
+                evidence_service,
+                "_create_profile",
+                side_effect=record_create,
+            ),
+        ):
+            results = []
+            for document in documents:
+                results.append(
+                    ingest_evidence(
+                        document,
+                        (
+                            self._candidate(
+                                document,
+                                "name",
+                                "上海星河科技有限公司",
+                            ),
+                            self._candidate(
+                                document,
+                                "unified_credit_code",
+                                "91310101MA02XYZ789",
+                            ),
+                        ),
+                    )
+                )
+
+        self.assertEqual(events, ["lock", "resolve", "create", "lock", "resolve"])
+        self.assertFalse(results[0].idempotent)
+        self.assertFalse(results[1].idempotent)
+        self.assertEqual(results[0].profile, results[1].profile)
+        self.assertEqual(results[1].resolution.reason, "credit_code_exact")
+        self.assertEqual(SourceDocument.objects.count(), 2)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+
+
+@skipUnless(
+    connection.vendor == "postgresql" and connection.features.has_select_for_update,
+    "PostgreSQL row locking is required",
+)
+class EvidenceConcurrencyTests(TransactionTestCase):
+    observed_at = datetime(2026, 7, 17, 8, 0, tzinfo=datetime_timezone.utc)
+
+    def _document(self, content):
+        return FetchedDocument(
+            source_key="registry-public",
+            source_url="https://example.com/company/1",
+            observed_at=self.observed_at,
+            content=content,
+            content_type="text/html",
+            content_hash=hashlib.sha256(content).hexdigest(),
         )
+
+    def _candidates(self, document):
+        return (
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="name",
+                value="上海星河科技有限公司",
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="unified_credit_code",
+                value="91310101MA02XYZ789",
+            ),
+        )
+
+    def test_concurrent_documents_create_one_enterprise_profile(self):
+        documents = (
+            self._document(b"concurrent profile 1"),
+            self._document(b"concurrent profile 2"),
+        )
+        barrier = threading.Barrier(2)
+        outcomes = queue.Queue()
+        original_lock = evidence_service._lock_enterprise_identity
+
+        def synchronized_lock(candidates):
+            barrier.wait(timeout=10)
+            return original_lock(candidates)
+
+        def ingest(index):
+            close_old_connections()
+            try:
+                result = ingest_evidence(
+                    documents[index],
+                    self._candidates(documents[index]),
+                )
+                outcomes.put(("result", result.profile.pk, result.idempotent))
+            except BaseException as exc:
+                outcomes.put(("error", exc))
+            finally:
+                close_old_connections()
 
         with patch.object(
-            SourceDocument.objects,
-            "get_or_create",
-            return_value=(existing, False),
-        ) as raced_get_or_create:
-            result = ingest_evidence(
-                document,
-                (),
-                source_record_key=source_record_key,
-            )
+            evidence_service,
+            "_lock_enterprise_identity",
+            side_effect=synchronized_lock,
+        ):
+            threads = [
+                threading.Thread(target=ingest, args=(index,), daemon=True)
+                for index in range(2)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=20)
 
-        raced_get_or_create.assert_called_once()
-        self.assertTrue(result.idempotent)
-        self.assertEqual(result.document, existing)
-        self.assertEqual(SourceDocument.objects.count(), 1)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        results = [outcomes.get_nowait() for _ in range(outcomes.qsize())]
+        errors = [outcome[1] for outcome in results if outcome[0] == "error"]
+        if errors:
+            raise errors[0]
+        profile_ids = {outcome[1] for outcome in results}
+        self.assertEqual(len(results), 2)
+        self.assertEqual(len(profile_ids), 1)
+        self.assertFalse(any(outcome[2] for outcome in results))
+        self.assertEqual(SourceDocument.objects.count(), 2)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
