@@ -158,13 +158,19 @@ def _validated_channels(
         if email
         else None
     )
-    if phone_result and phone_result.status != "verified":
-        return None
-    if email_result and email_result.status == "invalid":
+    normalized_phone = (
+        phone_result.normalized_value
+        if phone_result and phone_result.status == "verified"
+        else ""
+    )
+    normalized_email = (
+        email_result.normalized_value
+        if email_result and email_result.status != "invalid"
+        else ""
+    )
+    if not normalized_phone and not normalized_email:
         return None
 
-    normalized_phone = phone_result.normalized_value if phone_result else ""
-    normalized_email = email_result.normalized_value if email_result else ""
     defensively_verified = bool(
         (phone_result and phone_result.status == "verified")
         or (email_result and email_result.status == "verified")

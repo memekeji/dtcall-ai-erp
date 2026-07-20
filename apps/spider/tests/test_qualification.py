@@ -163,6 +163,19 @@ class ContactFormCompatibilityTests(TestCase):
             dynamic_template,
         )
 
+    def test_existing_contact_template_does_not_mark_name_or_phone_required(self):
+        source = get_template("customer/customer_form.html").template.source
+        existing_template = source.split("var newContactHtml =", 1)[0]
+
+        self.assertNotIn(
+            '<label class="layui-form-label required-field">联系人</label>',
+            existing_template,
+        )
+        self.assertNotIn(
+            '<label class="layui-form-label required-field">联系电话</label>',
+            existing_template,
+        )
+
 
 class QualificationDecisionTests(QualificationFixtureMixin, TestCase):
     def test_core_threshold_requires_all_seven_non_blank_fields(self):
@@ -372,6 +385,54 @@ class ContactAdmissionTests(QualificationFixtureMixin, TestCase):
         self.assertEqual(contact.type, EnterpriseContact.Type.BUSINESS)
         self.assertEqual(contact.verification_status, "verified")
         self.assertEqual(contact.phone, "02161234567")
+
+    def test_invalid_metadata_phone_keeps_verified_email_and_qualifies(self):
+        profile = self.create_profile(website="https://example.com")
+        self.create_document(profile, "registry-public")
+        candidate = self.website_candidate(
+            phone="未公开",
+            email="Sales@Example.com",
+        )
+        document = self.create_document(
+            profile,
+            "website",
+            candidates=[candidate],
+            source_url=candidate["source_url"],
+        )
+
+        contacts = materialize_public_contacts(profile)
+
+        self.assertEqual(len(contacts), 1)
+        contact = EnterpriseContact.objects.get(source_document=document)
+        self.assertEqual(contact.phone, "")
+        self.assertEqual(contact.email, "sales@example.com")
+        self.assertEqual(
+            contact.verification_status,
+            EnterpriseContact.VerificationStatus.VERIFIED,
+        )
+        decision = evaluate_qualification(profile)
+        self.assertTrue(decision.qualified)
+        self.assertEqual(decision.verified_contact_count, 1)
+
+    def test_invalid_metadata_email_keeps_verified_phone(self):
+        profile = self.create_profile(website="https://example.com")
+        candidate = self.website_candidate(
+            phone="021-61234567",
+            email="invalid-email",
+        )
+        document = self.create_document(
+            profile,
+            "website",
+            candidates=[candidate],
+            source_url=candidate["source_url"],
+        )
+
+        contacts = materialize_public_contacts(profile)
+
+        self.assertEqual(len(contacts), 1)
+        contact = EnterpriseContact.objects.get(source_document=document)
+        self.assertEqual(contact.phone, "02161234567")
+        self.assertEqual(contact.email, "")
 
     def test_public_connector_contacts_get_types_and_purposes(
         self,
