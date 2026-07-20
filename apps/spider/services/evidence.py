@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -8,22 +10,33 @@ from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
 from django.conf import settings
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
-from apps.spider.connectors.base import FetchedDocument, FieldCandidate
-from apps.spider.models import EnterpriseProfile, SourceDocument
+from apps.spider.connectors.base import (
+    FetchedDocument,
+    FieldCandidate,
+    InvalidSourceData,
+)
+from apps.spider.models import (
+    EnterpriseIdentityLock,
+    EnterpriseProfile,
+    SourceDocument,
+)
 
 from .entity_resolution import (
     ResolutionResult,
     ResolutionStatus,
     normalize_company_name,
+    normalize_credit_code,
+    normalize_domain,
     resolve_enterprise,
 )
 from .field_fusion import (
     canonical_field_name,
     fuse_profile_fields,
     store_field_evidence,
+    _confidence,
 )
 
 
@@ -66,9 +79,53 @@ def _candidate_metadata(candidate: FieldCandidate) -> dict[str, Any]:
         "source_url": candidate.source_url,
         "observed_at": candidate.observed_at.isoformat(),
         "snippet": candidate.evidence_snippet,
-        "confidence": candidate.confidence,
+        "confidence": _json_value(candidate.confidence),
         "metadata": _json_value(candidate.metadata),
     }
+
+
+def _content_hash(fetched_document: FetchedDocument) -> str:
+    computed_hash = hashlib.sha256(fetched_document.content).hexdigest()
+    provided_hash = fetched_document.content_hash
+    if provided_hash is None:
+        return computed_hash
+    if not isinstance(provided_hash, str):
+        raise InvalidSourceData("content_hash must be a SHA-256 hex digest")
+    provided_hash = provided_hash.strip()
+    if not provided_hash:
+        return computed_hash
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", provided_hash):
+        raise InvalidSourceData("content_hash must be a SHA-256 hex digest")
+    if not hmac.compare_digest(provided_hash.casefold(), computed_hash):
+        raise InvalidSourceData("content_hash does not match content")
+    return computed_hash
+
+
+def _validate_candidates(
+    fetched_document: FetchedDocument,
+    candidates: Iterable[FieldCandidate],
+) -> None:
+    document_url = SourceDocument._normalize_source_url(
+        fetched_document.source_url,
+    )
+    document_observed_at = _database_datetime(fetched_document.observed_at)
+    for candidate in candidates:
+        if candidate.source_key != fetched_document.source_key:
+            raise InvalidSourceData(
+                "candidate source_key does not match document",
+            )
+        candidate_url = SourceDocument._normalize_source_url(
+            candidate.source_url,
+        )
+        if candidate_url != document_url:
+            raise InvalidSourceData(
+                "candidate source_url does not match document",
+            )
+        if _database_datetime(candidate.observed_at) != document_observed_at:
+            raise InvalidSourceData(
+                "candidate observed_at does not match document",
+            )
+        _confidence(candidate.confidence)
 
 
 def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
@@ -84,6 +141,51 @@ def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
         }:
             values.setdefault(field_name, candidate.value)
     return values
+
+
+def _identity_lock_key(identity: Mapping[str, Any]) -> str:
+    credit_code = normalize_credit_code(identity.get("unified_credit_code"))
+    if credit_code:
+        return f"credit_code:{credit_code}"
+    normalized_name = normalize_company_name(identity.get("name"))
+    if normalized_name:
+        return f"name:{normalized_name}"
+    return ""
+
+
+def _lock_enterprise_identity(identity: Mapping[str, Any]) -> None:
+    identity_key = _identity_lock_key(identity)
+    if not identity_key:
+        return
+    identity_hash = hashlib.sha256(identity_key.encode("utf-8")).hexdigest()
+    identity_lock, _ = EnterpriseIdentityLock.objects.get_or_create(
+        identity_hash=identity_hash,
+        defaults={"identity_key": identity_key},
+    )
+    EnterpriseIdentityLock.objects.select_for_update().get(pk=identity_lock.pk)
+
+
+def _potential_profiles(identity: Mapping[str, Any]):
+    query = models.Q()
+    has_identity = False
+    credit_code = normalize_credit_code(identity.get("unified_credit_code"))
+    if credit_code:
+        query |= models.Q(unified_credit_code__iexact=credit_code)
+        has_identity = True
+    name = str(identity.get("name") or "").strip()
+    normalized_name = normalize_company_name(name)
+    if normalized_name:
+        query |= models.Q(normalized_name=normalized_name) | models.Q(
+            name__iexact=name,
+        )
+        has_identity = True
+    filing_domain = normalize_domain(identity.get("filing_domain"))
+    if filing_domain:
+        query |= models.Q(filing_domain__iexact=filing_domain)
+        has_identity = True
+    if not has_identity:
+        return EnterpriseProfile.objects.none()
+    return EnterpriseProfile.objects.select_for_update().filter(query)
 
 
 def _resolution_metadata(result: ResolutionResult) -> dict[str, Any]:
@@ -142,9 +244,8 @@ def ingest_evidence(
     source_record_key: str = "",
 ) -> IngestionResult:
     candidates = tuple(candidates)
-    content_hash = (fetched_document.content_hash or "").strip()
-    if not content_hash:
-        content_hash = hashlib.sha256(fetched_document.content).hexdigest()
+    content_hash = _content_hash(fetched_document)
+    _validate_candidates(fetched_document, candidates)
     source_record_key = (
         source_record_key
         or fetched_document.metadata.get("source_record_key", "")
@@ -185,9 +286,10 @@ def ingest_evidence(
         return _result_for_existing(document)
 
     identity = _identity(candidates)
+    _lock_enterprise_identity(identity)
     resolution = resolve_enterprise(
         identity,
-        queryset=EnterpriseProfile.objects.select_for_update().all(),
+        queryset=_potential_profiles(identity),
     )
     profile = resolution.profile
     if resolution.status == ResolutionStatus.NEW:

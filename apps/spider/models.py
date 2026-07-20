@@ -453,6 +453,20 @@ class EnterpriseProfile(TimestampedModel):
         return self.name
 
 
+class EnterpriseIdentityLock(TimestampedModel):
+    identity_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        editable=False,
+        verbose_name="企业身份哈希",
+    )
+    identity_key = models.CharField(max_length=512, verbose_name="企业身份键")
+
+    class Meta:
+        verbose_name = "企业身份锁"
+        verbose_name_plural = verbose_name
+
+
 class FieldEvidence(TimestampedModel):
     profile = models.ForeignKey(
         EnterpriseProfile,
@@ -468,6 +482,11 @@ class FieldEvidence(TimestampedModel):
     )
     field_name = models.CharField(max_length=100, verbose_name="字段名")
     field_value = models.TextField(verbose_name="字段值")
+    field_value_hash = models.CharField(
+        max_length=64,
+        editable=False,
+        verbose_name="字段值哈希",
+    )
     evidence_snippet = models.TextField(blank=True, verbose_name="证据片段")
     confidence = models.DecimalField(
         max_digits=5,
@@ -485,7 +504,12 @@ class FieldEvidence(TimestampedModel):
         verbose_name_plural = verbose_name
         constraints = [
             models.UniqueConstraint(
-                fields=["profile", "document", "field_name", "field_value"],
+                fields=[
+                    "profile",
+                    "document",
+                    "field_name",
+                    "field_value_hash",
+                ],
                 name="spider_evidence_value_uniq",
             ),
             models.CheckConstraint(
@@ -500,6 +524,19 @@ class FieldEvidence(TimestampedModel):
                 name="spider_evidence_current_idx",
             ),
         ]
+
+    @staticmethod
+    def build_field_value_hash(value):
+        rendered = "" if value is None else str(value)
+        return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+
+    def save(self, *args, **kwargs):
+        self.field_value_hash = self.build_field_value_hash(self.field_value)
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "field_value_hash"
+            }
+        super().save(*args, **kwargs)
 
 
 class EnterpriseRecord(TimestampedModel):

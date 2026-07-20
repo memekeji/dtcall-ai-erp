@@ -1,6 +1,8 @@
+import hashlib
 from datetime import timedelta
 from decimal import Decimal
 
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from django.test import TestCase
@@ -122,10 +124,10 @@ class AcquisitionModelTests(TestCase):
         for constraint in SourceDocument._meta.constraints:
             self.assertNotIn("source_url", constraint.fields)
 
-    def test_field_evidence_identity_includes_text_value(self):
+    def test_field_evidence_identity_uses_sha256_instead_of_text_field(self):
         profile = self.create_profile()
         document, observed_at = self.create_document()
-        FieldEvidence.objects.create(
+        first = FieldEvidence.objects.create(
             profile=profile,
             document=document,
             field_name="registration_status",
@@ -139,6 +141,13 @@ class AcquisitionModelTests(TestCase):
             field_value="在营",
             observed_at=observed_at,
         )
+        zero_value = FieldEvidence.objects.create(
+            profile=profile,
+            document=document,
+            field_name="insured_employee_count",
+            field_value=0,
+            observed_at=observed_at,
+        )
 
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
@@ -150,7 +159,21 @@ class AcquisitionModelTests(TestCase):
                     observed_at=observed_at,
                 )
 
-        self.assertEqual(FieldEvidence.objects.count(), 2)
+        self.assertEqual(FieldEvidence.objects.count(), 3)
+        first.refresh_from_db()
+        self.assertEqual(
+            first.field_value_hash,
+            hashlib.sha256("存续".encode("utf-8")).hexdigest(),
+        )
+        zero_value.refresh_from_db()
+        self.assertEqual(
+            zero_value.field_value_hash,
+            hashlib.sha256("0".encode("utf-8")).hexdigest(),
+        )
+        hash_field = FieldEvidence._meta.get_field("field_value_hash")
+        self.assertIsInstance(hash_field, models.CharField)
+        self.assertEqual(hash_field.max_length, 64)
+        self.assertFalse(hash_field.editable)
 
         evidence_constraint = next(
             constraint
@@ -159,8 +182,24 @@ class AcquisitionModelTests(TestCase):
         )
         self.assertEqual(
             evidence_constraint.fields,
-            ("profile", "document", "field_name", "field_value"),
+            (
+                "profile",
+                "document",
+                "field_name",
+                "field_value_hash",
+            ),
         )
+        for field_name in evidence_constraint.fields:
+            self.assertNotIsInstance(
+                FieldEvidence._meta.get_field(field_name),
+                models.TextField,
+            )
+
+    def test_enterprise_identity_lock_model_exists(self):
+        spider_models = apps.get_app_config("spider").get_models()
+        model_names = {model.__name__ for model in spider_models}
+
+        self.assertIn("EnterpriseIdentityLock", model_names)
 
     def test_field_evidence_keeps_source_url_and_observed_time(self):
         profile = self.create_profile()
@@ -518,7 +557,7 @@ class AcquisitionModelTests(TestCase):
 
         profile.delete()
         self.assertFalse(
-            EnterpriseTender.objects.filter(pk=tender.pk).exists()
+            EnterpriseTender.objects.filter(pk=tender.pk).exists(),
         )
         self.assertTrue(SourceDocument.objects.filter(pk=document.pk).exists())
 

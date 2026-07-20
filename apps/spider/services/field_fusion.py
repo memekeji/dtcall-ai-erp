@@ -1,19 +1,22 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from decimal import Decimal
+import math
+import re
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
 from django.utils import timezone as django_timezone
 
-from apps.spider.connectors.base import FieldCandidate
+from apps.spider.connectors.base import FieldCandidate, InvalidSourceData
 from apps.spider.models import EnterpriseProfile, FieldEvidence, SourceDocument
 
 from .entity_resolution import (
     normalize_company_name,
     normalize_credit_code,
-    normalize_date,
     normalize_domain,
     normalize_field_value,
     normalize_phone,
@@ -57,7 +60,15 @@ def canonical_field_name(field_name: str) -> str:
 def _confidence(value: float | None) -> Decimal:
     if value is None:
         return Decimal("0")
-    return max(Decimal("0"), min(Decimal("1"), Decimal(str(value))))
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise InvalidSourceData("candidate confidence must be numeric")
+    try:
+        is_valid = math.isfinite(value) and 0 <= value <= 1
+    except (InvalidOperation, OverflowError, TypeError, ValueError):
+        is_valid = False
+    if not is_valid:
+        raise InvalidSourceData("candidate confidence must be between 0 and 1")
+    return Decimal(str(value))
 
 
 def _database_datetime(value: datetime) -> datetime:
@@ -86,11 +97,12 @@ def _display_value(field_name: str, value: Any) -> str:
         "valid_from",
         "valid_until",
     }:
-        normalized = normalize_date(value)
-        if normalized:
-            return normalized.isoformat()
-        return str(value or "").strip()
-    return str(value or "").strip()
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        if isinstance(value, date):
+            return value.isoformat()
+        return str("" if value is None else value).strip()
+    return str("" if value is None else value).strip()
 
 
 def _comparable_value(evidence: FieldEvidence) -> Any:
@@ -124,12 +136,14 @@ def store_field_evidence(
 ) -> FieldEvidence:
     field_name = canonical_field_name(candidate.field_name)
     field_value = _display_value(field_name, candidate.value)
+    field_value_hash = FieldEvidence.build_field_value_hash(field_value)
     evidence, _ = FieldEvidence.objects.get_or_create(
         profile=profile,
         document=document,
         field_name=field_name,
-        field_value=field_value,
+        field_value_hash=field_value_hash,
         defaults={
+            "field_value": field_value,
             "evidence_snippet": candidate.evidence_snippet,
             "confidence": _confidence(candidate.confidence),
             "observed_at": _database_datetime(candidate.observed_at),
@@ -140,14 +154,46 @@ def store_field_evidence(
     return evidence
 
 
+_INVALID_PROFILE_VALUE = object()
+
+
 def _profile_value(field_name: str, value: str) -> Any:
-    if field_name.endswith("_date"):
-        return normalize_date(value)
+    if value == "":
+        return _INVALID_PROFILE_VALUE
     if field_name == "unified_credit_code":
         return normalize_credit_code(value) or None
     if field_name == "filing_domain":
         return normalize_domain(value)
-    return value
+    try:
+        field = EnterpriseProfile._meta.get_field(field_name)
+    except models.FieldDoesNotExist:
+        return value
+
+    try:
+        if isinstance(field, models.DateField):
+            converted = field.to_python(value)
+        elif isinstance(field, models.PositiveIntegerField):
+            if not re.fullmatch(r"\+?\d+", value):
+                return _INVALID_PROFILE_VALUE
+            converted = int(value)
+        elif isinstance(field, models.DecimalField):
+            converted = Decimal(value)
+            if not converted.is_finite():
+                return _INVALID_PROFILE_VALUE
+        elif isinstance(field, models.BooleanField):
+            rendered = value.strip().casefold()
+            if rendered in {"true", "1"}:
+                converted = True
+            elif rendered in {"false", "0"}:
+                converted = False
+            else:
+                return _INVALID_PROFILE_VALUE
+        else:
+            converted = field.to_python(value)
+        field.run_validators(converted)
+    except (InvalidOperation, TypeError, ValueError, ValidationError):
+        return _INVALID_PROFILE_VALUE
+    return converted
 
 
 def fuse_profile_fields(
@@ -170,9 +216,18 @@ def fuse_profile_fields(
         is_conflicting = len(values) > 1
         if is_conflicting:
             conflicts.append(field_name)
-        winner = max(evidences, key=_rank)
+        converted_values = {
+            evidence.pk: _profile_value(field_name, evidence.field_value)
+            for evidence in evidences
+        }
+        valid_evidences = [
+            evidence
+            for evidence in evidences
+            if converted_values[evidence.pk] is not _INVALID_PROFILE_VALUE
+        ]
+        winner = max(valid_evidences, key=_rank) if valid_evidences else None
         for evidence in evidences:
-            should_be_current = evidence.pk == winner.pk
+            should_be_current = winner is not None and evidence.pk == winner.pk
             if (
                 evidence.is_current != should_be_current
                 or evidence.is_conflicting != is_conflicting
@@ -182,9 +237,9 @@ def fuse_profile_fields(
                     is_conflicting=is_conflicting,
                 )
 
-        if field_name not in PROFILE_FIELDS:
+        if field_name not in PROFILE_FIELDS or winner is None:
             continue
-        winning_value = _profile_value(field_name, winner.field_value)
+        winning_value = converted_values[winner.pk]
         if getattr(profile, field_name) != winning_value:
             setattr(profile, field_name, winning_value)
             changed_fields.append(field_name)

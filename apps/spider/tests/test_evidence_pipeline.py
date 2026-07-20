@@ -1,11 +1,21 @@
 import hashlib
 from datetime import date, datetime, timedelta, timezone as datetime_timezone
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase
 
-from apps.spider.connectors.base import FetchedDocument, FieldCandidate
-from apps.spider.models import EnterpriseProfile, FieldEvidence, SourceDocument
+from apps.spider.connectors.base import (
+    FetchedDocument,
+    FieldCandidate,
+    InvalidSourceData,
+)
+from apps.spider.models import (
+    EnterpriseIdentityLock,
+    EnterpriseProfile,
+    FieldEvidence,
+    SourceDocument,
+)
 from apps.spider.services.entity_resolution import (
     ResolutionStatus,
     normalize_company_name,
@@ -15,6 +25,7 @@ from apps.spider.services.entity_resolution import (
     resolve_enterprise,
 )
 from apps.spider.services.evidence import ingest_evidence
+from apps.spider.services.field_fusion import _confidence
 
 
 class EvidencePipelineTests(TestCase):
@@ -27,14 +38,17 @@ class EvidencePipelineTests(TestCase):
         source_url="https://example.com/about",
         content=b"enterprise evidence",
         observed_at=None,
+        content_hash=None,
     ):
+        if content_hash is None:
+            content_hash = hashlib.sha256(content).hexdigest()
         return FetchedDocument(
             source_key=source_key,
             source_url=source_url,
             observed_at=observed_at or self.observed_at,
             content=content,
             content_type="text/html",
-            content_hash=hashlib.sha256(content).hexdigest(),
+            content_hash=content_hash,
         )
 
     def _candidate(self, document, field_name, value, *, confidence=0.9):
@@ -389,6 +403,356 @@ class EvidencePipelineTests(TestCase):
         self.assertEqual(evidences.count(), 2)
         self.assertEqual(first.document.content_hash, document.content_hash)
         self.assertEqual(first.document.source_record_key, "company-1")
+
+    def test_content_hash_is_always_computed_and_verified(self):
+        content = b"verified source body"
+        expected_hash = hashlib.sha256(content).hexdigest()
+        document = self._document(
+            content=content,
+            content_hash=expected_hash.upper(),
+        )
+
+        result = ingest_evidence(document, ())
+
+        self.assertEqual(result.document.content_hash, expected_hash)
+        self.assertEqual(
+            result.document.metadata["content_hash"],
+            expected_hash,
+        )
+
+    def test_invalid_provided_content_hash_rejects_before_persistence(self):
+        invalid_hashes = (
+            "sha256:" + "a" * 64,
+            "not-a-sha256-digest",
+            "0" * 64,
+            123,
+            0,
+        )
+
+        for index, provided_hash in enumerate(invalid_hashes):
+            with self.subTest(content_hash=provided_hash):
+                document = self._document(
+                    content=f"body-{index}".encode(),
+                    content_hash=provided_hash,
+                )
+                with self.assertRaises(InvalidSourceData):
+                    ingest_evidence(document, ())
+
+        self.assertFalse(SourceDocument.objects.exists())
+
+    def test_candidate_lineage_must_match_document_before_persistence(self):
+        document = self._document()
+        mismatched_candidates = (
+            FieldCandidate(
+                source_key="registry-public",
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="name",
+                value="上海星河科技有限公司",
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url="https://other.example.com/about",
+                observed_at=document.observed_at,
+                field_name="name",
+                value="上海星河科技有限公司",
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at + timedelta(seconds=1),
+                field_name="name",
+                value="上海星河科技有限公司",
+            ),
+        )
+
+        for candidate in mismatched_candidates:
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(InvalidSourceData):
+                    ingest_evidence(document, (candidate,))
+
+        self.assertFalse(SourceDocument.objects.exists())
+        self.assertFalse(EnterpriseProfile.objects.exists())
+        self.assertFalse(FieldEvidence.objects.exists())
+
+    def test_candidate_lineage_accepts_normalized_url_and_same_instant(self):
+        document = self._document(
+            source_url="HTTPS://EXAMPLE.COM/about#document",
+        )
+        candidate = FieldCandidate(
+            source_key=document.source_key,
+            source_url="https://example.com/about#candidate",
+            observed_at=document.observed_at.astimezone(
+                datetime_timezone(timedelta(hours=8))
+            ),
+            field_name="name",
+            value="上海星河科技有限公司",
+            confidence=0.9,
+        )
+
+        result = ingest_evidence(document, (candidate,))
+
+        self.assertIsNotNone(result.profile)
+        self.assertEqual(FieldEvidence.objects.count(), 1)
+
+    def test_identity_lock_is_reused_for_same_name_and_split_by_identity(self):
+        documents = (
+            self._document(content=b"same-name-1"),
+            self._document(content=b"same-name-2"),
+            self._document(content=b"other-name"),
+        )
+        names = (
+            "上海星河科技（有限公司）",
+            "上海星河科技有限公司",
+            "北京远山科技有限公司",
+        )
+
+        for index, (document, name) in enumerate(zip(documents, names)):
+            ingest_evidence(
+                document,
+                (self._candidate(document, "name", name),),
+                source_record_key=f"identity-{index}",
+            )
+
+        self.assertEqual(
+            set(
+                EnterpriseIdentityLock.objects.values_list(
+                    "identity_key",
+                    flat=True,
+                )
+            ),
+            {
+                "name:上海星河科技有限公司",
+                "name:北京远山科技有限公司",
+            },
+        )
+
+    def test_credit_code_has_priority_in_identity_lock_key(self):
+        document = self._document(content=b"credit identity")
+
+        ingest_evidence(
+            document,
+            (
+                self._candidate(document, "name", "上海星河科技有限公司"),
+                self._candidate(
+                    document,
+                    "unified_credit_code",
+                    " 91310101ma02xyz789 ",
+                ),
+            ),
+        )
+
+        self.assertEqual(
+            list(
+                EnterpriseIdentityLock.objects.values_list(
+                    "identity_key",
+                    flat=True,
+                )
+            ),
+            ["credit_code:91310101MA02XYZ789"],
+        )
+
+    def test_candidate_profiles_are_filtered_before_row_locking(self):
+        document = self._document(content=b"filtered candidates")
+        EnterpriseProfile.objects.create(
+            name="无关企业",
+            normalized_name="无关企业",
+        )
+
+        def inspect_resolution(identity, *, queryset, **kwargs):
+            self.assertIn("WHERE", str(queryset.query).upper())
+            return resolve_enterprise(identity, queryset=queryset, **kwargs)
+
+        with patch(
+            "apps.spider.services.evidence.resolve_enterprise",
+            side_effect=inspect_resolution,
+        ):
+            ingest_evidence(
+                document,
+                (
+                    self._candidate(
+                        document,
+                        "name",
+                        "上海星河科技有限公司",
+                    ),
+                ),
+            )
+
+    def test_raw_name_finds_legacy_profile_without_normalized_name(self):
+        existing = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="",
+            registered_address="上海市浦东新区世纪大道1号",
+            legal_person="张三",
+        )
+        document = self._document(content=b"legacy exact name")
+
+        result = ingest_evidence(
+            document,
+            (
+                self._candidate(document, "name", existing.name),
+                self._candidate(
+                    document,
+                    "registered_address",
+                    existing.registered_address,
+                ),
+                self._candidate(
+                    document,
+                    "legal_person",
+                    existing.legal_person,
+                ),
+            ),
+        )
+
+        self.assertEqual(result.profile, existing)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+
+    def test_invalid_confidence_rejects_before_metadata_or_persistence(self):
+        invalid_values = (
+            "0.5",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -0.01,
+            1.01,
+        )
+
+        for index, confidence in enumerate(invalid_values):
+            with self.subTest(confidence=confidence):
+                content = f"confidence-{index}".encode()
+                document = self._document(content=content)
+                candidate = self._candidate(
+                    document,
+                    "name",
+                    "上海星河科技有限公司",
+                    confidence=confidence,
+                )
+                with self.assertRaises(InvalidSourceData):
+                    ingest_evidence(document, (candidate,))
+
+        self.assertFalse(SourceDocument.objects.exists())
+        self.assertFalse(EnterpriseProfile.objects.exists())
+
+    def test_confidence_helper_defensively_rejects_invalid_values(self):
+        for confidence in (
+            float("nan"),
+            float("inf"),
+            Decimal("NaN"),
+            Decimal("sNaN"),
+            -0.1,
+            1.1,
+        ):
+            with self.subTest(confidence=confidence):
+                with self.assertRaises(InvalidSourceData):
+                    _confidence(confidence)
+
+    def test_decimal_confidence_is_serialized_without_losing_evidence(self):
+        document = self._document(content=b"decimal confidence")
+        candidate = self._candidate(
+            document,
+            "name",
+            "上海星河科技有限公司",
+            confidence=Decimal("0.9"),
+        )
+
+        try:
+            result = ingest_evidence(document, (candidate,))
+        except TypeError as exc:
+            self.fail(f"numeric confidence must be serializable: {exc}")
+
+        self.assertEqual(
+            result.document.metadata["field_candidates"][0]["confidence"],
+            "0.9",
+        )
+        self.assertEqual(
+            FieldEvidence.objects.get().confidence,
+            Decimal("0.9"),
+        )
+
+    def test_valid_profile_field_values_are_converted_by_model_type(self):
+        profile = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+            unified_credit_code="91310101MA02XYZ789",
+            marketing_eligible=True,
+        )
+        document = self._document(
+            source_key="registry-public",
+            source_url="https://www.gsxt.gov.cn/company/1",
+            content=b"typed values",
+        )
+
+        ingest_evidence(
+            document,
+            (
+                self._candidate(
+                    document,
+                    "unified_credit_code",
+                    profile.unified_credit_code,
+                ),
+                self._candidate(document, "establishment_date", "2026-07-17"),
+                self._candidate(document, "insured_employee_count", "42"),
+                self._candidate(document, "completeness", "0.75"),
+                self._candidate(document, "marketing_eligible", False),
+            ),
+        )
+
+        profile.refresh_from_db()
+        self.assertEqual(profile.establishment_date, date(2026, 7, 17))
+        self.assertEqual(profile.insured_employee_count, 42)
+        self.assertEqual(profile.completeness, Decimal("0.75"))
+        self.assertFalse(profile.marketing_eligible)
+
+    def test_invalid_typed_evidence_is_kept_but_never_current(self):
+        profile = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+            unified_credit_code="91310101MA02XYZ789",
+            establishment_date=date(2020, 1, 2),
+            insured_employee_count=30,
+            completeness=Decimal("0.80"),
+            marketing_eligible=True,
+        )
+        document = self._document(
+            source_key="registry-public",
+            source_url="https://www.gsxt.gov.cn/company/1",
+            content=b"invalid typed values",
+        )
+
+        ingest_evidence(
+            document,
+            (
+                self._candidate(
+                    document,
+                    "unified_credit_code",
+                    profile.unified_credit_code,
+                ),
+                self._candidate(
+                    document,
+                    "establishment_date",
+                    "2026-07-17 trailing text",
+                ),
+                self._candidate(document, "insured_employee_count", "many"),
+                self._candidate(document, "completeness", "not-decimal"),
+                self._candidate(document, "marketing_eligible", "maybe"),
+            ),
+        )
+
+        profile.refresh_from_db()
+        self.assertEqual(profile.establishment_date, date(2020, 1, 2))
+        self.assertEqual(profile.insured_employee_count, 30)
+        self.assertEqual(profile.completeness, Decimal("0.80"))
+        self.assertTrue(profile.marketing_eligible)
+        invalid_evidence = FieldEvidence.objects.filter(
+            field_name__in={
+                "establishment_date",
+                "insured_employee_count",
+                "completeness",
+                "marketing_eligible",
+            }
+        )
+        self.assertEqual(invalid_evidence.count(), 4)
+        self.assertFalse(invalid_evidence.filter(is_current=True).exists())
 
     def test_concurrent_identity_winner_is_reused(self):
         profile = EnterpriseProfile.objects.create(
