@@ -71,6 +71,7 @@ class QualificationDecision:
     reason_codes: tuple[str, ...]
     named_contact_count: int
     named_contact_coverage: float
+    verified_marketable_contact_ids: tuple[int, ...]
 
 
 def _has_value(value) -> bool:
@@ -302,6 +303,7 @@ def _source_keys(
         document__status=SourceDocument.Status.EXTRACTED,
         confidence__gte=Decimal("0.5"),
         is_conflicting=False,
+        is_current=True,
     ).order_by("document__source_key", "document_id")
     evidence_keys = evidence_keys.values_list("document__source_key", flat=True)
     contact_keys = sorted(
@@ -441,6 +443,9 @@ def evaluate_qualification(
         reason_codes=tuple(reason_codes),
         named_contact_count=named_contact_count,
         named_contact_coverage=named_contact_coverage,
+        verified_marketable_contact_ids=tuple(
+            contact.pk for contact in admitted_contacts
+        ),
     )
 
 

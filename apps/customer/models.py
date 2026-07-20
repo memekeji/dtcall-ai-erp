@@ -1,6 +1,7 @@
 from django.db import models
 from django.conf import settings
-from django.db.models.functions import Length, Trim
+from django.core.exceptions import ValidationError
+from django.db.models.functions import Coalesce, Length, Trim
 from django.db.models.lookups import GreaterThan
 from apps.user.models import Admin
 
@@ -116,12 +117,47 @@ class Contact(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(legacy_missing_channel=True)
-                    | GreaterThan(Length(Trim(models.F("phone"))), 0)
-                    | GreaterThan(Length(Trim(models.F("email"))), 0)
+                    | GreaterThan(
+                        Coalesce(
+                            Length(Trim(models.F("phone"))),
+                            models.Value(0),
+                        ),
+                        0,
+                    )
+                    | GreaterThan(
+                        Coalesce(
+                            Length(Trim(models.F("email"))),
+                            models.Value(0),
+                        ),
+                        0,
+                    )
                 ),
                 name="customer_contact_phone_or_email",
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        if self.legacy_missing_channel:
+            manager = type(self)._base_manager
+            database = kwargs.get("using") or self._state.db
+            if database:
+                manager = manager.using(database)
+            is_existing_legacy = (
+                not self._state.adding
+                and manager.filter(
+                    pk=self.pk,
+                    legacy_missing_channel=True,
+                ).exists()
+            )
+            if not is_existing_legacy:
+                raise ValidationError(
+                    {
+                        "legacy_missing_channel": (
+                            "历史缺失联系渠道标记只能由数据迁移设置。"
+                        )
+                    }
+                )
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.contact_person} - {self.phone}"

@@ -13,7 +13,6 @@ from apps.spider.models import (
 from apps.spider.services.contact_validation import validate_cn_phone
 from apps.spider.services.qualification import (
     evaluate_qualification,
-    marketable_contacts,
     validated_contact_channels,
 )
 
@@ -176,8 +175,18 @@ def _import_qualified_profile(profile_id: int) -> Customer:
         )
 
     customer = _customer_for_profile(locked_profile)
-    sources = marketable_contacts(locked_profile)
-    for source in sources:
+    sources_by_id = (
+        EnterpriseContact.objects.filter(
+            profile=locked_profile,
+            pk__in=decision.verified_marketable_contact_ids,
+        )
+        .select_related("source_document")
+        .in_bulk()
+    )
+    for source_id in decision.verified_marketable_contact_ids:
+        source = sources_by_id.get(source_id)
+        if source is None:
+            continue
         channels = validated_contact_channels(locked_profile, source)
         _import_contact(customer, source, channels)
     return customer

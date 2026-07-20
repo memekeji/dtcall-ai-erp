@@ -2,7 +2,7 @@
 
 import django.db.models.deletion
 from django.db import migrations, models
-from django.db.models.functions import Length, Substr, Trim
+from django.db.models.functions import Coalesce, Length, Substr, Trim
 from django.db.models.lookups import GreaterThan
 
 
@@ -106,8 +106,20 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=(
                     models.Q(legacy_missing_channel=True)
-                    | GreaterThan(Length(Trim(models.F("phone"))), 0)
-                    | GreaterThan(Length(Trim(models.F("email"))), 0)
+                    | GreaterThan(
+                        Coalesce(
+                            Length(Trim(models.F("phone"))),
+                            models.Value(0),
+                        ),
+                        0,
+                    )
+                    | GreaterThan(
+                        Coalesce(
+                            Length(Trim(models.F("email"))),
+                            models.Value(0),
+                        ),
+                        0,
+                    )
                 ),
                 name="customer_contact_phone_or_email",
             ),

@@ -4,7 +4,7 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import (
     IntegrityError,
     OperationalError,
@@ -26,6 +26,7 @@ from apps.spider.models import (
     SourceDocument,
 )
 from apps.spider.services import public_pool as public_pool_service
+from apps.spider.services import qualification as qualification_service
 from apps.spider.services.public_pool import import_qualified_profile
 from apps.spider.services.qualification import (
     evaluate_qualification,
@@ -184,6 +185,21 @@ class ContactFormCompatibilityTests(TestCase):
 
 
 class QualificationDecisionTests(QualificationFixtureMixin, TestCase):
+    def test_only_current_quality_evidence_counts_as_an_independent_source(self):
+        profile = self.create_profile()
+        self.create_document(
+            profile,
+            "registry-public",
+            is_current=False,
+        )
+        self.create_document(profile, "icp-public")
+        self.create_enterprise_contact(profile, "website")
+
+        decision = evaluate_qualification(profile)
+
+        self.assertEqual(decision.independent_source_count, 2)
+        self.assertTrue(decision.qualified)
+
     def test_sources_require_quality_evidence_or_validated_public_contact(self):
         profile = self.create_profile()
         self.create_document(
@@ -595,6 +611,25 @@ class ContactAdmissionTests(QualificationFixtureMixin, TestCase):
 
 
 class PublicPoolImportTests(QualificationFixtureMixin, TestCase):
+    def test_import_reuses_contacts_verified_by_qualification(self):
+        profile = self.create_profile()
+        self.create_document(profile, "registry-public")
+        source = self.create_enterprise_contact(profile, "website")
+        original = qualification_service._verified_public_contacts
+
+        with patch.object(
+            qualification_service,
+            "_verified_public_contacts",
+            wraps=original,
+        ) as verification:
+            customer = import_qualified_profile(profile)
+
+        self.assertEqual(verification.call_count, 1)
+        self.assertEqual(
+            customer.contacts.get().source_enterprise_contact,
+            source,
+        )
+
     def test_tax_number_customer_owned_by_other_profile_is_not_claimed(self):
         occupied = Customer.objects.create(
             name="已占用客户",
@@ -858,21 +893,45 @@ class PublicPoolImportTests(QualificationFixtureMixin, TestCase):
 
         lock.assert_called_once_with()
 
-    def test_contact_database_requires_phone_or_email(self):
+    def test_contact_database_requires_non_whitespace_phone_or_email(self):
         customer = Customer.objects.create(name="联系人约束测试")
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                Contact.objects.create(
-                    customer=customer,
-                    contact_person="只有姓名",
-                    phone="",
-                    email="",
-                )
+        for phone, email in (("", None), ("   ", None), ("", "   ")):
+            with self.subTest(phone=phone, email=email):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        Contact.objects.create(
+                            customer=customer,
+                            contact_person="只有姓名",
+                            phone=phone,
+                            email=email,
+                            legacy_missing_channel=False,
+                        )
 
         self.assertTrue(Contact._meta.get_field("contact_person").blank)
         self.assertTrue(Contact._meta.get_field("phone").blank)
         self.assertGreaterEqual(Contact._meta.get_field("phone").max_length, 100)
+
+    def test_contact_save_rejects_forged_legacy_missing_channel(self):
+        customer = Customer.objects.create(name="历史标记防伪测试")
+
+        with self.assertRaises(ValidationError):
+            Contact.objects.create(
+                customer=customer,
+                phone="13800138000",
+                legacy_missing_channel=True,
+            )
+
+        contact = Contact.objects.create(
+            customer=customer,
+            phone="13800138000",
+        )
+        contact.legacy_missing_channel = True
+        with self.assertRaises(ValidationError):
+            contact.save()
+
+        contact.refresh_from_db()
+        self.assertFalse(contact.legacy_missing_channel)
 
 
 class PublicPoolConcurrencyTests(QualificationFixtureMixin, TransactionTestCase):
