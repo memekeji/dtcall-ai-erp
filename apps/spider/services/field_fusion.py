@@ -298,7 +298,9 @@ def fuse_profile_fields(
             field_name=field_name,
         )
         _update_evidence_states(evidence_query, winner, is_conflicting)
-        winning_value = converted_values[winner.pk] if winner is not None else None
+        winning_value = None
+        if winner is not None:
+            winning_value = converted_values[winner.pk]
         _apply_profile_winner(
             profile,
             field_name,
@@ -318,7 +320,11 @@ def fuse_new_evidence(
 ) -> tuple[str, ...]:
     grouped_evidences: dict[str, dict[int, FieldEvidence]] = {}
     for evidence in new_evidences:
-        grouped_evidences.setdefault(evidence.field_name, {})[evidence.pk] = evidence
+        field_evidences = grouped_evidences.setdefault(
+            evidence.field_name,
+            {},
+        )
+        field_evidences[evidence.pk] = evidence
 
     changed_fields = []
     conflicts = []
@@ -367,7 +373,9 @@ def fuse_new_evidence(
         ]
         winner = max(valid_evidences, key=_rank) if valid_evidences else None
         _update_evidence_states(field_evidences, winner, is_conflicting)
-        winning_value = converted_values[winner.pk] if winner is not None else None
+        winning_value = None
+        if winner is not None:
+            winning_value = converted_values[winner.pk]
         _apply_profile_winner(
             profile,
             field_name,

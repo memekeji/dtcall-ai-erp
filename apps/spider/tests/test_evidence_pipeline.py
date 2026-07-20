@@ -849,14 +849,16 @@ class EvidencePipelineTests(TestCase):
         self.assertEqual(result.profile, existing)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
 
-    def test_normalized_name_finds_legacy_profile_with_empty_normalized_name(self):
+    def test_legacy_empty_normalized_name_matches(self):
         existing = EnterpriseProfile.objects.create(
             name="上海星河科技（有限公司）",
             normalized_name="上海星河科技有限公司",
             registered_address="上海市浦东新区世纪大道1号",
             legal_person="张三",
         )
-        EnterpriseProfile.objects.filter(pk=existing.pk).update(normalized_name="")
+        EnterpriseProfile.objects.filter(
+            pk=existing.pk,
+        ).update(normalized_name="")
         document = self._document(content=b"legacy normalized name")
 
         result = ingest_evidence(
@@ -883,7 +885,7 @@ class EvidencePipelineTests(TestCase):
         self.assertEqual(result.profile, existing)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
 
-    def test_normalized_credit_code_prefilters_formatted_historical_value(self):
+    def test_formatted_historical_credit_code_prefilters(self):
         existing = EnterpriseProfile.objects.create(
             name="历史代码企业",
             normalized_name="历史代码企业",
@@ -1056,13 +1058,16 @@ class EvidencePipelineTests(TestCase):
         for source in ("explicit", "metadata"):
             with self.subTest(source=source):
                 key = "x" * 256
+                metadata = {}
+                if source == "metadata":
+                    metadata = {"source_record_key": key}
                 document = self._document(
                     content=f"overlong-{source}".encode(),
-                    metadata=(
-                        {"source_record_key": key} if source == "metadata" else {}
-                    ),
+                    metadata=metadata,
                 )
-                kwargs = {"source_record_key": key} if source == "explicit" else {}
+                kwargs = {}
+                if source == "explicit":
+                    kwargs = {"source_record_key": key}
 
                 with self.assertRaises(InvalidSourceData):
                     ingest_evidence(document, (), **kwargs)
@@ -1329,7 +1334,7 @@ class EvidencePipelineTests(TestCase):
         self.assertIsNone(result.profile)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
 
-    def test_stable_identities_matching_different_profiles_require_review(self):
+    def test_different_stable_profiles_require_review(self):
         name_profile = EnterpriseProfile.objects.create(
             name="上海星河科技有限公司",
             normalized_name="上海星河科技有限公司",
@@ -1357,7 +1362,10 @@ class EvidencePipelineTests(TestCase):
         self.assertEqual(result.resolution.status, ResolutionStatus.REVIEW)
         self.assertTrue(result.resolution.hard_conflict)
         self.assertIsNone(result.profile)
-        self.assertEqual(result.document.status, SourceDocument.Status.REJECTED)
+        self.assertEqual(
+            result.document.status,
+            SourceDocument.Status.REJECTED,
+        )
         self.assertFalse(FieldEvidence.objects.exists())
 
     def test_incremental_fusion_does_not_update_or_load_all_history(self):
@@ -1370,7 +1378,8 @@ class EvidencePipelineTests(TestCase):
         evidences = []
         database_observed_at = self.observed_at.replace(tzinfo=None)
         for index in range(200):
-            content_hash = hashlib.sha256(f"history-{index}".encode()).hexdigest()
+            history_content = f"history-{index}".encode()
+            content_hash = hashlib.sha256(history_content).hexdigest()
             history_document = SourceDocument(
                 source_key="website",
                 source_url=f"https://example.com/history/{index}",
@@ -1379,7 +1388,8 @@ class EvidencePipelineTests(TestCase):
                 content_hash=content_hash,
                 status=SourceDocument.Status.EXTRACTED,
             )
-            history_document.identity_hash = history_document.build_identity_hash()
+            identity_hash = history_document.build_identity_hash()
+            history_document.identity_hash = identity_hash
             documents.append(history_document)
         SourceDocument.objects.bulk_create(documents)
         for index, history_document in enumerate(documents):
@@ -1389,7 +1399,9 @@ class EvidencePipelineTests(TestCase):
                     document=history_document,
                     field_name="registration_status",
                     field_value="存续",
-                    field_value_hash=FieldEvidence.build_field_value_hash("存续"),
+                    field_value_hash=FieldEvidence.build_field_value_hash(
+                        "存续",
+                    ),
                     confidence=Decimal("0.9"),
                     observed_at=history_document.observed_at,
                     is_current=index == len(documents) - 1,
@@ -1421,9 +1433,10 @@ class EvidencePipelineTests(TestCase):
             for query in queries.captured_queries
             if "spider_fieldevidence" in query["sql"].casefold()
         ]
-        evidence_updates = [
-            sql for sql in evidence_queries if sql.lstrip().upper().startswith("UPDATE")
-        ]
+        evidence_updates = []
+        for sql in evidence_queries:
+            if sql.lstrip().upper().startswith("UPDATE"):
+                evidence_updates.append(sql)
         unbounded_history_selects = [
             sql
             for sql in evidence_queries
@@ -1516,7 +1529,8 @@ class EvidencePipelineTests(TestCase):
 
 
 HAS_ROW_LOCKING = connection.features.has_select_for_update
-SERVER_ROW_LOCKING = connection.vendor in {"postgresql", "mysql"} and HAS_ROW_LOCKING
+SERVER_DATABASES = {"postgresql", "mysql"}
+SERVER_ROW_LOCKING = connection.vendor in SERVER_DATABASES and HAS_ROW_LOCKING
 
 
 @skipUnless(SERVER_ROW_LOCKING, "PostgreSQL/MySQL row locking is required")
@@ -1664,7 +1678,9 @@ class EvidenceConcurrencyTests(TransactionTestCase):
             finally:
                 close_old_connections()
 
-        threads = [threading.Thread(target=ingest, daemon=True) for _ in range(2)]
+        threads = []
+        for _ in range(2):
+            threads.append(threading.Thread(target=ingest, daemon=True))
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -1678,6 +1694,7 @@ class EvidenceConcurrencyTests(TransactionTestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual({outcome[1] for outcome in results}, {results[0][1]})
         self.assertEqual({outcome[2] for outcome in results}, {results[0][2]})
-        self.assertEqual(sorted(outcome[3] for outcome in results), [False, True])
+        idempotent_results = sorted(outcome[3] for outcome in results)
+        self.assertEqual(idempotent_results, [False, True])
         self.assertEqual(SourceDocument.objects.count(), 1)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)

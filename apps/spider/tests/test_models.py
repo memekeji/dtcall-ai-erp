@@ -123,7 +123,13 @@ class AcquisitionModelTests(TestCase):
         profile.name = "北京远山科技有限公司"
         profile.unified_credit_code = "9111 0101 MA01 ABC123"
         profile.filing_domain = "HTTPS://WWW.Alpha.Example.com/path"
-        profile.save(update_fields={"name", "unified_credit_code", "filing_domain"})
+        profile.save(
+            update_fields={
+                "name",
+                "unified_credit_code",
+                "filing_domain",
+            },
+        )
         profile.refresh_from_db()
 
         self.assertEqual(profile.normalized_name, "北京远山科技有限公司")
@@ -678,12 +684,15 @@ class FieldEvidenceReverseMigrationTests(TransactionTestCase):
             "91310101MA02XYZ789",
         )
         self.assertEqual(migrated_profile.filing_domain, "example.com")
+        current_value = "当前审计值"
+        current_value_bytes = current_value.encode("utf-8")
+        current_value_hash = hashlib.sha256(current_value_bytes).hexdigest()
         new_evidence_model.objects.create(
             profile_id=profile.pk,
             document_id=document.pk,
             field_name="registration_status",
-            field_value="当前审计值",
-            field_value_hash=hashlib.sha256("当前审计值".encode("utf-8")).hexdigest(),
+            field_value=current_value,
+            field_value_hash=current_value_hash,
             confidence=Decimal("0.10"),
             observed_at=timezone.now() - timedelta(days=1),
             is_current=True,

@@ -436,11 +436,13 @@ class EnterpriseProfile(TimestampedModel):
         verbose_name_plural = verbose_name
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(completeness__gte=0) & models.Q(completeness__lte=1),
+                condition=models.Q(completeness__gte=0)
+                & models.Q(completeness__lte=1),
                 name="spider_profile_completeness_range",
             ),
             models.CheckConstraint(
-                condition=models.Q(confidence__gte=0) & models.Q(confidence__lte=1),
+                condition=models.Q(confidence__gte=0)
+                & models.Q(confidence__lte=1),
                 name="spider_profile_confidence_range",
             ),
         ]

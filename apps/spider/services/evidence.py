@@ -273,7 +273,8 @@ def _potential_profiles(
                 query |= models.Q(filing_domain__iexact=filing_domain)
     if not any(stable_values.values()):
         return EnterpriseProfile.objects.none()
-    return EnterpriseProfile.objects.filter(query).order_by("pk").select_for_update()
+    profiles = EnterpriseProfile.objects.filter(query).order_by("pk")
+    return profiles.select_for_update()
 
 
 def _matched_stable_profile_ids(
@@ -283,7 +284,10 @@ def _matched_stable_profile_ids(
     matched_profile_ids = set()
     for profile in profiles:
         profile_values = {
-            "name": profile.normalized_name or normalize_company_name(profile.name),
+            "name": profile.normalized_name
+            or normalize_company_name(
+                profile.name,
+            ),
             "unified_credit_code": profile.normalized_credit_code
             or normalize_credit_code(profile.unified_credit_code),
             "filing_domain": normalize_domain(profile.filing_domain),
@@ -440,7 +444,13 @@ def ingest_evidence(
     if profile is not None:
         stored_evidences = []
         for candidate in candidates:
-            stored_evidences.append(store_field_evidence(profile, document, candidate))
+            stored_evidences.append(
+                store_field_evidence(
+                    profile,
+                    document,
+                    candidate,
+                )
+            )
         conflicts = fuse_new_evidence(profile, stored_evidences)
         document.status = SourceDocument.Status.EXTRACTED
     else:

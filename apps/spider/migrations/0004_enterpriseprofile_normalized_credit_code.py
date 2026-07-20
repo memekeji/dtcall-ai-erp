@@ -30,7 +30,11 @@ def backfill_stable_identities(apps, schema_editor):
     last_pk = 0
     while True:
         batch = list(
-            enterprise_profile.objects.filter(pk__gt=last_pk).order_by("pk")[:500]
+            enterprise_profile.objects.filter(
+                pk__gt=last_pk,
+            ).order_by(
+                "pk"
+            )[:500]
         )
         if not batch:
             break
