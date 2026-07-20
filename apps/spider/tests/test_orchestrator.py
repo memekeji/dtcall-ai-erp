@@ -1,11 +1,21 @@
 import hashlib
-from datetime import datetime, timedelta
+import inspect
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.test import TestCase
+from django.db import connection, connections
+from django.db.models import F
+from django.test import (
+    TestCase,
+    TransactionTestCase,
+    skipUnlessDBFeature,
+)
 
 from apps.spider.connectors.base import (
     ComplianceDeclaration,
@@ -16,6 +26,7 @@ from apps.spider.connectors.base import (
     DiscoveredCandidate,
     FetchedDocument,
     FieldCandidate,
+    InvalidSourceData,
     RetryableSourceError,
     SourceAccessRestricted,
     SourceRateLimited,
@@ -34,8 +45,11 @@ from apps.spider.models import (
     AcquisitionTask,
     SourceDocument,
 )
+from apps.spider import models as spider_models
+from apps.spider.services import leases
 from apps.spider.services.leases import (
     LeaseOwnershipError,
+    assert_lease_owner,
     claim_next_run,
     heartbeat,
     release_lease,
@@ -44,6 +58,7 @@ from apps.spider.services.orchestrator import (
     DEFAULT_SOURCE_KEYS,
     AcquisitionOrchestrator,
     AcquisitionWorker,
+    _json_value,
     build_default_registry,
 )
 
@@ -75,6 +90,7 @@ class LocalConnector(Connector):
         discover_error=None,
         fetch_callback=None,
         linked_candidates=(),
+        candidate_metadata=None,
     ):
         self.key = key
         self.candidate_count = candidates
@@ -82,8 +98,10 @@ class LocalConnector(Connector):
         self.discover_error = discover_error
         self.fetch_callback = fetch_callback
         self.linked_candidates = tuple(linked_candidates)
+        self.candidate_metadata = candidate_metadata or {}
         self.discover_cursors = []
         self.fetched_urls = []
+        self.close_calls = 0
 
     def _candidate(self, number):
         return DiscoveredCandidate(
@@ -91,6 +109,7 @@ class LocalConnector(Connector):
             source_url=f"https://local.test/company/{number}",
             source_record_key=f"company-{number}",
             observed_at=NOW,
+            metadata=self.candidate_metadata,
         )
 
     def discover(self, spec, cursor=None):
@@ -138,6 +157,9 @@ class LocalConnector(Connector):
     def capabilities(self):
         return ConnectorCapabilities(fields=("enterprise_name",))
 
+    def close(self):
+        self.close_calls += 1
+
 
 class DisabledConnector(LocalConnector):
     enabled = False
@@ -176,6 +198,7 @@ class AcquisitionTestMixin:
         )
         self.assertIsNotNone(claimed)
         self.assertEqual(claimed.pk, run.pk)
+        run.refresh_from_db()
         return claimed
 
     def orchestrator(self, connectors, clock=None, **kwargs):
@@ -183,6 +206,14 @@ class AcquisitionTestMixin:
             registry=ConnectorRegistry(connectors),
             clock=clock or MutableClock(),
             **kwargs,
+        )
+
+    def process_claimed(self, orchestrator, run, worker_id="worker-1"):
+        run.refresh_from_db()
+        return orchestrator.process_run(
+            run.pk,
+            worker_id,
+            generation=run.attempt,
         )
 
 
@@ -249,6 +280,7 @@ class LeaseTests(AcquisitionTestMixin, TestCase):
         renewed = heartbeat(
             run.pk,
             "worker-1",
+            run.attempt,
             now=NOW + timedelta(seconds=20),
             lease_duration=timedelta(seconds=60),
         )
@@ -259,9 +291,9 @@ class LeaseTests(AcquisitionTestMixin, TestCase):
             NOW + timedelta(seconds=80),
         )
         with self.assertRaises(LeaseOwnershipError):
-            heartbeat(run.pk, "worker-2", now=NOW)
+            heartbeat(run.pk, "worker-2", run.attempt, now=NOW)
         with self.assertRaises(LeaseOwnershipError):
-            release_lease(run.pk, "worker-2", now=NOW)
+            release_lease(run.pk, "worker-2", run.attempt, now=NOW)
 
 
 class OrchestratorTests(AcquisitionTestMixin, TestCase):
@@ -276,9 +308,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
 
         with patch("httpx.Client.send") as send:
             registry = build_default_registry()
-            connectors = {
-                key: registry.get(key) for key in DEFAULT_SOURCE_KEYS
-            }
+            connectors = {key: registry.get(key) for key in DEFAULT_SOURCE_KEYS}
 
         self.assertEqual(set(DEFAULT_SOURCE_KEYS), set(expected))
         self.assertEqual(set(connectors), set(expected))
@@ -294,6 +324,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([connector], batch_size=2).process_run(
             run.pk,
             "worker-1",
+            generation=run.attempt,
         )
 
         step = AcquisitionStep.objects.get(run=run, source_key="local")
@@ -310,14 +341,22 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         orchestrator = self.orchestrator([connector], clock, batch_size=2)
         self.claim(run, clock=clock)
 
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step = AcquisitionStep.objects.get(run=run, source_key="local")
         self.assertEqual(step.status, AcquisitionStep.Status.PENDING)
         self.assertEqual(len(step.stats["pending_candidates"]), 1)
 
         self.claim(run, clock=clock)
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step.refresh_from_db()
         self.assertEqual(step.status, AcquisitionStep.Status.COMPLETED)
@@ -334,7 +373,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         )
         self.claim(run)
 
-        self.orchestrator([connector]).process_run(run.pk, "worker-1")
+        self.orchestrator([connector]).process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         self.assertEqual(connector.discover_cursors, [{"page": 7}])
 
@@ -359,6 +402,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([LocalConnector()]).process_run(
             run.pk,
             "replacement-worker",
+            generation=run.attempt,
         )
 
         run.refresh_from_db()
@@ -399,12 +443,15 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         )
         self.claim(run, clock=clock)
 
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step = AcquisitionStep.objects.get(run=run, source_key="local")
         pending_keys = [
-            value["source_record_key"]
-            for value in step.stats["pending_candidates"]
+            value["source_record_key"] for value in step.stats["pending_candidates"]
         ]
         self.assertEqual(
             pending_keys,
@@ -414,7 +461,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
 
         clock.current = step.next_run_at
         self.claim(run, clock=clock)
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step.refresh_from_db()
         self.assertEqual(
@@ -450,6 +501,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([connector], retry_base_seconds=30).process_run(
             run.pk,
             "worker-1",
+            generation=run.attempt,
         )
 
         step = AcquisitionStep.objects.get(run=run, source_key="local")
@@ -468,6 +520,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([connector], retry_base_seconds=30).process_run(
             run.pk,
             "worker-1",
+            generation=run.attempt,
         )
 
         step = AcquisitionStep.objects.get(run=run, source_key="local")
@@ -490,7 +543,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
 
         for _attempt in range(3):
             self.claim(run, clock=clock)
-            orchestrator.process_run(run.pk, "worker-1")
+            orchestrator.process_run(
+                run.pk,
+                "worker-1",
+                generation=run.attempt,
+            )
             step = AcquisitionStep.objects.get(run=run, source_key="local")
             if step.next_run_at:
                 clock.current = step.next_run_at
@@ -525,7 +582,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
 
         for _batch in range(3):
             self.claim(run, clock=clock)
-            orchestrator.process_run(run.pk, "worker-1")
+            orchestrator.process_run(
+                run.pk,
+                "worker-1",
+                generation=run.attempt,
+            )
             step = AcquisitionStep.objects.get(run=run, source_key="local")
             if step.next_run_at:
                 clock.current = step.next_run_at
@@ -535,7 +596,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.assertEqual(step.status, AcquisitionStep.Status.PENDING)
 
         self.claim(run, clock=clock)
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step.refresh_from_db()
         self.assertEqual(step.stats["retry_attempts"], 2)
@@ -557,14 +622,22 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
             retry_base_seconds=1,
         )
         self.claim(run, clock=clock)
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step = AcquisitionStep.objects.get(run=run, source_key="local")
         self.assertEqual(step.stats["retry_attempts"], 1)
 
         clock.current = step.next_run_at
         self.claim(run, clock=clock)
-        orchestrator.process_run(run.pk, "worker-1")
+        orchestrator.process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         step.refresh_from_db()
         self.assertEqual(step.status, AcquisitionStep.Status.COMPLETED)
@@ -582,7 +655,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         run = self.create_run(task=task)
         self.claim(run)
 
-        self.orchestrator([LocalConnector()]).process_run(run.pk, "worker-1")
+        self.orchestrator([LocalConnector()]).process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         self.assertEqual(
             list(run.steps.values_list("source_key", flat=True)),
@@ -594,7 +671,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         run = self.create_run(task=task)
         self.claim(run)
 
-        self.orchestrator([LocalConnector()]).process_run(run.pk, "worker-1")
+        self.orchestrator([LocalConnector()]).process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         run.refresh_from_db()
         task.refresh_from_db()
@@ -617,6 +698,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([connector], batch_size=3).process_run(
             run.pk,
             "worker-1",
+            generation=run.attempt,
         )
 
         run.refresh_from_db()
@@ -639,6 +721,7 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([connector], batch_size=2).process_run(
             run.pk,
             "worker-1",
+            generation=run.attempt,
         )
 
         self.assertEqual(
@@ -661,7 +744,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         run = self.create_run()
         self.claim(run)
 
-        self.orchestrator([connector]).process_run(run.pk, "worker-1")
+        self.orchestrator([connector]).process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         run.refresh_from_db()
         run.task.refresh_from_db()
@@ -681,7 +768,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         )
         self.claim(run)
 
-        self.orchestrator([good, disabled]).process_run(run.pk, "worker-1")
+        self.orchestrator([good, disabled]).process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         run.refresh_from_db()
         run.task.refresh_from_db()
@@ -700,7 +791,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         run = self.create_run()
         self.claim(run)
 
-        self.orchestrator([restricted]).process_run(run.pk, "worker-1")
+        self.orchestrator([restricted]).process_run(
+            run.pk,
+            "worker-1",
+            generation=run.attempt,
+        )
 
         run.refresh_from_db()
         run.task.refresh_from_db()
@@ -713,7 +808,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.claim(run, "worker-1")
 
         with self.assertRaises(LeaseOwnershipError):
-            self.orchestrator([connector]).process_run(run.pk, "worker-2")
+            self.orchestrator([connector]).process_run(
+                run.pk,
+                "worker-2",
+                generation=run.attempt,
+            )
 
         self.assertEqual(connector.fetched_urls, [])
 
@@ -728,11 +827,569 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
             side_effect=RuntimeError("worker crash"),
         ):
             with self.assertRaisesRegex(RuntimeError, "worker crash"):
-                orchestrator.process_run(run.pk, "worker-1")
+                orchestrator.process_run(
+                    run.pk,
+                    "worker-1",
+                    generation=run.attempt,
+                )
 
         run.refresh_from_db()
         self.assertEqual(run.lease_owner, "")
         self.assertIsNone(run.lease_expires_at)
+
+
+class Task8QualityTests(AcquisitionTestMixin, TestCase):
+    def _take_over(self, run, generation, owner="worker-2"):
+        AcquisitionRun.objects.filter(pk=run.pk).update(
+            status=AcquisitionRun.Status.RUNNING,
+            lease_owner=owner,
+            lease_expires_at=NOW + timedelta(minutes=5),
+            heartbeat_at=NOW,
+            attempt=generation + 1,
+        )
+
+    def _fail_terminal_transition(self, task, new_status):
+        if str(new_status) in {
+            AcquisitionTask.Status.COMPLETED,
+            AcquisitionTask.Status.PARTIAL,
+            AcquisitionTask.Status.FAILED,
+        }:
+            raise RuntimeError("simulated task CAS failure")
+        return self.original_transition(task, new_status)
+
+    def test_lease_operations_require_matching_owner_and_generation(self):
+        for lease_operation in (
+            assert_lease_owner,
+            heartbeat,
+            release_lease,
+        ):
+            self.assertIn(
+                "generation",
+                inspect.signature(lease_operation).parameters,
+            )
+
+        claimed = self.claim(self.create_run())
+        generation = claimed.attempt
+        AcquisitionRun.objects.filter(pk=claimed.pk).update(
+            attempt=F("attempt") + 1,
+        )
+
+        with self.assertRaises(LeaseOwnershipError):
+            assert_lease_owner(
+                claimed.pk,
+                "worker-1",
+                generation=generation,
+                now=NOW,
+            )
+        with self.assertRaises(LeaseOwnershipError):
+            heartbeat(
+                claimed.pk,
+                "worker-1",
+                generation=generation,
+                now=NOW,
+            )
+        with self.assertRaises(LeaseOwnershipError):
+            release_lease(
+                claimed.pk,
+                "worker-1",
+                generation=generation,
+                now=NOW,
+            )
+
+    def test_stale_generation_cannot_ingest_after_fetch_takeover(self):
+        run = self.create_run()
+        claimed = self.claim(run)
+        generation = claimed.attempt
+
+        def take_over_after_fetch(_candidate):
+            self._take_over(run, generation)
+
+        connector = LocalConnector(fetch_callback=take_over_after_fetch)
+        orchestrator = self.orchestrator([connector])
+        self.assertIn(
+            "generation",
+            inspect.signature(orchestrator.process_run).parameters,
+        )
+
+        with self.assertRaises(LeaseOwnershipError):
+            orchestrator.process_run(
+                run.pk,
+                "worker-1",
+                generation=generation,
+            )
+
+        run.refresh_from_db()
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertEqual(run.lease_owner, "worker-2")
+        self.assertEqual(run.attempt, generation + 1)
+        self.assertEqual(run.status, AcquisitionRun.Status.RUNNING)
+        self.assertEqual(step.status, AcquisitionStep.Status.RUNNING)
+        self.assertEqual(SourceDocument.objects.filter(step=step).count(), 0)
+
+    @patch("apps.spider.services.orchestrator.ingest_evidence")
+    def test_generation_is_locked_at_ingest_write_boundary(self, ingest):
+        connector = LocalConnector()
+        run = self.create_run()
+        claimed = self.claim(run)
+        generation = claimed.attempt
+        orchestrator = self.orchestrator([connector])
+        original_lock = orchestrator._lock_owned_run
+        takeover_triggered = False
+
+        def take_over_before_ingest(run_id, worker_id, current_generation):
+            nonlocal takeover_triggered
+            if connector.fetched_urls and not takeover_triggered:
+                takeover_triggered = True
+                self._take_over(run, generation)
+            return original_lock(run_id, worker_id, current_generation)
+
+        with patch.object(
+            orchestrator,
+            "_lock_owned_run",
+            side_effect=take_over_before_ingest,
+        ):
+            with self.assertRaises(LeaseOwnershipError):
+                orchestrator.process_run(
+                    run.pk,
+                    "worker-1",
+                    generation=generation,
+                )
+
+        self.assertTrue(takeover_triggered)
+        ingest.assert_not_called()
+        self.assertFalse(SourceDocument.objects.filter(step__run=run).exists())
+
+    def test_generation_is_locked_at_step_write_boundary(self):
+        connector = LocalConnector(candidates=0)
+        run = self.create_run()
+        claimed = self.claim(run)
+        generation = claimed.attempt
+        orchestrator = self.orchestrator([connector])
+        original_lock = orchestrator._lock_owned_run
+        takeover_triggered = False
+
+        def take_over_before_step_save(run_id, worker_id, current_generation):
+            nonlocal takeover_triggered
+            pending_step_exists = AcquisitionStep.objects.filter(
+                run=run,
+                status=AcquisitionStep.Status.PENDING,
+            ).exists()
+            if pending_step_exists and not takeover_triggered:
+                takeover_triggered = True
+                self._take_over(run, generation)
+            return original_lock(run_id, worker_id, current_generation)
+
+        with patch.object(
+            orchestrator,
+            "_lock_owned_run",
+            side_effect=take_over_before_step_save,
+        ):
+            with self.assertRaises(LeaseOwnershipError):
+                orchestrator.process_run(
+                    run.pk,
+                    "worker-1",
+                    generation=generation,
+                )
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertTrue(takeover_triggered)
+        self.assertEqual(step.status, AcquisitionStep.Status.PENDING)
+        self.assertEqual(step.attempt, 0)
+
+    @patch("apps.spider.services.orchestrator.import_qualified_profile")
+    @patch("apps.spider.services.orchestrator.evaluate_qualification")
+    def test_takeover_after_qualification_prevents_import_and_terminal_writes(
+        self,
+        evaluate,
+        import_profile,
+    ):
+        run = self.create_run()
+        claimed = self.claim(run)
+        generation = claimed.attempt
+
+        def take_over_after_evaluation(_profile):
+            self._take_over(run, generation)
+            return SimpleNamespace(qualified=True)
+
+        evaluate.side_effect = take_over_after_evaluation
+        orchestrator = self.orchestrator([LocalConnector()])
+
+        with self.assertRaises(LeaseOwnershipError):
+            self.process_claimed(orchestrator, run)
+
+        run.refresh_from_db()
+        import_profile.assert_not_called()
+        self.assertEqual(run.status, AcquisitionRun.Status.RUNNING)
+        self.assertEqual(run.lease_owner, "worker-2")
+
+    def test_takeover_before_terminal_transition_keeps_run_running(self):
+        run = self.create_run()
+        claimed = self.claim(run)
+        generation = claimed.attempt
+        orchestrator = self.orchestrator([LocalConnector(candidates=0)])
+        qualification = {
+            "evaluated": 0,
+            "qualified": 0,
+            "imported": 0,
+            "unqualified": 0,
+            "failed": 0,
+        }
+
+        def take_over_before_terminal(_run, _worker_id, _generation):
+            self._take_over(run, generation)
+            return qualification
+
+        with patch.object(
+            orchestrator,
+            "_qualify_profiles",
+            side_effect=take_over_before_terminal,
+        ):
+            with self.assertRaises(LeaseOwnershipError):
+                self.process_claimed(orchestrator, run)
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, AcquisitionRun.Status.RUNNING)
+        self.assertEqual(run.lease_owner, "worker-2")
+
+    def test_terminal_run_rolls_back_when_task_cas_fails(self):
+        run = self.create_run()
+        self.claim(run)
+        orchestrator = self.orchestrator([LocalConnector()])
+        self.original_transition = AcquisitionTask.transition_to
+
+        with patch.object(
+            AcquisitionTask,
+            "transition_to",
+            autospec=True,
+            side_effect=self._fail_terminal_transition,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "simulated task CAS failure",
+            ):
+                self.process_claimed(orchestrator, run)
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, AcquisitionRun.Status.RUNNING)
+        self.assertIsNone(run.finished_at)
+
+    def test_zero_source_terminal_rolls_back_when_task_cas_fails(self):
+        task = self.create_task(sources=())
+        run = self.create_run(task=task)
+        self.claim(run)
+        orchestrator = self.orchestrator([LocalConnector()])
+        self.original_transition = AcquisitionTask.transition_to
+
+        with patch.object(
+            AcquisitionTask,
+            "transition_to",
+            autospec=True,
+            side_effect=self._fail_terminal_transition,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "simulated task CAS failure",
+            ):
+                self.process_claimed(orchestrator, run)
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, AcquisitionRun.Status.RUNNING)
+        self.assertIsNone(run.finished_at)
+
+    def test_claim_uses_cas_when_backend_lacks_skip_locked(self):
+        sentinel = object()
+        with (
+            patch.object(connection, "vendor", "postgresql"),
+            patch.object(
+                connection.features,
+                "has_select_for_update_skip_locked",
+                False,
+            ),
+            patch.object(
+                leases,
+                "_claim_compare_and_swap",
+                return_value=sentinel,
+            ) as compare_and_swap,
+            patch.object(leases, "_claim_locked") as claim_locked,
+        ):
+            result = claim_next_run("worker-1", now=NOW)
+
+        self.assertIs(result, sentinel)
+        compare_and_swap.assert_called_once()
+        claim_locked.assert_not_called()
+
+    def test_release_failure_does_not_replace_processing_exception(self):
+        run = self.create_run()
+        self.claim(run)
+        orchestrator = self.orchestrator([LocalConnector()])
+
+        with (
+            patch.object(
+                orchestrator,
+                "_process_claimed_run",
+                side_effect=RuntimeError("primary failure"),
+            ),
+            patch(
+                "apps.spider.services.orchestrator.release_lease",
+                side_effect=LeaseOwnershipError("lease taken over"),
+            ),
+            self.assertLogs(
+                "apps.spider.services.orchestrator",
+                level="WARNING",
+            ) as logs,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "primary failure"):
+                self.process_claimed(orchestrator, run)
+
+        self.assertIn("lease taken over", "\n".join(logs.output))
+
+    def test_normal_release_failure_remains_strict(self):
+        run = self.create_run()
+        self.claim(run)
+        orchestrator = self.orchestrator([LocalConnector()])
+
+        with (
+            patch.object(orchestrator, "_process_claimed_run", return_value=run),
+            patch(
+                "apps.spider.services.orchestrator.release_lease",
+                side_effect=LeaseOwnershipError("lease taken over"),
+            ),
+        ):
+            with self.assertRaisesRegex(
+                LeaseOwnershipError,
+                "lease taken over",
+            ):
+                self.process_claimed(orchestrator, run)
+
+    @patch("apps.spider.services.orchestrator.import_qualified_profile")
+    @patch("apps.spider.services.orchestrator.evaluate_qualification")
+    def test_cancel_after_last_profile_import_wins_over_completion(
+        self,
+        evaluate,
+        import_profile,
+    ):
+        run = self.create_run()
+        self.claim(run)
+        evaluate.return_value = SimpleNamespace(qualified=True)
+
+        def request_cancel(_profile):
+            AcquisitionRun.objects.filter(pk=run.pk).update(
+                cancel_requested_at=NOW,
+            )
+
+        import_profile.side_effect = request_cancel
+        self.process_claimed(
+            self.orchestrator([LocalConnector()]),
+            run,
+        )
+
+        run.refresh_from_db()
+        run.task.refresh_from_db()
+        self.assertEqual(run.status, AcquisitionRun.Status.CANCELLED)
+        self.assertEqual(run.task.status, AcquisitionTask.Status.CANCELLED)
+
+    def test_discovered_queue_count_limit_fails_without_persisting_queue(self):
+        connector = LocalConnector(candidates=3)
+        run = self.create_run()
+        self.claim(run)
+        orchestrator = self.orchestrator([connector], batch_size=1)
+        orchestrator.max_pending_candidates = 1
+
+        self.process_claimed(orchestrator, run)
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertEqual(step.status, AcquisitionStep.Status.FAILED)
+        self.assertEqual(step.stats["failure_reason"], "pending_queue_limit")
+        self.assertNotIn("pending_candidates", step.stats)
+        self.assertEqual(connector.fetched_urls, [])
+
+    def test_linked_queue_count_limit_fails_without_persisting_queue(self):
+        linked = tuple(
+            DiscoveredCandidate(
+                source_key="local",
+                source_url=f"https://local.test/linked/{number}",
+                source_record_key=f"linked-{number}",
+                observed_at=NOW,
+            )
+            for number in range(2)
+        )
+        connector = LocalConnector(candidates=1, linked_candidates=linked)
+        run = self.create_run()
+        self.claim(run)
+        orchestrator = self.orchestrator([connector], batch_size=1)
+        orchestrator.max_pending_candidates = 1
+
+        self.process_claimed(orchestrator, run)
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertEqual(step.status, AcquisitionStep.Status.FAILED)
+        self.assertEqual(step.stats["failure_reason"], "pending_queue_limit")
+        self.assertNotIn("pending_candidates", step.stats)
+
+    def test_persisted_queue_limit_fails_and_removes_oversized_json(self):
+        run = self.create_run(status=AcquisitionRun.Status.RUNNING)
+        candidates = [
+            self.orchestrator([LocalConnector()])._serialize_candidate(
+                LocalConnector()._candidate(number)
+            )
+            for number in range(3)
+        ]
+        AcquisitionStep.objects.create(
+            run=run,
+            source_key="local",
+            stats={"pending_candidates": candidates},
+        )
+        self.claim(run)
+        orchestrator = self.orchestrator([LocalConnector()], batch_size=1)
+        orchestrator.max_pending_candidates = 1
+
+        self.process_claimed(orchestrator, run)
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertEqual(step.status, AcquisitionStep.Status.FAILED)
+        self.assertEqual(step.stats["failure_reason"], "pending_queue_limit")
+        self.assertNotIn("pending_candidates", step.stats)
+
+    def test_pending_queue_byte_limit_rejects_large_candidate_metadata(self):
+        connector = LocalConnector(
+            candidates=1,
+            candidate_metadata={"payload": "x" * 1024},
+        )
+        run = self.create_run()
+        self.claim(run)
+        orchestrator = self.orchestrator([connector])
+        orchestrator.max_pending_bytes = 128
+
+        self.process_claimed(orchestrator, run)
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertEqual(step.status, AcquisitionStep.Status.FAILED)
+        self.assertEqual(step.stats["failure_reason"], "pending_queue_limit")
+        self.assertNotIn("pending_candidates", step.stats)
+
+    def test_json_value_recursively_rejects_nonfinite_and_unknown_values(self):
+        for invalid in (
+            {"nested": [float("nan")]},
+            {"nested": {"value": float("inf")}},
+            {"nested": Decimal("NaN")},
+            {"nested": object()},
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(InvalidSourceData):
+                    _json_value(invalid)
+
+    def test_json_value_supports_dates_datetimes_and_finite_decimals(self):
+        value = _json_value(
+            {
+                "date": date(2026, 7, 20),
+                "datetime": NOW,
+                "decimal": Decimal("12.50"),
+            }
+        )
+
+        self.assertEqual(
+            value,
+            {
+                "date": "2026-07-20",
+                "datetime": "2026-07-20T08:00:00",
+                "decimal": "12.50",
+            },
+        )
+
+    def test_candidate_metadata_uses_strict_recursive_json_validation(self):
+        candidate = DiscoveredCandidate(
+            source_key="local",
+            source_url="https://local.test/company/invalid",
+            source_record_key="invalid",
+            observed_at=NOW,
+            metadata={"nested": [float("-inf")]},
+        )
+
+        with self.assertRaises(InvalidSourceData):
+            self.orchestrator([LocalConnector()])._serialize_candidate(candidate)
+
+    def test_shared_circuit_blocks_same_source_across_tasks(self):
+        self.assertTrue(hasattr(spider_models, "SourceCircuitState"))
+        source_circuit_state = spider_models.SourceCircuitState
+        connector = LocalConnector(
+            discover_error=RetryableSourceError("upstream unavailable"),
+        )
+        orchestrator = self.orchestrator(
+            [connector],
+            circuit_threshold=1,
+            circuit_cooldown_seconds=90,
+        )
+        first_run = self.create_run()
+        self.claim(first_run)
+        self.process_claimed(orchestrator, first_run)
+
+        second_run = self.create_run()
+        self.claim(second_run)
+        self.process_claimed(orchestrator, second_run)
+
+        circuit = source_circuit_state.objects.get(source_key="local")
+        second_step = AcquisitionStep.objects.get(
+            run=second_run,
+            source_key="local",
+        )
+        self.assertEqual(circuit.state, source_circuit_state.State.OPEN)
+        self.assertEqual(circuit.failures, 1)
+        self.assertEqual(len(connector.discover_cursors), 1)
+        self.assertEqual(second_step.next_run_at, circuit.open_until)
+
+    def test_success_resets_shared_circuit(self):
+        self.assertTrue(hasattr(spider_models, "SourceCircuitState"))
+        source_circuit_state = spider_models.SourceCircuitState
+        source_circuit_state.objects.create(
+            source_key="local",
+            failures=3,
+            state=source_circuit_state.State.OPEN,
+            open_until=NOW - timedelta(seconds=1),
+            last_error="old failure",
+        )
+        run = self.create_run()
+        self.claim(run)
+
+        self.process_claimed(self.orchestrator([LocalConnector()]), run)
+
+        circuit = source_circuit_state.objects.get(source_key="local")
+        self.assertEqual(circuit.state, source_circuit_state.State.CLOSED)
+        self.assertEqual(circuit.failures, 0)
+        self.assertIsNone(circuit.open_until)
+        self.assertEqual(circuit.last_error, "")
+
+    def test_registry_close_calls_every_connector_close(self):
+        first = LocalConnector("first")
+        second = LocalConnector("second")
+        registry = ConnectorRegistry([first, second])
+        self.assertTrue(hasattr(registry, "close"))
+
+        registry.close()
+
+        self.assertEqual(first.close_calls, 1)
+        self.assertEqual(second.close_calls, 1)
+
+
+class LeaseConcurrencyTests(AcquisitionTestMixin, TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update_skip_locked")
+    def test_supported_backend_claims_two_runs_concurrently(self):
+        first = self.create_run()
+        second = self.create_run()
+        barrier = threading.Barrier(2)
+
+        def concurrent_claim(worker_id):
+            connections["default"].close()
+            barrier.wait(timeout=5)
+            try:
+                claimed = claim_next_run(worker_id, now=NOW)
+                return claimed.pk if claimed else None
+            finally:
+                connections["default"].close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            claimed_ids = set(executor.map(concurrent_claim, ("worker-1", "worker-2")))
+
+        self.assertEqual(claimed_ids, {first.pk, second.pk})
 
 
 class WorkerCommandTests(AcquisitionTestMixin, TestCase):
@@ -759,6 +1416,34 @@ class WorkerCommandTests(AcquisitionTestMixin, TestCase):
         )
 
         self.assertIn("没有可领取的采集任务", output.getvalue())
+
+    @patch("apps.spider.management.commands.run_acquisition_worker.AcquisitionWorker")
+    def test_management_command_closes_worker_in_once_mode(self, worker_class):
+        worker_class.return_value.run_once.return_value = False
+
+        call_command(
+            "run_acquisition_worker",
+            "--once",
+            "--worker-id",
+            "command-worker",
+        )
+
+        worker_class.return_value.close.assert_called_once_with()
+
+    @patch("apps.spider.management.commands.run_acquisition_worker.AcquisitionWorker")
+    def test_management_command_closes_worker_after_keyboard_interrupt(
+        self,
+        worker_class,
+    ):
+        worker_class.return_value.run_forever.side_effect = KeyboardInterrupt
+
+        call_command(
+            "run_acquisition_worker",
+            "--worker-id",
+            "command-worker",
+        )
+
+        worker_class.return_value.close.assert_called_once_with()
 
 
 class ConnectorRegistryFailureTests(TestCase):

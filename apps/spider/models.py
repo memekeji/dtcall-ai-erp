@@ -254,6 +254,35 @@ class AcquisitionStep(TimestampedModel):
         ]
 
 
+class SourceCircuitState(TimestampedModel):
+    class State(models.TextChoices):
+        CLOSED = "closed", "关闭"
+        OPEN = "open", "打开"
+
+    source_key = models.CharField(
+        max_length=100,
+        unique=True,
+        verbose_name="来源标识",
+    )
+    failures = models.PositiveIntegerField(default=0, verbose_name="连续失败次数")
+    state = models.CharField(
+        max_length=20,
+        choices=State.choices,
+        default=State.CLOSED,
+        verbose_name="熔断状态",
+    )
+    open_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="熔断结束时间",
+    )
+    last_error = models.TextField(blank=True, verbose_name="最近错误")
+
+    class Meta:
+        verbose_name = "采集来源熔断状态"
+        verbose_name_plural = verbose_name
+
+
 class SourceDocument(TimestampedModel):
     class Status(models.TextChoices):
         FETCHED = "fetched", "已获取"

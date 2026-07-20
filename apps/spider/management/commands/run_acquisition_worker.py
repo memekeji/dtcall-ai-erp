@@ -40,15 +40,20 @@ class Command(BaseCommand):
             raise CommandError("--worker-id 不能为空")
 
         worker = AcquisitionWorker(worker_id=worker_id)
-        if options["once"]:
-            if worker.run_once():
-                self.stdout.write(self.style.SUCCESS("采集任务处理完成"))
-            else:
-                self.stdout.write("没有可领取的采集任务")
-            return
-
-        self.stdout.write(self.style.SUCCESS(f"客户采集 Worker 已启动: {worker_id}"))
         try:
-            worker.run_forever(poll_seconds=poll_seconds)
-        except KeyboardInterrupt:
-            self.stdout.write("客户采集 Worker 已停止")
+            if options["once"]:
+                if worker.run_once():
+                    self.stdout.write(self.style.SUCCESS("采集任务处理完成"))
+                else:
+                    self.stdout.write("没有可领取的采集任务")
+                return
+
+            self.stdout.write(
+                self.style.SUCCESS(f"客户采集 Worker 已启动: {worker_id}")
+            )
+            try:
+                worker.run_forever(poll_seconds=poll_seconds)
+            except KeyboardInterrupt:
+                self.stdout.write("客户采集 Worker 已停止")
+        finally:
+            worker.close()

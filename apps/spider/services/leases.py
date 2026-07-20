@@ -177,15 +177,27 @@ def claim_next_run(
     now = _now(now)
 
     with transaction.atomic():
-        if connection.vendor in {"postgresql", "mysql"}:
+        if (
+            connection.vendor in {"postgresql", "mysql"}
+            and connection.features.has_select_for_update_skip_locked
+        ):
             return _claim_locked(worker_id, now, lease_duration)
         return _claim_compare_and_swap(worker_id, now, lease_duration)
 
 
-def assert_lease_owner(run_id: int, worker_id: str, *, now=None):
+def assert_lease_owner(
+    run_id: int,
+    worker_id: str,
+    generation: int,
+    *,
+    now=None,
+):
     now = _now(now)
     try:
-        run = AcquisitionRun.objects.select_related("task").get(pk=run_id)
+        run = AcquisitionRun.objects.select_related("task").get(
+            pk=run_id,
+            attempt=generation,
+        )
     except AcquisitionRun.DoesNotExist as exc:
         raise LeaseOwnershipError("acquisition run does not exist") from exc
     if (
@@ -203,6 +215,7 @@ def assert_lease_owner(run_id: int, worker_id: str, *, now=None):
 def heartbeat(
     run_id: int,
     worker_id: str,
+    generation: int,
     *,
     now=None,
     lease_duration: timedelta = DEFAULT_LEASE_DURATION,
@@ -212,6 +225,7 @@ def heartbeat(
         pk=run_id,
         status=AcquisitionRun.Status.RUNNING,
         lease_owner=worker_id,
+        attempt=generation,
         lease_expires_at__gt=now,
     ).update(
         heartbeat_at=now,
@@ -225,11 +239,18 @@ def heartbeat(
     return AcquisitionRun.objects.select_related("task").get(pk=run_id)
 
 
-def release_lease(run_id: int, worker_id: str, *, now=None):
+def release_lease(
+    run_id: int,
+    worker_id: str,
+    generation: int,
+    *,
+    now=None,
+):
     now = _now(now)
     updated = AcquisitionRun.objects.filter(
         pk=run_id,
         lease_owner=worker_id,
+        attempt=generation,
     ).update(
         lease_owner="",
         lease_expires_at=None,

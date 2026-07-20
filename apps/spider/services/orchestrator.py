@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import logging
+import json
+import math
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.spider.connectors.base import (
@@ -32,6 +36,7 @@ from apps.spider.models import (
     AcquisitionTask,
     EnterpriseProfile,
     SourceDocument,
+    SourceCircuitState,
 )
 from apps.spider.services.evidence import ingest_evidence
 from apps.spider.services.leases import (
@@ -64,9 +69,15 @@ TERMINAL_STEP_STATUSES = {
     AcquisitionStep.Status.FAILED,
     AcquisitionStep.Status.CANCELLED,
 }
+DEFAULT_MAX_PENDING_CANDIDATES = 1000
+DEFAULT_MAX_PENDING_BYTES = 1024 * 1024
 
 
 class AcquisitionCancelled(RuntimeError):
+    pass
+
+
+class PendingQueueLimitError(InvalidSourceData):
     pass
 
 
@@ -96,14 +107,27 @@ def build_default_registry():
 
 def _json_value(value: Any):
     if isinstance(value, (Mapping, MappingProxyType)):
-        return {str(key): _json_value(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list, set, frozenset)):
+        result = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise InvalidSourceData("JSON mapping keys must be strings")
+            result[key] = _json_value(item)
+        return result
+    if isinstance(value, (tuple, list)):
         return [_json_value(item) for item in value]
-    if isinstance(value, datetime):
+    if isinstance(value, (datetime, date)):
         return value.isoformat()
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise InvalidSourceData("non-finite decimal is not valid JSON")
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise InvalidSourceData("non-finite float is not valid JSON")
         return value
-    return str(value)
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    raise InvalidSourceData(f"unsupported JSON value type: {type(value).__name__}")
 
 
 class AcquisitionOrchestrator:
@@ -118,6 +142,8 @@ class AcquisitionOrchestrator:
         max_retries=5,
         circuit_threshold=3,
         circuit_cooldown_seconds=300,
+        max_pending_candidates=DEFAULT_MAX_PENDING_CANDIDATES,
+        max_pending_bytes=DEFAULT_MAX_PENDING_BYTES,
     ):
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
@@ -127,6 +153,10 @@ class AcquisitionOrchestrator:
             raise ValueError("max_retries must be positive")
         if circuit_threshold <= 0:
             raise ValueError("circuit_threshold must be positive")
+        if max_pending_candidates <= 0:
+            raise ValueError("max_pending_candidates must be positive")
+        if max_pending_bytes <= 0:
+            raise ValueError("max_pending_bytes must be positive")
         self.registry = registry or build_default_registry()
         self.clock = clock or timezone.now
         self.batch_size = int(batch_size)
@@ -135,31 +165,66 @@ class AcquisitionOrchestrator:
         self.max_retries = int(max_retries)
         self.circuit_threshold = int(circuit_threshold)
         self.circuit_cooldown_seconds = int(circuit_cooldown_seconds)
+        self.max_pending_candidates = int(max_pending_candidates)
+        self.max_pending_bytes = int(max_pending_bytes)
 
-    def process_run(self, run_id: int, worker_id: str):
-        assert_lease_owner(run_id, worker_id, now=self.clock())
+    def process_run(self, run_id: int, worker_id: str, generation: int):
+        assert_lease_owner(
+            run_id,
+            worker_id,
+            generation,
+            now=self.clock(),
+        )
+        processing_error = None
         try:
             try:
-                return self._process_claimed_run(run_id, worker_id)
+                return self._process_claimed_run(
+                    run_id,
+                    worker_id,
+                    generation,
+                )
             except AcquisitionCancelled:
                 cancelled_runs = AcquisitionRun.objects.select_related("task")
                 return cancelled_runs.get(pk=run_id)
+        except BaseException as exc:
+            processing_error = exc
+            raise
         finally:
-            release_lease(run_id, worker_id, now=self.clock())
+            try:
+                release_lease(
+                    run_id,
+                    worker_id,
+                    generation,
+                    now=self.clock(),
+                )
+            except LeaseOwnershipError as exc:
+                if processing_error is None:
+                    raise
+                logger.warning(
+                    "处理异常后释放租约失败，不覆盖原始异常: run=%s "
+                    "worker=%s generation=%s error=%s",
+                    run_id,
+                    worker_id,
+                    generation,
+                    exc,
+                )
 
-    def _process_claimed_run(self, run_id: int, worker_id: str):
+    def close(self):
+        self.registry.close()
+
+    def _process_claimed_run(self, run_id, worker_id, generation):
         run = AcquisitionRun.objects.select_related("task").get(pk=run_id)
         resume_post_collection = run.task.status in {
             AcquisitionTask.Status.ENRICHING,
             AcquisitionTask.Status.QUALIFYING,
         }
-        self._start_task(run.task)
-        self._raise_if_cancelled(run)
+        self._start_task(run, worker_id, generation)
+        self._raise_if_cancelled(run, worker_id, generation)
 
         if resume_post_collection:
-            return self._finish_if_ready(run)
+            return self._finish_if_ready(run, worker_id, generation)
 
-        self._ensure_steps(run)
+        self._ensure_steps(run, worker_id, generation)
 
         steps = run.steps.order_by("pk")
         for step in steps:
@@ -169,13 +234,13 @@ class AcquisitionOrchestrator:
             step_is_delayed = has_schedule and step.next_run_at > self.clock()
             if step_is_delayed:
                 continue
-            self._renew(run.pk, worker_id)
-            self._raise_if_cancelled(run)
-            self._process_step(run, step, worker_id)
+            self._renew(run.pk, worker_id, generation)
+            self._raise_if_cancelled(run, worker_id, generation)
+            self._process_step(run, step, worker_id, generation)
 
         run.refresh_from_db()
-        self._raise_if_cancelled(run)
-        return self._finish_if_ready(run)
+        self._raise_if_cancelled(run, worker_id, generation)
+        return self._finish_if_ready(run, worker_id, generation)
 
     def _source_keys(self, task):
         configured = task.source_config.get("sources")
@@ -200,53 +265,135 @@ class AcquisitionOrchestrator:
                 result.append(key)
         return tuple(result)
 
-    def _ensure_steps(self, run):
+    def _ensure_steps(self, run, worker_id, generation):
         for source_key in self._source_keys(run.task):
-            AcquisitionStep.objects.get_or_create(
-                run=run,
-                source_key=source_key,
-            )
+            with transaction.atomic():
+                self._lock_owned_run(run.pk, worker_id, generation)
+                AcquisitionStep.objects.get_or_create(
+                    run=run,
+                    source_key=source_key,
+                )
 
-    def _start_task(self, task):
-        if task.status == AcquisitionTask.Status.QUEUED:
-            task.transition_to(AcquisitionTask.Status.PLANNING)
-        if task.status == AcquisitionTask.Status.PLANNING:
-            task.transition_to(AcquisitionTask.Status.RUNNING)
-        if task.status not in {
-            AcquisitionTask.Status.RUNNING,
-            AcquisitionTask.Status.ENRICHING,
-            AcquisitionTask.Status.QUALIFYING,
-        }:
-            message = f"task {task.pk} cannot run from status {task.status}"
-            raise RuntimeError(message)
+    def _start_task(self, run, worker_id, generation):
+        with transaction.atomic():
+            self._lock_owned_run(run.pk, worker_id, generation)
+            task = AcquisitionTask.objects.select_for_update().get(pk=run.task_id)
+            if task.status == AcquisitionTask.Status.QUEUED:
+                task.transition_to(AcquisitionTask.Status.PLANNING)
+            if task.status == AcquisitionTask.Status.PLANNING:
+                task.transition_to(AcquisitionTask.Status.RUNNING)
+            if task.status not in {
+                AcquisitionTask.Status.RUNNING,
+                AcquisitionTask.Status.ENRICHING,
+                AcquisitionTask.Status.QUALIFYING,
+            }:
+                message = f"task {task.pk} cannot run from status {task.status}"
+                raise RuntimeError(message)
+        run.task = task
 
     @staticmethod
     def _source_is_disabled(options):
         return isinstance(options, Mapping) and options.get("enabled") is False
 
-    def _renew(self, run_id, worker_id):
+    def _assert_owned(self, run_id, worker_id, generation):
+        return assert_lease_owner(
+            run_id,
+            worker_id,
+            generation,
+            now=self.clock(),
+        )
+
+    def _lock_owned_run(self, run_id, worker_id, generation):
+        now = self.clock()
+        try:
+            return AcquisitionRun.objects.select_for_update().get(
+                pk=run_id,
+                status=AcquisitionRun.Status.RUNNING,
+                lease_owner=worker_id,
+                attempt=generation,
+                lease_expires_at__gt=now,
+            )
+        except AcquisitionRun.DoesNotExist as exc:
+            raise LeaseOwnershipError(
+                f'worker "{worker_id}" does not own generation '
+                f"{generation} for run {run_id}"
+            ) from exc
+
+    def _save_step_fenced(
+        self,
+        run_id,
+        worker_id,
+        generation,
+        step,
+        update_fields,
+    ):
+        with transaction.atomic():
+            self._lock_owned_run(run_id, worker_id, generation)
+            step.save(update_fields=update_fields)
+
+    def _ingest_evidence_fenced(
+        self,
+        run,
+        step,
+        worker_id,
+        generation,
+        document,
+        fields,
+        source_record_key,
+    ):
+        with transaction.atomic():
+            self._lock_owned_run(run.pk, worker_id, generation)
+            result = ingest_evidence(
+                document,
+                fields,
+                source_record_key=source_record_key,
+            )
+            if result.document.step_id != step.pk:
+                SourceDocument.objects.filter(pk=result.document.pk).update(step=step)
+                result.document.step = step
+            return result
+
+    def _import_profile_fenced(
+        self,
+        run,
+        worker_id,
+        generation,
+        profile,
+    ):
+        with transaction.atomic():
+            self._lock_owned_run(run.pk, worker_id, generation)
+            return import_qualified_profile(profile)
+
+    def _renew(self, run_id, worker_id, generation):
         return heartbeat(
             run_id,
             worker_id,
+            generation,
             now=self.clock(),
             lease_duration=self.lease_duration,
         )
 
-    def _raise_if_cancelled(self, run):
-        cancel_requested_at = (
-            AcquisitionRun.objects.filter(pk=run.pk)
-            .values_list(
-                "cancel_requested_at",
-                flat=True,
-            )
-            .get()
-        )
+    def _raise_if_cancelled(self, run, worker_id, generation):
+        current = self._assert_owned(run.pk, worker_id, generation)
+        cancel_requested_at = current.cancel_requested_at
         if cancel_requested_at is None:
             return
-        self._cancel(run)
+        self._cancel(run, worker_id, generation)
         raise AcquisitionCancelled
 
-    def _cancel(self, run):
+    def _cancel(self, run, worker_id, generation):
+        with transaction.atomic():
+            locked_run = self._lock_owned_run(
+                run.pk,
+                worker_id,
+                generation,
+            )
+            task = AcquisitionTask.objects.select_for_update().get(
+                pk=locked_run.task_id
+            )
+            self._cancel_locked(locked_run, task)
+
+    def _cancel_locked(self, run, task):
         now = self.clock()
         run.steps.exclude(status__in=TERMINAL_STEP_STATUSES).update(
             status=AcquisitionStep.Status.CANCELLED,
@@ -259,51 +406,81 @@ class AcquisitionOrchestrator:
             finished_at=now,
             updated_at=now,
         )
-        run.task.refresh_from_db()
-        if run.task.status not in {
+        if task.status not in {
             AcquisitionTask.Status.COMPLETED,
             AcquisitionTask.Status.PARTIAL,
             AcquisitionTask.Status.FAILED,
             AcquisitionTask.Status.CANCELLED,
         }:
-            run.task.transition_to(AcquisitionTask.Status.CANCELLED)
+            task.transition_to(AcquisitionTask.Status.CANCELLED)
 
-    def _process_step(self, run, step, worker_id):
+    def _process_step(self, run, step, worker_id, generation):
+        self._assert_owned(run.pk, worker_id, generation)
         now = self.clock()
         stats = dict(step.stats or {})
-        circuit = dict(stats.get("circuit") or {})
-        if circuit.get("state") == "open":
-            open_until = self._parse_datetime(circuit.get("open_until"))
-            if open_until is not None and open_until > now:
-                step.next_run_at = open_until
-                step.save(update_fields={"next_run_at", "updated_at"})
+        circuit = self._circuit_snapshot(step.source_key)
+        if circuit is not None:
+            stats["circuit"] = self._circuit_stats(circuit)
+            if (
+                circuit.state == SourceCircuitState.State.OPEN
+                and circuit.open_until is not None
+                and circuit.open_until > now
+            ):
+                self._assert_owned(run.pk, worker_id, generation)
+                step.status = AcquisitionStep.Status.PENDING
+                step.stats = stats
+                step.error = circuit.last_error
+                step.next_run_at = circuit.open_until
+                step.finished_at = None
+                self._save_step_fenced(
+                    run.pk,
+                    worker_id,
+                    generation,
+                    step,
+                    {
+                        "status",
+                        "stats",
+                        "error",
+                        "next_run_at",
+                        "finished_at",
+                        "updated_at",
+                    },
+                )
                 return
 
+        self._assert_owned(run.pk, worker_id, generation)
         step.status = AcquisitionStep.Status.RUNNING
         step.attempt += 1
         step.started_at = step.started_at or now
         step.next_run_at = None
-        step.save(
-            update_fields={
+        self._save_step_fenced(
+            run.pk,
+            worker_id,
+            generation,
+            step,
+            {
                 "status",
                 "attempt",
                 "started_at",
                 "next_run_at",
                 "updated_at",
-            }
+            },
         )
 
         try:
             connector = self.registry.get(step.source_key)
             pending_candidates = stats.pop("pending_candidates", [])
             if pending_candidates:
-                restored = []
-                for value in pending_candidates:
-                    restored.append(self._deserialize_candidate(value))
-                candidates = tuple(restored)
                 next_cursor = stats.pop(
                     "pending_next_cursor",
                     step.cursor or None,
+                )
+                self._validate_serialized_queue(
+                    pending_candidates,
+                    next_cursor,
+                )
+                candidates = tuple(
+                    self._deserialize_candidate(value) for value in pending_candidates
                 )
                 count_discovered = False
             else:
@@ -311,7 +488,9 @@ class AcquisitionOrchestrator:
                     run.task.target_spec,
                     cursor=step.cursor or None,
                 )
+                self._assert_owned(run.pk, worker_id, generation)
                 candidates = tuple(candidates)
+                self._validate_pending_queue(candidates, next_cursor)
                 count_discovered = True
             remaining = self._process_candidates(
                 run,
@@ -319,43 +498,105 @@ class AcquisitionOrchestrator:
                 connector,
                 candidates,
                 worker_id,
+                generation,
                 stats,
                 count_discovered=count_discovered,
                 pending_next_cursor=next_cursor,
             )
         except AcquisitionCancelled:
             raise
+        except LeaseOwnershipError:
+            raise
+        except PendingQueueLimitError as exc:
+            stats.pop("pending_candidates", None)
+            stats.pop("pending_next_cursor", None)
+            self._assert_owned(run.pk, worker_id, generation)
+            self._fail_step(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+                reason="pending_queue_limit",
+                record_circuit=False,
+            )
+            return
         except SourceRateLimited as exc:
+            self._assert_owned(run.pk, worker_id, generation)
             stats["rate_limited"] = int(stats.get("rate_limited", 0)) + 1
-            self._schedule_retry(step, stats, exc, retry_after=exc.retry_after)
+            self._schedule_retry(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+                retry_after=exc.retry_after,
+            )
             return
         except RetryableSourceError as exc:
-            self._schedule_retry(step, stats, exc)
+            self._assert_owned(run.pk, worker_id, generation)
+            self._schedule_retry(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+            )
             return
         except (ConnectorDisabled, SourceAccessRestricted) as exc:
-            self._fail_step(step, stats, exc, reason="source_unavailable")
+            self._assert_owned(run.pk, worker_id, generation)
+            self._fail_step(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+                reason="source_unavailable",
+            )
             return
         except (InvalidSourceData, ConnectorError) as exc:
-            self._fail_step(step, stats, exc, reason="source_error")
+            self._assert_owned(run.pk, worker_id, generation)
+            self._fail_step(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+                reason="source_error",
+            )
             return
         except Exception as exc:
+            self._assert_owned(run.pk, worker_id, generation)
             logger.exception("采集步骤异常: run=%s step=%s", run.pk, step.pk)
-            self._fail_step(step, stats, exc, reason="unexpected_error")
+            self._fail_step(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+                reason="unexpected_error",
+            )
             return
 
-        stats["circuit"] = {"state": "closed", "failures": 0}
+        circuit = self._reset_circuit(
+            run.pk,
+            step.source_key,
+            worker_id,
+            generation,
+        )
+        stats["circuit"] = self._circuit_stats(circuit)
         stats["retry_attempts"] = 0
         stats.pop("pending_candidates", None)
         stats.pop("pending_next_cursor", None)
         if remaining:
-            stats["pending_candidates"] = [
-                self._serialize_candidate(candidate) for candidate in remaining
-            ]
-            stats["pending_next_cursor"] = _json_value(next_cursor)
-        if next_cursor is None:
-            step.cursor = {}
-        else:
-            step.cursor = _json_value(next_cursor)
+            self._persist_pending_queue(stats, remaining, next_cursor)
+        step.cursor = {} if next_cursor is None else _json_value(next_cursor)
         step.stats = stats
         step.error = ""
         if remaining or next_cursor is not None:
@@ -372,8 +613,13 @@ class AcquisitionOrchestrator:
             )
             step.next_run_at = None
             step.finished_at = self.clock()
-        step.save(
-            update_fields={
+        self._assert_owned(run.pk, worker_id, generation)
+        self._save_step_fenced(
+            run.pk,
+            worker_id,
+            generation,
+            step,
+            {
                 "status",
                 "cursor",
                 "stats",
@@ -381,7 +627,7 @@ class AcquisitionOrchestrator:
                 "next_run_at",
                 "finished_at",
                 "updated_at",
-            }
+            },
         )
 
     def _process_candidates(
@@ -391,6 +637,7 @@ class AcquisitionOrchestrator:
         connector,
         candidates,
         worker_id,
+        generation,
         stats,
         *,
         count_discovered,
@@ -401,27 +648,27 @@ class AcquisitionOrchestrator:
             stats["discovered"] = int(stats.get("discovered", 0)) + len(queue)
         processed_in_batch = 0
         while queue and processed_in_batch < self.batch_size:
-            run.refresh_from_db(fields=["cancel_requested_at"])
-            self._raise_if_cancelled(run)
-            self._renew(run.pk, worker_id)
+            self._raise_if_cancelled(run, worker_id, generation)
+            self._renew(run.pk, worker_id, generation)
             candidate = queue.pop(0)
             try:
                 document = connector.fetch(candidate)
+                self._assert_owned(run.pk, worker_id, generation)
                 fields = connector.extract(document)
-                result = ingest_evidence(
+                self._assert_owned(run.pk, worker_id, generation)
+                result = self._ingest_evidence_fenced(
+                    run,
+                    step,
+                    worker_id,
+                    generation,
                     document,
                     fields,
-                    source_record_key=candidate.source_record_key,
+                    candidate.source_record_key,
                 )
-                if result.document.step_id != step.pk:
-                    document_id = result.document.pk
-                    documents = SourceDocument.objects.filter(pk=document_id)
-                    documents.update(
-                        step=step,
-                    )
-                    result.document.step = step
                 linked = connector.discover_from_document(document)
+                self._assert_owned(run.pk, worker_id, generation)
                 queue.extend(linked)
+                self._validate_pending_queue(queue, pending_next_cursor)
                 stats["processed"] = int(stats.get("processed", 0)) + 1
                 if result.profile is not None:
                     stats["profiles"] = int(stats.get("profiles", 0)) + int(
@@ -443,6 +690,10 @@ class AcquisitionOrchestrator:
                     pending_next_cursor,
                 )
                 raise
+            except LeaseOwnershipError:
+                raise
+            except PendingQueueLimitError:
+                raise
             except (ConnectorError, ValueError, TypeError) as exc:
                 stats["failed"] = int(stats.get("failed", 0)) + 1
                 stats["last_candidate_error"] = str(exc)[:1000]
@@ -450,10 +701,43 @@ class AcquisitionOrchestrator:
         return queue
 
     def _persist_pending_queue(self, stats, candidates, next_cursor):
-        stats["pending_candidates"] = [
-            self._serialize_candidate(candidate) for candidate in candidates
-        ]
-        stats["pending_next_cursor"] = _json_value(next_cursor)
+        serialized, serialized_cursor = self._serialized_queue(
+            candidates,
+            next_cursor,
+        )
+        stats["pending_candidates"] = serialized
+        stats["pending_next_cursor"] = serialized_cursor
+
+    def _validate_pending_queue(self, candidates, next_cursor):
+        self._serialized_queue(candidates, next_cursor)
+
+    def _validate_serialized_queue(self, candidates, next_cursor):
+        normalized = [_json_value(candidate) for candidate in candidates]
+        self._validate_queue_payload(normalized, _json_value(next_cursor))
+
+    def _serialized_queue(self, candidates, next_cursor):
+        serialized = [self._serialize_candidate(candidate) for candidate in candidates]
+        serialized_cursor = _json_value(next_cursor)
+        self._validate_queue_payload(serialized, serialized_cursor)
+        return serialized, serialized_cursor
+
+    def _validate_queue_payload(self, candidates, next_cursor):
+        if len(candidates) > self.max_pending_candidates:
+            raise PendingQueueLimitError("pending candidate queue exceeds count limit")
+        payload = {
+            "pending_candidates": candidates,
+            "pending_next_cursor": next_cursor,
+        }
+        size = len(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        )
+        if size > self.max_pending_bytes:
+            raise PendingQueueLimitError("pending candidate queue exceeds byte limit")
 
     @staticmethod
     def _serialize_candidate(candidate):
@@ -482,8 +766,95 @@ class AcquisitionOrchestrator:
             metadata=value.get("metadata") or {},
         )
 
-    def _schedule_retry(self, step, stats, exc, *, retry_after=None):
-        failures = int((stats.get("circuit") or {}).get("failures", 0)) + 1
+    @staticmethod
+    def _circuit_stats(circuit):
+        return {
+            "state": circuit.state,
+            "failures": circuit.failures,
+            "open_until": (
+                circuit.open_until.isoformat() if circuit.open_until else None
+            ),
+        }
+
+    @staticmethod
+    def _circuit_snapshot(source_key):
+        return SourceCircuitState.objects.filter(source_key=source_key).first()
+
+    def _record_circuit_failure(
+        self,
+        run_id,
+        source_key,
+        worker_id,
+        generation,
+        exc,
+    ):
+        with transaction.atomic():
+            self._lock_owned_run(run_id, worker_id, generation)
+            circuit, _created = SourceCircuitState.objects.get_or_create(
+                source_key=source_key
+            )
+            circuit = SourceCircuitState.objects.select_for_update().get(pk=circuit.pk)
+            circuit.failures += 1
+            if circuit.failures >= self.circuit_threshold:
+                circuit.state = SourceCircuitState.State.OPEN
+                circuit.open_until = self.clock() + timedelta(
+                    seconds=self.circuit_cooldown_seconds
+                )
+            else:
+                circuit.state = SourceCircuitState.State.CLOSED
+                circuit.open_until = None
+            circuit.last_error = str(exc)[:2000]
+            circuit.save(
+                update_fields={
+                    "failures",
+                    "state",
+                    "open_until",
+                    "last_error",
+                    "updated_at",
+                }
+            )
+            return circuit
+
+    def _reset_circuit(self, run_id, source_key, worker_id, generation):
+        with transaction.atomic():
+            self._lock_owned_run(run_id, worker_id, generation)
+            circuit, _created = SourceCircuitState.objects.get_or_create(
+                source_key=source_key
+            )
+            circuit = SourceCircuitState.objects.select_for_update().get(pk=circuit.pk)
+            circuit.failures = 0
+            circuit.state = SourceCircuitState.State.CLOSED
+            circuit.open_until = None
+            circuit.last_error = ""
+            circuit.save(
+                update_fields={
+                    "failures",
+                    "state",
+                    "open_until",
+                    "last_error",
+                    "updated_at",
+                }
+            )
+            return circuit
+
+    def _schedule_retry(
+        self,
+        run,
+        step,
+        worker_id,
+        generation,
+        stats,
+        exc,
+        *,
+        retry_after=None,
+    ):
+        circuit = self._record_circuit_failure(
+            run.pk,
+            step.source_key,
+            worker_id,
+            generation,
+            exc,
+        )
         stats["retries"] = int(stats.get("retries", 0)) + 1
         retry_attempts = int(stats.get("retry_attempts", 0)) + 1
         stats["retry_attempts"] = retry_attempts
@@ -491,17 +862,10 @@ class AcquisitionOrchestrator:
         retry_after_seconds = self._retry_after_seconds(retry_after)
         if retry_after_seconds is not None:
             delay = max(delay, retry_after_seconds)
-        if failures >= self.circuit_threshold:
-            delay = max(delay, self.circuit_cooldown_seconds)
-            state = "open"
-        else:
-            state = "closed"
         next_run_at = self.clock() + timedelta(seconds=delay)
-        stats["circuit"] = {
-            "state": state,
-            "failures": failures,
-            "open_until": next_run_at.isoformat() if state == "open" else None,
-        }
+        if circuit.open_until is not None:
+            next_run_at = max(next_run_at, circuit.open_until)
+        stats["circuit"] = self._circuit_stats(circuit)
 
         step.status = (
             AcquisitionStep.Status.FAILED
@@ -516,18 +880,43 @@ class AcquisitionOrchestrator:
         else:
             step.next_run_at = next_run_at
             step.finished_at = None
-        step.save(
-            update_fields={
+        self._assert_owned(run.pk, worker_id, generation)
+        self._save_step_fenced(
+            run.pk,
+            worker_id,
+            generation,
+            step,
+            {
                 "status",
                 "stats",
                 "error",
                 "next_run_at",
                 "finished_at",
                 "updated_at",
-            }
+            },
         )
 
-    def _fail_step(self, step, stats, exc, *, reason):
+    def _fail_step(
+        self,
+        run,
+        step,
+        worker_id,
+        generation,
+        stats,
+        exc,
+        *,
+        reason,
+        record_circuit=True,
+    ):
+        if record_circuit:
+            circuit = self._record_circuit_failure(
+                run.pk,
+                step.source_key,
+                worker_id,
+                generation,
+                exc,
+            )
+            stats["circuit"] = self._circuit_stats(circuit)
         stats["failure_reason"] = reason
         stats["failed"] = int(stats.get("failed", 0)) + 1
         step.status = AcquisitionStep.Status.FAILED
@@ -535,48 +924,43 @@ class AcquisitionOrchestrator:
         step.error = str(exc)[:2000]
         step.next_run_at = None
         step.finished_at = self.clock()
-        step.save(
-            update_fields={
+        self._assert_owned(run.pk, worker_id, generation)
+        self._save_step_fenced(
+            run.pk,
+            worker_id,
+            generation,
+            step,
+            {
                 "status",
                 "stats",
                 "error",
                 "next_run_at",
                 "finished_at",
                 "updated_at",
-            }
+            },
         )
 
-    def _finish_if_ready(self, run):
+    def _finish_if_ready(self, run, worker_id, generation):
         steps = tuple(run.steps.order_by("pk"))
         if not steps:
-            now = self.clock()
-            error = "没有启用的采集源"
-            AcquisitionRun.objects.filter(pk=run.pk).update(
-                status=AcquisitionRun.Status.FAILED,
+            return self._commit_terminal(
+                run,
+                worker_id,
+                generation,
+                run_status=AcquisitionRun.Status.FAILED,
+                task_status=AcquisitionTask.Status.FAILED,
                 stats=self._aggregate_stats(steps),
-                error=error,
-                finished_at=now,
-                updated_at=now,
+                progress={},
+                error="没有启用的采集源",
             )
-            run.task.refresh_from_db()
-            run.task.transition_to(AcquisitionTask.Status.FAILED)
-            AcquisitionTask.objects.filter(pk=run.task_id).update(
-                next_run_at=None,
-                updated_at=now,
-            )
-            run.refresh_from_db()
-            return run
         if any(step.status not in TERMINAL_STEP_STATUSES for step in steps):
-            self._update_run_stats(run, steps)
+            self._update_run_stats(run, steps, worker_id, generation)
             return run
 
-        run.task.refresh_from_db()
-        if run.task.status == AcquisitionTask.Status.RUNNING:
-            run.task.transition_to(AcquisitionTask.Status.ENRICHING)
-        if run.task.status == AcquisitionTask.Status.ENRICHING:
-            run.task.transition_to(AcquisitionTask.Status.QUALIFYING)
-
-        qualification = self._qualify_profiles(run)
+        self._prepare_qualification(run, worker_id, generation)
+        self._raise_if_cancelled(run, worker_id, generation)
+        qualification = self._qualify_profiles(run, worker_id, generation)
+        self._raise_if_cancelled(run, worker_id, generation)
         qualification_failures = qualification["failed"]
         completed = []
         failed = []
@@ -603,7 +987,6 @@ class AcquisitionOrchestrator:
             final_status = AcquisitionRun.Status.FAILED
             task_status = AcquisitionTask.Status.FAILED
 
-        now = self.clock()
         stats = self._aggregate_stats(steps)
         stats["qualification"] = qualification
         progress = {
@@ -612,23 +995,88 @@ class AcquisitionOrchestrator:
             "imported": qualification["imported"],
             "target": run.task.target_count,
         }
-        AcquisitionRun.objects.filter(pk=run.pk).update(
-            status=final_status,
+        return self._commit_terminal(
+            run,
+            worker_id,
+            generation,
+            run_status=final_status,
+            task_status=task_status,
             stats=stats,
             progress=progress,
             error=self._error_summary(steps),
-            finished_at=now,
-            updated_at=now,
         )
-        run.task.transition_to(task_status)
-        AcquisitionTask.objects.filter(pk=run.task_id).update(
-            next_run_at=None,
-            updated_at=now,
-        )
+
+    def _prepare_qualification(self, run, worker_id, generation):
+        with transaction.atomic():
+            locked_run = self._lock_owned_run(
+                run.pk,
+                worker_id,
+                generation,
+            )
+            task = AcquisitionTask.objects.select_for_update().get(
+                pk=locked_run.task_id
+            )
+            if locked_run.cancel_requested_at is not None:
+                self._cancel_locked(locked_run, task)
+                raise AcquisitionCancelled
+            if task.status == AcquisitionTask.Status.RUNNING:
+                task.transition_to(AcquisitionTask.Status.ENRICHING)
+            if task.status == AcquisitionTask.Status.ENRICHING:
+                task.transition_to(AcquisitionTask.Status.QUALIFYING)
+        run.task = task
+
+    def _commit_terminal(
+        self,
+        run,
+        worker_id,
+        generation,
+        *,
+        run_status,
+        task_status,
+        stats,
+        progress,
+        error,
+    ):
+        with transaction.atomic():
+            locked_run = self._lock_owned_run(
+                run.pk,
+                worker_id,
+                generation,
+            )
+            task = AcquisitionTask.objects.select_for_update().get(
+                pk=locked_run.task_id
+            )
+            if locked_run.cancel_requested_at is not None:
+                self._cancel_locked(locked_run, task)
+                raise AcquisitionCancelled
+            now = self.clock()
+            updated = AcquisitionRun.objects.filter(
+                pk=locked_run.pk,
+                status=AcquisitionRun.Status.RUNNING,
+                lease_owner=worker_id,
+                attempt=generation,
+                lease_expires_at__gt=now,
+            ).update(
+                status=run_status,
+                stats=stats,
+                progress=progress,
+                error=error,
+                finished_at=now,
+                updated_at=now,
+            )
+            if not updated:
+                raise LeaseOwnershipError(
+                    f"lease lost before terminal update for run {run.pk}"
+                )
+            task.transition_to(task_status)
+            AcquisitionTask.objects.filter(pk=task.pk).update(
+                next_run_at=None,
+                updated_at=now,
+            )
         run.refresh_from_db()
         return run
 
-    def _qualify_profiles(self, run):
+    def _qualify_profiles(self, run, worker_id, generation):
         profiles = EnterpriseProfile.objects.filter(
             field_evidence__document__step__run=run,
         ).distinct()
@@ -640,17 +1088,28 @@ class AcquisitionOrchestrator:
             "failed": 0,
         }
         for profile in profiles.iterator():
-            run.refresh_from_db(fields=["cancel_requested_at"])
-            self._raise_if_cancelled(run)
+            self._raise_if_cancelled(run, worker_id, generation)
             try:
-                stats["evaluated"] += 1
                 decision = evaluate_qualification(profile)
+                self._assert_owned(run.pk, worker_id, generation)
+                self._raise_if_cancelled(run, worker_id, generation)
+                stats["evaluated"] += 1
                 if decision.qualified:
                     stats["qualified"] += 1
-                    import_qualified_profile(profile)
+                    self._assert_owned(run.pk, worker_id, generation)
+                    self._import_profile_fenced(
+                        run,
+                        worker_id,
+                        generation,
+                        profile,
+                    )
+                    self._assert_owned(run.pk, worker_id, generation)
+                    self._raise_if_cancelled(run, worker_id, generation)
                     stats["imported"] += 1
                 else:
                     stats["unqualified"] += 1
+            except (LeaseOwnershipError, AcquisitionCancelled):
+                raise
             except ProfileNotQualified:
                 stats["failed"] += 1
             except Exception:
@@ -658,20 +1117,33 @@ class AcquisitionOrchestrator:
                 logger.exception("企业准入处理失败: profile=%s", profile.pk)
         return stats
 
-    def _update_run_stats(self, run, steps):
-        now = self.clock()
+    def _update_run_stats(self, run, steps, worker_id, generation):
         pending_times = []
         for step in steps:
             if step.next_run_at:
                 pending_times.append(step.next_run_at)
-        AcquisitionRun.objects.filter(pk=run.pk).update(
-            stats=self._aggregate_stats(steps),
-            updated_at=now,
-        )
-        AcquisitionTask.objects.filter(pk=run.task_id).update(
-            next_run_at=min(pending_times) if pending_times else now,
-            updated_at=now,
-        )
+        with transaction.atomic():
+            locked_run = self._lock_owned_run(
+                run.pk,
+                worker_id,
+                generation,
+            )
+            AcquisitionTask.objects.select_for_update().get(pk=locked_run.task_id)
+            now = self.clock()
+            AcquisitionRun.objects.filter(
+                pk=locked_run.pk,
+                status=AcquisitionRun.Status.RUNNING,
+                lease_owner=worker_id,
+                attempt=generation,
+                lease_expires_at__gt=now,
+            ).update(
+                stats=self._aggregate_stats(steps),
+                updated_at=now,
+            )
+            AcquisitionTask.objects.filter(pk=run.task_id).update(
+                next_run_at=min(pending_times) if pending_times else now,
+                updated_at=now,
+            )
 
     @staticmethod
     def _aggregate_stats(steps):
@@ -758,7 +1230,11 @@ class AcquisitionWorker:
         if run is None:
             return False
         try:
-            self.orchestrator.process_run(run.pk, self.worker_id)
+            self.orchestrator.process_run(
+                run.pk,
+                self.worker_id,
+                generation=run.attempt,
+            )
         except AcquisitionCancelled:
             logger.info("采集运行已在安全边界取消: run=%s", run.pk)
         except LeaseOwnershipError:
@@ -771,6 +1247,9 @@ class AcquisitionWorker:
         while True:
             if not self.run_once():
                 time.sleep(poll_seconds)
+
+    def close(self):
+        self.orchestrator.close()
 
 
 Orchestrator = AcquisitionOrchestrator

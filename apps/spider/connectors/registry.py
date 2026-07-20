@@ -41,6 +41,20 @@ class ConnectorRegistry:
             )
         return connector
 
+    def close(self) -> None:
+        first_error = None
+        for connector in self._connectors.values():
+            close = getattr(connector, "close", None)
+            if not callable(close):
+                continue
+            try:
+                close()
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+
     @staticmethod
     def _is_enabled_and_compliant(connector: Connector) -> bool:
         compliance = getattr(connector, "compliance", None)
