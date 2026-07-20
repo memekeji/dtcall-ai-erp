@@ -31,6 +31,7 @@ from .entity_resolution import (
     normalize_company_name,
     normalize_credit_code,
     normalize_domain,
+    normalize_field_value,
     resolve_enterprise,
 )
 from .field_fusion import (
@@ -137,6 +138,7 @@ def _validate_candidates(
 
 def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
     values = {}
+    ranks = {}
     for candidate in candidates:
         field_name = canonical_field_name(candidate.field_name)
         if field_name in {
@@ -146,7 +148,16 @@ def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
             "legal_person",
             "filing_domain",
         }:
-            values.setdefault(field_name, candidate.value)
+            normalized_value = normalize_field_value(
+                field_name,
+                candidate.value,
+            )
+            if normalized_value in (None, ""):
+                continue
+            rank = (_confidence(candidate.confidence), str(normalized_value))
+            if field_name not in ranks or rank > ranks[field_name]:
+                ranks[field_name] = rank
+                values[field_name] = candidate.value
     return values
 
 
@@ -200,24 +211,37 @@ def _source_record_key(
     return explicit_key.strip() or metadata_key.strip()
 
 
-def _potential_profiles(identity: Mapping[str, Any]):
+def _potential_profiles(
+    identity: Mapping[str, Any],
+    candidates: Iterable[FieldCandidate],
+):
     query = models.Q()
     has_identity = False
-    credit_code = normalize_credit_code(identity.get("unified_credit_code"))
-    if credit_code:
-        query |= models.Q(unified_credit_code__iexact=credit_code)
-        has_identity = True
-    name = str(identity.get("name") or "").strip()
-    normalized_name = normalize_company_name(name)
-    if normalized_name:
-        query |= models.Q(normalized_name=normalized_name) | models.Q(
-            name__iexact=name,
-        )
-        has_identity = True
-    filing_domain = normalize_domain(identity.get("filing_domain"))
-    if filing_domain:
-        query |= models.Q(filing_domain__iexact=filing_domain)
-        has_identity = True
+    for candidate in candidates:
+        field_name = canonical_field_name(candidate.field_name)
+        if field_name == "unified_credit_code":
+            credit_code = normalize_credit_code(candidate.value)
+            if credit_code:
+                query |= models.Q(unified_credit_code__iexact=credit_code)
+                has_identity = True
+        elif field_name == "name":
+            name = str(candidate.value or "").strip()
+            normalized_name = normalize_company_name(name)
+            if normalized_name:
+                query |= models.Q(normalized_name=normalized_name) | models.Q(
+                    name__iexact=name,
+                )
+                has_identity = True
+        elif field_name == "filing_domain":
+            filing_domain = normalize_domain(candidate.value)
+            if filing_domain:
+                query |= models.Q(filing_domain__iexact=filing_domain)
+                has_identity = True
+    for field_name in ("registered_address", "legal_person"):
+        value = str(identity.get(field_name) or "").strip()
+        if value:
+            query |= models.Q(**{f"{field_name}__iexact": value})
+            has_identity = True
     if not has_identity:
         return EnterpriseProfile.objects.none()
     return EnterpriseProfile.objects.select_for_update().filter(query)
@@ -318,10 +342,19 @@ def ingest_evidence(
 
     identity = _identity(candidates)
     _lock_enterprise_identity(candidates)
+    potential_profiles = _potential_profiles(identity, candidates)
     resolution = resolve_enterprise(
         identity,
-        queryset=_potential_profiles(identity),
+        queryset=potential_profiles,
     )
+    is_new_resolution = resolution.status == ResolutionStatus.NEW
+    if is_new_resolution and potential_profiles.exists():
+        resolution = ResolutionResult(
+            status=ResolutionStatus.REVIEW,
+            profile=None,
+            score=0.0,
+            reason="alternate_identity_match",
+        )
     profile = resolution.profile
     if resolution.status == ResolutionStatus.NEW:
         profile = _create_profile(identity)

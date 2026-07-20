@@ -69,6 +69,69 @@ class EvidencePipelineTests(TestCase):
             confidence=confidence,
         )
 
+    def _multi_identity_candidates(
+        self,
+        document,
+        *,
+        include_credit_code=True,
+    ):
+        candidates = [
+            self._candidate(
+                document,
+                "name",
+                "上海星河科技有限公司",
+                confidence=0.1,
+            ),
+            self._candidate(
+                document,
+                "company_name",
+                "北京远山科技有限公司",
+                confidence=0.9,
+            ),
+            self._candidate(
+                document,
+                "filing_domain",
+                "example.com",
+                confidence=0.1,
+            ),
+            self._candidate(
+                document,
+                "website_domain",
+                "alpha.example.com",
+                confidence=0.9,
+            ),
+            self._candidate(
+                document,
+                "registered_address",
+                "北京市海淀区知春路1号",
+                confidence=0.9,
+            ),
+            self._candidate(
+                document,
+                "legal_person",
+                "张三",
+                confidence=0.9,
+            ),
+        ]
+        if include_credit_code:
+            candidates.extend(
+                (
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        "91310101MA02XYZ789",
+                        confidence=0.1,
+                    ),
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        "91110101MA01ABC123",
+                        confidence=0.9,
+                    ),
+                )
+            )
+        return tuple(candidates)
+
     def test_identity_fields_are_normalized_deterministically(self):
         self.assertEqual(
             normalize_company_name("上海星河科技（有限公司）"),
@@ -628,7 +691,10 @@ class EvidencePipelineTests(TestCase):
         )
         result.profile.refresh_from_db()
         self.assertEqual(result.profile.name, "北京远山科技有限公司")
-        self.assertEqual(result.profile.unified_credit_code, "91110101MA01ABC123")
+        self.assertEqual(
+            result.profile.unified_credit_code,
+            "91110101MA01ABC123",
+        )
         self.assertEqual(result.profile.filing_domain, "alpha.example.com")
 
     def test_name_lock_is_shared_when_credit_code_is_missing(self):
@@ -1026,7 +1092,10 @@ class EvidencePipelineTests(TestCase):
                     )
                 )
 
-        self.assertEqual(events, ["lock", "resolve", "create", "lock", "resolve"])
+        self.assertEqual(
+            events,
+            ["lock", "resolve", "create", "lock", "resolve"],
+        )
         self.assertFalse(results[0].idempotent)
         self.assertFalse(results[1].idempotent)
         self.assertEqual(results[0].profile, results[1].profile)
@@ -1034,11 +1103,73 @@ class EvidencePipelineTests(TestCase):
         self.assertEqual(SourceDocument.objects.count(), 2)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
 
+    def test_high_ranked_secondary_identities_reuse_created_profile(self):
+        documents = (
+            self._document(content=b"multi identity profile 1"),
+            self._document(content=b"multi identity profile 2"),
+        )
 
-@skipUnless(
-    connection.vendor == "postgresql" and connection.features.has_select_for_update,
-    "PostgreSQL row locking is required",
-)
+        results = [
+            ingest_evidence(
+                document,
+                self._multi_identity_candidates(
+                    document,
+                    include_credit_code=False,
+                ),
+            )
+            for document in documents
+        ]
+
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+        self.assertEqual(results[0].profile, results[1].profile)
+        self.assertEqual(
+            results[1].resolution.reason,
+            "identity_score_threshold",
+        )
+        profile = EnterpriseProfile.objects.get()
+        self.assertEqual(profile.name, "北京远山科技有限公司")
+        self.assertEqual(profile.filing_domain, "alpha.example.com")
+
+    def test_alternate_identity_match_prevents_new_profile_creation(self):
+        existing = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+        )
+        document = self._document(content=b"alternate identity match")
+        candidates = (
+            self._candidate(
+                document,
+                "name",
+                "北京远山科技有限公司",
+                confidence=0.9,
+            ),
+            self._candidate(
+                document,
+                "company_name",
+                existing.name,
+                confidence=0.1,
+            ),
+        )
+
+        with patch.object(
+            evidence_service,
+            "_create_profile",
+            wraps=evidence_service._create_profile,
+        ) as create_profile:
+            result = ingest_evidence(document, candidates)
+
+        create_profile.assert_not_called()
+        self.assertEqual(result.resolution.status, ResolutionStatus.REVIEW)
+        self.assertEqual(result.resolution.reason, "alternate_identity_match")
+        self.assertIsNone(result.profile)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+
+
+HAS_ROW_LOCKING = connection.features.has_select_for_update
+POSTGRES_ROW_LOCKING = connection.vendor == "postgresql" and HAS_ROW_LOCKING
+
+
+@skipUnless(POSTGRES_ROW_LOCKING, "PostgreSQL row locking is required")
 class EvidenceConcurrencyTests(TransactionTestCase):
     observed_at = datetime(2026, 7, 17, 8, 0, tzinfo=datetime_timezone.utc)
 
@@ -1060,6 +1191,15 @@ class EvidenceConcurrencyTests(TransactionTestCase):
                 observed_at=document.observed_at,
                 field_name="name",
                 value="上海星河科技有限公司",
+                confidence=0.1,
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="company_name",
+                value="北京远山科技有限公司",
+                confidence=0.9,
             ),
             FieldCandidate(
                 source_key=document.source_key,
@@ -1067,6 +1207,31 @@ class EvidenceConcurrencyTests(TransactionTestCase):
                 observed_at=document.observed_at,
                 field_name="unified_credit_code",
                 value="91310101MA02XYZ789",
+                confidence=0.1,
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="unified_credit_code",
+                value="91110101MA01ABC123",
+                confidence=0.9,
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="filing_domain",
+                value="example.com",
+                confidence=0.1,
+            ),
+            FieldCandidate(
+                source_key=document.source_key,
+                source_url=document.source_url,
+                observed_at=document.observed_at,
+                field_name="website_domain",
+                value="alpha.example.com",
+                confidence=0.9,
             ),
         )
 
@@ -1121,3 +1286,7 @@ class EvidenceConcurrencyTests(TransactionTestCase):
         self.assertFalse(any(outcome[2] for outcome in results))
         self.assertEqual(SourceDocument.objects.count(), 2)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
+        profile = EnterpriseProfile.objects.get()
+        self.assertEqual(profile.name, "北京远山科技有限公司")
+        self.assertEqual(profile.unified_credit_code, "91110101MA01ABC123")
+        self.assertEqual(profile.filing_domain, "alpha.example.com")
