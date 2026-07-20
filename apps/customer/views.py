@@ -1899,16 +1899,16 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         return True
 
     def _save_customer_contact(self, customer, company_data):
-        phone = company_data.get('phone', '')
-        email = company_data.get('email', '')
+        phone = company_data.get("phone", "")
+        email = company_data.get("email", "")
         if not phone and not email:
             return
         Contact.objects.create(
             customer=customer,
-            contact_person=company_data.get('legal_person') or customer.name,
-            phone=phone or '未公开',
+            contact_person=company_data.get("legal_person") or customer.name,
+            phone=phone,
             email=email or None,
-            is_primary=True
+            is_primary=True,
         )
 
     def _build_spider_remark(self, task, keyword, company_data):
@@ -6105,6 +6105,5 @@ def order_field_form(request, pk=None):
         'customer:order_field_list',
         pk
     )
-
 
 

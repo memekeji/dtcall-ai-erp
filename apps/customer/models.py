@@ -69,26 +69,54 @@ class SpiderTask(models.Model):
 
 class Contact(models.Model):
     customer = models.ForeignKey(
-        'Customer',
+        "Customer",
         on_delete=models.CASCADE,
-        related_name='contacts',
-        verbose_name='关联客户')
-    contact_person = models.CharField(max_length=100, verbose_name='联系人姓名')
-    phone = models.CharField(max_length=20, verbose_name='联系电话')
-    is_primary = models.BooleanField(default=False, verbose_name='是否主要联系人')
+        related_name="contacts",
+        verbose_name="关联客户",
+    )
+    contact_person = models.CharField(
+        max_length=100, blank=True, verbose_name="联系人姓名"
+    )
+    phone = models.CharField(max_length=100, blank=True, verbose_name="联系电话")
+    is_primary = models.BooleanField(default=False, verbose_name="是否主要联系人")
     position = models.CharField(
-        max_length=100,
-        blank=True,
+        max_length=100, blank=True, null=True, verbose_name="职位"
+    )
+    email = models.EmailField(blank=True, null=True, verbose_name="电子邮箱")
+    source_enterprise_contact = models.OneToOneField(
+        "spider.EnterpriseContact",
+        on_delete=models.SET_NULL,
         null=True,
-        verbose_name='职位')
-    email = models.EmailField(blank=True, null=True, verbose_name='电子邮箱')
+        blank=True,
+        related_name="customer_contact",
+        verbose_name="来源企业联系人",
+    )
+    source_verification_status = models.CharField(
+        max_length=20, blank=True, verbose_name="来源验证状态"
+    )
+    source_url = models.URLField(max_length=1000, blank=True, verbose_name="来源 URL")
+    public_purpose = models.CharField(
+        max_length=255, blank=True, verbose_name="公开业务用途"
+    )
+    source_observed_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="来源采集时间"
+    )
 
     class Meta:
-        verbose_name = '客户联系人'
-        verbose_name_plural = '客户联系人'
+        verbose_name = "客户联系人"
+        verbose_name_plural = "客户联系人"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(phone="")
+                    | (models.Q(email__isnull=False) & ~models.Q(email=""))
+                ),
+                name="customer_contact_phone_or_email",
+            ),
+        ]
 
     def __str__(self):
-        return f'{self.contact_person} - {self.phone}'
+        return f"{self.contact_person} - {self.phone}"
 
 
 class CallRecord(models.Model):
