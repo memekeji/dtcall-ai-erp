@@ -1164,6 +1164,77 @@ class EvidencePipelineTests(TestCase):
         self.assertIsNone(result.profile)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
 
+    def test_quantized_identity_ties_match_current_in_any_order(self):
+        candidate_specs = (
+            (
+                "name",
+                "上海星河科技有限公司",
+                Decimal("0.90004"),
+            ),
+            (
+                "company_name",
+                "上海星河科技（有限公司）",
+                Decimal("0.90003"),
+            ),
+        )
+        expected_name = "上海星河科技（有限公司）"
+        outcomes = []
+        original_create = evidence_service._create_profile
+
+        for index, ordered_specs in enumerate(
+            (candidate_specs, tuple(reversed(candidate_specs)))
+        ):
+            document = self._document(
+                content=f"quantized-identity-{index}".encode(),
+            )
+            candidates = tuple(
+                self._candidate(
+                    document,
+                    field_name,
+                    value,
+                    confidence=confidence,
+                )
+                for field_name, value, confidence in ordered_specs
+            )
+            created_identities = []
+
+            def capture_identity(identity):
+                created_identities.append(dict(identity))
+                return original_create(identity)
+
+            with patch.object(
+                evidence_service,
+                "_create_profile",
+                side_effect=capture_identity,
+            ):
+                result = ingest_evidence(document, candidates)
+
+            current = FieldEvidence.objects.get(
+                field_name="name",
+                is_current=True,
+            )
+            result.profile.refresh_from_db()
+            name_evidence = FieldEvidence.objects.filter(field_name="name")
+            self.assertEqual(
+                set(
+                    name_evidence.values_list(
+                        "confidence",
+                        flat=True,
+                    )
+                ),
+                {Decimal("0.9000")},
+            )
+            created_name = created_identities[0]["name"]
+            self.assertEqual(created_name, current.field_value)
+            self.assertEqual(result.profile.name, current.field_value)
+            outcomes.append(current.field_value)
+
+            SourceDocument.objects.all().delete()
+            EnterpriseProfile.objects.all().delete()
+            EnterpriseIdentityLock.objects.all().delete()
+
+        self.assertEqual(outcomes, [expected_name, expected_name])
+
 
 HAS_ROW_LOCKING = connection.features.has_select_for_update
 POSTGRES_ROW_LOCKING = connection.vendor == "postgresql" and HAS_ROW_LOCKING

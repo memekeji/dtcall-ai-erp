@@ -31,7 +31,6 @@ from .entity_resolution import (
     normalize_company_name,
     normalize_credit_code,
     normalize_domain,
-    normalize_field_value,
     resolve_enterprise,
 )
 from .field_fusion import (
@@ -39,6 +38,7 @@ from .field_fusion import (
     fuse_profile_fields,
     store_field_evidence,
     _confidence,
+    _field_value_rank,
 )
 
 
@@ -148,16 +148,17 @@ def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
             "legal_person",
             "filing_domain",
         }:
-            normalized_value = normalize_field_value(
+            rank = _field_value_rank(
                 field_name,
                 candidate.value,
+                candidate.confidence,
             )
+            normalized_value = rank[1]
             if normalized_value in (None, ""):
                 continue
-            rank = (_confidence(candidate.confidence), str(normalized_value))
             if field_name not in ranks or rank > ranks[field_name]:
                 ranks[field_name] = rank
-                values[field_name] = candidate.value
+                values[field_name] = rank[2]
     return values
 
 

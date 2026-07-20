@@ -44,6 +44,8 @@ PROFILE_FIELD_ALIASES = {
 PROFILE_FIELDS = {
     field.name for field in EnterpriseProfile._meta.fields if field.editable
 }
+_CONFIDENCE_FIELD = FieldEvidence._meta.get_field("confidence")
+_CONFIDENCE_QUANTUM = Decimal(1).scaleb(-_CONFIDENCE_FIELD.decimal_places)
 
 
 def source_authority(source_key: str) -> int:
@@ -105,27 +107,54 @@ def _display_value(field_name: str, value: Any) -> str:
     return str("" if value is None else value).strip()
 
 
+def _stored_confidence(value: float | Decimal | None) -> Decimal:
+    return _confidence(value).quantize(
+        _CONFIDENCE_QUANTUM,
+        context=_CONFIDENCE_FIELD.context,
+    )
+
+
+def _field_value_rank(
+    field_name: str,
+    value: Any,
+    confidence: float | Decimal | None,
+) -> tuple[Decimal, str, str]:
+    canonical_name = canonical_field_name(field_name)
+    display_value = _display_value(canonical_name, value)
+    comparable_value = normalize_field_value(canonical_name, display_value)
+    if isinstance(comparable_value, datetime):
+        comparable_value = comparable_value.isoformat()
+    else:
+        comparable_value = str(comparable_value)
+    return (
+        _stored_confidence(confidence),
+        comparable_value,
+        display_value,
+    )
+
+
 def _comparable_value(evidence: FieldEvidence) -> Any:
     return normalize_field_value(evidence.field_name, evidence.field_value)
 
 
 def _rank(
     evidence: FieldEvidence,
-) -> tuple[int, datetime, Decimal, str, str]:
+) -> tuple[int, datetime, Decimal, str, str, str]:
     observed_at = evidence.observed_at
     if observed_at.tzinfo is None:
         observed_at = observed_at.replace(tzinfo=timezone.utc)
-    comparable_value = _comparable_value(evidence)
-    if isinstance(comparable_value, datetime):
-        comparable_value = comparable_value.isoformat()
-    else:
-        comparable_value = str(comparable_value)
+    confidence, comparable_value, display_value = _field_value_rank(
+        evidence.field_name,
+        evidence.field_value,
+        evidence.confidence,
+    )
     return (
         source_authority(evidence.document.source_key),
         observed_at,
-        evidence.confidence,
+        confidence,
         evidence.document.identity_hash,
         comparable_value,
+        display_value,
     )
 
 
@@ -145,7 +174,7 @@ def store_field_evidence(
         defaults={
             "field_value": field_value,
             "evidence_snippet": candidate.evidence_snippet,
-            "confidence": _confidence(candidate.confidence),
+            "confidence": _stored_confidence(candidate.confidence),
             "observed_at": _database_datetime(candidate.observed_at),
             "is_current": False,
             "is_conflicting": False,
