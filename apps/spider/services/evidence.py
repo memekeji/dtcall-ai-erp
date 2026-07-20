@@ -35,7 +35,7 @@ from .entity_resolution import (
 )
 from .field_fusion import (
     canonical_field_name,
-    fuse_profile_fields,
+    fuse_new_evidence,
     store_field_evidence,
     _confidence,
     _field_value_rank,
@@ -209,43 +209,91 @@ def _source_record_key(
         raise InvalidSourceData(
             "metadata source_record_key must be a string",
         )
-    return explicit_key.strip() or metadata_key.strip()
+    explicit_key = explicit_key.strip()
+    metadata_key = metadata_key.strip()
+    if explicit_key and metadata_key and explicit_key != metadata_key:
+        raise InvalidSourceData(
+            "source_record_key conflicts with metadata source_record_key",
+        )
+    source_record_key = explicit_key or metadata_key
+    max_length = SourceDocument._meta.get_field(
+        "source_record_key",
+    ).max_length
+    if len(source_record_key) > max_length:
+        raise InvalidSourceData(
+            f"source_record_key must be at most {max_length} characters",
+        )
+    return source_record_key
+
+
+def _stable_identity_values(
+    candidates: Iterable[FieldCandidate],
+) -> dict[str, set[str]]:
+    values = {
+        "name": set(),
+        "unified_credit_code": set(),
+        "filing_domain": set(),
+    }
+    for candidate in candidates:
+        field_name = canonical_field_name(candidate.field_name)
+        if field_name == "name":
+            normalized_value = normalize_company_name(candidate.value)
+        elif field_name == "unified_credit_code":
+            normalized_value = normalize_credit_code(candidate.value)
+        elif field_name == "filing_domain":
+            normalized_value = normalize_domain(candidate.value)
+        else:
+            continue
+        if normalized_value:
+            values[field_name].add(normalized_value)
+    return values
 
 
 def _potential_profiles(
-    identity: Mapping[str, Any],
     candidates: Iterable[FieldCandidate],
 ):
     query = models.Q()
-    has_identity = False
+    stable_values = _stable_identity_values(candidates)
     for candidate in candidates:
         field_name = canonical_field_name(candidate.field_name)
         if field_name == "unified_credit_code":
             credit_code = normalize_credit_code(candidate.value)
             if credit_code:
-                query |= models.Q(unified_credit_code__iexact=credit_code)
-                has_identity = True
+                query |= models.Q(normalized_credit_code=credit_code)
         elif field_name == "name":
             name = str(candidate.value or "").strip()
             normalized_name = normalize_company_name(name)
             if normalized_name:
-                query |= models.Q(normalized_name=normalized_name) | models.Q(
-                    name__iexact=name,
+                query |= models.Q(normalized_name=normalized_name) | (
+                    models.Q(normalized_name="") & models.Q(name__iexact=name)
                 )
-                has_identity = True
         elif field_name == "filing_domain":
             filing_domain = normalize_domain(candidate.value)
             if filing_domain:
                 query |= models.Q(filing_domain__iexact=filing_domain)
-                has_identity = True
-    for field_name in ("registered_address", "legal_person"):
-        value = str(identity.get(field_name) or "").strip()
-        if value:
-            query |= models.Q(**{f"{field_name}__iexact": value})
-            has_identity = True
-    if not has_identity:
+    if not any(stable_values.values()):
         return EnterpriseProfile.objects.none()
-    return EnterpriseProfile.objects.select_for_update().filter(query)
+    return EnterpriseProfile.objects.filter(query).order_by("pk").select_for_update()
+
+
+def _matched_stable_profile_ids(
+    profiles: Iterable[EnterpriseProfile],
+    stable_values: Mapping[str, set[str]],
+) -> set[int]:
+    matched_profile_ids = set()
+    for profile in profiles:
+        profile_values = {
+            "name": profile.normalized_name or normalize_company_name(profile.name),
+            "unified_credit_code": profile.normalized_credit_code
+            or normalize_credit_code(profile.unified_credit_code),
+            "filing_domain": normalize_domain(profile.filing_domain),
+        }
+        if any(
+            profile_values[field_name] and profile_values[field_name] in values
+            for field_name, values in stable_values.items()
+        ):
+            matched_profile_ids.add(profile.pk)
+    return matched_profile_ids
 
 
 def _resolution_metadata(result: ResolutionResult) -> dict[str, Any]:
@@ -343,13 +391,27 @@ def ingest_evidence(
 
     identity = _identity(candidates)
     _lock_enterprise_identity(candidates)
-    potential_profiles = _potential_profiles(identity, candidates)
-    resolution = resolve_enterprise(
-        identity,
-        queryset=potential_profiles,
+    potential_profiles = _potential_profiles(candidates)
+    profiles = list(potential_profiles)
+    matched_profile_ids = _matched_stable_profile_ids(
+        profiles,
+        _stable_identity_values(candidates),
     )
+    if len(matched_profile_ids) > 1:
+        resolution = ResolutionResult(
+            status=ResolutionStatus.REVIEW,
+            profile=None,
+            score=0.0,
+            reason="multiple_stable_identity_profiles",
+            hard_conflict=True,
+        )
+    else:
+        resolution = resolve_enterprise(
+            identity,
+            queryset=potential_profiles,
+        )
     is_new_resolution = resolution.status == ResolutionStatus.NEW
-    if is_new_resolution and potential_profiles.exists():
+    if is_new_resolution and profiles:
         resolution = ResolutionResult(
             status=ResolutionStatus.REVIEW,
             profile=None,
@@ -376,12 +438,10 @@ def ingest_evidence(
 
     conflicts: tuple[str, ...] = ()
     if profile is not None:
-        stored_field_names = []
+        stored_evidences = []
         for candidate in candidates:
-            field_name = canonical_field_name(candidate.field_name)
-            store_field_evidence(profile, document, candidate)
-            stored_field_names.append(field_name)
-        conflicts = fuse_profile_fields(profile, stored_field_names)
+            stored_evidences.append(store_field_evidence(profile, document, candidate))
+        conflicts = fuse_new_evidence(profile, stored_evidences)
         document.status = SourceDocument.Status.EXTRACTED
     else:
         document.status = SourceDocument.Status.REJECTED

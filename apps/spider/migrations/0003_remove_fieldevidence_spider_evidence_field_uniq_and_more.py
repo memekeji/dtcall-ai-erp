@@ -17,6 +17,33 @@ def backfill_field_value_hash(apps, schema_editor):
         evidence.save(update_fields=["field_value_hash"])
 
 
+def deduplicate_field_values(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    duplicate_keys = (
+        field_evidence.objects.values(
+            "profile_id",
+            "document_id",
+            "field_name",
+        )
+        .annotate(value_count=models.Count("pk"))
+        .filter(value_count__gt=1)
+        .order_by("profile_id", "document_id", "field_name")
+    )
+    for key in duplicate_keys.iterator():
+        evidences = field_evidence.objects.filter(
+            profile_id=key["profile_id"],
+            document_id=key["document_id"],
+            field_name=key["field_name"],
+        )
+        keeper = evidences.order_by(
+            "-is_current",
+            "-observed_at",
+            "-confidence",
+            "pk",
+        ).first()
+        evidences.exclude(pk=keeper.pk).delete()
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -41,7 +68,7 @@ class Migration(migrations.Migration):
         ),
         migrations.RunPython(
             backfill_field_value_hash,
-            migrations.RunPython.noop,
+            deduplicate_field_values,
         ),
         migrations.AddConstraint(
             model_name="fieldevidence",

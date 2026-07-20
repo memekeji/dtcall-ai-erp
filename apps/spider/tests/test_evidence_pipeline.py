@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from apps.spider.connectors.base import (
     FetchedDocument,
@@ -30,7 +31,7 @@ from apps.spider.services.entity_resolution import (
 )
 from apps.spider.services import evidence as evidence_service
 from apps.spider.services.evidence import ingest_evidence
-from apps.spider.services.field_fusion import _confidence
+from apps.spider.services.field_fusion import _confidence, _stored_confidence
 
 
 class EvidencePipelineTests(TestCase):
@@ -766,6 +767,7 @@ class EvidencePipelineTests(TestCase):
 
         def inspect_resolution(identity, *, queryset, **kwargs):
             self.assertIn("WHERE", str(queryset.query).upper())
+            self.assertEqual(queryset.query.order_by, ("pk",))
             return resolve_enterprise(identity, queryset=queryset, **kwargs)
 
         with patch(
@@ -783,6 +785,41 @@ class EvidencePipelineTests(TestCase):
                 ),
             )
 
+    def test_address_and_legal_person_do_not_open_profile_candidate_scan(self):
+        existing = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            registered_address="上海市浦东新区世纪大道1号",
+            legal_person="张三",
+        )
+        document = self._document(content=b"unstable identity only")
+
+        def inspect_resolution(identity, *, queryset, **kwargs):
+            self.assertTrue(queryset.query.is_empty())
+            return resolve_enterprise(identity, queryset=queryset, **kwargs)
+
+        with patch(
+            "apps.spider.services.evidence.resolve_enterprise",
+            side_effect=inspect_resolution,
+        ):
+            result = ingest_evidence(
+                document,
+                (
+                    self._candidate(
+                        document,
+                        "registered_address",
+                        existing.registered_address,
+                    ),
+                    self._candidate(
+                        document,
+                        "legal_person",
+                        existing.legal_person,
+                    ),
+                ),
+            )
+
+        self.assertEqual(result.resolution.status, ResolutionStatus.REVIEW)
+        self.assertIsNone(result.profile)
+
     def test_raw_name_finds_legacy_profile_without_normalized_name(self):
         existing = EnterpriseProfile.objects.create(
             name="上海星河科技有限公司",
@@ -796,6 +833,94 @@ class EvidencePipelineTests(TestCase):
             document,
             (
                 self._candidate(document, "name", existing.name),
+                self._candidate(
+                    document,
+                    "registered_address",
+                    existing.registered_address,
+                ),
+                self._candidate(
+                    document,
+                    "legal_person",
+                    existing.legal_person,
+                ),
+            ),
+        )
+
+        self.assertEqual(result.profile, existing)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+
+    def test_normalized_name_finds_legacy_profile_with_empty_normalized_name(self):
+        existing = EnterpriseProfile.objects.create(
+            name="上海星河科技（有限公司）",
+            normalized_name="上海星河科技有限公司",
+            registered_address="上海市浦东新区世纪大道1号",
+            legal_person="张三",
+        )
+        EnterpriseProfile.objects.filter(pk=existing.pk).update(normalized_name="")
+        document = self._document(content=b"legacy normalized name")
+
+        result = ingest_evidence(
+            document,
+            (
+                self._candidate(
+                    document,
+                    "name",
+                    existing.name,
+                ),
+                self._candidate(
+                    document,
+                    "registered_address",
+                    existing.registered_address,
+                ),
+                self._candidate(
+                    document,
+                    "legal_person",
+                    existing.legal_person,
+                ),
+            ),
+        )
+
+        self.assertEqual(result.profile, existing)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+
+    def test_normalized_credit_code_prefilters_formatted_historical_value(self):
+        existing = EnterpriseProfile.objects.create(
+            name="历史代码企业",
+            normalized_name="历史代码企业",
+            unified_credit_code="9131-0101-MA02-XYZ789",
+        )
+        document = self._document(content=b"formatted historical code")
+
+        result = ingest_evidence(
+            document,
+            (
+                self._candidate(document, "name", "本批记录企业"),
+                self._candidate(
+                    document,
+                    "unified_credit_code",
+                    "91310101MA02XYZ789",
+                ),
+            ),
+        )
+
+        self.assertEqual(result.profile, existing)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)
+
+    def test_normalized_domain_prefilters_historical_full_url(self):
+        existing = EnterpriseProfile.objects.create(
+            name="历史域名企业",
+            normalized_name="历史域名企业",
+            filing_domain="https://www.Example.com/company/about",
+            registered_address="北京市海淀区知春路1号",
+            legal_person="李四",
+        )
+        document = self._document(content=b"historical full url domain")
+
+        result = ingest_evidence(
+            document,
+            (
+                self._candidate(document, "name", existing.name),
+                self._candidate(document, "filing_domain", "example.com"),
                 self._candidate(
                     document,
                     "registered_address",
@@ -912,6 +1037,38 @@ class EvidencePipelineTests(TestCase):
 
         self.assertFalse(SourceDocument.objects.exists())
 
+    def test_conflicting_source_record_keys_reject_before_persistence(self):
+        document = self._document(
+            content=b"conflicting source record key",
+            metadata={"source_record_key": "metadata-key"},
+        )
+
+        with self.assertRaises(InvalidSourceData):
+            ingest_evidence(
+                document,
+                (),
+                source_record_key="explicit-key",
+            )
+
+        self.assertFalse(SourceDocument.objects.exists())
+
+    def test_overlong_source_record_key_rejects_before_persistence(self):
+        for source in ("explicit", "metadata"):
+            with self.subTest(source=source):
+                key = "x" * 256
+                document = self._document(
+                    content=f"overlong-{source}".encode(),
+                    metadata=(
+                        {"source_record_key": key} if source == "metadata" else {}
+                    ),
+                )
+                kwargs = {"source_record_key": key} if source == "explicit" else {}
+
+                with self.assertRaises(InvalidSourceData):
+                    ingest_evidence(document, (), **kwargs)
+
+        self.assertFalse(SourceDocument.objects.exists())
+
     def test_confidence_helper_defensively_rejects_invalid_values(self):
         for confidence in (
             float("nan"),
@@ -924,6 +1081,14 @@ class EvidencePipelineTests(TestCase):
             with self.subTest(confidence=confidence):
                 with self.assertRaises(InvalidSourceData):
                     _confidence(confidence)
+
+    def test_stored_confidence_accepts_exact_upper_bound(self):
+        self.assertEqual(_stored_confidence(1.0), Decimal("1.0000"))
+        self.assertEqual(_stored_confidence(Decimal("1")), Decimal("1.0000"))
+        for confidence in (Decimal("1.00001"), Decimal("-0.00001")):
+            with self.subTest(confidence=confidence):
+                with self.assertRaises(InvalidSourceData):
+                    _stored_confidence(confidence)
 
     def test_decimal_confidence_is_serialized_without_losing_evidence(self):
         document = self._document(content=b"decimal confidence")
@@ -1164,6 +1329,120 @@ class EvidencePipelineTests(TestCase):
         self.assertIsNone(result.profile)
         self.assertEqual(EnterpriseProfile.objects.count(), 1)
 
+    def test_stable_identities_matching_different_profiles_require_review(self):
+        name_profile = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+            unified_credit_code="91310101MA02XYZ789",
+        )
+        code_profile = EnterpriseProfile.objects.create(
+            name="北京远山科技有限公司",
+            normalized_name="北京远山科技有限公司",
+            unified_credit_code="91110101MA01ABC123",
+        )
+        document = self._document(content=b"cross profile stable identities")
+
+        result = ingest_evidence(
+            document,
+            (
+                self._candidate(document, "name", name_profile.name),
+                self._candidate(
+                    document,
+                    "unified_credit_code",
+                    code_profile.unified_credit_code,
+                ),
+            ),
+        )
+
+        self.assertEqual(result.resolution.status, ResolutionStatus.REVIEW)
+        self.assertTrue(result.resolution.hard_conflict)
+        self.assertIsNone(result.profile)
+        self.assertEqual(result.document.status, SourceDocument.Status.REJECTED)
+        self.assertFalse(FieldEvidence.objects.exists())
+
+    def test_incremental_fusion_does_not_update_or_load_all_history(self):
+        profile = EnterpriseProfile.objects.create(
+            name="上海星河科技有限公司",
+            normalized_name="上海星河科技有限公司",
+            unified_credit_code="91310101MA02XYZ789",
+        )
+        documents = []
+        evidences = []
+        database_observed_at = self.observed_at.replace(tzinfo=None)
+        for index in range(200):
+            content_hash = hashlib.sha256(f"history-{index}".encode()).hexdigest()
+            history_document = SourceDocument(
+                source_key="website",
+                source_url=f"https://example.com/history/{index}",
+                source_record_key=f"history-{index}",
+                observed_at=database_observed_at - timedelta(days=201 - index),
+                content_hash=content_hash,
+                status=SourceDocument.Status.EXTRACTED,
+            )
+            history_document.identity_hash = history_document.build_identity_hash()
+            documents.append(history_document)
+        SourceDocument.objects.bulk_create(documents)
+        for index, history_document in enumerate(documents):
+            evidences.append(
+                FieldEvidence(
+                    profile=profile,
+                    document=history_document,
+                    field_name="registration_status",
+                    field_value="存续",
+                    field_value_hash=FieldEvidence.build_field_value_hash("存续"),
+                    confidence=Decimal("0.9"),
+                    observed_at=history_document.observed_at,
+                    is_current=index == len(documents) - 1,
+                    is_conflicting=False,
+                )
+            )
+        FieldEvidence.objects.bulk_create(evidences)
+        document = self._document(content=b"incremental fusion")
+
+        with CaptureQueriesContext(connection) as queries:
+            ingest_evidence(
+                document,
+                (
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        profile.unified_credit_code,
+                    ),
+                    self._candidate(
+                        document,
+                        "registration_status",
+                        "在营",
+                    ),
+                ),
+            )
+
+        evidence_queries = [
+            query["sql"]
+            for query in queries.captured_queries
+            if "spider_fieldevidence" in query["sql"].casefold()
+        ]
+        evidence_updates = [
+            sql for sql in evidence_queries if sql.lstrip().upper().startswith("UPDATE")
+        ]
+        unbounded_history_selects = [
+            sql
+            for sql in evidence_queries
+            if sql.lstrip().upper().startswith("SELECT")
+            and "is_current" not in sql.casefold()
+            and " IN (" not in sql.upper()
+            and "LIMIT 1" not in sql.upper()
+        ]
+        self.assertLessEqual(len(evidence_updates), 8)
+        self.assertFalse(unbounded_history_selects)
+        self.assertEqual(
+            FieldEvidence.objects.filter(
+                profile=profile,
+                field_name="registration_status",
+                is_conflicting=True,
+            ).count(),
+            201,
+        )
+
     def test_quantized_identity_ties_match_current_in_any_order(self):
         candidate_specs = (
             (
@@ -1237,10 +1516,10 @@ class EvidencePipelineTests(TestCase):
 
 
 HAS_ROW_LOCKING = connection.features.has_select_for_update
-POSTGRES_ROW_LOCKING = connection.vendor == "postgresql" and HAS_ROW_LOCKING
+SERVER_ROW_LOCKING = connection.vendor in {"postgresql", "mysql"} and HAS_ROW_LOCKING
 
 
-@skipUnless(POSTGRES_ROW_LOCKING, "PostgreSQL row locking is required")
+@skipUnless(SERVER_ROW_LOCKING, "PostgreSQL/MySQL row locking is required")
 class EvidenceConcurrencyTests(TransactionTestCase):
     observed_at = datetime(2026, 7, 17, 8, 0, tzinfo=datetime_timezone.utc)
 
@@ -1361,3 +1640,44 @@ class EvidenceConcurrencyTests(TransactionTestCase):
         self.assertEqual(profile.name, "北京远山科技有限公司")
         self.assertEqual(profile.unified_credit_code, "91110101MA01ABC123")
         self.assertEqual(profile.filing_domain, "alpha.example.com")
+
+    def test_concurrent_same_document_identity_is_idempotent(self):
+        document = self._document(b"concurrent identical document")
+        barrier = threading.Barrier(2)
+        outcomes = queue.Queue()
+
+        def ingest():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                result = ingest_evidence(document, self._candidates(document))
+                outcomes.put(
+                    (
+                        "result",
+                        result.document.pk,
+                        result.profile.pk,
+                        result.idempotent,
+                    )
+                )
+            except BaseException as exc:
+                outcomes.put(("error", exc))
+            finally:
+                close_old_connections()
+
+        threads = [threading.Thread(target=ingest, daemon=True) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        results = [outcomes.get_nowait() for _ in range(outcomes.qsize())]
+        errors = [outcome[1] for outcome in results if outcome[0] == "error"]
+        if errors:
+            raise errors[0]
+        self.assertEqual(len(results), 2)
+        self.assertEqual({outcome[1] for outcome in results}, {results[0][1]})
+        self.assertEqual({outcome[2] for outcome in results}, {results[0][2]})
+        self.assertEqual(sorted(outcome[3] for outcome in results), [False, True])
+        self.assertEqual(SourceDocument.objects.count(), 1)
+        self.assertEqual(EnterpriseProfile.objects.count(), 1)

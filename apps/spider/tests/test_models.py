@@ -4,8 +4,9 @@ from decimal import Decimal
 
 from django.apps import apps
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
-from django.test import TestCase
+from django.db import IntegrityError, connection, models, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from apps.spider.models import (
@@ -102,6 +103,35 @@ class AcquisitionModelTests(TestCase):
                     name="上海重复代码企业",
                     unified_credit_code="91310000TEST000001",
                 )
+
+    def test_profile_save_maintains_stable_normalized_identity_fields(self):
+        profile = self.create_profile(
+            name="上海星河科技（有限公司）",
+            normalized_name="stale",
+            unified_credit_code="9131-0101-ma02-xyz789",
+            filing_domain="https://www.Example.com/company/about",
+        )
+
+        profile.refresh_from_db()
+        self.assertEqual(profile.normalized_name, "上海星河科技有限公司")
+        self.assertEqual(
+            profile.normalized_credit_code,
+            "91310101MA02XYZ789",
+        )
+        self.assertEqual(profile.filing_domain, "example.com")
+
+        profile.name = "北京远山科技有限公司"
+        profile.unified_credit_code = "9111 0101 MA01 ABC123"
+        profile.filing_domain = "HTTPS://WWW.Alpha.Example.com/path"
+        profile.save(update_fields={"name", "unified_credit_code", "filing_domain"})
+        profile.refresh_from_db()
+
+        self.assertEqual(profile.normalized_name, "北京远山科技有限公司")
+        self.assertEqual(
+            profile.normalized_credit_code,
+            "91110101MA01ABC123",
+        )
+        self.assertEqual(profile.filing_domain, "alpha.example.com")
 
     def test_source_document_has_idempotent_identity(self):
         document, _ = self.create_document()
@@ -591,3 +621,89 @@ class AcquisitionModelTests(TestCase):
             AcquisitionStep._meta.get_field("run").related_model,
             AcquisitionRun,
         )
+
+
+class FieldEvidenceReverseMigrationTests(TransactionTestCase):
+    migrate_from = ("spider", "0002_acquisition_platform")
+    migrate_to = (
+        "spider",
+        "0004_enterpriseprofile_normalized_credit_code",
+    )
+
+    def _migrate(self, target):
+        executor = MigrationExecutor(connection)
+        executor.migrate([target])
+        return executor.loader.project_state([target]).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes("spider")
+        executor.migrate(latest)
+        super().tearDown()
+
+    def test_reverse_migration_deduplicates_values_before_old_constraint(self):
+        old_apps = self._migrate(self.migrate_from)
+        profile_model = old_apps.get_model("spider", "EnterpriseProfile")
+        document_model = old_apps.get_model("spider", "SourceDocument")
+        evidence_model = old_apps.get_model("spider", "FieldEvidence")
+        profile = profile_model.objects.create(
+            name="迁移审计（企业）",
+            normalized_name="",
+            unified_credit_code="9131-0101-ma02-xyz789",
+            filing_domain="https://www.Example.com/company/about",
+        )
+        document = document_model.objects.create(
+            source_key="registry-public",
+            source_url="https://example.com/company/migration",
+            observed_at=timezone.now(),
+            content_hash="migration-document",
+        )
+        evidence_model.objects.create(
+            profile=profile,
+            document=document,
+            field_name="registration_status",
+            field_value="旧审计值",
+            confidence=Decimal("0.99"),
+            observed_at=timezone.now(),
+            is_current=False,
+        )
+
+        new_apps = self._migrate(self.migrate_to)
+        new_profile_model = new_apps.get_model("spider", "EnterpriseProfile")
+        new_evidence_model = new_apps.get_model("spider", "FieldEvidence")
+        migrated_profile = new_profile_model.objects.get(pk=profile.pk)
+        self.assertEqual(migrated_profile.normalized_name, "迁移审计企业")
+        self.assertEqual(
+            migrated_profile.normalized_credit_code,
+            "91310101MA02XYZ789",
+        )
+        self.assertEqual(migrated_profile.filing_domain, "example.com")
+        new_evidence_model.objects.create(
+            profile_id=profile.pk,
+            document_id=document.pk,
+            field_name="registration_status",
+            field_value="当前审计值",
+            field_value_hash=hashlib.sha256("当前审计值".encode("utf-8")).hexdigest(),
+            confidence=Decimal("0.10"),
+            observed_at=timezone.now() - timedelta(days=1),
+            is_current=True,
+        )
+
+        try:
+            reverted_apps = self._migrate(self.migrate_from)
+        except IntegrityError as exc:
+            self.fail(
+                "reverse migration must deduplicate evidence before restoring "
+                f"the old unique constraint: {exc}"
+            )
+        reverted_evidence_model = reverted_apps.get_model(
+            "spider",
+            "FieldEvidence",
+        )
+        remaining = reverted_evidence_model.objects.get(
+            profile_id=profile.pk,
+            document_id=document.pk,
+            field_name="registration_status",
+        )
+        self.assertEqual(remaining.field_value, "当前审计值")
+        self.assertTrue(remaining.is_current)

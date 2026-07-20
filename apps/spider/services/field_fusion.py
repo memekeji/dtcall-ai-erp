@@ -225,6 +225,44 @@ def _profile_value(field_name: str, value: str) -> Any:
     return converted
 
 
+def _update_evidence_states(
+    evidences,
+    winner: FieldEvidence | None,
+    is_conflicting: bool,
+) -> None:
+    winner_pk = winner.pk if winner is not None else None
+    current_losers = evidences.filter(is_current=True)
+    if winner_pk is not None:
+        current_losers = current_losers.exclude(pk=winner_pk)
+    current_losers.update(is_current=False)
+    if winner_pk is not None:
+        evidences.filter(pk=winner_pk, is_current=False).update(
+            is_current=True,
+        )
+    evidences.exclude(is_conflicting=is_conflicting).update(
+        is_conflicting=is_conflicting,
+    )
+
+
+def _apply_profile_winner(
+    profile: EnterpriseProfile,
+    field_name: str,
+    winner: FieldEvidence | None,
+    winning_value: Any,
+    changed_fields: list[str],
+) -> None:
+    if field_name not in PROFILE_FIELDS or winner is None:
+        return
+    if getattr(profile, field_name) != winning_value:
+        setattr(profile, field_name, winning_value)
+        changed_fields.append(field_name)
+    if field_name == "name":
+        normalized_name = normalize_company_name(winner.field_value)
+        if profile.normalized_name != normalized_name:
+            profile.normalized_name = normalized_name
+            changed_fields.append("normalized_name")
+
+
 def fuse_profile_fields(
     profile: EnterpriseProfile,
     field_names: Iterable[str],
@@ -255,28 +293,88 @@ def fuse_profile_fields(
             if converted_values[evidence.pk] is not _INVALID_PROFILE_VALUE
         ]
         winner = max(valid_evidences, key=_rank) if valid_evidences else None
-        for evidence in evidences:
-            should_be_current = winner is not None and evidence.pk == winner.pk
-            if (
-                evidence.is_current != should_be_current
-                or evidence.is_conflicting != is_conflicting
-            ):
-                FieldEvidence.objects.filter(pk=evidence.pk).update(
-                    is_current=should_be_current,
-                    is_conflicting=is_conflicting,
-                )
+        evidence_query = FieldEvidence.objects.filter(
+            profile=profile,
+            field_name=field_name,
+        )
+        _update_evidence_states(evidence_query, winner, is_conflicting)
+        winning_value = converted_values[winner.pk] if winner is not None else None
+        _apply_profile_winner(
+            profile,
+            field_name,
+            winner,
+            winning_value,
+            changed_fields,
+        )
 
-        if field_name not in PROFILE_FIELDS or winner is None:
+    if changed_fields:
+        profile.save(update_fields=set(changed_fields) | {"updated_at"})
+    return tuple(conflicts)
+
+
+def fuse_new_evidence(
+    profile: EnterpriseProfile,
+    new_evidences: Iterable[FieldEvidence],
+) -> tuple[str, ...]:
+    grouped_evidences: dict[str, dict[int, FieldEvidence]] = {}
+    for evidence in new_evidences:
+        grouped_evidences.setdefault(evidence.field_name, {})[evidence.pk] = evidence
+
+    changed_fields = []
+    conflicts = []
+    for field_name in sorted(grouped_evidences):
+        new_by_pk = grouped_evidences[field_name]
+        field_evidences = FieldEvidence.objects.filter(
+            profile=profile,
+            field_name=field_name,
+        )
+        current_evidences = list(
+            field_evidences.filter(is_current=True)
+            .select_related("document")
+            .order_by("pk")
+        )
+        prior_evidence_exists = field_evidences.exclude(
+            pk__in=new_by_pk,
+        ).exists()
+        if len(current_evidences) > 1 or (
+            not current_evidences and prior_evidence_exists
+        ):
+            full_conflicts = fuse_profile_fields(profile, (field_name,))
+            if field_name in full_conflicts:
+                conflicts.append(field_name)
             continue
-        winning_value = converted_values[winner.pk]
-        if getattr(profile, field_name) != winning_value:
-            setattr(profile, field_name, winning_value)
-            changed_fields.append(field_name)
-        if field_name == "name":
-            normalized_name = normalize_company_name(winner.field_value)
-            if profile.normalized_name != normalized_name:
-                profile.normalized_name = normalized_name
-                changed_fields.append("normalized_name")
+
+        candidates = {evidence.pk: evidence for evidence in current_evidences}
+        candidates.update(new_by_pk)
+        candidate_values = {
+            _comparable_value(evidence) for evidence in candidates.values()
+        }
+        is_conflicting = (
+            field_evidences.filter(is_conflicting=True).exists()
+            or len(candidate_values) > 1
+        )
+        if is_conflicting:
+            conflicts.append(field_name)
+
+        converted_values = {
+            evidence.pk: _profile_value(field_name, evidence.field_value)
+            for evidence in candidates.values()
+        }
+        valid_evidences = [
+            evidence
+            for evidence in candidates.values()
+            if converted_values[evidence.pk] is not _INVALID_PROFILE_VALUE
+        ]
+        winner = max(valid_evidences, key=_rank) if valid_evidences else None
+        _update_evidence_states(field_evidences, winner, is_conflicting)
+        winning_value = converted_values[winner.pk] if winner is not None else None
+        _apply_profile_winner(
+            profile,
+            field_name,
+            winner,
+            winning_value,
+            changed_fields,
+        )
 
     if changed_fields:
         profile.save(update_fields=set(changed_fields) | {"updated_at"})
@@ -289,6 +387,6 @@ def fuse_field(
     candidate: FieldCandidate,
 ) -> FieldEvidence:
     evidence = store_field_evidence(profile, document, candidate)
-    fuse_profile_fields(profile, (candidate.field_name,))
+    fuse_new_evidence(profile, (evidence,))
     evidence.refresh_from_db()
     return evidence

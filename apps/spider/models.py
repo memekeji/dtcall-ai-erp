@@ -370,6 +370,13 @@ class EnterpriseProfile(TimestampedModel):
         unique=True,
         verbose_name="统一社会信用代码",
     )
+    normalized_credit_code = models.CharField(
+        max_length=32,
+        blank=True,
+        db_index=True,
+        editable=False,
+        verbose_name="规范化统一社会信用代码",
+    )
     legal_person = models.CharField(max_length=100, blank=True, verbose_name="法定代表人")
     establishment_date = models.DateField(null=True, blank=True, verbose_name="成立日期")
     registration_status = models.CharField(max_length=100, blank=True, verbose_name="登记状态")
@@ -429,23 +436,33 @@ class EnterpriseProfile(TimestampedModel):
         verbose_name_plural = verbose_name
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(completeness__gte=0)
-                & models.Q(completeness__lte=1),
+                condition=models.Q(completeness__gte=0) & models.Q(completeness__lte=1),
                 name="spider_profile_completeness_range",
             ),
             models.CheckConstraint(
-                condition=models.Q(confidence__gte=0)
-                & models.Q(confidence__lte=1),
+                condition=models.Q(confidence__gte=0) & models.Q(confidence__lte=1),
                 name="spider_profile_confidence_range",
             ),
         ]
 
     def save(self, *args, **kwargs):
+        from apps.spider.services.entity_resolution import (
+            normalize_company_name,
+            normalize_credit_code,
+            normalize_domain,
+        )
+
         normalized_code = (self.unified_credit_code or "").strip()
         self.unified_credit_code = normalized_code or None
+        self.normalized_name = normalize_company_name(self.name)
+        self.normalized_credit_code = normalize_credit_code(normalized_code)
+        self.filing_domain = normalize_domain(self.filing_domain)
         if kwargs.get("update_fields") is not None:
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {
-                "unified_credit_code"
+                "unified_credit_code",
+                "normalized_name",
+                "normalized_credit_code",
+                "filing_domain",
             }
         super().save(*args, **kwargs)
 
