@@ -39,6 +39,7 @@ class EvidencePipelineTests(TestCase):
         content=b"enterprise evidence",
         observed_at=None,
         content_hash=None,
+        metadata=None,
     ):
         if content_hash is None:
             content_hash = hashlib.sha256(content).hexdigest()
@@ -49,6 +50,7 @@ class EvidencePipelineTests(TestCase):
             content=content,
             content_type="text/html",
             content_hash=content_hash,
+            metadata=metadata or {},
         )
 
     def _candidate(self, document, field_name, value, *, confidence=0.9):
@@ -527,29 +529,105 @@ class EvidencePipelineTests(TestCase):
             },
         )
 
-    def test_credit_code_has_priority_in_identity_lock_key(self):
+    def test_all_stable_identity_keys_are_locked_in_sorted_order(self):
         document = self._document(content=b"credit identity")
 
+        with patch.object(
+            EnterpriseIdentityLock.objects,
+            "select_for_update",
+        ) as select_for_update:
+            locked_rows = select_for_update.return_value
+            locked_rows.get.side_effect = (
+                lambda *, pk: EnterpriseIdentityLock.objects.get(pk=pk)
+            )
+            ingest_evidence(
+                document,
+                (
+                    self._candidate(
+                        document,
+                        "name",
+                        "上海星河科技有限公司",
+                    ),
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        " 91310101ma02xyz789 ",
+                    ),
+                ),
+            )
+
+        lock_calls = locked_rows.get.call_args_list
+        locked_pks = [call.kwargs["pk"] for call in lock_calls]
+        identity_locks = EnterpriseIdentityLock.objects
+        locked_keys = []
+        for pk in locked_pks:
+            locked_keys.append(identity_locks.get(pk=pk).identity_key)
+        self.assertEqual(
+            locked_keys,
+            [
+                "credit_code:91310101MA02XYZ789",
+                "name:上海星河科技有限公司",
+            ],
+        )
+
+    def test_name_lock_is_shared_when_credit_code_is_missing(self):
+        with_code = self._document(content=b"identity-with-code")
+        without_code = self._document(content=b"identity-without-code")
+        name = "上海星河科技有限公司"
+        name_identity_key = f"name:{name}"
+        identity_locks = EnterpriseIdentityLock.objects
+
         ingest_evidence(
-            document,
+            with_code,
             (
-                self._candidate(document, "name", "上海星河科技有限公司"),
+                self._candidate(with_code, "name", name),
                 self._candidate(
-                    document,
+                    with_code,
                     "unified_credit_code",
-                    " 91310101ma02xyz789 ",
+                    "91310101MA02XYZ789",
                 ),
             ),
         )
+        name_lock = identity_locks.get(identity_key=name_identity_key)
+        ingest_evidence(
+            without_code,
+            (self._candidate(without_code, "name", name),),
+        )
+
+        reused_name_lock = identity_locks.get(identity_key=name_identity_key)
+        self.assertEqual(reused_name_lock.pk, name_lock.pk)
+        self.assertEqual(EnterpriseIdentityLock.objects.count(), 2)
+
+    def test_conflicting_credit_codes_share_the_name_lock(self):
+        name = "上海星河科技有限公司"
+        for index, credit_code in enumerate(
+            ("91310101MA02XYZ789", "91310101MA02XYZ780")
+        ):
+            document = self._document(content=f"conflict-{index}".encode())
+            ingest_evidence(
+                document,
+                (
+                    self._candidate(document, "name", name),
+                    self._candidate(
+                        document,
+                        "unified_credit_code",
+                        credit_code,
+                    ),
+                ),
+            )
 
         self.assertEqual(
-            list(
+            set(
                 EnterpriseIdentityLock.objects.values_list(
                     "identity_key",
                     flat=True,
                 )
             ),
-            ["credit_code:91310101MA02XYZ789"],
+            {
+                "credit_code:91310101MA02XYZ780",
+                "credit_code:91310101MA02XYZ789",
+                f"name:{name}",
+            },
         )
 
     def test_candidate_profiles_are_filtered_before_row_locking(self):
@@ -632,6 +710,80 @@ class EvidencePipelineTests(TestCase):
 
         self.assertFalse(SourceDocument.objects.exists())
         self.assertFalse(EnterpriseProfile.objects.exists())
+
+    def test_nested_non_finite_numbers_reject_before_persistence(self):
+        invalid_values = (
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            Decimal("NaN"),
+            Decimal("Infinity"),
+            Decimal("-Infinity"),
+        )
+
+        for location in ("value", "candidate_metadata", "document_metadata"):
+            for index, invalid_value in enumerate(invalid_values):
+                with self.subTest(location=location, value=invalid_value):
+                    nested_value = {"items": [{"numbers": {invalid_value}}]}
+                    document_metadata = (
+                        nested_value if location == "document_metadata" else {}
+                    )
+                    document = self._document(
+                        content=f"non-finite-{location}-{index}".encode(),
+                        metadata=document_metadata,
+                    )
+                    candidates = ()
+                    if location != "document_metadata":
+                        candidate_value = (
+                            nested_value if location == "value" else "valid"
+                        )
+                        candidate_metadata = {}
+                        if location == "candidate_metadata":
+                            candidate_metadata = nested_value
+                        candidates = (
+                            FieldCandidate(
+                                source_key=document.source_key,
+                                source_url=document.source_url,
+                                observed_at=document.observed_at,
+                                field_name="custom_field",
+                                value=candidate_value,
+                                metadata=candidate_metadata,
+                            ),
+                        )
+
+                    with self.assertRaises(InvalidSourceData):
+                        ingest_evidence(document, candidates)
+
+        self.assertFalse(SourceDocument.objects.exists())
+        self.assertFalse(EnterpriseProfile.objects.exists())
+        self.assertFalse(FieldEvidence.objects.exists())
+
+    def test_non_string_source_record_keys_reject_before_persistence(self):
+        cases = (
+            ("explicit", 123),
+            ("explicit", 0),
+            ("metadata", 123),
+            ("metadata", 0),
+        )
+
+        for index, (source, invalid_value) in enumerate(cases):
+            with self.subTest(source=source, value=invalid_value):
+                document = self._document(
+                    content=f"source-record-key-{index}".encode(),
+                    metadata=(
+                        {"source_record_key": invalid_value}
+                        if source == "metadata"
+                        else {}
+                    ),
+                )
+                kwargs = {}
+                if source == "explicit":
+                    kwargs["source_record_key"] = invalid_value
+
+                with self.assertRaises(InvalidSourceData):
+                    ingest_evidence(document, (), **kwargs)
+
+        self.assertFalse(SourceDocument.objects.exists())
 
     def test_confidence_helper_defensively_rejects_invalid_values(self):
         for confidence in (

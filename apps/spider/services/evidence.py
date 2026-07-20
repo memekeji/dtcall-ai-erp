@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -64,10 +65,16 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise InvalidSourceData("JSON values must contain finite numbers")
         return str(value)
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise InvalidSourceData("JSON values must contain finite numbers")
+        return value
+    if value is None or isinstance(value, (bool, int, str)):
         return value
     return str(value)
 
@@ -143,26 +150,44 @@ def _identity(candidates: Iterable[FieldCandidate]) -> dict[str, Any]:
     return values
 
 
-def _identity_lock_key(identity: Mapping[str, Any]) -> str:
+def _identity_lock_keys(identity: Mapping[str, Any]) -> tuple[str, ...]:
+    identity_keys = set()
     credit_code = normalize_credit_code(identity.get("unified_credit_code"))
     if credit_code:
-        return f"credit_code:{credit_code}"
+        identity_keys.add(f"credit_code:{credit_code}")
+    filing_domain = normalize_domain(identity.get("filing_domain"))
+    if filing_domain:
+        identity_keys.add(f"domain:{filing_domain}")
     normalized_name = normalize_company_name(identity.get("name"))
     if normalized_name:
-        return f"name:{normalized_name}"
-    return ""
+        identity_keys.add(f"name:{normalized_name}")
+    return tuple(sorted(identity_keys))
 
 
 def _lock_enterprise_identity(identity: Mapping[str, Any]) -> None:
-    identity_key = _identity_lock_key(identity)
-    if not identity_key:
-        return
-    identity_hash = hashlib.sha256(identity_key.encode("utf-8")).hexdigest()
-    identity_lock, _ = EnterpriseIdentityLock.objects.get_or_create(
-        identity_hash=identity_hash,
-        defaults={"identity_key": identity_key},
-    )
-    EnterpriseIdentityLock.objects.select_for_update().get(pk=identity_lock.pk)
+    for identity_key in _identity_lock_keys(identity):
+        encoded_key = identity_key.encode("utf-8")
+        identity_hash = hashlib.sha256(encoded_key).hexdigest()
+        identity_lock, _ = EnterpriseIdentityLock.objects.get_or_create(
+            identity_hash=identity_hash,
+            defaults={"identity_key": identity_key},
+        )
+        locked_rows = EnterpriseIdentityLock.objects.select_for_update()
+        locked_rows.get(pk=identity_lock.pk)
+
+
+def _source_record_key(
+    fetched_document: FetchedDocument,
+    explicit_key: Any,
+) -> str:
+    if not isinstance(explicit_key, str):
+        raise InvalidSourceData("source_record_key must be a string")
+    metadata_key = fetched_document.metadata.get("source_record_key", "")
+    if not isinstance(metadata_key, str):
+        raise InvalidSourceData(
+            "metadata source_record_key must be a string",
+        )
+    return explicit_key.strip() or metadata_key.strip()
 
 
 def _potential_profiles(identity: Mapping[str, Any]):
@@ -246,11 +271,7 @@ def ingest_evidence(
     candidates = tuple(candidates)
     content_hash = _content_hash(fetched_document)
     _validate_candidates(fetched_document, candidates)
-    source_record_key = (
-        source_record_key
-        or fetched_document.metadata.get("source_record_key", "")
-        or ""
-    ).strip()
+    source_record_key = _source_record_key(fetched_document, source_record_key)
 
     document_values = {
         "source_key": fetched_document.source_key,
