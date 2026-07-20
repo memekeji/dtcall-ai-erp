@@ -7,6 +7,7 @@ from uuid import uuid4
 from django.core.exceptions import FieldDoesNotExist
 from django.db import (
     IntegrityError,
+    OperationalError,
     close_old_connections,
     connection,
     transaction,
@@ -24,6 +25,7 @@ from apps.spider.models import (
     FieldEvidence,
     SourceDocument,
 )
+from apps.spider.services import public_pool as public_pool_service
 from apps.spider.services.public_pool import import_qualified_profile
 from apps.spider.services.qualification import (
     evaluate_qualification,
@@ -55,6 +57,9 @@ class QualificationFixtureMixin:
         status=SourceDocument.Status.EXTRACTED,
         candidates=None,
         source_url=None,
+        confidence=0.9,
+        is_conflicting=False,
+        is_current=True,
     ):
         source_url = source_url or f"https://example.com/{uuid4().hex}"
         observed_at = timezone.now()
@@ -72,7 +77,10 @@ class QualificationFixtureMixin:
             document=document,
             field_name="name",
             field_value=profile.name,
+            confidence=confidence,
             observed_at=observed_at,
+            is_conflicting=is_conflicting,
+            is_current=is_current,
         )
         return document
 
@@ -97,9 +105,7 @@ class QualificationFixtureMixin:
             "email": "",
             "type": EnterpriseContact.Type.SALES,
             "public_purpose": "官网公开销售咨询",
-            "verification_status": (
-                EnterpriseContact.VerificationStatus.VERIFIED
-            ),
+            "verification_status": (EnterpriseContact.VerificationStatus.VERIFIED),
         }
         values.update(overrides)
         return EnterpriseContact.objects.create(**values)
@@ -178,6 +184,43 @@ class ContactFormCompatibilityTests(TestCase):
 
 
 class QualificationDecisionTests(QualificationFixtureMixin, TestCase):
+    def test_sources_require_quality_evidence_or_validated_public_contact(self):
+        profile = self.create_profile()
+        self.create_document(
+            profile,
+            "registry-public",
+            confidence=0.8,
+            is_current=False,
+        )
+        self.create_document(profile, "registry-public", confidence=0.7)
+        self.create_document(profile, "icp-public", confidence=0.49)
+        self.create_document(
+            profile,
+            "tender-public",
+            confidence=0.9,
+            is_conflicting=True,
+        )
+        self.create_document(
+            profile,
+            "recruitment-public",
+            status=SourceDocument.Status.REJECTED,
+            confidence=0.9,
+        )
+        contact_document = self.create_document(
+            profile,
+            "website",
+            confidence=0.1,
+        )
+        self.create_enterprise_contact(
+            profile,
+            source_document=contact_document,
+        )
+
+        decision = evaluate_qualification(profile)
+
+        self.assertEqual(decision.independent_source_count, 2)
+        self.assertTrue(decision.qualified)
+
     def test_core_threshold_requires_all_seven_non_blank_fields(self):
         profile = self.create_profile(business_scope="   ")
         self.create_document(profile, "registry-public")
@@ -466,6 +509,47 @@ class ContactAdmissionTests(QualificationFixtureMixin, TestCase):
         decision = evaluate_qualification(profile)
         self.assertEqual(decision.verified_contact_count, 1)
 
+    def test_tender_email_only_requires_matching_profile_domain(self):
+        candidate = {
+            "field_name": "public_contact",
+            "value": {"name": "采购", "phone": "", "email": "bid@vendor.cn"},
+            "source_url": "https://tender.example.com/notices/1",
+            "observed_at": timezone.now().isoformat(),
+        }
+        no_domain = self.create_profile()
+        self.create_document(
+            no_domain,
+            "tender-public",
+            candidates=[candidate],
+            source_url=candidate["source_url"],
+        )
+
+        contact = materialize_public_contacts(no_domain)[0]
+
+        self.assertEqual(
+            contact.verification_status,
+            EnterpriseContact.VerificationStatus.UNVERIFIED,
+        )
+        self.assertEqual(evaluate_qualification(no_domain).verified_contact_count, 0)
+
+        matching_domain = self.create_profile(
+            name="域名匹配企业",
+            unified_credit_code="91310101MA01DOMAIN1",
+            filing_domain="vendor.cn",
+        )
+        matching_document = self.create_document(
+            matching_domain,
+            "tender-public",
+            candidates=[candidate],
+            source_url=candidate["source_url"],
+        )
+        matching_contact = materialize_public_contacts(matching_domain)[0]
+        self.assertEqual(matching_contact.source_document, matching_document)
+        self.assertEqual(
+            matching_contact.verification_status,
+            EnterpriseContact.VerificationStatus.VERIFIED,
+        )
+
     def test_contact_admission_rejects_all_invalid_candidates(
         self,
     ):
@@ -511,6 +595,70 @@ class ContactAdmissionTests(QualificationFixtureMixin, TestCase):
 
 
 class PublicPoolImportTests(QualificationFixtureMixin, TestCase):
+    def test_tax_number_customer_owned_by_other_profile_is_not_claimed(self):
+        occupied = Customer.objects.create(
+            name="已占用客户",
+            tax_num=self.core_values["unified_credit_code"],
+        )
+        self.create_profile(
+            name="其他企业",
+            unified_credit_code="91310101MA01OTHER1",
+            customer=occupied,
+        )
+        profile = self.create_profile()
+        self.make_qualified(profile)
+
+        imported = import_qualified_profile(profile)
+
+        self.assertNotEqual(imported.pk, occupied.pk)
+        profile.refresh_from_db()
+        self.assertEqual(profile.customer_id, imported.pk)
+
+    def test_source_contact_owned_by_other_customer_rolls_back_import(self):
+        profile = self.create_profile()
+        source = self.create_enterprise_contact(profile, "website")
+        self.create_document(profile, "registry-public")
+        other_customer = Customer.objects.create(name="其他客户")
+        Contact.objects.create(
+            customer=other_customer,
+            contact_person="已导入联系人",
+            phone=source.phone,
+            source_enterprise_contact=source,
+        )
+
+        with self.assertRaisesRegex(ValueError, "其他客户"):
+            import_qualified_profile(profile)
+
+        profile.refresh_from_db()
+        self.assertIsNone(profile.customer_id)
+        self.assertEqual(Customer.objects.count(), 1)
+
+    def test_stale_cas_loser_reuses_winner_without_orphan_customer(self):
+        stale_profile = self.create_profile()
+        winner = Customer.objects.create(name="并发赢家")
+        EnterpriseProfile.objects.filter(pk=stale_profile.pk).update(
+            customer=winner,
+        )
+
+        customer = public_pool_service._customer_for_profile(stale_profile)
+
+        self.assertEqual(customer.pk, winner.pk)
+        self.assertEqual(Customer.objects.count(), 1)
+        self.assertFalse(hasattr(public_pool_service, "_PROFILE_LOCKS"))
+
+    def test_sqlite_lock_is_retried_a_finite_number_of_times(self):
+        profile = self.create_profile()
+        winner = Customer.objects.create(name="重试成功客户")
+        with patch.object(
+            public_pool_service,
+            "_import_qualified_profile",
+            side_effect=[OperationalError("database is locked"), winner],
+        ) as operation:
+            customer = import_qualified_profile(profile.pk)
+
+        self.assertEqual(customer.pk, winner.pk)
+        self.assertEqual(operation.call_count, 2)
+
     def test_legacy_spider_email_only_contact_keeps_phone_empty(self):
         from apps.customer.views import SpiderTaskActionView
 
@@ -786,6 +934,12 @@ class CustomerContactMigrationTests(TransactionTestCase):
             phone="",
             email="manual@example.com",
         )
+        legacy_missing = contact_model.objects.create(
+            customer=customer,
+            contact_person="历史双空联系人",
+            phone="",
+            email=None,
+        )
 
         new_apps = self.migrate(self.migrate_to)
         migrated_contact_model = new_apps.get_model("customer", "Contact")
@@ -800,9 +954,27 @@ class CustomerContactMigrationTests(TransactionTestCase):
         self.assertIsNotNone(
             migrated_contact_model._meta.get_field("source_enterprise_contact"),
         )
+        migrated_legacy = migrated_contact_model.objects.get(pk=legacy_missing.pk)
+        self.assertEqual(migrated_legacy.phone, "")
+        self.assertIsNone(migrated_legacy.email)
+        self.assertTrue(migrated_legacy.legacy_missing_channel)
+        self.assertFalse(
+            migrated_contact_model._meta.get_field(
+                "legacy_missing_channel",
+            ).editable,
+        )
+        long_phone = migrated_contact_model.objects.create(
+            customer_id=customer.pk,
+            contact_person="超长电话联系人",
+            phone="12345678901234567890EXTRA",
+        )
 
         reverted_apps = self.migrate(self.migrate_from)
         reverted_contact_model = reverted_apps.get_model("customer", "Contact")
-        self.assertEqual(reverted_contact_model.objects.count(), 2)
+        self.assertEqual(reverted_contact_model.objects.count(), 4)
+        self.assertEqual(
+            reverted_contact_model.objects.get(pk=long_phone.pk).phone,
+            "12345678901234567890",
+        )
         with self.assertRaises(FieldDoesNotExist):
             reverted_contact_model._meta.get_field("source_enterprise_contact")

@@ -111,27 +111,17 @@ def validated_contact_channels(
     )
 
     source_url = (
-        contact.source_url
-        if contact.source_document.source_key == "website"
-        else ""
+        contact.source_url if contact.source_document.source_key == "website" else ""
     )
     website_domain = _website_domain(profile, source_url)
     email_result = (
-        validate_email(contact.email, website_domain or None)
-        if contact.email
-        else None
+        validate_email(contact.email, website_domain or None) if contact.email else None
     )
-    email = ""
-    if email_result and email_result.status == "verified":
-        email = email_result.normalized_value
-    elif (
-        email_result
-        and email_result.status != "invalid"
-        and not website_domain
-        and contact.verification_status
-        == EnterpriseContact.VerificationStatus.VERIFIED
-    ):
-        email = email_result.normalized_value
+    email = (
+        email_result.normalized_value
+        if email_result and email_result.status == "verified"
+        else ""
+    )
     return phone, email
 
 
@@ -149,11 +139,11 @@ def _validated_channels(
     email_result = (
         validate_email(
             email,
-            (
-                _website_domain(profile, document.source_url)
-                if document.source_key == "website"
-                else None
-            ),
+            _website_domain(
+                profile,
+                document.source_url if document.source_key == "website" else "",
+            )
+            or None,
         )
         if email
         else None
@@ -232,15 +222,12 @@ def _admitted_values(
     if channels is None:
         return None
     phone, email, defensively_verified = channels
-    if document.source_key == "website":
-        verification_status = (
-            EnterpriseContact.VerificationStatus.VERIFIED
-            if source_status == EnterpriseContact.VerificationStatus.VERIFIED
-            and defensively_verified
-            else EnterpriseContact.VerificationStatus.UNVERIFIED
-        )
-    else:
-        verification_status = EnterpriseContact.VerificationStatus.VERIFIED
+    verification_status = (
+        EnterpriseContact.VerificationStatus.VERIFIED
+        if source_status == EnterpriseContact.VerificationStatus.VERIFIED
+        and defensively_verified
+        else EnterpriseContact.VerificationStatus.UNVERIFIED
+    )
 
     return {
         "name": str(value.get("name") or "").strip(),
@@ -307,24 +294,30 @@ def materialize_public_contacts(
     return tuple(admitted)
 
 
-def _source_keys(profile: EnterpriseProfile) -> tuple[str, ...]:
+def _source_keys(
+    profile: EnterpriseProfile,
+    verified_public_contacts: tuple[EnterpriseContact, ...],
+) -> tuple[str, ...]:
     evidence_keys = profile.field_evidence.filter(
         document__status=SourceDocument.Status.EXTRACTED,
-    ).values_list("document__source_key", flat=True)
-    contact_keys = profile.enterprisecontacts.filter(
-        source_document__status=SourceDocument.Status.EXTRACTED,
-    ).values_list("source_document__source_key", flat=True)
+        confidence__gte=Decimal("0.5"),
+        is_conflicting=False,
+    ).order_by("document__source_key", "document_id")
+    evidence_keys = evidence_keys.values_list("document__source_key", flat=True)
+    contact_keys = sorted(
+        {contact.source_document.source_key for contact in verified_public_contacts},
+    )
     return tuple(dict.fromkeys((*evidence_keys, *contact_keys)))
 
 
-def marketable_contacts(
+def _verified_public_contacts(
     profile: EnterpriseProfile,
 ) -> tuple[EnterpriseContact, ...]:
     contacts = (
         profile.enterprisecontacts.filter(
             source_document__status=SourceDocument.Status.EXTRACTED,
             verification_status=EnterpriseContact.VerificationStatus.VERIFIED,
-            type__in=MARKETABLE_CONTACT_TYPES,
+            type__in=ADMISSIBLE_CONTACT_TYPES,
         )
         .exclude(
             source_url="",
@@ -339,6 +332,16 @@ def marketable_contacts(
         contact
         for contact in contacts
         if any(validated_contact_channels(profile, contact))
+    )
+
+
+def marketable_contacts(
+    profile: EnterpriseProfile,
+) -> tuple[EnterpriseContact, ...]:
+    return tuple(
+        contact
+        for contact in _verified_public_contacts(profile)
+        if contact.type in MARKETABLE_CONTACT_TYPES
     )
 
 
@@ -381,8 +384,13 @@ def evaluate_qualification(
         for field_name in CORE_FIELDS
     }
     core_completeness = sum(present_fields.values()) / len(CORE_FIELDS)
-    source_keys = _source_keys(profile)
-    admitted_contacts = list(marketable_contacts(profile))
+    verified_public_contacts = _verified_public_contacts(profile)
+    source_keys = _source_keys(profile, verified_public_contacts)
+    admitted_contacts = [
+        contact
+        for contact in verified_public_contacts
+        if contact.type in MARKETABLE_CONTACT_TYPES
+    ]
     verified_contact_count = len(admitted_contacts)
 
     missing_groups = [

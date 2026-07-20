@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from threading import Lock, RLock
+from time import sleep
 
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.db.models import Q
 
 from apps.customer.models import Contact, Customer
@@ -22,21 +22,14 @@ class ProfileNotQualified(ValueError):
     pass
 
 
-_PROFILE_LOCKS: dict[int, RLock] = {}
-_PROFILE_LOCKS_GUARD = Lock()
-
-
-def _profile_lock(profile_id: int) -> RLock:
-    with _PROFILE_LOCKS_GUARD:
-        return _PROFILE_LOCKS.setdefault(profile_id, RLock())
+class PublicPoolConflict(ValueError):
+    pass
 
 
 def _new_public_customer(profile: EnterpriseProfile) -> Customer:
     return Customer.objects.create(
         name=profile.name.strip(),
-        address=(
-            profile.operating_address or profile.registered_address
-        ).strip(),
+        address=(profile.operating_address or profile.registered_address).strip(),
         tax_address=profile.registered_address.strip(),
         tax_num=(profile.unified_credit_code or "").strip(),
         market=profile.business_scope.strip(),
@@ -61,14 +54,29 @@ def _customer_for_profile(profile: EnterpriseProfile) -> Customer:
             tax_num=credit_code,
             discard_time=0,
             delete_time=0,
+            enterprise_profile__isnull=True,
         )
     matching = list(compatible[:2])
-    customer = (
-        matching[0] if len(matching) == 1 else _new_public_customer(profile)
-    )
-    profile.customer = customer
-    profile.save(update_fields={"customer", "updated_at"})
-    return customer
+    created = len(matching) != 1
+    customer = _new_public_customer(profile) if created else matching[0]
+    claimed = EnterpriseProfile.objects.filter(
+        pk=profile.pk,
+        customer__isnull=True,
+    ).update(customer=customer)
+    if claimed:
+        profile.customer_id = customer.pk
+        return customer
+
+    if created:
+        customer.delete()
+    winner_id = EnterpriseProfile.objects.values_list(
+        "customer_id",
+        flat=True,
+    ).get(pk=profile.pk)
+    if winner_id is None:
+        raise PublicPoolConflict("企业档案认领发生冲突，请重试")
+    profile.customer_id = winner_id
+    return Customer.objects.select_for_update().get(pk=winner_id)
 
 
 def _safe_manual_match(
@@ -94,16 +102,9 @@ def _safe_manual_match(
     contact = matches[0]
     if contact.phone and phone:
         phone_result = validate_cn_phone(contact.phone)
-        if (
-            phone_result.status != "verified"
-            or phone_result.normalized_value != phone
-        ):
+        if phone_result.status != "verified" or phone_result.normalized_value != phone:
             return None
-    if (
-        contact.email
-        and email
-        and contact.email.casefold() != email.casefold()
-    ):
+    if contact.email and email and contact.email.casefold() != email.casefold():
         return None
     return contact
 
@@ -131,6 +132,8 @@ def _import_contact(
         .first()
     )
     if existing is not None:
+        if existing.customer_id != customer.pk:
+            raise PublicPoolConflict("来源联系人已关联其他客户")
         return existing
 
     phone, email = channels
@@ -165,9 +168,7 @@ def _import_contact(
 
 @transaction.atomic
 def _import_qualified_profile(profile_id: int) -> Customer:
-    locked_profile = EnterpriseProfile.objects.select_for_update().get(
-        pk=profile_id
-    )
+    locked_profile = EnterpriseProfile.objects.select_for_update().get(pk=profile_id)
     decision = evaluate_qualification(locked_profile)
     if not decision.qualified:
         raise ProfileNotQualified(
@@ -185,11 +186,21 @@ def _import_qualified_profile(profile_id: int) -> Customer:
 def import_qualified_profile(
     profile: EnterpriseProfile | int,
 ) -> Customer:
-    profile_id = (
-        profile.pk if isinstance(profile, EnterpriseProfile) else profile
-    )
-    with _profile_lock(profile_id):
-        return _import_qualified_profile(profile_id)
+    profile_id = profile.pk if isinstance(profile, EnterpriseProfile) else profile
+    for attempt in range(5):
+        try:
+            return _import_qualified_profile(profile_id)
+        except OperationalError as exc:
+            error_message = str(exc).casefold()
+            is_sqlite_lock = connection.vendor == "sqlite" and "locked" in error_message
+            if not is_sqlite_lock or attempt == 4:
+                raise
+            sleep(0.01 * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
-__all__ = ("ProfileNotQualified", "import_qualified_profile")
+__all__ = (
+    "ProfileNotQualified",
+    "PublicPoolConflict",
+    "import_qualified_profile",
+)

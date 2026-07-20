@@ -1,5 +1,7 @@
 from django.db import models
 from django.conf import settings
+from django.db.models.functions import Length, Trim
+from django.db.models.lookups import GreaterThan
 from apps.user.models import Admin
 
 
@@ -101,6 +103,11 @@ class Contact(models.Model):
     source_observed_at = models.DateTimeField(
         null=True, blank=True, verbose_name="来源采集时间"
     )
+    legacy_missing_channel = models.BooleanField(
+        default=False,
+        editable=False,
+        verbose_name="历史缺失联系渠道",
+    )
 
     class Meta:
         verbose_name = "客户联系人"
@@ -108,8 +115,9 @@ class Contact(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    ~models.Q(phone="")
-                    | (models.Q(email__isnull=False) & ~models.Q(email=""))
+                    models.Q(legacy_missing_channel=True)
+                    | GreaterThan(Length(Trim(models.F("phone"))), 0)
+                    | GreaterThan(Length(Trim(models.F("email"))), 0)
                 ),
                 name="customer_contact_phone_or_email",
             ),

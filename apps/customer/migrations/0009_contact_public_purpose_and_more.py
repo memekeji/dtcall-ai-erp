@@ -2,6 +2,32 @@
 
 import django.db.models.deletion
 from django.db import migrations, models
+from django.db.models.functions import Length, Substr, Trim
+from django.db.models.lookups import GreaterThan
+
+
+def mark_legacy_missing_channels(apps, schema_editor):
+    contact_model = apps.get_model("customer", "Contact")
+    missing_ids = []
+    for contact in contact_model.objects.only("pk", "phone", "email").iterator(
+        chunk_size=1000,
+    ):
+        if not (contact.phone or "").strip() and not (contact.email or "").strip():
+            missing_ids.append(contact.pk)
+        if len(missing_ids) == 1000:
+            contact_model.objects.filter(pk__in=missing_ids).update(
+                legacy_missing_channel=True,
+            )
+            missing_ids.clear()
+    if missing_ids:
+        contact_model.objects.filter(pk__in=missing_ids).update(
+            legacy_missing_channel=True,
+        )
+
+
+def truncate_phone_for_0008(apps, schema_editor):
+    contact_model = apps.get_model("customer", "Contact")
+    contact_model.objects.update(phone=Substr("phone", 1, 20))
 
 
 class Migration(migrations.Migration):
@@ -62,16 +88,26 @@ class Migration(migrations.Migration):
             name="phone",
             field=models.CharField(blank=True, max_length=100, verbose_name="联系电话"),
         ),
+        migrations.AddField(
+            model_name="contact",
+            name="legacy_missing_channel",
+            field=models.BooleanField(
+                default=False,
+                editable=False,
+                verbose_name="历史缺失联系渠道",
+            ),
+        ),
+        migrations.RunPython(
+            mark_legacy_missing_channels,
+            truncate_phone_for_0008,
+        ),
         migrations.AddConstraint(
             model_name="contact",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    models.Q(("phone", ""), _negated=True),
-                    models.Q(
-                        ("email__isnull", False),
-                        models.Q(("email", ""), _negated=True),
-                    ),
-                    _connector="OR",
+                condition=(
+                    models.Q(legacy_missing_channel=True)
+                    | GreaterThan(Length(Trim(models.F("phone"))), 0)
+                    | GreaterThan(Length(Trim(models.F("email"))), 0)
                 ),
                 name="customer_contact_phone_or_email",
             ),
