@@ -11,53 +11,51 @@ from .models import (
 
 class ContactForm(forms.ModelForm):
     contact_person = forms.CharField(
-        required=True,
+        required=False,
         widget=forms.TextInput(
-            attrs={
-                'class': 'layui-input',
-                'placeholder': '请输入联系人姓名'}))
-    phone = forms.CharField(required=True, widget=forms.TextInput(
-        attrs={'class': 'layui-input', 'placeholder': '请输入联系电话'}))
+            attrs={"class": "layui-input", "placeholder": "请输入联系人姓名"}
+        ),
+    )
+    phone = forms.CharField(
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "layui-input", "placeholder": "请输入联系电话"}
+        ),
+    )
 
     class Meta:
         model = Contact
-        fields = ['contact_person', 'phone', 'is_primary', 'position', 'email']
+        fields = ["contact_person", "phone", "is_primary", "position", "email"]
         widgets = {
-            'position': forms.TextInput(
-                attrs={
-                    'class': 'layui-input',
-                    'placeholder': '请输入职位'}),
-            'email': forms.EmailInput(
-                attrs={
-                    'class': 'layui-input',
-                    'placeholder': '请输入电子邮箱'}),
-            'is_primary': forms.HiddenInput(
-                attrs={
-                    'class': 'primary-contact-value'}),
+            "position": forms.TextInput(
+                attrs={"class": "layui-input", "placeholder": "请输入职位"}
+            ),
+            "email": forms.EmailInput(
+                attrs={"class": "layui-input", "placeholder": "请输入电子邮箱"}
+            ),
+            "is_primary": forms.HiddenInput(
+                attrs={"class": "primary-contact-value"}
+            ),
         }
 
     def clean_is_primary(self):
-        value = self.cleaned_data.get('is_primary')
+        value = self.cleaned_data.get("is_primary")
         # 检查值类型，如果是字符串则转换为布尔值，如果是布尔值则直接返回
         if isinstance(value, str):
-            return value.lower() == 'true'
+            return value.lower() == "true"
         return bool(value)
 
     def clean(self):
         cleaned_data = super().clean()
-        delete = cleaned_data.get('DELETE', False)
-        contact_person = cleaned_data.get('contact_person', '').strip()
-        phone = cleaned_data.get('phone', '').strip()
+        delete = cleaned_data.get("DELETE", False)
+        phone = cleaned_data.get("phone", "").strip()
+        email = (cleaned_data.get("email") or "").strip()
 
-        # 如果表单被标记为删除，或者联系人和电话都为空，则跳过验证
-        if delete or (not contact_person and not phone):
+        if delete:
             return cleaned_data
 
-        # 否则，执行正常的验证
-        if not contact_person:
-            self.add_error('contact_person', '这个字段是必须的')
-        if not phone:
-            self.add_error('phone', '这个字段是必须的')
+        if not phone and not email:
+            self.add_error(None, "联系电话或电子邮箱至少填写一项")
 
         return cleaned_data
 

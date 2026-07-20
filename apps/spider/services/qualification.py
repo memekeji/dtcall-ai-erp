@@ -99,6 +99,42 @@ def _website_domain(profile: EnterpriseProfile, source_url: str) -> str:
     return ""
 
 
+def validated_contact_channels(
+    profile: EnterpriseProfile,
+    contact: EnterpriseContact,
+) -> tuple[str, str]:
+    phone_result = validate_cn_phone(contact.phone) if contact.phone else None
+    phone = (
+        phone_result.normalized_value
+        if phone_result and phone_result.status == "verified"
+        else ""
+    )
+
+    source_url = (
+        contact.source_url
+        if contact.source_document.source_key == "website"
+        else ""
+    )
+    website_domain = _website_domain(profile, source_url)
+    email_result = (
+        validate_email(contact.email, website_domain or None)
+        if contact.email
+        else None
+    )
+    email = ""
+    if email_result and email_result.status == "verified":
+        email = email_result.normalized_value
+    elif (
+        email_result
+        and email_result.status != "invalid"
+        and not website_domain
+        and contact.verification_status
+        == EnterpriseContact.VerificationStatus.VERIFIED
+    ):
+        email = email_result.normalized_value
+    return phone, email
+
+
 def _validated_channels(
     profile: EnterpriseProfile,
     document: SourceDocument,
@@ -275,22 +311,29 @@ def _source_keys(profile: EnterpriseProfile) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*evidence_keys, *contact_keys)))
 
 
-def marketable_contacts(profile: EnterpriseProfile) -> QuerySet:
+def marketable_contacts(
+    profile: EnterpriseProfile,
+) -> tuple[EnterpriseContact, ...]:
     contacts = (
         profile.enterprisecontacts.filter(
             source_document__status=SourceDocument.Status.EXTRACTED,
             verification_status=EnterpriseContact.VerificationStatus.VERIFIED,
             type__in=MARKETABLE_CONTACT_TYPES,
         )
-        .exclude(phone="", email="")
         .exclude(
             source_url="",
         )
         .exclude(public_purpose="")
+        .select_related("source_document")
+        .order_by("pk")
     )
     for marker in INELIGIBLE_PURPOSE_MARKERS:
         contacts = contacts.exclude(public_purpose__icontains=marker)
-    return contacts
+    return tuple(
+        contact
+        for contact in contacts
+        if any(validated_contact_channels(profile, contact))
+    )
 
 
 def _ordered_connectors(
@@ -393,4 +436,5 @@ __all__ = (
     "evaluate_qualification",
     "marketable_contacts",
     "materialize_public_contacts",
+    "validated_contact_channels",
 )

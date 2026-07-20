@@ -12,9 +12,11 @@ from django.db import (
     transaction,
 )
 from django.db.migrations.executor import MigrationExecutor
+from django.template.loader import get_template
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
+from apps.customer.forms import ContactForm
 from apps.customer.models import Contact, Customer
 from apps.spider.models import (
     EnterpriseContact,
@@ -95,7 +97,9 @@ class QualificationFixtureMixin:
             "email": "",
             "type": EnterpriseContact.Type.SALES,
             "public_purpose": "官网公开销售咨询",
-            "verification_status": (EnterpriseContact.VerificationStatus.VERIFIED),
+            "verification_status": (
+                EnterpriseContact.VerificationStatus.VERIFIED
+            ),
         }
         values.update(overrides)
         return EnterpriseContact.objects.create(**values)
@@ -104,6 +108,60 @@ class QualificationFixtureMixin:
         self.create_document(profile, "registry-public")
         self.create_enterprise_contact(profile, "website")
         return evaluate_qualification(profile)
+
+
+class ContactFormCompatibilityTests(TestCase):
+    def test_email_only_contact_form_is_valid_without_name_or_phone(self):
+        form = ContactForm(
+            data={
+                "contact_person": "",
+                "phone": "",
+                "email": "sales@example.com",
+                "position": "",
+                "is_primary": "false",
+            },
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_contact_form_requires_phone_or_email(self):
+        form = ContactForm(
+            data={
+                "contact_person": "李经理",
+                "phone": "",
+                "email": "",
+                "position": "销售经理",
+                "is_primary": "false",
+            },
+        )
+
+        self.assertFalse(form.is_valid())
+
+    def test_dynamic_contact_template_does_not_require_name_or_phone(self):
+        source = get_template("customer/customer_form.html").template.source
+        dynamic_template = source.split("var newContactHtml =", 1)[1].split(
+            "// 创建临时元素",
+            1,
+        )[0]
+
+        self.assertNotIn(
+            '<label class="layui-form-label required-field">联系人</label>',
+            dynamic_template,
+        )
+        self.assertNotIn(
+            '<label class="layui-form-label required-field">联系电话</label>',
+            dynamic_template,
+        )
+        self.assertNotIn(
+            'name="contacts-' + "' + newIndex + '" + '-contact_person" '
+            'class="layui-input" required',
+            dynamic_template,
+        )
+        self.assertNotIn(
+            'name="contacts-' + "' + newIndex + '" + '-phone" '
+            'class="layui-input" required',
+            dynamic_template,
+        )
 
 
 class QualificationDecisionTests(QualificationFixtureMixin, TestCase):
@@ -223,6 +281,24 @@ class QualificationDecisionTests(QualificationFixtureMixin, TestCase):
 
         self.assertEqual(decision.verified_contact_count, 0)
         self.assertFalse(decision.qualified)
+
+    def test_verified_contact_with_unpublished_phone_does_not_qualify(self):
+        profile = self.create_profile()
+        self.create_document(profile, "registry-public")
+        self.create_enterprise_contact(
+            profile,
+            "website",
+            phone="未公开",
+            email="",
+        )
+
+        decision = evaluate_qualification(profile)
+
+        self.assertEqual(decision.verified_contact_count, 0)
+        self.assertFalse(decision.qualified)
+        with self.assertRaises(ValueError):
+            import_qualified_profile(profile)
+        self.assertFalse(Contact.objects.exists())
 
     def test_missing_groups_and_connectors_are_ordered_and_deduplicated(self):
         profile = self.create_profile(
@@ -486,6 +562,22 @@ class PublicPoolImportTests(QualificationFixtureMixin, TestCase):
         self.assertEqual(contacts[0].phone, "")
         self.assertEqual(contacts[0].email, "sales@example.com")
         self.assertNotIn("未公开", {contact.phone for contact in contacts})
+
+    def test_unpublished_phone_falls_back_to_verified_email_on_import(self):
+        profile = self.create_profile(website="https://example.com")
+        self.create_document(profile, "registry-public")
+        self.create_enterprise_contact(
+            profile,
+            "website",
+            phone="未公开",
+            email="Sales@Example.com",
+        )
+
+        customer = import_qualified_profile(profile)
+
+        imported = customer.contacts.get()
+        self.assertEqual(imported.phone, "")
+        self.assertEqual(imported.email, "sales@example.com")
 
     def test_private_purpose_contact_is_not_imported(self):
         profile = self.create_profile()
