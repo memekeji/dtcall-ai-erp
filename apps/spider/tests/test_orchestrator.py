@@ -20,7 +20,14 @@ from apps.spider.connectors.base import (
     SourceAccessRestricted,
     SourceRateLimited,
 )
+from apps.spider.connectors.icp_public import IcpPublicConnector
+from apps.spider.connectors.recruitment_public import (
+    RecruitmentPublicConnector,
+)
 from apps.spider.connectors.registry import ConnectorRegistry
+from apps.spider.connectors.registry_public import RegistryPublicConnector
+from apps.spider.connectors.tender_public import TenderPublicConnector
+from apps.spider.connectors.website import WebsiteConnector
 from apps.spider.models import (
     AcquisitionRun,
     AcquisitionStep,
@@ -34,8 +41,10 @@ from apps.spider.services.leases import (
     release_lease,
 )
 from apps.spider.services.orchestrator import (
+    DEFAULT_SOURCE_KEYS,
     AcquisitionOrchestrator,
     AcquisitionWorker,
+    build_default_registry,
 )
 
 
@@ -256,6 +265,27 @@ class LeaseTests(AcquisitionTestMixin, TestCase):
 
 
 class OrchestratorTests(AcquisitionTestMixin, TestCase):
+    def test_default_registry_explicitly_contains_all_default_sources(self):
+        expected = {
+            "registry-public": RegistryPublicConnector,
+            "icp-public": IcpPublicConnector,
+            "tender-public": TenderPublicConnector,
+            "recruitment-public": RecruitmentPublicConnector,
+            "website": WebsiteConnector,
+        }
+
+        with patch("httpx.Client.send") as send:
+            registry = build_default_registry()
+            connectors = {
+                key: registry.get(key) for key in DEFAULT_SOURCE_KEYS
+            }
+
+        self.assertEqual(set(DEFAULT_SOURCE_KEYS), set(expected))
+        self.assertEqual(set(connectors), set(expected))
+        for key, connector_type in expected.items():
+            self.assertIsInstance(connectors[key], connector_type)
+        send.assert_not_called()
+
     def test_bounded_batch_persists_cursor_and_document_step(self):
         connector = LocalConnector(candidates=5, next_cursor={"page": 2})
         run = self.create_run()
@@ -307,6 +337,108 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         self.orchestrator([connector]).process_run(run.pk, "worker-1")
 
         self.assertEqual(connector.discover_cursors, [{"page": 7}])
+
+    def _assert_expired_run_resumes_from_task_status(self, task_status):
+        task = self.create_task(status=task_status)
+        run = self.create_run(
+            task=task,
+            status=AcquisitionRun.Status.RUNNING,
+            lease_owner="expired-worker",
+            heartbeat_at=NOW - timedelta(minutes=2),
+            lease_expires_at=NOW - timedelta(seconds=1),
+        )
+        AcquisitionStep.objects.create(
+            run=run,
+            source_key="local",
+            status=AcquisitionStep.Status.COMPLETED,
+            stats={"processed": 1},
+            finished_at=NOW - timedelta(minutes=1),
+        )
+        self.claim(run, "replacement-worker")
+
+        self.orchestrator([LocalConnector()]).process_run(
+            run.pk,
+            "replacement-worker",
+        )
+
+        run.refresh_from_db()
+        task.refresh_from_db()
+        self.assertEqual(run.status, AcquisitionRun.Status.COMPLETED)
+        self.assertEqual(task.status, AcquisitionTask.Status.COMPLETED)
+        self.assertIn("qualification", run.stats)
+
+    def test_expired_run_resumes_from_enriching(self):
+        self._assert_expired_run_resumes_from_task_status(
+            AcquisitionTask.Status.ENRICHING,
+        )
+
+    def test_expired_run_resumes_from_qualifying(self):
+        self._assert_expired_run_resumes_from_task_status(
+            AcquisitionTask.Status.QUALIFYING,
+        )
+
+    def _assert_fetch_retry_preserves_queue(self, error):
+        clock = MutableClock()
+        failures = [error]
+
+        def fail_once(_candidate):
+            if failures:
+                raise failures.pop()
+
+        connector = LocalConnector(
+            candidates=3,
+            next_cursor={"page": 2},
+            fetch_callback=fail_once,
+        )
+        run = self.create_run()
+        orchestrator = self.orchestrator(
+            [connector],
+            clock,
+            batch_size=3,
+            retry_base_seconds=1,
+        )
+        self.claim(run, clock=clock)
+
+        orchestrator.process_run(run.pk, "worker-1")
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        pending_keys = [
+            value["source_record_key"]
+            for value in step.stats["pending_candidates"]
+        ]
+        self.assertEqual(
+            pending_keys,
+            ["company-0", "company-1", "company-2"],
+        )
+        self.assertEqual(step.stats["pending_next_cursor"], {"page": 2})
+
+        clock.current = step.next_run_at
+        self.claim(run, clock=clock)
+        orchestrator.process_run(run.pk, "worker-1")
+
+        step.refresh_from_db()
+        self.assertEqual(
+            connector.fetched_urls,
+            [
+                "https://local.test/company/0",
+                "https://local.test/company/0",
+                "https://local.test/company/1",
+                "https://local.test/company/2",
+            ],
+        )
+        self.assertEqual(step.cursor, {"page": 2})
+        self.assertNotIn("pending_candidates", step.stats)
+        self.assertNotIn("pending_next_cursor", step.stats)
+
+    def test_fetch_rate_limit_preserves_queue_and_next_cursor(self):
+        self._assert_fetch_retry_preserves_queue(
+            SourceRateLimited("slow down", retry_after="1"),
+        )
+
+    def test_fetch_retryable_error_preserves_queue_and_next_cursor(self):
+        self._assert_fetch_retry_preserves_queue(
+            RetryableSourceError("temporary outage"),
+        )
 
     def test_retryable_error_uses_exponential_backoff(self):
         connector = LocalConnector(
@@ -370,6 +502,106 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
             step.next_run_at,
             clock.current,
         )
+
+    def test_successful_batches_do_not_consume_retry_budget(self):
+        clock = MutableClock()
+
+        def fail_last(candidate):
+            if candidate.source_record_key == "company-2":
+                raise RetryableSourceError("last candidate unavailable")
+
+        connector = LocalConnector(
+            candidates=3,
+            fetch_callback=fail_last,
+        )
+        run = self.create_run()
+        orchestrator = self.orchestrator(
+            [connector],
+            clock,
+            batch_size=1,
+            max_retries=2,
+            retry_base_seconds=1,
+        )
+
+        for _batch in range(3):
+            self.claim(run, clock=clock)
+            orchestrator.process_run(run.pk, "worker-1")
+            step = AcquisitionStep.objects.get(run=run, source_key="local")
+            if step.next_run_at:
+                clock.current = step.next_run_at
+
+        self.assertEqual(step.attempt, 3)
+        self.assertEqual(step.stats["retry_attempts"], 1)
+        self.assertEqual(step.status, AcquisitionStep.Status.PENDING)
+
+        self.claim(run, clock=clock)
+        orchestrator.process_run(run.pk, "worker-1")
+
+        step.refresh_from_db()
+        self.assertEqual(step.stats["retry_attempts"], 2)
+        self.assertEqual(step.status, AcquisitionStep.Status.FAILED)
+
+    def test_successful_retry_resets_retry_attempts(self):
+        clock = MutableClock()
+        failures = [RetryableSourceError("temporary outage")]
+
+        def fail_once(_candidate):
+            if failures:
+                raise failures.pop()
+
+        connector = LocalConnector(candidates=1, fetch_callback=fail_once)
+        run = self.create_run()
+        orchestrator = self.orchestrator(
+            [connector],
+            clock,
+            retry_base_seconds=1,
+        )
+        self.claim(run, clock=clock)
+        orchestrator.process_run(run.pk, "worker-1")
+
+        step = AcquisitionStep.objects.get(run=run, source_key="local")
+        self.assertEqual(step.stats["retry_attempts"], 1)
+
+        clock.current = step.next_run_at
+        self.claim(run, clock=clock)
+        orchestrator.process_run(run.pk, "worker-1")
+
+        step.refresh_from_db()
+        self.assertEqual(step.status, AcquisitionStep.Status.COMPLETED)
+        self.assertEqual(step.stats["retry_attempts"], 0)
+
+    def test_disabled_list_mapping_does_not_create_step(self):
+        task = self.create_task()
+        task.source_config = {
+            "sources": [
+                {"key": "disabled", "enabled": False},
+                {"key": "local", "enabled": True},
+            ],
+        }
+        task.save(update_fields={"source_config", "updated_at"})
+        run = self.create_run(task=task)
+        self.claim(run)
+
+        self.orchestrator([LocalConnector()]).process_run(run.pk, "worker-1")
+
+        self.assertEqual(
+            list(run.steps.values_list("source_key", flat=True)),
+            ["local"],
+        )
+
+    def test_zero_enabled_sources_fail_without_immediate_reschedule(self):
+        task = self.create_task(sources=())
+        run = self.create_run(task=task)
+        self.claim(run)
+
+        self.orchestrator([LocalConnector()]).process_run(run.pk, "worker-1")
+
+        run.refresh_from_db()
+        task.refresh_from_db()
+        self.assertEqual(run.status, AcquisitionRun.Status.FAILED)
+        self.assertEqual(task.status, AcquisitionTask.Status.FAILED)
+        self.assertTrue(run.error)
+        self.assertIsNone(task.next_run_at)
 
     def test_cancel_request_stops_at_candidate_boundary(self):
         run = self.create_run()

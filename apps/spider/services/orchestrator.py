@@ -18,8 +18,13 @@ from apps.spider.connectors.base import (
     SourceAccessRestricted,
     SourceRateLimited,
 )
+from apps.spider.connectors.icp_public import IcpPublicConnector
+from apps.spider.connectors.recruitment_public import (
+    RecruitmentPublicConnector,
+)
 from apps.spider.connectors.registry import ConnectorRegistry
 from apps.spider.connectors.registry_public import RegistryPublicConnector
+from apps.spider.connectors.tender_public import TenderPublicConnector
 from apps.spider.connectors.website import WebsiteConnector
 from apps.spider.models import (
     AcquisitionRun,
@@ -46,7 +51,13 @@ from apps.spider.services.qualification import evaluate_qualification
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SOURCE_KEYS = ("registry-public", "website")
+DEFAULT_SOURCE_KEYS = (
+    "registry-public",
+    "icp-public",
+    "tender-public",
+    "recruitment-public",
+    "website",
+)
 TERMINAL_STEP_STATUSES = {
     AcquisitionStep.Status.COMPLETED,
     AcquisitionStep.Status.SKIPPED,
@@ -62,7 +73,22 @@ class AcquisitionCancelled(RuntimeError):
 def build_default_registry():
     return ConnectorRegistry(
         (
-            RegistryPublicConnector(),
+            RegistryPublicConnector(
+                production_url="https://www.gsxt.gov.cn/",
+                access_allowed=True,
+            ),
+            IcpPublicConnector(
+                production_url="https://beian.miit.gov.cn/",
+                access_allowed=True,
+            ),
+            TenderPublicConnector(
+                production_url="https://www.ccgp.gov.cn/",
+                access_allowed=True,
+            ),
+            RecruitmentPublicConnector(
+                production_url="https://job.mohrss.gov.cn/",
+                access_allowed=True,
+            ),
             WebsiteConnector(),
         )
     )
@@ -123,9 +149,17 @@ class AcquisitionOrchestrator:
 
     def _process_claimed_run(self, run_id: int, worker_id: str):
         run = AcquisitionRun.objects.select_related("task").get(pk=run_id)
+        resume_post_collection = run.task.status in {
+            AcquisitionTask.Status.ENRICHING,
+            AcquisitionTask.Status.QUALIFYING,
+        }
         self._start_task(run.task)
-        self._ensure_steps(run)
         self._raise_if_cancelled(run)
+
+        if resume_post_collection:
+            return self._finish_if_ready(run)
+
+        self._ensure_steps(run)
 
         steps = run.steps.order_by("pk")
         for step in steps:
@@ -158,6 +192,8 @@ class AcquisitionOrchestrator:
             raise ValueError("source_config.sources must be a list or mapping")
         result = []
         for item in configured:
+            if self._source_is_disabled(item):
+                continue
             key = item.get("key") if isinstance(item, Mapping) else item
             key = str(key or "").strip()
             if key and key not in result:
@@ -176,7 +212,11 @@ class AcquisitionOrchestrator:
             task.transition_to(AcquisitionTask.Status.PLANNING)
         if task.status == AcquisitionTask.Status.PLANNING:
             task.transition_to(AcquisitionTask.Status.RUNNING)
-        if task.status != AcquisitionTask.Status.RUNNING:
+        if task.status not in {
+            AcquisitionTask.Status.RUNNING,
+            AcquisitionTask.Status.ENRICHING,
+            AcquisitionTask.Status.QUALIFYING,
+        }:
             message = f"task {task.pk} cannot run from status {task.status}"
             raise RuntimeError(message)
 
@@ -261,7 +301,10 @@ class AcquisitionOrchestrator:
                 for value in pending_candidates:
                     restored.append(self._deserialize_candidate(value))
                 candidates = tuple(restored)
-                next_cursor = step.cursor or None
+                next_cursor = stats.pop(
+                    "pending_next_cursor",
+                    step.cursor or None,
+                )
                 count_discovered = False
             else:
                 candidates, next_cursor = connector.discover(
@@ -278,6 +321,7 @@ class AcquisitionOrchestrator:
                 worker_id,
                 stats,
                 count_discovered=count_discovered,
+                pending_next_cursor=next_cursor,
             )
         except AcquisitionCancelled:
             raise
@@ -300,10 +344,14 @@ class AcquisitionOrchestrator:
             return
 
         stats["circuit"] = {"state": "closed", "failures": 0}
+        stats["retry_attempts"] = 0
+        stats.pop("pending_candidates", None)
+        stats.pop("pending_next_cursor", None)
         if remaining:
             stats["pending_candidates"] = [
                 self._serialize_candidate(candidate) for candidate in remaining
             ]
+            stats["pending_next_cursor"] = _json_value(next_cursor)
         if next_cursor is None:
             step.cursor = {}
         else:
@@ -346,6 +394,7 @@ class AcquisitionOrchestrator:
         stats,
         *,
         count_discovered,
+        pending_next_cursor,
     ):
         queue = list(candidates)
         if count_discovered:
@@ -379,14 +428,32 @@ class AcquisitionOrchestrator:
                         not result.idempotent
                     )
             except SourceRateLimited:
+                queue.insert(0, candidate)
+                self._persist_pending_queue(
+                    stats,
+                    queue,
+                    pending_next_cursor,
+                )
                 raise
             except RetryableSourceError:
+                queue.insert(0, candidate)
+                self._persist_pending_queue(
+                    stats,
+                    queue,
+                    pending_next_cursor,
+                )
                 raise
             except (ConnectorError, ValueError, TypeError) as exc:
                 stats["failed"] = int(stats.get("failed", 0)) + 1
                 stats["last_candidate_error"] = str(exc)[:1000]
             processed_in_batch += 1
         return queue
+
+    def _persist_pending_queue(self, stats, candidates, next_cursor):
+        stats["pending_candidates"] = [
+            self._serialize_candidate(candidate) for candidate in candidates
+        ]
+        stats["pending_next_cursor"] = _json_value(next_cursor)
 
     @staticmethod
     def _serialize_candidate(candidate):
@@ -418,7 +485,9 @@ class AcquisitionOrchestrator:
     def _schedule_retry(self, step, stats, exc, *, retry_after=None):
         failures = int((stats.get("circuit") or {}).get("failures", 0)) + 1
         stats["retries"] = int(stats.get("retries", 0)) + 1
-        delay = self.retry_base_seconds * (2 ** max(0, step.attempt - 1))
+        retry_attempts = int(stats.get("retry_attempts", 0)) + 1
+        stats["retry_attempts"] = retry_attempts
+        delay = self.retry_base_seconds * (2 ** max(0, retry_attempts - 1))
         retry_after_seconds = self._retry_after_seconds(retry_after)
         if retry_after_seconds is not None:
             delay = max(delay, retry_after_seconds)
@@ -436,7 +505,7 @@ class AcquisitionOrchestrator:
 
         step.status = (
             AcquisitionStep.Status.FAILED
-            if step.attempt >= self.max_retries
+            if retry_attempts >= self.max_retries
             else AcquisitionStep.Status.PENDING
         )
         step.stats = stats
@@ -479,9 +548,25 @@ class AcquisitionOrchestrator:
 
     def _finish_if_ready(self, run):
         steps = tuple(run.steps.order_by("pk"))
-        if not steps or any(
-            step.status not in TERMINAL_STEP_STATUSES for step in steps
-        ):
+        if not steps:
+            now = self.clock()
+            error = "没有启用的采集源"
+            AcquisitionRun.objects.filter(pk=run.pk).update(
+                status=AcquisitionRun.Status.FAILED,
+                stats=self._aggregate_stats(steps),
+                error=error,
+                finished_at=now,
+                updated_at=now,
+            )
+            run.task.refresh_from_db()
+            run.task.transition_to(AcquisitionTask.Status.FAILED)
+            AcquisitionTask.objects.filter(pk=run.task_id).update(
+                next_run_at=None,
+                updated_at=now,
+            )
+            run.refresh_from_db()
+            return run
+        if any(step.status not in TERMINAL_STEP_STATUSES for step in steps):
             self._update_run_stats(run, steps)
             return run
 
