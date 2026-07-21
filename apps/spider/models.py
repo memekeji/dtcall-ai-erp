@@ -10,6 +10,15 @@ from django.db.models.lookups import GreaterThan
 from django.utils import timezone
 
 
+def validate_public_source_url(value, *, allow_blank=False):
+    rendered = str(value or "").strip()
+    if not rendered and allow_blank:
+        return
+    parsed = urlsplit(rendered)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValidationError("公开来源 URL 必须使用 http 或 https 协议。")
+
+
 class Company(models.Model):
     name = models.CharField(max_length=255, unique=True, verbose_name="企业名称")
     legal_person = models.CharField(
@@ -376,6 +385,7 @@ class SourceDocument(TimestampedModel):
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     def save(self, *args, **kwargs):
+        validate_public_source_url(self.source_url)
         self.identity_hash = self.build_identity_hash()
         if kwargs.get("update_fields") is not None:
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {
@@ -643,6 +653,7 @@ class EnterpriseRecord(TimestampedModel):
         ]
 
     def save(self, *args, **kwargs):
+        validate_public_source_url(self.source_url, allow_blank=True)
         normalized_key = (self.source_record_key or "").strip()
         self.source_record_key = normalized_key or None
         if kwargs.get("update_fields") is not None:

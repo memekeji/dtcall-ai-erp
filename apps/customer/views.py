@@ -15,11 +15,13 @@ from datetime import datetime, timedelta, date
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import models, transaction
-from django.db.models import Prefetch, Q, Count
+from django.db.models import Count, IntegerField, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
 from django.shortcuts import render, get_object_or_404
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.generic import (
@@ -33,6 +35,10 @@ from apps.common.cache_service import SystemCache
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
 from apps.system.config_service import config_service
+from apps.customer.access import (
+    count_unique_public_contacts,
+    visible_customer_queryset,
+)
 
 # 本地应用导入
 from .models import (
@@ -1203,23 +1209,14 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
     redirect_field_name = 'next'
     
     def get_queryset(self):
-        # 基础过滤：只返回未删除的客户
-        queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        queryset = Customer.objects.filter(delete_time=0).select_related(
+            'enterprise_profile'
         )
-        
-        return queryset
+        return visible_customer_queryset(
+            self.request.user,
+            queryset,
+            require_detail_permission=True,
+        )
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1265,6 +1262,81 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         context['contacts'] = self.object.contacts.all()
         context['follow_records'] = self.object.follow_records.all()[:10]  # 最近10条跟进记录
         context['orders'] = self.object.orders.filter(delete_time=0)[:5]  # 最近5个订单
+        try:
+            enterprise_profile = self.object.enterprise_profile
+        except ObjectDoesNotExist:
+            enterprise_profile = None
+        context['enterprise_profile'] = enterprise_profile
+        if enterprise_profile:
+            from apps.spider.models import (
+                EnterpriseCertificate,
+                EnterpriseContact,
+                EnterpriseDigitalProduct,
+                EnterpriseFiling,
+                EnterpriseFinancing,
+                EnterpriseIPAsset,
+                EnterpriseJobPosting,
+                EnterpriseKeyPerson,
+                EnterpriseNews,
+                EnterpriseShareholder,
+                EnterpriseTender,
+                FieldEvidence,
+            )
+
+            count_models = {
+                'contacts': EnterpriseContact,
+                'people': EnterpriseKeyPerson,
+                'shareholders': EnterpriseShareholder,
+                'tenders': EnterpriseTender,
+                'jobs': EnterpriseJobPosting,
+                'news': EnterpriseNews,
+                'ip_assets': EnterpriseIPAsset,
+                'filings': EnterpriseFiling,
+                'financing': EnterpriseFinancing,
+                'certificates': EnterpriseCertificate,
+                'digital_products': EnterpriseDigitalProduct,
+                'evidence': FieldEvidence,
+            }
+            count_annotations = {}
+            for key, record_model in count_models.items():
+                count_subquery = (
+                    record_model.objects.filter(profile_id=OuterRef('pk'))
+                    .values('profile_id')
+                    .annotate(total=Count('pk'))
+                    .values('total')[:1]
+                )
+                count_annotations[key] = Coalesce(
+                    Subquery(count_subquery, output_field=IntegerField()),
+                    Value(0),
+                )
+            profile_counts = type(enterprise_profile).objects.filter(
+                pk=enterprise_profile.pk
+            ).annotate(**count_annotations).values(*count_models).get()
+            context['enterprise_dossier_url'] = reverse(
+                'spider:enterprise_dossier', args=[self.object.id]
+            )
+            context['enterprise_dossier_counts'] = profile_counts
+            context['enterprise_contacts'] = (
+                enterprise_profile.enterprisecontacts.select_related(
+                    'source_document'
+                ).order_by('-confidence', '-observed_at')[:5]
+            )
+            from apps.spider.serializers import safe_public_url
+            evidence_rows = (
+                enterprise_profile.field_evidence.select_related('document')
+                .order_by('-observed_at', '-pk')[:5]
+            )
+            context['enterprise_evidence'] = [
+                {
+                    'field_name': evidence.field_name,
+                    'field_value': evidence.field_value,
+                    'evidence_snippet': evidence.evidence_snippet,
+                    'is_conflicting': evidence.is_conflicting,
+                    'source_key': evidence.document.source_key,
+                    'source_url': safe_public_url(evidence.document.source_url),
+                }
+                for evidence in evidence_rows
+            ]
         
         # 获取项目标准合同模块的合同数据，而不是独立的CustomerContract数据
         try:
@@ -1607,7 +1679,9 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
     def get(self, request):
         try:
             # 公海客户：没有归属人且未废弃的客户
-            queryset = Customer.objects.filter(delete_time=0, belong_uid=0, discard_time=0)
+            queryset = Customer.objects.select_related(
+                'customer_source', 'enterprise_profile'
+            ).filter(delete_time=0, belong_uid=0, discard_time=0)
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -1621,28 +1695,141 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
             end = start + limit
             
             total_count = queryset.count()
-            paginated_queryset = queryset[start:end]
+            paginated_queryset = list(queryset.order_by('-create_time', '-pk')[start:end])
+            customer_ids = [customer.id for customer in paginated_queryset]
+
+            from apps.spider.models import (
+                EnterpriseContact,
+                EnterpriseFinancing,
+                EnterpriseJobPosting,
+                EnterpriseNews,
+                EnterpriseTender,
+            )
+
+            verified_contact_rows = EnterpriseContact.objects.filter(
+                    profile__customer_id__in=customer_ids,
+                    verification_status=EnterpriseContact.VerificationStatus.VERIFIED,
+                ).exclude(
+                    type=EnterpriseContact.Type.RECRUITMENT
+                ).values_list(
+                    'profile__customer_id',
+                    'phone',
+                    'email',
+                    'name',
+                    'position',
+                )
+            contact_rows_by_customer = {
+                customer_id: [] for customer_id in customer_ids
+            }
+            for customer_id, phone, email, name, position in verified_contact_rows:
+                contact_rows_by_customer[customer_id].append(
+                    (phone, email, name, position)
+                )
+            verified_contact_counts = {
+                customer_id: count_unique_public_contacts(rows)
+                for customer_id, rows in contact_rows_by_customer.items()
+            }
+
+            business_signal_keys = {
+                customer_id: set() for customer_id in customer_ids
+            }
+            signal_queries = (
+                (
+                    'tender',
+                    EnterpriseTender.objects.filter(
+                        profile__customer_id__in=customer_ids
+                    ).values_list(
+                        'profile__customer_id',
+                        'project_name',
+                        'tender_date',
+                        'purchaser',
+                        'winning_bidder',
+                        'amount',
+                    ),
+                ),
+                (
+                    'job',
+                    EnterpriseJobPosting.objects.filter(
+                        profile__customer_id__in=customer_ids
+                    ).values_list(
+                        'profile__customer_id',
+                        'title',
+                        'location',
+                        'salary',
+                        'education',
+                        'experience',
+                        'status',
+                    ),
+                ),
+                (
+                    'news',
+                    EnterpriseNews.objects.filter(
+                        profile__customer_id__in=customer_ids
+                    ).values_list(
+                        'profile__customer_id',
+                        'title',
+                        'published_at',
+                        'sentiment',
+                        'risk_tag',
+                    ),
+                ),
+                (
+                    'financing',
+                    EnterpriseFinancing.objects.filter(
+                        profile__customer_id__in=customer_ids
+                    ).values_list(
+                        'profile__customer_id',
+                        'round',
+                        'financing_date',
+                        'amount',
+                        'investor_name',
+                    ),
+                ),
+            )
+            for signal_type, rows in signal_queries:
+                for row in rows:
+                    customer_id, *identity_values = row
+                    identity = tuple(
+                        str(value or '').strip().casefold()
+                        for value in identity_values
+                    )
+                    business_signal_keys[customer_id].add(
+                        (signal_type, *identity)
+                    )
+            business_signal_counts = {
+                customer_id: len(identities)
+                for customer_id, identities in business_signal_keys.items()
+            }
+
+            grades = {
+                grade.id: grade.title
+                for grade in CustomerGrade.objects.filter(
+                    id__in={customer.grade_id for customer in paginated_queryset if customer.grade_id}
+                )
+            }
+            primary_contacts = {}
+            for contact in Contact.objects.filter(
+                    customer_id__in=customer_ids,
+                    is_primary=True,
+                ).order_by('customer_id', 'pk'):
+                primary_contacts.setdefault(contact.customer_id, contact)
             
             data = []
             for customer in paginated_queryset:
                 # 获取客户等级名称
-                grade_name = ''
-                if customer.grade_id > 0:
-                    try:
-                        from apps.customer.models import CustomerGrade
-                        grade = CustomerGrade.objects.filter(id=customer.grade_id).first()
-                        grade_name = grade.title if grade else ''
-                    except:
-                        pass
+                grade_name = grades.get(customer.grade_id, '')
                 
                 # 获取客户来源名称
                 source_name = customer.customer_source.title if customer.customer_source else ''
                 
                 # 获取主要联系人
-                from apps.customer.models import Contact
-                primary_contact = Contact.objects.filter(customer=customer, is_primary=True).first()
+                primary_contact = primary_contacts.get(customer.id)
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 contact_phone = primary_contact.phone if primary_contact else ''
+                try:
+                    profile = customer.enterprise_profile
+                except ObjectDoesNotExist:
+                    profile = None
                 
                 data.append({
                     'id': customer.id,
@@ -1661,6 +1848,17 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                     'remark': customer.remark[:50] + '...' if customer.remark and len(customer.remark) > 50 else customer.remark,
                     'create_time': customer.create_time.strftime('%Y-%m-%d %H:%M:%S') if customer.create_time else '',
                     'tax_num': customer.tax_num,
+                    'dossier_completeness': float(profile.completeness) if profile else 0.0,
+                    'dossier_confidence': float(profile.confidence) if profile else 0.0,
+                    'verified_contact_count': verified_contact_counts.get(customer.id, 0),
+                    'business_signal_count': business_signal_counts.get(customer.id, 0),
+                    'dossier_last_refreshed_at': (
+                        profile.last_refreshed_at.strftime('%Y-%m-%d %H:%M:%S')
+                        if profile and profile.last_refreshed_at else ''
+                    ),
+                    'enterprise_dossier_url': reverse(
+                        'spider:enterprise_dossier', args=[customer.id]
+                    ) if profile else '',
                 })
             
             return JsonResponse({
@@ -6105,5 +6303,3 @@ def order_field_form(request, pk=None):
         'customer:order_field_list',
         pk
     )
-
-

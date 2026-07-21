@@ -8,7 +8,8 @@ from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
 
-from apps.customer.models import SpiderTask
+from apps.customer.access import visible_customer_queryset
+from apps.customer.models import Customer, SpiderTask
 from apps.spider.forms import AcquisitionTargetForm
 from apps.spider.models import (
     AcquisitionRun,
@@ -18,6 +19,7 @@ from apps.spider.models import (
     EnterpriseProfile,
     SourceCircuitState,
 )
+from apps.spider.serializers import SECTION_CONFIG, serialize_dossier
 
 
 ACTIVE_TASK_STATUSES = {
@@ -32,6 +34,53 @@ RETRYABLE_TASK_STATUSES = {
     AcquisitionTask.Status.PARTIAL,
     AcquisitionTask.Status.CANCELLED,
 }
+
+
+class EnterpriseDossierView(LoginRequiredMixin, View):
+    login_url = "/user/login/"
+    redirect_field_name = "next"
+
+    def get(self, request, customer_id):
+        customer = visible_customer_queryset(
+            request.user,
+            Customer.objects.filter(delete_time=0),
+            require_detail_permission=True,
+        ).filter(pk=customer_id).first()
+        if customer is None:
+            raise Http404("客户不存在或无权访问")
+        try:
+            profile = customer.enterprise_profile
+        except EnterpriseProfile.DoesNotExist as exc:
+            raise Http404("企业档案尚未建立") from exc
+
+        selected_section = request.GET.get("section") or None
+        valid_sections = {*SECTION_CONFIG, "evidence"}
+        if selected_section and selected_section not in valid_sections:
+            return JsonResponse(
+                {"code": 1, "msg": "未知的档案分组"},
+                status=400,
+            )
+        try:
+            page = max(1, int(request.GET.get("page", 1)))
+            limit = max(1, min(int(request.GET.get("limit", 20)), 100))
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"code": 1, "msg": "分页参数无效"},
+                status=400,
+            )
+        return JsonResponse(
+            {
+                "code": 0,
+                "msg": "",
+                "data": serialize_dossier(
+                    profile,
+                    selected_section=selected_section,
+                    page=page,
+                    limit=limit,
+                ),
+            },
+            json_dumps_params={"ensure_ascii": False},
+        )
 
 
 def _task_name(target):

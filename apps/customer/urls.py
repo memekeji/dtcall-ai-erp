@@ -3,6 +3,11 @@ from . import views, ai_views
 from apps.spider import views as spider_views
 
 app_name = 'customer'
+customer_detail_view = views.CustomerDetailView.as_view()
+customer_detail_view.permission_required = (
+    'user.view_customer_detail',
+    'user.view_public_customer_detail',
+)
 urlpatterns = [
     # 客户管理路由
     path('', views.CustomerListView.as_view(), name='customer_list'),
@@ -25,7 +30,7 @@ urlpatterns = [
         name='customer_edit'),
     path(
         'detail/<int:pk>/',
-        views.CustomerDetailView.as_view(),
+        customer_detail_view,
         name='customer_detail'),
     path(
         'detail-api/<int:pk>/',

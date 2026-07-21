@@ -190,6 +190,80 @@
         .timeline-content {
             margin-top: 5px;
         }
+        .dossier-summary {
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            background: #fff;
+        }
+        .dossier-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 15px 18px;
+            border-bottom: 1px solid #edf2f7;
+        }
+        .dossier-header .section-title { margin-bottom: 0; }
+        .dossier-metrics {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(120px, 1fr));
+            border-bottom: 1px solid #edf2f7;
+        }
+        .dossier-metric {
+            padding: 14px 18px;
+            border-right: 1px solid #edf2f7;
+        }
+        .dossier-metric:last-child { border-right: 0; }
+        .dossier-metric-label { color: #64748b; font-size: 12px; }
+        .dossier-metric-value { margin-top: 5px; color: #172033; font-size: 18px; font-weight: 600; }
+        .dossier-identity {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0;
+            padding: 4px 18px 14px;
+        }
+        .dossier-field { padding: 10px 12px 8px 0; min-width: 0; }
+        .dossier-field-label { display: block; color: #64748b; font-size: 12px; margin-bottom: 4px; }
+        .dossier-field-value { display: block; color: #1f2937; word-break: break-word; }
+        .dossier-group-counts {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 0 18px 16px;
+        }
+        .dossier-provenance {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            padding: 0 18px 18px;
+        }
+        .dossier-source-row {
+            border-top: 1px solid #edf2f7;
+            padding-top: 10px;
+            min-width: 0;
+        }
+        .dossier-source-row a { word-break: break-all; }
+        .dossier-browser {
+            display: none;
+            border-top: 1px solid #edf2f7;
+            padding: 16px 18px 18px;
+            background: #fbfdff;
+        }
+        .dossier-browser.is-open { display: block; }
+        .dossier-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+        .dossier-tab.is-active { color: #fff; background: #1677ff; border-color: #1677ff; }
+        .dossier-browser-table { width: 100%; overflow-x: auto; }
+        .dossier-browser-table table { min-width: 620px; }
+        .dossier-browser-table a { word-break: break-all; }
+        .dossier-browser-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; color: #64748b; }
+        @media (max-width: 768px) {
+            .dossier-header { align-items: flex-start; flex-direction: column; }
+            .dossier-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .dossier-metric:nth-child(2) { border-right: 0; }
+            .dossier-metric:nth-child(-n+2) { border-bottom: 1px solid #edf2f7; }
+            .dossier-identity, .dossier-provenance { grid-template-columns: 1fr; }
+        }
     </style>
 </head>
 <body>
@@ -226,6 +300,99 @@
                 </div>
             </div>
         </div>
+
+        {% if enterprise_profile %}
+        <section class="dossier-summary" aria-labelledby="enterprise-dossier-title">
+            <div class="dossier-header">
+                <div class="section-title" id="enterprise-dossier-title">企业全景档案</div>
+                <button type="button" class="layui-btn layui-btn-sm layui-btn-primary" onclick="openEnterpriseDossier()">
+                    <i class="layui-icon layui-icon-read"></i> 企业档案来源证据
+                </button>
+            </div>
+            <div class="dossier-metrics">
+                <div class="dossier-metric">
+                    <div class="dossier-metric-label">企业完整度</div>
+                    <div class="dossier-metric-value">{% widthratio enterprise_profile.completeness 1 100 %}%</div>
+                </div>
+                <div class="dossier-metric">
+                    <div class="dossier-metric-label">数据可信度</div>
+                    <div class="dossier-metric-value">{% widthratio enterprise_profile.confidence 1 100 %}%</div>
+                </div>
+                <div class="dossier-metric">
+                    <div class="dossier-metric-label">公开联系人</div>
+                    <div class="dossier-metric-value">{{ enterprise_dossier_counts.contacts }}</div>
+                </div>
+                <div class="dossier-metric">
+                    <div class="dossier-metric-label">最后刷新</div>
+                    <div class="dossier-metric-value" style="font-size: 14px;">{{ enterprise_profile.last_refreshed_at|date:"Y-m-d H:i"|default:"待刷新" }}</div>
+                </div>
+            </div>
+            <div class="dossier-identity">
+                <div class="dossier-field"><span class="dossier-field-label">法定代表人</span><span class="dossier-field-value">{{ enterprise_profile.legal_person|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">统一社会信用代码</span><span class="dossier-field-value">{{ enterprise_profile.unified_credit_code|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">成立日期</span><span class="dossier-field-value">{{ enterprise_profile.establishment_date|date:"Y-m-d"|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">注册资本</span><span class="dossier-field-value">{{ enterprise_profile.registered_capital|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">国标行业</span><span class="dossier-field-value">{{ enterprise_profile.industry_name|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">企业规模 / 参保人数</span><span class="dossier-field-value">{{ enterprise_profile.company_size|default:"未公开" }} / {{ enterprise_profile.insured_employee_count|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">备案域名</span><span class="dossier-field-value">{{ enterprise_profile.filing_domain|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">纳税人资质</span><span class="dossier-field-value">{{ enterprise_profile.taxpayer_qualification|default:"未公开" }}</span></div>
+                <div class="dossier-field"><span class="dossier-field-label">注册地址</span><span class="dossier-field-value">{{ enterprise_profile.registered_address|default:"未公开" }}</span></div>
+            </div>
+            <div class="dossier-group-counts" aria-label="档案分组数量">
+                <span class="layui-badge-rim">股东 {{ enterprise_dossier_counts.shareholders }}</span>
+                <span class="layui-badge-rim">主要人员 {{ enterprise_dossier_counts.people }}</span>
+                <span class="layui-badge-rim">招投标 {{ enterprise_dossier_counts.tenders }}</span>
+                <span class="layui-badge-rim">招聘 {{ enterprise_dossier_counts.jobs }}</span>
+                <span class="layui-badge-rim">新闻舆情 {{ enterprise_dossier_counts.news }}</span>
+                <span class="layui-badge-rim">知识产权 {{ enterprise_dossier_counts.ip_assets }}</span>
+                <span class="layui-badge-rim">网站备案 {{ enterprise_dossier_counts.filings }}</span>
+                <span class="layui-badge-rim">投融资 {{ enterprise_dossier_counts.financing }}</span>
+                <span class="layui-badge-rim">资质证书 {{ enterprise_dossier_counts.certificates }}</span>
+                <span class="layui-badge-rim">数字产品 {{ enterprise_dossier_counts.digital_products }}</span>
+            </div>
+            {% if enterprise_evidence %}
+            <div class="dossier-provenance">
+                {% for evidence in enterprise_evidence %}
+                <div class="dossier-source-row">
+                    <strong>{{ evidence.field_name }}</strong>
+                    {% if evidence.is_conflicting %}<span class="layui-badge layui-bg-orange">存在冲突</span>{% endif %}
+                    <div>{{ evidence.evidence_snippet|default:evidence.field_value }}</div>
+                    {% if evidence.source_url %}
+                    <a href="{{ evidence.source_url }}" target="_blank" rel="noopener">{{ evidence.source_key }} · 查看公开来源</a>
+                    {% else %}
+                    <span class="layui-text">{{ evidence.source_key }} · 来源链接不可用</span>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <div class="dossier-browser" id="enterprise-dossier-browser" aria-live="polite">
+                <div class="dossier-tabs" id="enterprise-dossier-tabs">
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab is-active" data-section="contacts">联系人</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="people">主要人员</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="shareholders">股东</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="tenders">招投标</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="jobs">招聘</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="news">新闻舆情</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="ip_assets">知识产权</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="filings">网站备案</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="financing">投融资</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="certificates">资质证书</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="digital_products">数字产品</button>
+                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary dossier-tab" data-section="evidence">来源证据</button>
+                </div>
+                <div id="enterprise-dossier-browser-status" class="layui-text">正在加载档案...</div>
+                <div id="enterprise-dossier-browser-table" class="dossier-browser-table"></div>
+                <div class="dossier-browser-footer">
+                    <span id="enterprise-dossier-browser-page">第 1 页</span>
+                    <span>
+                        <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" id="enterprise-dossier-prev"><i class="layui-icon layui-icon-left"></i> 上一页</button>
+                        <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" id="enterprise-dossier-next">下一页 <i class="layui-icon layui-icon-right"></i></button>
+                    </span>
+                </div>
+            </div>
+        </section>
+        {% endif %}
 
         <div class="layui-row layui-col-space15">
             <!-- 左侧信息 -->
@@ -741,6 +908,114 @@
 
     <script src="/static/js/jquery.min.js"></script>
     <script src="/static/layui/layui.js"></script>
+    {% if enterprise_profile %}
+    <script>
+        (function() {
+            var browser = document.getElementById('enterprise-dossier-browser');
+            var status = document.getElementById('enterprise-dossier-browser-status');
+            var table = document.getElementById('enterprise-dossier-browser-table');
+            var pageLabel = document.getElementById('enterprise-dossier-browser-page');
+            var prev = document.getElementById('enterprise-dossier-prev');
+            var next = document.getElementById('enterprise-dossier-next');
+            var endpoint = '{{ enterprise_dossier_url|escapejs }}';
+            var activeSection = 'contacts';
+            var activePage = 1;
+            var activeData = {};
+            var labels = {
+                contacts: {name: '姓名', position: '职位', phone: '电话', email: '邮箱', verification_status: '验证状态', source_url: '公开来源'},
+                people: {name: '姓名', position: '职位', source_url: '公开来源'},
+                shareholders: {name: '股东姓名', ownership_ratio: '持股比例', subscribed_capital: '认缴额', source_url: '公开来源'},
+                tenders: {project_name: '项目名称', tender_date: '招投标日期', purchaser: '招采单位', winning_bidder: '中标单位', amount: '中标金额', source_url: '公开来源'},
+                jobs: {title: '招聘岗位', salary: '薪资', education: '学历', experience: '工作经验', location: '地区', source_url: '公开来源'},
+                news: {title: '标题', published_at: '发布日期', sentiment: '舆情倾向', risk_tag: '风险标签', source_url: '公开来源'},
+                ip_assets: {asset_type: '资产类型', name: '名称', registration_number: '登记号', status: '状态', source_url: '公开来源'},
+                filings: {website_name: '网站名称', domain: '备案域名', filing_number: '备案号', status: '状态', source_url: '公开来源'},
+                financing: {round: '融资轮次', financing_date: '融资日期', amount: '融资金额', investor_name: '投资方', source_url: '公开来源'},
+                certificates: {name: '证书名称', certificate_number: '证书编号', valid_from: '生效日期', valid_until: '有效期至', status: '状态', source_url: '公开来源'},
+                digital_products: {product_type: '产品类型', name: '名称', public_url: '公开链接', public_account: '公开账号', status: '状态', source_url: '公开来源'},
+                evidence: {field_name: '字段', field_value: '字段值', confidence: '置信度', is_conflicting: '冲突', source_key: '来源', source_url: '来源链接'}
+            };
+
+            function escapeHtml(value) {
+                return String(value === null || value === undefined ? '' : value)
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+            }
+
+            function renderValue(key, value) {
+                if (key === 'source_url' || key === 'public_url') {
+                    var url = String(value || '');
+                    return /^https?:\/\//i.test(url)
+                        ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">查看来源</a>'
+                        : '-';
+                }
+                if (key === 'is_conflicting') {
+                    return value ? '<span class="layui-badge layui-bg-orange">是</span>' : '否';
+                }
+                return escapeHtml(value === null || value === '' ? '-' : value);
+            }
+
+            function renderRows(section) {
+                var sectionData = activeData[section] || {items: [], page: 1, count: 0, has_next: false};
+                var schema = labels[section] || {};
+                var keys = Object.keys(schema);
+                var html = '<table class="layui-table" lay-size="sm"><thead><tr>';
+                keys.forEach(function(key) { html += '<th>' + escapeHtml(schema[key]) + '</th>'; });
+                html += '</tr></thead><tbody>';
+                if (!sectionData.items.length) {
+                    html += '<tr><td colspan="' + keys.length + '" style="text-align:center;color:#94a3b8;">暂无公开记录</td></tr>';
+                } else {
+                    sectionData.items.forEach(function(item) {
+                        html += '<tr>';
+                        keys.forEach(function(key) { html += '<td>' + renderValue(key, item[key]) + '</td>'; });
+                        html += '</tr>';
+                    });
+                }
+                html += '</tbody></table>';
+                table.innerHTML = html;
+                pageLabel.textContent = '第 ' + (sectionData.page || 1) + ' 页，共 ' + (sectionData.count || 0) + ' 条';
+                prev.disabled = (sectionData.page || 1) <= 1;
+                next.disabled = !sectionData.has_next;
+            }
+
+            function loadSection(section, page) {
+                activeSection = section;
+                activePage = page || 1;
+                status.textContent = '正在加载档案...';
+                fetch(endpoint + '?section=' + encodeURIComponent(section) + '&page=' + activePage + '&limit=20', {credentials: 'same-origin'})
+                    .then(function(response) {
+                        if (!response.ok) throw new Error('load failed');
+                        return response.json();
+                    })
+                    .then(function(payload) {
+                        activeData = payload.data || {};
+                        status.textContent = '数据来自合法公开来源，来源链接可追溯。';
+                        renderRows(section);
+                    })
+                    .catch(function() {
+                        status.textContent = '档案暂时无法加载，请稍后重试。';
+                        table.innerHTML = '';
+                    });
+            }
+
+            window.openEnterpriseDossier = function() {
+                browser.classList.toggle('is-open');
+                if (browser.classList.contains('is-open') && !activeData[activeSection]) loadSection(activeSection, 1);
+                if (browser.classList.contains('is-open')) browser.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+            };
+            document.querySelectorAll('.dossier-tab').forEach(function(button) {
+                button.addEventListener('click', function() {
+                    document.querySelectorAll('.dossier-tab').forEach(function(item) { item.classList.remove('is-active'); });
+                    button.classList.add('is-active');
+                    loadSection(button.getAttribute('data-section'), 1);
+                });
+            });
+            prev.addEventListener('click', function() { if (activePage > 1) loadSection(activeSection, activePage - 1); });
+            next.addEventListener('click', function() { loadSection(activeSection, activePage + 1); });
+        })();
+    </script>
+    {% endif %}
+
     <script>
         // SIP拨号函数 - 定义在全局作用域，确保HTML加载时函数已经存在
         window.makeSipCall = function(phone, customerId, customerName) {
