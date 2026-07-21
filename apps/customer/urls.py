@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views, ai_views
+from apps.spider import views as spider_views
 
 app_name = 'customer'
 urlpatterns = [
@@ -261,27 +262,27 @@ urlpatterns = [
     # 爬虫任务管理
     path(
         'spider_task/',
-        views.SpiderTaskListView.as_view(),
+        spider_views.TaskListView.as_view(),
         name='spider_task_list'),
     path(
         'spider_task/data/',
-        views.SpiderTaskListDataView.as_view(),
+        spider_views.TaskListDataView.as_view(),
         name='spider_task_list_data'),
     path(
         'spider_task/create/',
-        views.SpiderTaskCreateView.as_view(),
+        spider_views.TaskCreateView.as_view(),
         name='spider_task_create'),
     path(
         'spider_task/<int:pk>/edit/',
-        views.SpiderTaskUpdateView.as_view(),
+        spider_views.TaskDetailView.as_view(),
         name='spider_task_edit'),
     path(
         'spider_task/<int:pk>/delete/',
-        views.SpiderTaskDeleteView.as_view(),
+        spider_views.TaskCancelView.as_view(),
         name='spider_task_delete'),
     path(
         'spider_task/<int:pk>/action/',
-        views.SpiderTaskActionView.as_view(),
+        spider_views.TaskCompatibilityActionView.as_view(),
         name='spider_task_action'),
     path('spider_task/batch/delete/',
          views.SpiderTaskBatchDeleteView.as_view(),

@@ -1,6 +1,7 @@
 import hashlib
 from urllib.parse import urlsplit, urlunsplit
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -99,6 +100,14 @@ class AcquisitionTask(TimestampedModel):
     target_count = models.PositiveIntegerField(default=100, verbose_name="期望数量")
     target_spec = models.JSONField(default=dict, blank=True, verbose_name="目标条件")
     source_config = models.JSONField(default=dict, blank=True, verbose_name="来源配置")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="acquisition_tasks",
+        verbose_name="创建人",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
