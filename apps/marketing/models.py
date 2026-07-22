@@ -559,6 +559,7 @@ class OutreachTask(TimestampedModel):
         },
         Status.SENDING: {
             Status.ACCEPTED,
+            Status.SCHEDULED,
             Status.FAILED,
             Status.BOUNCED,
             Status.CANCELLED,

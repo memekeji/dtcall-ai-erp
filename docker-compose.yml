@@ -75,6 +75,16 @@ services:
       - redis
     restart: unless-stopped
 
+  marketing-worker:
+    build: .
+    entrypoint: []
+    command: ["python", "manage.py", "run_marketing_worker"]
+    environment: *web-environment
+    depends_on:
+      - db
+      - redis
+    restart: unless-stopped
+
   onlyoffice:
     image: onlyoffice/documentserver:latest
     ports:
