@@ -2504,73 +2504,88 @@ class AICancelOperationView(LoginRequiredMixin, View):
 
 
 # AI工作流执行记录视图
-class AIWorkflowExecutionListView(
-        LoginRequiredMixin,
-        PermissionRequiredMixin,
-        ListView):
-    """AI工作流执行记录列表视图"""
-    model = AIWorkflowExecution
+class AIWorkflowExecutionListView(LoginRequiredMixin, ListView):
+    """统一展示业务 AI 任务和工作流执行记录。"""
     template_name = 'ai/workflow_execution_list.html'
-    permission_required = 'ai.view_aiworkflowexecution'
-    context_object_name = 'executions'
+    context_object_name = 'task_rows'
     paginate_by = 10
 
     def get_queryset(self):
-        """获取工作流执行记录，按开始时间倒序排列"""
-        queryset = AIWorkflowExecution.objects.select_related(
-            'workflow', 'created_by'
-        ).prefetch_related('node_executions').order_by('-started_at')
+        from .services.task_center_service import task_center_service
 
-        # 添加入口参数过滤
-        workflow_id = self.request.GET.get('workflow_id')
-        status = self.request.GET.get('status')
-
-        if workflow_id:
-            queryset = queryset.filter(workflow_id=workflow_id)
-        if status:
-            queryset = queryset.filter(status=status)
-
-        return queryset
+        return task_center_service.list_rows(
+            self.request.user,
+            status=self.request.GET.get('status', ''),
+            source=self.request.GET.get('source', ''),
+            keyword=self.request.GET.get('keyword', ''),
+        )
 
     def get_context_data(self, **kwargs):
-        """添加额外的上下文数据"""
         context = super().get_context_data(**kwargs)
-        # 使用缓存避免重复查询
-        from django.core.cache import cache
+        from .services.task_center_service import task_center_service
 
-        stats_cache_key = 'workflow_execution_stats'
-        stats = cache.get(stats_cache_key)
-
-        if stats is None:
-            stats = {
-                'total_executions': AIWorkflowExecution.objects.count(),
-                'running_executions': AIWorkflowExecution.objects.filter(
-                    status='running').count(),
-                'completed_executions': AIWorkflowExecution.objects.filter(
-                    status='completed').count(),
-                'failed_executions': AIWorkflowExecution.objects.filter(
-                    status='failed').count(),
-            }
-            cache.set(stats_cache_key, stats, 300)  # 缓存5分钟
-
-        context.update({
-            'total_executions': stats['total_executions'],
-            'running_executions': stats['running_executions'],
-            'completed_executions': stats['completed_executions'],
-            'failed_executions': stats['failed_executions'],
-        })
+        all_rows = task_center_service.list_rows(self.request.user)
+        context['stats'] = {
+            'total': len(all_rows),
+            'active': sum(row.status in {'pending', 'running'} for row in all_rows),
+            'completed': sum(row.status == 'completed' for row in all_rows),
+            'failed': sum(row.status == 'failed' for row in all_rows),
+        }
+        context['filters'] = {
+            'status': self.request.GET.get('status', ''),
+            'source': self.request.GET.get('source', ''),
+            'keyword': self.request.GET.get('keyword', ''),
+        }
         return context
 
 
-class AIWorkflowExecutionDetailView(
-        LoginRequiredMixin,
-        PermissionRequiredMixin,
-        DetailView):
-    """AI工作流执行记录详情视图"""
-    model = AIWorkflowExecution
+class AIWorkflowExecutionDetailView(LoginRequiredMixin, TemplateView):
+    """统一任务详情，兼容旧工作流详情地址。"""
     template_name = 'ai/workflow_execution_detail.html'
-    permission_required = 'ai.view_aiworkflowexecution'
-    context_object_name = 'execution'
+
+    def get_context_data(self, **kwargs):
+        from .services.task_center_service import TaskCenterError, task_center_service
+
+        context = super().get_context_data(**kwargs)
+        source = kwargs.get('source') or 'workflow'
+        try:
+            row, task_object = task_center_service.get_row(
+                f'{source}:{kwargs.get("pk")}', self.request.user
+            )
+        except TaskCenterError as exc:
+            from django.http import Http404
+            raise Http404(str(exc)) from exc
+        context['task_row'] = row
+        context['task_object'] = task_object
+        context['is_business_task'] = source == 'business'
+        return context
+
+
+class AITaskCenterActionView(LoginRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        from .services.task_center_service import TaskCenterError, task_center_service
+
+        try:
+            payload = json.loads(request.body or '{}')
+        except json.JSONDecodeError:
+            return JsonResponse({'success': False, 'message': '请求格式无效'}, status=400)
+
+        try:
+            action = payload.get('action')
+            if action == 'cancel':
+                task_center_service.cancel(payload.get('task_key'), request.user)
+                message = '取消请求已提交'
+            elif action == 'retry':
+                task_center_service.retry(payload.get('task_key'), request.user)
+                message = '重试任务已创建'
+            else:
+                raise TaskCenterError('不支持的任务操作')
+        except TaskCenterError as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
+        except Exception:
+            logger.exception('AI任务操作失败')
+            return JsonResponse({'success': False, 'message': '任务操作失败，请稍后重试'}, status=500)
+        return JsonResponse({'success': True, 'message': message})
 
 
 # ============================================================================

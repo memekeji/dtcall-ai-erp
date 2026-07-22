@@ -407,6 +407,15 @@ class AIWorkflowExecution(models.Model):
     started_at = models.DateTimeField(auto_now=True, verbose_name='开始时间')
     completed_at = models.DateTimeField(
         blank=True, null=True, verbose_name='完成时间')
+    parent_execution = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retry_executions',
+        verbose_name='重试来源')
+    retry_count = models.PositiveIntegerField(default=0, verbose_name='重试次数')
+    cancel_requested = models.BooleanField(default=False, verbose_name='请求取消')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
 
     class Meta:
@@ -1232,6 +1241,7 @@ class AITask(models.Model):
         ('running', '执行中'),
         ('completed', '已完成'),
         ('failed', '执行失败'),
+        ('cancelled', '已取消'),
     ]
 
     user = models.ForeignKey(
@@ -1255,6 +1265,15 @@ class AITask(models.Model):
         blank=True, null=True, verbose_name='开始时间')
     completed_at = models.DateTimeField(
         blank=True, null=True, verbose_name='完成时间')
+    parent_task = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retry_tasks',
+        verbose_name='重试来源')
+    retry_count = models.PositiveIntegerField(default=0, verbose_name='重试次数')
+    cancel_requested = models.BooleanField(default=False, verbose_name='请求取消')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
 
     class Meta:
