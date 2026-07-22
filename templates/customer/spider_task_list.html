@@ -145,7 +145,12 @@
                 tr.appendChild(element('td', '', Math.round((task.contact_coverage.rate || 0) * 100) + '%'));
 
                 const source = task.source_status || {};
-                tr.appendChild(element('td', '', task.legacy ? '历史任务' : (source.completed || 0) + '/' + (source.total || 0) + (source.failed ? ' 失败' + source.failed : '')));
+                const outcomes = source.outcomes || {};
+                let sourceText = (source.completed || 0) + '/' + (source.total || 0);
+                if (outcomes.success) sourceText += ' 有数据' + outcomes.success;
+                if (outcomes.empty) sourceText += ' 空' + outcomes.empty;
+                if (source.failed) sourceText += ' 异常' + source.failed;
+                tr.appendChild(element('td', '', task.legacy ? '历史任务' : sourceText));
                 tr.appendChild(element('td', 'error-cell', task.last_error || '-'));
 
                 const actionCell = element('td', 'actions');

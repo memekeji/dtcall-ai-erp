@@ -52,6 +52,7 @@ from apps.spider.services.public_pool import (
     import_qualified_profile,
 )
 from apps.spider.services.qualification import evaluate_qualification
+from apps.spider.services.readiness import build_readiness_report
 
 
 logger = logging.getLogger(__name__)
@@ -220,6 +221,7 @@ class AcquisitionOrchestrator:
         }
         self._start_task(run, worker_id, generation)
         self._raise_if_cancelled(run, worker_id, generation)
+        self._capture_readiness_snapshot(run, worker_id, generation)
 
         if resume_post_collection:
             return self._finish_if_ready(run, worker_id, generation)
@@ -273,6 +275,18 @@ class AcquisitionOrchestrator:
                     run=run,
                     source_key=source_key,
                 )
+
+    def _capture_readiness_snapshot(self, run, worker_id, generation):
+        if (run.stats or {}).get("readiness_snapshot"):
+            return
+        snapshot = build_readiness_report(self.registry, now=self.clock())
+        with transaction.atomic():
+            locked_run = self._lock_owned_run(run.pk, worker_id, generation)
+            stats = dict(locked_run.stats or {})
+            stats["readiness_snapshot"] = snapshot
+            locked_run.stats = stats
+            locked_run.save(update_fields={"stats", "updated_at"})
+        run.stats = stats
 
     def _start_task(self, run, worker_id, generation):
         with transaction.atomic():
@@ -426,6 +440,8 @@ class AcquisitionOrchestrator:
                 and circuit.open_until is not None
                 and circuit.open_until > now
             ):
+                stats["outcome"] = "unavailable"
+                stats["suggestion"] = "等待来源熔断恢复后重试"
                 self._assert_owned(run.pk, worker_id, generation)
                 step.status = AcquisitionStep.Status.PENDING
                 step.stats = stats
@@ -518,13 +534,16 @@ class AcquisitionOrchestrator:
                 generation,
                 stats,
                 exc,
-                reason="pending_queue_limit",
+                reason="invalid_data",
                 record_circuit=False,
             )
             return
         except SourceRateLimited as exc:
             self._assert_owned(run.pk, worker_id, generation)
             stats["rate_limited"] = int(stats.get("rate_limited", 0)) + 1
+            stats["failure_reason"] = "rate_limited"
+            stats["outcome"] = "rate_limited"
+            stats["suggestion"] = "等待来源限流窗口结束后自动重试"
             self._schedule_retry(
                 run,
                 step,
@@ -537,6 +556,9 @@ class AcquisitionOrchestrator:
             return
         except RetryableSourceError as exc:
             self._assert_owned(run.pk, worker_id, generation)
+            stats["failure_reason"] = "retryable_error"
+            stats["outcome"] = "failed"
+            stats["suggestion"] = "来源暂时异常，系统将按退避策略重试"
             self._schedule_retry(
                 run,
                 step,
@@ -558,7 +580,19 @@ class AcquisitionOrchestrator:
                 reason="source_unavailable",
             )
             return
-        except (InvalidSourceData, ConnectorError) as exc:
+        except InvalidSourceData as exc:
+            self._assert_owned(run.pk, worker_id, generation)
+            self._fail_step(
+                run,
+                step,
+                worker_id,
+                generation,
+                stats,
+                exc,
+                reason="invalid_data",
+            )
+            return
+        except ConnectorError as exc:
             self._assert_owned(run.pk, worker_id, generation)
             self._fail_step(
                 run,
@@ -610,6 +644,10 @@ class AcquisitionOrchestrator:
                 AcquisitionStep.Status.FAILED
                 if failed and not processed
                 else AcquisitionStep.Status.COMPLETED
+            )
+            stats["outcome"] = "success" if processed else "empty"
+            stats["suggestion"] = (
+                "" if processed else "当前来源没有匹配结果，请放宽目标条件或补充关键词"
             )
             step.next_run_at = None
             step.finished_at = self.clock()
@@ -918,6 +956,16 @@ class AcquisitionOrchestrator:
             )
             stats["circuit"] = self._circuit_stats(circuit)
         stats["failure_reason"] = reason
+        stats["outcome"] = {
+            "source_unavailable": "unavailable",
+            "rate_limited": "rate_limited",
+            "invalid_data": "invalid_data",
+        }.get(reason, "failed")
+        stats["suggestion"] = {
+            "source_unavailable": "检查来源授权、访问策略或更换同类公开来源",
+            "rate_limited": "等待来源限流窗口结束后重试",
+            "invalid_data": "检查来源响应格式并更新连接器解析规则",
+        }.get(reason, "检查来源运行日志和网络连通性后重试")
         stats["failed"] = int(stats.get("failed", 0)) + 1
         step.status = AcquisitionStep.Status.FAILED
         step.stats = stats
@@ -949,7 +997,7 @@ class AcquisitionOrchestrator:
                 generation,
                 run_status=AcquisitionRun.Status.FAILED,
                 task_status=AcquisitionTask.Status.FAILED,
-                stats=self._aggregate_stats(steps),
+                stats=self._aggregate_stats(steps, run.stats),
                 progress={},
                 error="没有启用的采集源",
             )
@@ -972,23 +1020,33 @@ class AcquisitionOrchestrator:
         candidate_failures = sum(
             int((step.stats or {}).get("failed", 0)) for step in steps
         )
+        aggregate = self._aggregate_stats(steps, run.stats)
+        documents = aggregate["documents"]
+        outcomes = aggregate["outcomes"]
+        all_sources_successful = bool(outcomes) and set(outcomes) == {"success"}
         if (
-            completed
+            documents
+            and all_sources_successful
             and not failed
             and not candidate_failures
             and not qualification_failures
         ):
             final_status = AcquisitionRun.Status.COMPLETED
             task_status = AcquisitionTask.Status.COMPLETED
-        elif completed:
+        elif documents:
             final_status = AcquisitionRun.Status.PARTIAL
             task_status = AcquisitionTask.Status.PARTIAL
         else:
             final_status = AcquisitionRun.Status.FAILED
             task_status = AcquisitionTask.Status.FAILED
 
-        stats = self._aggregate_stats(steps)
+        stats = aggregate
         stats["qualification"] = qualification
+        stats["fallback_suggestions"] = self._fallback_suggestions(
+            steps,
+            stats,
+            qualification,
+        )
         progress = {
             "documents": stats["documents"],
             "qualified": qualification["qualified"],
@@ -1003,7 +1061,7 @@ class AcquisitionOrchestrator:
             task_status=task_status,
             stats=stats,
             progress=progress,
-            error=self._error_summary(steps),
+            error=self._error_summary(steps, stats),
         )
 
     def _prepare_qualification(self, run, worker_id, generation):
@@ -1086,6 +1144,8 @@ class AcquisitionOrchestrator:
             "imported": 0,
             "unqualified": 0,
             "failed": 0,
+            "missing_groups": {},
+            "next_connectors": [],
         }
         for profile in profiles.iterator():
             self._raise_if_cancelled(run, worker_id, generation)
@@ -1094,6 +1154,13 @@ class AcquisitionOrchestrator:
                 self._assert_owned(run.pk, worker_id, generation)
                 self._raise_if_cancelled(run, worker_id, generation)
                 stats["evaluated"] += 1
+                for group in decision.missing_groups:
+                    stats["missing_groups"][group] = (
+                        int(stats["missing_groups"].get(group, 0)) + 1
+                    )
+                for connector in decision.next_connectors:
+                    if connector not in stats["next_connectors"]:
+                        stats["next_connectors"].append(connector)
                 if decision.qualified:
                     stats["qualified"] += 1
                     self._assert_owned(run.pk, worker_id, generation)
@@ -1137,7 +1204,7 @@ class AcquisitionOrchestrator:
                 attempt=generation,
                 lease_expires_at__gt=now,
             ).update(
-                stats=self._aggregate_stats(steps),
+                stats=self._aggregate_stats(steps, locked_run.stats),
                 updated_at=now,
             )
             AcquisitionTask.objects.filter(pk=run.task_id).update(
@@ -1145,13 +1212,18 @@ class AcquisitionOrchestrator:
                 updated_at=now,
             )
 
-    @staticmethod
-    def _aggregate_stats(steps):
+    @classmethod
+    def _aggregate_stats(cls, steps, existing_stats=None):
         completed_status = AcquisitionStep.Status.COMPLETED
         completed_steps = 0
         for step in steps:
             completed_steps += step.status == completed_status
-        return {
+        outcomes = {}
+        for step in steps:
+            outcome = cls._step_outcome(step)
+            if outcome:
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        result = {
             "steps": len(steps),
             "completed_steps": completed_steps,
             "failed_steps": sum(
@@ -1160,11 +1232,61 @@ class AcquisitionOrchestrator:
             "documents": sum(
                 int((step.stats or {}).get("processed", 0)) for step in steps
             ),
+            "outcomes": outcomes,
         }
 
+        snapshot = dict(existing_stats or {}).get("readiness_snapshot")
+        if snapshot:
+            result["readiness_snapshot"] = snapshot
+        return result
+
     @staticmethod
-    def _error_summary(steps):
+    def _step_outcome(step):
+        stats = step.stats or {}
+        explicit = stats.get("outcome")
+        if explicit in {
+            "success",
+            "empty",
+            "unavailable",
+            "rate_limited",
+            "invalid_data",
+            "failed",
+        }:
+            return explicit
+        if step.status == AcquisitionStep.Status.COMPLETED:
+            return "success" if int(stats.get("processed", 0)) else "empty"
+        if step.status not in TERMINAL_STEP_STATUSES:
+            return ""
+        reason = stats.get("failure_reason")
+        return {
+            "source_unavailable": "unavailable",
+            "rate_limited": "rate_limited",
+            "invalid_data": "invalid_data",
+        }.get(reason, "failed")
+
+    @classmethod
+    def _fallback_suggestions(cls, steps, stats, qualification):
+        suggestions = []
+        if not stats.get("documents"):
+            suggestions.append("未采集到匹配企业，请补充地区、行业或企业关键词后重试")
+        for step in steps:
+            outcome = cls._step_outcome(step)
+            if outcome in {"unavailable", "rate_limited", "invalid_data", "failed"}:
+                detail = (step.stats or {}).get("suggestion") or "检查来源后重试"
+                suggestions.append(f"{step.source_key}：{detail}")
+        connector_names = qualification.get("next_connectors") or []
+        if connector_names:
+            suggestions.append("建议继续补采来源：" + "、".join(connector_names))
+        return list(dict.fromkeys(suggestions))[:10]
+
+    @staticmethod
+    def _error_summary(steps, stats=None):
         errors = [step.error.strip() for step in steps if step.error.strip()]
+        if stats and not stats.get("documents"):
+            errors.insert(0, "所有来源均未采集到可用企业数据")
+        suggestions = (stats or {}).get("fallback_suggestions") or []
+        if suggestions:
+            errors.append("建议：" + "；".join(suggestions))
         return "\n".join(errors)[:4000]
 
     def _retry_after_seconds(self, value):

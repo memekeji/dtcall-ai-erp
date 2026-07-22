@@ -158,6 +158,15 @@ def _contact_coverages(run_ids):
 
 
 def _serialize_step(step):
+    outcome = (step.stats or {}).get("outcome") or ""
+    outcome_labels = {
+        "success": "有数据",
+        "empty": "空结果",
+        "unavailable": "来源不可用",
+        "rate_limited": "已限流",
+        "invalid_data": "数据异常",
+        "failed": "失败",
+    }
     return {
         "id": step.pk,
         "source_key": step.source_key,
@@ -165,6 +174,9 @@ def _serialize_step(step):
         "status_display": step.get_status_display(),
         "attempt": step.attempt,
         "stats": step.stats or {},
+        "outcome": outcome,
+        "outcome_display": outcome_labels.get(outcome, "处理中"),
+        "suggestion": (step.stats or {}).get("suggestion", ""),
         "error": step.error,
         "next_run_at": step.next_run_at.isoformat() if step.next_run_at else None,
     }
@@ -184,6 +196,7 @@ def _serialize_task(
         run_steps = tuple(run.steps.order_by("pk")) if run else ()
     progress = dict(run.progress or {}) if run else {}
     qualification = dict((run.stats or {}).get("qualification") or {}) if run else {}
+    run_stats = dict(run.stats or {}) if run else {}
     progress.setdefault(
         "documents",
         int((run.stats or {}).get("documents", 0)) if run else 0,
@@ -215,7 +228,11 @@ def _serialize_task(
             "failed": sum(
                 step.status == AcquisitionStep.Status.FAILED for step in run_steps
             ),
+            "outcomes": run_stats.get("outcomes", {}),
         },
+        "outcome_counts": run_stats.get("outcomes", {}),
+        "fallback_suggestions": run_stats.get("fallback_suggestions", []),
+        "readiness_snapshot": run_stats.get("readiness_snapshot", {}),
         "last_error": run.error if run else "",
         "can_cancel": task.status in ACTIVE_TASK_STATUSES,
         "can_retry": task.status in RETRYABLE_TASK_STATUSES,
@@ -309,6 +326,9 @@ def _serialize_legacy_task(task):
             "rate": 0.0,
         },
         "source_status": {"total": 0, "completed": 0, "failed": 0},
+        "outcome_counts": {},
+        "fallback_suggestions": [],
+        "readiness_snapshot": {},
         "last_error": "",
         "can_cancel": False,
         "can_retry": False,
