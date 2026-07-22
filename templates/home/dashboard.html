@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="{% static 'css/tailwind-runtime-replacement.css' %}">
     <link rel="stylesheet" href="{% static 'css/font-awesome.min.css' %}">
     <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/bi-dashboard.css' %}">
     <script src="{% static 'js/simple-chart.js' %}"></script>
     <style>
             html, body {
@@ -77,6 +78,41 @@
             .dashboard-tab.is-active {
                 font-weight: 600;
             }
+            body[data-bi-shell] .dashboard-content {
+                color: var(--bi-text);
+                background: transparent;
+            }
+            body[data-bi-shell] .dashboard-heading {
+                padding: 18px;
+                border: 1px solid var(--bi-border);
+                background: rgba(10, 24, 29, 0.94);
+            }
+            body[data-bi-shell] .dashboard-title-copy h2,
+            body[data-bi-shell] .dashboard-section-title h3,
+            body[data-bi-shell] .card-gradient h3 {
+                color: var(--bi-text) !important;
+            }
+            body[data-bi-shell] .dashboard-title-copy p,
+            body[data-bi-shell] .dashboard-meta,
+            body[data-bi-shell] .dashboard-section-title span {
+                color: var(--bi-muted) !important;
+            }
+            body[data-bi-shell] .dashboard-nav {
+                padding: 4px;
+                border: 1px solid var(--bi-border);
+                background: #08161b;
+            }
+            body[data-bi-shell] .dashboard-tab {
+                padding: 8px 12px;
+                border-bottom: 0;
+                color: var(--bi-muted);
+            }
+            body[data-bi-shell] .dashboard-tab:hover,
+            body[data-bi-shell] .dashboard-tab.is-active {
+                color: #061416;
+                border-bottom-color: transparent;
+                background: var(--bi-cyan);
+            }
             .dashboard-panel[hidden] {
                 display: none !important;
             }
@@ -133,6 +169,29 @@
                 box-shadow: 0 10px 26px rgba(37, 99, 235, 0.07);
                 overflow: hidden;
                 transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+            }
+            body[data-bi-shell] .system-stat-card,
+            body[data-bi-shell] .card-gradient {
+                border-color: var(--bi-border);
+                background: linear-gradient(145deg, rgba(17, 37, 44, 0.98), rgba(10, 23, 28, 0.98));
+                box-shadow: none;
+            }
+            body[data-bi-shell] .system-stat-label,
+            body[data-bi-shell] .system-stat-note,
+            body[data-bi-shell] .text-gray-500,
+            body[data-bi-shell] .text-gray-400 {
+                color: var(--bi-muted) !important;
+            }
+            body[data-bi-shell] .system-stat-value,
+            body[data-bi-shell] .text-gray-800,
+            body[data-bi-shell] table {
+                color: var(--bi-text) !important;
+            }
+            body[data-bi-shell] table thead,
+            body[data-bi-shell] table tbody,
+            body[data-bi-shell] table tr {
+                border-color: var(--bi-border) !important;
+                background: transparent !important;
             }
             .system-stat-card:hover {
                 transform: translateY(-2px);
@@ -299,7 +358,7 @@
     </style>
 </head>
 
-<body class="bg-gray-50 font-inter text-gray-800 min-h-screen bg-grid">
+<body class="bg-gray-50 font-inter text-gray-800 min-h-screen bg-grid" data-bi-shell>
     <!-- 主内容区 -->
     <main class="dashboard-content">
         <!-- 页面标题 -->
@@ -354,6 +413,8 @@
                 </button>
             </div>
         </div>
+        {% include 'home/_bi_filter.html' %}
+        {% if not has_data %}<div class="bi-empty bi-global-empty" data-empty-state>所选范围暂无总览数据</div>{% endif %}
         <section id="dashboard-overview-panel" class="dashboard-panel" role="tabpanel"
             data-dashboard-panel="overview">
         <!-- 系统使用情况统计 -->
@@ -672,12 +733,11 @@
             pointHoverShadowBlur: 10,
                         },
             {
-                label: '目标',
+                label: '无目标数据',
                 data: {{ sales_trend.target | safe }},
-            borderColor: 'rgba(255, 255, 255, 0.3)',
-            borderWidth: 2,
-            borderDash: [5, 5],
-            tension: 0.4,
+            borderColor: 'rgba(143, 167, 173, 0.3)',
+            borderWidth: 1,
+            hidden: true,
             fill: false,
             pointRadius: 0,
                         }
