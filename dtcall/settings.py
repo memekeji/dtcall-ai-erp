@@ -209,6 +209,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
+    'apps.system.middleware.module_access_middleware.ModuleAccessMiddleware',
     'apps.system.middleware.data_permission_middleware.DataPermissionMiddleware',
     'apps.system.middleware.permission_middleware.PermissionMiddleware',
     'apps.system.middleware.operation_log_middleware.OperationLogMiddleware',

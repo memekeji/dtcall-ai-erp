@@ -406,7 +406,8 @@ def get_menus(request):
     if not user.is_authenticated:
         return {'menus': []}
 
-    cache_key = f'menus_user_{user.id}'
+    menu_cache_version = cache.get('menu_cache_version', 1)
+    cache_key = f'menus_user_{user.id}_v{menu_cache_version}'
     cached_menus = cache.get(cache_key)
     if cached_menus is not None:
         return {'menus': cached_menus}

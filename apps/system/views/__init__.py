@@ -22,6 +22,11 @@ from apps.department.models import Department
 from apps.system.forms import SystemConfigForm, SystemModuleForm, SystemBackupForm, SystemTaskForm
 from apps.system.config_service import config_service
 from apps.system.models import StorageConfiguration, ServiceConfiguration, SystemAttachment, SystemBackup, SystemTask, BackupPolicy
+from apps.system.services.module_service import (
+    ModuleStateError,
+    describe_module_state,
+    set_module_active,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -505,11 +510,43 @@ def module_list(request):
     
     modules = modules.order_by('sort_order', 'id')
     
+    module_cards = [
+        {'module': item, 'state': describe_module_state(item)}
+        for item in modules
+    ]
     context = {
         'modules': modules,
+        'module_cards': module_cards,
         'search': search,
     }
     return render(request, 'module/list.html', context)
+
+
+@login_required
+@require_http_methods(['POST'])
+@module_active_required()
+def module_toggle(request, pk):
+    module = get_object_or_404(SystemModule, pk=pk)
+    raw_state = str(request.POST.get('is_active', '')).strip().lower()
+    if raw_state not in {'true', 'false', '1', '0'}:
+        return JsonResponse({'code': 1, 'msg': '模块状态参数无效'}, status=400)
+
+    try:
+        updated = set_module_active(
+            module,
+            raw_state in {'true', '1'},
+            actor=request.user,
+            ip_address=request.META.get('REMOTE_ADDR', ''),
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
+    except ModuleStateError as exc:
+        return JsonResponse({'code': 1, 'msg': str(exc)}, status=409)
+
+    return JsonResponse({
+        'code': 0,
+        'msg': f'{updated.name}已{"启用" if updated.is_active else "禁用"}',
+        'data': {'id': updated.pk, 'is_active': updated.is_active},
+    })
 
 
 @login_required
@@ -523,87 +560,27 @@ def module_form(request, pk=None):
     if request.method == 'POST':
         form = SystemModuleForm(request.POST, instance=module)
         if form.is_valid():
-            module_name = form.cleaned_data['name']
-            module_code = form.cleaned_data['code']
             is_active = form.cleaned_data['is_active']
-            
-            # 保存当前模块
-            current_module = form.save()
-            
-            # 处理关联的中英文版本模块
-            # 1. 获取所有顶层模块（parent为None）
-            all_top_modules = SystemModule.objects.filter(parent__isnull=True)
-            
-            # 2. 定义模块名称映射关系（包含英文代码和中文名称）
-            module_mapping = {
-                # 英文代码映射到相关模块
-                'system': ['system', '系统管理'],
-                'user': ['user', '用户管理'],
-                'basedata': ['basedata', '基础数据'],
-                'customer': ['customer', '客户管理'],
-                'project': ['project', '项目管理'],
-                'production': ['production', '生产管理'],
-                'finance': ['finance', '财务管理'],
-                'contract': ['contract', '合同管理'],
-                'personal': ['personal', '个人办公'],
-                'oa': ['oa', 'oa系统'],
-                'disk': ['disk', '知识网盘'],
-                'ai': ['ai', 'AI智能', 'ai智能服务'],
-                
-                # 中文名称映射到相关模块
-                '系统管理': ['system', '系统管理'],
-                '用户管理': ['user', '用户管理'],
-                '基础数据': ['basedata', '基础数据'],
-                '客户管理': ['customer', '客户管理'],
-                '项目管理': ['project', '项目管理'],
-                '生产管理': ['production', '生产管理'],
-                '财务管理': ['finance', '财务管理'],
-                '合同管理': ['contract', '合同管理'],
-                '个人办公': ['personal', '个人办公'],
-                'oa系统': ['oa', 'oa系统'],
-                '知识网盘': ['disk', '知识网盘'],
-                'AI智能': ['ai', 'AI智能'],
-                'ai智能服务': ['ai', 'ai智能服务'],
-            }
-            
-            # 3. 查找所有相关模块
-            related_codes = set()
-            
-            # 从映射中获取相关代码
-            if module_code in module_mapping:
-                related_codes.update(module_mapping[module_code])
-            if module_name in module_mapping:
-                related_codes.update(module_mapping[module_name])
-            
-            # 4. 特殊处理一些常见的模块名称
-            if '个人办公' in module_name or module_code in ['personal', '个人办公']:
-                related_codes.update(['personal', '个人办公'])
-            if '客户管理' in module_name or module_code in ['customer', '客户管理']:
-                related_codes.update(['customer', '客户管理'])
-            if '系统管理' in module_name or module_code in ['system', '系统管理']:
-                related_codes.update(['system', '系统管理'])
-            
-            # 5. 获取所有相关模块
-            related_modules = []
-            for code in related_codes:
-                modules = all_top_modules.filter(code=code)
-                related_modules.extend(modules)
-            
-            # 6. 去重，避免重复处理
-            unique_related_modules = []
-            seen_ids = set()
-            for module in related_modules:
-                if module.id not in seen_ids:
-                    seen_ids.add(module.id)
-                    unique_related_modules.append(module)
-            
-            # 7. 更新所有相关模块的状态
-            if unique_related_modules:
-                for related_module in unique_related_modules:
-                    related_module.is_active = is_active
-                    related_module.save()
+            previous_state = module.is_active if module else None
+            if previous_state is not None and previous_state != is_active:
+                try:
+                    set_module_active(
+                        module,
+                        is_active,
+                        actor=request.user,
+                        ip_address=request.META.get('REMOTE_ADDR', ''),
+                        user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    )
+                except ModuleStateError as exc:
+                    form.add_error('is_active', str(exc))
+                    context = {'form': form, 'module': module}
+                    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                        return HttpResponse(render_to_string(
+                            'module/form.html', context, request=request
+                        ))
+                    return render(request, 'module/form.html', context)
                         
-            # 8. 立即清除菜单缓存，确保模块状态变化立即生效
+            current_module = form.save()
             from apps.user.models.menu import clear_menu_cache_data
             clear_menu_cache_data()
             

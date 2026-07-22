@@ -18,6 +18,7 @@ urlpatterns = [
     path('module/', views.module_list, name='module_list'),
     path('module/add/', views.module_form, name='module_add'),
     path('module/<int:pk>/edit/', views.module_form, name='module_edit'),
+    path('module/<int:pk>/toggle/', views.module_toggle, name='module_toggle'),
     
     
     
