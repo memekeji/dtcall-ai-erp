@@ -117,6 +117,28 @@ class CustomerListLayoutTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class PublicCustomerListLayoutTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='public-customer-list-layout-user',
+            email='public-customer-list-layout@example.com',
+            password='password123',
+            name='公海列表布局测试员',
+        )
+        self.client.force_login(self.user)
+
+    def test_public_customer_list_omits_redundant_content_heading(self):
+        response = self.client.get(reverse('customer:public_customer_list'))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('<div class="layui-card-header">', content)
+        self.assertNotIn('<h3>公海客户列表</h3>', content)
+        self.assertIn('id="searchForm"', content)
+        self.assertIn('id="customerTable"', content)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerIntentFormViewTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
