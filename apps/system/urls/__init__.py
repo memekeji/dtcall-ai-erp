@@ -36,6 +36,8 @@ urlpatterns = [
     path('backup/<int:pk>/edit/', views.backup_form, name='backup_edit'),
     path('backup/<int:pk>/delete/', views.delete_backup, name='backup_delete'),
     path('backup/<int:pk>/download/', views.download_backup, name='download_backup'),
+    path('backup/<int:pk>/verify/', views.verify_backup, name='verify_backup'),
+    path('backup/<int:pk>/drill/', views.drill_backup, name='drill_backup'),
     path('backup/batch-delete/', views.batch_delete_backups, name='backup_batch_delete'),
     
     # 自动备份策略
