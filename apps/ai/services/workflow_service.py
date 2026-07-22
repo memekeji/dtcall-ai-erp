@@ -437,6 +437,7 @@ class WorkflowService:
                 start_node.config['trigger_type'] = 'manual'
 
             context = input_data.copy()
+            context['_execution_user_id'] = execution.created_by_id
 
             # 初始化失败跟踪
             execution._node_failures = []
@@ -459,6 +460,7 @@ class WorkflowService:
                 execution.status = 'completed'
 
             execution.output_data = context
+            execution.output_data.pop('_execution_user_id', None)
             execution.completed_at = timezone.now()
             execution.save()
 

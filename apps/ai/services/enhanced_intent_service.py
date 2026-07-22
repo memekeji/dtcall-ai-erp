@@ -1390,11 +1390,17 @@ class EnhancedIntentService:
         Returns:
             Dict[str, Any]: 查询结果
         """
+        from apps.ai.services.rag_service import rag_service
+
+        result = rag_service.query(user, query)
         return {
             'success': True,
-            'message': '知识库功能正在开发中',
+            'message': result['answer'],
             'intent_type': 'KNOWLEDGE_BASE',
-            'result': '知识库查询功能即将上线，敬请期待'
+            'result': result['answer'],
+            'citations': result['citations'],
+            'grounded': result['grounded'],
+            'source': 'knowledge_base',
         }
 
     def _handle_ai_chat(

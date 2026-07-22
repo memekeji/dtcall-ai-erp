@@ -12540,15 +12540,14 @@ class AIModelConfigCompatibilityTests(SimpleTestCase):
 
 
 class AIDatabaseManagedServiceTests(SimpleTestCase):
-    def test_rag_services_use_database_managed_clients(self):
+    def test_rag_services_lazily_create_database_managed_clients(self):
         from apps.ai.services.rag_service import EnhancedRAGService, RAGService
 
         with patch('apps.ai.services.rag_service.AIClient', return_value=MagicMock()) as client_class:
             EnhancedRAGService()
             RAGService()
 
-        self.assertEqual(client_class.call_count, 3)
-        self.assertTrue(all(not item.args and not item.kwargs for item in client_class.call_args_list))
+        client_class.assert_not_called()
 
     def test_vector_generation_service_uses_database_managed_client(self):
         from apps.ai.services.vector_generation_service import VectorGenerationService
