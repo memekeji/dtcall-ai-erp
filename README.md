@@ -331,6 +331,10 @@ python manage.py check_onlyoffice
 
 ### 自动获客与营销上线
 
+本地使用 `python manage.py runserver` 时会自动启动采集 Worker，确保页面创建的
+任务立即进入执行。可通过 `AUTO_START_ACQUISITION_WORKER=false` 关闭，轮询间隔由
+`ACQUISITION_WORKER_POLL_SECONDS` 控制，默认 5 秒。
+
 生产环境必须把采集和营销 Worker 作为独立常驻服务运行，不能放进
 Web 进程：
 

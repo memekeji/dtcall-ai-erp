@@ -141,6 +141,77 @@ class DatabaseConfigurationTests(SimpleTestCase):
         self.assertFalse(started)
         popen.assert_not_called()
 
+    def test_runserver_auto_starts_acquisition_worker_subprocess(self):
+        from dtcall import startup_tasks
+
+        with patch.dict(
+            os.environ,
+            {
+                'AUTO_START_ACQUISITION_WORKER': 'true',
+                'ACQUISITION_WORKER_POLL_SECONDS': '1.5',
+            },
+            clear=False,
+        ):
+            os.environ.pop('DTCALL_ACQUISITION_WORKER_STARTED', None)
+            os.environ.pop('DTCALL_ACQUISITION_WORKER_CHILD', None)
+            with patch.object(startup_tasks.sys, 'argv', ['manage.py', 'runserver']):
+                with patch('dtcall.startup_tasks.subprocess.Popen') as popen:
+                    started = startup_tasks.start_acquisition_worker_subprocess(
+                        context='runserver'
+                    )
+
+        self.assertTrue(started)
+        popen.assert_called_once()
+        command = popen.call_args.args[0]
+        self.assertEqual(command[2:], [
+            'run_acquisition_worker',
+            '--poll-seconds',
+            '1.5',
+        ])
+        child_env = popen.call_args.kwargs['env']
+        self.assertEqual(child_env['DTCALL_ACQUISITION_WORKER_CHILD'], '1')
+        self.assertEqual(child_env['DTCALL_SKIP_STARTUP_MIGRATE'], '1')
+
+    def test_non_runserver_command_does_not_auto_start_acquisition_worker(self):
+        from dtcall import startup_tasks
+
+        with patch.dict(
+            os.environ,
+            {'AUTO_START_ACQUISITION_WORKER': 'true'},
+            clear=False,
+        ):
+            os.environ.pop('DTCALL_ACQUISITION_WORKER_STARTED', None)
+            os.environ.pop('DTCALL_ACQUISITION_WORKER_CHILD', None)
+            with patch.object(startup_tasks.sys, 'argv', ['manage.py', 'migrate']):
+                with patch('dtcall.startup_tasks.subprocess.Popen') as popen:
+                    started = startup_tasks.start_acquisition_worker_subprocess(
+                        context='runserver'
+                    )
+
+        self.assertFalse(started)
+        popen.assert_not_called()
+
+    def test_acquisition_worker_child_does_not_start_another_worker(self):
+        from dtcall import startup_tasks
+
+        with patch.dict(
+            os.environ,
+            {
+                'AUTO_START_ACQUISITION_WORKER': 'true',
+                'DTCALL_ACQUISITION_WORKER_CHILD': '1',
+            },
+            clear=False,
+        ):
+            os.environ.pop('DTCALL_ACQUISITION_WORKER_STARTED', None)
+            with patch.object(startup_tasks.sys, 'argv', ['manage.py', 'runserver']):
+                with patch('dtcall.startup_tasks.subprocess.Popen') as popen:
+                    started = startup_tasks.start_acquisition_worker_subprocess(
+                        context='runserver'
+                    )
+
+        self.assertFalse(started)
+        popen.assert_not_called()
+
 
 SMOKE_TEST_MIDDLEWARE = [
     middleware
