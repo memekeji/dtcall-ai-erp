@@ -133,6 +133,15 @@ class WorkReportForm(forms.ModelForm):
             required=False,
             label='接收人'
         )
+        self.fields['cc_users'] = forms.ModelMultipleChoiceField(
+            queryset=Admin.objects.filter(status=1).order_by('name'),
+            widget=forms.CheckboxSelectMultiple,
+            required=False,
+            label='抄送人'
+        )
+        if self.instance and self.instance.pk:
+            self.fields['recipient_users'].initial = self.instance.recipient_users.all()
+            self.fields['cc_users'].initial = self.instance.cc_users.all()
 
 
 class PersonalNoteForm(forms.ModelForm):

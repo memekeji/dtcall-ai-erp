@@ -82,6 +82,15 @@ class WorkReport(models.Model):
     attachments = models.TextField(blank=True, verbose_name='附件列表')
     recipient_users = models.ManyToManyField(
         User, related_name='received_reports', blank=True, verbose_name='接收人')
+    cc_users = models.ManyToManyField(
+        User, related_name='cc_work_reports', blank=True, verbose_name='抄送人')
+    approval = models.OneToOneField(
+        'approval.Approval', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='work_report_record', verbose_name='审批实例')
+    ai_summary = models.TextField(blank=True, verbose_name='AI总结')
+    ai_summary_task = models.ForeignKey(
+        'ai.AITask', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='work_report_summaries', verbose_name='AI总结任务')
     user = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -110,6 +119,16 @@ class WorkReport(models.Model):
     @property
     def report_type_display(self):
         return dict(self.REPORT_TYPES).get(self.report_type, '未知')
+
+    def is_visible_to(self, user):
+        if not user or not getattr(user, 'is_authenticated', False):
+            return False
+        return (
+            user.pk == self.user_id or
+            self.recipient_users.filter(pk=user.pk).exists() or
+            self.cc_users.filter(pk=user.pk).exists() or
+            getattr(user, 'is_superuser', False)
+        )
 
 
 class PersonalNote(models.Model):
