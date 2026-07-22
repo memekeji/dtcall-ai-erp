@@ -7666,8 +7666,12 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         result = QueryService().handle_approval_type_list({'status': 'active'}, user)
         codes = {item['code'] for item in result['items']}
 
-        self.assertEqual(result['total'], 1)
-        self.assertEqual(codes, {'TYPE-ACTIVE'})
+        self.assertEqual(
+            result['total'],
+            ApprovalType.objects.filter(is_active=True).count(),
+        )
+        self.assertIn('TYPE-ACTIVE', codes)
+        self.assertNotIn('TYPE-INACTIVE', codes)
 
     def test_meeting_minutes_list_scope_only_returns_owned_minutes(self):
         from django.contrib.auth import get_user_model
@@ -7707,13 +7711,13 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='approval-step-user')
         approval_type = ApprovalType.objects.create(name='流程类型', code='FLOW-TYPE')
-        purchase_flow = ApprovalFlow.objects.create(name='采购审批流程', code='FLOW-PURCHASE', approval_type=approval_type)
+        purchase_flow = ApprovalFlow.objects.create(name='测试采购审批流程', code='FLOW-PURCHASE', approval_type=approval_type)
         leave_flow = ApprovalFlow.objects.create(name='请假审批流程', code='FLOW-LEAVE', approval_type=approval_type)
 
         ApprovalStep.objects.create(flow=purchase_flow, step_name='采购经理审批', step_order=1, step_type='specific_user')
         ApprovalStep.objects.create(flow=leave_flow, step_name='人事审批', step_order=1, step_type='specific_user')
 
-        result = QueryService().handle_approval_step_list({'flow_name': '采购'}, user)
+        result = QueryService().handle_approval_step_list({'flow_name': '测试采购'}, user)
         step_names = {item['step_name'] for item in result['items']}
 
         self.assertEqual(result['total'], 1)

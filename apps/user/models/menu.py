@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 
 MENU_CACHE_KEY_PREFIX = 'menu_cache_'
 MENU_CACHE_VERSION_KEY = 'menu_cache_version'
+MODULE_CACHE_VERSION_KEY = 'module_access_cache_version'
 
 
 def get_menu_cache_key(menu_id=None, tree=False):
@@ -86,19 +87,18 @@ def clear_menu_cache_on_change(sender, **kwargs):
 @receiver(post_save, sender='user.SystemModule')
 def clear_menu_cache_on_module_save(sender, instance, created, **kwargs):
     """系统模块保存时清除菜单缓存"""
-    if not created:
-        # 检查 is_active 字段是否发生变化
-        try:
-            old_instance = sender.objects.get(pk=instance.pk)
-            if old_instance.is_active != instance.is_active:
-                # is_active 字段发生变化，清除菜单缓存
-                clear_menu_cache_data()
-        except Exception:
-            # 新创建的模块，清除菜单缓存
-            clear_menu_cache_data()
+    clear_menu_cache_data()
+    try:
+        cache.incr(MODULE_CACHE_VERSION_KEY)
+    except ValueError:
+        cache.set(MODULE_CACHE_VERSION_KEY, 2, None)
 
 
 @receiver(post_delete, sender='user.SystemModule')
 def clear_menu_cache_on_module_delete(sender, **kwargs):
     """系统模块删除时清除菜单缓存"""
     clear_menu_cache_data()
+    try:
+        cache.incr(MODULE_CACHE_VERSION_KEY)
+    except ValueError:
+        cache.set(MODULE_CACHE_VERSION_KEY, 2, None)

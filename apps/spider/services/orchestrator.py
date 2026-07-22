@@ -534,7 +534,7 @@ class AcquisitionOrchestrator:
                 generation,
                 stats,
                 exc,
-                reason="invalid_data",
+                reason="pending_queue_limit",
                 record_circuit=False,
             )
             return
@@ -960,11 +960,13 @@ class AcquisitionOrchestrator:
             "source_unavailable": "unavailable",
             "rate_limited": "rate_limited",
             "invalid_data": "invalid_data",
+            "pending_queue_limit": "invalid_data",
         }.get(reason, "failed")
         stats["suggestion"] = {
             "source_unavailable": "检查来源授权、访问策略或更换同类公开来源",
             "rate_limited": "等待来源限流窗口结束后重试",
             "invalid_data": "检查来源响应格式并更新连接器解析规则",
+            "pending_queue_limit": "缩小目标范围或降低单次来源返回数量后重试",
         }.get(reason, "检查来源运行日志和网络连通性后重试")
         stats["failed"] = int(stats.get("failed", 0)) + 1
         step.status = AcquisitionStep.Status.FAILED

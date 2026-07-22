@@ -1,12 +1,14 @@
 import json
 
 from django.conf import settings
+from django.core.cache import cache
 from django.contrib.auth import get_user_model
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from apps.system.context_processors import get_menus
+from apps.system.decorators.module_check import get_module_from_request
 from apps.system.middleware.module_access_middleware import ModuleAccessMiddleware
 from apps.system.services.module_service import ModuleStateError, set_module_active
 from apps.user.models import Menu, SystemLog, SystemModule
@@ -81,6 +83,8 @@ class ModuleStateServiceTests(TestCase):
 
 class ModuleAccessTests(TestCase):
     def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.factory = RequestFactory()
         self.user = get_user_model().objects.create_superuser(
             username='route-admin',
@@ -98,6 +102,16 @@ class ModuleAccessTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertIn('客户管理', response.content.decode())
+
+    def test_module_state_lookup_is_cached_after_first_query(self):
+        cache.clear()
+        request = self.factory.get('/customer/list/')
+        with self.assertNumQueries(1):
+            first = get_module_from_request(request)
+        with self.assertNumQueries(0):
+            second = get_module_from_request(request)
+        self.assertEqual(first.pk, second.pk)
+        self.assertFalse(second.is_active)
 
     def test_disabled_module_ajax_route_returns_structured_error(self):
         middleware = ModuleAccessMiddleware(lambda request: HttpResponse('业务页面'))

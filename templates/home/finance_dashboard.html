@@ -1,6 +1,6 @@
 {% load static %}
 <!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>财务大屏</title>
-<link rel="stylesheet" href="{% static 'css/bi-dashboard.css' %}"><script src="{% static 'js/simple-chart.js' %}"></script></head>
+<link rel="stylesheet" href="{% static 'css/font-awesome.min.css' %}"><link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}"><link rel="stylesheet" href="{% static 'css/bi-dashboard.css' %}"><script src="{% static 'js/simple-chart.js' %}"></script></head>
 <body data-bi-shell class="{% if embedded %}dashboard-embedded{% endif %}"><main class="bi-shell">
 <header class="bi-header"><div class="bi-heading"><p class="bi-kicker">FINANCE CONTROL</p><h1 class="bi-title">财务运营驾驶舱</h1><p class="bi-subtitle">收入、支出、现金流与应收风险统一监控</p></div><div class="bi-live">更新于 {{ last_updated|date:'Y-m-d H:i:s' }}{% if not embedded %} · <a class="bi-back" href="{% url 'home:dashboard' %}">返回总览</a>{% endif %}</div></header>
 {% include 'home/_bi_filter.html' %}

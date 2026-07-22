@@ -739,7 +739,11 @@ class OrchestratorTests(AcquisitionTestMixin, TestCase):
         evaluate,
         import_profile,
     ):
-        evaluate.return_value = SimpleNamespace(qualified=True)
+        evaluate.return_value = SimpleNamespace(
+            qualified=True,
+            missing_groups=(),
+            next_connectors=(),
+        )
         connector = LocalConnector(candidates=1)
         run = self.create_run()
         self.claim(run)
@@ -1009,7 +1013,11 @@ class Task8QualityTests(AcquisitionTestMixin, TestCase):
 
         def take_over_after_evaluation(_profile):
             self._take_over(run, generation)
-            return SimpleNamespace(qualified=True)
+            return SimpleNamespace(
+                qualified=True,
+                missing_groups=(),
+                next_connectors=(),
+            )
 
         evaluate.side_effect = take_over_after_evaluation
         orchestrator = self.orchestrator([LocalConnector()])
@@ -1170,7 +1178,11 @@ class Task8QualityTests(AcquisitionTestMixin, TestCase):
     ):
         run = self.create_run()
         self.claim(run)
-        evaluate.return_value = SimpleNamespace(qualified=True)
+        evaluate.return_value = SimpleNamespace(
+            qualified=True,
+            missing_groups=(),
+            next_connectors=(),
+        )
 
         def request_cancel(_profile):
             AcquisitionRun.objects.filter(pk=run.pk).update(

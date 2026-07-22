@@ -4,7 +4,9 @@ from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from apps.customer.models import Contact, Customer
@@ -472,6 +474,14 @@ class PublicCustomerDossierDisplayTests(TestCase):
         self.assertEqual(row["contact_phone"], "021-10000001")
 
     def test_public_list_query_count_does_not_scale_per_customer(self):
+        # Warm request-level module and permission caches before comparing sizes.
+        self.client.get(reverse("customer:public_customer_list_data"), {"limit": 1})
+        with CaptureQueriesContext(connection) as small_context:
+            self.client.get(
+                reverse("customer:public_customer_list_data"),
+                {"limit": 20},
+            )
+
         Customer.objects.bulk_create([
             Customer(
                 name=f"批量公海企业 {index}",
@@ -482,12 +492,13 @@ class PublicCustomerDossierDisplayTests(TestCase):
             for index in range(25)
         ])
 
-        with self.assertNumQueries(10):
+        with CaptureQueriesContext(connection) as large_context:
             response = self.client.get(
                 reverse("customer:public_customer_list_data"),
                 {"limit": 20},
             )
 
+        self.assertEqual(len(large_context), len(small_context))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()["data"]), 20)
 

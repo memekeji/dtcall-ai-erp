@@ -31,7 +31,7 @@ x-web-environment: &web-environment
 
 services:
   db:
-    image: postgres:14-alpine
+    image: pgvector/pgvector:pg14
     environment:
       POSTGRES_DB: dtcall
       POSTGRES_USER: dtcall_user
@@ -85,6 +85,30 @@ services:
       - redis
     restart: unless-stopped
 
+  knowledge-worker:
+    build: .
+    entrypoint: []
+    command: ["python", "manage.py", "run_knowledge_worker", "--poll-seconds", "${KNOWLEDGE_WORKER_POLL_SECONDS:-2}"]
+    environment: *web-environment
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ./media:/app/media
+    restart: unless-stopped
+
+  backup-scheduler:
+    build: .
+    entrypoint: []
+    command: ["sh", "-c", "while true; do python manage.py auto_backup || true; sleep ${BACKUP_SCHEDULER_INTERVAL_SECONDS:-60}; done"]
+    environment: *web-environment
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ./media:/app/media
+    restart: unless-stopped
+
   onlyoffice:
     image: onlyoffice/documentserver:latest
     ports:
@@ -102,6 +126,7 @@ services:
   # AI Orchestrator Sidecar (Independent process)
   ai-orchestrator:
     build: .
+    entrypoint: []
     command: ["python", "manage.py", "run_ai_orchestrator"]
     environment:
       - DATABASE_ENGINE=${DATABASE_ENGINE:-postgresql}
@@ -123,6 +148,7 @@ services:
 
   project-risk-refresh:
     build: .
+    entrypoint: []
     command: ["python", "manage.py", "run_project_risk_refresh_scheduler", "--hour", "12", "--minute", "0"]
     environment:
       - DATABASE_ENGINE=${DATABASE_ENGINE:-postgresql}
