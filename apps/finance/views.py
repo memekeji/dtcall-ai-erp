@@ -863,10 +863,11 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
 
             if tab == "1":
                 queryset = queryset.filter(admin_id=uid)
-            elif tab == "2":
-                queryset = queryset.filter(
-                    check_status=FinanceStatus.EXPENSE_CHECK_PENDING
-                ).filter(Q(check_uids__contains=str(uid)) | Q(check_last_uid=str(uid)))
+            elif tab in ("2", "3", "4"):
+                from apps.approval.services.business_approval import business_record_ids_for_scope
+                scope = {"2": "pending", "3": "reviewed", "4": "cc"}[tab]
+                queryset = queryset.filter(pk__in=business_record_ids_for_scope(
+                    request.user, 'reimbursement', scope))
 
             search_code = request.GET.get("code")
             if search_code:
@@ -886,6 +887,9 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
 
             data = []
             for expense in page_obj:
+                can_approve = bool(
+                    expense.approval_id and expense.approval.tasks.filter(
+                        handler=request.user, status='pending').exists())
                 expense_date = (
                     timestamp_to_date(expense.expense_time)
                     if expense.expense_time
@@ -898,6 +902,9 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
                         "cost": float(expense.cost),
                         "check_status": expense.check_status,
                         "check_status_display": expense.get_check_status_display(),
+                        "approval_id": expense.approval_id or 0,
+                        "can_submit": expense.check_status in (0, 3, 4),
+                        "can_approve": can_approve,
                         "pay_status": expense.pay_status,
                         "pay_status_display": expense.get_pay_status_display(),
                         "income_month": expense.income_month,
@@ -1006,11 +1013,11 @@ class ExpenseSubmitView(LoginRequiredMixin, FinancePermissionMixin, View):
             if expense.check_status not in [0, 3, 4]:
                 return build_error_response("当前状态不允许提交")
 
-            expense.check_status = FinanceStatus.EXPENSE_CHECK_PROCESSING
-            expense.save()
+            from apps.approval.services.business_approval import submit_business_record
+            approval = submit_business_record(expense, 'reimbursement', request.user)
 
             return JsonResponse(
-                {"code": ApiResponseCode.CODE_SUCCESS, "msg": "提交成功"}
+                {"code": ApiResponseCode.CODE_SUCCESS, "msg": "提交成功", "approval_id": approval.pk}
             )
         except json.JSONDecodeError:
             return build_error_response("无效的JSON数据")
@@ -1030,24 +1037,22 @@ class ExpenseApproveView(LoginRequiredMixin, FinancePermissionMixin, View):
             data = json.loads(request.body)
             expense_id = data.get("expense_id")
             action = data.get("action")
-            data.get("notes", "")
+            notes = data.get("notes", "")
 
             if not expense_id or not action:
                 return build_error_response("参数不完整")
 
             expense = get_object_or_404(Expense, id=expense_id)
 
-            if expense.check_status != FinanceStatus.EXPENSE_CHECK_PROCESSING:
-                return build_error_response("当前状态不允许审批")
-
-            if action == "approved":
-                expense.check_status = FinanceStatus.EXPENSE_CHECK_APPROVED
-                expense.check_time = int(time.time())
-            else:
-                expense.check_status = FinanceStatus.EXPENSE_CHECK_REJECTED
-
-            expense.check_history_uids += f",{request.user.id}"
-            expense.save()
+            if not expense.approval_id:
+                return build_error_response("该报销尚未提交审批")
+            from apps.approval.services.business_approval import process_business_approval
+            process_business_approval(
+                expense.approval,
+                request.user,
+                'approve' if action == 'approved' else 'reject',
+                notes,
+            )
 
             return JsonResponse(
                 {"code": ApiResponseCode.CODE_SUCCESS, "msg": "审批操作成功"}
@@ -2516,21 +2521,20 @@ class BatchApprovalView(LoginRequiredMixin, FinancePermissionMixin, View):
             if not expense_ids or not action:
                 return build_error_response("参数不完整")
 
-            expenses = Expense.objects.filter(
-                id__in=expense_ids, check_status=FinanceStatus.EXPENSE_CHECK_PROCESSING
-            )
+            expenses = Expense.objects.filter(id__in=expense_ids).select_related('approval')
             results = []
 
             for expense in expenses:
                 try:
-                    if action == "approve":
-                        expense.check_status = FinanceStatus.EXPENSE_CHECK_APPROVED
-                        expense.check_time = int(time.time())
-                    else:
-                        expense.check_status = FinanceStatus.EXPENSE_CHECK_REJECTED
-
-                    expense.check_history_uids += f",{request.user.id}"
-                    expense.save()
+                    if not expense.approval_id:
+                        raise ValueError('该报销尚未提交审批')
+                    from apps.approval.services.business_approval import process_business_approval
+                    process_business_approval(
+                        expense.approval,
+                        request.user,
+                        'approve' if action == 'approve' else 'reject',
+                        str(data.get('comment') or ''),
+                    )
 
                     results.append({"id": expense.id, "success": True})
                 except Exception as e:

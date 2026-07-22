@@ -248,6 +248,7 @@ urlpatterns = [
         name='basic_data_delete'),
 
     path('sales/', ContractView.as_view(), name='contract_sales'),
+    path('sales/approval/action/', views.SalesContractApprovalActionView.as_view(), name='contract_sales_approval_action'),
     path(
         'sales/datalist/',
         ContractView.as_view(),
@@ -255,6 +256,7 @@ urlpatterns = [
 
     # 采购合同路由
     path('purchase/', views.PurchaseView.as_view(), name='contract_purchase'),
+    path('purchase/approval/action/', views.PurchaseContractApprovalActionView.as_view(), name='contract_purchase_approval_action'),
     path(
         'purchase/datalist/',
         views.PurchaseView.as_view(),
