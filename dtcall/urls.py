@@ -45,6 +45,7 @@ urlpatterns = [
     path('disk/', include('apps.disk.urls', namespace='disk')),
     # 客户模块
     path('customer/', include('apps.customer.urls', namespace='customer')),
+    path('marketing/', include('apps.marketing.urls', namespace='marketing')),
     # 自动客户采集
     path('spider/', include('apps.spider.urls', namespace='spider')),
     # 财务模块

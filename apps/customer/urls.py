@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views, ai_views
 from apps.spider import views as spider_views
+from apps.marketing import views as marketing_views
 
 app_name = 'customer'
 customer_detail_view = views.CustomerDetailView.as_view()
@@ -222,7 +223,10 @@ urlpatterns = [
         'public/list/data/',
         views.PublicCustomerListDataView.as_view(),
         name='public_customer_list_data'),
-    path('public/ai-robot/', views.AIRobotView.as_view(), name='ai_robot'),
+    path(
+        'public/ai-robot/',
+        marketing_views.MarketingWorkbenchView.as_view(),
+        name='ai_robot'),
     path(
         'public/ai-robot/data/',
         views.AIRobotDataView.as_view(),
@@ -245,23 +249,23 @@ urlpatterns = [
         name='ai_robot_logs'),
     path(
         'public/ai-robot/marketing/data/',
-        views.MarketingRobotDataView.as_view(),
+        marketing_views.LegacyMarketingDataView.as_view(),
         name='marketing_robot_data'),
     path(
         'public/ai-robot/marketing/config/',
-        views.MarketingRobotConfigView.as_view(),
+        marketing_views.LegacyMarketingConfigView.as_view(),
         name='marketing_robot_config'),
     path(
         'public/ai-robot/marketing/execute/',
-        views.MarketingRobotExecuteView.as_view(),
+        marketing_views.LegacyMarketingExecuteView.as_view(),
         name='marketing_robot_execute'),
     path(
         'public/ai-robot/marketing/validate/',
-        views.MarketingRobotValidateView.as_view(),
+        marketing_views.LegacyMarketingValidateView.as_view(),
         name='marketing_robot_validate'),
     path(
         'public/ai-robot/marketing/logs/',
-        views.MarketingRobotLogView.as_view(),
+        marketing_views.LegacyMarketingLogView.as_view(),
         name='marketing_robot_logs'),
 
     # 爬虫任务管理

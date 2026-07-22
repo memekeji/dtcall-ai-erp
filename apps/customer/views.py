@@ -3879,7 +3879,7 @@ class AIRobotView(LoginRequiredMixin, TemplateView):
     """AI机器人管理页面"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
-    template_name = 'customer/ai_robot.html'
+    template_name = 'marketing/workbench.html'
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -4679,109 +4679,10 @@ class MarketingRobotService:
 
     @classmethod
     def execute(cls, robot_type, request):
-        if robot_type not in cls.ROBOTS:
-            return {'code': 1, 'msg': '未知营销机器人类型'}
-        config = cls.get_config().get(robot_type, cls.ROBOTS[robot_type]['fields'])
-        validation = cls.validate_robot(robot_type, config)
-        if not validation['ready']:
-            return {
-                'code': 1,
-                'msg': '运行前验证未通过，请先查看验证结果并完善配置',
-                'validation': validation,
-            }
-        handlers = {
-            'customer_service': cls.run_customer_service,
-            'telemarketing': cls.run_telemarketing,
-            'email_marketing': cls.run_email_marketing,
-            'sms_marketing': cls.run_sms_marketing,
-            'wechat': cls.run_wechat,
-        }
-        result = handlers[robot_type](request, config)
-        cls.write_log(request, cls.ROBOTS[robot_type]['name'], result['msg'])
         return {
-            'code': 0,
-            'robot_type': robot_type,
-            'robot_name': cls.ROBOTS[robot_type]['name'],
-            'validation': cls.validate_robot(robot_type, config),
-            **result,
+            'code': 1,
+            'msg': '旧营销机器人执行已停用，请通过营销活动编排器运行真实渠道。',
         }
-
-    @classmethod
-    def get_target_customers(cls, batch_size, contact_type=None):
-        queryset = Customer.objects.filter(delete_time=0).prefetch_related('contacts').order_by('-ai_score', '-create_time', 'id')
-        if contact_type == 'phone':
-            queryset = queryset.filter(Q(contacts__phone__gt='') | Q(tax_mobile__gt='')).distinct()
-        elif contact_type == 'email':
-            queryset = queryset.filter(contacts__email__gt='').distinct()
-        return list(queryset[:batch_size])
-
-    @classmethod
-    def run_customer_service(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20))
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'{config.get("robot_name", "智能客服机器人")}已生成客服接待话术：{config.get("welcome_text", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已为{len(customers)}个客户生成客服接待任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_telemarketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        created_count = 0
-        for customer in customers:
-            contact = customer.primary_contact
-            phone = contact.phone if contact and contact.phone else customer.tax_mobile
-            if not phone:
-                continue
-            CallRecord.objects.create(
-                create_user=request.user,
-                customer=customer,
-                customer_name=customer.name,
-                phone=phone,
-                status=0,
-                remark=f'电话营销机器人待外呼；话术：{config.get("script", "")}',
-            )
-            created_count += 1
-        return {'msg': f'已创建{created_count}个电话营销外呼任务', 'processed_count': created_count}
-
-    @classmethod
-    def run_email_marketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'email')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='email',
-                content=f'邮件营销任务：{config.get("subject", "客户关怀提醒")}；模板：{config.get("template", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个邮件营销任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_sms_marketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'短信营销任务：{config.get("signature", "")} {config.get("template", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个短信营销任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_wechat(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'微信触达任务：{config.get("robot_name", "微信机器人")}；欢迎语：{config.get("welcome_text", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个微信触达任务', 'processed_count': len(customers)}
 
     @classmethod
     def write_log(cls, request, robot_name, content):
