@@ -166,6 +166,18 @@ class MarketingWorkbenchViewTests(TestCase):
         response = self.client.get(reverse("marketing:dashboard"))
         self.assertEqual(response.status_code, 403)
 
+    def test_channel_configuration_uses_structured_form_fields(self):
+        response = self.client.get(reverse("marketing:dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'id="credential-payload"')
+        self.assertNotContains(response, "加密凭证 JSON")
+        self.assertNotContains(response, 'id="credential-provider"')
+        self.assertContains(response, 'id="credential-email-fields"')
+        self.assertContains(response, 'id="smtp-host"')
+        self.assertContains(response, 'id="credential-http-fields"')
+        self.assertContains(response, 'id="http-endpoint"')
+
     def test_credentials_are_encrypted_masked_and_health_checked(self):
         credential = self.create_verified_credential()
 

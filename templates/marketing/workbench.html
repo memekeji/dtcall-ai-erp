@@ -59,6 +59,18 @@
     .field label { display: block; margin-bottom: 5px; font-size: 12px; color: #475467; font-weight: 600; }
     .field input, .field select, .field textarea { width: 100%; box-sizing: border-box; border: 1px solid #cbd5d8; padding: 8px 9px; font: inherit; font-size: 13px; background: #fff; }
     .field textarea { min-height: 84px; resize: vertical; }
+    .field input[type="checkbox"] { width: auto; margin: 0 6px 0 0; }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    .credential-section { margin-top: 16px; padding-top: 15px; border-top: 1px solid var(--line); }
+    .credential-section[hidden], .auth-fields[hidden] { display: none; }
+    .section-title { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--ink); }
+    .checkbox-label { display: flex !important; align-items: center; min-height: 34px; margin: 0 !important; color: var(--ink) !important; }
+    .advanced-fields { margin-top: 4px; border-top: 1px solid #edf1f2; }
+    .advanced-fields summary { padding: 12px 0; cursor: pointer; color: #344054; font-size: 12px; font-weight: 600; }
+    .header-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 7px; margin-bottom: 7px; }
+    .header-row input { min-width: 0; }
+    .header-row button { width: 32px; height: 34px; padding: 0; }
+    .field-action { display: flex; justify-content: flex-start; margin-top: 6px; }
     .field-help { color: var(--muted); font-size: 11px; margin-top: 4px; line-height: 16px; }
     .form-error { color: var(--red); white-space: pre-wrap; font-size: 12px; margin-bottom: 10px; }
     .drawer-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
@@ -75,6 +87,7 @@
         .header-actions { justify-content: flex-start; margin-top: 12px; }
         .data-table { min-width: 720px; }
         .panel { overflow-x: auto; }
+        .field-grid { grid-template-columns: 1fr; }
     }
 </style>
 {% endblock %}
@@ -133,9 +146,71 @@
             <div class="form-error" id="credential-error"></div>
             <div class="field"><label for="credential-name">配置名称</label><input id="credential-name" required maxlength="120" placeholder="例如：生产邮件通道"></div>
             <div class="field"><label for="credential-channel">渠道</label><select id="credential-channel"><option value="email">邮件</option><option value="sms">短信</option><option value="sip">SIP 外呼</option><option value="wecom">企业微信</option></select></div>
-            <div class="field"><label for="credential-provider">服务商标识</label><input id="credential-provider" required maxlength="80" placeholder="例如：smtp 或服务商适配器 key"></div>
-            <div class="field"><label for="credential-payload">加密凭证 JSON</label><textarea id="credential-payload" required>{}</textarea><div class="field-help">提交后只保存加密内容，页面只显示掩码摘要。</div></div>
-            <div class="drawer-footer"><button type="button" class="layui-btn layui-btn-primary" data-close="credential-drawer">取消</button><button class="layui-btn button-primary" type="submit">保存并验证</button></div>
+            <section class="credential-section" id="credential-email-fields">
+                <h4 class="section-title">SMTP 服务器</h4>
+                <div class="field-grid">
+                    <div class="field"><label for="smtp-host">服务器地址</label><input id="smtp-host" required placeholder="smtp.example.com"></div>
+                    <div class="field"><label for="smtp-port">端口</label><input id="smtp-port" type="number" required min="1" max="65535" value="587"></div>
+                    <div class="field"><label for="smtp-tls-mode">连接加密</label><select id="smtp-tls-mode"><option value="starttls">STARTTLS</option><option value="ssl">SSL/TLS</option><option value="plain">不加密</option></select></div>
+                    <div class="field"><label for="smtp-timeout">连接超时（秒）</label><input id="smtp-timeout" type="number" required min="1" max="120" value="15"></div>
+                    <div class="field"><label for="smtp-username">登录账号</label><input id="smtp-username" autocomplete="username"></div>
+                    <div class="field"><label for="smtp-password">登录密码/授权码</label><input id="smtp-password" type="password" autocomplete="new-password"></div>
+                    <div class="field"><label for="smtp-sender-email">发件邮箱</label><input id="smtp-sender-email" type="email" required placeholder="sales@example.com"></div>
+                    <div class="field"><label for="smtp-sender-name">发件人名称</label><input id="smtp-sender-name" placeholder="企业销售团队"></div>
+                    <div class="field"><label for="smtp-reply-to">回复邮箱</label><input id="smtp-reply-to" type="email" placeholder="sales@example.com"></div>
+                    <div class="field"><label for="smtp-unsubscribe-url">退订服务地址</label><input id="smtp-unsubscribe-url" type="url" required placeholder="https://example.com"></div>
+                </div>
+                <div class="field" id="smtp-insecure-field" hidden><label class="checkbox-label" for="smtp-allow-insecure"><input id="smtp-allow-insecure" type="checkbox">允许不加密连接</label></div>
+            </section>
+            <section class="credential-section" id="credential-http-fields" hidden>
+                <h4 class="section-title">服务商接口</h4>
+                <div class="field-grid">
+                    <div class="field"><label for="http-endpoint">发送接口地址</label><input id="http-endpoint" type="url" required placeholder="https://api.example.com/send"></div>
+                    <div class="field"><label for="http-method">请求方式</label><select id="http-method"><option value="POST">POST</option><option value="PUT">PUT</option><option value="PATCH">PATCH</option></select></div>
+                    <div class="field"><label for="http-timeout">请求超时（秒）</label><input id="http-timeout" type="number" required min="1" max="120" value="15"></div>
+                    <div class="field"><label for="http-response-id-path">消息编号响应路径</label><input id="http-response-id-path" required placeholder="data.message_id"></div>
+                </div>
+                <h4 class="section-title">请求字段</h4>
+                <div class="field-grid">
+                    <div class="field"><label for="http-recipient-field">接收方字段名</label><input id="http-recipient-field" required maxlength="80"></div>
+                    <div class="field"><label for="http-content-field">内容字段名</label><input id="http-content-field" required maxlength="80" value="content"></div>
+                    <div class="field"><label for="http-subject-field">主题字段名</label><input id="http-subject-field" maxlength="80"></div>
+                    <div class="field"><label for="http-response-status-path">状态响应路径</label><input id="http-response-status-path" placeholder="data.status"></div>
+                </div>
+                <h4 class="section-title">接口鉴权</h4>
+                <div class="field"><label for="http-auth-mode">鉴权方式</label><select id="http-auth-mode"><option value="none">无需鉴权</option><option value="header">请求头凭证</option><option value="hmac_sha256">HMAC-SHA256 签名</option></select></div>
+                <div class="auth-fields field-grid" data-auth-fields="header" hidden>
+                    <div class="field"><label for="http-auth-header">凭证请求头</label><input id="http-auth-header" required placeholder="Authorization"></div>
+                    <div class="field"><label for="http-auth-value">凭证内容</label><input id="http-auth-value" type="password" required autocomplete="new-password"></div>
+                </div>
+                <div class="auth-fields field-grid" data-auth-fields="hmac_sha256" hidden>
+                    <div class="field"><label for="http-auth-secret">签名密钥</label><input id="http-auth-secret" type="password" required autocomplete="new-password"></div>
+                    <div class="field"><label for="http-signature-header">签名请求头</label><input id="http-signature-header" required value="X-Signature"></div>
+                    <div class="field"><label for="http-timestamp-header">时间戳请求头</label><input id="http-timestamp-header" required value="X-Timestamp"></div>
+                </div>
+                <div class="field">
+                    <label>自定义请求头</label>
+                    <div id="http-header-rows"></div>
+                    <div class="field-action"><button class="layui-btn layui-btn-xs layui-btn-primary" type="button" id="add-http-header"><i class="layui-icon layui-icon-add-1"></i> 添加请求头</button></div>
+                </div>
+                <details class="advanced-fields">
+                    <summary>状态与回调设置</summary>
+                    <div class="field-grid">
+                        <div class="field"><label for="http-status-accepted">已受理状态值</label><input id="http-status-accepted" placeholder="accepted, queued"></div>
+                        <div class="field"><label for="http-status-delivered">已送达状态值</label><input id="http-status-delivered" placeholder="delivered, success"></div>
+                        <div class="field"><label for="http-status-failed">失败状态值</label><input id="http-status-failed" placeholder="failed, rejected"></div>
+                        <div class="field"><label for="http-health-endpoint">健康检查地址</label><input id="http-health-endpoint" type="url" placeholder="https://api.example.com/health"></div>
+                        <div class="field"><label for="http-health-method">健康检查方式</label><select id="http-health-method"><option value="GET">GET</option><option value="HEAD">HEAD</option><option value="POST">POST</option></select></div>
+                        <div class="field"><label for="http-callback-secret">回调签名密钥</label><input id="http-callback-secret" type="password" autocomplete="new-password"></div>
+                        <div class="field"><label for="http-callback-event-path">回调事件编号路径</label><input id="http-callback-event-path" placeholder="event_id"></div>
+                        <div class="field"><label for="http-callback-message-path">回调消息编号路径</label><input id="http-callback-message-path" placeholder="message_id"></div>
+                        <div class="field"><label for="http-callback-status-path">回调状态路径</label><input id="http-callback-status-path" placeholder="status"></div>
+                        <div class="field"><label for="http-callback-tolerance">回调时差（秒）</label><input id="http-callback-tolerance" type="number" min="30" max="3600" value="300"></div>
+                    </div>
+                </details>
+            </section>
+            <div class="field-help">敏感信息提交后加密保存，页面只显示非敏感配置摘要。</div>
+            <div class="drawer-footer"><button type="button" class="layui-btn layui-btn-primary" data-close="credential-drawer">取消</button><button class="layui-btn button-primary" type="submit">保存配置</button></div>
         </form>
     </div>
 </div>
@@ -164,10 +239,134 @@
     const campaignEndpoint = "{% url 'marketing:campaign_list' %}";
     const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
     const statusNames = {draft: '草稿', validating: '验证中', ready: '待审批', approved: '已审批', running: '运行中', paused: '已暂停', completed: '已完成', failed: '失败', cancelled: '已取消'};
+    const credentialProviders = {email: 'smtp', sms: 'sms', sip: 'sip', wecom: 'wecom'};
+    const credentialChannelNames = {email: '邮件', sms: '短信', sip: 'SIP 外呼', wecom: '企业微信'};
+    const recipientFieldDefaults = {sms: 'mobile', sip: 'phone', wecom: 'userid'};
     function text(value) { return String(value == null ? '' : value); }
     function escapeHtml(value) { return text(value).replace(/[&<>'"]/g, function (char) { return {'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]; }); }
+    function fieldValue(id) { return document.getElementById(id).value.trim(); }
     function showDrawer(id) { document.getElementById(id).classList.add('open'); document.getElementById(id).setAttribute('aria-hidden', 'false'); }
     function closeDrawer(id) { document.getElementById(id).classList.remove('open'); document.getElementById(id).setAttribute('aria-hidden', 'true'); }
+    function setSectionEnabled(section, enabled) {
+        section.hidden = !enabled;
+        section.querySelectorAll('input, select, textarea, button').forEach(function (control) { control.disabled = !enabled; });
+    }
+    function syncSmtpSecurity() {
+        const emailEnabled = !document.getElementById('credential-email-fields').hidden;
+        const plain = document.getElementById('smtp-tls-mode').value === 'plain';
+        document.getElementById('smtp-insecure-field').hidden = !plain;
+        document.getElementById('smtp-allow-insecure').disabled = !emailEnabled || !plain;
+        if (!plain) document.getElementById('smtp-allow-insecure').checked = false;
+    }
+    function syncHttpAuthFields() {
+        const httpEnabled = !document.getElementById('credential-http-fields').hidden;
+        const authMode = document.getElementById('http-auth-mode').value;
+        document.querySelectorAll('[data-auth-fields]').forEach(function (group) {
+            const enabled = httpEnabled && group.dataset.authFields === authMode;
+            group.hidden = !enabled;
+            group.querySelectorAll('input, select').forEach(function (control) { control.disabled = !enabled; });
+        });
+    }
+    function syncCredentialChannel() {
+        const channel = document.getElementById('credential-channel').value;
+        const isEmail = channel === 'email';
+        setSectionEnabled(document.getElementById('credential-email-fields'), isEmail);
+        setSectionEnabled(document.getElementById('credential-http-fields'), !isEmail);
+        if (!isEmail) document.getElementById('http-recipient-field').value = recipientFieldDefaults[channel] || 'recipient';
+        syncSmtpSecurity();
+        syncHttpAuthFields();
+    }
+    function addHttpHeaderRow(name, value) {
+        const row = document.createElement('div');
+        row.className = 'header-row';
+        row.innerHTML = '<input data-header-name maxlength="120" placeholder="请求头名称" aria-label="请求头名称"><input data-header-value type="password" maxlength="1000" autocomplete="new-password" placeholder="请求头内容" aria-label="请求头内容"><button class="layui-btn layui-btn-primary" type="button" data-remove-header title="删除请求头"><i class="layui-icon layui-icon-close"></i></button>';
+        row.querySelector('[data-header-name]').value = name || '';
+        row.querySelector('[data-header-value]').value = value || '';
+        document.getElementById('http-header-rows').appendChild(row);
+    }
+    function addStatusValues(mapping, rawValues, status) {
+        rawValues.split(',').map(function (item) { return item.trim(); }).filter(Boolean).forEach(function (item) { mapping[item] = status; });
+    }
+    function collectHttpHeaders() {
+        const headers = {};
+        document.querySelectorAll('#http-header-rows .header-row').forEach(function (row) {
+            const name = row.querySelector('[data-header-name]').value.trim();
+            const value = row.querySelector('[data-header-value]').value.trim();
+            if (name && value) headers[name] = value;
+        });
+        return headers;
+    }
+    function buildSmtpPayload() {
+        return {
+            host: fieldValue('smtp-host'),
+            port: Number(document.getElementById('smtp-port').value),
+            tls_mode: document.getElementById('smtp-tls-mode').value,
+            allow_insecure: document.getElementById('smtp-allow-insecure').checked,
+            timeout: Number(document.getElementById('smtp-timeout').value),
+            username: fieldValue('smtp-username'),
+            password: document.getElementById('smtp-password').value,
+            sender_email: fieldValue('smtp-sender-email'),
+            sender_name: fieldValue('smtp-sender-name'),
+            reply_to: fieldValue('smtp-reply-to'),
+            unsubscribe_base_url: fieldValue('smtp-unsubscribe-url')
+        };
+    }
+    function buildHttpPayload() {
+        const recipientField = fieldValue('http-recipient-field');
+        const contentField = fieldValue('http-content-field');
+        const subjectField = fieldValue('http-subject-field');
+        const requestTemplate = {};
+        requestTemplate[recipientField] = '{' + '{ recipient }' + '}';
+        requestTemplate[contentField] = '{' + '{ text_body }' + '}';
+        if (subjectField) requestTemplate[subjectField] = '{' + '{ subject }' + '}';
+
+        const statusMapping = {};
+        addStatusValues(statusMapping, fieldValue('http-status-accepted'), 'accepted');
+        addStatusValues(statusMapping, fieldValue('http-status-delivered'), 'delivered');
+        addStatusValues(statusMapping, fieldValue('http-status-failed'), 'failed');
+        const responseStatusPath = fieldValue('http-response-status-path');
+        if (responseStatusPath && !Object.keys(statusMapping).length) throw new Error('配置状态响应路径后，至少填写一个服务商状态值。');
+
+        const authMode = document.getElementById('http-auth-mode').value;
+        const payload = {
+            endpoint: fieldValue('http-endpoint'),
+            method: document.getElementById('http-method').value,
+            timeout: Number(document.getElementById('http-timeout').value),
+            headers: collectHttpHeaders(),
+            request_template: requestTemplate,
+            response_id_path: fieldValue('http-response-id-path'),
+            response_status_path: responseStatusPath,
+            status_mapping: statusMapping,
+            auth_mode: authMode,
+            healthcheck_endpoint: fieldValue('http-health-endpoint'),
+            healthcheck_method: document.getElementById('http-health-method').value,
+            callback_secret: document.getElementById('http-callback-secret').value,
+            callback_event_id_path: fieldValue('http-callback-event-path'),
+            callback_message_id_path: fieldValue('http-callback-message-path'),
+            callback_status_path: fieldValue('http-callback-status-path'),
+            callback_tolerance_seconds: Number(document.getElementById('http-callback-tolerance').value)
+        };
+        if (authMode === 'header') {
+            payload.auth_header = fieldValue('http-auth-header');
+            payload.auth_value = document.getElementById('http-auth-value').value;
+        } else if (authMode === 'hmac_sha256') {
+            payload.auth_secret = document.getElementById('http-auth-secret').value;
+            payload.auth_signature_header = fieldValue('http-signature-header');
+            payload.auth_timestamp_header = fieldValue('http-timestamp-header');
+        }
+        if (payload.callback_secret && (!payload.callback_event_id_path || !payload.callback_message_id_path || !payload.callback_status_path || !Object.keys(statusMapping).length)) {
+            throw new Error('启用回调签名时，请完整填写回调字段路径和服务商状态值。');
+        }
+        return payload;
+    }
+    function credentialSummary(item) {
+        const summary = item.masked_summary || {};
+        if (item.channel === 'email') {
+            const server = [summary.host, summary.port].filter(Boolean).join(':');
+            return [server, summary.sender_email].filter(Boolean).join(' · ');
+        }
+        return [summary.endpoint, summary.auth_mode ? '鉴权：' + summary.auth_mode : ''].filter(Boolean).join(' · ');
+    }
     async function request(url, options) {
         const config = options || {};
         config.headers = Object.assign({'Content-Type': 'application/json', 'X-CSRFToken': csrfToken}, config.headers || {});
@@ -190,18 +389,23 @@
             return '<tr><td>' + escapeHtml(item.name) + '</td><td><span class="status">' + escapeHtml(statusNames[item.status] || item.status) + '</span></td><td>' + (item.audience_count || 0) + '</td><td>' + (m.tasks_total || 0) + '</td><td>' + (m.accepted || 0) + '</td><td>' + (m.delivered || 0) + '</td><td>' + (m.replied || 0) + '</td><td>' + (m.failed || 0) + '</td><td><div class="row-actions">' + actions + '</div></td></tr>';
         }).join('') : '<tr><td colspan="9" class="empty">暂无营销活动</td></tr>';
         const credentials = data.credentials || [];
-        document.getElementById('channel-list').innerHTML = credentials.length ? credentials.map(function (item) { return '<div class="channel-item"><strong>' + escapeHtml(item.name) + '</strong><small>' + escapeHtml(item.channel) + ' / ' + escapeHtml(item.status) + '</small><small>' + escapeHtml(JSON.stringify(item.masked_summary || {})) + '</small><div class="channel-actions"><button class="layui-btn layui-btn-xs layui-btn-primary" data-credential-validate="' + item.id + '">验证</button><button class="layui-btn layui-btn-xs layui-btn-primary" data-credential-test="' + item.id + '">试发</button></div></div>'; }).join('') : '<div class="empty">暂无渠道配置</div>';
+        document.getElementById('channel-list').innerHTML = credentials.length ? credentials.map(function (item) { const summary = credentialSummary(item); return '<div class="channel-item"><strong>' + escapeHtml(item.name) + '</strong><small>' + escapeHtml(credentialChannelNames[item.channel] || item.channel) + ' / ' + escapeHtml(item.status) + '</small>' + (summary ? '<small>' + escapeHtml(summary) + '</small>' : '') + '<div class="channel-actions"><button class="layui-btn layui-btn-xs layui-btn-primary" data-credential-validate="' + item.id + '">验证</button><button class="layui-btn layui-btn-xs layui-btn-primary" data-credential-test="' + item.id + '">试发</button></div></div>'; }).join('') : '<div class="empty">暂无渠道配置</div>';
         document.getElementById('attempt-rows').innerHTML = (data.delivery_attempts || []).length ? data.delivery_attempts.slice(0, 12).map(function (item) { return '<tr><td>' + escapeHtml(item.channel) + '</td><td>' + escapeHtml(item.status) + '</td><td>' + item.attempt_number + '</td><td>' + escapeHtml(item.error_code || item.error_message || '-') + '</td></tr>'; }).join('') : '<tr><td colspan="4" class="empty">暂无投递尝试</td></tr>';
         document.getElementById('webhook-rows').innerHTML = (data.webhook_events || []).length ? data.webhook_events.slice(0, 12).map(function (item) { return '<tr><td>' + escapeHtml(item.provider_event_id) + '</td><td>' + escapeHtml(item.event_type) + '</td><td>' + escapeHtml(item.status) + '</td><td>' + (item.signature_verified ? '已验证' : '未验证') + '</td></tr>'; }).join('') : '<tr><td colspan="4" class="empty">暂无回调事件</td></tr>';
     }
     async function load() { try { render(await request(dashboardEndpoint, {headers: {'Content-Type': 'application/json'}})); } catch (error) { window.alert(error.message); } }
     document.getElementById('refresh-workbench').addEventListener('click', load);
-    document.getElementById('new-credential').addEventListener('click', function () { showDrawer('credential-drawer'); });
+    document.getElementById('new-credential').addEventListener('click', function () { document.getElementById('credential-form').reset(); document.getElementById('http-header-rows').innerHTML = ''; document.getElementById('credential-error').textContent = ''; syncCredentialChannel(); showDrawer('credential-drawer'); });
     document.getElementById('new-campaign').addEventListener('click', function () { showDrawer('campaign-drawer'); });
     document.querySelectorAll('[data-close]').forEach(function (button) { button.addEventListener('click', function () { closeDrawer(button.getAttribute('data-close')); }); });
+    document.getElementById('credential-channel').addEventListener('change', syncCredentialChannel);
+    document.getElementById('smtp-tls-mode').addEventListener('change', syncSmtpSecurity);
+    document.getElementById('http-auth-mode').addEventListener('change', syncHttpAuthFields);
+    document.getElementById('add-http-header').addEventListener('click', function () { addHttpHeaderRow(); });
+    document.getElementById('http-header-rows').addEventListener('click', function (event) { const button = event.target.closest('[data-remove-header]'); if (button) button.closest('.header-row').remove(); });
     document.getElementById('credential-form').addEventListener('submit', async function (event) {
         event.preventDefault(); const errorBox = document.getElementById('credential-error'); errorBox.textContent = '';
-        try { const payload = JSON.parse(document.getElementById('credential-payload').value); await request(credentialEndpoint, {method: 'POST', body: JSON.stringify({name: document.getElementById('credential-name').value, channel: document.getElementById('credential-channel').value, provider: document.getElementById('credential-provider').value, payload: payload})}); closeDrawer('credential-drawer'); await load(); } catch (error) { errorBox.textContent = error.message; }
+        try { const channel = document.getElementById('credential-channel').value; const payload = channel === 'email' ? buildSmtpPayload() : buildHttpPayload(); await request(credentialEndpoint, {method: 'POST', body: JSON.stringify({name: fieldValue('credential-name'), channel: channel, provider: credentialProviders[channel], payload: payload})}); closeDrawer('credential-drawer'); await load(); } catch (error) { errorBox.textContent = error.message; }
     });
     document.getElementById('campaign-form').addEventListener('submit', async function (event) {
         event.preventDefault(); const errorBox = document.getElementById('campaign-error'); errorBox.textContent = '';
@@ -215,6 +419,7 @@
         const testButton = event.target.closest('[data-credential-test]');
         if (testButton) { const recipient = window.prompt('请输入真实测试收件地址'); if (!recipient) return; try { await request('/marketing/api/credentials/' + testButton.dataset.credentialTest + '/test-send/', {method: 'POST', body: JSON.stringify({recipient: recipient})}); await load(); } catch (error) { window.alert(error.message); } }
     });
+    syncCredentialChannel();
     load();
 }());
 </script>
