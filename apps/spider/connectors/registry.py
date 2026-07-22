@@ -24,6 +24,9 @@ class ConnectorRegistry:
     def all_connectors(self) -> tuple[Connector, ...]:
         return self.enabled_connectors()
 
+    def registered_connectors(self) -> tuple[Connector, ...]:
+        return tuple(self._connectors.values())
+
     def enabled_connectors(self) -> tuple[Connector, ...]:
         return tuple(
             connector

@@ -329,6 +329,58 @@ python manage.py check_onlyoffice
 
 它会检查 iframe、回调域名、公共代理路径，以及可选的 ONLYOFFICE 服务连通性。
 
+### 自动获客与营销上线
+
+生产环境必须把采集和营销 Worker 作为独立常驻服务运行，不能放进
+Web 进程：
+
+```bash
+python manage.py run_acquisition_worker \
+  --poll-seconds ${ACQUISITION_WORKER_POLL_SECONDS:-5}
+python manage.py run_marketing_worker \
+  --poll-interval ${MARKETING_WORKER_POLL_SECONDS:-2}
+```
+
+上线前生成独立的渠道凭证加密密钥，并通过密钥管理系统注入环境变量：
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+将输出写入 `MARKETING_CREDENTIAL_KEY`。轮换时递增
+`MARKETING_CREDENTIAL_KEY_VERSION`，旧密钥只放入
+`MARKETING_CREDENTIAL_PREVIOUS_KEYS` 用于解密历史凭证。日志、工单和
+截图中不得记录明文凭证。
+
+首次启用步骤：
+
+1. 逐项确认国家企业信用信息公示、ICP备案、招投标、招聘和企业官网的
+   使用条款、访问许可、域名白名单与限流策略；未确认的来源保持 disabled。
+2. 分别启动两个 Worker，执行 `check_acquisition_readiness --json` 和
+   `check_marketing_readiness --json`。没有近期成功记录或受控试发证据时，
+   `degraded`、`disabled` 和 `blocked` 都不得解释为成功。
+3. 在营销工作台配置渠道凭证，先做健康验证，再向内部测试地址受控试发。
+   只有服务商返回消息 ID 且 `last_live_test_at` 已记录后，渠道才为 ready。
+4. 配置服务商 HTTPS 回调地址和签名密钥，验证 accepted、delivered、
+   bounced、replied、unsubscribed、complained 事件均可审计且重复回调幂等。
+5. 创建最小受众活动，完成受众冻结、人工审批、启动、暂停和取消验收；
+   首个生产活动不得跳过审批。
+
+建议每天运行数据保留任务，先用 `--dry-run` 查看影响范围：
+
+```bash
+python manage.py purge_source_documents --dry-run
+python manage.py purge_source_documents
+python manage.py purge_marketing_payloads --dry-run
+python manage.py purge_marketing_payloads
+```
+
+来源正文默认保留 90 天，Webhook 原始 payload 默认保留 30 天。清理后仍会
+保留来源 URL、内容哈希、字段证据关系、服务商事件 ID、签名结果、处理状态和
+错误摘要。生产监控应告警 Worker 心跳过期、租约积压、来源熔断、渠道验证
+失败、Webhook 拒绝和活动失败率。回滚时先暂停活动并停止 Worker，再回滚 Web
+版本；不要删除受众快照、抑制名单、投递尝试或 Webhook 审计记录。
+
 生产环境必须启用HTTPS以确保数据传输安全，建议使用Let's Encrypt获取免费的SSL证书。还需要配置定期数据库备份策略，建议每日全量备份并保留最近30天的备份文件。此外，建议部署监控系统监控服务器资源使用情况和应用运行状态，及时发现和处理异常情况。
 
 ## 目录结构
