@@ -648,6 +648,7 @@ def finance_dashboard(request):
         'last_updated': timezone.now(),
     }
 
+    context['embedded'] = request.GET.get('embedded') == '1'
     return render(request, 'home/finance_dashboard.html', context)
 
 
@@ -933,6 +934,7 @@ def business_dashboard(request):
         'last_updated': timezone.now(),
     }
 
+    context['embedded'] = request.GET.get('embedded') == '1'
     return render(request, 'home/business_dashboard.html', context)
 
 
@@ -1190,4 +1192,5 @@ def production_dashboard(request):
         'last_updated': timezone.now(),
     }
 
+    context['embedded'] = request.GET.get('embedded') == '1'
     return render(request, 'home/production_dashboard.html', context)

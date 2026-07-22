@@ -58,6 +58,55 @@
                 margin-left: 0 !important;
                 margin-right: 0 !important;
                 white-space: nowrap;
+                overflow-x: auto;
+                scrollbar-width: thin;
+            }
+            .dashboard-tab {
+                flex: 0 0 auto;
+                padding: 8px 4px;
+                border-bottom: 2px solid transparent;
+                color: #475569;
+                font-weight: 500;
+                transition: color 0.2s ease, border-color 0.2s ease;
+            }
+            .dashboard-tab:hover,
+            .dashboard-tab.is-active {
+                color: #1677ff;
+                border-bottom-color: #1677ff;
+            }
+            .dashboard-tab.is-active {
+                font-weight: 600;
+            }
+            .dashboard-panel[hidden] {
+                display: none !important;
+            }
+            .dashboard-frame-shell {
+                position: relative;
+                width: 100%;
+                min-height: 640px;
+                background: #f8fafc;
+            }
+            .dashboard-frame {
+                display: block;
+                width: 100%;
+                min-height: 640px;
+                border: 0;
+                background: #f8fafc;
+            }
+            .dashboard-frame-loading {
+                position: absolute;
+                inset: 0;
+                z-index: 1;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 10px;
+                min-height: 320px;
+                color: #64748b;
+                background: #f8fafc;
+            }
+            .dashboard-frame-shell.is-loaded .dashboard-frame-loading {
+                display: none;
             }
             .dashboard-actions {
                 margin-top: 0 !important;
@@ -270,14 +319,19 @@
                     </span>
                 </div>
             </div>
-            <div class="dashboard-nav hidden md:flex items-center space-x-6 mx-6">
-                <a href="/dashboard/" class="text-primary border-b-2 border-primary px-1 py-2 font-medium">数据大屏</a>
-                <a href="/dashboard/finance/"
-                    class="text-gray-600 hover:text-primary transition-colors px-1 py-2">财务大屏</a>
-                <a href="/dashboard/business/"
-                    class="text-gray-600 hover:text-primary transition-colors px-1 py-2">经营大屏</a>
-                <a href="/dashboard/production/"
-                    class="text-gray-600 hover:text-primary transition-colors px-1 py-2">生产大屏</a>
+            <div class="dashboard-nav flex items-center space-x-6 mx-6" role="tablist" aria-label="大屏视图">
+                <a href="{% url 'home:dashboard' %}" class="dashboard-tab is-active"
+                    role="tab" aria-selected="true" aria-controls="dashboard-overview-panel"
+                    data-dashboard-target="overview">数据大屏</a>
+                <a href="{% url 'home:finance_dashboard' %}" class="dashboard-tab"
+                    role="tab" aria-selected="false" aria-controls="dashboard-finance-panel"
+                    data-dashboard-target="finance">财务大屏</a>
+                <a href="{% url 'home:business_dashboard' %}" class="dashboard-tab"
+                    role="tab" aria-selected="false" aria-controls="dashboard-business-panel"
+                    data-dashboard-target="business">经营大屏</a>
+                <a href="{% url 'home:production_dashboard' %}" class="dashboard-tab"
+                    role="tab" aria-selected="false" aria-controls="dashboard-production-panel"
+                    data-dashboard-target="production">生产大屏</a>
             </div>
             <div class="dashboard-actions mt-4 md:mt-0 flex space-x-3">
                 <div class="relative">
@@ -300,6 +354,8 @@
                 </button>
             </div>
         </div>
+        <section id="dashboard-overview-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="overview">
         <!-- 系统使用情况统计 -->
         <div class="mb-8">
             <div class="dashboard-section-title flex items-center justify-between mb-4">
@@ -471,6 +527,43 @@
                 </div>
             </div>
         </div>
+        </section>
+
+        <section id="dashboard-finance-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="finance" hidden>
+            <div class="dashboard-frame-shell">
+                <div class="dashboard-frame-loading" role="status">
+                    <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    <span>正在加载财务大屏</span>
+                </div>
+                <iframe class="dashboard-frame" title="财务大屏" scrolling="no"
+                    data-src="{% url 'home:finance_dashboard' %}?embedded=1"></iframe>
+            </div>
+        </section>
+
+        <section id="dashboard-business-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="business" hidden>
+            <div class="dashboard-frame-shell">
+                <div class="dashboard-frame-loading" role="status">
+                    <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    <span>正在加载经营大屏</span>
+                </div>
+                <iframe class="dashboard-frame" title="经营大屏" scrolling="no"
+                    data-src="{% url 'home:business_dashboard' %}?embedded=1"></iframe>
+            </div>
+        </section>
+
+        <section id="dashboard-production-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="production" hidden>
+            <div class="dashboard-frame-shell">
+                <div class="dashboard-frame-loading" role="status">
+                    <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    <span>正在加载生产大屏</span>
+                </div>
+                <iframe class="dashboard-frame" title="生产大屏" scrolling="no"
+                    data-src="{% url 'home:production_dashboard' %}?embedded=1"></iframe>
+            </div>
+        </section>
     </main>
 
     <!-- 页脚 -->
@@ -488,6 +581,68 @@
             </div>
         </div>
     </footer>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const tabs = Array.from(document.querySelectorAll('[data-dashboard-target]'));
+            const panels = Array.from(document.querySelectorAll('[data-dashboard-panel]'));
+
+            function resizeDashboardFrame(frame) {
+                try {
+                    const documentElement = frame.contentDocument.documentElement;
+                    const body = frame.contentDocument.body;
+                    frame.style.height = Math.max(
+                        documentElement.scrollHeight,
+                        body.scrollHeight,
+                        640
+                    ) + 'px';
+                } catch (error) {
+                    frame.style.height = '900px';
+                }
+            }
+
+            function activateDashboard(screen) {
+                tabs.forEach(function (tab) {
+                    const active = tab.dataset.dashboardTarget === screen;
+                    tab.classList.toggle('is-active', active);
+                    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+                });
+                panels.forEach(function (panel) {
+                    panel.hidden = panel.dataset.dashboardPanel !== screen;
+                });
+
+                const activePanel = panels.find(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                });
+                const frame = activePanel ? activePanel.querySelector('iframe[data-src]') : null;
+                if (frame && !frame.getAttribute('src')) {
+                    frame.setAttribute('src', frame.dataset.src);
+                } else if (frame) {
+                    resizeDashboardFrame(frame);
+                }
+            }
+
+            tabs.forEach(function (tab) {
+                tab.addEventListener('click', function (event) {
+                    event.preventDefault();
+                    activateDashboard(tab.dataset.dashboardTarget);
+                });
+            });
+
+            document.querySelectorAll('.dashboard-frame').forEach(function (frame) {
+                frame.addEventListener('load', function () {
+                    frame.closest('.dashboard-frame-shell').classList.add('is-loaded');
+                    resizeDashboardFrame(frame);
+                    if ('ResizeObserver' in window) {
+                        const observer = new ResizeObserver(function () {
+                            resizeDashboardFrame(frame);
+                        });
+                        observer.observe(frame.contentDocument.documentElement);
+                    }
+                });
+            });
+        });
+    </script>
 
     <!-- JavaScript -->
     <script>
