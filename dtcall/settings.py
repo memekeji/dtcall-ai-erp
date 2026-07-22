@@ -175,6 +175,7 @@ INSTALLED_APPS = [
     'apps.approval',
     'apps.message',
     'apps.spider',
+    'apps.marketing.apps.MarketingConfig',
     'apps.disk',
     'apps.system.apps.SystemConfig',
     'apps.personal',
