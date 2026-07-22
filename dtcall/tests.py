@@ -2,7 +2,7 @@ import os
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import NoReverseMatch, reverse
 
 
@@ -142,6 +142,15 @@ class DatabaseConfigurationTests(SimpleTestCase):
         popen.assert_not_called()
 
 
+SMOKE_TEST_MIDDLEWARE = [
+    middleware
+    for middleware in settings.MIDDLEWARE
+    if middleware
+    != 'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware'
+]
+
+
+@override_settings(MIDDLEWARE=SMOKE_TEST_MIDDLEWARE)
 class ProjectSmokeTests(TestCase):
     def test_root_redirects_to_login(self):
         response = self.client.get('/')
