@@ -407,6 +407,15 @@ class AcquisitionViewTests(TestCase):
         self.assertNotIn('name="industry_limit"', content)
         self.assertIn(reverse("spider:task_preview"), content)
 
+    def test_create_page_redirects_current_frame_to_task_list_after_success(self):
+        response = self.client.get(reverse("spider:task_create"))
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn('window.location.assign(listUrl);', content)
+        self.assertNotIn("window.parent.layui.table.reload('spiderTaskTable')", content)
+        self.assertNotIn('window.parent.layer.closeAll()', content)
+
     def test_list_page_exposes_real_progress_columns(self):
         response = self.client.get(reverse("spider:task_list"))
 

@@ -151,12 +151,7 @@
                 try {
                     const payload = await post(createUrl);
                     layer.msg(payload.msg, {icon: 1});
-                    if (window.parent !== window && window.parent.layui) {
-                        window.parent.layui.table.reload('spiderTaskTable');
-                        window.parent.layer.closeAll();
-                    } else {
-                        window.location.href = listUrl;
-                    }
+                    window.location.assign(listUrl);
                 } catch (error) {
                     layer.msg(error.message, {icon: 2});
                 } finally {
