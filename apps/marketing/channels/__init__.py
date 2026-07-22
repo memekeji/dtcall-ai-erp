@@ -12,6 +12,7 @@ from .base import (
     WebhookResult,
 )
 from .registry import ChannelRegistry, RegistryError, channel_registry
+from .smtp import SMTPChannel
 
 __all__ = [
     "BaseChannelAdapter",
@@ -26,6 +27,7 @@ __all__ = [
     "RegistryError",
     "RetryableChannelError",
     "SendRequest",
+    "SMTPChannel",
     "WebhookResult",
     "channel_registry",
 ]
