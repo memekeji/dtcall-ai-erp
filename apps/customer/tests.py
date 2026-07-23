@@ -19,8 +19,10 @@ from apps.customer.models import (
     CustomerContract,
     CustomerIntent,
     CustomerOrder,
+    CustomerSource,
     FollowField,
     OrderField,
+    SpiderTask,
 )
 from apps.project.models import Project
 from apps.user.models import Admin
@@ -121,6 +123,99 @@ class ContactFormCompatibilityTests(TestCase):
             "'<input type=\"email\" name=\"contacts-' + newIndex + '-email\"",
             template_source,
         )
+
+
+class SpiderTaskActionDataCollectionTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create(username='spider-user', name='采集员')
+
+    def test_tianyancha_http_restriction_is_reported_as_actionable_error(self):
+        from apps.customer.views import SpiderTaskActionView
+        from apps.spider.spiders.tianyancha_spider import PublicDataAccessError
+
+        task = SpiderTask.objects.create(
+            task_name='受限采集',
+            spider_keywords='信息科技',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+
+        with patch(
+            'apps.spider.spiders.tianyancha_spider.TianyanchaSpider.search_companies',
+            side_effect=PublicDataAccessError('公开数据源返回 419，访问受限'),
+        ):
+            with self.assertRaisesRegex(ValueError, '访问受限'):
+                SpiderTaskActionView()._run_spider_task(task, self.user)
+
+    def test_public_website_url_keyword_imports_customer_and_contact(self):
+        from apps.customer.views import SpiderTaskActionView
+
+        CustomerSource.objects.create(title='公开数据')
+        task = SpiderTask.objects.create(
+            task_name='官网采集',
+            spider_keywords='https://example.com/',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+        collected = {
+            'name': '示例星河科技有限公司',
+            'source_url': 'https://example.com/contact',
+            'contacts': [
+                {
+                    'name': '张伟',
+                    'position': '销售经理',
+                    'phone': '02161234567',
+                    'email': 'sales@example.com',
+                    'public_purpose': '公开商务合作联系',
+                    'source_url': 'https://example.com/contact',
+                }
+            ],
+            'evidence_count': 1,
+        }
+
+        with patch(
+            'apps.customer.views.collect_public_website_customer',
+            return_value=collected,
+        ):
+            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+
+        customer = Customer.objects.get(name='示例星河科技有限公司')
+        contact = customer.contacts.get()
+        self.assertEqual(result['fetched_count'], 1)
+        self.assertEqual(result['saved_count'], 1)
+        self.assertEqual(contact.contact_person, '张伟')
+        self.assertEqual(contact.phone, '02161234567')
+        self.assertEqual(contact.email, 'sales@example.com')
+        self.assertIn('公开数据链接: https://example.com/contact', customer.remark)
+
+    def test_public_website_url_without_contact_channel_is_not_imported(self):
+        from apps.customer.views import SpiderTaskActionView
+
+        task = SpiderTask.objects.create(
+            task_name='官网无效采集',
+            spider_keywords='https://example.com/',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+        collected = {
+            'name': '无联系方式科技有限公司',
+            'source_url': 'https://example.com/team',
+            'contacts': [{'name': '张伟', 'position': '销售经理'}],
+            'evidence_count': 1,
+        }
+
+        with patch(
+            'apps.customer.views.collect_public_website_customer',
+            return_value=collected,
+        ):
+            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+
+        self.assertEqual(result['saved_count'], 0)
+        self.assertEqual(result['skipped_count'], 1)
+        self.assertFalse(Customer.objects.filter(name='无联系方式科技有限公司').exists())
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

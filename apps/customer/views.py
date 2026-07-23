@@ -10,6 +10,7 @@ import re
 import requests
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, date
+from urllib.parse import urlsplit
 
 # Django核心导入
 from django.contrib import messages
@@ -61,6 +62,70 @@ CUSTOMER_SAFE_UNARY_OPERATORS = {
     ast.UAdd: lambda value: value,
     ast.USub: lambda value: -value,
 }
+
+
+def _is_public_url(value):
+    parsed = urlsplit((value or '').strip())
+    return parsed.scheme in {'http', 'https'} and bool(parsed.netloc)
+
+
+def _contact_from_candidate(candidate):
+    value = dict(candidate.value)
+    value['source_url'] = candidate.source_url
+    value['evidence_snippet'] = candidate.evidence_snippet
+    return value
+
+
+def _has_contact_channel(contact):
+    return bool((contact.get('phone') or '').strip() or (contact.get('email') or '').strip())
+
+
+def collect_public_website_customer(url, company_name=''):
+    from apps.spider.connectors.website import WebsiteConnector
+
+    connector = WebsiteConnector(max_pages=6, max_depth=1)
+    try:
+        discovered, _ = connector.discover(
+            {
+                'website_url': url,
+                'company_name': company_name,
+            }
+        )
+        contacts = []
+        first_document = None
+        for candidate in discovered:
+            document = connector.fetch(candidate)
+            if first_document is None:
+                first_document = document
+            contacts.extend(
+                _contact_from_candidate(contact)
+                for contact in connector.extract(document)
+            )
+    finally:
+        connector.close()
+
+    contacts = list({(
+        contact.get('name', ''),
+        contact.get('position', ''),
+        contact.get('phone', ''),
+        contact.get('email', ''),
+    ): contact for contact in contacts}.values())
+    source_url = (
+        contacts[0].get('source_url')
+        if contacts
+        else (first_document.source_url if first_document else url)
+    )
+    inferred_name = ''
+    if first_document is not None:
+        inferred_name = str(first_document.metadata.get('site_identity', '')).strip()
+    if not inferred_name:
+        inferred_name = (urlsplit(url).hostname or url).strip()
+    return {
+        'name': (company_name or inferred_name).strip(),
+        'source_url': source_url,
+        'contacts': contacts,
+        'evidence_count': len(discovered),
+    }
 
 
 def _sip_get(url, **kwargs):
@@ -1811,7 +1876,6 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         if not keywords:
             raise ValueError('爬虫关键词不能为空')
 
-        spider = TianyanchaSpider()
         saved_count = 0
         skipped_count = 0
         fetched_count = 0
@@ -1820,6 +1884,41 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             source = CustomerSource.objects.filter(title='爬虫获客', delete_time=0).first()
 
         existing_names = set(Customer.objects.filter(delete_time=0).values_list('name', flat=True))
+        public_urls = [keyword for keyword in keywords if _is_public_url(keyword)]
+        for public_url in public_urls:
+            collected = collect_public_website_customer(public_url)
+            fetched_count += max(collected.get('evidence_count', 0), 1)
+            name = (collected.get('name') or '').strip()
+            contacts = collected.get('contacts') or []
+            contacts = [contact for contact in contacts if _has_contact_channel(contact)]
+            if not name or not contacts or name in existing_names:
+                skipped_count += 1
+                continue
+            collected = {**collected, 'contacts': contacts}
+            with transaction.atomic():
+                customer = Customer.objects.create(
+                    name=name,
+                    customer_source=source,
+                    admin_id=user.id,
+                    belong_uid=0,
+                    remark=self._build_public_website_remark(task, collected),
+                )
+                for index, contact_data in enumerate(contacts):
+                    self._save_public_website_contact(
+                        customer,
+                        contact_data,
+                        is_primary=index == 0,
+                    )
+            existing_names.add(name)
+            saved_count += 1
+
+        keywords = [keyword for keyword in keywords if keyword not in public_urls]
+        if not keywords:
+            if saved_count == 0 and skipped_count == 0:
+                raise ValueError('未从公开网页获取到可用联系人，请检查 URL 是否可访问且页面是否公开联系方式')
+            return {'saved_count': saved_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
+
+        spider = TianyanchaSpider()
         max_pages = self._get_task_max_pages(task)
         region = task.data_region or task.province or ''
         industry = task.industry_limit or ''
@@ -1910,6 +2009,36 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             email=email or None,
             is_primary=True,
         )
+
+    def _save_public_website_contact(self, customer, contact_data, is_primary=False):
+        phone = contact_data.get('phone', '')
+        email = contact_data.get('email', '')
+        if not phone and not email:
+            return
+        Contact.objects.create(
+            customer=customer,
+            contact_person=contact_data.get('name') or '',
+            phone=phone,
+            email=email or None,
+            position=contact_data.get('position') or None,
+            is_primary=is_primary,
+            source_url=contact_data.get('source_url', ''),
+            public_purpose=contact_data.get('public_purpose', ''),
+            source_verification_status=contact_data.get('verification_status', ''),
+        )
+
+    def _build_public_website_remark(self, task, collected):
+        remark_items = [
+            f'来源任务: {task.task_name}',
+            f"公开数据链接: {collected.get('source_url', '')}",
+            f"公开网页采集数: {collected.get('evidence_count', 0)}",
+        ]
+        for contact in collected.get('contacts') or []:
+            purpose = contact.get('public_purpose') or '公开联系'
+            channel = contact.get('email') or contact.get('phone') or ''
+            if channel:
+                remark_items.append(f'{purpose}: {channel}')
+        return '\n'.join(item for item in remark_items if item)
 
     def _build_spider_remark(self, task, keyword, company_data):
         remark_items = [
