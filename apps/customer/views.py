@@ -63,11 +63,39 @@ CUSTOMER_SAFE_UNARY_OPERATORS = {
     ast.UAdd: lambda value: value,
     ast.USub: lambda value: -value,
 }
+CUSTOMER_INDUSTRY_KEYWORDS = (
+    (1, ("互联网", "软件", "信息技术", "数据服务", "云计算", "人工智能", "网络科技")),
+    (2, ("金融", "银行", "证券", "保险", "基金", "投资管理")),
+    (3, ("制造", "生产", "工业", "装备", "电子制造", "机械")),
+    (4, ("零售", "商贸", "销售", "电商", "电子商务")),
+    (5, ("医疗", "医药", "生物科技", "健康")),
+    (6, ("教育", "培训", "学校")),
+    (7, ("房地产", "物业", "置业")),
+    (8, ("物流", "运输", "供应链", "仓储")),
+    (9, ("餐饮", "食品服务")),
+    (10, ("旅游", "旅行", "酒店")),
+    (11, ("能源", "电力", "新能源", "石油", "煤炭")),
+    (12, ("农业", "林业", "畜牧", "渔业")),
+    (13, ("媒体", "传媒", "出版", "广告")),
+    (14, ("娱乐", "文化", "影视", "游戏")),
+    (15, ("体育", "健身")),
+    (16, ("汽车", "车辆")),
+    (17, ("建筑", "工程", "施工", "装饰")),
+    (18, ("法律", "律师")),
+    (19, ("咨询", "企业管理")),
+    (20, ("服务业", "商务服务", "居民服务")),
+)
+MUNICIPALITIES = ("北京市", "上海市", "天津市", "重庆市")
 
 
 def _is_public_url(value):
     parsed = urlsplit((value or '').strip())
     return parsed.scheme in {'http', 'https'} and bool(parsed.netloc)
+
+
+def _is_generated_spider_remark(value):
+    lines = str(value or '').lstrip().splitlines()
+    return bool(lines and lines[0].strip().startswith('来源任务:'))
 
 
 def _contact_from_candidate(candidate):
@@ -79,6 +107,59 @@ def _contact_from_candidate(candidate):
 
 def _has_contact_channel(contact):
     return bool((contact.get('phone') or '').strip() or (contact.get('email') or '').strip())
+
+
+def _infer_customer_region(address):
+    address = re.sub(r'\s+', '', str(address or ''))
+    if not address:
+        return '', '', ''
+
+    province_match = re.match(
+        r'^(北京市|上海市|天津市|重庆市|香港特别行政区|澳门特别行政区|'
+        r'.{2,8}?省|.{2,10}?自治区)',
+        address,
+    )
+    province = province_match.group(1) if province_match else ''
+    remainder = address[len(province):] if province else address
+
+    if province in MUNICIPALITIES:
+        city = province
+    else:
+        city_match = re.match(r'^(.{2,10}?(?:市|自治州|地区|盟))', remainder)
+        city = city_match.group(1) if city_match else ''
+        if city:
+            remainder = remainder[len(city):]
+
+    district_match = re.match(r'^(.{2,10}?(?:新区|区|县|旗|县级市))', remainder)
+    district = district_match.group(1) if district_match else ''
+    return province, city, district
+
+
+def _infer_customer_industry_id(industry_name, business_scope=''):
+    text = f'{industry_name or ""} {business_scope or ""}'
+    for industry_id, keywords in CUSTOMER_INDUSTRY_KEYWORDS:
+        if any(keyword in text for keyword in keywords):
+            return industry_id
+    return 0
+
+
+def _public_profile_customer_values(profile):
+    address = profile.get('operating_address') or profile.get('registered_address') or ''
+    province, city, district = _infer_customer_region(address)
+    return {
+        'address': address[:255],
+        'province': province,
+        'city': city,
+        'district': district,
+        'industry_id': _infer_customer_industry_id(
+            profile.get('industry_name'),
+            profile.get('business_scope'),
+        ),
+        'tax_address': (profile.get('registered_address') or '')[:255],
+        'tax_num': (profile.get('unified_credit_code') or '')[:50],
+        'content': profile.get('registration_status', ''),
+        'market': profile.get('business_scope', ''),
+    }
 
 
 def collect_public_website_customer(url, company_name=''):
@@ -1354,6 +1435,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 EnterpriseJobPosting,
                 EnterpriseKeyPerson,
                 EnterpriseNews,
+                EnterprisePublicRecord,
                 EnterpriseShareholder,
                 EnterpriseTender,
             )
@@ -1364,6 +1446,9 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 'job_postings': EnterpriseJobPosting.objects.filter(profile=profile),
                 'tenders': EnterpriseTender.objects.filter(profile=profile),
                 'news': EnterpriseNews.objects.filter(profile=profile),
+                'public_records': EnterprisePublicRecord.objects.filter(
+                    profile=profile,
+                ).order_by('-record_date', 'category', 'id'),
                 'ip_assets': EnterpriseIPAsset.objects.filter(profile=profile),
                 'filings': EnterpriseFiling.objects.filter(profile=profile),
                 'financings': EnterpriseFinancing.objects.filter(profile=profile),
@@ -1946,29 +2031,19 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 name=name,
                 delete_time=0,
             ).first()
+            profile_customer_values = _public_profile_customer_values(profile)
             with transaction.atomic():
                 if existing_customer is None:
                     customer = Customer.objects.create(
                         name=name,
                         customer_source=source,
-                        address=(profile.get('operating_address') or profile.get('registered_address') or '')[:255],
-                        tax_address=(profile.get('registered_address') or '')[:255],
-                        tax_num=(profile.get('unified_credit_code') or '')[:50],
                         admin_id=user.id,
                         belong_uid=0,
-                        content=profile.get('registration_status', ''),
-                        market=profile.get('business_scope', ''),
-                        remark=self._build_public_website_remark(task, collected),
+                        remark='',
+                        **profile_customer_values,
                     )
                 else:
                     customer = existing_customer
-                    profile_customer_values = {
-                        'address': (profile.get('operating_address') or profile.get('registered_address') or '')[:255],
-                        'tax_address': (profile.get('registered_address') or '')[:255],
-                        'tax_num': (profile.get('unified_credit_code') or '')[:50],
-                        'content': profile.get('registration_status', ''),
-                        'market': profile.get('business_scope', ''),
-                    }
                     changed_fields = []
                     for field_name, value in profile_customer_values.items():
                         if value and not getattr(customer, field_name):
@@ -1977,8 +2052,8 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     if source and not customer.customer_source_id:
                         customer.customer_source = source
                         changed_fields.append('customer_source')
-                    if not customer.remark:
-                        customer.remark = self._build_public_website_remark(task, collected)
+                    if _is_generated_spider_remark(customer.remark):
+                        customer.remark = ''
                         changed_fields.append('remark')
                     if changed_fields:
                         customer.save(update_fields=changed_fields + ['update_time'])
@@ -2049,7 +2124,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                             belong_uid=0,
                             content=company_data.get('registration_status', ''),
                             market=company_data.get('business_scope', ''),
-                            remark=self._build_spider_remark(task, keyword, company_data),
+                            remark='',
                         )
                         self._save_customer_contact(customer, company_data)
                     existing_names.add(name)
@@ -2174,6 +2249,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             EnterpriseJobPosting,
             EnterpriseKeyPerson,
             EnterpriseNews,
+            EnterprisePublicRecord,
             EnterpriseShareholder,
             EnterpriseTender,
         )
@@ -2343,69 +2419,24 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     'status': row.get('status', '').strip(),
                 },
             )
-
-    def _build_public_website_remark(self, task, collected):
-        remark_items = [
-            f'来源任务: {task.task_name}',
-            f"公开数据链接: {collected.get('source_url', '')}",
-            f"公开网页采集数: {collected.get('evidence_count', 0)}",
-        ]
-        profile = collected.get('profile') or {}
-        profile_remark_fields = (
-            ('注册号', 'registration_number'),
-            ('组织机构代码', 'organization_code'),
-            ('纳税人识别号', 'taxpayer_number'),
-            ('法定代表人', 'legal_person'),
-            ('注册资本', 'registered_capital'),
-            ('实缴资本', 'paid_in_capital'),
-            ('成立日期', 'establishment_date'),
-            ('核准日期', 'approval_date'),
-            ('登记状态', 'registration_status'),
-            ('企业类型', 'enterprise_type'),
-            ('登记机关', 'registration_authority'),
-            ('营业期限', 'business_term'),
-            ('注册地址', 'registered_address'),
-            ('经营地址', 'operating_address'),
-            ('所属行业', 'industry_name'),
-            ('企业规模', 'company_size'),
-            ('参保人数', 'insured_employee_count'),
-            ('纳税人资质', 'taxpayer_qualification'),
-            ('经营范围', 'business_scope'),
-        )
-        for label, field_name in profile_remark_fields:
-            value = profile.get(field_name)
-            if value not in (None, ''):
-                remark_items.append(f'{label}: {value}')
-        for label, value in (profile.get('extended_fields') or {}).items():
-            if value not in (None, ''):
-                remark_items.append(f'{label}: {value}')
-        for contact in collected.get('contacts') or []:
-            purpose = contact.get('public_purpose') or '公开联系'
-            channel = contact.get('email') or contact.get('phone') or ''
-            if channel:
-                remark_items.append(f'{purpose}: {channel}')
-        return '\n'.join(item for item in remark_items if item)
-
-    def _build_spider_remark(self, task, keyword, company_data):
-        remark_items = [
-            f'来源任务: {task.task_name}',
-            f'关键词: {keyword}',
-        ]
-        if company_data.get('legal_person'):
-            remark_items.append(f"法定代表人: {company_data.get('legal_person')}")
-        if company_data.get('registered_capital'):
-            remark_items.append(f"注册资本: {company_data.get('registered_capital')}")
-        if company_data.get('establishment_date'):
-            remark_items.append(f"成立日期: {company_data.get('establishment_date')}")
-        if company_data.get('registration_status'):
-            remark_items.append(f"登记状态: {company_data.get('registration_status')}")
-        if company_data.get('business_scope'):
-            remark_items.append(f"经营范围: {company_data.get('business_scope')}")
-        if company_data.get('tianyancha_url'):
-            remark_items.append(f"公开数据链接: {company_data.get('tianyancha_url')}")
-        if company_data.get('address'):
-            remark_items.append(f"注册地址: {company_data.get('address')}")
-        return '\n'.join(remark_items)
+        for row in records.get('public_records', []):
+            upsert(
+                EnterprisePublicRecord,
+                row,
+                ('category', 'title'),
+                {
+                    'category': row.get('category', '').strip() or 'other',
+                    'title': row.get('title', '').strip(),
+                    'record_date': parse_date(row.get('record_date')),
+                    'status': row.get('status', '').strip(),
+                    'amount': row.get('amount', '').strip(),
+                    'counterparty': row.get('counterparty', '').strip(),
+                    'content': row.get('content', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
 
 # 获取员工列表视图
 @login_required

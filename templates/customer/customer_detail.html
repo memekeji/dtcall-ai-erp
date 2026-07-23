@@ -161,6 +161,14 @@
             color: #1f2d3d;
             word-break: break-all;
         }
+        .enterprise-records-scroll {
+            width: 100%;
+            overflow-x: auto;
+            overscroll-behavior-inline: contain;
+        }
+        .enterprise-records-scroll > table {
+            min-width: 740px;
+        }
         .action-buttons {
             position: fixed;
             bottom: 20px;
@@ -382,16 +390,24 @@
                                 {% if enterprise_profile.source_urls %}
                                 <tr><td><strong>采集来源</strong></td><td>{% for source_url in enterprise_profile.source_urls %}<a href="{{ source_url }}" target="_blank" rel="noopener noreferrer" style="display:block;">{{ source_url }}</a>{% endfor %}</td></tr>
                                 {% endif %}
-                                {% if enterprise_profile.extended_fields %}
-                                <tr><td><strong>其他公开字段</strong></td><td>{% for field_name, field_value in enterprise_profile.extended_fields.items %}<div><strong>{{ field_name }}：</strong>{{ field_value }}</div>{% endfor %}</td></tr>
-                                {% endif %}
                             </tbody>
                         </table>
+                        {% if enterprise_profile.extended_fields %}
+                        <h4>其他公开字段</h4>
+                        <table class="layui-table" lay-size="sm">
+                            <thead><tr><th width="220">字段名称</th><th>字段值</th></tr></thead>
+                            <tbody>
+                                {% for field_name, field_value in enterprise_profile.extended_fields.items %}
+                                <tr><td>{{ field_name }}</td><td>{{ field_value }}</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% endif %}
                     </div>
                 </div>
                 {% endif %}
 
-                {% if enterprise_records.shareholders or enterprise_records.key_persons or enterprise_records.job_postings or enterprise_records.tenders or enterprise_records.news or enterprise_records.ip_assets or enterprise_records.filings or enterprise_records.financings or enterprise_records.certificates or enterprise_records.digital_products %}
+                {% if enterprise_records.shareholders or enterprise_records.key_persons or enterprise_records.job_postings or enterprise_records.tenders or enterprise_records.news or enterprise_records.ip_assets or enterprise_records.filings or enterprise_records.financings or enterprise_records.certificates or enterprise_records.digital_products or enterprise_records.public_records %}
                 <div class="layui-card">
                     <div class="layui-card-header"><div class="section-title">企业公开记录</div></div>
                     <div class="layui-card-body">
@@ -421,39 +437,69 @@
                         {% endif %}
                         {% if enterprise_records.news %}
                         <h4>企业新闻</h4>
-                        <table class="layui-table" lay-size="sm"><tbody>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>标题</th><th>发布日期</th><th>舆情</th><th>风险标签</th></tr></thead><tbody>
                             {% for row in enterprise_records.news %}<tr><td>{{ row.title }}</td><td>{{ row.published_at|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.sentiment|default:"未设置" }}</td><td>{{ row.risk_tag|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
                         {% endif %}
                         {% if enterprise_records.ip_assets %}
                         <h4>知识产权</h4>
-                        <table class="layui-table" lay-size="sm"><tbody>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>类型</th><th>名称</th><th>登记号</th><th>状态</th></tr></thead><tbody>
                             {% for row in enterprise_records.ip_assets %}<tr><td>{{ row.asset_type }}</td><td>{{ row.name }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
                         {% endif %}
                         {% if enterprise_records.filings %}
                         <h4>网站备案</h4>
-                        <table class="layui-table" lay-size="sm"><tbody>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>网站名称</th><th>域名</th><th>备案号</th><th>状态</th></tr></thead><tbody>
                             {% for row in enterprise_records.filings %}<tr><td>{{ row.website_name|default:"未设置" }}</td><td>{{ row.domain }}</td><td>{{ row.filing_number|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
                         {% endif %}
                         {% if enterprise_records.financings %}
                         <h4>融资信息</h4>
-                        <table class="layui-table" lay-size="sm"><tbody>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>轮次</th><th>融资日期</th><th>金额</th><th>投资方</th></tr></thead><tbody>
                             {% for row in enterprise_records.financings %}<tr><td>{{ row.round|default:"未设置" }}</td><td>{{ row.financing_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.amount|default:"未设置" }}</td><td>{{ row.investor_name|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
                         {% endif %}
                         {% if enterprise_records.certificates %}
                         <h4>证书许可</h4>
-                        <table class="layui-table" lay-size="sm"><tbody>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>证书名称</th><th>证书编号</th><th>有效期至</th><th>状态</th></tr></thead><tbody>
                             {% for row in enterprise_records.certificates %}<tr><td>{{ row.name }}</td><td>{{ row.certificate_number|default:"未设置" }}</td><td>{{ row.valid_until|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
                         {% endif %}
                         {% if enterprise_records.digital_products %}
                         <h4>数字产品</h4>
-                        <table class="layui-table" lay-size="sm"><tbody>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>产品类型</th><th>产品名称</th><th>公开链接</th><th>状态</th></tr></thead><tbody>
                             {% for row in enterprise_records.digital_products %}<tr><td>{{ row.product_type }}</td><td>{{ row.name }}</td><td>{{ row.public_url|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.public_records %}
+                        <h4>更多公开记录</h4>
+                        <div class="enterprise-records-scroll">
+                        <table class="layui-table" lay-size="sm">
+                            <thead><tr><th>记录类别</th><th>标题</th><th>日期</th><th>状态</th><th>金额</th><th>相关方</th><th>内容</th><th>来源</th></tr></thead>
+                            <tbody>
+                                {% for row in enterprise_records.public_records %}
+                                <tr>
+                                    <td>{{ row.get_category_display }}</td>
+                                    <td>{{ row.title }}</td>
+                                    <td>{{ row.record_date|date:"Y-m-d"|default:"未设置" }}</td>
+                                    <td>{{ row.status|default:"未设置" }}</td>
+                                    <td>{{ row.amount|default:"未设置" }}</td>
+                                    <td>{{ row.counterparty|default:"未设置" }}</td>
+                                    <td>{{ row.content|default:"未设置" }}</td>
+                                    <td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td>
+                                </tr>
+                                {% if row.extra_fields %}
+                                <tr><td colspan="8">
+                                    <table class="layui-table" lay-size="sm">
+                                        <thead><tr><th width="220">补充字段</th><th>字段值</th></tr></thead>
+                                        <tbody>{% for field_name, field_value in row.extra_fields.items %}<tr><td>{{ field_name }}</td><td>{{ field_value }}</td></tr>{% endfor %}</tbody>
+                                    </table>
+                                </td></tr>
+                                {% endif %}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        </div>
                         {% endif %}
                     </div>
                 </div>

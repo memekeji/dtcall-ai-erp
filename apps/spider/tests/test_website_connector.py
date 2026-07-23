@@ -133,6 +133,18 @@ class WebsiteConnectorTests(SimpleTestCase):
                 <dl><dt>薪资</dt><dd>15-25K</dd></dl>
                 <dl><dt>工作地点</dt><dd>上海</dd></dl>
               </section>
+              <section data-record-type="change">
+                <dl><dt>变更事项</dt><dd>注册资本变更</dd></dl>
+                <dl><dt>变更日期</dt><dd>2024-06-18</dd></dl>
+                <dl><dt>变更前</dt><dd>500万人民币</dd></dl>
+                <dl><dt>变更后</dt><dd>1000万人民币</dd></dl>
+              </section>
+              <section data-record-type="penalty">
+                <dl><dt>决定书文号</dt><dd>沪市监罚字〔2025〕1号</dd></dl>
+                <dl><dt>决定日期</dt><dd>2025-03-15</dd></dl>
+                <dl><dt>处罚机关</dt><dd>上海市市场监督管理局</dd></dl>
+                <dl><dt>处罚结果</dt><dd>警告</dd></dl>
+              </section>
             </body></html>
             """.encode("utf-8"),
             canonical_domain="example.com",
@@ -155,7 +167,7 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(profile["registered_address"], "上海市浦东新区张江路100号")
         self.assertEqual(profile["registration_authority"], "上海市浦东新区市场监督管理局")
         self.assertEqual(profile["business_term"], "2020-05-20 至 2040-05-19")
-        self.assertEqual(profile["extended_fields"]["注销日期"], "未注销")
+        self.assertEqual(profile["extended_fields"], {"注销日期": "未注销"})
         self.assertEqual(profile["operating_address"], "上海市浦东新区科苑路88号")
         self.assertEqual(profile["industry_name"], "软件和信息技术服务业")
         self.assertEqual(profile["company_size"], "100-499人")
@@ -172,6 +184,11 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(records["key_persons"][0]["position"], "执行董事")
         self.assertEqual(records["job_postings"][0]["title"], "高级销售经理")
         self.assertEqual(records["job_postings"][0]["salary"], "15-25K")
+        self.assertEqual(records["public_records"][0]["category"], "change")
+        self.assertEqual(records["public_records"][0]["title"], "注册资本变更")
+        self.assertEqual(records["public_records"][0]["record_date"], "2024-06-18")
+        self.assertEqual(records["public_records"][1]["category"], "penalty")
+        self.assertEqual(records["public_records"][1]["counterparty"], "上海市市场监督管理局")
 
     def test_discovers_canonical_domain_and_prioritizes_same_site_pages(self):
         site = OfflineWebsite()

@@ -173,6 +173,27 @@ ENTERPRISE_PROFILE_LABELS = {
     "taxpayer_qualification": ("纳税人资质", "纳税人资格"),
     "business_scope": ("经营范围", "业务范围"),
 }
+ENTERPRISE_PUBLIC_RECORD_TYPES = {
+    "branch": "branch",
+    "change": "change",
+    "administrative-license": "license",
+    "penalty": "penalty",
+    "inspection": "inspection",
+    "abnormal": "abnormal",
+    "serious-illegal": "serious-illegal",
+    "judicial-case": "judicial-case",
+    "court-announcement": "court-announcement",
+    "enforcement": "enforcement",
+    "dishonest": "dishonest",
+    "tax-arrears": "tax-arrears",
+    "equity-pledge": "equity-pledge",
+    "chattel-mortgage": "chattel-mortgage",
+    "external-investment": "investment",
+    "guarantee": "guarantee",
+    "customs": "customs",
+    "environmental": "environmental",
+    "land": "land",
+}
 
 
 @dataclass
@@ -439,6 +460,8 @@ class WebsiteConnector(Connector):
         for hidden in soup.find_all(self._is_hidden_element):
             if hidden.parent is not None:
                 hidden.decompose()
+        for record_block in soup.select('[data-record-type], [class$="-record"]'):
+            record_block.decompose()
 
         labeled = self._enterprise_labeled_values(soup)
         profile = {}
@@ -497,6 +520,7 @@ class WebsiteConnector(Connector):
             "financings": (("financing", "investment"), self._financing_record),
             "certificates": (("certificate", "qualification", "license"), self._certificate_record),
             "digital_products": (("digital-product", "product"), self._digital_product_record),
+            "public_records": (tuple(ENTERPRISE_PUBLIC_RECORD_TYPES), self._public_record),
         }
         records = {}
         for record_name, (record_types, parser) in record_specs.items():
@@ -504,8 +528,7 @@ class WebsiteConnector(Connector):
             for record_type in record_types:
                 blocks.extend(soup.select(f"[data-record-type='{record_type}'], .{record_type}-record"))
             parsed_records = []
-            for block in dict.fromkeys(id(item) for item in blocks):
-                block = next(item for item in blocks if id(item) == block)
+            for block in {id(item): item for item in blocks}.values():
                 record = parser(block)
                 if record:
                     record["source_url"] = document.source_url
@@ -602,6 +625,99 @@ class WebsiteConnector(Connector):
     def _digital_product_record(cls, block: Tag) -> dict[str, Any]:
         name = cls._record_value(block, "产品名称", "名称") or cls._record_heading(block)
         return {"product_type": cls._record_value(block, "产品类型", "类型"), "name": name, "public_url": cls._record_value(block, "公开链接", "产品链接", "链接"), "public_account": cls._record_value(block, "公开账号", "账号"), "status": cls._record_value(block, "状态", "产品状态")} if name else {}
+
+    @classmethod
+    def _public_record(cls, block: Tag) -> dict[str, Any]:
+        record_type = str(block.get("data-record-type", "")).strip()
+        if not record_type:
+            record_type = next(
+                (
+                    class_name.removesuffix("-record")
+                    for class_name in block.get("class", ())
+                    if class_name.endswith("-record")
+                ),
+                "",
+            )
+        category = ENTERPRISE_PUBLIC_RECORD_TYPES.get(record_type)
+        if not category:
+            return {}
+
+        title = cls._record_value(
+            block,
+            "变更事项",
+            "分支机构名称",
+            "决定书文号",
+            "案号",
+            "执行案号",
+            "公告标题",
+            "企业名称",
+            "事项",
+            "标题",
+            "名称",
+            "文号",
+        ) or cls._record_heading(block)
+        if not title:
+            return {}
+
+        before_value = cls._record_value(block, "变更前", "变更前内容")
+        after_value = cls._record_value(block, "变更后", "变更后内容")
+        content = cls._record_value(
+            block,
+            "内容",
+            "详情",
+            "案由",
+            "事由",
+            "处罚内容",
+            "列入原因",
+            "变更内容",
+        )
+        if not content and (before_value or after_value):
+            content = f"变更前：{before_value or '未披露'}；变更后：{after_value or '未披露'}"
+
+        return {
+            "category": category,
+            "title": title,
+            "record_date": cls._record_value(
+                block,
+                "变更日期",
+                "决定日期",
+                "公示日期",
+                "立案日期",
+                "发布日期",
+                "成立日期",
+                "登记日期",
+                "日期",
+            ),
+            "status": cls._record_value(
+                block,
+                "状态",
+                "处罚结果",
+                "检查结果",
+                "执行状态",
+                "结果",
+            ),
+            "amount": cls._record_value(
+                block,
+                "涉案金额",
+                "执行标的",
+                "罚款金额",
+                "出资额",
+                "担保金额",
+                "金额",
+            ),
+            "counterparty": cls._record_value(
+                block,
+                "处罚机关",
+                "执行法院",
+                "登记机关",
+                "被投资企业",
+                "关联方",
+                "相对方",
+                "负责人",
+            ),
+            "content": content,
+            "extra_fields": dict(cls._enterprise_labeled_pairs(block)),
+        }
 
     def document_from_html(
         self,

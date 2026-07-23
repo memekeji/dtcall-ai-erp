@@ -1,8 +1,10 @@
 import os
+from importlib import import_module
 from unittest.mock import patch
 
 from requests.exceptions import ConnectionError
 
+from django.apps import apps as django_apps
 from django.conf import settings
 from django.template.loader import get_template
 from django.test import TestCase, override_settings
@@ -130,6 +132,16 @@ class SpiderTaskActionDataCollectionTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create(username='spider-user', name='采集员')
 
+    def test_generated_spider_remark_detection_preserves_manual_remark(self):
+        from apps.customer.views import _is_generated_spider_remark
+
+        self.assertTrue(
+            _is_generated_spider_remark(
+                '来源任务: 企业画像刷新\n公开数据链接: https://example.com'
+            )
+        )
+        self.assertFalse(_is_generated_spider_remark('人工备注：下周联系采购负责人'))
+
     def test_tianyancha_http_restriction_is_reported_as_actionable_error(self):
         from apps.customer.views import SpiderTaskActionView
         from apps.spider.spiders.tianyancha_spider import PublicDataAccessError
@@ -189,7 +201,7 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(contact.contact_person, '张伟')
         self.assertEqual(contact.phone, '02161234567')
         self.assertEqual(contact.email, 'sales@example.com')
-        self.assertIn('公开数据链接: https://example.com/contact', customer.remark)
+        self.assertEqual(customer.remark, '')
 
     def test_public_website_import_persists_comprehensive_enterprise_profile(self):
         from apps.customer.views import SpiderTaskActionView
@@ -197,6 +209,7 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             EnterpriseKeyPerson,
             EnterpriseNews,
             EnterpriseProfile,
+            EnterprisePublicRecord,
             EnterpriseShareholder,
         )
 
@@ -264,6 +277,15 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                     'risk_tag': '无',
                     'source_url': 'https://example.com/company-profile',
                 }],
+                'public_records': [{
+                    'category': 'change',
+                    'title': '注册资本变更',
+                    'record_date': '2024-06-18',
+                    'status': '已核准',
+                    'content': '注册资本由500万人民币变更为1000万人民币',
+                    'extra_fields': {'变更前': '500万人民币', '变更后': '1000万人民币'},
+                    'source_url': 'https://example.com/company-profile',
+                }],
             },
             'evidence_count': 3,
         }
@@ -280,8 +302,13 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(customer.address, '上海市浦东新区科苑路88号')
         self.assertEqual(customer.tax_address, '上海市浦东新区张江路100号')
         self.assertEqual(customer.tax_num, '91310000MA1K3TEST9')
+        self.assertEqual(customer.province, '上海市')
+        self.assertEqual(customer.city, '上海市')
+        self.assertEqual(customer.district, '浦东新区')
+        self.assertEqual(customer.industry_id, 1)
         self.assertEqual(customer.content, '存续')
         self.assertEqual(customer.market, '软件开发、数据服务、企业管理咨询')
+        self.assertEqual(customer.remark, '')
         self.assertEqual(profile.legal_person, '刘强')
         self.assertEqual(profile.registration_number, '310115000123456')
         self.assertEqual(profile.organization_code, 'MA1K3TEST-9')
@@ -291,14 +318,16 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(profile.registered_capital, '1000万人民币')
         self.assertEqual(profile.establishment_date.isoformat(), '2020-05-20')
         self.assertEqual(profile.insured_employee_count, 186)
-        self.assertIn('法定代表人: 刘强', customer.remark)
-        self.assertIn('成立日期: 2020-05-20', customer.remark)
         self.assertEqual(EnterpriseShareholder.objects.filter(profile=profile).count(), 1)
         self.assertEqual(EnterpriseShareholder.objects.get(profile=profile).ownership_ratio, 60)
         self.assertEqual(EnterpriseKeyPerson.objects.get(profile=profile).position, '执行董事')
         news = EnterpriseNews.objects.get(profile=profile)
         self.assertEqual(news.published_at.date().isoformat(), '2026-07-20')
         self.assertIsNone(news.published_at.tzinfo)
+        public_record = EnterprisePublicRecord.objects.get(profile=profile)
+        self.assertEqual(public_record.category, 'change')
+        self.assertEqual(public_record.title, '注册资本变更')
+        self.assertEqual(public_record.record_date.isoformat(), '2024-06-18')
 
     def test_public_website_url_without_contact_channel_is_not_imported(self):
         from apps.customer.views import SpiderTaskActionView
@@ -337,6 +366,11 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             belong_uid=0,
             admin_id=self.user.id,
             delete_time=0,
+            remark=(
+                '来源任务: 历史企业采集\n'
+                '公开数据链接: https://example.com/old-profile\n'
+                '法定代表人: 李强'
+            ),
         )
         task = SpiderTask.objects.create(
             task_name='企业画像刷新',
@@ -362,8 +396,8 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                 'registration_status': '存续',
                 'registered_address': '上海市浦东新区更新路10号',
                 'business_scope': '企业软件与数据服务',
-            'source_urls': ['https://example.com/company-profile'],
-            'extended_fields': {'注销日期': '未注销'},
+                'source_urls': ['https://example.com/company-profile'],
+                'extended_fields': {'注销日期': '未注销'},
             },
             'evidence_count': 1,
         }
@@ -380,11 +414,57 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(existing.tax_num, '91310000MA1K3REFRESH9')
         self.assertEqual(existing.tax_address, '上海市浦东新区更新路10号')
         self.assertEqual(existing.market, '企业软件与数据服务')
+        self.assertEqual(existing.remark, '')
         self.assertEqual(existing.contacts.get().phone, '02161234568')
         self.assertEqual(
             EnterpriseProfile.objects.get(customer=existing).legal_person,
             '李强',
         )
+
+
+class PublicProfileCustomerBackfillTests(TestCase):
+    def test_backfills_customer_fields_and_only_clears_generated_remark(self):
+        from apps.spider.models import EnterpriseProfile
+
+        generated_customer = Customer.objects.create(
+            name='历史自动采集客户',
+            remark='来源任务: 历史采集\n法定代表人: 刘强',
+        )
+        manual_customer = Customer.objects.create(
+            name='保留人工备注客户',
+            remark='人工备注：客户要求周五下午联系',
+        )
+        for customer in (generated_customer, manual_customer):
+            EnterpriseProfile.objects.create(
+                customer=customer,
+                name=customer.name,
+                unified_credit_code=f'91310000PROFILE{customer.pk:04d}',
+                registration_status='存续',
+                registered_address='上海市浦东新区张江路100号',
+                operating_address='上海市浦东新区科苑路88号',
+                industry_name='软件和信息技术服务业',
+                business_scope='软件开发、数据服务',
+            )
+
+        migration = import_module(
+            'apps.spider.migrations.0007_backfill_public_profile_customers'
+        )
+        migration.backfill_public_profile_customers(django_apps, None)
+
+        generated_customer.refresh_from_db()
+        manual_customer.refresh_from_db()
+        self.assertEqual(generated_customer.remark, '')
+        self.assertEqual(manual_customer.remark, '人工备注：客户要求周五下午联系')
+        for customer in (generated_customer, manual_customer):
+            self.assertEqual(customer.address, '上海市浦东新区科苑路88号')
+            self.assertEqual(customer.tax_address, '上海市浦东新区张江路100号')
+            self.assertEqual(customer.province, '上海市')
+            self.assertEqual(customer.city, '上海市')
+            self.assertEqual(customer.district, '浦东新区')
+            self.assertEqual(customer.industry_id, 1)
+            self.assertEqual(customer.tax_num, f'91310000PROFILE{customer.pk:04d}')
+            self.assertEqual(customer.content, '存续')
+            self.assertEqual(customer.market, '软件开发、数据服务')
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -1275,7 +1355,7 @@ class CustomerListCustomFieldValueTests(TestCase):
             '登记机关', '上海市浦东新区市场监督管理局', '营业期限',
             '2020-05-20 至 2040-05-19',
             '采集来源', 'https://example.com/company-profile',
-            '其他公开字段', '注销日期', '未注销',
+            '其他公开字段', '字段名称', '字段值', '注销日期', '未注销',
             '软件和信息技术服务业', '企业规模', '100-499人',
             '参保人数', '186', '纳税人资质', '增值税一般纳税人',
             '经营范围', '软件开发、数据服务、企业管理咨询',
@@ -1285,10 +1365,13 @@ class CustomerListCustomFieldValueTests(TestCase):
             self.assertIn(expected, content)
 
     def test_customer_detail_displays_enterprise_public_records(self):
+        from datetime import date
+
         from apps.spider.models import (
             EnterpriseJobPosting,
             EnterpriseKeyPerson,
             EnterpriseProfile,
+            EnterprisePublicRecord,
             EnterpriseShareholder,
             EnterpriseTender,
         )
@@ -1328,6 +1411,15 @@ class CustomerListCustomFieldValueTests(TestCase):
             winning_bidder=customer.name,
             amount='1200000.00',
         )
+        EnterprisePublicRecord.objects.create(
+            **common,
+            category='change',
+            title='注册资本变更',
+            record_date=date(2024, 6, 18),
+            status='已核准',
+            content='注册资本由500万人民币变更为1000万人民币',
+            extra_fields={'变更前': '500万人民币', '变更后': '1000万人民币'},
+        )
 
         response = self.client.get(reverse('customer:customer_detail', args=[customer.id]))
         content = response.content.decode()
@@ -1337,11 +1429,14 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertEqual(response.context['enterprise_records']['key_persons'].count(), 1)
         self.assertEqual(response.context['enterprise_records']['job_postings'].count(), 1)
         self.assertEqual(response.context['enterprise_records']['tenders'].count(), 1)
+        self.assertEqual(response.context['enterprise_records']['public_records'].count(), 1)
+        self.assertIn('enterprise-records-scroll', content)
         for expected in (
             '股东信息', '上海星河投资合伙企业', '60%', '认缴出资',
             '主要人员', '刘强', '执行董事', '招聘信息', '高级销售经理',
             '15-25K', '上海', '招投标记录', '企业数据平台采购项目',
-            '1200000.00',
+            '1200000.00', '更多公开记录', '工商变更', '注册资本变更',
+            '2024-06-18', '已核准', '注册资本由500万人民币变更为1000万人民币',
         ):
             self.assertIn(expected, content)
 

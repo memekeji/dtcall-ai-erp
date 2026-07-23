@@ -873,3 +873,52 @@ class EnterpriseDigitalProduct(EnterpriseRecord):
         verbose_name = "企业数字产品"
         verbose_name_plural = verbose_name
         indexes = [models.Index(fields=["profile", "product_type"], name="spider_digital_type_idx")]
+
+
+class EnterprisePublicRecord(EnterpriseRecord):
+    class Category(models.TextChoices):
+        BRANCH = "branch", "分支机构"
+        CHANGE = "change", "工商变更"
+        LICENSE = "license", "行政许可"
+        PENALTY = "penalty", "行政处罚"
+        INSPECTION = "inspection", "抽查检查"
+        ABNORMAL = "abnormal", "经营异常"
+        SERIOUS_ILLEGAL = "serious-illegal", "严重违法"
+        JUDICIAL_CASE = "judicial-case", "司法案件"
+        COURT_ANNOUNCEMENT = "court-announcement", "法院公告"
+        ENFORCEMENT = "enforcement", "被执行信息"
+        DISHONEST = "dishonest", "失信信息"
+        TAX_ARREARS = "tax-arrears", "欠税公告"
+        EQUITY_PLEDGE = "equity-pledge", "股权出质"
+        CHATTEL_MORTGAGE = "chattel-mortgage", "动产抵押"
+        INVESTMENT = "investment", "对外投资"
+        GUARANTEE = "guarantee", "对外担保"
+        CUSTOMS = "customs", "海关信息"
+        ENVIRONMENTAL = "environmental", "环保信息"
+        LAND = "land", "土地信息"
+        OTHER = "other", "其他公开记录"
+
+    category = models.CharField(
+        max_length=50,
+        choices=Category.choices,
+        default=Category.OTHER,
+        db_index=True,
+        verbose_name="记录类别",
+    )
+    title = models.CharField(max_length=500, verbose_name="记录标题")
+    record_date = models.DateField(null=True, blank=True, db_index=True, verbose_name="记录日期")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    amount = models.CharField(max_length=100, blank=True, verbose_name="金额")
+    counterparty = models.CharField(max_length=500, blank=True, verbose_name="相关方")
+    content = models.TextField(blank=True, verbose_name="记录内容")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业扩展公开记录"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(
+                fields=["profile", "category", "record_date"],
+                name="spider_public_record_idx",
+            ),
+        ]
