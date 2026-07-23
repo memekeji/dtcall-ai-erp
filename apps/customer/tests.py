@@ -193,7 +193,12 @@ class SpiderTaskActionDataCollectionTests(TestCase):
 
     def test_public_website_import_persists_comprehensive_enterprise_profile(self):
         from apps.customer.views import SpiderTaskActionView
-        from apps.spider.models import EnterpriseProfile
+        from apps.spider.models import (
+            EnterpriseKeyPerson,
+            EnterpriseNews,
+            EnterpriseProfile,
+            EnterpriseShareholder,
+        )
 
         CustomerSource.objects.create(title='公开数据')
         task = SpiderTask.objects.create(
@@ -217,13 +222,19 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                 'name': '示例星河科技有限公司',
                 'former_names': '上海星河软件有限公司',
                 'unified_credit_code': '91310000MA1K3TEST9',
+                'registration_number': '310115000123456',
+                'organization_code': 'MA1K3TEST-9',
+                'taxpayer_number': '91310000MA1K3TEST9',
                 'legal_person': '刘强',
                 'establishment_date': '2020-05-20',
+                'approval_date': '2024-06-18',
                 'registration_status': '存续',
                 'enterprise_type': '有限责任公司',
                 'registered_capital': '1000万人民币',
                 'paid_in_capital': '600万人民币',
                 'registered_address': '上海市浦东新区张江路100号',
+                'registration_authority': '上海市浦东新区市场监督管理局',
+                'business_term': '2020-05-20 至 2040-05-19',
                 'operating_address': '上海市浦东新区科苑路88号',
                 'industry_code': 'I65',
                 'industry_name': '软件和信息技术服务业',
@@ -233,6 +244,26 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                 'business_scope': '软件开发、数据服务、企业管理咨询',
                 'website': 'https://example.com/company-profile',
                 'filing_domain': 'example.com',
+                'extended_fields': {'注销日期': '未注销'},
+            },
+            'records': {
+                'shareholders': [{
+                    'name': '上海星河投资合伙企业',
+                    'ownership_ratio': '60',
+                    'subscribed_capital': '600万人民币',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'key_persons': [{
+                    'name': '刘强',
+                    'position': '执行董事',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'news': [{
+                    'title': '星河科技发布企业数据平台',
+                    'published_at': '2026-07-20',
+                    'risk_tag': '无',
+                    'source_url': 'https://example.com/company-profile',
+                }],
             },
             'evidence_count': 3,
         }
@@ -252,11 +283,22 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(customer.content, '存续')
         self.assertEqual(customer.market, '软件开发、数据服务、企业管理咨询')
         self.assertEqual(profile.legal_person, '刘强')
+        self.assertEqual(profile.registration_number, '310115000123456')
+        self.assertEqual(profile.organization_code, 'MA1K3TEST-9')
+        self.assertEqual(profile.taxpayer_number, '91310000MA1K3TEST9')
+        self.assertEqual(profile.registration_authority, '上海市浦东新区市场监督管理局')
+        self.assertEqual(profile.business_term, '2020-05-20 至 2040-05-19')
         self.assertEqual(profile.registered_capital, '1000万人民币')
         self.assertEqual(profile.establishment_date.isoformat(), '2020-05-20')
         self.assertEqual(profile.insured_employee_count, 186)
         self.assertIn('法定代表人: 刘强', customer.remark)
         self.assertIn('成立日期: 2020-05-20', customer.remark)
+        self.assertEqual(EnterpriseShareholder.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseShareholder.objects.get(profile=profile).ownership_ratio, 60)
+        self.assertEqual(EnterpriseKeyPerson.objects.get(profile=profile).position, '执行董事')
+        news = EnterpriseNews.objects.get(profile=profile)
+        self.assertEqual(news.published_at.date().isoformat(), '2026-07-20')
+        self.assertIsNone(news.published_at.tzinfo)
 
     def test_public_website_url_without_contact_channel_is_not_imported(self):
         from apps.customer.views import SpiderTaskActionView
@@ -284,6 +326,65 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(result['saved_count'], 0)
         self.assertEqual(result['skipped_count'], 1)
         self.assertFalse(Customer.objects.filter(name='无联系方式科技有限公司').exists())
+
+    def test_public_website_refreshes_existing_sparse_customer_profile(self):
+        from apps.customer.views import SpiderTaskActionView
+        from apps.spider.models import EnterpriseProfile
+
+        CustomerSource.objects.create(title='公开数据')
+        existing = Customer.objects.create(
+            name='待补全企业有限公司',
+            belong_uid=0,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        task = SpiderTask.objects.create(
+            task_name='企业画像刷新',
+            spider_keywords='https://example.com/company-profile',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+        collected = {
+            'name': existing.name,
+            'source_url': 'https://example.com/company-profile',
+            'contacts': [{
+                'name': '李强',
+                'position': '商务负责人',
+                'phone': '02161234568',
+                'email': 'business@example.com',
+                'source_url': 'https://example.com/contact',
+            }],
+            'profile': {
+                'name': existing.name,
+                'unified_credit_code': '91310000MA1K3REFRESH9',
+                'legal_person': '李强',
+                'registration_status': '存续',
+                'registered_address': '上海市浦东新区更新路10号',
+                'business_scope': '企业软件与数据服务',
+            'source_urls': ['https://example.com/company-profile'],
+            'extended_fields': {'注销日期': '未注销'},
+            },
+            'evidence_count': 1,
+        }
+
+        with patch(
+            'apps.customer.views.collect_public_website_customer',
+            return_value=collected,
+        ):
+            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+
+        existing.refresh_from_db()
+        self.assertEqual(result['updated_count'], 1)
+        self.assertEqual(Customer.objects.filter(name=existing.name).count(), 1)
+        self.assertEqual(existing.tax_num, '91310000MA1K3REFRESH9')
+        self.assertEqual(existing.tax_address, '上海市浦东新区更新路10号')
+        self.assertEqual(existing.market, '企业软件与数据服务')
+        self.assertEqual(existing.contacts.get().phone, '02161234568')
+        self.assertEqual(
+            EnterpriseProfile.objects.get(customer=existing).legal_person,
+            '李强',
+        )
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -1131,13 +1232,21 @@ class CustomerListCustomFieldValueTests(TestCase):
             name=customer.name,
             former_names='上海星河软件有限公司',
             unified_credit_code='91310000MA1K3TEST9',
+            registration_number='310115000123456',
+            organization_code='MA1K3TEST-9',
+            taxpayer_number='91310000MA1K3TEST9',
             legal_person='刘强',
             establishment_date=date(2020, 5, 20),
+            approval_date=date(2024, 6, 18),
             registration_status='存续',
             enterprise_type='有限责任公司',
             registered_capital='1000万人民币',
             paid_in_capital='600万人民币',
             registered_address='上海市浦东新区张江路100号',
+            registration_authority='上海市浦东新区市场监督管理局',
+            business_term='2020-05-20 至 2040-05-19',
+            source_urls=['https://example.com/company-profile', 'https://example.com/contact'],
+            extended_fields={'注销日期': '未注销'},
             operating_address='上海市浦东新区科苑路88号',
             industry_code='I65',
             industry_name='软件和信息技术服务业',
@@ -1155,17 +1264,84 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertEqual(response.status_code, 200)
         for expected in (
             '企业工商档案', '统一社会信用代码', '91310000MA1K3TEST9',
+            '注册号', '310115000123456', '组织机构代码', 'MA1K3TEST-9',
+            '纳税人识别号', '核准日期', '2024年6月18日',
             '法定代表人', '刘强', '注册资本', '1000万人民币',
             '实缴资本', '600万人民币', '成立日期', '2020年5月20日',
             '登记状态', '存续', '企业类型', '有限责任公司',
             '曾用名', '上海星河软件有限公司', '注册地址',
             '上海市浦东新区张江路100号', '经营地址',
             '上海市浦东新区科苑路88号', '国标行业',
+            '登记机关', '上海市浦东新区市场监督管理局', '营业期限',
+            '2020-05-20 至 2040-05-19',
+            '采集来源', 'https://example.com/company-profile',
+            '其他公开字段', '注销日期', '未注销',
             '软件和信息技术服务业', '企业规模', '100-499人',
             '参保人数', '186', '纳税人资质', '增值税一般纳税人',
             '经营范围', '软件开发、数据服务、企业管理咨询',
             '官网', 'https://example.com/company-profile', '备案主域名',
             'example.com',
+        ):
+            self.assertIn(expected, content)
+
+    def test_customer_detail_displays_enterprise_public_records(self):
+        from apps.spider.models import (
+            EnterpriseJobPosting,
+            EnterpriseKeyPerson,
+            EnterpriseProfile,
+            EnterpriseShareholder,
+            EnterpriseTender,
+        )
+
+        customer = Customer.objects.create(
+            name='企业公开记录详情客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        profile = EnterpriseProfile.objects.create(name=customer.name, customer=customer)
+        common = {
+            'profile': profile,
+            'source_url': 'https://example.com/public-records',
+        }
+        EnterpriseShareholder.objects.create(
+            **common,
+            name='上海星河投资合伙企业',
+            ownership_ratio=60,
+            subscribed_capital='600万人民币',
+        )
+        EnterpriseKeyPerson.objects.create(
+            **common,
+            name='刘强',
+            position='执行董事',
+        )
+        EnterpriseJobPosting.objects.create(
+            **common,
+            title='高级销售经理',
+            salary='15-25K',
+            location='上海',
+        )
+        EnterpriseTender.objects.create(
+            **common,
+            project_name='企业数据平台采购项目',
+            purchaser='上海某集团',
+            winning_bidder=customer.name,
+            amount='1200000.00',
+        )
+
+        response = self.client.get(reverse('customer:customer_detail', args=[customer.id]))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['enterprise_records']['shareholders'].count(), 1)
+        self.assertEqual(response.context['enterprise_records']['key_persons'].count(), 1)
+        self.assertEqual(response.context['enterprise_records']['job_postings'].count(), 1)
+        self.assertEqual(response.context['enterprise_records']['tenders'].count(), 1)
+        for expected in (
+            '股东信息', '上海星河投资合伙企业', '60%', '认缴出资',
+            '主要人员', '刘强', '执行董事', '招聘信息', '高级销售经理',
+            '15-25K', '上海', '招投标记录', '企业数据平台采购项目',
+            '1200000.00',
         ):
             self.assertIn(expected, content)
 

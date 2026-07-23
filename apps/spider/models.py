@@ -370,6 +370,15 @@ class EnterpriseProfile(TimestampedModel):
         unique=True,
         verbose_name="统一社会信用代码",
     )
+    registration_number = models.CharField(
+        max_length=100, blank=True, verbose_name="注册号"
+    )
+    organization_code = models.CharField(
+        max_length=100, blank=True, verbose_name="组织机构代码"
+    )
+    taxpayer_number = models.CharField(
+        max_length=100, blank=True, verbose_name="纳税人识别号"
+    )
     normalized_credit_code = models.CharField(
         max_length=32,
         blank=True,
@@ -379,8 +388,13 @@ class EnterpriseProfile(TimestampedModel):
     )
     legal_person = models.CharField(max_length=100, blank=True, verbose_name="法定代表人")
     establishment_date = models.DateField(null=True, blank=True, verbose_name="成立日期")
+    approval_date = models.DateField(null=True, blank=True, verbose_name="核准日期")
     registration_status = models.CharField(max_length=100, blank=True, verbose_name="登记状态")
     enterprise_type = models.CharField(max_length=100, blank=True, verbose_name="企业类型")
+    registration_authority = models.CharField(
+        max_length=255, blank=True, verbose_name="登记机关"
+    )
+    business_term = models.CharField(max_length=255, blank=True, verbose_name="营业期限")
     registered_capital = models.CharField(max_length=100, blank=True, verbose_name="注册资本")
     paid_in_capital = models.CharField(max_length=100, blank=True, verbose_name="实缴资本")
     registered_address = models.CharField(max_length=500, blank=True, verbose_name="注册地址")
@@ -400,6 +414,10 @@ class EnterpriseProfile(TimestampedModel):
     )
     business_scope = models.TextField(blank=True, verbose_name="经营范围")
     website = models.URLField(max_length=1000, blank=True, verbose_name="官网")
+    source_urls = models.JSONField(default=list, blank=True, verbose_name="采集来源 URL")
+    extended_fields = models.JSONField(
+        default=dict, blank=True, verbose_name="扩展公开字段"
+    )
     filing_domain = models.CharField(
         max_length=255,
         blank=True,

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, date
 from urllib.parse import urlsplit
 
 # Django核心导入
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -93,6 +94,7 @@ def collect_public_website_customer(url, company_name=''):
         )
         contacts = []
         profile = {}
+        records = {}
         first_document = None
         for candidate in discovered:
             document = connector.fetch(candidate)
@@ -100,11 +102,16 @@ def collect_public_website_customer(url, company_name=''):
                 first_document = document
             for field_name, value in connector.extract_enterprise_profile(document).items():
                 if value not in (None, ''):
+                    if field_name == 'extended_fields' and isinstance(value, dict):
+                        profile.setdefault(field_name, {}).update(value)
+                        continue
                     profile.setdefault(field_name, value)
             contacts.extend(
                 _contact_from_candidate(contact)
                 for contact in connector.extract(document)
             )
+            for record_name, record_values in connector.extract_enterprise_records(document).items():
+                records.setdefault(record_name, []).extend(record_values)
     finally:
         connector.close()
 
@@ -124,11 +131,15 @@ def collect_public_website_customer(url, company_name=''):
         inferred_name = str(first_document.metadata.get('site_identity', '')).strip()
     if not inferred_name:
         inferred_name = (urlsplit(url).hostname or url).strip()
+    source_urls = list(dict.fromkeys(candidate.source_url for candidate in discovered))
+    if source_urls:
+        profile['source_urls'] = source_urls
     return {
         'name': (company_name or profile.get('name') or inferred_name).strip(),
         'source_url': source_url,
         'contacts': contacts,
         'profile': profile,
+        'records': records,
         'evidence_count': len(discovered),
     }
 
@@ -1333,6 +1344,34 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         context['customer_industry'] = CUSTOMER_INDUSTRY_CHOICES.get(self.object.industry_id, '未设置')
         context['customer_intent'] = customer_intent
         context['enterprise_profile'] = getattr(self.object, 'enterprise_profile', None)
+        if context['enterprise_profile']:
+            from apps.spider.models import (
+                EnterpriseCertificate,
+                EnterpriseDigitalProduct,
+                EnterpriseFinancing,
+                EnterpriseFiling,
+                EnterpriseIPAsset,
+                EnterpriseJobPosting,
+                EnterpriseKeyPerson,
+                EnterpriseNews,
+                EnterpriseShareholder,
+                EnterpriseTender,
+            )
+            profile = context['enterprise_profile']
+            context['enterprise_records'] = {
+                'shareholders': EnterpriseShareholder.objects.filter(profile=profile),
+                'key_persons': EnterpriseKeyPerson.objects.filter(profile=profile),
+                'job_postings': EnterpriseJobPosting.objects.filter(profile=profile),
+                'tenders': EnterpriseTender.objects.filter(profile=profile),
+                'news': EnterpriseNews.objects.filter(profile=profile),
+                'ip_assets': EnterpriseIPAsset.objects.filter(profile=profile),
+                'filings': EnterpriseFiling.objects.filter(profile=profile),
+                'financings': EnterpriseFinancing.objects.filter(profile=profile),
+                'certificates': EnterpriseCertificate.objects.filter(profile=profile),
+                'digital_products': EnterpriseDigitalProduct.objects.filter(profile=profile),
+            }
+        else:
+            context['enterprise_records'] = {}
         context['contacts'] = self.object.contacts.all()
         context['follow_records'] = self.object.follow_records.all()[:10]  # 最近10条跟进记录
         context['orders'] = self.object.orders.filter(delete_time=0)[:5]  # 最近5个订单
@@ -1852,7 +1891,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 task.save(update_fields=['status'])
                 return JsonResponse({
                     'code': 0,
-                    'msg': f"任务执行完成，获取{result['fetched_count']}条，新增{result['saved_count']}条公海客户，跳过{result['skipped_count']}条",
+                    'msg': f"任务执行完成，获取{result['fetched_count']}条，新增{result['saved_count']}条，更新{result.get('updated_count', 0)}条公海客户，跳过{result['skipped_count']}条",
                     'data': result
                 })
             elif action == 'stop':
@@ -1883,6 +1922,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             raise ValueError('爬虫关键词不能为空')
 
         saved_count = 0
+        updated_count = 0
         skipped_count = 0
         fetched_count = 0
         source = CustomerSource.objects.filter(title='公开数据', delete_time=0).first()
@@ -1897,39 +1937,70 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             name = (collected.get('name') or '').strip()
             contacts = collected.get('contacts') or []
             contacts = [contact for contact in contacts if _has_contact_channel(contact)]
-            if not name or not contacts or name in existing_names:
+            if not name or not contacts:
                 skipped_count += 1
                 continue
             collected = {**collected, 'contacts': contacts}
             profile = collected.get('profile') or {}
+            existing_customer = Customer.objects.filter(
+                name=name,
+                delete_time=0,
+            ).first()
             with transaction.atomic():
-                customer = Customer.objects.create(
-                    name=name,
-                    customer_source=source,
-                    address=(profile.get('operating_address') or profile.get('registered_address') or '')[:255],
-                    tax_address=(profile.get('registered_address') or '')[:255],
-                    tax_num=(profile.get('unified_credit_code') or '')[:50],
-                    admin_id=user.id,
-                    belong_uid=0,
-                    content=profile.get('registration_status', ''),
-                    market=profile.get('business_scope', ''),
-                    remark=self._build_public_website_remark(task, collected),
-                )
+                if existing_customer is None:
+                    customer = Customer.objects.create(
+                        name=name,
+                        customer_source=source,
+                        address=(profile.get('operating_address') or profile.get('registered_address') or '')[:255],
+                        tax_address=(profile.get('registered_address') or '')[:255],
+                        tax_num=(profile.get('unified_credit_code') or '')[:50],
+                        admin_id=user.id,
+                        belong_uid=0,
+                        content=profile.get('registration_status', ''),
+                        market=profile.get('business_scope', ''),
+                        remark=self._build_public_website_remark(task, collected),
+                    )
+                else:
+                    customer = existing_customer
+                    profile_customer_values = {
+                        'address': (profile.get('operating_address') or profile.get('registered_address') or '')[:255],
+                        'tax_address': (profile.get('registered_address') or '')[:255],
+                        'tax_num': (profile.get('unified_credit_code') or '')[:50],
+                        'content': profile.get('registration_status', ''),
+                        'market': profile.get('business_scope', ''),
+                    }
+                    changed_fields = []
+                    for field_name, value in profile_customer_values.items():
+                        if value and not getattr(customer, field_name):
+                            setattr(customer, field_name, value)
+                            changed_fields.append(field_name)
+                    if source and not customer.customer_source_id:
+                        customer.customer_source = source
+                        changed_fields.append('customer_source')
+                    if not customer.remark:
+                        customer.remark = self._build_public_website_remark(task, collected)
+                        changed_fields.append('remark')
+                    if changed_fields:
+                        customer.save(update_fields=changed_fields + ['update_time'])
                 self._save_public_website_profile(customer, profile, collected)
+                self._save_public_website_records(customer, collected.get('records') or {}, collected)
                 for index, contact_data in enumerate(contacts):
                     self._save_public_website_contact(
                         customer,
                         contact_data,
                         is_primary=index == 0,
                     )
-            existing_names.add(name)
-            saved_count += 1
+            if existing_customer is None:
+                existing_names.add(name)
+                saved_count += 1
+            else:
+                updated_count += 1
 
         keywords = [keyword for keyword in keywords if keyword not in public_urls]
         if not keywords:
-            if saved_count == 0 and skipped_count == 0:
+            if saved_count == 0 and updated_count == 0 and skipped_count == 0:
                 raise ValueError('未从公开网页获取到可用联系人，请检查 URL 是否可访问且页面是否公开联系方式')
-            return {'saved_count': saved_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
+            return {'saved_count': saved_count, 'updated_count': updated_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
 
         spider = TianyanchaSpider()
         max_pages = self._get_task_max_pages(task)
@@ -1989,7 +2060,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         if saved_count == 0 and skipped_count == 0:
             raise ValueError('未获取到公开数据，请检查关键词、筛选条件或公开数据源访问状态')
 
-        return {'saved_count': saved_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
+        return {'saved_count': saved_count, 'updated_count': updated_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
 
     def _get_task_max_pages(self, task):
         insured_count = task.insured_count or '不限'
@@ -2027,6 +2098,12 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         phone = contact_data.get('phone', '')
         email = contact_data.get('email', '')
         if not phone and not email:
+            return
+        if customer.contacts.filter(
+            phone=phone,
+            email=email or None,
+            source_url=contact_data.get('source_url', ''),
+        ).exists():
             return
         Contact.objects.create(
             customer=customer,
@@ -2066,6 +2143,14 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 )
             except ValueError:
                 values.pop('establishment_date')
+        for date_field in ('approval_date',):
+            if values.get(date_field):
+                try:
+                    values[date_field] = date.fromisoformat(
+                        str(values[date_field])[:10]
+                    )
+                except ValueError:
+                    values.pop(date_field)
         if values.get('insured_employee_count') not in (None, ''):
             try:
                 values['insured_employee_count'] = int(values['insured_employee_count'])
@@ -2073,7 +2158,191 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 values.pop('insured_employee_count')
         values.setdefault('website', collected.get('source_url', ''))
         values['last_refreshed_at'] = timezone.now()
-        return EnterpriseProfile.objects.create(customer=customer, **values)
+        profile, _ = EnterpriseProfile.objects.update_or_create(
+            customer=customer,
+            defaults=values,
+        )
+        return profile
+
+    def _save_public_website_records(self, customer, records, collected):
+        from apps.spider.models import (
+            EnterpriseCertificate,
+            EnterpriseDigitalProduct,
+            EnterpriseFinancing,
+            EnterpriseFiling,
+            EnterpriseIPAsset,
+            EnterpriseJobPosting,
+            EnterpriseKeyPerson,
+            EnterpriseNews,
+            EnterpriseShareholder,
+            EnterpriseTender,
+        )
+
+        profile = getattr(customer, 'enterprise_profile', None)
+        if profile is None:
+            return
+
+        def parse_date(value):
+            match = re.search(r'(\d{4})\D+(\d{1,2})\D+(\d{1,2})', str(value or ''))
+            if not match:
+                return None
+            try:
+                return date(*(int(part) for part in match.groups()))
+            except ValueError:
+                return None
+
+        def upsert(model, row, identity_fields, defaults):
+            source_url = (row.get('source_url') or collected.get('source_url') or '').strip()
+            if not source_url:
+                return
+            identity = {
+                'profile': profile,
+                'source_url': source_url,
+            }
+            for field_name in identity_fields:
+                value = row.get(field_name)
+                if value not in (None, ''):
+                    identity[field_name] = value
+            existing = model.objects.filter(**identity).first()
+            if existing is None:
+                model.objects.create(profile=profile, source_url=source_url, **defaults)
+                return
+            changed = []
+            for field_name, value in defaults.items():
+                if value not in (None, '') and getattr(existing, field_name) != value:
+                    setattr(existing, field_name, value)
+                    changed.append(field_name)
+            if changed:
+                existing.save(update_fields=changed + ['updated_at'])
+
+        for row in records.get('shareholders', []):
+            ratio = row.get('ownership_ratio')
+            try:
+                ratio = Decimal(str(ratio).replace('%', '').strip()) if ratio not in (None, '') else None
+            except (InvalidOperation, ValueError):
+                ratio = None
+            upsert(
+                EnterpriseShareholder,
+                row,
+                ('name',),
+                {
+                    'name': row.get('name', '').strip(),
+                    'ownership_ratio': ratio,
+                    'subscribed_capital': row.get('subscribed_capital', '').strip(),
+                },
+            )
+        for row in records.get('key_persons', []):
+            upsert(
+                EnterpriseKeyPerson,
+                row,
+                ('name', 'position'),
+                {'name': row.get('name', '').strip(), 'position': row.get('position', '').strip()},
+            )
+        for row in records.get('job_postings', []):
+            upsert(
+                EnterpriseJobPosting,
+                row,
+                ('title',),
+                {field: row.get(field, '').strip() for field in ('title', 'salary', 'education', 'experience', 'location', 'status')},
+            )
+        for row in records.get('tenders', []):
+            amount = row.get('amount')
+            try:
+                amount = Decimal(str(amount).replace(',', '').strip()) if amount not in (None, '') else None
+            except (InvalidOperation, ValueError):
+                amount = None
+            upsert(
+                EnterpriseTender,
+                row,
+                ('project_name',),
+                {
+                    'project_name': row.get('project_name', '').strip(),
+                    'tender_date': parse_date(row.get('tender_date')),
+                    'purchaser': row.get('purchaser', '').strip(),
+                    'winning_bidder': row.get('winning_bidder', '').strip(),
+                    'amount': amount,
+                    'contact_name': row.get('contact_name', '').strip(),
+                    'contact_phone': row.get('contact_phone', '').strip(),
+                },
+            )
+        for row in records.get('news', []):
+            published_date = parse_date(row.get('published_at'))
+            published_at = datetime.combine(published_date, datetime.min.time()) if published_date else None
+            if published_at and settings.USE_TZ:
+                published_at = timezone.make_aware(published_at)
+            upsert(
+                EnterpriseNews,
+                row,
+                ('title',),
+                {
+                    'title': row.get('title', '').strip(),
+                    'published_at': published_at,
+                    'sentiment': row.get('sentiment', '').strip(),
+                    'risk_tag': row.get('risk_tag', '').strip(),
+                },
+            )
+        for row in records.get('ip_assets', []):
+            upsert(
+                EnterpriseIPAsset,
+                row,
+                ('asset_type', 'name'),
+                {
+                    'asset_type': row.get('asset_type', '').strip() or '其他',
+                    'name': row.get('name', '').strip(),
+                    'registration_number': row.get('registration_number', '').strip(),
+                    'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('filings', []):
+            upsert(
+                EnterpriseFiling,
+                row,
+                ('domain',),
+                {
+                    'website_name': row.get('website_name', '').strip(),
+                    'domain': row.get('domain', '').strip(),
+                    'filing_number': row.get('filing_number', '').strip(),
+                    'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('financings', []):
+            upsert(
+                EnterpriseFinancing,
+                row,
+                ('round', 'financing_date', 'investor_name'),
+                {
+                    'round': row.get('round', '').strip(),
+                    'financing_date': parse_date(row.get('financing_date')),
+                    'amount': row.get('amount', '').strip(),
+                    'investor_name': row.get('investor_name', '').strip(),
+                },
+            )
+        for row in records.get('certificates', []):
+            upsert(
+                EnterpriseCertificate,
+                row,
+                ('name', 'certificate_number'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'certificate_number': row.get('certificate_number', '').strip(),
+                    'valid_from': parse_date(row.get('valid_from')),
+                    'valid_until': parse_date(row.get('valid_until')),
+                    'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('digital_products', []):
+            upsert(
+                EnterpriseDigitalProduct,
+                row,
+                ('product_type', 'name'),
+                {
+                    'product_type': row.get('product_type', '').strip() or '其他',
+                    'name': row.get('name', '').strip(),
+                    'public_url': row.get('public_url', '').strip(),
+                    'public_account': row.get('public_account', '').strip(),
+                    'status': row.get('status', '').strip(),
+                },
+            )
 
     def _build_public_website_remark(self, task, collected):
         remark_items = [
@@ -2083,12 +2352,18 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         ]
         profile = collected.get('profile') or {}
         profile_remark_fields = (
+            ('注册号', 'registration_number'),
+            ('组织机构代码', 'organization_code'),
+            ('纳税人识别号', 'taxpayer_number'),
             ('法定代表人', 'legal_person'),
             ('注册资本', 'registered_capital'),
             ('实缴资本', 'paid_in_capital'),
             ('成立日期', 'establishment_date'),
+            ('核准日期', 'approval_date'),
             ('登记状态', 'registration_status'),
             ('企业类型', 'enterprise_type'),
+            ('登记机关', 'registration_authority'),
+            ('营业期限', 'business_term'),
             ('注册地址', 'registered_address'),
             ('经营地址', 'operating_address'),
             ('所属行业', 'industry_name'),
@@ -2099,6 +2374,9 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         )
         for label, field_name in profile_remark_fields:
             value = profile.get(field_name)
+            if value not in (None, ''):
+                remark_items.append(f'{label}: {value}')
+        for label, value in (profile.get('extended_fields') or {}).items():
             if value not in (None, ''):
                 remark_items.append(f'{label}: {value}')
         for contact in collected.get('contacts') or []:
@@ -3379,8 +3657,6 @@ class CallRecordListDataView(LoginRequiredMixin, View):
 
 # 批量导入相关功能
 from django.core.cache import cache
-from django.conf import settings
-
 def _get_pandas():
     try:
         import pandas as pd

@@ -152,10 +152,16 @@ ENTERPRISE_PROFILE_LABELS = {
         "统一社会信用代码/注册号",
         "社会信用代码",
     ),
+    "registration_number": ("注册号",),
+    "organization_code": ("组织机构代码", "组织机构代码证"),
+    "taxpayer_number": ("纳税人识别号", "税号"),
     "legal_person": ("法定代表人", "法人代表", "负责人", "法人"),
     "establishment_date": ("成立日期", "注册日期", "成立时间"),
+    "approval_date": ("核准日期", "核准时间"),
     "registration_status": ("经营状态", "登记状态", "企业状态", "状态"),
     "enterprise_type": ("企业类型", "公司类型", "主体类型", "类型"),
+    "registration_authority": ("登记机关", "登记机构"),
+    "business_term": ("营业期限", "经营期限"),
     "registered_capital": ("注册资本",),
     "paid_in_capital": ("实缴资本",),
     "registered_address": ("注册地址", "住所", "注册地"),
@@ -437,7 +443,7 @@ class WebsiteConnector(Connector):
         labeled = self._enterprise_labeled_values(soup)
         profile = {}
         for field_name, aliases in ENTERPRISE_PROFILE_LABELS.items():
-            value = self._first_enterprise_value(labeled, aliases)
+            value = self._first_enterprise_value(labeled, (field_name, *aliases))
             if value:
                 profile[field_name] = value
 
@@ -453,6 +459,14 @@ class WebsiteConnector(Connector):
         if date_match:
             year, month, day = (int(part) for part in date_match.groups())
             profile["establishment_date"] = f"{year:04d}-{month:02d}-{day:02d}"
+        approval_date = profile.get("approval_date", "")
+        approval_match = re.search(
+            r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})",
+            approval_date,
+        )
+        if approval_match:
+            year, month, day = (int(part) for part in approval_match.groups())
+            profile["approval_date"] = f"{year:04d}-{month:02d}-{day:02d}"
         insured_count = profile.get("insured_employee_count", "")
         count_match = re.search(r"\d+", insured_count.replace(",", ""))
         if count_match:
@@ -461,7 +475,133 @@ class WebsiteConnector(Connector):
         parsed_url = urlsplit(document.source_url)
         profile["website"] = document.source_url
         profile["filing_domain"] = parsed_url.hostname or ""
+        extra_fields = self._enterprise_extra_fields(soup)
+        if extra_fields:
+            profile["extended_fields"] = extra_fields
         return {key: value for key, value in profile.items() if value not in (None, "")}
+
+    def extract_enterprise_records(self, document: FetchedDocument) -> dict[str, list[dict[str, Any]]]:
+        if self._media_type(document.content_type) not in HTML_CONTENT_TYPES:
+            return {}
+        soup = BeautifulSoup(document.content, "html.parser")
+        for hidden in soup.select("script, style, noscript, template"):
+            hidden.decompose()
+        record_specs = {
+            "shareholders": (("shareholder", "shareholders"), self._shareholder_record),
+            "key_persons": (("key-person", "key_person", "management"), self._key_person_record),
+            "job_postings": (("job", "job-posting", "recruitment"), self._job_record),
+            "tenders": (("tender", "bid"), self._tender_record),
+            "news": (("news", "company-news"), self._news_record),
+            "ip_assets": (("ip", "ip-asset", "patent", "trademark"), self._ip_record),
+            "filings": (("filing", "icp"), self._filing_record),
+            "financings": (("financing", "investment"), self._financing_record),
+            "certificates": (("certificate", "qualification", "license"), self._certificate_record),
+            "digital_products": (("digital-product", "product"), self._digital_product_record),
+        }
+        records = {}
+        for record_name, (record_types, parser) in record_specs.items():
+            blocks = []
+            for record_type in record_types:
+                blocks.extend(soup.select(f"[data-record-type='{record_type}'], .{record_type}-record"))
+            parsed_records = []
+            for block in dict.fromkeys(id(item) for item in blocks):
+                block = next(item for item in blocks if id(item) == block)
+                record = parser(block)
+                if record:
+                    record["source_url"] = document.source_url
+                    parsed_records.append(record)
+            if parsed_records:
+                records[record_name] = parsed_records
+        return records
+
+    @classmethod
+    def _record_value(cls, block: Tag, *labels: str) -> str:
+        return cls._first_enterprise_value(
+            cls._enterprise_labeled_values(block),
+            labels,
+        )
+
+    @classmethod
+    def _record_heading(cls, block: Tag) -> str:
+        heading = block.find(("h1", "h2", "h3", "h4"))
+        return heading.get_text(" ", strip=True) if heading else ""
+
+    @classmethod
+    def _shareholder_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "股东名称", "股东", "名称")
+        if not name:
+            return {}
+        return {
+            "name": name,
+            "ownership_ratio": re.sub(r"%", "", cls._record_value(block, "持股比例", "股权比例")),
+            "subscribed_capital": cls._record_value(block, "认缴出资", "认缴额", "出资额"),
+        }
+
+    @classmethod
+    def _key_person_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "姓名", "人员姓名", "主要人员")
+        if not name:
+            return {}
+        return {"name": name, "position": cls._record_value(block, "职务", "职位", "任职")}
+
+    @classmethod
+    def _job_record(cls, block: Tag) -> dict[str, Any]:
+        title = cls._record_value(block, "招聘岗位", "岗位", "职位名称", "职位") or cls._record_heading(block)
+        if not title:
+            return {}
+        return {
+            "title": title,
+            "salary": cls._record_value(block, "薪资", "薪酬", "薪资待遇"),
+            "education": cls._record_value(block, "学历", "学历要求"),
+            "experience": cls._record_value(block, "经验", "工作经验"),
+            "location": cls._record_value(block, "地区", "工作地点", "所在地"),
+            "status": cls._record_value(block, "状态", "招聘状态"),
+        }
+
+    @classmethod
+    def _tender_record(cls, block: Tag) -> dict[str, Any]:
+        project_name = cls._record_value(block, "项目名称", "招标项目") or cls._record_heading(block)
+        if not project_name:
+            return {}
+        return {
+            "project_name": project_name,
+            "tender_date": cls._record_value(block, "中标日期", "公告日期", "日期"),
+            "purchaser": cls._record_value(block, "招标/采购单位", "招标单位", "采购单位", "采购人"),
+            "winning_bidder": cls._record_value(block, "中标单位", "供应商", "成交单位"),
+            "amount": cls._record_value(block, "中标金额", "成交金额", "金额"),
+            "contact_name": cls._record_value(block, "项目联系人", "采购联系人", "联系人"),
+            "contact_phone": cls._record_value(block, "联系电话", "电话", "手机"),
+        }
+
+    @classmethod
+    def _news_record(cls, block: Tag) -> dict[str, Any]:
+        title = cls._record_value(block, "标题", "新闻标题") or cls._record_heading(block)
+        return {"title": title, "published_at": cls._record_value(block, "发布日期", "发布时间", "日期"), "sentiment": cls._record_value(block, "情感", "舆情"), "risk_tag": cls._record_value(block, "风险标签", "风险") } if title else {}
+
+    @classmethod
+    def _ip_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "名称", "专利名称", "商标名称") or cls._record_heading(block)
+        return {"asset_type": cls._record_value(block, "资产类型", "类型"), "name": name, "registration_number": cls._record_value(block, "登记号", "申请号", "专利号"), "status": cls._record_value(block, "状态", "法律状态")} if name else {}
+
+    @classmethod
+    def _filing_record(cls, block: Tag) -> dict[str, Any]:
+        domain = cls._record_value(block, "域名", "网站域名")
+        return {"website_name": cls._record_value(block, "网站名称", "网站名"), "domain": domain, "filing_number": cls._record_value(block, "备案号", "ICP备案号"), "status": cls._record_value(block, "状态", "备案状态")} if domain else {}
+
+    @classmethod
+    def _financing_record(cls, block: Tag) -> dict[str, Any]:
+        values = {"round": cls._record_value(block, "融资轮次", "轮次"), "financing_date": cls._record_value(block, "融资日期", "日期"), "amount": cls._record_value(block, "融资金额", "金额"), "investor_name": cls._record_value(block, "投资方", "投资机构")}
+        return values if any(values.values()) else {}
+
+    @classmethod
+    def _certificate_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "证书名称", "许可证名称", "名称") or cls._record_heading(block)
+        return {"name": name, "certificate_number": cls._record_value(block, "证书编号", "许可证编号", "编号"), "valid_from": cls._record_value(block, "生效日期", "开始日期"), "valid_until": cls._record_value(block, "有效期至", "截止日期"), "status": cls._record_value(block, "状态", "证书状态")} if name else {}
+
+    @classmethod
+    def _digital_product_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "产品名称", "名称") or cls._record_heading(block)
+        return {"product_type": cls._record_value(block, "产品类型", "类型"), "name": name, "public_url": cls._record_value(block, "公开链接", "产品链接", "链接"), "public_account": cls._record_value(block, "公开账号", "账号"), "status": cls._record_value(block, "状态", "产品状态")} if name else {}
 
     def document_from_html(
         self,
@@ -1012,29 +1152,49 @@ class WebsiteConnector(Connector):
         return ""
 
     @classmethod
-    def _enterprise_labeled_values(cls, soup: BeautifulSoup) -> dict[str, str]:
-        values = {}
+    def _enterprise_labeled_pairs(cls, soup: BeautifulSoup) -> tuple[tuple[str, str], ...]:
+        pairs = []
         for label in soup.find_all("dt"):
             value = label.find_next_sibling("dd")
             if value is not None:
-                values.setdefault(
-                    cls._normalize_enterprise_label(label.get_text(" ", strip=True)),
+                pairs.append((
+                    label.get_text(" ", strip=True),
                     value.get_text(" ", strip=True),
-                )
+                ))
         for row in soup.find_all("tr"):
             cells = row.find_all(("th", "td"), recursive=False)
             for index in range(0, len(cells) - 1, 2):
-                label = cls._normalize_enterprise_label(
-                    cells[index].get_text(" ", strip=True)
-                )
-                value = cells[index + 1].get_text(" ", strip=True)
-                if label and value:
-                    values.setdefault(label, value)
+                pairs.append((
+                    cells[index].get_text(" ", strip=True),
+                    cells[index + 1].get_text(" ", strip=True),
+                ))
         for node in soup.select("[data-field]"):
-            label = cls._normalize_enterprise_label(str(node.get("data-field", "")))
-            if label:
-                values.setdefault(label, node.get_text(" ", strip=True))
+            pairs.append((
+                str(node.get("data-field", "")).strip(),
+                node.get_text(" ", strip=True),
+            ))
+        return tuple((label, value) for label, value in pairs if label and value)
+
+    @classmethod
+    def _enterprise_labeled_values(cls, soup: BeautifulSoup) -> dict[str, str]:
+        values = {}
+        for label, value in cls._enterprise_labeled_pairs(soup):
+            values.setdefault(cls._normalize_enterprise_label(label), value)
         return values
+
+    @classmethod
+    def _enterprise_extra_fields(cls, soup: BeautifulSoup) -> dict[str, str]:
+        known_labels = {
+            cls._normalize_enterprise_label(field_name)
+            for field_name in ENTERPRISE_PROFILE_LABELS
+        }
+        for aliases in ENTERPRISE_PROFILE_LABELS.values():
+            known_labels.update(cls._normalize_enterprise_label(alias) for alias in aliases)
+        extra = {}
+        for label, value in cls._enterprise_labeled_pairs(soup):
+            if cls._normalize_enterprise_label(label) not in known_labels:
+                extra.setdefault(label, value)
+        return extra
 
     @staticmethod
     def _normalize_enterprise_label(value: str) -> str:
