@@ -830,11 +830,48 @@ class EnterpriseFiling(EnterpriseRecord):
     domain = models.CharField(max_length=255, verbose_name="域名")
     filing_number = models.CharField(max_length=100, blank=True, verbose_name="备案号")
     status = models.CharField(max_length=100, blank=True, verbose_name="备案状态")
+    filing_subject = models.CharField(max_length=255, blank=True, verbose_name="备案主体")
+    subject_type = models.CharField(max_length=100, blank=True, verbose_name="主体类型")
+    responsible_person = models.CharField(max_length=100, blank=True, verbose_name="网站负责人")
+    responsible_phone = models.CharField(max_length=100, blank=True, verbose_name="负责人电话")
+    responsible_email = models.EmailField(max_length=255, blank=True, verbose_name="负责人邮箱")
+    first_filed_date = models.DateField(null=True, blank=True, verbose_name="首次备案日期")
+    review_date = models.DateField(null=True, blank=True, verbose_name="审核日期")
+    change_date = models.DateField(null=True, blank=True, verbose_name="变更日期")
+    expiry_date = models.DateField(null=True, blank=True, verbose_name="失效日期")
+    is_current = models.BooleanField(default=True, db_index=True, verbose_name="当前备案")
+    change_type = models.CharField(max_length=100, blank=True, verbose_name="变更类型")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
 
     class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业备案"
         verbose_name_plural = verbose_name
-        indexes = [models.Index(fields=["profile", "domain"], name="spider_filing_domain_idx")]
+        indexes = [
+            models.Index(fields=["profile", "domain"], name="spider_filing_domain_idx"),
+            models.Index(fields=["profile", "is_current"], name="spider_filing_current_idx"),
+        ]
+
+
+class EnterpriseWebsiteResolution(EnterpriseRecord):
+    domain = models.CharField(max_length=255, verbose_name="解析域名")
+    ip_address = models.GenericIPAddressField(protocol="both", unpack_ipv4=True, verbose_name="IP地址")
+    ip_version = models.CharField(max_length=10, blank=True, verbose_name="IP版本")
+    operator = models.CharField(max_length=255, blank=True, verbose_name="归属运营商")
+    country = models.CharField(max_length=100, blank=True, verbose_name="国家")
+    region = models.CharField(max_length=100, blank=True, verbose_name="地区")
+    province = models.CharField(max_length=100, blank=True, verbose_name="省份")
+    city = models.CharField(max_length=100, blank=True, verbose_name="城市")
+    is_current = models.BooleanField(default=True, db_index=True, verbose_name="当前解析")
+    resolved_at = models.DateTimeField(null=True, blank=True, verbose_name="解析时间")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业网站解析"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "domain"], name="spider_resolution_domain_idx"),
+            models.Index(fields=["profile", "ip_address"], name="spider_resolution_ip_idx"),
+        ]
 
 
 class EnterpriseFinancing(EnterpriseRecord):

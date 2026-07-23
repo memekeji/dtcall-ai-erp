@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import re
+from ipaddress import ip_address as parse_ip_address
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field as dataclass_field
@@ -516,7 +517,8 @@ class WebsiteConnector(Connector):
             "tenders": (("tender", "bid"), self._tender_record),
             "news": (("news", "company-news"), self._news_record),
             "ip_assets": (("ip", "ip-asset", "patent", "trademark"), self._ip_record),
-            "filings": (("filing", "icp"), self._filing_record),
+            "filings": (("filing", "icp", "website-filing", "historical-filing"), self._filing_record),
+            "website_resolutions": (("website-resolution", "dns-resolution"), self._website_resolution_record),
             "financings": (("financing", "investment"), self._financing_record),
             "certificates": (("certificate", "qualification", "license"), self._certificate_record),
             "digital_products": (("digital-product", "product"), self._digital_product_record),
@@ -613,7 +615,64 @@ class WebsiteConnector(Connector):
     @classmethod
     def _filing_record(cls, block: Tag) -> dict[str, Any]:
         domain = cls._record_value(block, "域名", "网站域名")
-        return {"website_name": cls._record_value(block, "网站名称", "网站名"), "domain": domain, "filing_number": cls._record_value(block, "备案号", "ICP备案号"), "status": cls._record_value(block, "状态", "备案状态")} if domain else {}
+        if not domain:
+            return {}
+        record_type = str(block.get("data-record-type", "")).strip()
+        current_marker = cls._record_value(block, "当前记录", "当前状态", "是否当前")
+        is_current = record_type != "historical-filing" and current_marker not in {"历史", "否", "失效"}
+        excluded = {
+            "网站名称", "网站名", "域名", "网站域名", "备案号", "ICP备案号", "状态", "备案状态",
+            "备案主体", "主体名称", "主体类型", "网站负责人", "负责人", "负责人电话", "负责人邮箱",
+            "首次备案日期", "审核日期", "变更日期", "失效日期", "当前记录", "当前状态", "是否当前", "变更类型",
+        }
+        return {
+            "website_name": cls._record_value(block, "网站名称", "网站名"),
+            "domain": domain,
+            "filing_number": cls._record_value(block, "备案号", "ICP备案号"),
+            "status": cls._record_value(block, "状态", "备案状态"),
+            "filing_subject": cls._record_value(block, "备案主体", "主体名称"),
+            "subject_type": cls._record_value(block, "主体类型"),
+            "responsible_person": cls._record_value(block, "网站负责人", "负责人"),
+            "responsible_phone": cls._record_value(block, "负责人电话", "联系电话"),
+            "responsible_email": cls._record_value(block, "负责人邮箱", "联系邮箱"),
+            "first_filed_date": cls._record_value(block, "首次备案日期"),
+            "review_date": cls._record_value(block, "审核日期", "审核通过日期"),
+            "change_date": cls._record_value(block, "变更日期"),
+            "expiry_date": cls._record_value(block, "失效日期", "注销日期"),
+            "is_current": is_current,
+            "change_type": cls._record_value(block, "变更类型", "变更事项"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _website_resolution_record(cls, block: Tag) -> dict[str, Any]:
+        domain = cls._record_value(block, "解析域名", "域名", "网站域名")
+        ip_address = cls._record_value(block, "IP地址", "IP", "解析IP")
+        if not domain or not ip_address:
+            return {}
+        ip_version = cls._record_value(block, "IP版本", "IP类型")
+        if not ip_version:
+            try:
+                ip_version = f"IPv{parse_ip_address(ip_address).version}"
+            except ValueError:
+                ip_version = ""
+        excluded = {
+            "解析域名", "域名", "网站域名", "IP地址", "IP", "解析IP", "IP版本", "IP类型",
+            "归属运营商", "运营商", "国家", "国家/地区", "地区", "省份", "城市", "当前解析", "是否当前", "解析时间",
+        }
+        return {
+            "domain": domain,
+            "ip_address": ip_address,
+            "ip_version": ip_version,
+            "operator": cls._record_value(block, "归属运营商", "运营商"),
+            "country": cls._record_value(block, "国家", "国家/地区"),
+            "region": cls._record_value(block, "地区"),
+            "province": cls._record_value(block, "省份"),
+            "city": cls._record_value(block, "城市"),
+            "is_current": cls._record_value(block, "当前解析", "是否当前") not in {"否", "历史", "失效"},
+            "resolved_at": cls._record_value(block, "解析时间", "查询时间"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
 
     @classmethod
     def _financing_record(cls, block: Tag) -> dict[str, Any]:

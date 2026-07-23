@@ -209,12 +209,14 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             EnterpriseKeyPerson,
             EnterpriseNews,
             EnterpriseAppStoreListing,
+            EnterpriseFiling,
             EnterprisePatent,
             EnterpriseProfile,
             EnterprisePublicRecord,
             EnterpriseShareholder,
             EnterpriseSoftwareCopyright,
             EnterpriseTrademark,
+            EnterpriseWebsiteResolution,
         )
 
         CustomerSource.objects.create(title='公开数据')
@@ -360,6 +362,54 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                     'detail_url': 'https://apps.apple.com/app/id123456789',
                     'source_url': 'https://example.com/company-profile',
                 }],
+                'filings': [{
+                    'website_name': '星河科技官网',
+                    'domain': 'xinghe-example.com',
+                    'filing_number': '沪ICP备20260001号',
+                    'status': '正常',
+                    'filing_subject': '示例星河科技有限公司',
+                    'subject_type': '企业',
+                    'responsible_person': '张伟',
+                    'responsible_phone': '02161234567',
+                    'first_filed_date': '2020-06-01',
+                    'review_date': '2026-06-20',
+                    'change_date': '2026-06-20',
+                    'is_current': True,
+                    'change_type': '新增备案',
+                    'source_url': 'https://example.com/company-profile',
+                }, {
+                    'website_name': '星河科技旧官网',
+                    'domain': 'old-xinghe-example.com',
+                    'filing_number': '沪ICP备20190001号',
+                    'status': '注销',
+                    'filing_subject': '上海星河软件有限公司',
+                    'responsible_person': '李明',
+                    'expiry_date': '2025-12-31',
+                    'is_current': False,
+                    'change_type': '注销备案',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'website_resolutions': [{
+                    'domain': 'xinghe-example.com',
+                    'ip_address': '203.0.113.10',
+                    'ip_version': 'IPv4',
+                    'operator': '中国电信',
+                    'country': '中国',
+                    'province': '上海市',
+                    'city': '上海市',
+                    'is_current': True,
+                    'resolved_at': '2026-07-23T10:00:00+08:00',
+                    'source_url': 'https://example.com/company-profile',
+                }, {
+                    'domain': 'xinghe-example.com',
+                    'ip_address': '2001:db8::10',
+                    'ip_version': 'IPv6',
+                    'operator': '中国电信',
+                    'country': '中国',
+                    'is_current': True,
+                    'resolved_at': '2026-07-23T10:00:00+08:00',
+                    'source_url': 'https://example.com/company-profile',
+                }],
             },
             'evidence_count': 3,
         }
@@ -406,6 +456,14 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(EnterprisePatent.objects.get(profile=profile).application_number, 'CN202610123456.7')
         self.assertEqual(EnterpriseTrademark.objects.get(profile=profile).registration_number, '76543210')
         self.assertEqual(EnterpriseAppStoreListing.objects.filter(profile=profile).count(), 2)
+        self.assertEqual(EnterpriseFiling.objects.filter(profile=profile).count(), 2)
+        self.assertEqual(EnterpriseFiling.objects.get(profile=profile, is_current=True).responsible_person, '张伟')
+        self.assertEqual(EnterpriseFiling.objects.get(profile=profile, is_current=False).domain, 'old-xinghe-example.com')
+        self.assertEqual(EnterpriseWebsiteResolution.objects.filter(profile=profile).count(), 2)
+        self.assertEqual(
+            EnterpriseWebsiteResolution.objects.get(profile=profile, ip_version='IPv4').operator,
+            '中国电信',
+        )
 
         with patch(
             'apps.customer.views.collect_public_website_customer',
@@ -417,6 +475,8 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(EnterprisePatent.objects.filter(profile=profile).count(), 1)
         self.assertEqual(EnterpriseTrademark.objects.filter(profile=profile).count(), 1)
         self.assertEqual(EnterpriseAppStoreListing.objects.filter(profile=profile).count(), 2)
+        self.assertEqual(EnterpriseFiling.objects.filter(profile=profile).count(), 2)
+        self.assertEqual(EnterpriseWebsiteResolution.objects.filter(profile=profile).count(), 2)
 
     def test_public_website_url_without_contact_channel_is_not_imported(self):
         from apps.customer.views import SpiderTaskActionView
@@ -1607,6 +1667,128 @@ class CustomerListCustomFieldValueTests(TestCase):
             '15-25K', '上海', '招投标记录', '企业数据平台采购项目',
             '1200000.00', '更多公开记录', '工商变更', '注册资本变更',
             '2024-06-18', '已核准', '注册资本由500万人民币变更为1000万人民币',
+        ):
+            self.assertIn(expected, content)
+
+    def test_customer_detail_displays_website_filing_and_resolution_tables(self):
+        from datetime import date, datetime
+
+        from apps.spider.models import (
+            EnterpriseAppStoreListing,
+            EnterpriseFiling,
+            EnterprisePatent,
+            EnterpriseProfile,
+            EnterpriseSoftwareCopyright,
+            EnterpriseTrademark,
+            EnterpriseWebsiteResolution,
+        )
+
+        customer = Customer.objects.create(
+            name='网站资产详情客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        profile = EnterpriseProfile.objects.create(name=customer.name, customer=customer)
+        common = {
+            'profile': profile,
+            'source_url': 'https://example.com/company-profile',
+        }
+        EnterpriseFiling.objects.create(
+            **common,
+            website_name='星河科技官网',
+            domain='xinghe-example.com',
+            filing_number='沪ICP备20260001号',
+            filing_subject=customer.name,
+            subject_type='企业',
+            responsible_person='张伟',
+            responsible_phone='02161234567',
+            responsible_email='sales@example.com',
+            first_filed_date=date(2020, 6, 1),
+            review_date=date(2026, 6, 20),
+            is_current=True,
+            change_type='新增备案',
+            status='正常',
+            extra_fields={'接入服务商': '阿里云'},
+        )
+        EnterpriseFiling.objects.create(
+            **common,
+            website_name='星河科技旧官网',
+            domain='old-xinghe-example.com',
+            filing_number='沪ICP备20190001号',
+            filing_subject='上海星河软件有限公司',
+            responsible_person='李明',
+            expiry_date=date(2025, 12, 31),
+            is_current=False,
+            change_type='注销备案',
+            status='注销',
+        )
+        EnterpriseWebsiteResolution.objects.create(
+            **common,
+            domain='xinghe-example.com',
+            ip_address='203.0.113.10',
+            ip_version='IPv4',
+            operator='中国电信',
+            country='中国',
+            province='上海市',
+            city='上海市',
+            is_current=True,
+            resolved_at=datetime(2026, 7, 23, 10, 0),
+        )
+        EnterpriseWebsiteResolution.objects.create(
+            **common,
+            domain='xinghe-example.com',
+            ip_address='2001:db8::10',
+            ip_version='IPv6',
+            operator='中国电信',
+            country='中国',
+            is_current=True,
+            resolved_at=datetime(2026, 7, 23, 10, 0),
+        )
+        EnterpriseSoftwareCopyright.objects.create(
+            **common,
+            name='星河企业数据平台软件',
+            version='V3.2',
+            registration_number='2026SR0123456',
+            status='有效',
+        )
+        EnterprisePatent.objects.create(
+            **common,
+            name='一种企业数据处理方法',
+            application_number='CN202610123456.7',
+            legal_status='审查中',
+        )
+        EnterpriseTrademark.objects.create(
+            **common,
+            name='星河数据',
+            registration_number='76543210',
+            status='注册',
+        )
+        EnterpriseAppStoreListing.objects.create(
+            **common,
+            name='星河数据',
+            package_id='com.xinghe.data',
+            platform='Android',
+            marketplace='华为应用市场',
+            status='上架',
+        )
+
+        response = self.client.get(reverse('customer:customer_detail', args=[customer.id]))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        records = response.context['enterprise_records']
+        self.assertEqual(records['current_filings'].count(), 1)
+        self.assertEqual(records['historical_filings'].count(), 1)
+        self.assertEqual(records['website_resolutions'].count(), 2)
+        for expected in (
+            '当前网站备案', '沪ICP备20260001号', '张伟', '02161234567',
+            'sales@example.com', '接入服务商', '阿里云', '历史备案网站',
+            'old-xinghe-example.com',
+            '网站解析 IP', '203.0.113.10', '2001:db8::10', '中国电信',
+            '软件著作权', '2026SR0123456', '专利', 'CN202610123456.7',
+            '商标', '76543210', 'App 应用市场', 'com.xinghe.data',
+            '华为应用市场',
         ):
             self.assertIn(expected, content)
 

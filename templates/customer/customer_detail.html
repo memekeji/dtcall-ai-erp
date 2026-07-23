@@ -407,7 +407,7 @@
                 </div>
                 {% endif %}
 
-                {% if enterprise_records.shareholders or enterprise_records.key_persons or enterprise_records.job_postings or enterprise_records.tenders or enterprise_records.news or enterprise_records.ip_assets or enterprise_records.filings or enterprise_records.financings or enterprise_records.certificates or enterprise_records.digital_products or enterprise_records.public_records %}
+                {% if enterprise_records.shareholders or enterprise_records.key_persons or enterprise_records.job_postings or enterprise_records.tenders or enterprise_records.news or enterprise_records.ip_assets or enterprise_records.filings or enterprise_records.website_resolutions or enterprise_records.software_copyrights or enterprise_records.patents or enterprise_records.trademarks or enterprise_records.app_store_listings or enterprise_records.financings or enterprise_records.certificates or enterprise_records.digital_products or enterprise_records.public_records %}
                 <div class="layui-card">
                     <div class="layui-card-header"><div class="section-title">企业公开记录</div></div>
                     <div class="layui-card-body">
@@ -447,11 +447,47 @@
                             {% for row in enterprise_records.ip_assets %}<tr><td>{{ row.asset_type }}</td><td>{{ row.name }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
                         </tbody></table>
                         {% endif %}
-                        {% if enterprise_records.filings %}
-                        <h4>网站备案</h4>
-                        <table class="layui-table" lay-size="sm"><thead><tr><th>网站名称</th><th>域名</th><th>备案号</th><th>状态</th></tr></thead><tbody>
-                            {% for row in enterprise_records.filings %}<tr><td>{{ row.website_name|default:"未设置" }}</td><td>{{ row.domain }}</td><td>{{ row.filing_number|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
-                        </tbody></table>
+                        {% if enterprise_records.software_copyrights %}
+                        <h4>软件著作权</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>软件全称</th><th>简称</th><th>版本</th><th>登记号</th><th>分类号</th><th>开发完成日期</th><th>首次发表日期</th><th>批准日期</th><th>著作权人</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.software_copyrights %}<tr><td>{{ row.name }}</td><td>{{ row.short_name|default:"未设置" }}</td><td>{{ row.version|default:"未设置" }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.classification_number|default:"未设置" }}</td><td>{{ row.development_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.first_publication_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.approval_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.copyright_owner|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.patents %}
+                        <h4>专利</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>专利名称</th><th>类型</th><th>申请号</th><th>公开号</th><th>申请日</th><th>公开日</th><th>授权日</th><th>申请人</th><th>发明人</th><th>法律状态</th><th>IPC 分类</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.patents %}<tr><td>{{ row.name }}</td><td>{{ row.patent_type|default:"未设置" }}</td><td>{{ row.application_number|default:"未设置" }}</td><td>{{ row.publication_number|default:"未设置" }}</td><td>{{ row.application_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.publication_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.grant_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.applicant|default:"未设置" }}</td><td>{{ row.inventor|default:"未设置" }}</td><td>{{ row.legal_status|default:"未设置" }}</td><td>{{ row.ipc_classification|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.trademarks %}
+                        <h4>商标</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>商标名称</th><th>申请号</th><th>注册号</th><th>国际分类</th><th>申请日期</th><th>初审公告日期</th><th>注册公告日期</th><th>专用权期限</th><th>申请人</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.trademarks %}<tr><td>{{ row.name }}</td><td>{{ row.application_number|default:"未设置" }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.international_class|default:"未设置" }}</td><td>{{ row.application_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.preliminary_announcement_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.registration_announcement_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.exclusive_right_period|default:"未设置" }}</td><td>{{ row.applicant|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.app_store_listings %}
+                        <h4>App 应用市场</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>应用名称</th><th>包名 / Bundle ID</th><th>平台</th><th>应用市场</th><th>开发者</th><th>分类</th><th>版本</th><th>发布日期</th><th>更新时间</th><th>下载量</th><th>评分</th><th>状态</th><th>补充字段</th><th>详情</th></tr></thead><tbody>
+                            {% for row in enterprise_records.app_store_listings %}<tr><td>{{ row.name }}</td><td>{{ row.package_id|default:"未设置" }}</td><td>{{ row.platform|default:"未设置" }}</td><td>{{ row.marketplace|default:"未设置" }}</td><td>{{ row.developer|default:"未设置" }}</td><td>{{ row.category|default:"未设置" }}</td><td>{{ row.version|default:"未设置" }}</td><td>{{ row.release_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.updated_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.download_count|default:"未设置" }}</td><td>{{ row.rating|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.detail_url %}<a href="{{ row.detail_url }}" target="_blank" rel="noopener noreferrer">查看应用</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.current_filings %}
+                        <h4>当前网站备案</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>网站名称</th><th>域名</th><th>备案号</th><th>备案主体</th><th>主体类型</th><th>网站负责人</th><th>负责人电话</th><th>负责人邮箱</th><th>首次备案日期</th><th>审核日期</th><th>变更日期</th><th>变更类型</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.current_filings %}<tr><td>{{ row.website_name|default:"未设置" }}</td><td>{{ row.domain }}</td><td>{{ row.filing_number|default:"未设置" }}</td><td>{{ row.filing_subject|default:"未设置" }}</td><td>{{ row.subject_type|default:"未设置" }}</td><td>{{ row.responsible_person|default:"未设置" }}</td><td>{{ row.responsible_phone|default:"未设置" }}</td><td>{{ row.responsible_email|default:"未设置" }}</td><td>{{ row.first_filed_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.review_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_type|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.historical_filings %}
+                        <h4>历史备案网站</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>网站名称</th><th>历史域名</th><th>备案号</th><th>备案主体</th><th>网站负责人</th><th>首次备案日期</th><th>变更日期</th><th>失效日期</th><th>变更类型</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.historical_filings %}<tr><td>{{ row.website_name|default:"未设置" }}</td><td>{{ row.domain }}</td><td>{{ row.filing_number|default:"未设置" }}</td><td>{{ row.filing_subject|default:"未设置" }}</td><td>{{ row.responsible_person|default:"未设置" }}</td><td>{{ row.first_filed_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.expiry_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_type|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.website_resolutions %}
+                        <h4>网站解析 IP</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>域名</th><th>IP 地址</th><th>IP 版本</th><th>归属运营商</th><th>国家 / 地区</th><th>省份</th><th>城市</th><th>解析状态</th><th>解析时间</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.website_resolutions %}<tr><td>{{ row.domain }}</td><td>{{ row.ip_address }}</td><td>{{ row.ip_version|default:"未设置" }}</td><td>{{ row.operator|default:"未设置" }}</td><td>{{ row.country|default:row.region|default:"未设置" }}</td><td>{{ row.province|default:"未设置" }}</td><td>{{ row.city|default:"未设置" }}</td><td>{% if row.is_current %}当前{% else %}历史{% endif %}</td><td>{{ row.resolved_at|date:"Y-m-d H:i:s"|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
                         {% endif %}
                         {% if enterprise_records.financings %}
                         <h4>融资信息</h4>

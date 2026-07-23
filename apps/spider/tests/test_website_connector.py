@@ -210,6 +210,51 @@ class WebsiteConnectorTests(SimpleTestCase):
                 <dl><dt>状态</dt><dd>上架</dd></dl>
                 <dl><dt>应用详情链接</dt><dd>https://apps.apple.com/app/id123456789</dd></dl>
               </section>
+              <section data-record-type="website-filing">
+                <dl><dt>网站名称</dt><dd>星河科技官网</dd></dl>
+                <dl><dt>域名</dt><dd>xinghe-example.com</dd></dl>
+                <dl><dt>备案号</dt><dd>沪ICP备20260001号</dd></dl>
+                <dl><dt>备案状态</dt><dd>正常</dd></dl>
+                <dl><dt>备案主体</dt><dd>示例星河科技有限公司</dd></dl>
+                <dl><dt>主体类型</dt><dd>企业</dd></dl>
+                <dl><dt>网站负责人</dt><dd>张伟</dd></dl>
+                <dl><dt>负责人电话</dt><dd>02161234567</dd></dl>
+                <dl><dt>首次备案日期</dt><dd>2020-06-01</dd></dl>
+                <dl><dt>审核日期</dt><dd>2026-06-20</dd></dl>
+                <dl><dt>变更日期</dt><dd>2026-06-20</dd></dl>
+                <dl><dt>当前记录</dt><dd>当前</dd></dl>
+                <dl><dt>变更类型</dt><dd>新增备案</dd></dl>
+              </section>
+              <section data-record-type="historical-filing">
+                <dl><dt>网站名称</dt><dd>星河科技旧官网</dd></dl>
+                <dl><dt>域名</dt><dd>old-xinghe-example.com</dd></dl>
+                <dl><dt>备案号</dt><dd>沪ICP备20190001号</dd></dl>
+                <dl><dt>备案状态</dt><dd>注销</dd></dl>
+                <dl><dt>备案主体</dt><dd>上海星河软件有限公司</dd></dl>
+                <dl><dt>网站负责人</dt><dd>李明</dd></dl>
+                <dl><dt>失效日期</dt><dd>2025-12-31</dd></dl>
+                <dl><dt>当前记录</dt><dd>历史</dd></dl>
+                <dl><dt>变更类型</dt><dd>注销备案</dd></dl>
+              </section>
+              <section data-record-type="website-resolution">
+                <dl><dt>解析域名</dt><dd>xinghe-example.com</dd></dl>
+                <dl><dt>IP地址</dt><dd>203.0.113.10</dd></dl>
+                <dl><dt>IP版本</dt><dd>IPv4</dd></dl>
+                <dl><dt>归属运营商</dt><dd>中国电信</dd></dl>
+                <dl><dt>国家</dt><dd>中国</dd></dl>
+                <dl><dt>省份</dt><dd>上海市</dd></dl>
+                <dl><dt>城市</dt><dd>上海市</dd></dl>
+                <dl><dt>当前解析</dt><dd>是</dd></dl>
+                <dl><dt>解析时间</dt><dd>2026-07-23T10:00:00+08:00</dd></dl>
+              </section>
+              <section data-record-type="dns-resolution">
+                <dl><dt>域名</dt><dd>xinghe-example.com</dd></dl>
+                <dl><dt>IP地址</dt><dd>2001:db8::10</dd></dl>
+                <dl><dt>归属运营商</dt><dd>中国电信</dd></dl>
+                <dl><dt>国家/地区</dt><dd>中国</dd></dl>
+                <dl><dt>当前解析</dt><dd>是</dd></dl>
+                <dl><dt>解析时间</dt><dd>2026-07-23T10:00:00+08:00</dd></dl>
+              </section>
             </body></html>
             """.encode("utf-8"),
             canonical_domain="example.com",
@@ -264,6 +309,16 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(len(records["app_store_listings"]), 2)
         self.assertEqual(records["app_store_listings"][0]["marketplace"], "华为应用市场")
         self.assertEqual(records["app_store_listings"][1]["platform"], "iOS")
+        self.assertEqual(len(records["filings"]), 2)
+        self.assertEqual(records["filings"][0]["responsible_person"], "张伟")
+        self.assertTrue(records["filings"][0]["is_current"])
+        self.assertFalse(records["filings"][1]["is_current"])
+        self.assertEqual(records["filings"][1]["domain"], "old-xinghe-example.com")
+        self.assertEqual(len(records["website_resolutions"]), 2)
+        self.assertEqual(records["website_resolutions"][0]["ip_version"], "IPv4")
+        self.assertEqual(records["website_resolutions"][0]["operator"], "中国电信")
+        self.assertEqual(records["website_resolutions"][1]["ip_address"], "2001:db8::10")
+        self.assertEqual(records["website_resolutions"][1]["ip_version"], "IPv6")
 
     def test_discovers_canonical_domain_and_prioritizes_same_site_pages(self):
         site = OfflineWebsite()

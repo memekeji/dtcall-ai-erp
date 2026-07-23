@@ -23,6 +23,7 @@ from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
 from django.shortcuts import render, get_object_or_404
 from django.urls import reverse_lazy
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 from django.views.generic import (
     View, ListView, CreateView, DetailView, 
@@ -1427,6 +1428,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         context['enterprise_profile'] = getattr(self.object, 'enterprise_profile', None)
         if context['enterprise_profile']:
             from apps.spider.models import (
+                EnterpriseAppStoreListing,
                 EnterpriseCertificate,
                 EnterpriseDigitalProduct,
                 EnterpriseFinancing,
@@ -1435,11 +1437,16 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 EnterpriseJobPosting,
                 EnterpriseKeyPerson,
                 EnterpriseNews,
+                EnterprisePatent,
                 EnterprisePublicRecord,
                 EnterpriseShareholder,
+                EnterpriseSoftwareCopyright,
                 EnterpriseTender,
+                EnterpriseTrademark,
+                EnterpriseWebsiteResolution,
             )
             profile = context['enterprise_profile']
+            filings = EnterpriseFiling.objects.filter(profile=profile)
             context['enterprise_records'] = {
                 'shareholders': EnterpriseShareholder.objects.filter(profile=profile),
                 'key_persons': EnterpriseKeyPerson.objects.filter(profile=profile),
@@ -1450,7 +1457,28 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                     profile=profile,
                 ).order_by('-record_date', 'category', 'id'),
                 'ip_assets': EnterpriseIPAsset.objects.filter(profile=profile),
-                'filings': EnterpriseFiling.objects.filter(profile=profile),
+                'filings': filings,
+                'current_filings': filings.filter(is_current=True).order_by(
+                    '-review_date', 'domain', 'id',
+                ),
+                'historical_filings': filings.filter(is_current=False).order_by(
+                    '-change_date', '-expiry_date', 'domain', 'id',
+                ),
+                'website_resolutions': EnterpriseWebsiteResolution.objects.filter(
+                    profile=profile,
+                ).order_by('-is_current', '-resolved_at', 'domain', 'ip_address'),
+                'software_copyrights': EnterpriseSoftwareCopyright.objects.filter(
+                    profile=profile,
+                ).order_by('-approval_date', 'name', 'id'),
+                'patents': EnterprisePatent.objects.filter(profile=profile).order_by(
+                    '-application_date', 'name', 'id',
+                ),
+                'trademarks': EnterpriseTrademark.objects.filter(profile=profile).order_by(
+                    '-application_date', 'name', 'id',
+                ),
+                'app_store_listings': EnterpriseAppStoreListing.objects.filter(
+                    profile=profile,
+                ).order_by('platform', 'marketplace', 'name', 'id'),
                 'financings': EnterpriseFinancing.objects.filter(profile=profile),
                 'certificates': EnterpriseCertificate.objects.filter(profile=profile),
                 'digital_products': EnterpriseDigitalProduct.objects.filter(profile=profile),
@@ -2256,6 +2284,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             EnterpriseSoftwareCopyright,
             EnterpriseTender,
             EnterpriseTrademark,
+            EnterpriseWebsiteResolution,
         )
 
         profile = getattr(customer, 'enterprise_profile', None)
@@ -2285,7 +2314,16 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     identity[field_name] = value
             existing = model.objects.filter(**identity).first()
             if existing is None:
-                model.objects.create(profile=profile, source_url=source_url, **defaults)
+                identity_values = {
+                    key: value
+                    for key, value in identity.items()
+                    if key not in {'profile', 'source_url'}
+                }
+                model.objects.create(
+                    profile=profile,
+                    source_url=source_url,
+                    **{**identity_values, **defaults},
+                )
                 return
             changed = []
             for field_name, value in defaults.items():
@@ -2377,12 +2415,53 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             upsert(
                 EnterpriseFiling,
                 row,
-                ('domain',),
+                ('domain', 'filing_number'),
                 {
                     'website_name': row.get('website_name', '').strip(),
                     'domain': row.get('domain', '').strip(),
                     'filing_number': row.get('filing_number', '').strip(),
                     'status': row.get('status', '').strip(),
+                    'filing_subject': row.get('filing_subject', '').strip(),
+                    'subject_type': row.get('subject_type', '').strip(),
+                    'responsible_person': row.get('responsible_person', '').strip(),
+                    'responsible_phone': row.get('responsible_phone', '').strip(),
+                    'responsible_email': row.get('responsible_email', '').strip(),
+                    'first_filed_date': parse_date(row.get('first_filed_date')),
+                    'review_date': parse_date(row.get('review_date')),
+                    'change_date': parse_date(row.get('change_date')),
+                    'expiry_date': parse_date(row.get('expiry_date')),
+                    'is_current': bool(row.get('is_current', True)),
+                    'change_type': row.get('change_type', '').strip(),
+                    'extra_fields': row.get('extra_fields') or {},
+                },
+            )
+        for row in records.get('website_resolutions', []):
+            resolved_at = row.get('resolved_at')
+            if resolved_at:
+                resolved_at = parse_datetime(str(resolved_at))
+            if resolved_at and settings.USE_TZ and timezone.is_naive(resolved_at):
+                resolved_at = timezone.make_aware(resolved_at)
+            elif resolved_at and not settings.USE_TZ and timezone.is_aware(resolved_at):
+                resolved_at = timezone.make_naive(
+                    resolved_at,
+                    timezone.get_default_timezone(),
+                )
+            upsert(
+                EnterpriseWebsiteResolution,
+                row,
+                ('domain', 'ip_address'),
+                {
+                    'domain': row.get('domain', '').strip(),
+                    'ip_address': row.get('ip_address', '').strip(),
+                    'ip_version': row.get('ip_version', '').strip(),
+                    'operator': row.get('operator', '').strip(),
+                    'country': row.get('country', '').strip(),
+                    'region': row.get('region', '').strip(),
+                    'province': row.get('province', '').strip(),
+                    'city': row.get('city', '').strip(),
+                    'is_current': bool(row.get('is_current', True)),
+                    'resolved_at': resolved_at,
+                    'extra_fields': row.get('extra_fields') or {},
                 },
             )
         for row in records.get('financings', []):
