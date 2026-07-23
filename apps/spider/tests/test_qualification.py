@@ -195,6 +195,24 @@ class QualificationDecisionTests(QualificationFixtureMixin, TestCase):
                 self.assertEqual(decision.verified_contact_count, 0)
                 self.assertFalse(decision.qualified)
 
+    def test_verified_status_does_not_admit_an_invalid_phone(self):
+        profile = self.create_profile()
+        self.create_document(profile, "registry-public")
+        self.create_enterprise_contact(
+            profile,
+            "website",
+            phone="未公开",
+            email="",
+        )
+
+        decision = evaluate_qualification(profile)
+
+        self.assertEqual(decision.verified_contact_count, 0)
+        self.assertFalse(decision.qualified)
+        with self.assertRaises(ValueError):
+            import_qualified_profile(profile)
+        self.assertFalse(Contact.objects.exists())
+
     def test_contact_from_rejected_document_does_not_count(self):
         profile = self.create_profile()
         self.create_document(profile, "registry-public")
@@ -398,6 +416,29 @@ class PublicPoolImportTests(QualificationFixtureMixin, TestCase):
         self.assertFalse(Customer.objects.filter(belong_uid=0).exists())
         profile.refresh_from_db()
         self.assertIsNone(profile.customer_id)
+
+    def test_valid_email_import_discards_invalid_phone(self):
+        for index, invalid_phone in enumerate(("未公开", "12345")):
+            with self.subTest(phone=invalid_phone):
+                profile = self.create_profile(
+                    name=f"有效邮箱企业{index}",
+                    unified_credit_code=f"91310101MA01MAIL{index:02d}",
+                    website="https://example.com",
+                )
+                self.create_document(profile, "registry-public")
+                source = self.create_enterprise_contact(
+                    profile,
+                    "website",
+                    phone=invalid_phone,
+                    email="SALES@EXAMPLE.COM",
+                )
+
+                customer = import_qualified_profile(profile)
+
+                imported = customer.contacts.get()
+                self.assertEqual(imported.source_enterprise_contact, source)
+                self.assertEqual(imported.phone, "")
+                self.assertEqual(imported.email, "sales@example.com")
 
     def test_repeated_import_is_customer_and_contact_idempotent(self):
         profile = self.create_profile()

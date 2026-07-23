@@ -4,11 +4,13 @@ from unittest.mock import patch
 from requests.exceptions import ConnectionError
 
 from django.conf import settings
+from django.template.loader import get_template
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.contract.models import Contract
+from apps.customer.forms import ContactForm, ContactFormSet
 from apps.customer.models import (
     CallRecord,
     Customer,
@@ -31,6 +33,94 @@ TEST_MIDDLEWARE = [
         'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
     }
 ]
+
+
+class ContactFormCompatibilityTests(TestCase):
+    def test_contact_form_accepts_email_only_and_requires_one_channel(self):
+        email_only_form = ContactForm(
+            data={
+                'contact_person': '',
+                'phone': '',
+                'email': 'sales@example.com',
+                'position': '',
+                'is_primary': '',
+            }
+        )
+        missing_channels_form = ContactForm(
+            data={
+                'contact_person': '李经理',
+                'phone': '',
+                'email': '',
+                'position': '销售经理',
+                'is_primary': '',
+            }
+        )
+        blank_extra_formset = ContactFormSet(
+            data={
+                'contacts-TOTAL_FORMS': '1',
+                'contacts-INITIAL_FORMS': '0',
+                'contacts-MIN_NUM_FORMS': '0',
+                'contacts-MAX_NUM_FORMS': '1000',
+                'contacts-0-contact_person': '',
+                'contacts-0-phone': '',
+                'contacts-0-email': '',
+                'contacts-0-position': '',
+                'contacts-0-is_primary': '',
+            },
+            instance=Customer(),
+        )
+        customer = Customer.objects.create(name='删除联系人测试')
+        contact = customer.contacts.create(
+            contact_person='待删除联系人',
+            phone='13800138000',
+        )
+        deleted_formset = ContactFormSet(
+            data={
+                'contacts-TOTAL_FORMS': '1',
+                'contacts-INITIAL_FORMS': '1',
+                'contacts-MIN_NUM_FORMS': '0',
+                'contacts-MAX_NUM_FORMS': '1000',
+                'contacts-0-id': str(contact.pk),
+                'contacts-0-contact_person': '',
+                'contacts-0-phone': '',
+                'contacts-0-email': '',
+                'contacts-0-position': '',
+                'contacts-0-is_primary': '',
+                'contacts-0-DELETE': 'on',
+            },
+            instance=customer,
+        )
+        origin = get_template('customer/customer_form.html').origin
+        template_source = origin.loader.get_contents(origin)
+
+        self.assertTrue(email_only_form.is_valid(), email_only_form.errors)
+        self.assertFalse(missing_channels_form.is_valid())
+        self.assertIn(
+            '请至少填写联系电话或电子邮箱',
+            missing_channels_form.non_field_errors(),
+        )
+        self.assertTrue(blank_extra_formset.is_valid(), blank_extra_formset.errors)
+        self.assertTrue(deleted_formset.is_valid(), deleted_formset.errors)
+        self.assertNotIn(
+            '<label class="layui-form-label required-field">联系人</label>',
+            template_source,
+        )
+        self.assertNotIn(
+            '<label class="layui-form-label required-field">联系电话</label>',
+            template_source,
+        )
+        self.assertNotIn(
+            "-contact_person\" class=\"layui-input\" required>",
+            template_source,
+        )
+        self.assertNotIn(
+            "-phone\" class=\"layui-input\" required>",
+            template_source,
+        )
+        self.assertIn(
+            "'<input type=\"email\" name=\"contacts-' + newIndex + '-email\"",
+            template_source,
+        )
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

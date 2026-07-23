@@ -122,13 +122,17 @@ def _validated_channels(
         if email
         else None
     )
-    if phone_result and phone_result.status != "verified":
-        return None
     if email_result and email_result.status == "invalid":
         return None
 
-    normalized_phone = phone_result.normalized_value if phone_result else ""
+    normalized_phone = (
+        phone_result.normalized_value
+        if phone_result and phone_result.status == "verified"
+        else ""
+    )
     normalized_email = email_result.normalized_value if email_result else ""
+    if not normalized_phone and not normalized_email:
+        return None
     defensively_verified = bool(
         (phone_result and phone_result.status == "verified")
         or (email_result and email_result.status == "verified")
@@ -293,6 +297,59 @@ def marketable_contacts(profile: EnterpriseProfile) -> QuerySet:
     return contacts
 
 
+def _validated_enterprise_contact_channels(
+    profile: EnterpriseProfile,
+    contact: EnterpriseContact,
+) -> tuple[str, str] | None:
+    phone_result = validate_cn_phone(contact.phone) if contact.phone else None
+    document = contact.source_document
+    email_domain = (
+        _website_domain(profile, contact.source_url)
+        if document and document.source_key == "website"
+        else None
+    )
+    email_result = validate_email(contact.email, email_domain) if contact.email else None
+
+    normalized_phone = (
+        phone_result.normalized_value
+        if phone_result and phone_result.status == "verified"
+        else ""
+    )
+    normalized_email = (
+        email_result.normalized_value
+        if email_result and email_result.status != "invalid"
+        else ""
+    )
+    has_verified_channel = bool(
+        normalized_phone or (email_result and email_result.status == "verified")
+    )
+    if not has_verified_channel:
+        return None
+    return normalized_phone, normalized_email
+
+
+def valid_marketable_contacts(
+    profile: EnterpriseProfile,
+) -> tuple[EnterpriseContact, ...]:
+    contacts = []
+    for contact in marketable_contacts(profile).order_by("pk"):
+        channels = _validated_enterprise_contact_channels(profile, contact)
+        if channels is None:
+            continue
+        phone, email = channels
+        update_fields = []
+        if contact.phone != phone:
+            contact.phone = phone
+            update_fields.append("phone")
+        if contact.email != email:
+            contact.email = email
+            update_fields.append("email")
+        if update_fields:
+            contact.save(update_fields=update_fields + ["updated_at"])
+        contacts.append(contact)
+    return tuple(contacts)
+
+
 def _ordered_connectors(
     missing_groups: tuple[str, ...],
     existing_sources: tuple[str, ...],
@@ -333,7 +390,7 @@ def evaluate_qualification(
     }
     core_completeness = sum(present_fields.values()) / len(CORE_FIELDS)
     source_keys = _source_keys(profile)
-    admitted_contacts = list(marketable_contacts(profile))
+    admitted_contacts = list(valid_marketable_contacts(profile))
     verified_contact_count = len(admitted_contacts)
 
     missing_groups = [
@@ -393,4 +450,5 @@ __all__ = (
     "evaluate_qualification",
     "marketable_contacts",
     "materialize_public_contacts",
+    "valid_marketable_contacts",
 )

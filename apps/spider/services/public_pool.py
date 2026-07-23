@@ -3,16 +3,16 @@ from __future__ import annotations
 from threading import Lock, RLock
 
 from django.db import transaction
-from django.db.models import Q
 
 from apps.customer.models import Contact, Customer
 from apps.spider.models import (
     EnterpriseContact,
     EnterpriseProfile,
 )
+from apps.spider.services.contact_validation import validate_cn_phone
 from apps.spider.services.qualification import (
     evaluate_qualification,
-    marketable_contacts,
+    valid_marketable_contacts,
 )
 
 
@@ -65,24 +65,41 @@ def _customer_for_profile(profile: EnterpriseProfile) -> Customer:
     return customer
 
 
+def _verified_phone(value: str) -> str:
+    result = validate_cn_phone(value)
+    return result.normalized_value if result.status == "verified" else ""
+
+
 def _safe_manual_match(
     customer: Customer,
     source: EnterpriseContact,
 ) -> Contact | None:
-    identity_query = Q()
-    if source.phone:
-        identity_query |= Q(phone=source.phone)
-    if source.email:
-        identity_query |= Q(email__iexact=source.email)
-    matches = list(
+    source_phone = _verified_phone(source.phone)
+    source_email = (source.email or "").casefold()
+    matches = []
+    candidates = (
         Contact.objects.select_for_update()
         .filter(customer=customer, source_enterprise_contact__isnull=True)
-        .filter(identity_query)[:2]
+        .exclude(phone="", email="")
     )
+    for contact in candidates:
+        contact_phone = _verified_phone(contact.phone)
+        contact_email = (contact.email or "").casefold()
+        if (source_phone and contact_phone == source_phone) or (
+            source_email and contact_email == source_email
+        ):
+            matches.append(contact)
+            if len(matches) > 1:
+                return None
+
     if len(matches) != 1:
         return None
     contact = matches[0]
-    if contact.phone and source.phone and contact.phone != source.phone:
+    if (
+        contact.phone
+        and source_phone
+        and _verified_phone(contact.phone) != source_phone
+    ):
         return None
     if (
         contact.email
@@ -153,8 +170,8 @@ def _import_qualified_profile(profile_id: int) -> Customer:
         )
 
     customer = _customer_for_profile(locked_profile)
-    sources = marketable_contacts(locked_profile)
-    for source in sources.order_by("pk"):
+    sources = valid_marketable_contacts(locked_profile)
+    for source in sources:
         _import_contact(customer, source)
     return customer
 
