@@ -2249,9 +2249,13 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             EnterpriseJobPosting,
             EnterpriseKeyPerson,
             EnterpriseNews,
+            EnterpriseAppStoreListing,
+            EnterprisePatent,
             EnterprisePublicRecord,
             EnterpriseShareholder,
+            EnterpriseSoftwareCopyright,
             EnterpriseTender,
+            EnterpriseTrademark,
         )
 
         profile = getattr(customer, 'enterprise_profile', None)
@@ -2417,6 +2421,95 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     'public_url': row.get('public_url', '').strip(),
                     'public_account': row.get('public_account', '').strip(),
                     'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('software_copyrights', []):
+            upsert(
+                EnterpriseSoftwareCopyright,
+                row,
+                ('registration_number', 'name', 'version'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'short_name': row.get('short_name', '').strip(),
+                    'version': row.get('version', '').strip(),
+                    'registration_number': row.get('registration_number', '').strip(),
+                    'classification_number': row.get('classification_number', '').strip(),
+                    'development_date': parse_date(row.get('development_date')),
+                    'first_publication_date': parse_date(row.get('first_publication_date')),
+                    'approval_date': parse_date(row.get('approval_date')),
+                    'copyright_owner': row.get('copyright_owner', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('patents', []):
+            upsert(
+                EnterprisePatent,
+                row,
+                ('application_number', 'name', 'publication_number'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'patent_type': row.get('patent_type', '').strip(),
+                    'application_number': row.get('application_number', '').strip(),
+                    'publication_number': row.get('publication_number', '').strip(),
+                    'application_date': parse_date(row.get('application_date')),
+                    'publication_date': parse_date(row.get('publication_date')),
+                    'grant_date': parse_date(row.get('grant_date')),
+                    'applicant': row.get('applicant', '').strip(),
+                    'inventor': row.get('inventor', '').strip(),
+                    'legal_status': row.get('legal_status', '').strip(),
+                    'ipc_classification': row.get('ipc_classification', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('trademarks', []):
+            upsert(
+                EnterpriseTrademark,
+                row,
+                ('application_number', 'registration_number', 'name', 'international_class'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'application_number': row.get('application_number', '').strip(),
+                    'registration_number': row.get('registration_number', '').strip(),
+                    'international_class': row.get('international_class', '').strip(),
+                    'application_date': parse_date(row.get('application_date')),
+                    'preliminary_announcement_date': parse_date(row.get('preliminary_announcement_date')),
+                    'registration_announcement_date': parse_date(row.get('registration_announcement_date')),
+                    'exclusive_right_period': row.get('exclusive_right_period', '').strip(),
+                    'applicant': row.get('applicant', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'image_url': row.get('image_url', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('app_store_listings', []):
+            upsert(
+                EnterpriseAppStoreListing,
+                row,
+                ('marketplace', 'package_id', 'name', 'detail_url'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'package_id': row.get('package_id', '').strip(),
+                    'platform': row.get('platform', '').strip(),
+                    'marketplace': row.get('marketplace', '').strip(),
+                    'developer': row.get('developer', '').strip(),
+                    'category': row.get('category', '').strip(),
+                    'version': row.get('version', '').strip(),
+                    'release_date': parse_date(row.get('release_date')),
+                    'updated_date': parse_date(row.get('updated_date')),
+                    'download_count': row.get('download_count', '').strip(),
+                    'rating': row.get('rating', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'detail_url': row.get('detail_url', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
                 },
             )
         for row in records.get('public_records', []):

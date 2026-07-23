@@ -875,6 +875,95 @@ class EnterpriseDigitalProduct(EnterpriseRecord):
         indexes = [models.Index(fields=["profile", "product_type"], name="spider_digital_type_idx")]
 
 
+class EnterpriseSoftwareCopyright(EnterpriseRecord):
+    name = models.CharField(max_length=500, verbose_name="软件全称")
+    short_name = models.CharField(max_length=255, blank=True, verbose_name="软件简称")
+    version = models.CharField(max_length=100, blank=True, verbose_name="版本号")
+    registration_number = models.CharField(max_length=100, blank=True, verbose_name="登记号")
+    classification_number = models.CharField(max_length=100, blank=True, verbose_name="分类号")
+    development_date = models.DateField(null=True, blank=True, verbose_name="开发完成日期")
+    first_publication_date = models.DateField(null=True, blank=True, verbose_name="首次发表日期")
+    approval_date = models.DateField(null=True, blank=True, verbose_name="登记批准日期")
+    copyright_owner = models.CharField(max_length=500, blank=True, verbose_name="著作权人")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业软件著作权"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "registration_number"], name="spider_soft_reg_idx"),
+        ]
+
+
+class EnterprisePatent(EnterpriseRecord):
+    name = models.CharField(max_length=500, verbose_name="专利名称")
+    patent_type = models.CharField(max_length=100, blank=True, verbose_name="专利类型")
+    application_number = models.CharField(max_length=100, blank=True, verbose_name="申请号")
+    publication_number = models.CharField(max_length=100, blank=True, verbose_name="公开号")
+    application_date = models.DateField(null=True, blank=True, verbose_name="申请日")
+    publication_date = models.DateField(null=True, blank=True, verbose_name="公开日")
+    grant_date = models.DateField(null=True, blank=True, verbose_name="授权日")
+    applicant = models.CharField(max_length=500, blank=True, verbose_name="申请人")
+    inventor = models.CharField(max_length=500, blank=True, verbose_name="发明人")
+    legal_status = models.CharField(max_length=100, blank=True, verbose_name="法律状态")
+    ipc_classification = models.CharField(max_length=255, blank=True, verbose_name="IPC分类")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业专利"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "application_number"], name="spider_patent_app_idx"),
+        ]
+
+
+class EnterpriseTrademark(EnterpriseRecord):
+    name = models.CharField(max_length=500, verbose_name="商标名称")
+    application_number = models.CharField(max_length=100, blank=True, verbose_name="申请号")
+    registration_number = models.CharField(max_length=100, blank=True, verbose_name="注册号")
+    international_class = models.CharField(max_length=100, blank=True, verbose_name="国际分类")
+    application_date = models.DateField(null=True, blank=True, verbose_name="申请日期")
+    preliminary_announcement_date = models.DateField(null=True, blank=True, verbose_name="初审公告日期")
+    registration_announcement_date = models.DateField(null=True, blank=True, verbose_name="注册公告日期")
+    exclusive_right_period = models.CharField(max_length=255, blank=True, verbose_name="专用权期限")
+    applicant = models.CharField(max_length=500, blank=True, verbose_name="申请人")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    image_url = models.URLField(max_length=1000, blank=True, verbose_name="商标图片")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业商标"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "registration_number"], name="spider_tm_reg_idx"),
+        ]
+
+
+class EnterpriseAppStoreListing(EnterpriseRecord):
+    name = models.CharField(max_length=255, verbose_name="应用名称")
+    package_id = models.CharField(max_length=255, blank=True, verbose_name="包名或Bundle ID")
+    platform = models.CharField(max_length=50, blank=True, verbose_name="平台")
+    marketplace = models.CharField(max_length=100, blank=True, verbose_name="应用市场")
+    developer = models.CharField(max_length=500, blank=True, verbose_name="开发者")
+    category = models.CharField(max_length=100, blank=True, verbose_name="应用分类")
+    version = models.CharField(max_length=100, blank=True, verbose_name="当前版本")
+    release_date = models.DateField(null=True, blank=True, verbose_name="发布日期")
+    updated_date = models.DateField(null=True, blank=True, verbose_name="更新时间")
+    download_count = models.CharField(max_length=100, blank=True, verbose_name="下载量")
+    rating = models.CharField(max_length=50, blank=True, verbose_name="评分")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    detail_url = models.URLField(max_length=1000, blank=True, verbose_name="应用详情链接")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业App应用市场记录"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "marketplace", "package_id"], name="spider_app_market_idx"),
+        ]
+
+
 class EnterprisePublicRecord(EnterpriseRecord):
     class Category(models.TextChoices):
         BRANCH = "branch", "分支机构"

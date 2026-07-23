@@ -520,6 +520,10 @@ class WebsiteConnector(Connector):
             "financings": (("financing", "investment"), self._financing_record),
             "certificates": (("certificate", "qualification", "license"), self._certificate_record),
             "digital_products": (("digital-product", "product"), self._digital_product_record),
+            "software_copyrights": (("software-copyright", "software-copyrights", "software-copyright-record"), self._software_copyright_record),
+            "patents": (("patent", "patents", "patent-record"), self._patent_record),
+            "trademarks": (("trademark", "trademarks", "trademark-record"), self._trademark_record),
+            "app_store_listings": (("app-store", "mobile-app", "app-store-listing"), self._app_store_record),
             "public_records": (tuple(ENTERPRISE_PUBLIC_RECORD_TYPES), self._public_record),
         }
         records = {}
@@ -625,6 +629,113 @@ class WebsiteConnector(Connector):
     def _digital_product_record(cls, block: Tag) -> dict[str, Any]:
         name = cls._record_value(block, "产品名称", "名称") or cls._record_heading(block)
         return {"product_type": cls._record_value(block, "产品类型", "类型"), "name": name, "public_url": cls._record_value(block, "公开链接", "产品链接", "链接"), "public_account": cls._record_value(block, "公开账号", "账号"), "status": cls._record_value(block, "状态", "产品状态")} if name else {}
+
+    @classmethod
+    def _record_extra_fields(cls, block: Tag, excluded: set[str]) -> dict[str, str]:
+        return {
+            key: value
+            for key, value in dict(cls._enterprise_labeled_pairs(block)).items()
+            if key not in excluded
+        }
+
+    @classmethod
+    def _software_copyright_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "软件全称", "软件名称", "名称") or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "软件全称", "软件名称", "名称", "软件简称", "版本号", "登记号", "软件著作权登记号",
+            "分类号", "开发完成日期", "首次发表日期", "登记批准日期", "著作权人", "权利人", "状态", "法律状态",
+        }
+        return {
+            "name": name,
+            "short_name": cls._record_value(block, "软件简称", "简称"),
+            "version": cls._record_value(block, "版本号", "版本"),
+            "registration_number": cls._record_value(block, "登记号", "软件著作权登记号"),
+            "classification_number": cls._record_value(block, "分类号", "软件分类号"),
+            "development_date": cls._record_value(block, "开发完成日期"),
+            "first_publication_date": cls._record_value(block, "首次发表日期", "首次发表"),
+            "approval_date": cls._record_value(block, "登记批准日期", "批准日期", "登记日期"),
+            "copyright_owner": cls._record_value(block, "著作权人", "权利人"),
+            "status": cls._record_value(block, "状态", "法律状态"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _patent_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "专利名称", "名称") or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "专利名称", "名称", "专利类型", "类型", "申请号", "公开号", "申请日", "公开日", "授权日",
+            "申请人", "发明人", "法律状态", "状态", "IPC分类", "IPC 分类", "国际专利分类",
+        }
+        return {
+            "name": name,
+            "patent_type": cls._record_value(block, "专利类型", "类型"),
+            "application_number": cls._record_value(block, "申请号", "专利申请号"),
+            "publication_number": cls._record_value(block, "公开号", "公开编号"),
+            "application_date": cls._record_value(block, "申请日", "申请日期"),
+            "publication_date": cls._record_value(block, "公开日", "公开日期"),
+            "grant_date": cls._record_value(block, "授权日", "授权日期"),
+            "applicant": cls._record_value(block, "申请人", "专利权人"),
+            "inventor": cls._record_value(block, "发明人", "发明人名单"),
+            "legal_status": cls._record_value(block, "法律状态", "状态"),
+            "ipc_classification": cls._record_value(block, "IPC分类", "IPC 分类", "国际专利分类"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _trademark_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "商标名称", "名称") or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "商标名称", "名称", "申请号", "注册号", "国际分类", "类别", "申请日期", "申请日",
+            "初审公告日期", "初审公告日", "注册公告日期", "注册公告日", "专用权期限", "申请人", "权利人",
+            "状态", "法律状态", "商标图片", "图片", "图片链接",
+        }
+        return {
+            "name": name,
+            "application_number": cls._record_value(block, "申请号"),
+            "registration_number": cls._record_value(block, "注册号"),
+            "international_class": cls._record_value(block, "国际分类", "类别"),
+            "application_date": cls._record_value(block, "申请日期", "申请日"),
+            "preliminary_announcement_date": cls._record_value(block, "初审公告日期", "初审公告日"),
+            "registration_announcement_date": cls._record_value(block, "注册公告日期", "注册公告日"),
+            "exclusive_right_period": cls._record_value(block, "专用权期限"),
+            "applicant": cls._record_value(block, "申请人", "权利人"),
+            "status": cls._record_value(block, "状态", "法律状态"),
+            "image_url": cls._record_value(block, "商标图片", "图片", "图片链接"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _app_store_record(cls, block: Tag) -> dict[str, Any]:
+        name = cls._record_value(block, "应用名称", "App名称", "名称") or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "应用名称", "App名称", "名称", "包名", "Bundle ID", "BundleID", "平台", "应用市场", "市场",
+            "开发者", "开发商", "应用分类", "分类", "当前版本", "版本", "发布日期", "上架日期", "更新时间",
+            "下载量", "安装量", "评分", "状态", "应用详情链接", "详情链接", "链接",
+        }
+        return {
+            "name": name,
+            "package_id": cls._record_value(block, "包名", "Bundle ID", "BundleID"),
+            "platform": cls._record_value(block, "平台"),
+            "marketplace": cls._record_value(block, "应用市场", "市场"),
+            "developer": cls._record_value(block, "开发者", "开发商"),
+            "category": cls._record_value(block, "应用分类", "分类"),
+            "version": cls._record_value(block, "当前版本", "版本"),
+            "release_date": cls._record_value(block, "发布日期", "上架日期"),
+            "updated_date": cls._record_value(block, "更新时间", "更新日期"),
+            "download_count": cls._record_value(block, "下载量", "安装量"),
+            "rating": cls._record_value(block, "评分", "用户评分"),
+            "status": cls._record_value(block, "状态"),
+            "detail_url": cls._record_value(block, "应用详情链接", "详情链接", "链接"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
 
     @classmethod
     def _public_record(cls, block: Tag) -> dict[str, Any]:

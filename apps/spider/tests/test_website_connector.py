@@ -145,6 +145,71 @@ class WebsiteConnectorTests(SimpleTestCase):
                 <dl><dt>处罚机关</dt><dd>上海市市场监督管理局</dd></dl>
                 <dl><dt>处罚结果</dt><dd>警告</dd></dl>
               </section>
+              <section data-record-type="software-copyright">
+                <dl><dt>软件全称</dt><dd>星河企业数据平台软件</dd></dl>
+                <dl><dt>软件简称</dt><dd>星河数据</dd></dl>
+                <dl><dt>版本号</dt><dd>V3.2</dd></dl>
+                <dl><dt>登记号</dt><dd>2026SR0123456</dd></dl>
+                <dl><dt>分类号</dt><dd>30200-0000</dd></dl>
+                <dl><dt>开发完成日期</dt><dd>2025-08-01</dd></dl>
+                <dl><dt>首次发表日期</dt><dd>2025-09-10</dd></dl>
+                <dl><dt>登记批准日期</dt><dd>2026-01-20</dd></dl>
+                <dl><dt>著作权人</dt><dd>示例星河科技有限公司</dd></dl>
+                <dl><dt>状态</dt><dd>有效</dd></dl>
+                <dl><dt>开发方式</dt><dd>原始取得</dd></dl>
+              </section>
+              <section data-record-type="patent">
+                <dl><dt>专利名称</dt><dd>一种企业数据处理方法</dd></dl>
+                <dl><dt>专利类型</dt><dd>发明专利</dd></dl>
+                <dl><dt>申请号</dt><dd>CN202610123456.7</dd></dl>
+                <dl><dt>公开号</dt><dd>CN118765432A</dd></dl>
+                <dl><dt>申请日</dt><dd>2026-02-01</dd></dl>
+                <dl><dt>公开日</dt><dd>2026-06-01</dd></dl>
+                <dl><dt>授权日</dt><dd>2026-12-01</dd></dl>
+                <dl><dt>申请人</dt><dd>示例星河科技有限公司</dd></dl>
+                <dl><dt>发明人</dt><dd>刘强、李明</dd></dl>
+                <dl><dt>法律状态</dt><dd>审查中</dd></dl>
+                <dl><dt>IPC分类</dt><dd>G06F16/00</dd></dl>
+              </section>
+              <section data-record-type="trademark">
+                <dl><dt>商标名称</dt><dd>星河数据</dd></dl>
+                <dl><dt>申请号</dt><dd>78901234</dd></dl>
+                <dl><dt>注册号</dt><dd>76543210</dd></dl>
+                <dl><dt>国际分类</dt><dd>42</dd></dl>
+                <dl><dt>申请日期</dt><dd>2025-03-01</dd></dl>
+                <dl><dt>初审公告日期</dt><dd>2025-09-01</dd></dl>
+                <dl><dt>注册公告日期</dt><dd>2025-12-01</dd></dl>
+                <dl><dt>专用权期限</dt><dd>2025-12-01至2035-11-30</dd></dl>
+                <dl><dt>申请人</dt><dd>示例星河科技有限公司</dd></dl>
+                <dl><dt>状态</dt><dd>注册</dd></dl>
+                <dl><dt>商标图片</dt><dd>https://example.com/trademark.png</dd></dl>
+              </section>
+              <section data-record-type="app-store">
+                <dl><dt>应用名称</dt><dd>星河数据</dd></dl>
+                <dl><dt>包名</dt><dd>com.xinghe.data</dd></dl>
+                <dl><dt>平台</dt><dd>Android</dd></dl>
+                <dl><dt>应用市场</dt><dd>华为应用市场</dd></dl>
+                <dl><dt>开发者</dt><dd>示例星河科技有限公司</dd></dl>
+                <dl><dt>应用分类</dt><dd>效率</dd></dl>
+                <dl><dt>当前版本</dt><dd>3.2.0</dd></dl>
+                <dl><dt>发布日期</dt><dd>2026-03-01</dd></dl>
+                <dl><dt>更新时间</dt><dd>2026-07-01</dd></dl>
+                <dl><dt>下载量</dt><dd>10万+</dd></dl>
+                <dl><dt>评分</dt><dd>4.8</dd></dl>
+                <dl><dt>状态</dt><dd>上架</dd></dl>
+                <dl><dt>应用详情链接</dt><dd>https://appgallery.huawei.com/app/C123456</dd></dl>
+              </section>
+              <section data-record-type="mobile-app">
+                <dl><dt>应用名称</dt><dd>星河数据</dd></dl>
+                <dl><dt>包名</dt><dd>com.xinghe.data</dd></dl>
+                <dl><dt>平台</dt><dd>iOS</dd></dl>
+                <dl><dt>应用市场</dt><dd>Apple App Store</dd></dl>
+                <dl><dt>开发者</dt><dd>示例星河科技有限公司</dd></dl>
+                <dl><dt>当前版本</dt><dd>3.2.1</dd></dl>
+                <dl><dt>评分</dt><dd>4.7</dd></dl>
+                <dl><dt>状态</dt><dd>上架</dd></dl>
+                <dl><dt>应用详情链接</dt><dd>https://apps.apple.com/app/id123456789</dd></dl>
+              </section>
             </body></html>
             """.encode("utf-8"),
             canonical_domain="example.com",
@@ -189,6 +254,16 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(records["public_records"][0]["record_date"], "2024-06-18")
         self.assertEqual(records["public_records"][1]["category"], "penalty")
         self.assertEqual(records["public_records"][1]["counterparty"], "上海市市场监督管理局")
+        self.assertEqual(records["software_copyrights"][0]["registration_number"], "2026SR0123456")
+        self.assertEqual(records["software_copyrights"][0]["version"], "V3.2")
+        self.assertEqual(records["software_copyrights"][0]["extra_fields"], {"开发方式": "原始取得"})
+        self.assertEqual(records["patents"][0]["application_number"], "CN202610123456.7")
+        self.assertEqual(records["patents"][0]["ipc_classification"], "G06F16/00")
+        self.assertEqual(records["trademarks"][0]["registration_number"], "76543210")
+        self.assertEqual(records["trademarks"][0]["image_url"], "https://example.com/trademark.png")
+        self.assertEqual(len(records["app_store_listings"]), 2)
+        self.assertEqual(records["app_store_listings"][0]["marketplace"], "华为应用市场")
+        self.assertEqual(records["app_store_listings"][1]["platform"], "iOS")
 
     def test_discovers_canonical_domain_and_prioritizes_same_site_pages(self):
         site = OfflineWebsite()

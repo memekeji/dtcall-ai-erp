@@ -208,9 +208,13 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         from apps.spider.models import (
             EnterpriseKeyPerson,
             EnterpriseNews,
+            EnterpriseAppStoreListing,
+            EnterprisePatent,
             EnterpriseProfile,
             EnterprisePublicRecord,
             EnterpriseShareholder,
+            EnterpriseSoftwareCopyright,
+            EnterpriseTrademark,
         )
 
         CustomerSource.objects.create(title='公开数据')
@@ -286,6 +290,76 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                     'extra_fields': {'变更前': '500万人民币', '变更后': '1000万人民币'},
                     'source_url': 'https://example.com/company-profile',
                 }],
+                'software_copyrights': [{
+                    'name': '星河企业数据平台软件',
+                    'short_name': '星河数据',
+                    'version': 'V3.2',
+                    'registration_number': '2026SR0123456',
+                    'classification_number': '30200-0000',
+                    'development_date': '2025-08-01',
+                    'first_publication_date': '2025-09-10',
+                    'approval_date': '2026-01-20',
+                    'copyright_owner': '示例星河科技有限公司',
+                    'status': '有效',
+                    'extra_fields': {'开发方式': '原始取得'},
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'patents': [{
+                    'name': '一种企业数据处理方法',
+                    'patent_type': '发明专利',
+                    'application_number': 'CN202610123456.7',
+                    'publication_number': 'CN118765432A',
+                    'application_date': '2026-02-01',
+                    'publication_date': '2026-06-01',
+                    'grant_date': '2026-12-01',
+                    'applicant': '示例星河科技有限公司',
+                    'inventor': '刘强、李明',
+                    'legal_status': '审查中',
+                    'ipc_classification': 'G06F16/00',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'trademarks': [{
+                    'name': '星河数据',
+                    'application_number': '78901234',
+                    'registration_number': '76543210',
+                    'international_class': '42',
+                    'application_date': '2025-03-01',
+                    'preliminary_announcement_date': '2025-09-01',
+                    'registration_announcement_date': '2025-12-01',
+                    'exclusive_right_period': '2025-12-01至2035-11-30',
+                    'applicant': '示例星河科技有限公司',
+                    'status': '注册',
+                    'image_url': 'https://example.com/trademark.png',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'app_store_listings': [{
+                    'name': '星河数据',
+                    'package_id': 'com.xinghe.data',
+                    'platform': 'Android',
+                    'marketplace': '华为应用市场',
+                    'developer': '示例星河科技有限公司',
+                    'category': '效率',
+                    'version': '3.2.0',
+                    'release_date': '2026-03-01',
+                    'updated_date': '2026-07-01',
+                    'download_count': '10万+',
+                    'rating': '4.8',
+                    'status': '上架',
+                    'detail_url': 'https://appgallery.huawei.com/app/C123456',
+                    'source_url': 'https://example.com/company-profile',
+                }, {
+                    'name': '星河数据',
+                    'package_id': 'com.xinghe.data',
+                    'platform': 'iOS',
+                    'marketplace': 'Apple App Store',
+                    'developer': '示例星河科技有限公司',
+                    'category': '效率',
+                    'version': '3.2.1',
+                    'rating': '4.7',
+                    'status': '上架',
+                    'detail_url': 'https://apps.apple.com/app/id123456789',
+                    'source_url': 'https://example.com/company-profile',
+                }],
             },
             'evidence_count': 3,
         }
@@ -328,6 +402,21 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(public_record.category, 'change')
         self.assertEqual(public_record.title, '注册资本变更')
         self.assertEqual(public_record.record_date.isoformat(), '2024-06-18')
+        self.assertEqual(EnterpriseSoftwareCopyright.objects.get(profile=profile).version, 'V3.2')
+        self.assertEqual(EnterprisePatent.objects.get(profile=profile).application_number, 'CN202610123456.7')
+        self.assertEqual(EnterpriseTrademark.objects.get(profile=profile).registration_number, '76543210')
+        self.assertEqual(EnterpriseAppStoreListing.objects.filter(profile=profile).count(), 2)
+
+        with patch(
+            'apps.customer.views.collect_public_website_customer',
+            return_value=collected,
+        ):
+            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+        self.assertEqual(result['updated_count'], 1)
+        self.assertEqual(EnterpriseSoftwareCopyright.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterprisePatent.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseTrademark.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseAppStoreListing.objects.filter(profile=profile).count(), 2)
 
     def test_public_website_url_without_contact_channel_is_not_imported(self):
         from apps.customer.views import SpiderTaskActionView
@@ -465,6 +554,87 @@ class PublicProfileCustomerBackfillTests(TestCase):
             self.assertEqual(customer.tax_num, f'91310000PROFILE{customer.pk:04d}')
             self.assertEqual(customer.content, '存续')
             self.assertEqual(customer.market, '软件开发、数据服务')
+
+
+class SpecializedEnterpriseAssetMigrationTests(TestCase):
+    def test_classifies_legacy_assets_idempotently_without_deleting_sources(self):
+        from apps.spider.models import (
+            EnterpriseDigitalProduct,
+            EnterpriseIPAsset,
+            EnterpriseProfile,
+        )
+
+        customer = Customer.objects.create(name='历史知识产权客户')
+        profile = EnterpriseProfile.objects.create(name=customer.name, customer=customer)
+        source = 'https://example.com/legacy-assets'
+        EnterpriseIPAsset.objects.create(
+            profile=profile,
+            source_url=source,
+            asset_type='软件著作权',
+            name='历史数据软件',
+            registration_number='2019SR000001',
+            status='有效',
+        )
+        EnterpriseIPAsset.objects.create(
+            profile=profile,
+            source_url=source,
+            asset_type='专利',
+            name='历史数据处理专利',
+            registration_number='CN201910000001.1',
+            status='授权',
+        )
+        EnterpriseIPAsset.objects.create(
+            profile=profile,
+            source_url=source,
+            asset_type='商标',
+            name='历史星河商标',
+            registration_number='10000001',
+            status='注册',
+        )
+        unknown_asset = EnterpriseIPAsset.objects.create(
+            profile=profile,
+            source_url=source,
+            asset_type='荣誉资质',
+            name='未知公开资产',
+            status='有效',
+        )
+        app = EnterpriseDigitalProduct.objects.create(
+            profile=profile,
+            source_url=source,
+            product_type='App应用',
+            name='历史移动应用',
+            public_url='https://apps.example.com/app/1',
+            status='上架',
+        )
+        mini_program = EnterpriseDigitalProduct.objects.create(
+            profile=profile,
+            source_url=source,
+            product_type='小程序',
+            name='历史小程序',
+            status='上架',
+        )
+
+        migration = import_module(
+            'apps.spider.migrations.0009_migrate_specialized_assets'
+        )
+        migration.migrate_specialized_assets(django_apps, None)
+        migration.migrate_specialized_assets(django_apps, None)
+
+        from apps.spider.models import (
+            EnterpriseAppStoreListing,
+            EnterprisePatent,
+            EnterpriseSoftwareCopyright,
+            EnterpriseTrademark,
+        )
+
+        self.assertEqual(EnterpriseSoftwareCopyright.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterprisePatent.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseTrademark.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseAppStoreListing.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseIPAsset.objects.get(pk=unknown_asset.pk).name, '未知公开资产')
+        self.assertEqual(EnterpriseDigitalProduct.objects.get(pk=mini_program.pk).name, '历史小程序')
+        self.assertTrue(EnterpriseIPAsset.objects.filter(pk__in=[unknown_asset.pk]).exists())
+        self.assertTrue(EnterpriseDigitalProduct.objects.filter(pk=app.pk).exists())
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
