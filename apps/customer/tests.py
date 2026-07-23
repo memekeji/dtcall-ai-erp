@@ -191,6 +191,73 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(contact.email, 'sales@example.com')
         self.assertIn('公开数据链接: https://example.com/contact', customer.remark)
 
+    def test_public_website_import_persists_comprehensive_enterprise_profile(self):
+        from apps.customer.views import SpiderTaskActionView
+        from apps.spider.models import EnterpriseProfile
+
+        CustomerSource.objects.create(title='公开数据')
+        task = SpiderTask.objects.create(
+            task_name='企业画像采集',
+            spider_keywords='https://example.com/company-profile',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+        collected = {
+            'name': '示例星河科技有限公司',
+            'source_url': 'https://example.com/company-profile',
+            'contacts': [{
+                'name': '张伟',
+                'position': '销售经理',
+                'phone': '02161234567',
+                'email': 'sales@example.com',
+                'source_url': 'https://example.com/contact',
+            }],
+            'profile': {
+                'name': '示例星河科技有限公司',
+                'former_names': '上海星河软件有限公司',
+                'unified_credit_code': '91310000MA1K3TEST9',
+                'legal_person': '刘强',
+                'establishment_date': '2020-05-20',
+                'registration_status': '存续',
+                'enterprise_type': '有限责任公司',
+                'registered_capital': '1000万人民币',
+                'paid_in_capital': '600万人民币',
+                'registered_address': '上海市浦东新区张江路100号',
+                'operating_address': '上海市浦东新区科苑路88号',
+                'industry_code': 'I65',
+                'industry_name': '软件和信息技术服务业',
+                'company_size': '100-499人',
+                'insured_employee_count': 186,
+                'taxpayer_qualification': '增值税一般纳税人',
+                'business_scope': '软件开发、数据服务、企业管理咨询',
+                'website': 'https://example.com/company-profile',
+                'filing_domain': 'example.com',
+            },
+            'evidence_count': 3,
+        }
+
+        with patch(
+            'apps.customer.views.collect_public_website_customer',
+            return_value=collected,
+        ):
+            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+
+        customer = Customer.objects.get(name='示例星河科技有限公司')
+        profile = EnterpriseProfile.objects.get(customer=customer)
+        self.assertEqual(result['saved_count'], 1)
+        self.assertEqual(customer.address, '上海市浦东新区科苑路88号')
+        self.assertEqual(customer.tax_address, '上海市浦东新区张江路100号')
+        self.assertEqual(customer.tax_num, '91310000MA1K3TEST9')
+        self.assertEqual(customer.content, '存续')
+        self.assertEqual(customer.market, '软件开发、数据服务、企业管理咨询')
+        self.assertEqual(profile.legal_person, '刘强')
+        self.assertEqual(profile.registered_capital, '1000万人民币')
+        self.assertEqual(profile.establishment_date.isoformat(), '2020-05-20')
+        self.assertEqual(profile.insured_employee_count, 186)
+        self.assertIn('法定代表人: 刘强', customer.remark)
+        self.assertIn('成立日期: 2020-05-20', customer.remark)
+
     def test_public_website_url_without_contact_channel_is_not_imported(self):
         from apps.customer.views import SpiderTaskActionView
 
@@ -1047,6 +1114,60 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertIn('公开商务合作联系', content)
         self.assertIn('来源验证状态', content)
         self.assertIn('verified', content)
+
+    def test_customer_detail_displays_comprehensive_enterprise_profile(self):
+        from datetime import date
+
+        from apps.spider.models import EnterpriseProfile
+
+        customer = Customer.objects.create(
+            name='企业画像详情客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        EnterpriseProfile.objects.create(
+            customer=customer,
+            name=customer.name,
+            former_names='上海星河软件有限公司',
+            unified_credit_code='91310000MA1K3TEST9',
+            legal_person='刘强',
+            establishment_date=date(2020, 5, 20),
+            registration_status='存续',
+            enterprise_type='有限责任公司',
+            registered_capital='1000万人民币',
+            paid_in_capital='600万人民币',
+            registered_address='上海市浦东新区张江路100号',
+            operating_address='上海市浦东新区科苑路88号',
+            industry_code='I65',
+            industry_name='软件和信息技术服务业',
+            company_size='100-499人',
+            insured_employee_count=186,
+            taxpayer_qualification='增值税一般纳税人',
+            business_scope='软件开发、数据服务、企业管理咨询',
+            website='https://example.com/company-profile',
+            filing_domain='example.com',
+        )
+
+        response = self.client.get(reverse('customer:customer_detail', args=[customer.id]))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        for expected in (
+            '企业工商档案', '统一社会信用代码', '91310000MA1K3TEST9',
+            '法定代表人', '刘强', '注册资本', '1000万人民币',
+            '实缴资本', '600万人民币', '成立日期', '2020年5月20日',
+            '登记状态', '存续', '企业类型', '有限责任公司',
+            '曾用名', '上海星河软件有限公司', '注册地址',
+            '上海市浦东新区张江路100号', '经营地址',
+            '上海市浦东新区科苑路88号', '国标行业',
+            '软件和信息技术服务业', '企业规模', '100-499人',
+            '参保人数', '186', '纳税人资质', '增值税一般纳税人',
+            '经营范围', '软件开发、数据服务、企业管理咨询',
+            '官网', 'https://example.com/company-profile', '备案主域名',
+            'example.com',
+        ):
+            self.assertIn(expected, content)
 
     def test_customer_detail_loads_finance_invoice_and_income_records(self):
         import time

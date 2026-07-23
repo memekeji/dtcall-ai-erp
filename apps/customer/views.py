@@ -92,11 +92,15 @@ def collect_public_website_customer(url, company_name=''):
             }
         )
         contacts = []
+        profile = {}
         first_document = None
         for candidate in discovered:
             document = connector.fetch(candidate)
             if first_document is None:
                 first_document = document
+            for field_name, value in connector.extract_enterprise_profile(document).items():
+                if value not in (None, ''):
+                    profile.setdefault(field_name, value)
             contacts.extend(
                 _contact_from_candidate(contact)
                 for contact in connector.extract(document)
@@ -121,9 +125,10 @@ def collect_public_website_customer(url, company_name=''):
     if not inferred_name:
         inferred_name = (urlsplit(url).hostname or url).strip()
     return {
-        'name': (company_name or inferred_name).strip(),
+        'name': (company_name or profile.get('name') or inferred_name).strip(),
         'source_url': source_url,
         'contacts': contacts,
+        'profile': profile,
         'evidence_count': len(discovered),
     }
 
@@ -1327,6 +1332,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         context['customer_grade'] = customer_grade
         context['customer_industry'] = CUSTOMER_INDUSTRY_CHOICES.get(self.object.industry_id, '未设置')
         context['customer_intent'] = customer_intent
+        context['enterprise_profile'] = getattr(self.object, 'enterprise_profile', None)
         context['contacts'] = self.object.contacts.all()
         context['follow_records'] = self.object.follow_records.all()[:10]  # 最近10条跟进记录
         context['orders'] = self.object.orders.filter(delete_time=0)[:5]  # 最近5个订单
@@ -1895,14 +1901,21 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 skipped_count += 1
                 continue
             collected = {**collected, 'contacts': contacts}
+            profile = collected.get('profile') or {}
             with transaction.atomic():
                 customer = Customer.objects.create(
                     name=name,
                     customer_source=source,
+                    address=(profile.get('operating_address') or profile.get('registered_address') or '')[:255],
+                    tax_address=(profile.get('registered_address') or '')[:255],
+                    tax_num=(profile.get('unified_credit_code') or '')[:50],
                     admin_id=user.id,
                     belong_uid=0,
+                    content=profile.get('registration_status', ''),
+                    market=profile.get('business_scope', ''),
                     remark=self._build_public_website_remark(task, collected),
                 )
+                self._save_public_website_profile(customer, profile, collected)
                 for index, contact_data in enumerate(contacts):
                     self._save_public_website_contact(
                         customer,
@@ -2027,12 +2040,67 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             source_verification_status=contact_data.get('verification_status', ''),
         )
 
+    def _save_public_website_profile(self, customer, profile_data, collected):
+        from apps.spider.models import EnterpriseProfile
+
+        if not profile_data:
+            return None
+        profile_fields = {
+            field.name
+            for field in EnterpriseProfile._meta.fields
+            if field.name not in {
+                'id', 'customer', 'created_at', 'updated_at',
+                'normalized_name', 'normalized_credit_code',
+            }
+        }
+        values = {
+            key: value
+            for key, value in profile_data.items()
+            if key in profile_fields and value not in (None, '')
+        }
+        values['name'] = (values.get('name') or customer.name)[:255]
+        if values.get('establishment_date'):
+            try:
+                values['establishment_date'] = date.fromisoformat(
+                    str(values['establishment_date'])[:10]
+                )
+            except ValueError:
+                values.pop('establishment_date')
+        if values.get('insured_employee_count') not in (None, ''):
+            try:
+                values['insured_employee_count'] = int(values['insured_employee_count'])
+            except (TypeError, ValueError):
+                values.pop('insured_employee_count')
+        values.setdefault('website', collected.get('source_url', ''))
+        values['last_refreshed_at'] = timezone.now()
+        return EnterpriseProfile.objects.create(customer=customer, **values)
+
     def _build_public_website_remark(self, task, collected):
         remark_items = [
             f'来源任务: {task.task_name}',
             f"公开数据链接: {collected.get('source_url', '')}",
             f"公开网页采集数: {collected.get('evidence_count', 0)}",
         ]
+        profile = collected.get('profile') or {}
+        profile_remark_fields = (
+            ('法定代表人', 'legal_person'),
+            ('注册资本', 'registered_capital'),
+            ('实缴资本', 'paid_in_capital'),
+            ('成立日期', 'establishment_date'),
+            ('登记状态', 'registration_status'),
+            ('企业类型', 'enterprise_type'),
+            ('注册地址', 'registered_address'),
+            ('经营地址', 'operating_address'),
+            ('所属行业', 'industry_name'),
+            ('企业规模', 'company_size'),
+            ('参保人数', 'insured_employee_count'),
+            ('纳税人资质', 'taxpayer_qualification'),
+            ('经营范围', 'business_scope'),
+        )
+        for label, field_name in profile_remark_fields:
+            value = profile.get(field_name)
+            if value not in (None, ''):
+                remark_items.append(f'{label}: {value}')
         for contact in collected.get('contacts') or []:
             purpose = contact.get('public_purpose') or '公开联系'
             channel = contact.get('email') or contact.get('phone') or ''

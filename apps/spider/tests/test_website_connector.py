@@ -89,6 +89,54 @@ class WebsiteConnectorTests(SimpleTestCase):
         values.update(overrides)
         return WebsiteConnector(**values)
 
+    def test_extracts_comprehensive_enterprise_profile_from_public_html(self):
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://example.com/company-profile",
+            """
+            <html><body>
+              <h1>示例星河科技有限公司</h1>
+              <table>
+                <tr><th>统一社会信用代码</th><td>91310000MA1K3TEST9</td></tr>
+                <tr><th>法定代表人</th><td>刘强</td></tr>
+                <tr><th>注册资本</th><td>1000万人民币</td></tr>
+                <tr><th>实缴资本</th><td>600万人民币</td></tr>
+                <tr><th>成立日期</th><td>2020-05-20</td></tr>
+                <tr><th>经营状态</th><td>存续</td></tr>
+                <tr><th>企业类型</th><td>有限责任公司</td></tr>
+                <tr><th>注册地址</th><td>上海市浦东新区张江路100号</td></tr>
+                <tr><th>经营地址</th><td>上海市浦东新区科苑路88号</td></tr>
+                <tr><th>所属行业</th><td>软件和信息技术服务业</td></tr>
+                <tr><th>企业规模</th><td>100-499人</td></tr>
+                <tr><th>参保人数</th><td>186人</td></tr>
+                <tr><th>纳税人资质</th><td>增值税一般纳税人</td></tr>
+                <tr><th>经营范围</th><td>软件开发、数据服务、企业管理咨询</td></tr>
+              </table>
+            </body></html>
+            """.encode("utf-8"),
+            canonical_domain="example.com",
+        )
+
+        profile = connector.extract_enterprise_profile(document)
+
+        self.assertEqual(profile["name"], "示例星河科技有限公司")
+        self.assertEqual(profile["unified_credit_code"], "91310000MA1K3TEST9")
+        self.assertEqual(profile["legal_person"], "刘强")
+        self.assertEqual(profile["registered_capital"], "1000万人民币")
+        self.assertEqual(profile["paid_in_capital"], "600万人民币")
+        self.assertEqual(profile["establishment_date"], "2020-05-20")
+        self.assertEqual(profile["registration_status"], "存续")
+        self.assertEqual(profile["enterprise_type"], "有限责任公司")
+        self.assertEqual(profile["registered_address"], "上海市浦东新区张江路100号")
+        self.assertEqual(profile["operating_address"], "上海市浦东新区科苑路88号")
+        self.assertEqual(profile["industry_name"], "软件和信息技术服务业")
+        self.assertEqual(profile["company_size"], "100-499人")
+        self.assertEqual(profile["insured_employee_count"], 186)
+        self.assertEqual(profile["taxpayer_qualification"], "增值税一般纳税人")
+        self.assertEqual(profile["business_scope"], "软件开发、数据服务、企业管理咨询")
+        self.assertEqual(profile["website"], "https://example.com/company-profile")
+        self.assertEqual(profile["filing_domain"], "example.com")
+
     def test_discovers_canonical_domain_and_prioritizes_same_site_pages(self):
         site = OfflineWebsite()
         connector = self.make_connector(site, max_pages=4, max_depth=1)

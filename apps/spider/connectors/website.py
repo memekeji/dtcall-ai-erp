@@ -144,6 +144,29 @@ IDENTITY_PAGE_LABELS = (
 COMPANY_SUFFIX_PATTERN = re.compile(
     r"(?:有限责任公司|股份有限公司|有限公司|集团有限公司|集团|公司|企业)$"
 )
+ENTERPRISE_PROFILE_LABELS = {
+    "name": ("企业名称", "公司名称", "单位名称", "名称"),
+    "former_names": ("曾用名", "历史名称"),
+    "unified_credit_code": (
+        "统一社会信用代码",
+        "统一社会信用代码/注册号",
+        "社会信用代码",
+    ),
+    "legal_person": ("法定代表人", "法人代表", "负责人", "法人"),
+    "establishment_date": ("成立日期", "注册日期", "成立时间"),
+    "registration_status": ("经营状态", "登记状态", "企业状态", "状态"),
+    "enterprise_type": ("企业类型", "公司类型", "主体类型", "类型"),
+    "registered_capital": ("注册资本",),
+    "paid_in_capital": ("实缴资本",),
+    "registered_address": ("注册地址", "住所", "注册地"),
+    "operating_address": ("经营地址", "办公地址", "联系地址"),
+    "industry_code": ("国标行业代码", "行业代码"),
+    "industry_name": ("国标行业", "所属行业", "行业"),
+    "company_size": ("企业规模", "公司规模", "人员规模"),
+    "insured_employee_count": ("参保人数", "社保人数"),
+    "taxpayer_qualification": ("纳税人资质", "纳税人资格"),
+    "business_scope": ("经营范围", "业务范围"),
+}
 
 
 @dataclass
@@ -401,6 +424,45 @@ class WebsiteConnector(Connector):
             contacts.extend(self.extract(self.fetch(candidate)))
         return self._deduplicate_candidates(contacts)
 
+    def extract_enterprise_profile(self, document: FetchedDocument) -> dict[str, Any]:
+        if self._media_type(document.content_type) not in HTML_CONTENT_TYPES:
+            return {}
+        soup = BeautifulSoup(document.content, "html.parser")
+        for hidden in soup.select("script, style, noscript, template"):
+            hidden.decompose()
+        for hidden in soup.find_all(self._is_hidden_element):
+            if hidden.parent is not None:
+                hidden.decompose()
+
+        labeled = self._enterprise_labeled_values(soup)
+        profile = {}
+        for field_name, aliases in ENTERPRISE_PROFILE_LABELS.items():
+            value = self._first_enterprise_value(labeled, aliases)
+            if value:
+                profile[field_name] = value
+
+        if not profile.get("name"):
+            heading = soup.find("h1")
+            if heading is not None:
+                profile["name"] = heading.get_text(" ", strip=True)
+        establishment_date = profile.get("establishment_date", "")
+        date_match = re.search(
+            r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})",
+            establishment_date,
+        )
+        if date_match:
+            year, month, day = (int(part) for part in date_match.groups())
+            profile["establishment_date"] = f"{year:04d}-{month:02d}-{day:02d}"
+        insured_count = profile.get("insured_employee_count", "")
+        count_match = re.search(r"\d+", insured_count.replace(",", ""))
+        if count_match:
+            profile["insured_employee_count"] = int(count_match.group())
+
+        parsed_url = urlsplit(document.source_url)
+        profile["website"] = document.source_url
+        profile["filing_domain"] = parsed_url.hostname or ""
+        return {key: value for key, value in profile.items() if value not in (None, "")}
+
     def document_from_html(
         self,
         source_url: str,
@@ -442,7 +504,7 @@ class WebsiteConnector(Connector):
 
     def capabilities(self) -> ConnectorCapabilities:
         return ConnectorCapabilities(
-            fields=("contact",),
+            fields=("contact", *ENTERPRISE_PROFILE_LABELS),
             regions=("CN",),
             refresh_interval_seconds=86400,
         )
@@ -947,6 +1009,47 @@ class WebsiteConnector(Connector):
                 normalized = cls._normalize_site_identity(part)
                 if normalized:
                     return normalized
+        return ""
+
+    @classmethod
+    def _enterprise_labeled_values(cls, soup: BeautifulSoup) -> dict[str, str]:
+        values = {}
+        for label in soup.find_all("dt"):
+            value = label.find_next_sibling("dd")
+            if value is not None:
+                values.setdefault(
+                    cls._normalize_enterprise_label(label.get_text(" ", strip=True)),
+                    value.get_text(" ", strip=True),
+                )
+        for row in soup.find_all("tr"):
+            cells = row.find_all(("th", "td"), recursive=False)
+            for index in range(0, len(cells) - 1, 2):
+                label = cls._normalize_enterprise_label(
+                    cells[index].get_text(" ", strip=True)
+                )
+                value = cells[index + 1].get_text(" ", strip=True)
+                if label and value:
+                    values.setdefault(label, value)
+        for node in soup.select("[data-field]"):
+            label = cls._normalize_enterprise_label(str(node.get("data-field", "")))
+            if label:
+                values.setdefault(label, node.get_text(" ", strip=True))
+        return values
+
+    @staticmethod
+    def _normalize_enterprise_label(value: str) -> str:
+        return re.sub(r"[\s:：/（）()]", "", value or "").casefold()
+
+    @classmethod
+    def _first_enterprise_value(
+        cls,
+        values: Mapping[str, str],
+        aliases: tuple[str, ...],
+    ) -> str:
+        for alias in aliases:
+            value = values.get(cls._normalize_enterprise_label(alias), "").strip()
+            if value:
+                return value
         return ""
 
     @staticmethod

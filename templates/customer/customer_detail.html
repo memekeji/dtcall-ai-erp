@@ -332,6 +332,53 @@
                     </div>
                 </div>
 
+                {% if enterprise_profile %}
+                <div class="layui-card">
+                    <div class="layui-card-header">
+                        <div class="section-title">企业工商档案</div>
+                    </div>
+                    <div class="layui-card-body">
+                        <div class="layui-row layui-col-space15">
+                            <div class="layui-col-md6">
+                                <table class="layui-table" lay-size="sm">
+                                    <tbody>
+                                        <tr><td width="130"><strong>企业名称</strong></td><td>{{ enterprise_profile.name|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>统一社会信用代码</strong></td><td>{{ enterprise_profile.unified_credit_code|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>法定代表人</strong></td><td>{{ enterprise_profile.legal_person|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>成立日期</strong></td><td>{{ enterprise_profile.establishment_date|date:"Y年n月j日"|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>登记状态</strong></td><td>{{ enterprise_profile.registration_status|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>企业类型</strong></td><td>{{ enterprise_profile.enterprise_type|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>曾用名</strong></td><td>{{ enterprise_profile.former_names|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>注册资本</strong></td><td>{{ enterprise_profile.registered_capital|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>实缴资本</strong></td><td>{{ enterprise_profile.paid_in_capital|default:"未采集" }}</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="layui-col-md6">
+                                <table class="layui-table" lay-size="sm">
+                                    <tbody>
+                                        <tr><td width="130"><strong>国标行业代码</strong></td><td>{{ enterprise_profile.industry_code|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>国标行业</strong></td><td>{{ enterprise_profile.industry_name|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>企业规模</strong></td><td>{{ enterprise_profile.company_size|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>参保人数</strong></td><td>{{ enterprise_profile.insured_employee_count|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>纳税人资质</strong></td><td>{{ enterprise_profile.taxpayer_qualification|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>注册地址</strong></td><td>{{ enterprise_profile.registered_address|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>经营地址</strong></td><td>{{ enterprise_profile.operating_address|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>官网</strong></td><td>{% if enterprise_profile.website %}<a href="{{ enterprise_profile.website }}" target="_blank" rel="noopener noreferrer">{{ enterprise_profile.website }}</a>{% else %}未采集{% endif %}</td></tr>
+                                        <tr><td><strong>备案主域名</strong></td><td>{{ enterprise_profile.filing_domain|default:"未采集" }}</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <table class="layui-table" lay-size="sm">
+                            <tbody>
+                                <tr><td width="130"><strong>经营范围</strong></td><td>{{ enterprise_profile.business_scope|default:"未采集" }}</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                {% endif %}
+
                 <!-- 自定义字段 -->
                 {% if custom_field_values %}
                 <div class="layui-card">
