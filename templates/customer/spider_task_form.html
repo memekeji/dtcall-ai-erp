@@ -6,111 +6,183 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>添加爬虫任务</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
     <style>
-        .form-container { width: 100%; height: 100%; margin: 0; background: #fff; padding: 25px; overflow-y: auto; scroll-behavior: smooth; }
-        .layui-form-item { margin-bottom: 20px; }
-        .industry-tag { display: inline-block; background: #e6e6e6; padding: 2px 8px; border-radius: 12px; margin-right: 5px; margin-bottom: 5px; font-size: 12px; }
+        :root {
+            --spider-bg: #f4f7fb;
+            --spider-border: #e3ebf5;
+            --spider-border-strong: #cfdded;
+            --spider-text: #172033;
+            --spider-muted: #7b8ba1;
+            --spider-primary: #1677ff;
+        }
+
+        * { box-sizing: border-box; }
+        html, body { min-height: 100%; }
+        body { margin: 0; background: var(--spider-bg); color: var(--spider-text); }
+        .form-container { min-height: 100vh; padding: 24px 28px 92px; overflow-y: auto; }
+        .form-shell { width: min(100%, 880px); margin: 0 auto; }
+        .form-hero { display: flex; align-items: flex-start; gap: 14px; padding: 4px 0 22px; }
+        .form-hero-icon { flex: 0 0 42px; width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: rgba(22, 119, 255, .1); color: var(--spider-primary); font-size: 22px; }
+        .form-hero-copy { min-width: 0; }
+        .form-eyebrow { margin: 0 0 4px; color: var(--spider-primary); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+        .form-hero h1 { margin: 0; color: var(--spider-text); font-size: 22px; line-height: 1.35; font-weight: 700; }
+        .form-hero-meta { margin: 6px 0 0; color: var(--spider-muted); font-size: 12px; }
+        .form-status { margin-left: auto; padding: 5px 10px; border: 1px solid #cfe0ff; border-radius: 999px; color: #2457a6; background: #f5f9ff; font-size: 12px; white-space: nowrap; }
+        .form-section { margin-bottom: 16px; padding: 18px 20px 20px; border: 1px solid var(--spider-border); border-radius: 8px; background: #fff; box-shadow: 0 6px 20px rgba(37, 99, 235, .045); }
+        .form-section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid #edf2f8; }
+        .section-index { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px; background: #edf5ff; color: var(--spider-primary); font-size: 12px; font-weight: 700; }
+        .form-section-head h2 { margin: 0; font-size: 15px; line-height: 26px; font-weight: 700; }
+        .form-section-head span:last-child { color: var(--spider-muted); font-size: 12px; }
+        .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 18px; }
+        .form-field { min-width: 0; }
+        .form-field-wide { grid-column: 1 / -1; }
+        .form-field label { display: flex; align-items: center; gap: 4px; margin-bottom: 7px; color: #52647b; font-size: 13px; font-weight: 600; }
+        .required-mark { color: #ef4444; }
+        .form-field .layui-input, .form-field .layui-select { height: 38px; }
+        .form-field .layui-input[disabled] { color: #8796aa; background: #f7f9fc; cursor: default; }
+        .keyword-input { padding-right: 12px; }
+        .selector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+        .selector-card { min-width: 0; padding: 14px; border: 1px solid var(--spider-border); border-radius: 7px; background: #fbfdff; }
+        .selector-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+        .selector-card-title { display: flex; align-items: center; gap: 7px; color: var(--spider-text); font-size: 13px; font-weight: 700; }
+        .selector-card-title i { color: var(--spider-primary); font-size: 16px; }
+        .selection-count { color: var(--spider-muted); font-size: 12px; }
+        .selector-toolbar { display: flex; justify-content: flex-end; margin-bottom: 7px; min-height: 24px; }
+        .clear-selection { border: 0; padding: 0; color: #8a99ad; background: transparent; font-size: 12px; cursor: pointer; }
+        .clear-selection:hover { color: var(--spider-primary); }
+        .tree-box { height: 268px; padding: 8px 10px; overflow: auto; border: 1px solid var(--spider-border-strong); border-radius: 6px; background: #fff; }
+        .tree-box .layui-tree-entry { min-height: 28px; line-height: 28px; }
+        .tree-box .layui-tree-txt { max-width: calc(100% - 30px); color: #405168; font-size: 12px; }
+        .selection-result { min-height: 28px; margin-top: 9px; padding: 7px 8px; border: 1px dashed #cfe0ff; border-radius: 6px; background: #f7fbff; }
+        .selection-result.is-empty { color: #a0aec0; font-size: 12px; }
+        .selection-result-label { display: block; margin-bottom: 5px; color: #718198; font-size: 11px; }
+        .industry-tag { display: inline-block; max-width: 100%; margin: 0 5px 4px 0; padding: 3px 8px; overflow: hidden; border: 1px solid #cfe0ff; border-radius: 999px; color: #2457a6; background: #fff; font-size: 11px; line-height: 16px; text-overflow: ellipsis; vertical-align: top; white-space: nowrap; }
+        .form-actions { position: fixed; right: 0; bottom: 0; left: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 10px; padding: 14px max(28px, calc((100vw - 880px) / 2)); border-top: 1px solid var(--spider-border); background: rgba(255, 255, 255, .96); box-shadow: 0 -8px 22px rgba(15, 23, 42, .06); backdrop-filter: blur(8px); }
+        .form-actions .layui-btn { min-width: 92px; height: 36px; line-height: 36px; }
+        .form-actions .layui-btn-primary { background: #fff; }
+        .layui-form-danger { border-color: #ff6b6b !important; }
+
+        @media (max-width: 700px) {
+            .form-container { padding: 18px 14px 88px; }
+            .form-hero { padding-bottom: 16px; }
+            .form-status { display: none; }
+            .form-section { padding: 16px 14px; }
+            .form-grid, .selector-grid { grid-template-columns: 1fr; }
+            .form-field-wide { grid-column: auto; }
+            .tree-box { height: 220px; }
+            .form-actions { position: sticky; right: auto; bottom: auto; margin: 0 -14px -16px; padding: 12px 14px; }
+            .form-actions .layui-btn { flex: 1; }
+        }
     </style>
 </head>
 <body>
     <div class="form-container">
+        <div class="form-shell">
+            <header class="form-hero">
+                <div class="form-hero-icon"><i class="layui-icon layui-icon-spread-left"></i></div>
+                <div class="form-hero-copy">
+                    <p class="form-eyebrow">DT CALL / PUBLIC DATA</p>
+                    <h1>{% if form.instance.pk %}设置爬虫任务{% else %}添加爬虫任务{% endif %}</h1>
+                    <p class="form-hero-meta">{% if form.instance.pk %}调整现有任务的采集条件{% else %}配置公开企业信息采集条件{% endif %}</p>
+                </div>
+                <span class="form-status">任务配置</span>
+            </header>
         <form class="layui-form" id="taskForm">
             {% csrf_token %}
             <input type="hidden" name="id" value="{{ form.instance.id|default:'' }}">
             <input type="hidden" name="status" value="{{ form.status.value|default:'2' }}">
 
-            <div class="layui-form-item">
-                <label class="layui-form-label">任务名称</label>
-                <div class="layui-input-block">
-                    <input type="text" name="task_name" placeholder="请输入任务名称" class="layui-input" value="{{ form.task_name.value|default:'' }}">
+            <section class="form-section">
+                <div class="form-section-head">
+                    <span class="section-index">01</span><h2>任务信息</h2><span>基础配置</span>
                 </div>
-            </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">创建时间</label>
-                <div class="layui-input-block">
-                    <input type="text" name="create_time" value="{% now 'Y-m-d H:i:s' %}" disabled class="layui-input">
-                </div>
-            </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">爬虫关键词</label>
-                <div class="layui-input-block">
-                    <input type="text" name="spider_keywords" placeholder="请输入爬虫关键词，多个关键词用逗号分隔" class="layui-input" value="{{ form.spider_keywords.value|default:'' }}">
-                </div>
-            </div>
-
-<div class="layui-form-item">
-                <label class="layui-form-label">行业限制</label>
-                <div class="layui-input-block">
-                    <!-- 树形选择器容器 -->
-                    <div id="industryTree" style="width: 300px; border: 1px solid #e6e6e6; border-radius: 4px;"></div>
-                    <!-- 隐藏字段存储选中值 -->
-                    <input type="hidden" name="industry_limit" id="industryValue">
-                    <!-- 选择结果显示区域 -->
-                    <div id="selectedIndustries" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
-                        <strong>已选择:</strong>
-                        <div id="selectedItems"></div>
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label for="taskName"><span class="required-mark">*</span>任务名称</label>
+                        <input id="taskName" type="text" name="task_name" placeholder="请输入任务名称" autocomplete="off" class="layui-input" value="{{ form.task_name.value|default:'' }}" lay-verify="required">
                     </div>
-                    <div id="industryDebug" style="margin-top:10px; padding:10px; background:#f5f5f5; display:none;">
-                        <h4>行业数据解析结果:</h4>
-                        <pre id="industryDataPre"></pre>
-                        <h4>生成的选项HTML:</h4>
-                        <pre id="optionsHtmlPre"></pre>
+                    <div class="form-field">
+                        <label for="createTime">创建时间</label>
+                        <input id="createTime" type="text" value="{% if form.instance.pk %}{{ form.instance.create_time|date:'Y-m-d H:i:s' }}{% else %}{% now 'Y-m-d H:i:s' %}{% endif %}" disabled class="layui-input">
+                    </div>
+                    <div class="form-field form-field-wide">
+                        <label for="spiderKeywords"><span class="required-mark">*</span>采集入口</label>
+                        <input id="spiderKeywords" type="text" name="spider_keywords" placeholder="请输入官网 URL 或公开关键词" autocomplete="off" class="layui-input keyword-input" value="{{ form.spider_keywords.value|default:'' }}" lay-verify="required">
                     </div>
                 </div>
-            </div>
+            </section>
 
-            <div class="layui-form-item">
-                <label class="layui-form-label">省份地区</label>
-                <div class="layui-input-block">
-                    <!-- 树形选择器容器 -->
-                    <div id="regionTree" style="width: 300px; border: 1px solid #e6e6e6; border-radius: 4px;"></div>
-                    <!-- 隐藏字段存储选中值 -->
-                    <input type="hidden" name="province" id="regionValue">
-<input type="hidden" name="data_region" id="dataRegionValue">
-                    <!-- 选择结果显示区域 -->
-                    <div id="selectedRegions" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
-                        <strong>已选择:</strong>
-                        <div id="selectedRegionItems"></div>
+            <section class="form-section">
+                <div class="form-section-head">
+                    <span class="section-index">02</span><h2>范围筛选</h2><span>行业与地区</span>
+                </div>
+                <div class="selector-grid">
+                    <div class="selector-card">
+                        <div class="selector-card-head">
+                            <div class="selector-card-title"><i class="layui-icon layui-icon-app"></i><span>行业限制</span></div>
+                            <span class="selection-count" id="industryCount">未选择</span>
+                        </div>
+                        <div class="selector-toolbar"><button type="button" class="clear-selection" id="clearIndustry"><i class="layui-icon layui-icon-delete"></i> 清空</button></div>
+                        <div id="industryTree" class="tree-box" aria-label="行业限制"></div>
+                        <input type="hidden" name="industry_limit" id="industryValue" value="{{ form.industry_limit.value|default:'' }}">
+                        <div id="selectedIndustries" class="selection-result is-empty">
+                            <span class="selection-result-label">已选择行业</span><div id="selectedItems">未选择</div>
+                        </div>
+                    </div>
+                    <div class="selector-card">
+                        <div class="selector-card-head">
+                            <div class="selector-card-title"><i class="layui-icon layui-icon-location"></i><span>省份地区</span></div>
+                            <span class="selection-count" id="regionCount">未选择</span>
+                        </div>
+                        <div class="selector-toolbar"><button type="button" class="clear-selection" id="clearRegion"><i class="layui-icon layui-icon-delete"></i> 清空</button></div>
+                        <div id="regionTree" class="tree-box" aria-label="省份地区"></div>
+                        <input type="hidden" name="province" id="regionValue" value="{{ form.province.value|default:'' }}">
+                        <input type="hidden" name="data_region" id="dataRegionValue" value="{{ form.data_region.value|default:'' }}">
+                        <div id="selectedRegions" class="selection-result is-empty">
+                            <span class="selection-result-label">已选择地区</span><div id="selectedRegionItems">未选择</div>
+                        </div>
                     </div>
                 </div>
-            </div>
+            </section>
 
-            <div class="layui-form-item">
-                <label class="layui-form-label">参保人数</label>
-                <div class="layui-input-block">
-                    <select name="insured_count">
-                        <option value="">请选择参保人数</option>
-                        <option value="不限" {% if form.insured_count.value == '不限' %}selected{% endif %}>不限</option>
-                        <option value="0" {% if form.insured_count.value == '0' %}selected{% endif %}>0</option>
-                        <option value="1-49" {% if form.insured_count.value == '1-49' %}selected{% endif %}>1-49</option>
-                        <option value="50-99" {% if form.insured_count.value == '50-99' %}selected{% endif %}>50-99</option>
-                        <option value="100-999" {% if form.insured_count.value == '100-999' %}selected{% endif %}>100-999</option>
-                        <option value="1000-4999" {% if form.insured_count.value == '1000-4999' %}selected{% endif %}>1000-4999</option>
-                        <option value="5000以上" {% if form.insured_count.value == '5000以上' %}selected{% endif %}>5000以上</option>
-                    </select>
+            <section class="form-section">
+                <div class="form-section-head">
+                    <span class="section-index">03</span><h2>客户条件</h2><span>联系方式与规模</span>
                 </div>
-            </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">联系电话</label>
-                <div class="layui-input-block">
-                    <select name="contact_phone">
-                        <option value="">请选择联系电话类型</option>
-                        <option value="不限" {% if form.contact_phone.value == '不限' %}selected{% endif %}>不限</option>
-                        <option value="有有效手机号" {% if form.contact_phone.value == '有有效手机号' %}selected{% endif %}>有有效手机号</option>
-                        <option value="有固定电话" {% if form.contact_phone.value == '有固定电话' %}selected{% endif %}>有固定电话</option>
-                        <option value="有400/800电话" {% if form.contact_phone.value == '有400/800电话' %}selected{% endif %}>有400/800电话</option>
-                    </select>
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label for="insuredCount"><span class="required-mark">*</span>参保人数</label>
+                        <select id="insuredCount" name="insured_count" lay-verify="required">
+                            <option value="">请选择参保人数</option>
+                            <option value="不限" {% if form.insured_count.value == '不限' %}selected{% endif %}>不限</option>
+                            <option value="0" {% if form.insured_count.value == '0' %}selected{% endif %}>0</option>
+                            <option value="1-49" {% if form.insured_count.value == '1-49' %}selected{% endif %}>1-49</option>
+                            <option value="50-99" {% if form.insured_count.value == '50-99' %}selected{% endif %}>50-99</option>
+                            <option value="100-999" {% if form.insured_count.value == '100-999' %}selected{% endif %}>100-999</option>
+                            <option value="1000-4999" {% if form.insured_count.value == '1000-4999' %}selected{% endif %}>1000-4999</option>
+                            <option value="5000以上" {% if form.insured_count.value == '5000以上' %}selected{% endif %}>5000以上</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label for="contactPhone"><span class="required-mark">*</span>联系电话</label>
+                        <select id="contactPhone" name="contact_phone" lay-verify="required">
+                            <option value="">请选择联系电话类型</option>
+                            <option value="不限" {% if form.contact_phone.value == '不限' %}selected{% endif %}>不限</option>
+                            <option value="有有效手机号" {% if form.contact_phone.value == '有有效手机号' %}selected{% endif %}>有有效手机号</option>
+                            <option value="有固定电话" {% if form.contact_phone.value == '有固定电话' %}selected{% endif %}>有固定电话</option>
+                            <option value="有400/800电话" {% if form.contact_phone.value == '有400/800电话' %}selected{% endif %}>有400/800电话</option>
+                        </select>
+                    </div>
                 </div>
-            </div>
+            </section>
 
-            <div class="layui-form-item" style="text-align: center; margin-top: 30px;">
-                <button class="layui-btn" lay-submit lay-filter="formSubmit"><i class="layui-icon">&#xe605;</i> 提交</button>
-                <button type="button" class="layui-btn layui-btn-primary" onclick="parent.layer.closeAll()"><i class="layui-icon">&#xe60a;</i> 取消</button>
-            </div>
+            <footer class="form-actions">
+                <button type="button" class="layui-btn layui-btn-primary" onclick="parent.layer.closeAll()"><i class="layui-icon layui-icon-close"></i>取消</button>
+                <button class="layui-btn layui-btn-normal" lay-submit lay-filter="formSubmit"><i class="layui-icon layui-icon-ok"></i>保存任务</button>
+            </footer>
         </form>
+        </div>
     </div>
 
     <script src="{% static 'layui/layui.js' %}"></script>
@@ -158,6 +230,47 @@
                     console.warn('form模块未加载或render方法不存在');
                 }
 
+                function valueList(selector) {
+                    return String($(selector).val() || '').split(',').map(function(value) {
+                        return value.trim();
+                    }).filter(Boolean);
+                }
+
+                function escapeHtml(value) {
+                    return $('<div>').text(value || '').html();
+                }
+
+                function collectChecked(filter) {
+                    var selectedIds = [];
+                    var selectedNames = [];
+                    function visit(nodes) {
+                        (nodes || []).forEach(function(node) {
+                            if (node.checked) {
+                                selectedIds.push(String(node.id));
+                                selectedNames.push(node.title);
+                            }
+                            if (node.children && node.children.length) {
+                                visit(node.children);
+                            }
+                        });
+                    }
+                    visit(tree.getChecked(filter));
+                    return {
+                        ids: Array.from(new Set(selectedIds)),
+                        names: Array.from(new Set(selectedNames))
+                    };
+                }
+
+                var initialIndustryIds = valueList('#industryValue');
+                var initialRegionIds = valueList('#regionValue');
+
+                function clearTree(filter) {
+                    $('#' + filter).find('.layui-form-checked').each(function() {
+                        $(this).prev('input[same="layuiTreeCheck"]').prop('checked', false);
+                        $(this).removeClass('layui-form-checked');
+                    });
+                }
+
             // 加载行业数据并渲染树形结构
             function loadIndustryData() {
                 $.ajax({
@@ -171,15 +284,17 @@
                                 return {
                                     title: item.name,
                                     id: item.code,
+                                    checked: initialIndustryIds.indexOf(String(item.code)) !== -1,
                                     children: item.children && item.children.length ? convertToTreeFormat(item.children) : []
                                 };
                             });
                         }
 
                         // 渲染树形组件
-                        layui.tree.render({
+                        tree.render({
                             elem: '#industryTree',
-                            filter: 'industryTree', // 添加filter属性
+                            id: 'industryTree',
+                            filter: 'industryTree',
                             data: convertToTreeFormat(data), // 根节点作为第一级
                             showLine: true,  // 显示连接线
                             showCheckbox: true,  // 启用复选框，支持多选
@@ -189,6 +304,7 @@
                                 handleIndustryCheck(obj);
                             }
                         });
+                        handleIndustryCheck();
                     },
                     error: function(xhr, status, error) {
                         console.error('加载行业数据失败:', error);
@@ -208,9 +324,10 @@
                             // 尝试解析数据，处理可能的编码问题
                             var parsedData = typeof data === 'string' ? JSON.parse(data) : data;
                             var treeData = convertRegionDataToTree(parsedData);
-                            layui.tree.render({
+                            tree.render({
                                 elem: '#regionTree',
-                                filter: 'regionTree', // 添加filter属性
+                                id: 'regionTree',
+                                filter: 'regionTree',
                                 data: treeData,
                                 showLine: true,
                                 showCheckbox: true,
@@ -220,6 +337,7 @@
                                     handleRegionCheck(obj);
                                 }
                             });
+                            handleRegionCheck();
                         } catch (parseError) {
                             console.error('地区数据解析失败:', parseError);
                             layer.msg('地区数据格式错误，请联系管理员', {icon: 5});
@@ -244,6 +362,7 @@
                 tree.push({
                     id: '00',
                     title: '全国',
+                    checked: initialRegionIds.indexOf('00') !== -1,
                     spread: true,
                     children: []
                 });
@@ -258,6 +377,7 @@
                         var provinceNode = {
                             id: code,
                             title: provinceName,
+                            checked: initialRegionIds.indexOf(String(code)) !== -1,
                             spread: false,
                             children: []
                         };
@@ -270,6 +390,7 @@
                                     provinceNode.children.push({
                                         id: cityCode,
                                         title: cities[cityCode],
+                                        checked: initialRegionIds.indexOf(String(cityCode)) !== -1,
                                         spread: false
                                     });
                                 }
@@ -284,52 +405,21 @@
             }
 
             // 处理地区选择逻辑
-            function handleRegionCheck(obj) {
-                var checkedData = layui.tree.getChecked('regionTree'); // 获取所有选中节点
-                
-                // 提取选中的ID和名称
-                var selectedIds = [];
-                var selectedNames = [];
-                
-                // 递归处理选中节点
-                function processCheckedNodes(nodes) {
-                    nodes.forEach(function(node) {
-                        // 如果是叶子节点（没有子节点），直接添加
-                        // 无论是否有子节点，只要选中就添加当前节点ID
-                        if (node.checked) {
-                            selectedIds.push(node.id);
-                            selectedNames.push(node.title);
-                        }
-                        // 递归处理子节点
-                        if (node.children && node.children.length > 0) {
-                            processCheckedNodes(node.children);
-                        }
-                    });
-                }
-                
-                processCheckedNodes(checkedData);
-                
-                // 去重处理
-                selectedIds = Array.from(new Set(selectedIds));
-                selectedNames = Array.from(new Set(selectedNames));
-                
-                // 设置隐藏字段值
-                var regionValue = selectedIds.join(',');
-                $('#regionValue').val(regionValue);
-                $('#dataRegionValue').val(selectedNames.join(','));
-                
-                // 显示选择结果
+            function handleRegionCheck() {
+                var selected = collectChecked('regionTree');
+                $('#regionValue').val(selected.ids.join(','));
+                $('#dataRegionValue').val(selected.names.join(','));
                 var selectedItems = $('#selectedRegionItems');
                 var selectedRegions = $('#selectedRegions');
-                
-                if (selectedNames.length > 0) {
-                    selectedItems.html(selectedNames.map(function(name) {
-                        return '<span class="industry-tag">' + name + '</span>';
+                $('#regionCount').text(selected.names.length ? '已选 ' + selected.names.length + ' 项' : '未选择');
+                if (selected.names.length > 0) {
+                    selectedItems.html(selected.names.map(function(name) {
+                        return '<span class="industry-tag">' + escapeHtml(name) + '</span>';
                     }).join(' '));
-                    selectedRegions.show();
+                    selectedRegions.removeClass('is-empty');
                 } else {
-                    selectedItems.html('');
-                    selectedRegions.hide();
+                    selectedItems.text('未选择');
+                    selectedRegions.addClass('is-empty');
                 }
             }
 
@@ -337,54 +427,35 @@
             $(document).ready(function() {
                 loadIndustryData();
                 loadRegionData();
+                $('#clearIndustry').on('click', function() {
+                    clearTree('industryTree');
+                    initialIndustryIds = [];
+                    $('#industryValue').val('');
+                    handleIndustryCheck();
+                });
+                $('#clearRegion').on('click', function() {
+                    clearTree('regionTree');
+                    initialRegionIds = [];
+                    $('#regionValue, #dataRegionValue').val('');
+                    handleRegionCheck();
+                });
             });
 
             // 处理行业选择逻辑
-            function handleIndustryCheck(obj) {
-                var checkedData = layui.tree.getChecked('industryTree'); // 获取所有选中节点
-                
-                // 提取选中的ID和名称
-                var selectedIds = [];
-                var selectedNames = [];
-                
-                // 递归处理选中节点
-                function processCheckedNodes(nodes) {
-                    nodes.forEach(function(node) {
-                        // 如果是叶子节点（没有子节点），直接添加
-                        // 无论是否有子节点，只要选中就添加当前节点ID
-                        if (node.checked) {
-                            selectedIds.push(node.id);
-                            selectedNames.push(node.title);
-                        }
-                        // 递归处理子节点
-                        if (node.children && node.children.length > 0) {
-                            processCheckedNodes(node.children);
-                        }
-                    });
-                }
-                
-                processCheckedNodes(checkedData);
-                
-                // 去重处理
-                selectedIds = Array.from(new Set(selectedIds));
-                selectedNames = Array.from(new Set(selectedNames));
-                
-                // 设置隐藏字段值
-                var industryValue = selectedIds.join(',');
-                $('#industryValue').val(industryValue);
-                
-                // 显示选择结果
+            function handleIndustryCheck() {
+                var selected = collectChecked('industryTree');
+                $('#industryValue').val(selected.ids.join(','));
                 var selectedItems = $('#selectedItems');
                 var selectedIndustries = $('#selectedIndustries');
-                
-                if (selectedNames.length > 0) {
-                    selectedItems.html(selectedNames.map(function(name) {
-                        return '<span class="industry-tag">' + name + '</span>';
+                $('#industryCount').text(selected.names.length ? '已选 ' + selected.names.length + ' 项' : '未选择');
+                if (selected.names.length > 0) {
+                    selectedItems.html(selected.names.map(function(name) {
+                        return '<span class="industry-tag">' + escapeHtml(name) + '</span>';
                     }).join(' '));
-                    selectedIndustries.show();
+                    selectedIndustries.removeClass('is-empty');
                 } else {
-                    selectedItems.html('');
-                    selectedIndustries.hide();
+                    selectedItems.text('未选择');
+                    selectedIndustries.addClass('is-empty');
                 }
             }
 

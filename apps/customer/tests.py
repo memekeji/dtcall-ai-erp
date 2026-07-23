@@ -852,6 +852,52 @@ class CustomerListLayoutTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class SpiderTaskFormLayoutTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='spider-form-layout-user',
+            email='spider-form-layout@example.com',
+            password='password123',
+            name='爬虫表单布局测试员',
+        )
+        self.client.force_login(self.user)
+
+    def test_form_uses_compact_drawer_layout_and_tree_ids(self):
+        response = self.client.get(reverse('customer:spider_task_create'))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="selector-grid"', content)
+        self.assertIn('class="form-actions"', content)
+        self.assertIn("id: 'industryTree'", content)
+        self.assertIn("id: 'regionTree'", content)
+        list_template = get_template('customer/spider_task_list.html')
+        list_source = list_template.origin.loader.get_contents(list_template.origin)
+        self.assertIn("Math.min(920, window.innerWidth - 24)", list_source)
+
+    def test_edit_form_restores_saved_filter_values(self):
+        task = SpiderTask.objects.create(
+            task_name='回显筛选条件',
+            spider_keywords='https://example.com',
+            industry_limit='I65,I651',
+            province='9',
+            data_region='上海',
+            insured_count='50-99',
+            contact_phone='有固定电话',
+            create_user=self.user,
+        )
+
+        response = self.client.get(reverse('customer:spider_task_edit', args=[task.id]))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('value="I65,I651"', content)
+        self.assertIn('value="9"', content)
+        self.assertIn('value="上海"', content)
+        self.assertContains(response, '设置爬虫任务')
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerIntentFormViewTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
