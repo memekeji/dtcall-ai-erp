@@ -255,6 +255,46 @@ class WebsiteConnectorTests(SimpleTestCase):
                 <dl><dt>当前解析</dt><dd>是</dd></dl>
                 <dl><dt>解析时间</dt><dd>2026-07-23T10:00:00+08:00</dd></dl>
               </section>
+              <section data-record-type="investment-relation">
+                <dl><dt>被投资企业</dt><dd>上海星河数据服务有限公司</dd></dl>
+                <dl><dt>统一社会信用代码</dt><dd>91310000MA2RELATION1</dd></dl>
+                <dl><dt>法定代表人</dt><dd>刘强</dd></dl>
+                <dl><dt>持股比例</dt><dd>80%</dd></dl>
+                <dl><dt>投资金额</dt><dd>800万人民币</dd></dl>
+                <dl><dt>状态</dt><dd>存续</dd></dl>
+              </section>
+              <section data-record-type="annual-report">
+                <dl><dt>报告年度</dt><dd>2025</dd></dl>
+                <dl><dt>资产总额</dt><dd>5000万人民币</dd></dl>
+                <dl><dt>营业收入</dt><dd>3200万人民币</dd></dl>
+                <dl><dt>利润总额</dt><dd>600万人民币</dd></dl>
+                <dl><dt>社保人数</dt><dd>186</dd></dl>
+                <dl><dt>年报状态</dt><dd>已公示</dd></dl>
+              </section>
+              <section data-record-type="legal-risk">
+                <dl><dt>风险类型</dt><dd>执行风险</dd></dl>
+                <dl><dt>风险标题</dt><dd>企业执行案件</dd></dl>
+                <dl><dt>案号</dt><dd>沪0115执123号</dd></dl>
+                <dl><dt>法院</dt><dd>上海市浦东新区人民法院</dd></dl>
+                <dl><dt>执行标的</dt><dd>100000元</dd></dl>
+                <dl><dt>风险状态</dt><dd>执行中</dd></dl>
+              </section>
+              <section data-record-type="ssl-certificate">
+                <dl><dt>证书名称</dt><dd>xinghe-example.com SSL</dd></dl>
+                <dl><dt>域名</dt><dd>xinghe-example.com</dd></dl>
+                <dl><dt>公开链接</dt><dd>https://xinghe-example.com</dd></dl>
+                <dl><dt>证书颁发机构</dt><dd>Let's Encrypt</dd></dl>
+                <dl><dt>有效期至</dt><dd>2027-07-23</dd></dl>
+                <dl><dt>状态</dt><dd>有效</dd></dl>
+              </section>
+              <section data-record-type="official-account">
+                <dl><dt>公众号名称</dt><dd>星河数据服务</dd></dl>
+                <dl><dt>平台</dt><dd>微信公众号</dd></dl>
+                <dl><dt>账号标识</dt><dd>gh_xinghe_data</dd></dl>
+                <dl><dt>公开链接</dt><dd>https://mp.weixin.qq.com/xinghe</dd></dl>
+                <dl><dt>粉丝数</dt><dd>10万+</dd></dl>
+                <dl><dt>是否认证</dt><dd>已认证</dd></dl>
+              </section>
             </body></html>
             """.encode("utf-8"),
             canonical_domain="example.com",
@@ -319,6 +359,15 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(records["website_resolutions"][0]["operator"], "中国电信")
         self.assertEqual(records["website_resolutions"][1]["ip_address"], "2001:db8::10")
         self.assertEqual(records["website_resolutions"][1]["ip_version"], "IPv6")
+        self.assertEqual(records["relationships"][0]["relationship_type"], "investment")
+        self.assertEqual(records["relationships"][0]["ownership_ratio"], "80")
+        self.assertEqual(records["annual_reports"][0]["report_year"], 2025)
+        self.assertEqual(records["annual_reports"][0]["revenue"], "3200万人民币")
+        self.assertEqual(records["legal_risks"][0]["case_number"], "沪0115执123号")
+        self.assertEqual(records["web_assets"][0]["asset_type"], "ssl")
+        self.assertEqual(records["web_assets"][0]["certificate_issuer"], "Let's Encrypt")
+        self.assertEqual(records["public_channels"][0]["platform"], "微信公众号")
+        self.assertTrue(records["public_channels"][0]["verified"])
 
     def test_discovers_canonical_domain_and_prioritizes_same_site_pages(self):
         site = OfflineWebsite()

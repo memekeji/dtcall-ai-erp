@@ -194,6 +194,14 @@ ENTERPRISE_PUBLIC_RECORD_TYPES = {
     "customs": "customs",
     "environmental": "environmental",
     "land": "land",
+    "equity-change": "equity-change",
+    "deregistration": "deregistration",
+    "judicial-auction": "judicial-auction",
+    "consumption-limit": "consumption-limit",
+    "equity-freeze": "equity-freeze",
+    "tax-credit": "tax-credit",
+    "social-security": "social-security",
+    "bond": "bond",
 }
 
 
@@ -526,6 +534,11 @@ class WebsiteConnector(Connector):
             "patents": (("patent", "patents", "patent-record"), self._patent_record),
             "trademarks": (("trademark", "trademarks", "trademark-record"), self._trademark_record),
             "app_store_listings": (("app-store", "mobile-app", "app-store-listing"), self._app_store_record),
+            "relationships": (("relationship", "investment-relation", "relationship-branch", "parent-company", "beneficial-owner", "actual-controller", "affiliate"), self._relationship_record),
+            "annual_reports": (("annual-report", "annual-report-info", "enterprise-annual-report"), self._annual_report_record),
+            "legal_risks": (("legal-risk", "judicial-risk", "execution-risk", "credit-risk"), self._legal_risk_record),
+            "web_assets": (("domain-asset", "subdomain", "ssl-certificate", "cdn-asset", "hosting-asset", "website-technology", "web-asset"), self._web_asset_record),
+            "public_channels": (("public-channel", "social-account", "official-account", "mini-program", "video-account"), self._public_channel_record),
             "public_records": (tuple(ENTERPRISE_PUBLIC_RECORD_TYPES), self._public_record),
         }
         records = {}
@@ -793,6 +806,163 @@ class WebsiteConnector(Connector):
             "rating": cls._record_value(block, "评分", "用户评分"),
             "status": cls._record_value(block, "状态"),
             "detail_url": cls._record_value(block, "应用详情链接", "详情链接", "链接"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _relationship_record(cls, block: Tag) -> dict[str, Any]:
+        record_type = str(block.get("data-record-type", "")).strip()
+        type_map = {
+            "investment-relation": "investment",
+            "relationship-branch": "branch",
+            "parent-company": "parent",
+            "beneficial-owner": "beneficial-owner",
+            "actual-controller": "actual-controller",
+            "affiliate": "affiliate",
+        }
+        relationship_type = type_map.get(record_type, cls._record_value(block, "关系类型", "关联类型")) or "other"
+        name = cls._record_value(
+            block,
+            "关联主体",
+            "被投资企业",
+            "分支机构名称",
+            "上级企业",
+            "实际控制人",
+            "最终受益人",
+            "名称",
+        ) or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "关系类型", "关联类型", "关联主体", "被投资企业", "分支机构名称", "上级企业",
+            "实际控制人", "最终受益人", "名称", "统一社会信用代码", "法定代表人", "持股比例",
+            "认缴出资", "投资金额", "状态", "注册地址", "地址",
+        }
+        return {
+            "relationship_type": relationship_type,
+            "name": name,
+            "unified_credit_code": cls._record_value(block, "统一社会信用代码", "信用代码"),
+            "legal_person": cls._record_value(block, "法定代表人", "负责人"),
+            "ownership_ratio": re.sub(r"%", "", cls._record_value(block, "持股比例", "股权比例")),
+            "subscribed_capital": cls._record_value(block, "认缴出资", "认缴额", "注册资本"),
+            "invested_amount": cls._record_value(block, "投资金额", "投资额"),
+            "status": cls._record_value(block, "状态", "登记状态"),
+            "address": cls._record_value(block, "注册地址", "地址", "经营地址"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _annual_report_record(cls, block: Tag) -> dict[str, Any]:
+        year = cls._record_value(block, "报告年度", "年度", "年份")
+        year_match = re.search(r"(?:19|20)\d{2}", year)
+        if not year_match:
+            year_match = re.search(r"(?:19|20)\d{2}", cls._record_heading(block))
+        if not year_match:
+            return {}
+        excluded = {
+            "报告年度", "年度", "年份", "报告日期", "资产总额", "资产", "负债总额", "负债", "营业收入",
+            "收入", "利润总额", "利润", "纳税总额", "纳税", "从业人数", "员工人数", "社保人数",
+            "年报网站", "网站", "年报状态", "状态",
+        }
+        return {
+            "report_year": int(year_match.group()),
+            "report_date": cls._record_value(block, "报告日期", "公示日期"),
+            "assets": cls._record_value(block, "资产总额", "资产"),
+            "liabilities": cls._record_value(block, "负债总额", "负债"),
+            "revenue": cls._record_value(block, "营业收入", "收入"),
+            "profit": cls._record_value(block, "利润总额", "利润"),
+            "tax": cls._record_value(block, "纳税总额", "纳税"),
+            "employee_count": cls._record_value(block, "从业人数", "员工人数"),
+            "social_security_count": cls._record_value(block, "社保人数", "参保人数"),
+            "websites": [value for value in cls._record_value(block, "年报网站", "网站").split(",") if value],
+            "status": cls._record_value(block, "年报状态", "状态"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _legal_risk_record(cls, block: Tag) -> dict[str, Any]:
+        record_type = str(block.get("data-record-type", "")).strip()
+        risk_type = cls._record_value(block, "风险类型", "类型") or record_type.removesuffix("-risk") or "other"
+        title = cls._record_value(block, "风险标题", "标题", "案由", "事项") or cls._record_heading(block)
+        if not title:
+            return {}
+        excluded = {
+            "风险类型", "类型", "风险标题", "标题", "案由", "事项", "案号", "文书号", "执行案号",
+            "法院", "法院或机关", "机关", "立案日期", "决定日期", "涉案金额", "金额", "相关主体",
+            "被执行人", "状态", "风险状态", "内容", "详情",
+        }
+        return {
+            "risk_type": risk_type,
+            "title": title,
+            "case_number": cls._record_value(block, "案号", "文书号", "执行案号"),
+            "court": cls._record_value(block, "法院", "法院或机关", "机关"),
+            "filing_date": cls._record_value(block, "立案日期"),
+            "decision_date": cls._record_value(block, "决定日期", "裁判日期", "公告日期"),
+            "amount": cls._record_value(block, "涉案金额", "金额", "执行标的"),
+            "subject": cls._record_value(block, "相关主体", "被执行人", "当事人"),
+            "status": cls._record_value(block, "状态", "风险状态", "执行状态"),
+            "content": cls._record_value(block, "内容", "详情", "风险内容", "处罚内容"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _web_asset_record(cls, block: Tag) -> dict[str, Any]:
+        record_type = str(block.get("data-record-type", "")).strip()
+        type_map = {
+            "domain-asset": "domain", "subdomain": "subdomain", "ssl-certificate": "ssl",
+            "cdn-asset": "cdn", "hosting-asset": "hosting", "website-technology": "technology",
+        }
+        asset_type = type_map.get(record_type, cls._record_value(block, "资产类型", "类型") or "other")
+        name = cls._record_value(block, "资产名称", "域名", "子域名", "证书名称", "技术名称", "名称") or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "资产类型", "类型", "资产名称", "域名", "子域名", "证书名称", "技术名称", "名称", "网站域名",
+            "公开链接", "网址", "解析端点", "IP地址", "服务商", "CDN服务商", "云服务商", "归属运营商",
+            "运营商", "ASN", "证书颁发机构", "颁发机构", "生效日期", "有效期至", "截止日期", "技术栈", "状态",
+        }
+        return {
+            "asset_type": asset_type,
+            "name": name,
+            "domain": cls._record_value(block, "域名", "子域名", "网站域名"),
+            "url": cls._record_value(block, "公开链接", "网址", "链接"),
+            "endpoint": cls._record_value(block, "解析端点", "IP地址", "IP"),
+            "provider": cls._record_value(block, "服务商", "CDN服务商", "云服务商"),
+            "operator": cls._record_value(block, "归属运营商", "运营商"),
+            "asn": cls._record_value(block, "ASN", "自治系统号"),
+            "certificate_issuer": cls._record_value(block, "证书颁发机构", "颁发机构"),
+            "valid_from": cls._record_value(block, "生效日期", "开始日期"),
+            "valid_until": cls._record_value(block, "有效期至", "截止日期"),
+            "technology": cls._record_value(block, "技术栈", "网站技术", "技术"),
+            "status": cls._record_value(block, "状态"),
+            "extra_fields": cls._record_extra_fields(block, excluded),
+        }
+
+    @classmethod
+    def _public_channel_record(cls, block: Tag) -> dict[str, Any]:
+        record_type = str(block.get("data-record-type", "")).strip()
+        type_map = {
+            "social-account": "social-account", "official-account": "official-account",
+            "mini-program": "mini-program", "video-account": "video-account",
+        }
+        channel_type = type_map.get(record_type, cls._record_value(block, "渠道类型", "账号类型") or "other")
+        name = cls._record_value(block, "账号名称", "渠道名称", "公众号名称", "小程序名称", "应用名称", "名称") or cls._record_heading(block)
+        if not name:
+            return {}
+        excluded = {
+            "渠道类型", "账号类型", "账号名称", "渠道名称", "公众号名称", "小程序名称", "应用名称", "名称",
+            "平台", "账号标识", "账号ID", "公开链接", "主页链接", "粉丝数", "订阅数", "是否认证", "认证状态", "状态",
+        }
+        verified = cls._record_value(block, "是否认证", "认证状态")
+        return {
+            "channel_type": channel_type,
+            "platform": cls._record_value(block, "平台"),
+            "name": name,
+            "account_id": cls._record_value(block, "账号标识", "账号ID", "原始ID"),
+            "url": cls._record_value(block, "公开链接", "主页链接", "链接"),
+            "followers": cls._record_value(block, "粉丝数", "订阅数", "关注量"),
+            "verified": verified not in {"", "否", "未认证", "否"} if verified else None,
+            "status": cls._record_value(block, "状态", "运营状态"),
             "extra_fields": cls._record_extra_fields(block, excluded),
         }
 

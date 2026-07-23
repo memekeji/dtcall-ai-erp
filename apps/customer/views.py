@@ -1429,6 +1429,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         if context['enterprise_profile']:
             from apps.spider.models import (
                 EnterpriseAppStoreListing,
+                EnterpriseAnnualReport,
                 EnterpriseCertificate,
                 EnterpriseDigitalProduct,
                 EnterpriseFinancing,
@@ -1443,6 +1444,10 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 EnterpriseSoftwareCopyright,
                 EnterpriseTender,
                 EnterpriseTrademark,
+                EnterpriseLegalRisk,
+                EnterprisePublicChannel,
+                EnterpriseRelationship,
+                EnterpriseWebAsset,
                 EnterpriseWebsiteResolution,
             )
             profile = context['enterprise_profile']
@@ -1479,6 +1484,21 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 'app_store_listings': EnterpriseAppStoreListing.objects.filter(
                     profile=profile,
                 ).order_by('platform', 'marketplace', 'name', 'id'),
+                'relationships': EnterpriseRelationship.objects.filter(
+                    profile=profile,
+                ).order_by('relationship_type', 'name', 'id'),
+                'annual_reports': EnterpriseAnnualReport.objects.filter(
+                    profile=profile,
+                ).order_by('-report_year', 'id'),
+                'legal_risks': EnterpriseLegalRisk.objects.filter(
+                    profile=profile,
+                ).order_by('-decision_date', '-filing_date', 'risk_type', 'id'),
+                'web_assets': EnterpriseWebAsset.objects.filter(
+                    profile=profile,
+                ).order_by('asset_type', 'domain', 'name', 'id'),
+                'public_channels': EnterprisePublicChannel.objects.filter(
+                    profile=profile,
+                ).order_by('channel_type', 'platform', 'name', 'id'),
                 'financings': EnterpriseFinancing.objects.filter(profile=profile),
                 'certificates': EnterpriseCertificate.objects.filter(profile=profile),
                 'digital_products': EnterpriseDigitalProduct.objects.filter(profile=profile),
@@ -2278,12 +2298,17 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             EnterpriseKeyPerson,
             EnterpriseNews,
             EnterpriseAppStoreListing,
+            EnterpriseAnnualReport,
+            EnterpriseLegalRisk,
             EnterprisePatent,
             EnterprisePublicRecord,
+            EnterprisePublicChannel,
+            EnterpriseRelationship,
             EnterpriseShareholder,
             EnterpriseSoftwareCopyright,
             EnterpriseTender,
             EnterpriseTrademark,
+            EnterpriseWebAsset,
             EnterpriseWebsiteResolution,
         )
 
@@ -2299,6 +2324,17 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 return date(*(int(part) for part in match.groups()))
             except ValueError:
                 return None
+
+        def parse_int(value):
+            match = re.search(r"\d+", str(value or "").replace(',', ''))
+            return int(match.group()) if match else None
+
+        def parse_bool(value):
+            if value in (None, ''):
+                return None
+            if isinstance(value, bool):
+                return value
+            return str(value).strip() not in {'否', '无', '未认证', 'false', '0'}
 
         def upsert(model, row, identity_fields, defaults):
             source_url = (row.get('source_url') or collected.get('source_url') or '').strip()
@@ -2589,6 +2625,110 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     'extra_fields': row.get('extra_fields')
                     if isinstance(row.get('extra_fields'), dict)
                     else {},
+                },
+            )
+        for row in records.get('relationships', []):
+            ratio = row.get('ownership_ratio')
+            try:
+                ratio = Decimal(str(ratio).replace('%', '').strip()) if ratio not in (None, '') else None
+            except (InvalidOperation, ValueError):
+                ratio = None
+            upsert(
+                EnterpriseRelationship,
+                row,
+                ('relationship_type', 'name', 'unified_credit_code'),
+                {
+                    'relationship_type': row.get('relationship_type', '').strip() or 'other',
+                    'name': row.get('name', '').strip(),
+                    'unified_credit_code': row.get('unified_credit_code', '').strip(),
+                    'legal_person': row.get('legal_person', '').strip(),
+                    'ownership_ratio': ratio,
+                    'subscribed_capital': row.get('subscribed_capital', '').strip(),
+                    'invested_amount': row.get('invested_amount', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'address': row.get('address', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('annual_reports', []):
+            report_year = parse_int(row.get('report_year'))
+            if not report_year:
+                continue
+            upsert(
+                EnterpriseAnnualReport,
+                row,
+                ('report_year',),
+                {
+                    'report_year': report_year,
+                    'report_date': parse_date(row.get('report_date')),
+                    'assets': row.get('assets', '').strip(),
+                    'liabilities': row.get('liabilities', '').strip(),
+                    'revenue': row.get('revenue', '').strip(),
+                    'profit': row.get('profit', '').strip(),
+                    'tax': row.get('tax', '').strip(),
+                    'employee_count': parse_int(row.get('employee_count')),
+                    'social_security_count': parse_int(row.get('social_security_count')),
+                    'websites': row.get('websites') if isinstance(row.get('websites'), list) else [],
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('legal_risks', []):
+            upsert(
+                EnterpriseLegalRisk,
+                row,
+                ('risk_type', 'title', 'case_number'),
+                {
+                    'risk_type': row.get('risk_type', '').strip() or 'other',
+                    'title': row.get('title', '').strip(),
+                    'case_number': row.get('case_number', '').strip(),
+                    'court': row.get('court', '').strip(),
+                    'filing_date': parse_date(row.get('filing_date')),
+                    'decision_date': parse_date(row.get('decision_date')),
+                    'amount': row.get('amount', '').strip(),
+                    'subject': row.get('subject', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'content': row.get('content', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('web_assets', []):
+            upsert(
+                EnterpriseWebAsset,
+                row,
+                ('asset_type', 'name', 'domain', 'endpoint'),
+                {
+                    'asset_type': row.get('asset_type', '').strip() or 'other',
+                    'name': row.get('name', '').strip(),
+                    'domain': row.get('domain', '').strip(),
+                    'url': row.get('url', '').strip(),
+                    'endpoint': row.get('endpoint', '').strip(),
+                    'provider': row.get('provider', '').strip(),
+                    'operator': row.get('operator', '').strip(),
+                    'asn': row.get('asn', '').strip(),
+                    'certificate_issuer': row.get('certificate_issuer', '').strip(),
+                    'valid_from': parse_date(row.get('valid_from')),
+                    'valid_until': parse_date(row.get('valid_until')),
+                    'technology': row.get('technology', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('public_channels', []):
+            upsert(
+                EnterprisePublicChannel,
+                row,
+                ('channel_type', 'platform', 'name', 'account_id', 'url'),
+                {
+                    'channel_type': row.get('channel_type', '').strip() or 'other',
+                    'platform': row.get('platform', '').strip(),
+                    'name': row.get('name', '').strip(),
+                    'account_id': row.get('account_id', '').strip(),
+                    'url': row.get('url', '').strip(),
+                    'followers': row.get('followers', '').strip(),
+                    'verified': parse_bool(row.get('verified')),
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
                 },
             )
         for row in records.get('public_records', []):

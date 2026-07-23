@@ -1001,10 +1001,169 @@ class EnterpriseAppStoreListing(EnterpriseRecord):
         ]
 
 
+class EnterpriseRelationship(EnterpriseRecord):
+    class RelationshipType(models.TextChoices):
+        INVESTMENT = "investment", "对外投资"
+        BRANCH = "branch", "分支机构"
+        PARENT = "parent", "上级企业"
+        BENEFICIAL_OWNER = "beneficial-owner", "最终受益人"
+        ACTUAL_CONTROLLER = "actual-controller", "实际控制人"
+        AFFILIATE = "affiliate", "关联企业"
+        KEY_PERSON_EMPLOYMENT = "key-person-employment", "主要人员任职"
+        OTHER = "other", "其他关系"
+
+    relationship_type = models.CharField(
+        max_length=50,
+        choices=RelationshipType.choices,
+        default=RelationshipType.OTHER,
+        db_index=True,
+        verbose_name="关系类型",
+    )
+    name = models.CharField(max_length=500, verbose_name="关联主体")
+    unified_credit_code = models.CharField(max_length=32, blank=True, verbose_name="统一社会信用代码")
+    legal_person = models.CharField(max_length=100, blank=True, verbose_name="法定代表人")
+    ownership_ratio = models.DecimalField(
+        max_digits=7,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name="持股比例",
+    )
+    subscribed_capital = models.CharField(max_length=100, blank=True, verbose_name="认缴出资")
+    invested_amount = models.CharField(max_length=100, blank=True, verbose_name="投资金额")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    address = models.CharField(max_length=500, blank=True, verbose_name="关联主体地址")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业关系"
+        verbose_name_plural = verbose_name
+        constraints = EnterpriseRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(ownership_ratio__isnull=True)
+                    | (models.Q(ownership_ratio__gte=0) & models.Q(ownership_ratio__lte=100))
+                ),
+                name="spider_relationship_ownership_range",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["profile", "relationship_type"], name="spider_relation_type_idx"),
+            models.Index(fields=["profile", "name"], name="spider_relation_name_idx"),
+        ]
+
+
+class EnterpriseAnnualReport(EnterpriseRecord):
+    report_year = models.PositiveSmallIntegerField(verbose_name="报告年度")
+    report_date = models.DateField(null=True, blank=True, verbose_name="报告日期")
+    assets = models.CharField(max_length=100, blank=True, verbose_name="资产总额")
+    liabilities = models.CharField(max_length=100, blank=True, verbose_name="负债总额")
+    revenue = models.CharField(max_length=100, blank=True, verbose_name="营业收入")
+    profit = models.CharField(max_length=100, blank=True, verbose_name="利润总额")
+    tax = models.CharField(max_length=100, blank=True, verbose_name="纳税总额")
+    employee_count = models.PositiveIntegerField(null=True, blank=True, verbose_name="从业人数")
+    social_security_count = models.PositiveIntegerField(null=True, blank=True, verbose_name="社保人数")
+    websites = models.JSONField(default=list, blank=True, verbose_name="年报网站")
+    status = models.CharField(max_length=100, blank=True, verbose_name="年报状态")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业年度报告"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "report_year"], name="spider_annual_year_idx"),
+        ]
+
+
+class EnterpriseLegalRisk(EnterpriseRecord):
+    risk_type = models.CharField(max_length=50, db_index=True, verbose_name="风险类型")
+    title = models.CharField(max_length=500, verbose_name="风险标题")
+    case_number = models.CharField(max_length=255, blank=True, verbose_name="案号或文书号")
+    court = models.CharField(max_length=255, blank=True, verbose_name="法院或机关")
+    filing_date = models.DateField(null=True, blank=True, verbose_name="立案日期")
+    decision_date = models.DateField(null=True, blank=True, verbose_name="决定日期")
+    amount = models.CharField(max_length=100, blank=True, verbose_name="涉案金额")
+    subject = models.CharField(max_length=500, blank=True, verbose_name="相关主体")
+    status = models.CharField(max_length=100, blank=True, verbose_name="风险状态")
+    content = models.TextField(blank=True, verbose_name="风险内容")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业司法风险"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "risk_type"], name="spider_legal_risk_type_idx"),
+            models.Index(fields=["profile", "decision_date"], name="spider_legal_risk_date_idx"),
+        ]
+
+
+class EnterpriseWebAsset(EnterpriseRecord):
+    class AssetType(models.TextChoices):
+        DOMAIN = "domain", "域名"
+        SUBDOMAIN = "subdomain", "子域名"
+        SSL = "ssl", "SSL证书"
+        CDN = "cdn", "CDN"
+        HOSTING = "hosting", "主机或云服务"
+        TECHNOLOGY = "technology", "网站技术栈"
+        OTHER = "other", "其他网站资产"
+
+    asset_type = models.CharField(
+        max_length=30,
+        choices=AssetType.choices,
+        default=AssetType.OTHER,
+        db_index=True,
+        verbose_name="资产类型",
+    )
+    name = models.CharField(max_length=500, verbose_name="资产名称")
+    domain = models.CharField(max_length=255, blank=True, db_index=True, verbose_name="域名")
+    url = models.URLField(max_length=1000, blank=True, verbose_name="公开链接")
+    endpoint = models.CharField(max_length=500, blank=True, verbose_name="解析端点")
+    provider = models.CharField(max_length=255, blank=True, verbose_name="服务商")
+    operator = models.CharField(max_length=255, blank=True, verbose_name="运营商")
+    asn = models.CharField(max_length=100, blank=True, verbose_name="ASN")
+    certificate_issuer = models.CharField(max_length=255, blank=True, verbose_name="证书颁发机构")
+    valid_from = models.DateField(null=True, blank=True, verbose_name="生效日期")
+    valid_until = models.DateField(null=True, blank=True, verbose_name="有效期至")
+    technology = models.CharField(max_length=500, blank=True, verbose_name="技术栈")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业网站资产"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "asset_type"], name="spider_web_asset_type_idx"),
+            models.Index(fields=["profile", "domain"], name="spider_web_asset_domain_idx"),
+        ]
+
+
+class EnterprisePublicChannel(EnterpriseRecord):
+    channel_type = models.CharField(max_length=50, db_index=True, verbose_name="渠道类型")
+    platform = models.CharField(max_length=100, blank=True, verbose_name="平台")
+    name = models.CharField(max_length=255, verbose_name="账号或渠道名称")
+    account_id = models.CharField(max_length=255, blank=True, verbose_name="账号标识")
+    url = models.URLField(max_length=1000, blank=True, verbose_name="公开链接")
+    followers = models.CharField(max_length=100, blank=True, verbose_name="粉丝或订阅量")
+    verified = models.BooleanField(null=True, blank=True, verbose_name="是否认证")
+    status = models.CharField(max_length=100, blank=True, verbose_name="状态")
+    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    class Meta(EnterpriseRecord.Meta):
+        verbose_name = "企业公开渠道"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["profile", "channel_type"], name="spider_channel_type_idx"),
+            models.Index(fields=["profile", "platform"], name="spider_channel_platform_idx"),
+        ]
+
+
 class EnterprisePublicRecord(EnterpriseRecord):
     class Category(models.TextChoices):
         BRANCH = "branch", "分支机构"
         CHANGE = "change", "工商变更"
+        EQUITY_CHANGE = "equity-change", "股权变更"
+        DEREGISTRATION = "deregistration", "注销或吊销"
         LICENSE = "license", "行政许可"
         PENALTY = "penalty", "行政处罚"
         INSPECTION = "inspection", "抽查检查"
@@ -1014,7 +1173,13 @@ class EnterprisePublicRecord(EnterpriseRecord):
         COURT_ANNOUNCEMENT = "court-announcement", "法院公告"
         ENFORCEMENT = "enforcement", "被执行信息"
         DISHONEST = "dishonest", "失信信息"
+        JUDICIAL_AUCTION = "judicial-auction", "司法拍卖"
+        CONSUMPTION_LIMIT = "consumption-limit", "限制消费"
+        EQUITY_FREEZE = "equity-freeze", "股权冻结"
         TAX_ARREARS = "tax-arrears", "欠税公告"
+        TAX_CREDIT = "tax-credit", "纳税信用"
+        SOCIAL_SECURITY = "social-security", "社保信息"
+        BOND = "bond", "债券信息"
         EQUITY_PLEDGE = "equity-pledge", "股权出质"
         CHATTEL_MORTGAGE = "chattel-mortgage", "动产抵押"
         INVESTMENT = "investment", "对外投资"

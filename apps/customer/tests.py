@@ -206,16 +206,21 @@ class SpiderTaskActionDataCollectionTests(TestCase):
     def test_public_website_import_persists_comprehensive_enterprise_profile(self):
         from apps.customer.views import SpiderTaskActionView
         from apps.spider.models import (
+            EnterpriseAnnualReport,
             EnterpriseKeyPerson,
+            EnterpriseLegalRisk,
             EnterpriseNews,
             EnterpriseAppStoreListing,
             EnterpriseFiling,
             EnterprisePatent,
             EnterpriseProfile,
+            EnterprisePublicChannel,
             EnterprisePublicRecord,
+            EnterpriseRelationship,
             EnterpriseShareholder,
             EnterpriseSoftwareCopyright,
             EnterpriseTrademark,
+            EnterpriseWebAsset,
             EnterpriseWebsiteResolution,
         )
 
@@ -410,6 +415,62 @@ class SpiderTaskActionDataCollectionTests(TestCase):
                     'resolved_at': '2026-07-23T10:00:00+08:00',
                     'source_url': 'https://example.com/company-profile',
                 }],
+                'relationships': [{
+                    'relationship_type': 'investment',
+                    'name': '上海星河数据服务有限公司',
+                    'unified_credit_code': '91310000MA2RELATION1',
+                    'legal_person': '刘强',
+                    'ownership_ratio': '80',
+                    'invested_amount': '800万人民币',
+                    'status': '存续',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'annual_reports': [{
+                    'report_year': 2025,
+                    'report_date': '2026-03-30',
+                    'assets': '5000万人民币',
+                    'liabilities': '1200万人民币',
+                    'revenue': '3200万人民币',
+                    'profit': '600万人民币',
+                    'tax': '180万人民币',
+                    'employee_count': '200人',
+                    'social_security_count': '186人',
+                    'websites': ['https://xinghe-example.com'],
+                    'status': '已公示',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'legal_risks': [{
+                    'risk_type': '执行风险',
+                    'title': '企业执行案件',
+                    'case_number': '沪0115执123号',
+                    'court': '上海市浦东新区人民法院',
+                    'filing_date': '2026-05-01',
+                    'amount': '100000元',
+                    'status': '执行中',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'web_assets': [{
+                    'asset_type': 'ssl',
+                    'name': 'xinghe-example.com SSL',
+                    'domain': 'xinghe-example.com',
+                    'url': 'https://xinghe-example.com',
+                    'certificate_issuer': "Let's Encrypt",
+                    'valid_until': '2027-07-23',
+                    'technology': 'Nginx, Django',
+                    'status': '有效',
+                    'source_url': 'https://example.com/company-profile',
+                }],
+                'public_channels': [{
+                    'channel_type': 'official-account',
+                    'platform': '微信公众号',
+                    'name': '星河数据服务',
+                    'account_id': 'gh_xinghe_data',
+                    'url': 'https://mp.weixin.qq.com/xinghe',
+                    'followers': '10万+',
+                    'verified': True,
+                    'status': '运营中',
+                    'source_url': 'https://example.com/company-profile',
+                }],
             },
             'evidence_count': 3,
         }
@@ -464,6 +525,11 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             EnterpriseWebsiteResolution.objects.get(profile=profile, ip_version='IPv4').operator,
             '中国电信',
         )
+        self.assertEqual(EnterpriseRelationship.objects.get(profile=profile).ownership_ratio, 80)
+        self.assertEqual(EnterpriseAnnualReport.objects.get(profile=profile).social_security_count, 186)
+        self.assertEqual(EnterpriseLegalRisk.objects.get(profile=profile).case_number, '沪0115执123号')
+        self.assertEqual(EnterpriseWebAsset.objects.get(profile=profile).technology, 'Nginx, Django')
+        self.assertTrue(EnterprisePublicChannel.objects.get(profile=profile).verified)
 
         with patch(
             'apps.customer.views.collect_public_website_customer',
@@ -477,6 +543,11 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(EnterpriseAppStoreListing.objects.filter(profile=profile).count(), 2)
         self.assertEqual(EnterpriseFiling.objects.filter(profile=profile).count(), 2)
         self.assertEqual(EnterpriseWebsiteResolution.objects.filter(profile=profile).count(), 2)
+        self.assertEqual(EnterpriseRelationship.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseAnnualReport.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseLegalRisk.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterpriseWebAsset.objects.filter(profile=profile).count(), 1)
+        self.assertEqual(EnterprisePublicChannel.objects.filter(profile=profile).count(), 1)
 
     def test_public_website_url_without_contact_channel_is_not_imported(self):
         from apps.customer.views import SpiderTaskActionView
@@ -1672,14 +1743,20 @@ class CustomerListCustomFieldValueTests(TestCase):
 
     def test_customer_detail_displays_website_filing_and_resolution_tables(self):
         from datetime import date, datetime
+        from django.utils.html import escape
 
         from apps.spider.models import (
+            EnterpriseAnnualReport,
             EnterpriseAppStoreListing,
             EnterpriseFiling,
+            EnterpriseLegalRisk,
             EnterprisePatent,
             EnterpriseProfile,
+            EnterprisePublicChannel,
+            EnterpriseRelationship,
             EnterpriseSoftwareCopyright,
             EnterpriseTrademark,
+            EnterpriseWebAsset,
             EnterpriseWebsiteResolution,
         )
 
@@ -1772,6 +1849,52 @@ class CustomerListCustomFieldValueTests(TestCase):
             marketplace='华为应用市场',
             status='上架',
         )
+        EnterpriseRelationship.objects.create(
+            **common,
+            relationship_type='investment',
+            name='上海星河数据服务有限公司',
+            unified_credit_code='91310000MA2RELATION1',
+            ownership_ratio=80,
+            invested_amount='800万人民币',
+            status='存续',
+        )
+        EnterpriseAnnualReport.objects.create(
+            **common,
+            report_year=2025,
+            assets='5000万人民币',
+            revenue='3200万人民币',
+            profit='600万人民币',
+            social_security_count=186,
+            status='已公示',
+        )
+        EnterpriseLegalRisk.objects.create(
+            **common,
+            risk_type='执行风险',
+            title='企业执行案件',
+            case_number='沪0115执123号',
+            court='上海市浦东新区人民法院',
+            amount='100000元',
+            status='执行中',
+        )
+        EnterpriseWebAsset.objects.create(
+            **common,
+            asset_type='ssl',
+            name='xinghe-example.com SSL',
+            domain='xinghe-example.com',
+            certificate_issuer="Let's Encrypt",
+            technology='Nginx, Django',
+            status='有效',
+        )
+        EnterprisePublicChannel.objects.create(
+            **common,
+            channel_type='official-account',
+            platform='微信公众号',
+            name='星河数据服务',
+            account_id='gh_xinghe_data',
+            followers='10万+',
+            verified=True,
+            status='运营中',
+        )
 
         response = self.client.get(reverse('customer:customer_detail', args=[customer.id]))
         content = response.content.decode()
@@ -1781,6 +1904,11 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertEqual(records['current_filings'].count(), 1)
         self.assertEqual(records['historical_filings'].count(), 1)
         self.assertEqual(records['website_resolutions'].count(), 2)
+        self.assertEqual(records['relationships'].count(), 1)
+        self.assertEqual(records['annual_reports'].count(), 1)
+        self.assertEqual(records['legal_risks'].count(), 1)
+        self.assertEqual(records['web_assets'].count(), 1)
+        self.assertEqual(records['public_channels'].count(), 1)
         for expected in (
             '当前网站备案', '沪ICP备20260001号', '张伟', '02161234567',
             'sales@example.com', '接入服务商', '阿里云', '历史备案网站',
@@ -1788,9 +1916,12 @@ class CustomerListCustomFieldValueTests(TestCase):
             '网站解析 IP', '203.0.113.10', '2001:db8::10', '中国电信',
             '软件著作权', '2026SR0123456', '专利', 'CN202610123456.7',
             '商标', '76543210', 'App 应用市场', 'com.xinghe.data',
-            '华为应用市场',
+            '华为应用市场', '企业关系与股权穿透', '上海星河数据服务有限公司',
+            '企业年报与财税公开信息', '3200万人民币', '司法与信用风险',
+            '沪0115执123号', '网站技术资产', "Let's Encrypt", 'Nginx, Django',
+            '企业公开渠道', '微信公众号', 'gh_xinghe_data', '10万+',
         ):
-            self.assertIn(expected, content)
+            self.assertIn(escape(expected), content)
 
     def test_customer_detail_loads_finance_invoice_and_income_records(self):
         import time
