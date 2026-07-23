@@ -13,6 +13,7 @@ from apps.contract.models import Contract
 from apps.customer.forms import ContactForm, ContactFormSet
 from apps.customer.models import (
     CallRecord,
+    Contact,
     Customer,
     CustomerField,
     CustomerCustomFieldValue,
@@ -1016,6 +1017,36 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertIn('账号绑定邮箱', content)
         self.assertIn('acct-a@example.com', content)
         self.assertIn('custom-list-linked-group', content)
+
+    def test_customer_detail_displays_public_contact_source_fields(self):
+        customer = Customer.objects.create(
+            name='公开来源详情客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        Contact.objects.create(
+            customer=customer,
+            contact_person='张伟',
+            phone='021-61234567',
+            email='sales@xinghe-example.com',
+            position='销售经理',
+            is_primary=True,
+            source_url='https://xinghe-example.com/contact',
+            public_purpose='公开商务合作联系',
+            source_verification_status='verified',
+        )
+
+        response = self.client.get(reverse('customer:customer_detail', args=[customer.id]))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('来源URL', content)
+        self.assertIn('https://xinghe-example.com/contact', content)
+        self.assertIn('公开业务用途', content)
+        self.assertIn('公开商务合作联系', content)
+        self.assertIn('来源验证状态', content)
+        self.assertIn('verified', content)
 
     def test_customer_detail_loads_finance_invoice_and_income_records(self):
         import time

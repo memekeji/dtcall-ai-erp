@@ -697,7 +697,7 @@ class WebsiteConnector(Connector):
     ) -> tuple[Tag, ...]:
         blocks = []
         for tag in soup.find_all(
-            ("address", "article", "div", "li", "p", "section", "tr")
+            ("address", "article", "div", "li", "main", "p", "section", "tr")
         ):
             if not isinstance(tag, Tag):
                 continue

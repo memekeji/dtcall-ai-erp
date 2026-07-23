@@ -739,6 +739,31 @@ class WebsiteConnectorTests(SimpleTestCase):
         self.assertEqual(contacts[0].value["email"], "sales@example.com")
         self.assertEqual(contacts[0].value["phone"], "02161234567")
 
+    def test_semantic_contact_container_keeps_sibling_name_and_channels(self):
+        html = """
+            <html><body>
+              <main class="contact-card">
+                <h1>联系我们</h1>
+                <p>张伟 销售经理</p>
+                <p>公开商务合作联系：电话 021-61234567，邮箱 sales@example.com</p>
+              </main>
+            </body></html>
+        """.encode()
+        connector = self.make_connector(OfflineWebsite())
+        document = connector.document_from_html(
+            "https://www.example.com/contact",
+            html,
+            canonical_domain="www.example.com",
+        )
+
+        contacts = connector.extract(document)
+
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].value["name"], "张伟")
+        self.assertEqual(contacts[0].value["position"], "销售经理")
+        self.assertEqual(contacts[0].value["email"], "sales@example.com")
+        self.assertEqual(contacts[0].value["phone"], "02161234567")
+
     def test_multiple_child_contacts_do_not_break_single_card_aggregation(self):
         connector = self.make_connector(OfflineWebsite())
 

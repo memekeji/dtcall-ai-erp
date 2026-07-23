@@ -411,6 +411,26 @@
                                     <strong>邮箱：</strong>{{ contact.email|default:"未设置" }}
                                 </div>
                             </div>
+                            {% if contact.source_url or contact.public_purpose or contact.source_verification_status %}
+                            <div class="layui-row layui-col-space15" style="margin-top: 10px;">
+                                {% if contact.source_url %}
+                                <div class="layui-col-md12">
+                                    <strong>来源URL：</strong>
+                                    <a href="{{ contact.source_url }}" target="_blank" rel="noopener noreferrer">{{ contact.source_url }}</a>
+                                </div>
+                                {% endif %}
+                                {% if contact.public_purpose %}
+                                <div class="layui-col-md6">
+                                    <strong>公开业务用途：</strong>{{ contact.public_purpose }}
+                                </div>
+                                {% endif %}
+                                {% if contact.source_verification_status %}
+                                <div class="layui-col-md6">
+                                    <strong>来源验证状态：</strong>{{ contact.source_verification_status }}
+                                </div>
+                                {% endif %}
+                            </div>
+                            {% endif %}
                         </div>
                         {% empty %}
                         <p style="text-align: center; color: #999; padding: 20px;">暂无联系人信息</p>
