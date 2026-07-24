@@ -145,6 +145,12 @@ class SpiderTaskActionDataCollectionTests(TestCase):
     def test_tianyancha_http_restriction_is_reported_as_actionable_error(self):
         from apps.customer.views import SpiderTaskActionView
         from apps.spider.spiders.tianyancha_spider import PublicDataAccessError
+        from apps.user.models import SystemConfiguration
+
+        SystemConfiguration.objects.create(
+            key='spider_tianyancha_cookie',
+            value='auth=test-session',
+        )
 
         task = SpiderTask.objects.create(
             task_name='受限采集',
@@ -160,6 +166,25 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         ):
             with self.assertRaisesRegex(ValueError, '访问受限'):
                 SpiderTaskActionView()._run_spider_task(task, self.user)
+
+    def test_keyword_task_without_data_source_config_fails_before_network_request(self):
+        from apps.customer.views import SpiderTaskActionView
+
+        task = SpiderTask.objects.create(
+            task_name='未授权关键词采集',
+            spider_keywords='科技企业',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+
+        with patch(
+            'apps.spider.spiders.tianyancha_spider.TianyanchaSpider.search_companies'
+        ) as search_companies:
+            with self.assertRaisesRegex(ValueError, '关键词搜索需要先配置'):
+                SpiderTaskActionView()._run_spider_task(task, self.user)
+
+        search_companies.assert_not_called()
 
     def test_public_website_url_keyword_imports_customer_and_contact(self):
         from apps.customer.views import SpiderTaskActionView
@@ -549,7 +574,7 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(EnterpriseWebAsset.objects.filter(profile=profile).count(), 1)
         self.assertEqual(EnterprisePublicChannel.objects.filter(profile=profile).count(), 1)
 
-    def test_public_website_url_without_contact_channel_is_not_imported(self):
+    def test_public_website_url_without_contact_channel_reports_actionable_error(self):
         from apps.customer.views import SpiderTaskActionView
 
         task = SpiderTask.objects.create(
@@ -570,10 +595,9 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             'apps.customer.views.collect_public_website_customer',
             return_value=collected,
         ):
-            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+            with self.assertRaisesRegex(ValueError, '未发现可入库的公开联系方式'):
+                SpiderTaskActionView()._run_spider_task(task, self.user)
 
-        self.assertEqual(result['saved_count'], 0)
-        self.assertEqual(result['skipped_count'], 1)
         self.assertFalse(Customer.objects.filter(name='无联系方式科技有限公司').exists())
 
     def test_public_website_refreshes_existing_sparse_customer_profile(self):
@@ -640,6 +664,19 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             EnterpriseProfile.objects.get(customer=existing).legal_person,
             '李强',
         )
+
+
+class SpiderTaskFormPresentationTests(TestCase):
+    def test_task_form_separates_website_and_keyword_sources(self):
+        from django.template.loader import get_template
+
+        template = get_template('customer/spider_task_form.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn('官网 URL 采集', source)
+        self.assertIn('企业关键词搜索', source)
+        self.assertIn('keywordSourceConfigured', source)
+        self.assertIn('去配置数据源', source)
 
 
 class PublicProfileCustomerBackfillTests(TestCase):

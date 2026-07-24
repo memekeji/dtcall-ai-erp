@@ -94,6 +94,12 @@ def _is_public_url(value):
     return parsed.scheme in {'http', 'https'} and bool(parsed.netloc)
 
 
+def _spider_keyword_source_configured():
+    from apps.spider.spiders.tianyancha_spider import TianyanchaSpider
+
+    return TianyanchaSpider().access_configured
+
+
 def _is_generated_spider_remark(value):
     lines = str(value or '').lstrip().splitlines()
     return bool(lines and lines[0].strip().startswith('来源任务:'))
@@ -1916,6 +1922,29 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
             return JsonResponse({'code': 1, 'msg': f'获取失败: {str(e)}'})
 
 # 爬虫任务管理视图
+class SpiderTaskFormContextMixin:
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        task = getattr(self, 'object', None)
+        entry_value = self.request.POST.get(
+            'spider_keywords',
+            task.spider_keywords if task else '',
+        )
+        entries = [
+            item.strip()
+            for item in str(entry_value or '').replace('，', ',').split(',')
+            if item.strip()
+        ]
+        requested_mode = self.request.POST.get('entry_mode')
+        if requested_mode in {'website', 'keyword'}:
+            entry_mode = requested_mode
+        else:
+            entry_mode = 'website' if not entries or all(_is_public_url(item) for item in entries) else 'keyword'
+        context['spider_entry_mode'] = entry_mode
+        context['keyword_source_configured'] = _spider_keyword_source_configured()
+        return context
+
+
 class SpiderTaskListView(LoginRequiredMixin, ListView):
     """爬虫任务列表视图"""
     login_url = '/user/login/'
@@ -1968,7 +1997,7 @@ class SpiderTaskListDataView(LoginRequiredMixin, View):
         except Exception as e:
             return JsonResponse({'code': 1, 'msg': f'获取失败: {str(e)}'})
 
-class SpiderTaskCreateView(LoginRequiredMixin, CreateView):
+class SpiderTaskCreateView(SpiderTaskFormContextMixin, LoginRequiredMixin, CreateView):
     """创建爬虫任务视图"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
@@ -1985,7 +2014,7 @@ class SpiderTaskCreateView(LoginRequiredMixin, CreateView):
     def form_invalid(self, form):
         return JsonResponse({'code': 1, 'msg': '任务创建失败', 'errors': form.errors}, status=400)
 
-class SpiderTaskUpdateView(LoginRequiredMixin, UpdateView):
+class SpiderTaskUpdateView(SpiderTaskFormContextMixin, LoginRequiredMixin, UpdateView):
     """编辑爬虫任务视图"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
@@ -2121,11 +2150,19 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
 
         keywords = [keyword for keyword in keywords if keyword not in public_urls]
         if not keywords:
-            if saved_count == 0 and updated_count == 0 and skipped_count == 0:
-                raise ValueError('未从公开网页获取到可用联系人，请检查 URL 是否可访问且页面是否公开联系方式')
+            if saved_count == 0 and updated_count == 0:
+                raise ValueError(
+                    '官网 URL 已访问，但未发现可入库的公开联系方式。'
+                    '请填写企业官网的联系我们页面 URL，或确认页面公开了有效电话或邮箱'
+                )
             return {'saved_count': saved_count, 'updated_count': updated_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
 
         spider = TianyanchaSpider()
+        if not spider.access_configured:
+            raise ValueError(
+                '当前任务使用企业关键词搜索。关键词搜索需要先配置天眼查 Cookie、Token 或代理；'
+                '如需直接采集公开网站，请将采集入口填写为完整官网 URL'
+            )
         max_pages = self._get_task_max_pages(task)
         region = task.data_region or task.province or ''
         industry = task.industry_limit or ''

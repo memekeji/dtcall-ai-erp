@@ -42,6 +42,23 @@
         .form-field .layui-input, .form-field .layui-select { height: 38px; }
         .form-field .layui-input[disabled] { color: #8796aa; background: #f7f9fc; cursor: default; }
         .keyword-input { padding-right: 12px; }
+        .source-mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--spider-border-strong); border-radius: 7px; background: #f7f9fc; }
+        .source-mode-option { position: relative; display: flex; min-width: 0; min-height: 62px; align-items: center; gap: 10px; padding: 10px 13px; color: #65758b; cursor: pointer; transition: background .18s ease, color .18s ease, box-shadow .18s ease; }
+        .source-mode-option + .source-mode-option { border-left: 1px solid var(--spider-border-strong); }
+        .source-mode-option input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+        .source-mode-option.is-active { z-index: 1; color: #1559ad; background: #fff; box-shadow: inset 0 -2px 0 var(--spider-primary); }
+        .source-mode-icon { flex: 0 0 32px; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 6px; color: #60758f; background: #edf2f8; font-size: 17px; }
+        .source-mode-option.is-active .source-mode-icon { color: var(--spider-primary); background: #eaf3ff; }
+        .source-mode-copy { min-width: 0; }
+        .source-mode-copy strong, .source-mode-copy span { display: block; letter-spacing: 0; }
+        .source-mode-copy strong { margin-bottom: 3px; color: inherit; font-size: 13px; line-height: 18px; }
+        .source-mode-copy span { overflow: hidden; color: #8a99ad; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+        .source-access-row { display: flex; min-height: 34px; align-items: center; gap: 8px; margin-top: 8px; padding: 7px 10px; border: 1px solid #f0d8ad; border-radius: 6px; color: #8a5b10; background: #fffaf0; font-size: 12px; }
+        .source-access-row.is-ready { border-color: #bfe4d0; color: #23794b; background: #f2fbf6; }
+        .source-access-row.is-hidden { display: none; }
+        .source-access-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: #e6a23c; }
+        .source-access-row.is-ready .source-access-dot { background: #31a36a; }
+        .source-config-button { margin-left: auto; border: 0; padding: 2px 0; color: #1677ff; background: transparent; font-size: 12px; cursor: pointer; white-space: nowrap; }
         .selector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
         .selector-card { min-width: 0; padding: 14px; border: 1px solid var(--spider-border); border-radius: 7px; background: #fbfdff; }
         .selector-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
@@ -70,6 +87,8 @@
             .form-section { padding: 16px 14px; }
             .form-grid, .selector-grid { grid-template-columns: 1fr; }
             .form-field-wide { grid-column: auto; }
+            .source-mode-switch { grid-template-columns: 1fr; }
+            .source-mode-option + .source-mode-option { border-top: 1px solid var(--spider-border-strong); border-left: 0; }
             .tree-box { height: 220px; }
             .form-actions { position: sticky; right: auto; bottom: auto; margin: 0 -14px -16px; padding: 12px 14px; }
             .form-actions .layui-btn { flex: 1; }
@@ -107,8 +126,28 @@
                         <input id="createTime" type="text" value="{% if form.instance.pk %}{{ form.instance.create_time|date:'Y-m-d H:i:s' }}{% else %}{% now 'Y-m-d H:i:s' %}{% endif %}" disabled class="layui-input">
                     </div>
                     <div class="form-field form-field-wide">
+                        <label>采集方式</label>
+                        <div class="source-mode-switch" id="sourceModeSwitch" role="radiogroup" aria-label="采集方式">
+                            <label class="source-mode-option{% if spider_entry_mode == 'website' %} is-active{% endif %}" data-mode="website">
+                                <input type="radio" name="entry_mode" value="website"{% if spider_entry_mode == 'website' %} checked{% endif %}>
+                                <span class="source-mode-icon"><i class="layui-icon layui-icon-website"></i></span>
+                                <span class="source-mode-copy"><strong>官网 URL 采集</strong><span>公开网页与公开联系方式</span></span>
+                            </label>
+                            <label class="source-mode-option{% if spider_entry_mode == 'keyword' %} is-active{% endif %}" data-mode="keyword">
+                                <input type="radio" name="entry_mode" value="keyword"{% if spider_entry_mode == 'keyword' %} checked{% endif %}>
+                                <span class="source-mode-icon"><i class="layui-icon layui-icon-search"></i></span>
+                                <span class="source-mode-copy"><strong>企业关键词搜索</strong><span>依赖已授权企业数据源</span></span>
+                            </label>
+                        </div>
+                        <div id="keywordSourceStatus" class="source-access-row{% if keyword_source_configured %} is-ready{% endif %}{% if spider_entry_mode != 'keyword' %} is-hidden{% endif %}">
+                            <span class="source-access-dot"></span>
+                            <span id="keywordSourceStatusText">{% if keyword_source_configured %}关键词数据源授权已配置{% else %}关键词数据源未授权，任务暂时无法启动{% endif %}</span>
+                            <button type="button" class="source-config-button" id="openDataSourceConfig">去配置数据源</button>
+                        </div>
+                    </div>
+                    <div class="form-field form-field-wide">
                         <label for="spiderKeywords"><span class="required-mark">*</span>采集入口</label>
-                        <input id="spiderKeywords" type="text" name="spider_keywords" placeholder="请输入官网 URL 或公开关键词" autocomplete="off" class="layui-input keyword-input" value="{{ form.spider_keywords.value|default:'' }}" lay-verify="required">
+                        <input id="spiderKeywords" type="text" name="spider_keywords" placeholder="{% if spider_entry_mode == 'keyword' %}请输入企业关键词，多个关键词用逗号分隔{% else %}请输入完整官网 URL，多个 URL 用逗号分隔{% endif %}" autocomplete="off" class="layui-input keyword-input" value="{{ form.spider_keywords.value|default:'' }}" lay-verify="required">
                     </div>
                 </div>
             </section>
@@ -214,6 +253,7 @@
                 var layer = layui.layer;
                 var $ = layui.jquery;
                 var tree = layui.tree;
+                var keywordSourceConfigured = {{ keyword_source_configured|yesno:"true,false" }};
 
                 $.ajaxSetup({
                     beforeSend: function(xhr, settings) {
@@ -229,6 +269,53 @@
                 } else {
                     console.warn('form模块未加载或render方法不存在');
                 }
+
+                function setEntryMode(mode) {
+                    var isKeyword = mode === 'keyword';
+                    $('.source-mode-option').removeClass('is-active');
+                    $('.source-mode-option[data-mode="' + mode + '"]').addClass('is-active')
+                        .find('input[name="entry_mode"]').prop('checked', true);
+                    $('#keywordSourceStatus').toggleClass('is-hidden', !isKeyword);
+                    $('#spiderKeywords').attr(
+                        'placeholder',
+                        isKeyword ? '请输入企业关键词，多个关键词用逗号分隔' : '请输入完整官网 URL，多个 URL 用逗号分隔'
+                    );
+                    if (form && typeof form.render === 'function') {
+                        form.render('radio');
+                    }
+                }
+
+                $('input[name="entry_mode"]').on('change', function() {
+                    setEntryMode(this.value);
+                });
+
+                $('#spiderKeywords').on('blur', function() {
+                    var entries = String($(this).val() || '').replace(/，/g, ',').split(',').map(function(value) {
+                        return value.trim();
+                    }).filter(Boolean);
+                    if (!entries.length) {
+                        return;
+                    }
+                    var allUrls = entries.every(function(value) {
+                        return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(value);
+                    });
+                    setEntryMode(allUrls ? 'website' : 'keyword');
+                });
+
+                $('#openDataSourceConfig').on('click', function() {
+                    var hostLayer = parent && parent.layer ? parent.layer : layer;
+                    hostLayer.open({
+                        type: 2,
+                        title: '爬虫数据源配置',
+                        shadeClose: false,
+                        shade: 0.3,
+                        maxmin: true,
+                        area: ['80%', '100%'],
+                        offset: 'r',
+                        anim: 2,
+                        content: '{% url "system:config_list" %}'
+                    });
+                });
 
                 function valueList(selector) {
                     return String($(selector).val() || '').split(',').map(function(value) {

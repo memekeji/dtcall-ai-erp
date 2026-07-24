@@ -32,8 +32,9 @@ class TianyanchaSpider:
         }
         self.session = requests.Session()
         self.session.headers.update(self.headers)
-        self._load_auth_config()
-        self._load_proxy_config()
+        auth_configured = self._load_auth_config()
+        proxy_configured = self._load_proxy_config()
+        self.access_configured = auth_configured or proxy_configured
 
     def _load_auth_config(self):
         try:
@@ -53,6 +54,7 @@ class TianyanchaSpider:
         token = config_map.get(self.TOKEN_CONFIG_KEY)
         if token:
             self.session.headers['Authorization'] = token
+        return bool(cookie or token)
 
     def _load_proxy_config(self):
         try:
@@ -71,17 +73,18 @@ class TianyanchaSpider:
             proxy_url = ''
 
         if str(enabled).lower() not in ['true', '1', 'yes', 'on']:
-            return
+            return False
         if not proxy_url:
-            return
+            return False
         proxy_url = proxy_url.strip()
         if not proxy_url:
-            return
+            return False
         self.session.proxies.update({
             'http': proxy_url,
             'https': proxy_url,
         })
         logger.info('天眼查爬虫已启用代理: %s', proxy_url)
+        return True
 
     def search_companies(self, keyword, page=1, region='', industry=''):
         """搜索企业并返回结果列表"""
