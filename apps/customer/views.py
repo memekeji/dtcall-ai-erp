@@ -10,7 +10,7 @@ import re
 import requests
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, date
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 # Django核心导入
 from django.conf import settings
@@ -89,9 +89,41 @@ CUSTOMER_INDUSTRY_KEYWORDS = (
 MUNICIPALITIES = ("北京市", "上海市", "天津市", "重庆市")
 
 
+def _normalize_public_website_url(value):
+    raw_url = str(value or '').strip()
+    if not raw_url or any(char.isspace() for char in raw_url):
+        return ''
+    if raw_url.startswith('//'):
+        raw_url = f'https:{raw_url}'
+    parsed = urlsplit(raw_url)
+    if not parsed.scheme:
+        raw_url = f'https://{raw_url}'
+        parsed = urlsplit(raw_url)
+    if parsed.scheme.casefold() not in {'http', 'https'}:
+        return ''
+    try:
+        hostname = parsed.hostname
+        parsed.port
+    except ValueError:
+        return ''
+    if (
+        not hostname
+        or '.' not in hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return ''
+    return urlunsplit((
+        parsed.scheme.casefold(),
+        parsed.netloc,
+        parsed.path or '/',
+        parsed.query,
+        '',
+    ))
+
+
 def _is_public_url(value):
-    parsed = urlsplit((value or '').strip())
-    return parsed.scheme in {'http', 'https'} and bool(parsed.netloc)
+    return bool(_normalize_public_website_url(value))
 
 
 def _spider_keyword_source_configured():
@@ -2053,9 +2085,19 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 result = self._run_spider_task(task, request.user)
                 task.status = 2
                 task.save(update_fields=['status'])
+                message = (
+                    f"任务执行完成，获取{result['fetched_count']}条，新增{result['saved_count']}条，"
+                    f"更新{result.get('updated_count', 0)}条公海客户，跳过{result['skipped_count']}条"
+                )
+                if result.get('failed_count'):
+                    first_failure = (result.get('failures') or [{}])[0]
+                    reason = str(first_failure.get('reason') or '').strip()
+                    message += f"，官网失败{result['failed_count']}条"
+                    if reason:
+                        message += f"（{reason[:80]}）"
                 return JsonResponse({
                     'code': 0,
-                    'msg': f"任务执行完成，获取{result['fetched_count']}条，新增{result['saved_count']}条，更新{result.get('updated_count', 0)}条公海客户，跳过{result['skipped_count']}条",
+                    'msg': message,
                     'data': result
                 })
             elif action == 'stop':
@@ -2094,15 +2136,33 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             source = CustomerSource.objects.filter(title='爬虫获客', delete_time=0).first()
 
         existing_names = set(Customer.objects.filter(delete_time=0).values_list('name', flat=True))
-        public_urls = [keyword for keyword in keywords if _is_public_url(keyword)]
+        website_entries = [
+            (keyword, _normalize_public_website_url(keyword))
+            for keyword in keywords
+        ]
+        public_urls = [url for _, url in website_entries if url]
+        website_failures = []
         for public_url in public_urls:
-            collected = collect_public_website_customer(public_url)
+            try:
+                collected = collect_public_website_customer(public_url)
+            except Exception as exc:
+                logger.warning('官网 URL 采集失败: %s: %s', public_url, exc)
+                website_failures.append({
+                    'url': public_url,
+                    'reason': str(exc).strip() or '无法访问公开网站',
+                })
+                skipped_count += 1
+                continue
             fetched_count += max(collected.get('evidence_count', 0), 1)
             name = (collected.get('name') or '').strip()
             contacts = collected.get('contacts') or []
             contacts = [contact for contact in contacts if _has_contact_channel(contact)]
             if not name or not contacts:
                 skipped_count += 1
+                website_failures.append({
+                    'url': public_url,
+                    'reason': '未发现含公开电话或邮箱的业务联系信息',
+                })
                 continue
             collected = {**collected, 'contacts': contacts}
             profile = collected.get('profile') or {}
@@ -2150,14 +2210,36 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             else:
                 updated_count += 1
 
-        keywords = [keyword for keyword in keywords if keyword not in public_urls]
+        keywords = [keyword for keyword, url in website_entries if not url]
         if not keywords:
             if saved_count == 0 and updated_count == 0:
+                if website_failures:
+                    no_contact_reason = '未发现含公开电话或邮箱的业务联系信息'
+                    if all(
+                        failure['reason'] == no_contact_reason
+                        for failure in website_failures
+                    ):
+                        raise ValueError(
+                            '官网 URL 已访问，但未发现可入库的公开联系方式。'
+                            '请填写企业官网的联系我们页面 URL，或确认页面公开了有效电话或邮箱'
+                        )
+                    details = '；'.join(
+                        f"{failure['url']}（{failure['reason']}）"
+                        for failure in website_failures[:3]
+                    )
+                    raise ValueError(f'官网 URL 采集失败：{details}')
                 raise ValueError(
                     '官网 URL 已访问，但未发现可入库的公开联系方式。'
                     '请填写企业官网的联系我们页面 URL，或确认页面公开了有效电话或邮箱'
                 )
-            return {'saved_count': saved_count, 'updated_count': updated_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
+            return {
+                'saved_count': saved_count,
+                'updated_count': updated_count,
+                'skipped_count': skipped_count,
+                'fetched_count': fetched_count,
+                'failed_count': len(website_failures),
+                'failures': website_failures,
+            }
 
         spider = TianyanchaSpider()
         if not spider.access_configured:
@@ -2222,7 +2304,14 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         if saved_count == 0 and skipped_count == 0:
             raise ValueError('未获取到公开数据，请检查关键词、筛选条件或公开数据源访问状态')
 
-        return {'saved_count': saved_count, 'updated_count': updated_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
+        return {
+            'saved_count': saved_count,
+            'updated_count': updated_count,
+            'skipped_count': skipped_count,
+            'fetched_count': fetched_count,
+            'failed_count': len(website_failures),
+            'failures': website_failures,
+        }
 
     def _get_task_max_pages(self, task):
         insured_count = task.insured_count or '不限'

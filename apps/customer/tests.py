@@ -228,6 +228,43 @@ class SpiderTaskActionDataCollectionTests(TestCase):
         self.assertEqual(contact.email, 'sales@example.com')
         self.assertEqual(customer.remark, '')
 
+    def test_website_task_normalizes_domain_and_keeps_running_after_one_url_fails(self):
+        from apps.customer.views import SpiderTaskActionView
+
+        CustomerSource.objects.create(title='公开数据')
+        task = SpiderTask.objects.create(
+            task_name='多官网采集',
+            spider_keywords='broken.example.com, usable.example.com',
+            insured_count='不限',
+            contact_phone='不限',
+            create_user=self.user,
+        )
+        collected = {
+            'name': '可用官网科技有限公司',
+            'source_url': 'https://usable.example.com/contact',
+            'contacts': [{
+                'name': '张伟',
+                'phone': '02161234567',
+                'email': 'sales@example.com',
+                'source_url': 'https://usable.example.com/contact',
+            }],
+            'evidence_count': 1,
+        }
+
+        with patch(
+            'apps.customer.views.collect_public_website_customer',
+            side_effect=[ValueError('website returned HTTP 503'), collected],
+        ) as collect_website:
+            result = SpiderTaskActionView()._run_spider_task(task, self.user)
+
+        self.assertEqual(
+            [call.args[0] for call in collect_website.call_args_list],
+            ['https://broken.example.com/', 'https://usable.example.com/'],
+        )
+        self.assertEqual(result['saved_count'], 1)
+        self.assertEqual(result['failed_count'], 1)
+        self.assertIn('broken.example.com', result['failures'][0]['url'])
+
     def test_public_website_import_persists_comprehensive_enterprise_profile(self):
         from apps.customer.views import SpiderTaskActionView
         from apps.spider.models import (

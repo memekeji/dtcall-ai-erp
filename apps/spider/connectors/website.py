@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import re
+import time
 from ipaddress import ip_address as parse_ip_address
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -34,12 +35,14 @@ from .base import (
     InvalidSourceData,
     RetryableSourceError,
     SourceAccessRestricted,
+    SourceRateLimited,
 )
 from .http import DEFAULT_USER_AGENT, SafeHttpClient
 
 
 HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
 MAX_ROBOTS_REDIRECTS = 3
+MAX_DOCUMENT_REDIRECTS = 5
 PENDING_LINK_FACTOR = 4
 ROBOTS_DISALLOW_ALL = "User-agent: *\nDisallow: /\n"
 LINK_HINTS = (
@@ -242,6 +245,9 @@ class WebsiteConnector(Connector):
         minimum_interval_seconds: float = 1.0,
         user_agent: str = DEFAULT_USER_AGENT,
         clock: Callable[[], datetime] | None = None,
+        request_retries: int = 2,
+        retry_backoff_seconds: float = 0.25,
+        sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
         if max_pages <= 0:
             raise ValueError("max_pages must be positive")
@@ -249,6 +255,10 @@ class WebsiteConnector(Connector):
             raise ValueError("max_depth cannot be negative")
         if max_sessions <= 0:
             raise ValueError("max_sessions must be positive")
+        if request_retries < 0:
+            raise ValueError("request_retries cannot be negative")
+        if retry_backoff_seconds < 0:
+            raise ValueError("retry_backoff_seconds cannot be negative")
         self.max_pages = max_pages
         self.max_depth = max_depth
         self.max_sessions = max_sessions
@@ -258,6 +268,9 @@ class WebsiteConnector(Connector):
         self._minimum_interval_seconds = minimum_interval_seconds
         self._user_agent = user_agent
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._request_retries = request_retries
+        self._retry_backoff_seconds = retry_backoff_seconds
+        self._sleeper = sleeper
         self._sessions: OrderedDict[str, _WebsiteSession] = OrderedDict()
         self._sessions_lock = Lock()
 
@@ -293,7 +306,7 @@ class WebsiteConnector(Connector):
             site_identity=spec_identity,
         )
         site_identity = spec_identity or str(homepage.metadata.get("site_identity", ""))
-        canonical_url = self._canonical_url(homepage, session.domain) or start_url
+        canonical_url = self._canonical_url(homepage, session.domain) or homepage.source_url
         canonical_domain = urlsplit(canonical_url).hostname or ""
         canonical_parts = urlsplit(canonical_url)
         source_parts = urlsplit(homepage.source_url)
@@ -1125,6 +1138,7 @@ class WebsiteConnector(Connector):
                         allowed_hostnames=(domain,),
                         minimum_interval_seconds=self._minimum_interval_seconds,
                         user_agent=self._user_agent,
+                        require_https=False,
                         transport=self._transport,
                         resolver=self._resolver,
                     ),
@@ -1173,16 +1187,18 @@ class WebsiteConnector(Connector):
         canonical_domain: str = "",
         site_identity: str = "",
     ) -> FetchedDocument:
-        response = session.client.get(
-            url,
-            expected_content_types=HTML_CONTENT_TYPES,
-        )
+        response, source_url = self._request_with_redirects(session, url)
+        content_type = response.headers.get("content-type", "")
+        if self._media_type(content_type) not in HTML_CONTENT_TYPES:
+            raise InvalidSourceData(
+                f'website returned unexpected content type "{self._media_type(content_type)}"'
+            )
         cached = _CachedResponse(
             content=response.content,
-            content_type=response.headers.get("content-type", ""),
+            content_type=content_type,
         )
         document = self.document_from_html(
-            url,
+            source_url,
             cached.content,
             canonical_domain=canonical_domain,
             content_type=cached.content_type,
@@ -1197,6 +1213,63 @@ class WebsiteConnector(Connector):
             while len(session.document_cache) > cache_limit:
                 session.document_cache.popitem(last=False)
         return document
+
+    def _request_with_redirects(
+        self,
+        session: _WebsiteSession,
+        url: str,
+    ) -> tuple[httpx.Response, str]:
+        current_url = self._normalize_url(url)
+        seen = {current_url}
+        for redirect_count in range(MAX_DOCUMENT_REDIRECTS + 1):
+            response = self._get_with_retry(session, current_url)
+            if 200 <= response.status_code < 300:
+                return response, current_url
+            if not 300 <= response.status_code < 400:
+                raise InvalidSourceData(
+                    f"website returned HTTP {response.status_code}"
+                )
+            if redirect_count == MAX_DOCUMENT_REDIRECTS:
+                raise InvalidSourceData("website exceeded redirect limit")
+
+            location = response.headers.get("location", "").strip()
+            try:
+                target = self._normalize_url(urljoin(current_url, location))
+            except (SourceAccessRestricted, UnicodeError, ValueError) as exc:
+                raise InvalidSourceData("website returned an invalid redirect") from exc
+            source_scheme = urlsplit(current_url).scheme
+            parsed = urlsplit(target)
+            if (
+                not location
+                or parsed.scheme not in {"http", "https"}
+                or (source_scheme == "https" and parsed.scheme != "https")
+                or registrable_domain(parsed.hostname or "") != session.domain
+                or target in seen
+            ):
+                raise SourceAccessRestricted(
+                    "website redirect is outside the allowed secure site boundary"
+                )
+            seen.add(target)
+            current_url = target
+        raise InvalidSourceData("website exceeded redirect limit")
+
+    def _get_with_retry(
+        self,
+        session: _WebsiteSession,
+        url: str,
+    ) -> httpx.Response:
+        for attempt in range(self._request_retries + 1):
+            try:
+                return session.client.get(url)
+            except SourceRateLimited:
+                raise
+            except RetryableSourceError:
+                if attempt == self._request_retries:
+                    raise
+                delay = self._retry_backoff_seconds * (2 ** attempt)
+                if delay:
+                    self._sleeper(delay)
+        raise AssertionError("website retry loop exited unexpectedly")
 
     def _document_for_candidate(
         self,
@@ -1256,7 +1329,11 @@ class WebsiteConnector(Connector):
             parsed = urlsplit(target)
             if (
                 not location
-                or parsed.scheme != "https"
+                or parsed.scheme not in {"http", "https"}
+                or (
+                    urlsplit(current_url).scheme == "https"
+                    and parsed.scheme != "https"
+                )
                 or registrable_domain(parsed.hostname or "") != session.domain
                 or target in seen
             ):
@@ -1285,7 +1362,11 @@ class WebsiteConnector(Connector):
         except (SourceAccessRestricted, UnicodeError, ValueError):
             return ""
         if (
-            parsed.scheme != "https"
+            parsed.scheme not in {"http", "https"}
+            or (
+                urlsplit(document.source_url).scheme == "https"
+                and parsed.scheme != "https"
+            )
             or registrable_domain(parsed.hostname or "") != allowed_domain
         ):
             return ""
@@ -1315,7 +1396,11 @@ class WebsiteConnector(Connector):
                 candidate_base = ""
             parsed_base = urlsplit(candidate_base)
             if (
-                parsed_base.scheme == "https"
+                parsed_base.scheme in {"http", "https"}
+                and not (
+                    urlsplit(base_url).scheme == "https"
+                    and parsed_base.scheme != "https"
+                )
                 and registrable_domain(parsed_base.hostname or "") == allowed_domain
             ):
                 link_base_url = candidate_base
@@ -1329,7 +1414,11 @@ class WebsiteConnector(Connector):
             except (SourceAccessRestricted, UnicodeError, ValueError):
                 continue
             if (
-                parsed.scheme != "https"
+                parsed.scheme not in {"http", "https"}
+                or (
+                    urlsplit(link_base_url).scheme == "https"
+                    and parsed.scheme != "https"
+                )
                 or registrable_domain(parsed.hostname or "") != allowed_domain
                 or self._has_non_html_extension(parsed.path)
                 or url in queued
@@ -1920,15 +2009,24 @@ class WebsiteConnector(Connector):
         for field in ("website_url", "homepage_url", "website", "url"):
             value = spec.get(field)
             if isinstance(value, str) and value.strip():
-                normalized = WebsiteConnector._normalize_url(value)
-                if urlsplit(normalized).scheme != "https":
-                    raise SourceAccessRestricted("website URL must use HTTPS")
+                raw_url = value.strip()
+                if raw_url.startswith("//"):
+                    raw_url = f"https:{raw_url}"
+                elif not urlsplit(raw_url).scheme:
+                    raw_url = f"https://{raw_url}"
+                normalized = WebsiteConnector._normalize_url(raw_url)
+                if urlsplit(normalized).scheme not in {"http", "https"}:
+                    raise SourceAccessRestricted("website URL must use HTTP or HTTPS")
                 return normalized
         raise InvalidSourceData("website URL is required")
 
     @staticmethod
     def _normalize_url(url: str) -> str:
         parsed = urlsplit(url.strip())
+        if parsed.scheme.casefold() not in {"http", "https"}:
+            raise SourceAccessRestricted("website URL must use HTTP or HTTPS")
+        if parsed.username is not None or parsed.password is not None:
+            raise SourceAccessRestricted("credentials in website URLs are forbidden")
         hostname = (parsed.hostname or "").casefold().encode("idna").decode("ascii")
         if not hostname:
             raise SourceAccessRestricted("website hostname is required")

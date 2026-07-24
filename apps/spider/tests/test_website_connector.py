@@ -89,6 +89,81 @@ class WebsiteConnectorTests(SimpleTestCase):
         values.update(overrides)
         return WebsiteConnector(**values)
 
+    def test_http_entry_without_scheme_follows_same_site_redirect(self):
+        requests = []
+
+        def handler(request):
+            host = request.headers["host"].split(":", 1)[0]
+            key = (request.url.scheme, host, request.url.path)
+            requests.append(key)
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            if key == ("http", "example.com", "/"):
+                return httpx.Response(
+                    301,
+                    headers={"location": "https://www.example.com/"},
+                )
+            if key == ("https", "www.example.com", "/"):
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text='<html><body><a href="/contact">联系我们</a></body></html>',
+                )
+            if key == ("https", "www.example.com", "/contact"):
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text="<html><body>公开商务合作电话：400-123-4567</body></html>",
+                )
+            return httpx.Response(404, headers={"content-type": "text/plain"})
+
+        connector = self.make_connector(handler, max_pages=2, max_depth=1)
+
+        candidates, _ = connector.discover({"website_url": "http://example.com"})
+
+        self.assertEqual(
+            [candidate.source_url for candidate in candidates],
+            ["https://www.example.com/", "https://www.example.com/contact"],
+        )
+        self.assertIn(("http", "example.com", "/"), requests)
+
+    def test_transient_homepage_failure_is_retried(self):
+        homepage_requests = 0
+
+        def handler(request):
+            nonlocal homepage_requests
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\nAllow: /\n",
+                )
+            if request.url.path == "/":
+                homepage_requests += 1
+                if homepage_requests == 1:
+                    return httpx.Response(503)
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text="<html><body>公开商务合作电话：400-123-4567</body></html>",
+                )
+            return httpx.Response(404, headers={"content-type": "text/plain"})
+
+        connector = self.make_connector(
+            handler,
+            max_pages=1,
+            retry_backoff_seconds=0,
+        )
+
+        candidates, _ = connector.discover({"website_url": "example.com"})
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(homepage_requests, 2)
+
     def test_extracts_comprehensive_enterprise_profile_from_public_html(self):
         connector = self.make_connector(OfflineWebsite())
         document = connector.document_from_html(
