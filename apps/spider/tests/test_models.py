@@ -17,6 +17,7 @@ from apps.spider.models import (
     EnterpriseContact,
     EnterpriseDigitalProduct,
     EnterpriseFiling,
+    EnterpriseFilingExtraField,
     EnterpriseFinancing,
     EnterpriseIPAsset,
     EnterpriseJobPosting,
@@ -627,6 +628,22 @@ class AcquisitionModelTests(TestCase):
             AcquisitionStep._meta.get_field("run").related_model,
             AcquisitionRun,
         )
+
+    def test_filing_extra_fields_are_normalized_rows(self):
+        profile = self.create_profile()
+        filing = EnterpriseFiling.objects.create(
+            profile=profile,
+            source_url="https://example.com/filing",
+            domain="example.com",
+        )
+        EnterpriseFilingExtraField.objects.create(
+            filing=filing,
+            name="接入服务商",
+            value="阿里云",
+        )
+
+        self.assertEqual(filing.extra_fields, {"接入服务商": "阿里云"})
+        self.assertEqual(filing.extra_field_rows.count(), 1)
 
 
 class FieldEvidenceReverseMigrationTests(TransactionTestCase):

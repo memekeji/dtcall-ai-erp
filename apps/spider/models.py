@@ -841,7 +841,13 @@ class EnterpriseFiling(EnterpriseRecord):
     expiry_date = models.DateField(null=True, blank=True, verbose_name="失效日期")
     is_current = models.BooleanField(default=True, db_index=True, verbose_name="当前备案")
     change_type = models.CharField(max_length=100, blank=True, verbose_name="变更类型")
-    extra_fields = models.JSONField(default=dict, blank=True, verbose_name="扩展字段")
+
+    @property
+    def extra_fields(self):
+        return {
+            item.name: item.value
+            for item in self.extra_field_rows.all()
+        }
 
     class Meta(EnterpriseRecord.Meta):
         verbose_name = "企业备案"
@@ -849,6 +855,30 @@ class EnterpriseFiling(EnterpriseRecord):
         indexes = [
             models.Index(fields=["profile", "domain"], name="spider_filing_domain_idx"),
             models.Index(fields=["profile", "is_current"], name="spider_filing_current_idx"),
+        ]
+
+
+class EnterpriseFilingExtraField(TimestampedModel):
+    filing = models.ForeignKey(
+        EnterpriseFiling,
+        on_delete=models.CASCADE,
+        related_name="extra_field_rows",
+        verbose_name="企业备案",
+    )
+    name = models.CharField(max_length=255, verbose_name="字段名称")
+    value = models.TextField(verbose_name="字段值")
+
+    class Meta:
+        verbose_name = "企业备案扩展字段"
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(
+                fields=["filing", "name"],
+                name="spider_filing_extra_field_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["filing", "name"], name="spider_filing_extra_idx"),
         ]
 
 

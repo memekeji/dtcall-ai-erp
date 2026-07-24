@@ -1457,7 +1457,9 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 EnterpriseWebsiteResolution,
             )
             profile = context['enterprise_profile']
-            filings = EnterpriseFiling.objects.filter(profile=profile)
+            filings = EnterpriseFiling.objects.filter(profile=profile).prefetch_related(
+                'extra_field_rows',
+            )
             context['enterprise_records'] = {
                 'shareholders': EnterpriseShareholder.objects.filter(profile=profile),
                 'key_persons': EnterpriseKeyPerson.objects.filter(profile=profile),
@@ -2330,6 +2332,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             EnterpriseDigitalProduct,
             EnterpriseFinancing,
             EnterpriseFiling,
+            EnterpriseFilingExtraField,
             EnterpriseIPAsset,
             EnterpriseJobPosting,
             EnterpriseKeyPerson,
@@ -2376,7 +2379,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         def upsert(model, row, identity_fields, defaults):
             source_url = (row.get('source_url') or collected.get('source_url') or '').strip()
             if not source_url:
-                return
+                return None
             identity = {
                 'profile': profile,
                 'source_url': source_url,
@@ -2392,12 +2395,11 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     for key, value in identity.items()
                     if key not in {'profile', 'source_url'}
                 }
-                model.objects.create(
+                return model.objects.create(
                     profile=profile,
                     source_url=source_url,
                     **{**identity_values, **defaults},
                 )
-                return
             changed = []
             for field_name, value in defaults.items():
                 if value not in (None, '') and getattr(existing, field_name) != value:
@@ -2405,6 +2407,24 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     changed.append(field_name)
             if changed:
                 existing.save(update_fields=changed + ['updated_at'])
+            return existing
+
+        def sync_filing_extra_fields(filing, extra_fields):
+            if filing is None or not isinstance(extra_fields, dict):
+                return
+            for name, value in extra_fields.items():
+                name = str(name or '').strip()
+                if not name or value in (None, ''):
+                    continue
+                if isinstance(value, (dict, list)):
+                    value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+                else:
+                    value = str(value)
+                EnterpriseFilingExtraField.objects.update_or_create(
+                    filing=filing,
+                    name=name[:255],
+                    defaults={'value': value},
+                )
 
         for row in records.get('shareholders', []):
             ratio = row.get('ownership_ratio')
@@ -2485,7 +2505,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 },
             )
         for row in records.get('filings', []):
-            upsert(
+            filing = upsert(
                 EnterpriseFiling,
                 row,
                 ('domain', 'filing_number'),
@@ -2505,9 +2525,9 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                     'expiry_date': parse_date(row.get('expiry_date')),
                     'is_current': bool(row.get('is_current', True)),
                     'change_type': row.get('change_type', '').strip(),
-                    'extra_fields': row.get('extra_fields') or {},
                 },
             )
+            sync_filing_extra_fields(filing, row.get('extra_fields'))
         for row in records.get('website_resolutions', []):
             resolved_at = row.get('resolved_at')
             if resolved_at:

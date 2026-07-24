@@ -237,6 +237,7 @@ class SpiderTaskActionDataCollectionTests(TestCase):
             EnterpriseNews,
             EnterpriseAppStoreListing,
             EnterpriseFiling,
+            EnterpriseFilingExtraField,
             EnterprisePatent,
             EnterpriseProfile,
             EnterprisePublicChannel,
@@ -1832,6 +1833,7 @@ class CustomerListCustomFieldValueTests(TestCase):
             EnterpriseAnnualReport,
             EnterpriseAppStoreListing,
             EnterpriseFiling,
+            EnterpriseFilingExtraField,
             EnterpriseLegalRisk,
             EnterprisePatent,
             EnterpriseProfile,
@@ -1854,7 +1856,7 @@ class CustomerListCustomFieldValueTests(TestCase):
             'profile': profile,
             'source_url': 'https://example.com/company-profile',
         }
-        EnterpriseFiling.objects.create(
+        current_filing = EnterpriseFiling.objects.create(
             **common,
             website_name='星河科技官网',
             domain='xinghe-example.com',
@@ -1869,7 +1871,11 @@ class CustomerListCustomFieldValueTests(TestCase):
             is_current=True,
             change_type='新增备案',
             status='正常',
-            extra_fields={'接入服务商': '阿里云'},
+        )
+        EnterpriseFilingExtraField.objects.create(
+            filing=current_filing,
+            name='接入服务商',
+            value='阿里云',
         )
         EnterpriseFiling.objects.create(
             **common,
