@@ -227,7 +227,7 @@
                         <div class="layui-form-item">
                             <label class="layui-form-label">API密钥</label>
                             <div class="layui-input-block">
-                                <input type="password" name="api_key" placeholder="请输入 API Key / AccessKey"
+                                <input type="password" name="api_key" placeholder="请输入 API Key / AccessKey；ONLYOFFICE 填 JWT 密钥"
                                        value="{{ service.api_key|default:'' }}" class="layui-input">
                             </div>
                         </div>
@@ -243,9 +243,9 @@
                         <div class="layui-form-item full-row">
                             <label class="layui-form-label">接口地址</label>
                             <div class="layui-input-block">
-                                <input type="text" name="base_url" placeholder="可选；自定义/内网网关请填写完整接口地址"
+                                <input type="text" name="base_url" placeholder="ONLYOFFICE 填 /office/；自定义/内网网关请填写完整接口地址"
                                        value="{{ service.base_url|default:'' }}" class="layui-input">
-                                <div class="field-help">留空时使用服务商默认地址；自定义网关、兼容接口或私有部署请填写 Base URL。</div>
+                                <div class="field-help">ONLYOFFICE 推荐填同域代理路径 /office/；其它服务留空时使用服务商默认地址。</div>
                             </div>
                         </div>
                     </div>
@@ -294,9 +294,9 @@
                         <div class="layui-form-item full-row">
                             <label class="layui-form-label">额外配置</label>
                             <div class="layui-input-block">
-                                <textarea name="extra_config" placeholder='JSON 格式，可选。例如 {"model":"whisper-1"}'
+                                <textarea name="extra_config" placeholder='JSON 格式，可选。例如 {"callback_base_url":"https://erp.example.com","verify_ssl":false}'
                                           class="layui-textarea extra-config-area">{{ service.extra_config|default:'' }}</textarea>
-                                <div class="field-help">需要模型名、区域、回调地址等非通用参数时填写；没有特殊要求可留空。</div>
+                                <div class="field-help">ONLYOFFICE 可填 callback_base_url、server_url、jwt_header、verify_ssl；没有特殊要求可留空。</div>
                             </div>
                         </div>
                     </div>
@@ -361,6 +361,11 @@
             ],
             'ai': [
                 {% for value, text in ai_providers %}
+                {value: '{{ value }}', text: '{{ text }}'},
+                {% endfor %}
+            ],
+            'document': [
+                {% for value, text in document_providers %}
                 {value: '{{ value }}', text: '{{ text }}'},
                 {% endfor %}
             ]

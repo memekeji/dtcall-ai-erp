@@ -1201,7 +1201,7 @@ def generate_minutes_preview(request, pk):
     _save_minutes_preview_document(minutes)
     response = render(request, 'disk/onlyoffice_editor.html', {
         'editor_title': f'{minutes.title}_会议纪要.docx',
-        'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+        'onlyoffice_enabled': onlyoffice_service.is_enabled(),
         'onlyoffice_config_url': reverse('personal:minutes_preview_config', args=[minutes.id]),
         'onlyoffice_editor_id': f'personal-minutes-editor-{minutes.id}',
         'onlyoffice_api_script_url': onlyoffice_service.get_editor_api_script_url(request),
@@ -1215,7 +1215,7 @@ def minutes_preview_config(request, pk):
     minutes = get_object_or_404(MeetingMinutes, pk=pk)
     if not _user_can_access_minutes(request.user, minutes):
         return JsonResponse({'detail': 'forbidden'}, status=403)
-    if not settings.ONLYOFFICE_ENABLED:
+    if not onlyoffice_service.is_enabled():
         return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
     relative_path, absolute_path = _save_minutes_preview_document(minutes)

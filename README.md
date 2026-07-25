@@ -307,6 +307,22 @@ ONLYOFFICE_CALLBACK_BASE_URL=https://erp.example.com
 
 `ONLYOFFICE_CALLBACK_BASE_URL` 可以留空，此时运行时会回退到当前请求域名；前提是本机 ONLYOFFICE 服务也能解析并访问这个同域地址。
 
+管理员也可以在系统页面配置：进入「系统管理 / 系统配置」，点击「服务配置」，新增「文档协同服务」并选择「ONLYOFFICE」。启用后系统会优先读取页面配置；`.env` 仍作为部署默认值和兜底配置保留。
+
+页面字段建议：
+
+```json
+{
+  "接口地址": "/office/",
+  "API密钥": "与 ONLYOFFICE Document Server 相同的 JWT_SECRET",
+  "额外配置": {
+    "callback_base_url": "https://erp.example.com",
+    "server_url": "http://127.0.0.1:8082",
+    "verify_ssl": false
+  }
+}
+```
+
 `docker-compose.yml` 已包含 `onlyoffice` 服务；手工 Linux 部署请参考：
 
 - [ONLYOFFICE Manual Linux Deployment](</E:/研发/dtcall/docs/deployment/onlyoffice-manual-linux.md>)

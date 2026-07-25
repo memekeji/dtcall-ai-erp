@@ -1324,7 +1324,7 @@ class ProjectDocumentOnlyOfficeEditorView(LoginRequiredMixin, View):
 
         response = render(request, 'disk/onlyoffice_editor.html', {
             'editor_title': document.title,
-            'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+            'onlyoffice_enabled': onlyoffice_service.is_enabled(),
             'onlyoffice_config_url': reverse(
                 'project:project_document_onlyoffice_config', args=[document.id]),
             'onlyoffice_editor_id': f'project-onlyoffice-editor-{document.id}',
@@ -1342,7 +1342,7 @@ class ProjectDocumentOnlyOfficeConfigView(LoginRequiredMixin, View):
             ProjectDocument, id=doc_id, delete_time__isnull=True)
         if not _project_user_can_access_document(request.user, document):
             return JsonResponse({'detail': 'forbidden'}, status=403)
-        if not settings.ONLYOFFICE_ENABLED:
+        if not onlyoffice_service.is_enabled():
             return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
         file_ext = _get_project_file_extension(document.file_path)
@@ -1397,7 +1397,7 @@ class ProjectDocumentTempOnlyOfficeEditorView(LoginRequiredMixin, View):
         config_url += f'?path={relative_path}&title={title}'
         response = render(request, 'disk/onlyoffice_editor.html', {
             'editor_title': title,
-            'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+            'onlyoffice_enabled': onlyoffice_service.is_enabled(),
             'onlyoffice_config_url': config_url,
             'onlyoffice_editor_id': 'project-onlyoffice-temp-editor',
             'onlyoffice_api_script_url': onlyoffice_service.get_editor_api_script_url(request),
@@ -1414,7 +1414,7 @@ class ProjectDocumentTempOnlyOfficeConfigView(LoginRequiredMixin, View):
         title = (request.GET.get('title') or os.path.basename(relative_path or '')).strip()
         if not relative_path or not _project_uploaded_file_allowed(request, relative_path):
             return JsonResponse({'detail': 'forbidden'}, status=403)
-        if not settings.ONLYOFFICE_ENABLED:
+        if not onlyoffice_service.is_enabled():
             return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
         file_ext = _get_project_file_extension(relative_path)

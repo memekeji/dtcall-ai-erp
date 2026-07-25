@@ -1142,6 +1142,7 @@ class ServiceCategory:
     TTS = 'tts'
     OCR = 'ocr'
     AI = 'ai'
+    DOCUMENT = 'document'
 
     CHOICES = (
         (SMS, '短信服务'),
@@ -1149,6 +1150,7 @@ class ServiceCategory:
         (TTS, '文本转语音'),
         (OCR, 'OCR识别'),
         (AI, 'AI智能服务'),
+        (DOCUMENT, '文档协同服务'),
     )
 
     ICONS = {
@@ -1157,6 +1159,7 @@ class ServiceCategory:
         TTS: 'layui-icon-speaker',
         OCR: 'layui-icon-picture',
         AI: 'layui-icon-engine',
+        DOCUMENT: 'layui-icon-file',
     }
 
 
@@ -1172,6 +1175,7 @@ class ServiceProvider:
     OPENAI = 'openai'
     ZHIPU = 'zhipu'
     CUSTOM = 'custom'
+    ONLYOFFICE = 'onlyoffice'
 
     SMS_PROVIDERS = (
         (ALIYUN, '阿里云'),
@@ -1211,6 +1215,10 @@ class ServiceProvider:
         (ZHIPU, '智谱AI'),
     )
 
+    DOCUMENT_PROVIDERS = (
+        (ONLYOFFICE, 'ONLYOFFICE'),
+    )
+
 
 class ServiceConfiguration(models.Model):
     """服务配置"""
@@ -1220,6 +1228,7 @@ class ServiceConfiguration(models.Model):
         (ServiceCategory.TTS, '文本转语音'),
         (ServiceCategory.OCR, 'OCR识别'),
         (ServiceCategory.AI, 'AI智能服务'),
+        (ServiceCategory.DOCUMENT, '文档协同服务'),
     )
 
     STATUS_CHOICES = (
@@ -1305,6 +1314,8 @@ class ServiceConfiguration(models.Model):
             providers = ServiceProvider.OCR_PROVIDERS
         elif self.category == ServiceCategory.AI:
             providers = ServiceProvider.AI_PROVIDERS
+        elif self.category == ServiceCategory.DOCUMENT:
+            providers = ServiceProvider.DOCUMENT_PROVIDERS
         else:
             return provider_value
 
