@@ -1,6 +1,6 @@
 from django import forms
 
-from apps.crm.models import Lead
+from apps.crm.models import Lead, Quote
 
 
 class LeadForm(forms.ModelForm):
@@ -55,3 +55,21 @@ class LeadForm(forms.ModelForm):
         if not any(cleaned_data.get(field_name) for field_name in identity_fields):
             raise forms.ValidationError('企业、联系人、电话或邮箱至少填写一项')
         return cleaned_data
+
+
+class QuoteForm(forms.ModelForm):
+    class Meta:
+        model = Quote
+        fields = ['currency', 'valid_until', 'terms', 'notes']
+        widgets = {
+            'currency': forms.TextInput(attrs={'class': 'layui-input', 'maxlength': 3}),
+            'valid_until': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}),
+            'terms': forms.Textarea(attrs={'class': 'layui-textarea', 'rows': 4}),
+            'notes': forms.Textarea(attrs={'class': 'layui-textarea', 'rows': 3}),
+        }
+
+    def clean_currency(self):
+        value = (self.cleaned_data.get('currency') or 'CNY').strip().upper()
+        if len(value) != 3 or not value.isalpha():
+            raise forms.ValidationError('币种必须是三位字母代码')
+        return value

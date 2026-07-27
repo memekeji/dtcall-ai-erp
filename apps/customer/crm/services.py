@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import hashlib
 import re
+from uuid import uuid4
 from typing import Optional
 
 from django.contrib.auth import get_user_model
@@ -22,10 +23,13 @@ from apps.crm.models import (
     OpportunityStage,
     OpportunityStageHistory,
     OptimisticLockError,
+    Quote,
+    QuoteLine,
+    QuoteVersion,
     SalesActivity,
     SalesPipeline,
 )
-from apps.customer.models import Contact, Customer
+from apps.customer.models import Contact, Customer, CustomerContract, CustomerOrder
 from apps.department.models import Department
 
 from .events import publish_event
@@ -52,6 +56,10 @@ class LeadConversionError(LeadLifecycleError):
 
 class OpportunityLifecycleError(Exception):
     """Raised when a sales opportunity violates a lifecycle business rule."""
+
+
+class QuoteLifecycleError(Exception):
+    """Raised when a quote action violates the B2B revenue lifecycle."""
 
 
 @dataclass(frozen=True)
@@ -967,3 +975,324 @@ def opportunity_risk_signals(opportunity, *, now=None):
             'evidence': {},
         })
     return signals
+
+
+_QUOTE_MUTABLE_STATUS = 'draft'
+
+
+def _locked_quote(quote_id):
+    try:
+        return Quote.objects.select_for_update().select_related(
+            'opportunity', 'customer'
+        ).get(pk=quote_id, deleted_at__isnull=True)
+    except Quote.DoesNotExist as exc:
+        raise QuoteLifecycleError('报价单不存在或已删除') from exc
+
+
+def _quote_snapshot(quote):
+    """Build a JSON-safe immutable commercial snapshot for approval evidence."""
+    lines = list(QuoteLine.active.filter(quote_id=quote.id).order_by('line_no', 'id'))
+    return {
+        'quote_id': quote.id,
+        'quote_number': quote.quote_number,
+        'version_no': quote.version_no,
+        'opportunity_id': quote.opportunity_id,
+        'customer_id': quote.customer_id,
+        'currency': quote.currency,
+        'valid_until': quote.valid_until.isoformat() if quote.valid_until else None,
+        'subtotal': str(quote.subtotal),
+        'discount_amount': str(quote.discount_amount),
+        'tax_amount': str(quote.tax_amount),
+        'total_amount': str(quote.total_amount),
+        'terms': quote.terms,
+        'notes': quote.notes,
+        'lines': [
+            {
+                'line_no': line.line_no,
+                'product_name': line.product_name,
+                'product_code': line.product_code,
+                'spec': line.spec,
+                'unit': line.unit,
+                'quantity': str(line.quantity),
+                'unit_price': str(line.unit_price),
+                'cost_price': str(line.cost_price),
+                'discount_rate': str(line.discount_rate),
+                'tax_rate': str(line.tax_rate),
+                'subtotal': str(line.subtotal),
+                'discount_amount': str(line.discount_amount),
+                'tax_amount': str(line.tax_amount),
+                'line_total': str(line.line_total),
+            }
+            for line in lines
+        ],
+    }
+
+
+def _audit_quote(*, quote, actor, action, before_data=None, after_data=None):
+    CRMAuditLog.objects.create(
+        actor=actor,
+        object_type='crm.quote',
+        object_id=str(quote.id),
+        action=action,
+        before_data=before_data or {},
+        after_data=after_data or {},
+        source='crm.quote',
+    )
+
+
+def _decimal(value, field_name, *, default=None):
+    if value in (None, ''):
+        if default is not None:
+            return default
+        raise QuoteLifecycleError(f'{field_name}不能为空')
+    try:
+        return Decimal(str(value))
+    except Exception as exc:
+        raise QuoteLifecycleError(f'{field_name}必须是有效数字') from exc
+
+
+def create_quote(opportunity_id, *, actor, valid_until=None, currency='CNY', terms='', notes=''):
+    """Create a draft quote tied to a visible B2B opportunity."""
+    if not getattr(actor, 'pk', None):
+        raise QuoteLifecycleError('报价创建人必须是已保存的用户')
+    if valid_until is not None and not isinstance(valid_until, date):
+        raise QuoteLifecycleError('报价有效期格式无效')
+    currency = str(currency or 'CNY').upper().strip()
+    if len(currency) != 3 or not currency.isalpha():
+        raise QuoteLifecycleError('报价币种必须是三位字母代码')
+    with transaction.atomic():
+        opportunity = _locked_opportunity(opportunity_id)
+        quote = Quote.objects.create(
+            quote_number=f'CRM-Q-{opportunity.id}-{uuid4().hex[:12].upper()}',
+            opportunity=opportunity,
+            customer=opportunity.customer,
+            currency=currency,
+            valid_until=valid_until,
+            terms=_display_text(terms),
+            notes=_display_text(notes),
+            created_by=actor,
+        )
+        _audit_quote(
+            quote=quote, actor=actor, action='quote_created',
+            after_data={'opportunity_id': opportunity.id, 'customer_id': quote.customer_id},
+        )
+        publish_event(
+            event_type='quote.created', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.created:{quote.id}',
+            payload={'quote_id': quote.id, 'opportunity_id': opportunity.id},
+        )
+    return quote
+
+
+def add_quote_line(
+    quote_id, *, actor, product_name, quantity=Decimal('1.00'), unit_price=Decimal('0.00'),
+    cost_price=Decimal('0.00'), discount_rate=Decimal('0.00'), tax_rate=Decimal('0.00'),
+    product_code='', spec='', unit='', list_price=None,
+):
+    """Add a commercial line while the quote remains editable."""
+    if not getattr(actor, 'pk', None):
+        raise QuoteLifecycleError('报价操作人必须是已保存的用户')
+    product_name = _display_text(product_name)
+    if not product_name:
+        raise QuoteLifecycleError('报价产品名称不能为空')
+    quantity = _decimal(quantity, '数量')
+    unit_price = _decimal(unit_price, '成交单价')
+    cost_price = _decimal(cost_price, '成本单价', default=Decimal('0.00'))
+    discount_rate = _decimal(discount_rate, '折扣率', default=Decimal('0.00'))
+    tax_rate = _decimal(tax_rate, '税率', default=Decimal('0.00'))
+    list_price = _decimal(list_price, '目录单价', default=unit_price)
+    if quantity <= 0:
+        raise QuoteLifecycleError('数量必须大于零')
+    if min(unit_price, cost_price, list_price) < 0:
+        raise QuoteLifecycleError('报价金额不能小于零')
+    if not Decimal('0') <= discount_rate <= Decimal('100'):
+        raise QuoteLifecycleError('折扣率必须在 0 到 100 之间')
+    if not Decimal('0') <= tax_rate <= Decimal('100'):
+        raise QuoteLifecycleError('税率必须在 0 到 100 之间')
+    if unit_price < cost_price:
+        raise QuoteLifecycleError('成交单价不得低于成本单价')
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status != _QUOTE_MUTABLE_STATUS:
+            raise QuoteLifecycleError('已提交报价不允许修改报价明细')
+        line_no = (QuoteLine.active.filter(quote_id=quote.id).aggregate(
+            maximum=Max('line_no')
+        )['maximum'] or 0) + 1
+        line = QuoteLine.objects.create(
+            quote=quote, line_no=line_no, product_name=product_name,
+            product_code=_display_text(product_code), spec=_display_text(spec), unit=_display_text(unit),
+            quantity=quantity, unit_price=unit_price, list_price=list_price, cost_price=cost_price,
+            discount_rate=discount_rate, tax_rate=tax_rate,
+        )
+        quote.refresh_from_db()
+        _audit_quote(
+            quote=quote, actor=actor, action='quote_line_added',
+            after_data={'line_id': line.id, 'line_no': line.line_no, 'line_total': str(line.line_total)},
+        )
+    return line
+
+
+def submit_quote(quote_id, *, actor):
+    """Freeze the current quote into an append-only version and request approval."""
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status in ('submitted', 'approved', 'sent', 'accepted'):
+            return quote
+        if quote.status != _QUOTE_MUTABLE_STATUS:
+            raise QuoteLifecycleError('当前报价状态不能提交审批')
+        if quote.valid_until and quote.valid_until < date.today():
+            raise QuoteLifecycleError('已过有效期的报价不能提交')
+        if not QuoteLine.active.filter(quote_id=quote.id).exists():
+            raise QuoteLifecycleError('报价至少需要一条有效明细')
+        quote.refresh_from_db()
+        QuoteVersion.objects.create(
+            quote=quote, version_no=quote.version_no, snapshot=_quote_snapshot(quote),
+            created_by=actor, change_reason='提交审批',
+        )
+        quote.status = 'submitted'
+        quote.approval_status = 'pending'
+        quote.save(update_fields=['status', 'approval_status', 'updated_at'])
+        _audit_quote(quote=quote, actor=actor, action='quote_submitted', after_data={'version_no': quote.version_no})
+        publish_event(
+            event_type='quote.submitted', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.submitted:{quote.id}:v:{quote.version_no}',
+            payload={'quote_id': quote.id, 'version_no': quote.version_no, 'total_amount': str(quote.total_amount)},
+        )
+    return quote
+
+
+def approve_quote(quote_id, *, actor):
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status != 'submitted':
+            return quote
+        quote.status = 'approved'
+        quote.approval_status = 'approved'
+        quote.approved_by = actor
+        quote.save(update_fields=['status', 'approval_status', 'approved_by', 'updated_at'])
+        _audit_quote(quote=quote, actor=actor, action='quote_approved', after_data={'approved_by': getattr(actor, 'id', None)})
+        publish_event(
+            event_type='quote.approved', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.approved:{quote.id}:v:{quote.version_no}',
+            payload={'quote_id': quote.id, 'version_no': quote.version_no},
+        )
+    return quote
+
+
+def reject_quote(quote_id, *, actor, reason):
+    reason = _display_text(reason)
+    if not reason:
+        raise QuoteLifecycleError('驳回报价必须填写原因')
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status != 'submitted':
+            return quote
+        quote.status = 'rejected'
+        quote.approval_status = 'rejected'
+        quote.notes = '\n'.join(filter(None, [quote.notes, f'审批驳回：{reason}']))
+        quote.save(update_fields=['status', 'approval_status', 'notes', 'updated_at'])
+        _audit_quote(quote=quote, actor=actor, action='quote_rejected', after_data={'reason': reason})
+        publish_event(
+            event_type='quote.rejected', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.rejected:{quote.id}:v:{quote.version_no}',
+            payload={'quote_id': quote.id, 'reason': reason},
+        )
+    return quote
+
+
+def revise_rejected_quote(quote_id, *, actor):
+    """Open a new editable commercial version without altering the rejected snapshot."""
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status != 'rejected':
+            raise QuoteLifecycleError('只有已驳回报价才能创建修订版本')
+        previous_version = quote.version_no
+        quote.version_no += 1
+        quote.status = _QUOTE_MUTABLE_STATUS
+        quote.approval_status = 'pending'
+        quote.approved_by = None
+        quote.save(update_fields=[
+            'version_no', 'status', 'approval_status', 'approved_by', 'updated_at',
+        ])
+        _audit_quote(
+            quote=quote, actor=actor, action='quote_revision_created',
+            before_data={'version_no': previous_version},
+            after_data={'version_no': quote.version_no},
+        )
+        publish_event(
+            event_type='quote.revision_created', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.revision_created:{quote.id}:v:{quote.version_no}',
+            payload={'quote_id': quote.id, 'previous_version_no': previous_version, 'version_no': quote.version_no},
+        )
+    return quote
+
+
+def accept_quote(quote_id, *, actor):
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status == 'accepted':
+            return quote
+        if quote.status != 'approved' or quote.approval_status != 'approved':
+            raise QuoteLifecycleError('只有已审批报价才能被客户接受')
+        if quote.valid_until and quote.valid_until < date.today():
+            raise QuoteLifecycleError('已过有效期的报价不能被客户接受')
+        quote.status = 'accepted'
+        quote.accepted_at = timezone.now()
+        quote.save(update_fields=['status', 'accepted_at', 'updated_at'])
+        _audit_quote(quote=quote, actor=actor, action='quote_accepted', after_data={'accepted_at': quote.accepted_at.isoformat()})
+        publish_event(
+            event_type='quote.accepted', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.accepted:{quote.id}:v:{quote.version_no}',
+            payload={'quote_id': quote.id, 'total_amount': str(quote.total_amount)},
+        )
+    return quote
+
+
+def convert_accepted_quote(quote_id, *, actor):
+    """Materialize a single deterministic contract and order for an accepted quote."""
+    with transaction.atomic():
+        quote = _locked_quote(quote_id)
+        if quote.status != 'accepted':
+            raise QuoteLifecycleError('只有已接受报价才能转化合同和订单')
+        reference = f'CRM-Q-{quote.id}'
+        contract, contract_created = CustomerContract.objects.get_or_create(
+            contract_number=reference,
+            defaults={
+                'customer': quote.customer,
+                'name': f'{quote.opportunity.name}报价转化合同',
+                'amount': quote.total_amount,
+                'sign_date': date.today(),
+                'status': 'approved',
+                'contract_type': 'sales',
+                'description': f'由报价单 {quote.quote_number} 自动转化',
+                'create_user': actor,
+                'auto_generated': True,
+            },
+        )
+        order, order_created = CustomerOrder.objects.get_or_create(
+            order_number=reference,
+            defaults={
+                'customer': quote.customer,
+                'contract': contract,
+                'product_name': quote.opportunity.name,
+                'amount': quote.total_amount,
+                'order_date': date.today(),
+                'status': 'confirmed',
+                'description': f'由报价单 {quote.quote_number} 自动转化',
+                'create_user': actor,
+                'auto_generated': True,
+            },
+        )
+        _audit_quote(
+            quote=quote, actor=actor, action='quote_converted',
+            after_data={
+                'contract_id': contract.id, 'order_id': order.id,
+                'contract_created': contract_created, 'order_created': order_created,
+            },
+        )
+        publish_event(
+            event_type='quote.converted', aggregate_type='crm.quote', aggregate_id=str(quote.id),
+            idempotency_key=f'quote.converted:{quote.id}',
+            payload={'quote_id': quote.id, 'contract_id': contract.id, 'order_id': order.id},
+        )
+    return contract, order

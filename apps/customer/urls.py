@@ -30,6 +30,16 @@ urlpatterns = [
     path('crm/activities/', crm_views.crm_activity_create, name='crm_activity_create'),
     path('crm/tasks/', crm_views.crm_task_create, name='crm_task_create'),
     path('crm/tasks/<int:pk>/complete/', crm_views.crm_task_complete, name='crm_task_complete'),
+    path('crm/quotes/', crm_views.crm_quote_list, name='crm_quote_list'),
+    path('crm/quotes/create/', crm_views.crm_quote_create, name='crm_quote_create'),
+    path('crm/quotes/<int:pk>/', crm_views.crm_quote_detail, name='crm_quote_detail'),
+    path('crm/quotes/<int:pk>/lines/', crm_views.crm_quote_add_line, name='crm_quote_add_line'),
+    path('crm/quotes/<int:pk>/submit/', crm_views.crm_quote_submit, name='crm_quote_submit'),
+    path('crm/quotes/<int:pk>/approve/', crm_views.crm_quote_approve, name='crm_quote_approve'),
+    path('crm/quotes/<int:pk>/reject/', crm_views.crm_quote_reject, name='crm_quote_reject'),
+    path('crm/quotes/<int:pk>/revise/', crm_views.crm_quote_revise, name='crm_quote_revise'),
+    path('crm/quotes/<int:pk>/accept/', crm_views.crm_quote_accept, name='crm_quote_accept'),
+    path('crm/quotes/<int:pk>/convert/', crm_views.crm_quote_convert, name='crm_quote_convert'),
 
     # 客户管理路由
     path('', views.CustomerListView.as_view(), name='customer_list'),

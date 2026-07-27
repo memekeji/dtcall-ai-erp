@@ -1073,6 +1073,12 @@ class QuoteLine(CRMSoftDeleteModel):
 
     def save(self, *args, **kwargs):
         database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        if self.quote_id:
+            quote_status = Quote.objects.using(database).filter(pk=self.quote_id).values_list(
+                'status', flat=True
+            ).first()
+            if quote_status and quote_status != 'draft':
+                raise CRMImmutableError('已提交报价不允许修改报价明细')
         old_quote_id = None
         if not self._state.adding:
             old_quote_id = type(self)._base_manager.using(database).filter(
@@ -1099,6 +1105,11 @@ class QuoteLine(CRMSoftDeleteModel):
     def delete(self, *args, **kwargs):
         database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
         quote_id = self.quote_id
+        quote_status = Quote.objects.using(database).filter(pk=quote_id).values_list(
+            'status', flat=True
+        ).first()
+        if quote_status and quote_status != 'draft':
+            raise CRMImmutableError('已提交报价不允许修改报价明细')
         with transaction.atomic(using=database):
             Quote._lock_for_totals({quote_id}, using=database)
             result = super().delete(*args, **kwargs)

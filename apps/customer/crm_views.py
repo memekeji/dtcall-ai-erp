@@ -18,6 +18,7 @@ from apps.crm.models import (
     Lead,
     Opportunity,
     OpportunityStage,
+    Quote,
     SalesActivity,
     SalesPipeline,
     SalesTask,
@@ -31,14 +32,23 @@ from .crm.permissions import lead_scope, opportunity_scope
 from .crm.services import (
     LeadLifecycleError,
     OpportunityLifecycleError,
+    QuoteLifecycleError,
+    accept_quote,
+    add_quote_line,
+    approve_quote,
     assign_lead,
     change_lead_status,
+    convert_accepted_quote,
     convert_lead,
+    create_quote,
     find_lead_duplicates,
     opportunity_risk_signals,
+    reject_quote,
+    revise_rejected_quote,
+    submit_quote,
     transition_opportunity,
 )
-from .crm_forms import LeadForm
+from .crm_forms import LeadForm, QuoteForm
 
 
 User = get_user_model()
@@ -470,6 +480,38 @@ def _task_scope(user):
     return SalesTask.active.filter(Q(owner_id=user.id) | Q(opportunity_id__in=visible_opportunity_ids)).distinct()
 
 
+def _quote_scope(user):
+    return Quote.active.filter(opportunity__in=opportunity_scope(user))
+
+
+def _scoped_quote_or_404(user, quote_id, *, lock=False):
+    queryset = _quote_scope(user).select_related('opportunity', 'customer', 'created_by', 'approved_by')
+    if lock:
+        queryset = queryset.select_for_update()
+    quote = queryset.filter(pk=quote_id).first()
+    if quote is None:
+        raise Http404('报价不存在或无权访问')
+    return quote
+
+
+def _serialize_quote(quote):
+    return {
+        'id': quote.id,
+        'quote_number': quote.quote_number,
+        'opportunity_id': quote.opportunity_id,
+        'opportunity_name': quote.opportunity.name,
+        'customer_id': quote.customer_id,
+        'customer_name': quote.customer.name,
+        'status': quote.status,
+        'status_label': quote.get_status_display(),
+        'approval_status': quote.approval_status,
+        'currency': quote.currency,
+        'total_amount': str(quote.total_amount),
+        'valid_until': quote.valid_until.isoformat() if quote.valid_until else '',
+        'created_at': quote.created_at.strftime('%Y-%m-%d %H:%M'),
+    }
+
+
 def _record_activity_audit(*, actor, action, object_id, after_data):
     CRMAuditLog.objects.create(
         actor=actor,
@@ -780,3 +822,140 @@ def crm_task_complete(request, pk):
                 payload={'task_id': task.id, 'opportunity_id': task.opportunity_id},
             )
     return JsonResponse({'code': 0, 'message': '任务已完成', 'data': {'id': task.id, 'status': task.status}})
+
+
+@login_required
+@require_GET
+def crm_quote_list(request):
+    quotes = _quote_scope(request.user).select_related('opportunity', 'customer').order_by('-created_at')
+    status = request.GET.get('status', '').strip()
+    if status in dict(Quote.STATUS_CHOICES):
+        quotes = quotes.filter(status=status)
+    return render(request, 'customer/crm/quote_list.html', {
+        'quotes': quotes[:200],
+        'quote_statuses': Quote.STATUS_CHOICES,
+        'selected_status': status,
+        'opportunities': opportunity_scope(request.user).select_related('customer').order_by('-updated_at')[:100],
+    })
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def crm_quote_create(request):
+    if request.method == 'GET':
+        return render(request, 'customer/crm/quote_form.html', {
+            'form': QuoteForm(),
+            'opportunities': opportunity_scope(request.user).select_related('customer').order_by('-updated_at')[:100],
+            'selected_opportunity_id': request.GET.get('opportunity_id', ''),
+        })
+    form = QuoteForm(request.POST)
+    try:
+        opportunity_id = _parse_positive_int(request.POST.get('opportunity_id'), 'opportunity_id')
+        _scoped_opportunity_or_404(request.user, opportunity_id)
+    except (ValueError, Http404) as exc:
+        return _json_error(str(exc), status=404 if isinstance(exc, Http404) else 400)
+    if not form.is_valid():
+        return _json_error('请检查表单内容', errors=_form_errors(form))
+    try:
+        quote = create_quote(
+            opportunity_id, actor=request.user, valid_until=form.cleaned_data['valid_until'],
+            currency=form.cleaned_data['currency'], terms=form.cleaned_data['terms'], notes=form.cleaned_data['notes'],
+        )
+    except QuoteLifecycleError as exc:
+        return _json_error(str(exc))
+    return JsonResponse({'code': 0, 'message': '报价草稿已创建', 'data': {'id': quote.id}}, status=201)
+
+
+@login_required
+@require_GET
+def crm_quote_detail(request, pk):
+    quote = _scoped_quote_or_404(request.user, pk)
+    return render(request, 'customer/crm/quote_detail.html', {
+        'quote': quote,
+        'lines': quote.lines.filter(deleted_at__isnull=True).order_by('line_no', 'id'),
+        'versions': quote.versions.select_related('created_by').all(),
+        'audit_logs': CRMAuditLog.objects.filter(
+            object_type='crm.quote', object_id=str(quote.id)
+        ).select_related('actor')[:50],
+    })
+
+
+@login_required
+@require_POST
+def crm_quote_add_line(request, pk):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    try:
+        _scoped_quote_or_404(request.user, pk)
+        line = add_quote_line(pk, actor=request.user, **data)
+    except Http404:
+        return _json_error('报价不存在或无权访问', status=404)
+    except (QuoteLifecycleError, TypeError, ValueError) as exc:
+        return _json_error(str(exc))
+    return JsonResponse({'code': 0, 'message': '报价明细已添加', 'data': {'id': line.id, 'line_total': str(line.line_total)}}, status=201)
+
+
+def _quote_action_response(request, pk, action):
+    try:
+        _scoped_quote_or_404(request.user, pk)
+        if action == 'submit':
+            quote = submit_quote(pk, actor=request.user)
+            return JsonResponse({'code': 0, 'message': '报价已提交审批', 'data': _serialize_quote(quote)})
+        if action == 'approve':
+            quote = approve_quote(pk, actor=request.user)
+            return JsonResponse({'code': 0, 'message': '报价已审批', 'data': _serialize_quote(quote)})
+        if action == 'reject':
+            data, error = _parse_json(request)
+            if error:
+                return error
+            quote = reject_quote(pk, actor=request.user, reason=data.get('reason', ''))
+            return JsonResponse({'code': 0, 'message': '报价已驳回', 'data': _serialize_quote(quote)})
+        if action == 'accept':
+            quote = accept_quote(pk, actor=request.user)
+            return JsonResponse({'code': 0, 'message': '客户接受状态已记录', 'data': _serialize_quote(quote)})
+        if action == 'revise':
+            quote = revise_rejected_quote(pk, actor=request.user)
+            return JsonResponse({'code': 0, 'message': '已创建新的报价修订版本', 'data': _serialize_quote(quote)})
+        contract, order = convert_accepted_quote(pk, actor=request.user)
+        return JsonResponse({'code': 0, 'message': '已转化合同和订单', 'data': {'contract_id': contract.id, 'order_id': order.id}})
+    except Http404:
+        return _json_error('报价不存在或无权访问', status=404)
+    except QuoteLifecycleError as exc:
+        return _json_error(str(exc))
+
+
+@login_required
+@require_POST
+def crm_quote_submit(request, pk):
+    return _quote_action_response(request, pk, 'submit')
+
+
+@login_required
+@require_POST
+def crm_quote_approve(request, pk):
+    return _quote_action_response(request, pk, 'approve')
+
+
+@login_required
+@require_POST
+def crm_quote_reject(request, pk):
+    return _quote_action_response(request, pk, 'reject')
+
+
+@login_required
+@require_POST
+def crm_quote_accept(request, pk):
+    return _quote_action_response(request, pk, 'accept')
+
+
+@login_required
+@require_POST
+def crm_quote_revise(request, pk):
+    return _quote_action_response(request, pk, 'revise')
+
+
+@login_required
+@require_POST
+def crm_quote_convert(request, pk):
+    return _quote_action_response(request, pk, 'convert')
