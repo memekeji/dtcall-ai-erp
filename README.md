@@ -323,7 +323,19 @@ ONLYOFFICE_CALLBACK_BASE_URL=https://erp.example.com
 }
 ```
 
-`docker-compose.yml` 已包含 `onlyoffice` 服务；手工 Linux 部署请参考：
+基础容器默认不启动 ONLYOFFICE：
+
+```bash
+docker compose up -d
+```
+
+启用 ONLYOFFICE 时，先设置 `ONLYOFFICE_JWT_SECRET`，再使用唯一的 override 命令：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d
+```
+
+ONLYOFFICE 仅绑定宿主机 `127.0.0.1`；手工 Linux 部署请参考：
 
 - [ONLYOFFICE Manual Linux Deployment](</E:/研发/dtcall/docs/deployment/onlyoffice-manual-linux.md>)
 - [Nginx Example](</E:/研发/dtcall/docs/deployment/onlyoffice-nginx.conf.example>)

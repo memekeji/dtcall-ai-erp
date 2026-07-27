@@ -257,7 +257,6 @@ class InfrastructureContractTests(SimpleTestCase):
             'web',
             'worker',
             'beat',
-            'onlyoffice',
             'ai-orchestrator',
             'project-risk-refresh',
         ):
@@ -347,9 +346,7 @@ class InfrastructureContractTests(SimpleTestCase):
         compose = self.load_yaml('docker-compose.yml')
         services = compose['services']
 
-        self.assertEqual(services['onlyoffice']['profiles'], ['onlyoffice'])
-        self.assertTrue(services['onlyoffice']['ports'][0].startswith('127.0.0.1:'))
-        self.assertNotIn('onlyoffice', services['web']['depends_on'])
+        self.assertNotIn('onlyoffice', services)
         self.assertEqual(
             services['web']['environment']['ONLYOFFICE_ENABLED'],
             '${ONLYOFFICE_ENABLED:-false}',
@@ -364,6 +361,75 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertEqual(dtcall_settings._resolve_onlyoffice_jwt_secret(False, ''), '')
         with self.assertRaises(ImproperlyConfigured):
             dtcall_settings._resolve_onlyoffice_jwt_secret(True, '')
+
+    def test_onlyoffice_override_closes_enabled_web_configuration(self):
+        override = self.load_yaml('docker-compose.onlyoffice.yml')
+        services = override['services']
+
+        self.assertIn('onlyoffice', services)
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_ENABLED'],
+            'true',
+        )
+        self.assertIn(
+            '${ONLYOFFICE_JWT_SECRET:?',
+            services['web']['environment']['ONLYOFFICE_JWT_SECRET'],
+        )
+        self.assertIn(
+            '${ONLYOFFICE_JWT_SECRET:?',
+            services['onlyoffice']['environment']['JWT_SECRET'],
+        )
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_JWT_SECRET'],
+            services['onlyoffice']['environment']['JWT_SECRET'],
+        )
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_SERVER_URL'],
+            '${ONLYOFFICE_SERVER_URL:-http://onlyoffice}',
+        )
+        self.assertEqual(
+            services['onlyoffice']['ports'][0].split(':', 1)[0],
+            '127.0.0.1',
+        )
+        self.assertEqual(
+            services['web']['depends_on']['onlyoffice']['condition'],
+            'service_started',
+        )
+
+    def test_ci_runs_real_docker_smoke_and_docs_define_compose_modes(self):
+        workflow = self.load_yaml('.github/workflows/ci.yml')
+        commands = '\n'.join(
+            step.get('run', '')
+            for job in workflow['jobs'].values()
+            for step in job.get('steps', [])
+        )
+        self.assertIn('scripts/ci/docker_smoke.sh', commands)
+
+        smoke = self.read_project_file('scripts/ci/docker_smoke.sh')
+        self.assertIn('trap cleanup EXIT', smoke)
+        self.assertIn('docker build', smoke)
+        self.assertIn('docker image inspect', smoke)
+        self.assertIn('collectstatic', smoke)
+        self.assertIn('docker compose', smoke)
+        self.assertIn('run --no-deps', smoke)
+        self.assertIn('docker top', smoke)
+        self.assertIn('DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1', smoke)
+        self.assertGreaterEqual(
+            smoke.count('--env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY"'),
+            2,
+        )
+
+        docs = self.read_project_file('docs/deployment/docker-compose.md')
+        self.assertIn('docker compose up -d', docs)
+        self.assertIn(
+            'docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d',
+            docs,
+        )
+        env_example = self.read_project_file('.env.example')
+        self.assertIn(
+            'docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d',
+            env_example,
+        )
 
     def test_whitenoise_and_celery_timezone_are_configured(self):
         self.assertIn(

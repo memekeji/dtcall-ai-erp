@@ -48,6 +48,13 @@ jobs:
         if result.returncode != 23:
             raise SystemExit(f'entrypoint returned {result.returncode}, expected 23')
         PY
+
+    - name: Run Docker smoke checks
+      env:
+        DJANGO_SECRET_KEY: ci-docker-smoke-secret
+        POSTGRES_PASSWORD: ci-postgres-password
+        REDIS_PASSWORD: ci-redis-password
+      run: bash scripts/ci/docker_smoke.sh
         
     - name: AI Code Quality Audit
       run: |

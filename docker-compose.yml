@@ -90,7 +90,7 @@ services:
       - '${APP_PORT:-8000}:${APP_PORT:-8000}'
     environment:
       <<: *django-environment
-      ONLYOFFICE_SERVER_URL: ${ONLYOFFICE_SERVER_URL:-http://onlyoffice}
+      ONLYOFFICE_SERVER_URL: ${ONLYOFFICE_SERVER_URL:-}
       ONLYOFFICE_PUBLIC_PATH: ${ONLYOFFICE_PUBLIC_PATH:-/office/}
       ONLYOFFICE_JWT_HEADER: ${ONLYOFFICE_JWT_HEADER:-Authorization}
       ONLYOFFICE_VERIFY_SSL: ${ONLYOFFICE_VERIFY_SSL:-false}
@@ -123,21 +123,6 @@ services:
     depends_on: *app-depends-on
     restart: unless-stopped
 
-  onlyoffice:
-    profiles: ['onlyoffice']
-    image: onlyoffice/documentserver:latest
-    ports:
-      - '127.0.0.1:${ONLYOFFICE_PORT:-8082}:80'
-    environment:
-      JWT_ENABLED: 'true'
-      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
-      JWT_HEADER: ${ONLYOFFICE_JWT_HEADER:-Authorization}
-    volumes:
-      - onlyoffice_data:/var/www/onlyoffice/Data
-      - onlyoffice_logs:/var/log/onlyoffice
-      - onlyoffice_lib:/var/lib/onlyoffice
-    restart: unless-stopped
-
   ai-orchestrator:
     build: .
     command: ['python', 'manage.py', 'run_ai_orchestrator']
@@ -164,6 +149,3 @@ volumes:
   postgres_data:
   redis_data:
   staticfiles:
-  onlyoffice_data:
-  onlyoffice_logs:
-  onlyoffice_lib:

@@ -1,0 +1,21 @@
+# Docker Compose 部署
+
+## 基础启动
+
+基础 Compose 不启动 ONLYOFFICE，也不要求 `ONLYOFFICE_JWT_SECRET`。先在 `.env` 中填写 Django、PostgreSQL 和 Redis 密钥，然后执行：
+
+```bash
+docker compose up -d
+```
+
+基础服务包含数据库迁移和一次性静态资源收集，Web、Worker 和 Beat 会等待这两个步骤成功。
+
+## 可选 ONLYOFFICE
+
+ONLYOFFICE 使用独立 override 文件。启用前在 `.env` 中设置非空的 `ONLYOFFICE_JWT_SECRET`；Web 会使用 Docker 内部地址 `http://onlyoffice`，服务端口仅绑定宿主机 `127.0.0.1`。唯一的启用命令是：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d
+```
+
+不要只使用基础命令启用 ONLYOFFICE，也不要把 OnlyOffice 服务配置复制回基础 Compose。
