@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import yaml
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase
 from django.urls import NoReverseMatch, get_resolver, reverse
 
@@ -256,6 +257,12 @@ class InfrastructureContractTests(SimpleTestCase):
 
 
 class DatabaseConfigurationTests(SimpleTestCase):
+    def test_missing_secret_key_is_rejected_outside_testing(self):
+        from dtcall import settings as dtcall_settings
+
+        with self.assertRaises(ImproperlyConfigured):
+            dtcall_settings._resolve_secret_key('')
+
     def test_missing_database_environment_uses_dummy_backend(self):
         from dtcall import settings as dtcall_settings
 

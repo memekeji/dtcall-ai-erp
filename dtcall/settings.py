@@ -68,6 +68,15 @@ def _env_list(name, default=None):
     return [item.strip() for item in value.split(',') if item.strip()]
 
 
+def _resolve_secret_key(value):
+    secret_key = (value or '').strip()
+    if not secret_key:
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY must be set for every Django process'
+        )
+    return secret_key
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -76,12 +85,7 @@ DEBUG = _env_bool('DEBUG', True)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # 使用环境变量存储 SECRET_KEY，生产环境必须设置此环境变量
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '').strip()
-if not SECRET_KEY:
-    if DEBUG:
-        SECRET_KEY = 'django-insecure-fallback-key-for-development-only'
-    else:
-        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DEBUG=False')
+SECRET_KEY = _resolve_secret_key(os.environ.get('DJANGO_SECRET_KEY'))
 
 # 域名和网络配置
 # 允许访问的主机名/IP列表

@@ -13,6 +13,7 @@ jobs:
       DATABASE_ENGINE: sqlite
       DATABASE_NAME: ci.sqlite3
       CSRF_TRUSTED_ORIGINS: http://localhost
+      DJANGO_SECRET_KEY: test-only-django-secret-key
     steps:
     - uses: actions/checkout@v3
     
