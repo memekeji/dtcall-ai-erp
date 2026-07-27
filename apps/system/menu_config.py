@@ -1686,7 +1686,14 @@ system_menus = {
         "pid_id": 1400,
         "sort": 4,
         "status": 1
-    }
+    },
+    12530: {"id": 12530, "title": "CRM工作台", "src": "/customer/crm/workbench/", "pid_id": 1187, "sort": 69, "status": 1},
+    12531: {"id": 12531, "title": "销售线索", "src": "/customer/crm/leads/", "pid_id": 1187, "sort": 70, "status": 1},
+    12532: {"id": 12532, "title": "商机管道", "src": "/customer/crm/opportunities/", "pid_id": 1187, "sort": 71, "status": 1},
+    12533: {"id": 12533, "title": "活动与任务", "src": "/customer/crm/activities-tasks/", "pid_id": 1187, "sort": 72, "status": 1},
+    12534: {"id": 12534, "title": "报价管理", "src": "/customer/crm/quotes/", "pid_id": 1187, "sort": 73, "status": 1},
+    12535: {"id": 12535, "title": "销售驾驶舱", "src": "/customer/crm/dashboard/", "pid_id": 1187, "sort": 74, "status": 1},
+    12536: {"id": 12536, "title": "销售预测", "src": "/customer/crm/forecast/", "pid_id": 1187, "sort": 75, "status": 1}
 }
 
 # 菜单树结构
