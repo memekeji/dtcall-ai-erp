@@ -4,11 +4,74 @@
 
 **Goal:** Upgrade the existing customer module into a complete privately deployed B2B CRM covering leads, opportunities, activities, quotes, automation, forecasting, AI assistance, integrations, migration, and regression testing.
 
-**Architecture:** Keep `Customer` as the enterprise account master and add isolated CRM domain models in `apps/customer/crm_models.py`, imported by `apps/customer/models.py` for Django registration. Put business rules in `apps/customer/crm/` services, keep HTML/Layui delivery consistent with the existing project, and connect cross-module behavior through persisted `CRMEvent` records rather than direct view coupling.
+**Architecture:** Keep `customer.Customer` as the enterprise account master and create an independent `apps/crm` Django application for leads, opportunities, activities, quotes, automation, forecasting, and CRM pages. Connect cross-module behavior through a PostgreSQL transactional outbox, process it with Redis/Celery workers, keep legacy customer URLs as compatibility entry points, and use the existing Layui interaction patterns.
 
-**Tech Stack:** Django 5.2, Django ORM, Django REST Framework where already used, Layui templates, PostgreSQL/MySQL-compatible migrations, Django management-command workers, Redis-backed cache/channels when configured, and Django `TestCase`.
+**Tech Stack:** Django 5.2, Django ORM, Django REST Framework where already used, Layui templates, PostgreSQL 14+ for production, SQLite for fast tests, Redis, Celery/Beat, ASGI/Channels, and Django `TestCase`.
 
 ---
+
+## Execution Amendments
+
+Repository review after the plan was approved found deployment and ownership constraints that supersede some paths below:
+
+- New CRM domain files live under `apps/crm/`, not `apps/customer/crm_models.py` or `apps/customer/crm/`.
+- New CRM tests live under `apps/crm/tests/`; add package initializers so Django discovery is stable on Windows.
+- `apps/customer` changes are limited to permission hardening, customer 360 integration, legacy URL compatibility, and historical data adapters.
+- PostgreSQL is the only supported production database. MySQL compatibility is not a release requirement; SQLite remains a test backend.
+- Task 0 below is mandatory before Task 1 because the current CI and container entrypoint do not reliably run tests, migrations, ASGI, or sidecars.
+
+### Task 0: Test and private-deployment baseline
+
+**Files:**
+- Modify: `.github/workflows/ci.yml`
+- Create: `.dockerignore`
+- Modify: `Dockerfile`
+- Modify: `docker-entrypoint.sh`
+- Modify: `docker-compose.yml`
+- Modify: `requirements.txt`
+- Create: `dtcall/celery.py`
+- Modify: `dtcall/__init__.py`
+- Modify: `dtcall/tests.py`
+
+**Step 1: Write failing infrastructure tests**
+
+Add static contract tests proving that CI runs real Django checks/tests, the entrypoint executes supplied commands, migration failures stop startup, ASGI is used for WebSocket-capable deployment, Compose has separate migration/web/worker/beat services with health dependencies, sensitive paths are excluded from Docker context, and required runtime packages are pinned.
+
+**Step 2: Verify RED**
+
+Run: `python manage.py test dtcall.tests -v 2`
+
+Expected: the new deployment contract tests FAIL against the current files.
+
+**Step 3: Implement the production baseline**
+
+Use a command-aware entrypoint, fail-fast migration job, ASGI server, Celery application, Redis-backed worker/beat services, PostgreSQL client tools, health checks, and a restrictive `.dockerignore`. Do not auto-run migrations from every Web or Worker container.
+
+**Step 4: Verify GREEN**
+
+Run: `python manage.py test dtcall.tests -v 2`
+
+Run: `python manage.py check`
+
+Expected: infrastructure contract tests PASS and Django reports no issues.
+
+**Step 5: Commit**
+
+Run: `git add .github/workflows/ci.yml .dockerignore Dockerfile docker-entrypoint.sh docker-compose.yml requirements.txt dtcall/celery.py dtcall/__init__.py dtcall/tests.py`
+
+Run: `git commit -m "加固CRM测试与私有化运行底座"`
+
+### Path mapping for Tasks 1-15
+
+- `apps/customer/crm_models.py` -> `apps/crm/models.py`
+- `apps/customer/crm/` -> `apps/crm/services/`
+- `apps/customer/crm_forms.py` -> `apps/crm/forms.py`
+- `apps/customer/crm_views.py` -> `apps/crm/views.py`
+- CRM-owned additions in `apps/customer/urls.py` -> `apps/crm/urls.py`, with compatibility redirects kept in customer URLs
+- `templates/customer/crm/` -> `templates/crm/`
+- `apps/customer/tests_crm_*.py` -> corresponding modules under `apps/crm/tests/`
+- CRM management commands -> `apps/crm/management/commands/`
+
 
 ### Task 1: CRM domain model foundation
 
