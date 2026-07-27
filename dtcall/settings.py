@@ -162,6 +162,7 @@ INSTALLED_APPS = [
     'apps.user.apps.UserConfig',
     'apps.customer',
     'apps.finance',
+    'apps.payroll.apps.PayrollConfig',
     'apps.common',
     'apps.contract',
     'apps.enterprise',

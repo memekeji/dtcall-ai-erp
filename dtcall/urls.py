@@ -47,6 +47,8 @@ urlpatterns = [
     path('customer/', include('apps.customer.urls', namespace='customer')),
     # 财务模块
     path('finance/', include('apps.finance.urls', namespace='finance')),
+    # 薪资模块
+    path('payroll/', include('apps.payroll.urls', namespace='payroll')),
     # 财务模块 - adm前缀（兼容旧路径）
     path('adm/finance/', include('apps.finance.urls', namespace='adm_finance')),
     # 生产模块

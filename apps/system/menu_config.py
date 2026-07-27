@@ -151,6 +151,14 @@ system_menus = {
         "sort": 16,
         "status": 1
     },
+    1422: {
+        "id": 1422,
+        "title": "薪资管理",
+        "src": "/payroll/",
+        "pid_id": 1107,
+        "sort": 17,
+        "status": 1
+    },
 
 
     1416: {
@@ -158,7 +166,7 @@ system_menus = {
         "title": "招聘仪表盘",
         "src": "/hrbp/dashboard/",
         "pid_id": 1107,
-        "sort": 17,
+        "sort": 18,
         "status": 1
     },
     1417: {
@@ -166,7 +174,7 @@ system_menus = {
         "title": "候选人筛选",
         "src": "/hrbp/screening/",
         "pid_id": 1107,
-        "sort": 18,
+        "sort": 19,
         "status": 1
     },
     1418: {
@@ -174,7 +182,7 @@ system_menus = {
         "title": "面试管理",
         "src": "/hrbp/interviews/",
         "pid_id": 1107,
-        "sort": 19,
+        "sort": 20,
         "status": 1
     },
     1419: {
@@ -182,7 +190,7 @@ system_menus = {
         "title": "在线考核",
         "src": "/hrbp/exams/",
         "pid_id": 1107,
-        "sort": 20,
+        "sort": 21,
         "status": 1
     },
     1420: {
@@ -190,7 +198,7 @@ system_menus = {
         "title": "入职管理",
         "src": "/hrbp/onboarding/",
         "pid_id": 1107,
-        "sort": 21,
+        "sort": 22,
         "status": 1
     },
     1421: {
@@ -198,7 +206,7 @@ system_menus = {
         "title": "流程配置",
         "src": "/hrbp/config/",
         "pid_id": 1107,
-        "sort": 22,
+        "sort": 23,
         "status": 1
     },
 
