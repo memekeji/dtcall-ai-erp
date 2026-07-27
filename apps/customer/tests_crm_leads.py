@@ -8,7 +8,15 @@ from django.db.transaction import TransactionManagementError
 from django.test import TestCase
 from django.utils import timezone
 
-from apps.crm.models import CRMAuditLog, Lead, Opportunity, OpportunityStage, SalesPipeline
+from apps.crm.models import (
+    CRMAuditLog,
+    CRMEvent,
+    Lead,
+    Opportunity,
+    OpportunityStage,
+    OpportunityStageHistory,
+    SalesPipeline,
+)
 from apps.customer.models import Contact, Customer
 from apps.department.models import Department
 
@@ -299,6 +307,15 @@ class CRMLeadLifecycleServiceTests(TestCase):
         self.assertEqual(result.opportunity.department_id, self.department.id if result.lead.department_id else None)
         self.assertEqual(result.opportunity.pipeline_id, self.pipeline.id)
         self.assertEqual(result.opportunity.stage_id, self.stage.id)
+        self.assertTrue(OpportunityStageHistory.objects.filter(
+            opportunity=result.opportunity, from_stage=None, to_stage=self.stage,
+        ).exists())
+        self.assertTrue(CRMEvent.objects.filter(
+            event_type='opportunity.created', aggregate_id=str(result.opportunity.id),
+        ).exists())
+        self.assertTrue(CRMAuditLog.objects.filter(
+            action='opportunity_created', object_id=str(result.opportunity.id),
+        ).exists())
 
     def test_conversion_rolls_back_every_write_when_opportunity_creation_fails(self):
         from apps.customer.crm.services import InitialOpportunity, convert_lead

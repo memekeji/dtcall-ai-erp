@@ -1,9 +1,13 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from apps.crm.models import (
@@ -15,6 +19,8 @@ from apps.crm.models import (
     OpportunityProduct,
     OpportunityStage,
     OpportunityStageHistory,
+    CRMImmutableError,
+    OptimisticLockError,
     SalesActivity,
     SalesPipeline,
 )
@@ -122,6 +128,55 @@ class CRMOpportunityServiceTests(TestCase):
         with self.assertRaises(OpportunityLifecycleError):
             self.create_opportunity(primary_contact=self.other_contact)
 
+    def test_create_opportunity_allows_no_department_but_rejects_inactive_owner_and_department(self):
+        from apps.customer.crm.services import OpportunityLifecycleError
+
+        without_department = self.create_opportunity(name='无部门商机', department=None)
+        self.assertIsNone(without_department.department_id)
+
+        self.owner.status = 0
+        self.owner.save(update_fields=['status'])
+        with self.assertRaises(OpportunityLifecycleError):
+            self.create_opportunity(name='停用负责人商机')
+        self.owner.status = 1
+        self.owner.save(update_fields=['status'])
+
+        self.department.status = 0
+        self.department.save(update_fields=['status'])
+        with self.assertRaises(OpportunityLifecycleError):
+            self.create_opportunity(name='停用部门商机')
+
+    def test_direct_save_cannot_change_opportunity_stage(self):
+        opportunity = self.create_opportunity()
+        opportunity.stage = self.proposal
+
+        with self.assertRaises(CRMImmutableError):
+            opportunity.save()
+
+    def test_direct_save_cannot_change_opportunity_amount(self):
+        opportunity = self.create_opportunity()
+        opportunity.amount = Decimal('1.00')
+
+        with self.assertRaises(CRMImmutableError):
+            opportunity.save(update_fields=['amount'])
+
+    def test_direct_save_cannot_change_opportunity_closed_fields(self):
+        opportunity = self.create_opportunity()
+        opportunity.forecast_category = Opportunity.ForecastCategory.CLOSED
+        opportunity.closed_at = timezone.now()
+        opportunity.won_reason = '绕过服务关闭'
+
+        with self.assertRaises(CRMImmutableError):
+            opportunity.save()
+
+    def test_opportunity_soft_delete_and_restore_remain_supported(self):
+        opportunity = self.create_opportunity()
+
+        opportunity.soft_delete()
+        self.assertIsNotNone(opportunity.deleted_at)
+        opportunity.restore()
+        self.assertIsNone(opportunity.deleted_at)
+
     def test_transition_enforces_stage_requirements_and_updates_history_probability_and_close_date(self):
         from apps.customer.crm.services import OpportunityLifecycleError, transition_opportunity
 
@@ -140,6 +195,7 @@ class CRMOpportunityServiceTests(TestCase):
             opportunity=opportunity, product_name='SaaS 授权', quantity=Decimal('1.00'),
             unit_price=Decimal('100000.00'),
         )
+        opportunity.refresh_from_db()
         opportunity.optimistic_update(opportunity.version, decision_criteria='采购委员会已确认评审标准')
         opportunity.refresh_from_db()
         transitioned = transition_opportunity(
@@ -189,6 +245,43 @@ class CRMOpportunityServiceTests(TestCase):
         self.assertEqual(OpportunityStageHistory.objects.filter(opportunity=opportunity).count(), 1)
         self.assertFalse(CRMEvent.objects.filter(event_type='opportunity.stage_changed').exists())
 
+    def test_transition_rejects_inactive_and_deleted_pipeline(self):
+        from apps.customer.crm.services import OpportunityLifecycleError, transition_opportunity
+
+        opportunity = self.create_opportunity()
+        self.proposal.entry_requirements = {}
+        self.proposal.save(update_fields=['entry_requirements', 'updated_at'])
+        self.pipeline.is_active = False
+        self.pipeline.save(update_fields=['is_active', 'updated_at'])
+        with self.assertRaises(OpportunityLifecycleError):
+            transition_opportunity(
+                opportunity.id, target_stage=self.proposal,
+                expected_version=opportunity.version, actor=self.owner,
+            )
+
+        self.pipeline.is_active = True
+        self.pipeline.save(update_fields=['is_active', 'updated_at'])
+        self.pipeline.soft_delete()
+        with self.assertRaises(OpportunityLifecycleError):
+            transition_opportunity(
+                opportunity.id, target_stage=self.proposal,
+                expected_version=opportunity.version, actor=self.owner,
+            )
+
+    def test_stage_required_fields_reject_non_business_attributes(self):
+        from apps.customer.crm.services import OpportunityLifecycleError, transition_opportunity
+
+        opportunity = self.create_opportunity()
+        for field_name in ('pk', 'save', 'stage', '_state', None):
+            with self.subTest(field_name=field_name):
+                self.proposal.entry_requirements = {'required_fields': [field_name]}
+                self.proposal.save(update_fields=['entry_requirements', 'updated_at'])
+                with self.assertRaises(OpportunityLifecycleError):
+                    transition_opportunity(
+                        opportunity.id, target_stage=self.proposal,
+                        expected_version=opportunity.version, actor=self.owner,
+                    )
+
     def test_mark_won_and_lost_require_reason_use_terminal_stage_and_keep_reasons_exclusive(self):
         from apps.customer.crm.services import OpportunityLifecycleError, mark_opportunity_lost, mark_opportunity_won
 
@@ -214,21 +307,90 @@ class CRMOpportunityServiceTests(TestCase):
         self.assertEqual(lost.won_reason, '')
         self.assertEqual(lost.lost_reason, '选择竞品')
 
-    def test_recalculate_amount_uses_only_active_products_and_advances_version(self):
-        from apps.customer.crm.services import recalculate_opportunity_amount
-
+    def test_product_create_automatically_syncs_amount_and_advances_version(self):
         opportunity = self.create_opportunity()
+        initial_version = opportunity.version
         included = OpportunityProduct.objects.create(
             opportunity=opportunity, product_name='主产品', quantity=Decimal('2.00'), unit_price=Decimal('100.00'),
         )
-        excluded = OpportunityProduct.objects.create(
-            opportunity=opportunity, product_name='已删除产品', quantity=Decimal('1.00'), unit_price=Decimal('999.00'),
-        )
-        excluded.soft_delete()
-        recalculated = recalculate_opportunity_amount(opportunity.id, expected_version=opportunity.version)
 
-        self.assertEqual(recalculated.amount, included.line_total)
-        self.assertEqual(recalculated.version, opportunity.version + 1)
+        opportunity.refresh_from_db()
+        self.assertEqual(opportunity.amount, included.line_total)
+        self.assertEqual(opportunity.version, initial_version + 1)
+
+    def test_product_edit_automatically_syncs_amount_and_advances_version(self):
+        opportunity = self.create_opportunity()
+        product = OpportunityProduct.objects.create(
+            opportunity=opportunity, product_name='主产品', quantity=Decimal('1.00'), unit_price=Decimal('100.00'),
+        )
+        opportunity.refresh_from_db()
+        version_after_create = opportunity.version
+
+        product.quantity = Decimal('3.00')
+        product.save(update_fields=['quantity'])
+
+        opportunity.refresh_from_db()
+        self.assertEqual(opportunity.amount, Decimal('300.00'))
+        self.assertEqual(opportunity.version, version_after_create + 1)
+
+    def test_product_soft_delete_and_restore_sync_amount_and_advance_version(self):
+        opportunity = self.create_opportunity()
+        product = OpportunityProduct.objects.create(
+            opportunity=opportunity, product_name='主产品', quantity=Decimal('1.00'), unit_price=Decimal('100.00'),
+        )
+        opportunity.refresh_from_db()
+        version_after_create = opportunity.version
+
+        product.soft_delete()
+        opportunity.refresh_from_db()
+        self.assertEqual(opportunity.amount, Decimal('0.00'))
+        self.assertEqual(opportunity.version, version_after_create + 1)
+
+        product.restore()
+        opportunity.refresh_from_db()
+        self.assertEqual(opportunity.amount, Decimal('100.00'))
+        self.assertEqual(opportunity.version, version_after_create + 2)
+
+    def test_product_hard_delete_syncs_amount_and_advances_version(self):
+        opportunity = self.create_opportunity()
+        product = OpportunityProduct.objects.create(
+            opportunity=opportunity, product_name='主产品', quantity=Decimal('1.00'), unit_price=Decimal('100.00'),
+        )
+        opportunity.refresh_from_db()
+        version_after_create = opportunity.version
+
+        product.delete()
+
+        opportunity.refresh_from_db()
+        self.assertEqual(opportunity.amount, Decimal('0.00'))
+        self.assertEqual(opportunity.version, version_after_create + 1)
+
+    def test_product_queryset_bulk_writes_are_blocked(self):
+        opportunity = self.create_opportunity()
+        product = OpportunityProduct.objects.create(opportunity=opportunity, product_name='主产品')
+
+        with self.assertRaises(CRMImmutableError):
+            OpportunityProduct.objects.filter(pk=product.pk).update(quantity=Decimal('2.00'))
+        with self.assertRaises(CRMImmutableError):
+            OpportunityProduct.objects.bulk_update([product], ['quantity'])
+        with self.assertRaises(CRMImmutableError):
+            OpportunityProduct.objects.bulk_create([
+                OpportunityProduct(opportunity=opportunity, product_name='批量产品')
+            ])
+        with self.assertRaises(CRMImmutableError):
+            OpportunityProduct.objects.filter(pk=product.pk).delete()
+
+    def test_automatic_product_sync_makes_prior_opportunity_version_stale(self):
+        from apps.customer.crm.services import recalculate_opportunity_amount
+
+        opportunity = self.create_opportunity()
+        stale_version = opportunity.version
+        OpportunityProduct.objects.create(
+            opportunity=opportunity, product_name='主产品', unit_price=Decimal('100.00')
+        )
+
+        with self.assertRaises(OptimisticLockError):
+            recalculate_opportunity_amount(opportunity.id, expected_version=stale_version)
 
     def test_competitor_upsert_restores_active_relationship_without_duplicate(self):
         from apps.customer.crm.services import add_or_update_opportunity_competitor
@@ -267,3 +429,106 @@ class CRMOpportunityServiceTests(TestCase):
         self.assertTrue(all({'code', 'severity', 'message', 'evidence'} <= signal.keys() for signal in signals))
         self.assertEqual(CRMEvent.objects.count(), before_events)
         self.assertEqual(CRMAuditLog.objects.count(), before_audits)
+
+    def test_risk_signals_return_empty_for_deleted_or_closed_opportunity(self):
+        from apps.customer.crm.services import mark_opportunity_won, opportunity_risk_signals
+
+        deleted = self.create_opportunity(name='已删除商机')
+        deleted.soft_delete()
+        self.assertEqual(opportunity_risk_signals(deleted), [])
+
+        closed = self.create_opportunity(name='已关闭商机')
+        closed = mark_opportunity_won(
+            closed.id, expected_version=closed.version,
+            actor=self.owner, reason='正式成交',
+        )
+        self.assertEqual(opportunity_risk_signals(closed), [])
+
+
+@skipUnless(connection.vendor == 'postgresql', '仅在 PostgreSQL 验证真实并发锁')
+class CRMOpportunityPostgreSQLConcurrencyTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username='opportunity-concurrent-owner', password='password')
+        self.department = Department.objects.create(name='并发销售部')
+        self.customer = Customer.objects.create(name='并发测试客户', belong_uid=self.owner.id)
+        self.pipeline = SalesPipeline.objects.create(code='concurrent-pipeline', name='并发流程')
+        self.stage = OpportunityStage.objects.create(
+            pipeline=self.pipeline, code='discovery', name='需求发现', sort_order=1,
+        )
+        from apps.customer.crm.services import create_opportunity
+        self.opportunity = create_opportunity(
+            customer=self.customer, pipeline=self.pipeline, stage=self.stage,
+            owner=self.owner, department=self.department, name='并发商机', actor=self.owner,
+        )
+
+    def test_two_stale_copies_cannot_both_optimistically_update(self):
+        barrier = Barrier(2)
+
+        def update_copy(description):
+            close_old_connections()
+            try:
+                copy = Opportunity.objects.get(pk=self.opportunity.pk)
+                barrier.wait(timeout=5)
+                copy.optimistic_update(copy.version, description=description)
+                return 'updated'
+            except OptimisticLockError:
+                return 'stale'
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(update_copy, ('并发更新一', '并发更新二')))
+
+        self.assertCountEqual(outcomes, ['updated', 'stale'])
+        self.opportunity.refresh_from_db()
+        self.assertEqual(self.opportunity.version, 2)
+
+    def test_product_writes_wait_for_opportunity_lock_and_finish_with_exact_total(self):
+        first_saved = Event()
+        release_first = Event()
+        second_started = Event()
+        second_done = Event()
+
+        def create_first_product():
+            close_old_connections()
+            try:
+                from django.db import transaction
+                with transaction.atomic():
+                    OpportunityProduct.objects.create(
+                        opportunity_id=self.opportunity.id,
+                        product_name='并发产品一', unit_price=Decimal('100.00'),
+                    )
+                    first_saved.set()
+                    self.assertTrue(release_first.wait(timeout=5))
+            finally:
+                close_old_connections()
+
+        def create_second_product():
+            close_old_connections()
+            try:
+                self.assertTrue(first_saved.wait(timeout=5))
+                second_started.set()
+                OpportunityProduct.objects.create(
+                    opportunity_id=self.opportunity.id,
+                    product_name='并发产品二', unit_price=Decimal('200.00'),
+                )
+                second_done.set()
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(create_first_product)
+            second = pool.submit(create_second_product)
+            self.assertTrue(first_saved.wait(timeout=5))
+            self.assertTrue(second_started.wait(timeout=5))
+            self.assertFalse(second_done.wait(timeout=0.2))
+            release_first.set()
+            first.result(timeout=5)
+            second.result(timeout=5)
+
+        self.opportunity.refresh_from_db()
+        self.assertEqual(self.opportunity.amount, Decimal('300.00'))
+        self.assertEqual(self.opportunity.version, 3)
+        self.assertEqual(OpportunityProduct.active.filter(opportunity=self.opportunity).count(), 2)

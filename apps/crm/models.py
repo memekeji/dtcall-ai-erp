@@ -171,6 +171,30 @@ class OpportunityActiveManager(OpportunityManager):
         return super().get_queryset().active()
 
 
+class OpportunityProductQuerySet(CRMQuerySet):
+    def update(self, **kwargs):
+        raise CRMImmutableError('商机产品禁止 QuerySet.update')
+
+    def delete(self):
+        raise CRMImmutableError('商机产品禁止 QuerySet.delete，请逐条删除以同步商机金额')
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise CRMImmutableError('商机产品禁止 bulk_update')
+
+    def bulk_create(self, objs, batch_size=None, ignore_conflicts=False,
+                    update_conflicts=False, update_fields=None, unique_fields=None):
+        raise CRMImmutableError('商机产品禁止 bulk_create，请逐条保存以同步商机金额')
+
+
+class OpportunityProductManager(models.Manager.from_queryset(OpportunityProductQuerySet)):
+    pass
+
+
+class OpportunityProductActiveManager(OpportunityProductManager):
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+
 class QuoteQuerySet(CRMQuerySet):
     derived_fields = frozenset({
         'subtotal', 'discount_amount', 'tax_amount', 'total_amount',
@@ -487,6 +511,13 @@ class Opportunity(CRMTimeStampedModel):
     version = models.PositiveIntegerField(default=1, verbose_name='版本')
     objects = OpportunityManager()
     active = OpportunityActiveManager()
+    direct_save_protected_fields = frozenset({
+        'customer_id', 'primary_contact_id', 'source_lead_id', 'pipeline_id',
+        'stage_id', 'name', 'owner_id', 'department_id', 'amount', 'currency',
+        'probability', 'forecast_category', 'expected_close_date', 'description',
+        'decision_criteria', 'procurement_process', 'risk_summary', 'won_reason',
+        'lost_reason', 'stage_entered_at', 'closed_at', 'version',
+    })
 
     def clean(self):
         super().clean()
@@ -530,7 +561,48 @@ class Opportunity(CRMTimeStampedModel):
         if errors:
             raise ValidationError(errors)
 
+    def _assert_business_fields_unchanged(self, *, using=None, update_fields=None):
+        if self._state.adding:
+            return
+        if update_fields is not None:
+            attempted = set(update_fields)
+            protected_names = {
+                field.name
+                for field in self._meta.concrete_fields
+                if field.attname in self.direct_save_protected_fields
+            }
+            if attempted.intersection(protected_names | self.direct_save_protected_fields):
+                raise CRMImmutableError('商机业务字段必须通过 optimistic_update 更新')
+            return
+        database = using or self._state.db
+        original = type(self)._base_manager.using(database).values(
+            *self.direct_save_protected_fields
+        ).get(pk=self.pk)
+        if any(getattr(self, field) != value for field, value in original.items()):
+            raise CRMImmutableError('商机业务字段必须通过 optimistic_update 更新')
+
+    @classmethod
+    def _lock_for_product_amounts(cls, opportunity_ids, *, using):
+        return list(
+            cls.objects.using(using).select_for_update()
+            .filter(pk__in=set(opportunity_ids)).order_by('pk')
+        )
+
+    @classmethod
+    def _sync_locked_product_amounts(cls, opportunity_ids, *, using):
+        for opportunity_id in sorted(set(opportunity_ids)):
+            amount = OpportunityProduct.objects.using(using).filter(
+                opportunity_id=opportunity_id, deleted_at__isnull=True
+            ).aggregate(total=Sum('line_total'))['total'] or Decimal('0.00')
+            opportunity = cls.objects.using(using).get(pk=opportunity_id)
+            cls.objects.using(using).optimistic_update(
+                opportunity_id, opportunity.version, amount=_money(amount)
+            )
+
     def save(self, *args, **kwargs):
+        self._assert_business_fields_unchanged(
+            using=kwargs.get('using'), update_fields=kwargs.get('update_fields')
+        )
         self.full_clean(validate_constraints=False)
         return super().save(*args, **kwargs)
 
@@ -649,6 +721,8 @@ class OpportunityProduct(CRMSoftDeleteModel):
     tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='税率')
     line_total = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='行总额')
     sort_order = models.PositiveIntegerField(default=0, verbose_name='排序')
+    objects = OpportunityProductManager()
+    active = OpportunityProductActiveManager()
 
     @property
     def calculated_line_total(self):
@@ -656,8 +730,37 @@ class OpportunityProduct(CRMSoftDeleteModel):
         return _money(value * (Decimal('1') + self.tax_rate / Decimal('100')))
 
     def save(self, *args, **kwargs):
+        database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        old_opportunity_id = None
+        if not self._state.adding:
+            old_opportunity_id = type(self)._base_manager.using(database).filter(
+                pk=self.pk
+            ).values_list('opportunity_id', flat=True).first()
         self.line_total = self.calculated_line_total
-        super().save(*args, **kwargs)
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | {'line_total'}
+            if old_opportunity_id and old_opportunity_id != self.opportunity_id:
+                kwargs['update_fields'].add('opportunity')
+        opportunity_ids = {
+            opportunity_id
+            for opportunity_id in (old_opportunity_id, self.opportunity_id)
+            if opportunity_id
+        }
+        with transaction.atomic(using=database):
+            Opportunity._lock_for_product_amounts(opportunity_ids, using=database)
+            result = super().save(*args, **kwargs)
+            Opportunity._sync_locked_product_amounts(opportunity_ids, using=database)
+        return result
+
+    def delete(self, *args, **kwargs):
+        database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        opportunity_id = self.opportunity_id
+        with transaction.atomic(using=database):
+            Opportunity._lock_for_product_amounts({opportunity_id}, using=database)
+            result = super().delete(*args, **kwargs)
+            Opportunity._sync_locked_product_amounts({opportunity_id}, using=database)
+        return result
 
     class Meta:
         db_table = 'crm_opportunity_product'

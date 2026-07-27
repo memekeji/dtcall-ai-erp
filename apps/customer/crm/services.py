@@ -6,6 +6,7 @@ import hashlib
 import re
 from typing import Optional
 
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Max
 from django.db.transaction import TransactionManagementError
@@ -351,7 +352,7 @@ def convert_lead(lead_id, *, actor=None, initial_opportunity=None):
 
         opportunity = None
         if initial_opportunity is not None:
-            opportunity = Opportunity.objects.create(
+            opportunity = create_opportunity(
                 customer=customer,
                 primary_contact=contact,
                 source_lead=lead,
@@ -361,10 +362,9 @@ def convert_lead(lead_id, *, actor=None, initial_opportunity=None):
                 owner=lead.owner or actor,
                 department=lead.department,
                 amount=initial_opportunity.amount,
-                probability=initial_opportunity.stage.probability,
                 expected_close_date=initial_opportunity.expected_close_date,
                 description=initial_opportunity.description,
-                stage_entered_at=timezone.now(),
+                actor=actor,
             )
 
         converted_at = timezone.now()
@@ -490,8 +490,10 @@ def _locked_create_context(customer, primary_contact, pipeline, stage, owner, de
     _validate_saved_instance(customer, '客户', Customer)
     _validate_saved_instance(pipeline, '销售流程', SalesPipeline)
     _validate_saved_instance(stage, '商机阶段', OpportunityStage)
-    _validate_saved_instance(owner, '负责人')
-    _validate_saved_instance(department, '所属部门', Department)
+    user_model = get_user_model()
+    _validate_saved_instance(owner, '负责人', user_model)
+    if department is not None:
+        _validate_saved_instance(department, '所属部门', Department)
     if primary_contact is not None:
         _validate_saved_instance(primary_contact, '主要联系人', Contact)
 
@@ -514,6 +516,24 @@ def _locked_create_context(customer, primary_contact, pipeline, stage, owner, de
         raise OpportunityLifecycleError('商机阶段必须属于所选销售流程')
     if locked_stage.stage_type != OpportunityStage.StageType.OPEN:
         raise OpportunityLifecycleError('新建商机必须从进行中阶段开始')
+    try:
+        locked_owner = user_model._default_manager.select_for_update().get(pk=owner.pk)
+    except user_model.DoesNotExist as exc:
+        raise OpportunityLifecycleError('负责人不存在') from exc
+    if hasattr(locked_owner, 'status') and locked_owner.status != 1:
+        raise OpportunityLifecycleError('负责人状态不可用')
+    if hasattr(locked_owner, 'is_active') and not locked_owner.is_active:
+        raise OpportunityLifecycleError('负责人状态不可用')
+    locked_department = None
+    if department is not None:
+        try:
+            locked_department = Department.objects.select_for_update().get(pk=department.pk)
+        except Department.DoesNotExist as exc:
+            raise OpportunityLifecycleError('所属部门不存在') from exc
+        if hasattr(locked_department, 'status') and locked_department.status != 1:
+            raise OpportunityLifecycleError('所属部门状态不可用')
+        if hasattr(locked_department, 'is_active') and not locked_department.is_active:
+            raise OpportunityLifecycleError('所属部门状态不可用')
     locked_contact = None
     if primary_contact is not None:
         try:
@@ -522,11 +542,15 @@ def _locked_create_context(customer, primary_contact, pipeline, stage, owner, de
             )
         except Contact.DoesNotExist as exc:
             raise OpportunityLifecycleError('主要联系人必须属于商机客户') from exc
-    return locked_customer, locked_contact, locked_pipeline, locked_stage
+    return (
+        locked_customer, locked_contact, locked_pipeline, locked_stage,
+        locked_owner, locked_department,
+    )
 
 
 def create_opportunity(
-    *, customer, primary_contact=None, pipeline, stage, owner, department, name,
+    *, customer, primary_contact=None, source_lead=None, pipeline, stage, owner,
+    department=None, name,
     amount=Decimal('0.00'), expected_close_date=None, description='', actor=None, now=None,
 ):
     """Create a B2B opportunity with its immutable initial lifecycle trace."""
@@ -534,12 +558,13 @@ def create_opportunity(
         raise OpportunityLifecycleError('商机名称不能为空')
     now = now or timezone.now()
     with transaction.atomic():
-        customer, primary_contact, pipeline, stage = _locked_create_context(
+        customer, primary_contact, pipeline, stage, owner, department = _locked_create_context(
             customer, primary_contact, pipeline, stage, owner, department
         )
         opportunity = Opportunity.objects.create(
             customer=customer,
             primary_contact=primary_contact,
+            source_lead=source_lead,
             pipeline=pipeline,
             stage=stage,
             owner=owner,
@@ -578,15 +603,31 @@ def create_opportunity(
         return opportunity
 
 
-def _validate_stage_entry(opportunity, target_stage):
+_STAGE_REQUIRED_FIELD_WHITELIST = frozenset({
+    'name', 'amount', 'currency', 'expected_close_date', 'description',
+    'decision_criteria', 'procurement_process', 'risk_summary',
+})
+
+
+def _validate_stage_entry(opportunity, target_stage, *, proposed_values=None):
     requirements = target_stage.entry_requirements or {}
     if not isinstance(requirements, dict):
         raise OpportunityLifecycleError('阶段进入要求必须是结构化对象')
+    required_fields = requirements.get('required_fields', [])
+    if not isinstance(required_fields, (list, tuple)):
+        raise OpportunityLifecycleError('阶段必填字段必须配置为列表')
+    if any(not isinstance(field_name, str) for field_name in required_fields):
+        raise OpportunityLifecycleError('阶段必填字段只能使用业务字段名称')
+    unsupported = set(required_fields) - _STAGE_REQUIRED_FIELD_WHITELIST
+    if unsupported:
+        raise OpportunityLifecycleError(
+            '阶段配置包含非业务字段: ' + ', '.join(sorted(unsupported))
+        )
+    proposed_values = proposed_values or {}
     missing = []
-    for field_name in requirements.get('required_fields', []):
-        if not isinstance(field_name, str) or not hasattr(opportunity, field_name):
-            raise OpportunityLifecycleError(f'阶段配置包含未知必填字段: {field_name}')
-        if not _nonempty(getattr(opportunity, field_name)):
+    for field_name in required_fields:
+        value = proposed_values.get(field_name, getattr(opportunity, field_name))
+        if not _nonempty(value):
             missing.append(field_name)
     if requirements.get('require_primary_contact') and not opportunity.primary_contact_id:
         missing.append('primary_contact')
@@ -595,7 +636,10 @@ def _validate_stage_entry(opportunity, target_stage):
     ).exists():
         missing.append('products')
     if missing:
-        raise OpportunityLifecycleError('进入该阶段缺少: ' + ', '.join(missing))
+        raise OpportunityLifecycleError(
+            '进入该阶段缺少: ' + ', '.join(missing)
+            + '；请先通过 optimistic_update 保存业务字段后再迁移'
+        )
 
 
 def _locked_target_stage(opportunity, target_stage):
@@ -618,6 +662,12 @@ def _transition_locked(
 ):
     if opportunity.version != expected_version:
         raise OptimisticLockError('商机版本已过期')
+    try:
+        SalesPipeline.objects.select_for_update().get(
+            pk=opportunity.pipeline_id, deleted_at__isnull=True, is_active=True
+        )
+    except SalesPipeline.DoesNotExist as exc:
+        raise OpportunityLifecycleError('商机销售流程已停用或删除') from exc
     target_stage = _locked_target_stage(opportunity, target_stage)
     if opportunity.stage_id == target_stage.id:
         raise OpportunityLifecycleError('商机已经处于目标阶段')
@@ -625,7 +675,12 @@ def _transition_locked(
         raise OpportunityLifecycleError('已关闭商机不能继续迁移')
     if target_stage.stage_type != OpportunityStage.StageType.OPEN and not allow_terminal:
         raise OpportunityLifecycleError('请通过赢单或输单服务关闭商机')
-    _validate_stage_entry(opportunity, target_stage)
+    proposed_values = {}
+    if expected_close_date is not None:
+        proposed_values['expected_close_date'] = expected_close_date
+    _validate_stage_entry(
+        opportunity, target_stage, proposed_values=proposed_values
+    )
 
     now = now or timezone.now()
     prior_stage = opportunity.stage
@@ -782,12 +837,11 @@ def recalculate_opportunity_amount(opportunity_id, *, expected_version, actor=No
         opportunity = _locked_opportunity(opportunity_id)
         if opportunity.version != expected_version:
             raise OptimisticLockError('商机版本已过期')
-        product_lines = OpportunityProduct.active.select_for_update().filter(
-            opportunity_id=opportunity.id
-        ).only('line_total')
-        amount = sum((line.line_total for line in product_lines), Decimal('0.00'))
         before_amount = opportunity.amount
-        opportunity.optimistic_update(expected_version, amount=amount)
+        Opportunity._sync_locked_product_amounts(
+            {opportunity.id}, using=opportunity._state.db
+        )
+        opportunity.refresh_from_db()
         _create_event(
             event_type='opportunity.amount_recalculated',
             opportunity=opportunity,
@@ -855,6 +909,12 @@ def add_or_update_opportunity_competitor(
 def opportunity_risk_signals(opportunity, *, now=None):
     """Return deterministic, explainable risk evidence without mutating CRM state."""
     _validate_saved_instance(opportunity, '商机', Opportunity)
+    if (
+        opportunity.deleted_at is not None
+        or opportunity.stage.stage_type != OpportunityStage.StageType.OPEN
+        or opportunity.forecast_category == Opportunity.ForecastCategory.CLOSED
+    ):
+        return []
     now = now or timezone.now()
     signals = []
     if opportunity.expected_close_date and opportunity.expected_close_date < now.date():
