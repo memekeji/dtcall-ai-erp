@@ -26,7 +26,28 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
-        pip install pytest pytest-django coverage flake8
+
+    - name: Validate Docker Compose configuration
+      env:
+        POSTGRES_PASSWORD: ci-postgres-password
+        REDIS_PASSWORD: ci-redis-password
+        DJANGO_SECRET_KEY: test-only-django-secret-key
+      run: docker compose config --quiet
+
+    - name: Validate entrypoint command forwarding on Linux
+      run: |
+        chmod +x docker-entrypoint.sh
+        python - <<'PY'
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            ['./docker-entrypoint.sh', sys.executable, '-c', 'raise SystemExit(23)'],
+            check=False,
+        )
+        if result.returncode != 23:
+            raise SystemExit(f'entrypoint returned {result.returncode}, expected 23')
+        PY
         
     - name: AI Code Quality Audit
       run: |
