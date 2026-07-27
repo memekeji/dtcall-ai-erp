@@ -10,7 +10,7 @@ services:
       ONLYOFFICE_CALLBACK_BASE_URL: '${ONLYOFFICE_CALLBACK_BASE_URL:-}'
     depends_on:
       onlyoffice:
-        condition: service_started
+        condition: service_healthy
 
   onlyoffice:
     image: onlyoffice/documentserver:latest
@@ -24,6 +24,11 @@ services:
       - onlyoffice_data:/var/www/onlyoffice/Data
       - onlyoffice_logs:/var/log/onlyoffice
       - onlyoffice_lib:/var/lib/onlyoffice
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost/healthcheck >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 12
     restart: unless-stopped
 
 volumes:

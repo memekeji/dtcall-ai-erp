@@ -39,6 +39,10 @@ docker run --rm \
     --env DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
     --env CSRF_TRUSTED_ORIGINS=http://localhost \
     --env DEBUG=False \
+    --env SECURE_SSL_REDIRECT=False \
+    --env SESSION_COOKIE_SECURE=False \
+    --env CSRF_COOKIE_SECURE=False \
+    --env SECURE_HSTS_SECONDS=0 \
     --env ONLYOFFICE_ENABLED=false \
     --env ONLYOFFICE_JWT_SECRET= \
     --env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY" \
@@ -74,17 +78,29 @@ for attempt in $(seq 1 30); do
     sleep 1
 done
 
+if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER")" != 'true' ]; then
+    docker logs "$CONTAINER" >&2 || true
+    exit 1
+fi
+
 docker top "$CONTAINER" | grep -E 'daphne.*dtcall\.asgi:application'
 
 set +e
-docker compose -p "$PROJECT_NAME" -f "$ROOT_DIR/docker-compose.yml" run --no-deps --rm \
-    --env DATABASE_ENGINE=sqlite \
-    --env DATABASE_NAME=/proc/dtcall-invalid.sqlite3 \
+docker run --rm \
+    --env DATABASE_ENGINE=postgresql \
+    --env DATABASE_HOST=invalid-db-host \
+    --env DATABASE_PORT=5432 \
+    --env DATABASE_NAME=dtcall \
+    --env DATABASE_USER=dtcall_user \
+    --env DATABASE_PASSWORD=invalid-password \
+    --env DATABASE_CONNECT_TIMEOUT=1 \
+    --env DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
     --env CSRF_TRUSTED_ORIGINS=http://localhost \
     --env DEBUG=False \
     --env ONLYOFFICE_ENABLED=false \
     --env ONLYOFFICE_JWT_SECRET= \
-    migration
+    --env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY" \
+    "$IMAGE" python manage.py migrate --noinput
 migration_status=$?
 set -e
 

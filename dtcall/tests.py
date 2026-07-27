@@ -392,8 +392,12 @@ class InfrastructureContractTests(SimpleTestCase):
             '127.0.0.1',
         )
         self.assertEqual(
+            services['onlyoffice']['healthcheck']['test'],
+            ['CMD-SHELL', 'curl -fsS http://localhost/healthcheck >/dev/null'],
+        )
+        self.assertEqual(
             services['web']['depends_on']['onlyoffice']['condition'],
-            'service_started',
+            'service_healthy',
         )
 
     def test_ci_runs_real_docker_smoke_and_docs_define_compose_modes(self):
@@ -404,6 +408,20 @@ class InfrastructureContractTests(SimpleTestCase):
             for step in job.get('steps', [])
         )
         self.assertIn('scripts/ci/docker_smoke.sh', commands)
+        self.assertIn(
+            'docker compose -f docker-compose.yml '
+            '-f docker-compose.onlyoffice.yml config --quiet',
+            commands,
+        )
+        override_config_step = next(
+            step
+            for step in workflow['jobs']['test-and-audit']['steps']
+            if 'docker-compose.onlyoffice.yml' in step.get('run', '')
+        )
+        self.assertEqual(
+            override_config_step['env']['ONLYOFFICE_JWT_SECRET'],
+            'ci-onlyoffice-jwt-secret',
+        )
 
         smoke = self.read_project_file('scripts/ci/docker_smoke.sh')
         self.assertIn('trap cleanup EXIT', smoke)
@@ -411,13 +429,18 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('docker image inspect', smoke)
         self.assertIn('collectstatic', smoke)
         self.assertIn('docker compose', smoke)
-        self.assertIn('run --no-deps', smoke)
         self.assertIn('docker top', smoke)
         self.assertIn('DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1', smoke)
+        self.assertIn('SECURE_SSL_REDIRECT=False', smoke)
         self.assertGreaterEqual(
             smoke.count('--env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY"'),
             2,
         )
+        self.assertNotIn('docker compose -p "$PROJECT_NAME" -f "$ROOT_DIR/docker-compose.yml" run', smoke)
+        self.assertIn('DATABASE_ENGINE=postgresql', smoke)
+        self.assertIn('DATABASE_HOST=invalid-db-host', smoke)
+        self.assertIn('DATABASE_CONNECT_TIMEOUT=1', smoke)
+        self.assertIn('python manage.py migrate --noinput', smoke)
 
         docs = self.read_project_file('docs/deployment/docker-compose.md')
         self.assertIn('docker compose up -d', docs)
