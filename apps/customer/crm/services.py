@@ -14,7 +14,6 @@ from django.utils import timezone
 
 from apps.crm.models import (
     CRMAuditLog,
-    CRMEvent,
     Competitor,
     Lead,
     Opportunity,
@@ -28,6 +27,8 @@ from apps.crm.models import (
 )
 from apps.customer.models import Contact, Customer
 from apps.department.models import Department
+
+from .events import publish_event
 
 from .selectors import (
     active_customer_queryset,
@@ -432,7 +433,7 @@ def _locked_opportunity(opportunity_id):
 
 
 def _create_event(*, event_type, opportunity, idempotency_key, payload):
-    return CRMEvent.objects.create(
+    return publish_event(
         event_type=event_type,
         aggregate_type='crm.opportunity',
         aggregate_id=str(opportunity.id),

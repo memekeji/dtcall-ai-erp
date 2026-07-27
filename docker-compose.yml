@@ -109,6 +109,23 @@ services:
     depends_on: *app-depends-on
     restart: unless-stopped
 
+  crm-event-worker:
+    build: .
+    command: ['python', 'manage.py', 'process_crm_events', '--retry-failed']
+    environment: *django-environment
+    depends_on: *app-depends-on
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import pathlib,sys; sys.exit(0 if b'process_crm_events' in pathlib.Path('/proc/1/cmdline').read_bytes() else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
   beat:
     build: .
     command:

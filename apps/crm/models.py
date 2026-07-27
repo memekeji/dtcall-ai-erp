@@ -93,6 +93,39 @@ class AutomationExecutionManager(models.Manager.from_queryset(AutomationExecutio
     pass
 
 
+class AutomationRuleQuerySet(CRMQuerySet):
+    immutable_fields = frozenset({
+        'code', 'name', 'trigger_type', 'version', 'conditions', 'actions',
+        'created_by', 'created_by_id',
+    })
+
+    def update(self, **kwargs):
+        if (
+            (self.immutable_fields.intersection(kwargs) or 'status' in kwargs)
+            and self.exclude(status='draft').exists()
+        ):
+            raise CRMImmutableError('已发布自动化规则版本不可修改')
+        return super().update(**kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        object_ids = [obj.pk for obj in objs if obj.pk]
+        if (
+            (self.immutable_fields.intersection(fields) or 'status' in fields)
+            and self.model._base_manager.filter(pk__in=object_ids).exclude(status='draft').exists()
+        ):
+            raise CRMImmutableError('已发布自动化规则版本不可修改')
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
+    def delete(self):
+        if self.exclude(status='draft').exists():
+            raise CRMImmutableError('已发布自动化规则版本不可删除')
+        return super().delete()
+
+
+class AutomationRuleManager(models.Manager.from_queryset(AutomationRuleQuerySet)):
+    pass
+
+
 class LeadQuerySet(CRMQuerySet):
     protected_fields = frozenset({
         'status', 'converted_at', 'converted_customer', 'converted_customer_id',
@@ -1144,7 +1177,7 @@ class CRMEvent(CRMFrozenFieldsModel):
 
 class AutomationRule(CRMTimeStampedModel):
     STATUS_CHOICES = (('draft', '草稿'), ('active', '启用'), ('inactive', '停用'))
-    code = models.CharField(max_length=100, unique=True, verbose_name='规则编码')
+    code = models.CharField(max_length=100, verbose_name='规则编码')
     name = models.CharField(max_length=255, verbose_name='规则名称')
     trigger_type = models.CharField(max_length=100, verbose_name='触发类型')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
@@ -1152,13 +1185,48 @@ class AutomationRule(CRMTimeStampedModel):
     conditions = models.JSONField(default=dict, verbose_name='条件')
     actions = models.JSONField(default=dict, verbose_name='动作')
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_automation_rules', verbose_name='创建人')
+    objects = AutomationRuleManager()
+    immutable_fields = frozenset({
+        'code', 'name', 'trigger_type', 'version', 'conditions', 'actions',
+        'created_by_id',
+    })
+
+    def save(self, *args, **kwargs):
+        allow_status_transition = kwargs.pop('_allow_status_transition', False)
+        if not self._state.adding:
+            database = kwargs.get('using') or self._state.db
+            original = type(self)._base_manager.using(database).filter(pk=self.pk).values(
+                'status', *self.immutable_fields
+            ).first()
+            if original and original['status'] != 'draft':
+                if any(original[field] != getattr(self, field) for field in self.immutable_fields):
+                    raise CRMImmutableError('已发布自动化规则版本不可修改')
+                if original['status'] != self.status and not allow_status_transition:
+                    raise CRMImmutableError('已发布自动化规则状态必须通过生命周期服务修改')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if not self._state.adding:
+            status = type(self)._base_manager.filter(pk=self.pk).values_list(
+                'status', flat=True
+            ).first()
+            if status and status != 'draft':
+                raise CRMImmutableError('已发布自动化规则版本不可删除')
+        return super().delete(*args, **kwargs)
 
     class Meta:
         db_table = 'crm_automation_rule'
         verbose_name = '自动化规则'
         verbose_name_plural = verbose_name
         ordering = ['code', 'id']
-        constraints = [models.CheckConstraint(condition=models.Q(version__gte=1), name='crm_automation_rule_version_positive')]
+        constraints = [
+            models.UniqueConstraint(fields=['code', 'version'], name='crm_automation_rule_code_version_uniq'),
+            models.UniqueConstraint(
+                fields=['code'], condition=models.Q(status='active'),
+                name='crm_automation_rule_active_code_uniq',
+            ),
+            models.CheckConstraint(condition=models.Q(version__gte=1), name='crm_automation_rule_version_positive'),
+        ]
 
 
 class AutomationExecution(CRMFrozenFieldsModel):
