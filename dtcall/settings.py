@@ -13,7 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 import sys
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlparse
 
 from django.core.exceptions import ImproperlyConfigured
 from apps.system.database_config_utils import normalize_mysql_init_command
@@ -244,6 +244,45 @@ TEMPLATES = [
 REDIS_HOST = os.environ.get('REDIS_HOST', '').strip()
 REDIS_PORT = os.environ.get('REDIS_PORT', '6379').strip()
 REDIS_PASSWORD = os.environ.get('REDIS_PASSWORD', '').strip()
+
+
+def _build_redis_url(host, port, password, database):
+    auth = f':{quote(password, safe="")}@' if password else ''
+    return f'redis://{auth}{host}:{port}/{database}'
+
+
+def _redis_url(database):
+    return _build_redis_url(
+        REDIS_HOST or 'redis',
+        REDIS_PORT,
+        REDIS_PASSWORD,
+        database,
+    )
+
+
+def _celery_redis_url(name, database):
+    configured = os.environ.get(name, '').strip()
+    if not configured:
+        return _redis_url(database)
+
+    parsed = urlparse(configured)
+    if parsed.scheme not in ('redis', 'rediss') or not REDIS_PASSWORD:
+        return configured
+    if parsed.password:
+        return configured
+
+    configured_database = parsed.path.lstrip('/') or str(database)
+    return _build_redis_url(
+        parsed.hostname or REDIS_HOST or 'redis',
+        str(parsed.port or REDIS_PORT),
+        REDIS_PASSWORD,
+        configured_database,
+    )
+
+
+CELERY_BROKER_URL = _celery_redis_url('CELERY_BROKER_URL', 3)
+CELERY_RESULT_BACKEND = _celery_redis_url('CELERY_RESULT_BACKEND', 4)
+
 if REDIS_HOST:
     try:
         import channels_redis  # noqa: F401

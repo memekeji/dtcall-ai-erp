@@ -1,12 +1,19 @@
 import os
+import shutil
+import subprocess
+import sys
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlparse
 
 import yaml
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
-from django.urls import NoReverseMatch, reverse
+from django.urls import NoReverseMatch, get_resolver, reverse
+
+from dtcall.celery import app as celery_app
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -68,12 +75,34 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('dtcall.asgi:application', entrypoint)
         self.assertNotIn('manage.py migrate', entrypoint)
         self.assertNotIn('||', entrypoint)
+        self.assertLess(entrypoint.index('exec "$@"'), entrypoint.index('exec daphne'))
+
+        shell = shutil.which('sh')
+        if shell is None:
+            self.skipTest('当前 Windows 环境没有 sh，无法执行 entrypoint')
+
+        entrypoint_path = BASE_DIR / 'docker-entrypoint.sh'
+        success = subprocess.run(
+            [shell, str(entrypoint_path), sys.executable, '-c', 'pass'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(success.returncode, 0)
+
+        failure = subprocess.run(
+            [shell, str(entrypoint_path), sys.executable, '-c', 'raise SystemExit(23)'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(failure.returncode, 23)
 
     def test_runtime_dependencies_are_pinned(self):
         requirements = self.read_project_file('requirements.txt').splitlines()
 
         self.assertIn('celery==5.4.0', requirements)
-        self.assertIn('django-celery-beat==2.7.0', requirements)
+        self.assertIn('django-celery-beat==2.9.0', requirements)
         self.assertIn('daphne==4.1.2', requirements)
 
     def test_celery_application_is_defined_and_exported(self):
@@ -87,6 +116,46 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn("__all__ = ('celery_app',)", package_init)
         self.assertIn("'django_celery_beat'", self.read_project_file('dtcall/settings.py'))
 
+    def test_celery_uses_redis_broker_and_result_backend(self):
+        from dtcall import settings as dtcall_settings
+
+        self.assertEqual(
+            dtcall_settings._build_redis_url('redis', '6379', '', 3),
+            'redis://redis:6379/3',
+        )
+        self.assertEqual(
+            dtcall_settings._build_redis_url('redis', '6379', 'p@ss:word', 4),
+            'redis://:p%40ss%3Aword@redis:6379/4',
+        )
+        with patch.object(dtcall_settings, 'REDIS_PASSWORD', 'p@ss:word'):
+            with patch.dict(
+                os.environ,
+                {'CELERY_BROKER_URL': 'redis://redis:6379/3'},
+                clear=False,
+            ):
+                self.assertEqual(
+                    dtcall_settings._celery_redis_url(
+                        'CELERY_BROKER_URL',
+                        3,
+                    ),
+                    'redis://:p%40ss%3Aword@redis:6379/3',
+                )
+
+        broker_url = urlparse(settings.CELERY_BROKER_URL)
+        result_backend = urlparse(settings.CELERY_RESULT_BACKEND)
+        self.assertEqual(broker_url.scheme, 'redis')
+        self.assertEqual(broker_url.path, '/3')
+        self.assertEqual(result_backend.scheme, 'redis')
+        self.assertEqual(result_backend.path, '/4')
+        self.assertEqual(celery_app.conf.broker_url, settings.CELERY_BROKER_URL)
+        self.assertEqual(celery_app.conf.result_backend, settings.CELERY_RESULT_BACKEND)
+
+    def test_message_test_urlconf_is_importable_and_routes_messages(self):
+        urlconf = import_module('apps.message.test_urls')
+        self.assertTrue(urlconf.urlpatterns)
+        match = get_resolver(urlconf).resolve('/message/messages/')
+        self.assertEqual(match.url_name, 'message-list')
+
     def test_compose_has_private_healthy_data_services_and_app_processes(self):
         compose = self.load_yaml('docker-compose.yml')
         services = compose['services']
@@ -99,6 +168,17 @@ class InfrastructureContractTests(SimpleTestCase):
             services['redis']['command'],
             ['sh', '-c', 'exec redis-server --requirepass "$${REDIS_PASSWORD}"'],
         )
+
+        for service_name in ('migration', 'worker', 'beat'):
+            environment = services[service_name]['environment']
+            self.assertEqual(
+                environment['CELERY_BROKER_URL'],
+                '${CELERY_BROKER_URL:-redis://redis:6379/3}',
+            )
+            self.assertEqual(
+                environment['CELERY_RESULT_BACKEND'],
+                '${CELERY_RESULT_BACKEND:-redis://redis:6379/4}',
+            )
 
         for service_name in (
             'migration',
