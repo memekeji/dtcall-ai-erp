@@ -438,6 +438,7 @@ urlpatterns = [
         'ai/profile/<int:customer_id>/',
         ai_views.ai_customer_profile,
         name='ai_customer_profile'),
+    path('ai/crm-query/', ai_views.crm_natural_language_query, name='crm_natural_language_query'),
 
     # 客户选择功能（用于其他模块选择客户）
     path('select/', views.CustomerSelectView.as_view(), name='customer_select'),
