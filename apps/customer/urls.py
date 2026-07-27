@@ -1,8 +1,27 @@
 from django.urls import path
-from . import views, ai_views
+from . import views, ai_views, crm_views
 
 app_name = 'customer'
 urlpatterns = [
+    # B2B 销售线索中心
+    path('crm/leads/', crm_views.crm_lead_list, name='crm_lead_list'),
+    path('crm/leads/data/', crm_views.crm_lead_list_data, name='crm_lead_list_data'),
+    path('crm/leads/create/', crm_views.crm_lead_create, name='crm_lead_create'),
+    path('crm/leads/<int:pk>/', crm_views.crm_lead_detail, name='crm_lead_detail'),
+    path('crm/leads/<int:pk>/edit/', crm_views.crm_lead_edit, name='crm_lead_edit'),
+    path('crm/leads/<int:pk>/convert/', crm_views.crm_lead_convert, name='crm_lead_convert'),
+    path(
+        'crm/leads/duplicate-preview/',
+        crm_views.crm_lead_duplicate_preview,
+        name='crm_lead_duplicate_preview',
+    ),
+    path('crm/leads/actions/assign/', crm_views.crm_lead_assign, name='crm_lead_assign'),
+    path(
+        'crm/leads/actions/invalidate/',
+        crm_views.crm_lead_invalidate,
+        name='crm_lead_invalidate',
+    ),
+
     # 客户管理路由
     path('', views.CustomerListView.as_view(), name='customer_list'),
     path(
