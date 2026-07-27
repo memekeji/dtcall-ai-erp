@@ -1,5 +1,13 @@
 $ErrorActionPreference = "Stop"
 
+Push-Location "$PSScriptRoot\tools"
+try {
+    python -m unittest test_inventory.py
+    python inventory.py --project-root ..\.. --output-dir ..\docs\inventory
+} finally {
+    Pop-Location
+}
+
 Push-Location "$PSScriptRoot\backend"
 try {
     go test ./...
@@ -17,4 +25,3 @@ try {
 } finally {
     Pop-Location
 }
-

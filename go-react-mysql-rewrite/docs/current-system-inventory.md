@@ -57,6 +57,12 @@ python inventory.py --project-root ..\..
 
 The generated numbers are the baseline for tracking full rewrite parity. If another counting method reports a different number, investigate the rule difference before declaring coverage.
 
+To refresh machine-readable inventory artifacts:
+
+```powershell
+python inventory.py --project-root ..\.. --output-dir ..\docs\inventory
+```
+
 ## Parity Risks
 
 - Many old `adm/`, `basedata/`, `dashboard/`, and module-specific routes are compatibility redirects. The new stack must preserve them until old links, menus, bookmarks, and integrations are verified.
