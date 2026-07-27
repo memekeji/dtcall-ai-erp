@@ -431,7 +431,19 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('docker compose', smoke)
         self.assertIn('docker top', smoke)
         self.assertIn('DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1', smoke)
-        self.assertIn('SECURE_SSL_REDIRECT=False', smoke)
+        self.assertGreaterEqual(
+            smoke.count('--env SECURE_SSL_REDIRECT=False'),
+            2,
+        )
+        self.assertIn('STATIC_VOLUME', smoke)
+        self.assertIn('docker volume create', smoke)
+        self.assertIn(
+            'source="$STATIC_VOLUME",target=/app/staticfiles',
+            smoke,
+        )
+        self.assertIn("--write-out '%{http_code}'", smoke)
+        self.assertIn('/static/img/favicon.ico', smoke)
+        self.assertIn("http_status", smoke)
         self.assertGreaterEqual(
             smoke.count('--env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY"'),
             2,

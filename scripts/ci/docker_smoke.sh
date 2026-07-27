@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJECT_NAME="dtcall-ci-smoke-${CI_RUN_ID:-$$}"
 IMAGE="dtcall-ci-smoke:${CI_COMMIT_SHA:-local}"
 CONTAINER="dtcall-ci-smoke-${CI_RUN_ID:-$$}"
+STATIC_VOLUME="dtcall-ci-static-${CI_RUN_ID:-$$}"
 PORT="${DTCALL_SMOKE_PORT:-18080}"
 
 export DJANGO_SECRET_KEY="${DJANGO_SECRET_KEY:-ci-docker-smoke-secret}"
@@ -16,6 +17,7 @@ cleanup() {
     docker rm -f "$CONTAINER" >/dev/null 2>&1
     docker compose -p "$PROJECT_NAME" -f "$ROOT_DIR/docker-compose.yml" down \
         --volumes --remove-orphans >/dev/null 2>&1
+    docker volume rm "$STATIC_VOLUME" >/dev/null 2>&1
     docker image rm "$IMAGE" >/dev/null 2>&1
 }
 
@@ -24,6 +26,7 @@ trap cleanup EXIT
 cd "$ROOT_DIR"
 
 docker build --tag "$IMAGE" .
+docker volume create "$STATIC_VOLUME" >/dev/null
 
 image_user="$(docker image inspect --format '{{.Config.User}}' "$IMAGE")"
 case "$image_user" in
@@ -34,6 +37,7 @@ case "$image_user" in
 esac
 
 docker run --rm \
+    --mount type=volume,source="$STATIC_VOLUME",target=/app/staticfiles \
     --env DATABASE_ENGINE=sqlite \
     --env DATABASE_NAME=/tmp/dtcall-collectstatic.sqlite3 \
     --env DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
@@ -51,6 +55,7 @@ docker run --rm \
 docker run --detach \
     --name "$CONTAINER" \
     --publish "127.0.0.1:${PORT}:8000" \
+    --mount type=volume,source="$STATIC_VOLUME",target=/app/staticfiles \
     --env APP_HOST=0.0.0.0 \
     --env APP_PORT=8000 \
     --env DATABASE_ENGINE=sqlite \
@@ -58,13 +63,20 @@ docker run --detach \
     --env DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
     --env CSRF_TRUSTED_ORIGINS=http://localhost \
     --env DEBUG=False \
+    --env SECURE_SSL_REDIRECT=False \
+    --env SESSION_COOKIE_SECURE=False \
+    --env CSRF_COOKIE_SECURE=False \
+    --env SECURE_HSTS_SECONDS=0 \
     --env ONLYOFFICE_ENABLED=false \
     --env ONLYOFFICE_JWT_SECRET= \
     --env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY" \
     "$IMAGE"
 
+http_status='000'
 for attempt in $(seq 1 30); do
-    if curl --fail --silent "http://127.0.0.1:${PORT}/" >/dev/null; then
+    http_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+        "http://127.0.0.1:${PORT}/static/img/favicon.ico" || true)"
+    if [ "$http_status" = '200' ]; then
         break
     fi
     if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER")" != 'true' ]; then
@@ -77,6 +89,11 @@ for attempt in $(seq 1 30); do
     fi
     sleep 1
 done
+
+if [ "$http_status" != '200' ]; then
+    echo "Docker smoke failed: static endpoint returned HTTP $http_status, expected 200." >&2
+    exit 1
+fi
 
 if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER")" != 'true' ]; then
     docker logs "$CONTAINER" >&2 || true
