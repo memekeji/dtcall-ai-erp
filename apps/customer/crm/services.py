@@ -2,10 +2,12 @@
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+import hashlib
 import re
 from typing import Optional
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 
 from apps.crm.models import CRMAuditLog, Lead, Opportunity, OpportunityStage, SalesPipeline
@@ -149,6 +151,18 @@ def _locked_active_lead(lead_id):
         raise LeadLifecycleError('线索不存在或已删除') from exc
 
 
+def _acquire_company_identity_lock(normalized_company_name):
+    """Serialize customer resolution for one stable normalized company identity."""
+    if not connection.in_atomic_block:
+        raise TransactionManagementError('企业主数据锁必须在 transaction.atomic 内获取')
+    if connection.vendor != 'postgresql':
+        return
+    digest = hashlib.sha256(normalized_company_name.encode('utf-8')).digest()
+    lock_key = int.from_bytes(digest[:8], byteorder='big', signed=True)
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_advisory_xact_lock(%s)', [lock_key])
+
+
 def assign_lead(lead_id, *, owner, department, now=None):
     """Assign a lead and record assignment activity without faking a response."""
     if not getattr(owner, 'pk', None):
@@ -199,32 +213,51 @@ def change_lead_status(lead_id, target_status, *, invalid_reason='', now=None):
         return lead
 
 
-def _find_customer(identity):
+def _matching_customers(identity):
     matching_ids = []
     for customer in active_customer_queryset().only('id', 'name'):
         if _normalize_text(customer.name) == identity.company_name:
             matching_ids.append(customer.id)
     if not matching_ids:
-        return None
-    return active_customer_queryset().select_for_update().filter(
+        return []
+    return list(active_customer_queryset().select_for_update().filter(
         pk__in=matching_ids
-    ).order_by('id').first()
+    ).order_by('id'))
 
 
-def _find_contact(customer, identity):
-    matching_ids = []
-    for contact in customer_contact_queryset(customer).only(
-        'id', 'customer_id', 'contact_person', 'phone', 'email'
-    ):
-        phone_matches = bool(identity.phone and _normalize_phone(contact.phone) == identity.phone)
-        email_matches = bool(identity.email and _normalize_text(contact.email) == identity.email)
-        if phone_matches or email_matches:
-            matching_ids.append(contact.id)
-    if not matching_ids:
-        return None
-    return customer_contact_queryset(customer).select_for_update().filter(
-        pk__in=matching_ids
-    ).order_by('id').first()
+def _matching_contacts(customers, identity):
+    matches = []
+    for customer in customers:
+        contacts = customer_contact_queryset(customer).select_for_update().only(
+            'id', 'customer_id', 'contact_person', 'phone', 'email'
+        )
+        for contact in contacts:
+            phone_matches = bool(
+                identity.phone and _normalize_phone(contact.phone) == identity.phone
+            )
+            email_matches = bool(
+                identity.email and _normalize_text(contact.email) == identity.email
+            )
+            if phone_matches or email_matches:
+                matches.append(contact)
+    return matches
+
+
+def _resolve_customer_and_contact(identity):
+    customers = _matching_customers(identity)
+    if not customers:
+        return None, None
+
+    contacts = _matching_contacts(customers, identity)
+    if len(contacts) == 1:
+        contact = contacts[0]
+        customer = next(item for item in customers if item.id == contact.customer_id)
+        return customer, contact
+    if len(contacts) > 1:
+        raise LeadConversionError('多个同名客户存在重复联系方式，请显式选择客户和联系人')
+    if len(customers) > 1:
+        raise LeadConversionError('存在多个同名客户且无法唯一匹配联系人，请显式选择客户')
+    return customers[0], None
 
 
 def _validate_initial_opportunity(request):
@@ -278,7 +311,8 @@ def convert_lead(lead_id, *, actor=None, initial_opportunity=None):
         if not identity.phone and not identity.email:
             raise LeadConversionError('线索转化必须提供手机号或邮箱')
 
-        customer = _find_customer(identity)
+        _acquire_company_identity_lock(identity.company_name)
+        customer, contact = _resolve_customer_and_contact(identity)
         if customer is None:
             customer = Customer.objects.create(
                 name=_display_text(lead.company_name),
@@ -287,7 +321,6 @@ def convert_lead(lead_id, *, actor=None, initial_opportunity=None):
                 belong_did=lead.department_id or 0,
             )
 
-        contact = _find_contact(customer, identity)
         if contact is None:
             contact = Contact.objects.create(
                 customer=customer,

@@ -1,8 +1,10 @@
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.transaction import TransactionManagementError
 from django.test import TestCase
 from django.utils import timezone
 
@@ -83,6 +85,17 @@ class CRMLeadLifecycleServiceTests(TestCase):
         self.assertEqual(assigned.last_activity_at, now)
         self.assertIsNone(assigned.first_response_at)
 
+    def test_assign_lead_uses_select_for_update(self):
+        from apps.customer.crm.services import assign_lead
+
+        lead = self.create_lead()
+        with patch('apps.customer.crm.services.active_lead_queryset') as lead_scope:
+            lead_scope.return_value.select_for_update.return_value.get.return_value = lead
+            assign_lead(lead.id, owner=self.owner, department=self.department)
+
+        lead_scope.return_value.select_for_update.assert_called_once_with()
+        lead_scope.return_value.select_for_update.return_value.get.assert_called_once_with(pk=lead.id)
+
     def test_status_transition_tracks_sla_and_requires_invalid_reason(self):
         from apps.customer.crm.services import LeadStateTransitionError, change_lead_status
 
@@ -102,6 +115,80 @@ class CRMLeadLifecycleServiceTests(TestCase):
         self.assertEqual(invalid.invalid_reason, '明确无采购计划')
         with self.assertRaises(LeadStateTransitionError):
             change_lead_status(invalid.id, Lead.Status.NEW)
+
+    def test_illegal_skips_and_terminal_state_operations_are_rejected(self):
+        from apps.customer.crm.services import (
+            LeadStateTransitionError,
+            assign_lead,
+            change_lead_status,
+            convert_lead,
+        )
+
+        new_lead = self.create_lead(email='new@example.com', phone='13800000001')
+        with self.assertRaises(LeadStateTransitionError):
+            change_lead_status(new_lead.id, Lead.Status.CONVERTED)
+
+        qualified = self.create_lead(
+            status=Lead.Status.QUALIFIED,
+            email='qualified@example.com',
+            phone='13800000002',
+        )
+        with self.assertRaises(LeadStateTransitionError):
+            change_lead_status(qualified.id, Lead.Status.CONTACTED)
+
+        converted = self.create_lead(
+            status=Lead.Status.QUALIFIED,
+            email='converted@example.com',
+            phone='13800000003',
+        )
+        convert_lead(converted.id, actor=self.owner)
+        with self.assertRaises(LeadStateTransitionError):
+            change_lead_status(
+                converted.id,
+                Lead.Status.INVALID,
+                invalid_reason='终态不可回退',
+            )
+        with self.assertRaises(LeadStateTransitionError):
+            assign_lead(
+                converted.id,
+                owner=self.owner,
+                department=self.department,
+            )
+
+    def test_company_identity_lock_uses_stable_postgresql_transaction_lock(self):
+        from apps.customer.crm.services import _acquire_company_identity_lock
+
+        fake_connection = MagicMock()
+        fake_connection.vendor = 'postgresql'
+        fake_connection.in_atomic_block = True
+        cursor = fake_connection.cursor.return_value.__enter__.return_value
+
+        with patch('apps.customer.crm.services.connection', fake_connection):
+            with transaction.atomic():
+                _acquire_company_identity_lock('杭州示例科技有限公司')
+
+        cursor.execute.assert_called_once_with(
+            'SELECT pg_advisory_xact_lock(%s)',
+            [1756477808971923836],
+        )
+
+    def test_company_identity_lock_requires_atomic_and_sqlite_is_noop(self):
+        from apps.customer.crm.services import _acquire_company_identity_lock
+
+        fake_connection = MagicMock()
+        fake_connection.vendor = 'postgresql'
+        fake_connection.in_atomic_block = False
+        with patch('apps.customer.crm.services.connection', fake_connection):
+            with self.assertRaises(TransactionManagementError):
+                _acquire_company_identity_lock('杭州示例科技有限公司')
+
+        fake_connection.reset_mock()
+        fake_connection.vendor = 'sqlite'
+        fake_connection.in_atomic_block = True
+        with patch('apps.customer.crm.services.connection', fake_connection):
+            with transaction.atomic():
+                _acquire_company_identity_lock('杭州示例科技有限公司')
+        fake_connection.cursor.assert_not_called()
 
     def test_conversion_is_idempotent_and_creates_audited_customer_and_contact(self):
         from apps.customer.crm.services import convert_lead
@@ -149,6 +236,45 @@ class CRMLeadLifecycleServiceTests(TestCase):
         self.assertEqual(result.contact_id, contact.id)
         self.assertEqual(Customer.objects.filter(delete_time=0).count(), 1)
         self.assertEqual(Contact.objects.filter(customer=customer).count(), 1)
+
+    def test_conversion_uses_unique_contact_to_disambiguate_same_name_customers(self):
+        from apps.customer.crm.services import convert_lead
+
+        other_customer = Customer.objects.create(
+            name='杭州 示例科技有限公司', belong_uid=self.owner.id
+        )
+        matched_customer = Customer.objects.create(
+            name='杭州示例科技有限公司', belong_uid=self.owner.id
+        )
+        matched_contact = Contact.objects.create(
+            customer=matched_customer,
+            contact_person='王小明',
+            phone='13800138000',
+            email='sales@example.com',
+        )
+        lead = self.create_lead(status=Lead.Status.QUALIFIED)
+
+        result = convert_lead(lead.id, actor=self.owner)
+
+        self.assertEqual(result.customer_id, matched_customer.id)
+        self.assertEqual(result.contact_id, matched_contact.id)
+        self.assertEqual(Customer.objects.filter(delete_time=0).count(), 2)
+        self.assertFalse(Contact.objects.filter(customer=other_customer).exists())
+
+    def test_conversion_rejects_ambiguous_same_name_customers_without_contact_match(self):
+        from apps.customer.crm.services import LeadConversionError, convert_lead
+
+        Customer.objects.create(name='杭州 示例科技有限公司', belong_uid=self.owner.id)
+        Customer.objects.create(name='杭州示例科技有限公司', belong_uid=self.owner.id)
+        lead = self.create_lead(status=Lead.Status.QUALIFIED)
+
+        with self.assertRaises(LeadConversionError):
+            convert_lead(lead.id, actor=self.owner)
+
+        lead.refresh_from_db()
+        self.assertEqual(lead.status, Lead.Status.QUALIFIED)
+        self.assertEqual(Customer.objects.filter(delete_time=0).count(), 2)
+        self.assertFalse(Contact.objects.exists())
 
     def test_conversion_creates_optional_initial_opportunity_with_model_objects(self):
         from apps.customer.crm.services import InitialOpportunity, convert_lead

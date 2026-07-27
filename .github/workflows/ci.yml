@@ -120,8 +120,8 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
-    - name: Run CRM model tests on PostgreSQL
-      run: python manage.py test apps.crm.tests.test_models -v 2
+    - name: Run CRM model and lead tests on PostgreSQL
+      run: python manage.py test apps.crm.tests.test_models apps.customer.tests_crm_leads -v 2
 
   deploy-with-ai-sidecar:
     needs: [test-and-audit, crm-postgresql-model-tests]
