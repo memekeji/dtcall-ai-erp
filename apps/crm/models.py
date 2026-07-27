@@ -34,7 +34,9 @@ class CRMActiveManager(CRMManager):
 
 
 class CRMSoftDeleteModel(models.Model):
-    deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='删除时间')
+    deleted_at = models.DateTimeField(
+        null=True, blank=True, db_index=True, verbose_name='删除时间'
+    )
     objects = CRMManager()
     active = CRMActiveManager()
 
@@ -448,7 +450,7 @@ class Quote(CRMTimeStampedModel):
         subtotal = Decimal('0.00')
         discount = Decimal('0.00')
         tax = Decimal('0.00')
-        for line in self.lines.all():
+        for line in self.lines.filter(deleted_at__isnull=True):
             subtotal += line.calculated_subtotal
             discount += line.calculated_discount
             tax += line.calculated_tax

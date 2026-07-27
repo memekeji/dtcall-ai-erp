@@ -214,10 +214,39 @@ class CRMModelTestCase(TestCase):
         self.assertEqual(quote.calculated_tax, Decimal('23.40'))
         self.assertEqual(quote.calculated_total, Decimal('203.40'))
 
+        deleted_line = QuoteLine.objects.create(
+            quote=quote, line_no=2, product=self.product, product_name='附加产品',
+            quantity=Decimal('1.00'), unit_price=Decimal('50.00')
+        )
+        self.assertEqual(quote.calculated_subtotal, Decimal('250.00'))
+        self.assertEqual(quote.calculated_discount, Decimal('20.00'))
+        self.assertEqual(quote.calculated_tax, Decimal('23.40'))
+        self.assertEqual(quote.calculated_total, Decimal('253.40'))
+        deleted_line.soft_delete()
+        self.assertEqual(quote.calculated_subtotal, Decimal('200.00'))
+        self.assertEqual(quote.calculated_discount, Decimal('20.00'))
+        self.assertEqual(quote.calculated_tax, Decimal('23.40'))
+        self.assertEqual(quote.calculated_total, Decimal('203.40'))
+
         empty_quote = Quote.objects.create(
             quote_number='Q-empty', opportunity=opportunity, customer=self.customer
         )
         self.assertEqual(empty_quote.calculated_total, Decimal('0.00'))
+
+    def test_soft_delete_business_fields_are_indexed_but_history_fields_are_not(self):
+        for model in (
+            Lead, SalesPipeline, OpportunityStage, Opportunity, Quote, Competitor,
+            AutomationRule,
+        ):
+            self.assertTrue(model._meta.get_field('deleted_at').db_index)
+        for model in (
+            CustomerTeamMember, OpportunityCompetitor, OpportunityProduct,
+            QuoteLine, SalesActivity, SalesTask,
+        ):
+            self.assertTrue(model._meta.get_field('deleted_at').db_index)
+
+        for model in (OpportunityStageHistory, QuoteVersion, CRMEvent, CRMAuditLog):
+            self.assertFalse(any(field.name == 'deleted_at' for field in model._meta.local_fields))
 
     def test_editable_business_objects_support_explicit_soft_delete_and_restore(self):
         pipeline = SalesPipeline.objects.create(code='soft-delete', name='软删除流程')
