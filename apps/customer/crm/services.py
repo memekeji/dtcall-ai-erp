@@ -1,16 +1,30 @@
 """Transactional lifecycle operations for B2B sales leads."""
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import hashlib
 import re
 from typing import Optional
 
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Max
 from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 
-from apps.crm.models import CRMAuditLog, Lead, Opportunity, OpportunityStage, SalesPipeline
+from apps.crm.models import (
+    CRMAuditLog,
+    CRMEvent,
+    Competitor,
+    Lead,
+    Opportunity,
+    OpportunityCompetitor,
+    OpportunityProduct,
+    OpportunityStage,
+    OpportunityStageHistory,
+    OptimisticLockError,
+    SalesActivity,
+    SalesPipeline,
+)
 from apps.customer.models import Contact, Customer
 from apps.department.models import Department
 
@@ -32,6 +46,10 @@ class LeadStateTransitionError(LeadLifecycleError):
 
 class LeadConversionError(LeadLifecycleError):
     """Raised when a lead cannot be converted into B2B customer data."""
+
+
+class OpportunityLifecycleError(Exception):
+    """Raised when a sales opportunity violates a lifecycle business rule."""
 
 
 @dataclass(frozen=True)
@@ -371,3 +389,520 @@ def convert_lead(lead_id, *, actor=None, initial_opportunity=None):
             source='crm.lead_conversion_service',
         )
         return LeadConversionResult(lead, customer, contact, opportunity)
+
+
+_DEFAULT_PIPELINE_CODE = 'enterprise-b2b-default'
+_DEFAULT_PIPELINE_STAGES = (
+    ('discovery', '需求发现', 1, Decimal('10.00'), OpportunityStage.StageType.OPEN, {}),
+    (
+        'qualification', '需求确认', 2, Decimal('25.00'), OpportunityStage.StageType.OPEN,
+        {'require_primary_contact': True},
+    ),
+    (
+        'proposal', '方案报价', 3, Decimal('50.00'), OpportunityStage.StageType.OPEN,
+        {'require_primary_contact': True, 'require_products': True, 'required_fields': ['expected_close_date']},
+    ),
+    (
+        'negotiation', '商务谈判', 4, Decimal('75.00'), OpportunityStage.StageType.OPEN,
+        {'require_primary_contact': True, 'require_products': True, 'required_fields': ['decision_criteria', 'procurement_process']},
+    ),
+    ('won', '赢单', 5, Decimal('100.00'), OpportunityStage.StageType.WON, {}),
+    ('lost', '输单', 6, Decimal('0.00'), OpportunityStage.StageType.LOST, {}),
+)
+
+
+def _nonempty(value):
+    return bool(value and str(value).strip())
+
+
+def _validate_saved_instance(instance, field_name, model=None):
+    if instance is None or not getattr(instance, 'pk', None):
+        raise OpportunityLifecycleError(f'{field_name}必须是已保存的对象')
+    if model is not None and not isinstance(instance, model):
+        raise OpportunityLifecycleError(f'{field_name}类型不正确')
+
+
+def _locked_opportunity(opportunity_id):
+    try:
+        return Opportunity.objects.select_for_update().get(
+            pk=opportunity_id, deleted_at__isnull=True
+        )
+    except Opportunity.DoesNotExist as exc:
+        raise OpportunityLifecycleError('商机不存在或已删除') from exc
+
+
+def _create_event(*, event_type, opportunity, idempotency_key, payload):
+    return CRMEvent.objects.create(
+        event_type=event_type,
+        aggregate_type='crm.opportunity',
+        aggregate_id=str(opportunity.id),
+        payload=payload,
+        idempotency_key=idempotency_key,
+    )
+
+
+def _audit_opportunity(*, opportunity, actor, action, before_data, after_data):
+    return CRMAuditLog.objects.create(
+        actor=actor,
+        object_type='crm.opportunity',
+        object_id=str(opportunity.id),
+        action=action,
+        before_data=before_data,
+        after_data=after_data,
+        source='crm.opportunity_service',
+    )
+
+
+def create_default_pipeline(*, actor=None):
+    """Create the one private-deployment B2B sales process exactly once."""
+    with transaction.atomic():
+        pipeline, _ = SalesPipeline.objects.get_or_create(
+            code=_DEFAULT_PIPELINE_CODE,
+            defaults={
+                'name': '企业 B2B 销售流程',
+                'is_default': True,
+                'is_active': True,
+                'sort_order': 0,
+                'created_by': actor,
+            },
+        )
+        if pipeline.deleted_at:
+            raise OpportunityLifecycleError('默认销售流程已删除，不能自动复用')
+        if not pipeline.is_default:
+            pipeline.is_default = True
+            pipeline.save(update_fields=['is_default', 'updated_at'])
+        for code, name, sort_order, probability, stage_type, requirements in _DEFAULT_PIPELINE_STAGES:
+            OpportunityStage.objects.get_or_create(
+                pipeline=pipeline,
+                code=code,
+                defaults={
+                    'name': name,
+                    'sort_order': sort_order,
+                    'probability': probability,
+                    'stage_type': stage_type,
+                    'entry_requirements': requirements,
+                },
+            )
+        return pipeline
+
+
+def _locked_create_context(customer, primary_contact, pipeline, stage, owner, department):
+    _validate_saved_instance(customer, '客户', Customer)
+    _validate_saved_instance(pipeline, '销售流程', SalesPipeline)
+    _validate_saved_instance(stage, '商机阶段', OpportunityStage)
+    _validate_saved_instance(owner, '负责人')
+    _validate_saved_instance(department, '所属部门', Department)
+    if primary_contact is not None:
+        _validate_saved_instance(primary_contact, '主要联系人', Contact)
+
+    try:
+        locked_customer = Customer.objects.select_for_update().get(
+            pk=customer.pk, delete_time=0
+        )
+    except Customer.DoesNotExist as exc:
+        raise OpportunityLifecycleError('客户不存在或已删除') from exc
+    try:
+        locked_pipeline = SalesPipeline.objects.select_for_update().get(
+            pk=pipeline.pk, deleted_at__isnull=True, is_active=True
+        )
+        locked_stage = OpportunityStage.objects.select_for_update().get(
+            pk=stage.pk, deleted_at__isnull=True
+        )
+    except (SalesPipeline.DoesNotExist, OpportunityStage.DoesNotExist) as exc:
+        raise OpportunityLifecycleError('销售流程或阶段不存在、已删除或未启用') from exc
+    if locked_stage.pipeline_id != locked_pipeline.id:
+        raise OpportunityLifecycleError('商机阶段必须属于所选销售流程')
+    if locked_stage.stage_type != OpportunityStage.StageType.OPEN:
+        raise OpportunityLifecycleError('新建商机必须从进行中阶段开始')
+    locked_contact = None
+    if primary_contact is not None:
+        try:
+            locked_contact = Contact.objects.select_for_update().get(
+                pk=primary_contact.pk, customer_id=locked_customer.id
+            )
+        except Contact.DoesNotExist as exc:
+            raise OpportunityLifecycleError('主要联系人必须属于商机客户') from exc
+    return locked_customer, locked_contact, locked_pipeline, locked_stage
+
+
+def create_opportunity(
+    *, customer, primary_contact=None, pipeline, stage, owner, department, name,
+    amount=Decimal('0.00'), expected_close_date=None, description='', actor=None, now=None,
+):
+    """Create a B2B opportunity with its immutable initial lifecycle trace."""
+    if not _nonempty(name):
+        raise OpportunityLifecycleError('商机名称不能为空')
+    now = now or timezone.now()
+    with transaction.atomic():
+        customer, primary_contact, pipeline, stage = _locked_create_context(
+            customer, primary_contact, pipeline, stage, owner, department
+        )
+        opportunity = Opportunity.objects.create(
+            customer=customer,
+            primary_contact=primary_contact,
+            pipeline=pipeline,
+            stage=stage,
+            owner=owner,
+            department=department,
+            name=_display_text(name),
+            amount=Decimal(str(amount)),
+            probability=stage.probability,
+            expected_close_date=expected_close_date,
+            description=description or '',
+            stage_entered_at=now,
+        )
+        OpportunityStageHistory.objects.create(
+            opportunity=opportunity,
+            from_stage=None,
+            to_stage=stage,
+            changed_by=actor,
+            duration_seconds=0,
+            amount=opportunity.amount,
+            probability=opportunity.probability,
+            expected_close_date=opportunity.expected_close_date,
+            reason='初始阶段',
+        )
+        _create_event(
+            event_type='opportunity.created',
+            opportunity=opportunity,
+            idempotency_key=f'opportunity:{opportunity.id}:created',
+            payload={'stage_id': stage.id, 'owner_id': owner.id},
+        )
+        _audit_opportunity(
+            opportunity=opportunity,
+            actor=actor,
+            action='opportunity_created',
+            before_data={},
+            after_data={'stage_id': stage.id, 'amount': str(opportunity.amount)},
+        )
+        return opportunity
+
+
+def _validate_stage_entry(opportunity, target_stage):
+    requirements = target_stage.entry_requirements or {}
+    if not isinstance(requirements, dict):
+        raise OpportunityLifecycleError('阶段进入要求必须是结构化对象')
+    missing = []
+    for field_name in requirements.get('required_fields', []):
+        if not isinstance(field_name, str) or not hasattr(opportunity, field_name):
+            raise OpportunityLifecycleError(f'阶段配置包含未知必填字段: {field_name}')
+        if not _nonempty(getattr(opportunity, field_name)):
+            missing.append(field_name)
+    if requirements.get('require_primary_contact') and not opportunity.primary_contact_id:
+        missing.append('primary_contact')
+    if requirements.get('require_products') and not OpportunityProduct.active.filter(
+        opportunity_id=opportunity.id
+    ).exists():
+        missing.append('products')
+    if missing:
+        raise OpportunityLifecycleError('进入该阶段缺少: ' + ', '.join(missing))
+
+
+def _locked_target_stage(opportunity, target_stage):
+    _validate_saved_instance(target_stage, '目标阶段', OpportunityStage)
+    try:
+        locked_stage = OpportunityStage.objects.select_for_update().get(
+            pk=target_stage.pk, deleted_at__isnull=True
+        )
+    except OpportunityStage.DoesNotExist as exc:
+        raise OpportunityLifecycleError('目标阶段不存在或已删除') from exc
+    if locked_stage.pipeline_id != opportunity.pipeline_id:
+        raise OpportunityLifecycleError('目标阶段必须属于商机销售流程')
+    return locked_stage
+
+
+def _transition_locked(
+    opportunity, *, target_stage, expected_version, actor, reason='', now=None,
+    expected_close_date=None, allow_terminal=False, extra_changes=None,
+    event_type='opportunity.stage_changed', audit_action='opportunity_stage_changed',
+):
+    if opportunity.version != expected_version:
+        raise OptimisticLockError('商机版本已过期')
+    target_stage = _locked_target_stage(opportunity, target_stage)
+    if opportunity.stage_id == target_stage.id:
+        raise OpportunityLifecycleError('商机已经处于目标阶段')
+    if opportunity.stage.stage_type != OpportunityStage.StageType.OPEN:
+        raise OpportunityLifecycleError('已关闭商机不能继续迁移')
+    if target_stage.stage_type != OpportunityStage.StageType.OPEN and not allow_terminal:
+        raise OpportunityLifecycleError('请通过赢单或输单服务关闭商机')
+    _validate_stage_entry(opportunity, target_stage)
+
+    now = now or timezone.now()
+    prior_stage = opportunity.stage
+    prior_entered_at = opportunity.stage_entered_at
+    duration_seconds = max(
+        int((now - prior_entered_at).total_seconds()), 0
+    ) if prior_entered_at else 0
+    changes = {
+        'stage': target_stage,
+        'probability': target_stage.probability,
+        'stage_entered_at': now,
+    }
+    if expected_close_date is not None:
+        changes['expected_close_date'] = expected_close_date
+    changes.update(extra_changes or {})
+    before_data = {
+        'stage_id': prior_stage.id,
+        'probability': str(opportunity.probability),
+        'expected_close_date': str(opportunity.expected_close_date or ''),
+    }
+    opportunity.optimistic_update(expected_version, **changes)
+    OpportunityStageHistory.objects.create(
+        opportunity=opportunity,
+        from_stage=prior_stage,
+        to_stage=target_stage,
+        changed_by=actor,
+        duration_seconds=duration_seconds,
+        amount=opportunity.amount,
+        probability=opportunity.probability,
+        expected_close_date=opportunity.expected_close_date,
+        reason=_display_text(reason),
+    )
+    _create_event(
+        event_type=event_type,
+        opportunity=opportunity,
+        idempotency_key=(
+            f'opportunity:{opportunity.id}:stage:{prior_stage.id}:{target_stage.id}:v:{expected_version}'
+        ),
+        payload={
+            'from_stage_id': prior_stage.id,
+            'to_stage_id': target_stage.id,
+            'version': opportunity.version,
+            'reason': _display_text(reason),
+        },
+    )
+    _audit_opportunity(
+        opportunity=opportunity,
+        actor=actor,
+        action=audit_action,
+        before_data=before_data,
+        after_data={
+            'stage_id': target_stage.id,
+            'probability': str(opportunity.probability),
+            'expected_close_date': str(opportunity.expected_close_date or ''),
+        },
+    )
+    return opportunity
+
+
+def transition_opportunity(
+    opportunity_id, *, target_stage, expected_version, actor=None, reason='', now=None,
+    expected_close_date=None,
+):
+    """Move an open opportunity while preserving optimistic and historical integrity."""
+    with transaction.atomic():
+        opportunity = _locked_opportunity(opportunity_id)
+        return _transition_locked(
+            opportunity,
+            target_stage=target_stage,
+            expected_version=expected_version,
+            actor=actor,
+            reason=reason,
+            now=now,
+            expected_close_date=expected_close_date,
+        )
+
+
+def _terminal_stage(opportunity, stage_type):
+    stages = list(OpportunityStage.objects.select_for_update().filter(
+        pipeline_id=opportunity.pipeline_id,
+        stage_type=stage_type,
+        deleted_at__isnull=True,
+    ))
+    if len(stages) != 1:
+        raise OpportunityLifecycleError('销售流程必须且只能配置一个对应终态阶段')
+    return stages[0]
+
+
+def _close_opportunity(
+    opportunity_id, *, stage_type, expected_version, actor=None, reason='', closed_at=None,
+):
+    reason = _display_text(reason)
+    if not reason:
+        raise OpportunityLifecycleError('赢单或输单必须填写原因')
+    closed_at = closed_at or timezone.now()
+    with transaction.atomic():
+        opportunity = _locked_opportunity(opportunity_id)
+        terminal_stage = _terminal_stage(opportunity, stage_type)
+        if stage_type == OpportunityStage.StageType.WON:
+            changes = {
+                'forecast_category': Opportunity.ForecastCategory.CLOSED,
+                'closed_at': closed_at,
+                'won_reason': reason,
+                'lost_reason': '',
+            }
+            event_type, action = 'opportunity.won', 'opportunity_won'
+        else:
+            changes = {
+                'forecast_category': Opportunity.ForecastCategory.CLOSED,
+                'closed_at': closed_at,
+                'won_reason': '',
+                'lost_reason': reason,
+            }
+            event_type, action = 'opportunity.lost', 'opportunity_lost'
+        return _transition_locked(
+            opportunity,
+            target_stage=terminal_stage,
+            expected_version=expected_version,
+            actor=actor,
+            reason=reason,
+            now=closed_at,
+            allow_terminal=True,
+            extra_changes=changes,
+            event_type=event_type,
+            audit_action=action,
+        )
+
+
+def mark_opportunity_won(opportunity_id, *, expected_version, actor=None, reason='', closed_at=None):
+    return _close_opportunity(
+        opportunity_id,
+        stage_type=OpportunityStage.StageType.WON,
+        expected_version=expected_version,
+        actor=actor,
+        reason=reason,
+        closed_at=closed_at,
+    )
+
+
+def mark_opportunity_lost(opportunity_id, *, expected_version, actor=None, reason='', closed_at=None):
+    return _close_opportunity(
+        opportunity_id,
+        stage_type=OpportunityStage.StageType.LOST,
+        expected_version=expected_version,
+        actor=actor,
+        reason=reason,
+        closed_at=closed_at,
+    )
+
+
+def recalculate_opportunity_amount(opportunity_id, *, expected_version, actor=None):
+    """Synchronize opportunity amount from active product lines under the same lock."""
+    with transaction.atomic():
+        opportunity = _locked_opportunity(opportunity_id)
+        if opportunity.version != expected_version:
+            raise OptimisticLockError('商机版本已过期')
+        product_lines = OpportunityProduct.active.select_for_update().filter(
+            opportunity_id=opportunity.id
+        ).only('line_total')
+        amount = sum((line.line_total for line in product_lines), Decimal('0.00'))
+        before_amount = opportunity.amount
+        opportunity.optimistic_update(expected_version, amount=amount)
+        _create_event(
+            event_type='opportunity.amount_recalculated',
+            opportunity=opportunity,
+            idempotency_key=f'opportunity:{opportunity.id}:amount:v:{expected_version}',
+            payload={'previous_amount': str(before_amount), 'amount': str(opportunity.amount)},
+        )
+        _audit_opportunity(
+            opportunity=opportunity,
+            actor=actor,
+            action='opportunity_amount_recalculated',
+            before_data={'amount': str(before_amount)},
+            after_data={'amount': str(opportunity.amount)},
+        )
+        return opportunity
+
+
+def add_or_update_opportunity_competitor(
+    opportunity_id, *, competitor, status='', influence='', notes='', actor=None,
+):
+    """Maintain one active competitor relationship and restore a prior soft-deleted row."""
+    _validate_saved_instance(competitor, '竞争对手', Competitor)
+    with transaction.atomic():
+        opportunity = _locked_opportunity(opportunity_id)
+        try:
+            competitor = Competitor.objects.select_for_update().get(
+                pk=competitor.pk, deleted_at__isnull=True, is_active=True
+            )
+        except Competitor.DoesNotExist as exc:
+            raise OpportunityLifecycleError('竞争对手不存在、已删除或未启用') from exc
+        relation = OpportunityCompetitor.objects.select_for_update().filter(
+            opportunity_id=opportunity.id, competitor_id=competitor.id
+        ).first()
+        if relation is None:
+            try:
+                with transaction.atomic():
+                    relation = OpportunityCompetitor.objects.create(
+                        opportunity=opportunity,
+                        competitor=competitor,
+                        status=_display_text(status),
+                        influence=_display_text(influence),
+                        notes=notes or '',
+                    )
+            except IntegrityError:
+                relation = OpportunityCompetitor.objects.select_for_update().get(
+                    opportunity_id=opportunity.id, competitor_id=competitor.id,
+                    deleted_at__isnull=True,
+                )
+        else:
+            if relation.deleted_at is not None:
+                relation.restore()
+            relation.status = _display_text(status)
+            relation.influence = _display_text(influence)
+            relation.notes = notes or ''
+            relation.save(update_fields=['status', 'influence', 'notes'])
+        _audit_opportunity(
+            opportunity=opportunity,
+            actor=actor,
+            action='opportunity_competitor_upserted',
+            before_data={},
+            after_data={'competitor_id': competitor.id, 'relationship_id': relation.id},
+        )
+        return relation
+
+
+def opportunity_risk_signals(opportunity, *, now=None):
+    """Return deterministic, explainable risk evidence without mutating CRM state."""
+    _validate_saved_instance(opportunity, '商机', Opportunity)
+    now = now or timezone.now()
+    signals = []
+    if opportunity.expected_close_date and opportunity.expected_close_date < now.date():
+        signals.append({
+            'code': 'overdue_expected_close', 'severity': 'high',
+            'message': '预计成交日期已逾期',
+            'evidence': {'expected_close_date': opportunity.expected_close_date.isoformat()},
+        })
+    last_activity_at = SalesActivity.active.filter(opportunity_id=opportunity.id).aggregate(
+        last_activity_at=Max('occurred_at')
+    )['last_activity_at']
+    stale_before = now - timedelta(days=14)
+    if last_activity_at is None or last_activity_at < stale_before:
+        signals.append({
+            'code': 'stale_activity', 'severity': 'medium',
+            'message': '商机长期没有有效销售活动',
+            'evidence': {
+                'last_activity_at': last_activity_at.isoformat() if last_activity_at else None,
+                'stale_after_days': 14,
+            },
+        })
+    stage_limit = opportunity.stage.sla_days or 14
+    if opportunity.stage_entered_at and opportunity.stage_entered_at < now - timedelta(days=stage_limit):
+        signals.append({
+            'code': 'stage_stalled', 'severity': 'medium',
+            'message': '商机在当前阶段停留超过 SLA',
+            'evidence': {
+                'stage_code': opportunity.stage.code,
+                'stage_entered_at': opportunity.stage_entered_at.isoformat(),
+                'sla_days': stage_limit,
+            },
+        })
+    if opportunity.probability <= Decimal('25.00') and opportunity.amount >= Decimal('100000.00'):
+        signals.append({
+            'code': 'low_probability_high_amount', 'severity': 'high',
+            'message': '低赢单概率商机金额较高',
+            'evidence': {'probability': str(opportunity.probability), 'amount': str(opportunity.amount)},
+        })
+    if not opportunity.primary_contact_id:
+        signals.append({
+            'code': 'missing_primary_contact', 'severity': 'high',
+            'message': '商机缺少主要联系人',
+            'evidence': {},
+        })
+    if not OpportunityProduct.active.filter(opportunity_id=opportunity.id).exists():
+        signals.append({
+            'code': 'missing_products', 'severity': 'medium',
+            'message': '商机尚未关联有效产品',
+            'evidence': {},
+        })
+    return signals
