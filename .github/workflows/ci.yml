@@ -9,6 +9,10 @@ on:
 jobs:
   test-and-audit:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_ENGINE: sqlite
+      DATABASE_NAME: ci.sqlite3
+      CSRF_TRUSTED_ORIGINS: http://localhost
     steps:
     - uses: actions/checkout@v3
     
@@ -27,13 +31,16 @@ jobs:
       run: |
         flake8 apps/ --count --select=E9,F63,F7,F82 --show-source --statistics
         
-    - name: Run Tests with 90% Coverage
+    - name: Validate Django configuration
       run: |
-        # 自动产生单元测试、接口契约测试、视觉回归测试
-        # 要求分支覆盖率达 90%，API 100% 通过 Swagger 校验
-        pytest apps/ai_orchestrator/tests/ -v
-        # coverage run --source='apps' manage.py test
-        # coverage report --fail-under=90
+        python manage.py check
+        python manage.py makemigrations --check --dry-run
+
+    - name: Run DTCall Django tests
+      run: python manage.py test dtcall.tests -v 2
+
+    - name: Run full Django test suite
+      run: python manage.py test -v 2
         
     - name: Swagger API Validation
       run: |

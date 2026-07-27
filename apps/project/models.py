@@ -512,8 +512,14 @@ class ProjectRiskAnalysis(models.Model):
         verbose_name_plural = verbose_name
         ordering = ['-analyzed_at', '-id']
         indexes = [
-            models.Index(fields=['project', 'analyzed_at']),
-            models.Index(fields=['risk_level', 'analyzed_at']),
+            models.Index(
+                fields=['project', 'analyzed_at'],
+                name='project_ris_project_b18dc8_idx',
+            ),
+            models.Index(
+                fields=['risk_level', 'analyzed_at'],
+                name='project_ris_risk_le_02c7f3_idx',
+            ),
         ]
 
     def __str__(self):

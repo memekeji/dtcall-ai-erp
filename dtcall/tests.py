@@ -1,9 +1,178 @@
 import os
+from pathlib import Path
 from unittest.mock import patch
 
+import yaml
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 from django.urls import NoReverseMatch, reverse
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class InfrastructureContractTests(SimpleTestCase):
+    def read_project_file(self, relative_path):
+        path = BASE_DIR / relative_path
+        self.assertTrue(path.is_file(), f'{relative_path} must exist')
+        return path.read_text(encoding='utf-8')
+
+    def load_yaml(self, relative_path):
+        return yaml.safe_load(self.read_project_file(relative_path))
+
+    def test_ci_runs_django_checks_migration_check_and_tests(self):
+        workflow = self.load_yaml('.github/workflows/ci.yml')
+        commands = '\n'.join(
+            step.get('run', '')
+            for job in workflow['jobs'].values()
+            for step in job.get('steps', [])
+        )
+
+        self.assertIn('python manage.py check', commands)
+        self.assertIn('python manage.py makemigrations --check --dry-run', commands)
+        self.assertIn('python manage.py test dtcall.tests -v 2', commands)
+        self.assertIn('python manage.py test -v 2', commands)
+
+    def test_dockerignore_excludes_secrets_runtime_data_and_worktree_noise(self):
+        patterns = {
+            line.strip()
+            for line in self.read_project_file('.dockerignore').splitlines()
+            if line.strip() and not line.lstrip().startswith('#')
+        }
+
+        required_patterns = {
+            '.env',
+            '.env.*',
+            '.git',
+            '.gitignore',
+            '*.sqlite3',
+            'media/',
+            'logs/',
+            '.playwright-cli/',
+            '.worktrees/',
+            'worktrees/',
+            '__pycache__/',
+            '*.py[cod]',
+            '.pytest_cache/',
+            '.mypy_cache/',
+        }
+        self.assertTrue(required_patterns.issubset(patterns))
+
+    def test_entrypoint_forwards_commands_and_defaults_to_asgi_without_migrate(self):
+        entrypoint = self.read_project_file('docker-entrypoint.sh')
+
+        self.assertIn('if [ "$#" -gt 0 ]; then', entrypoint)
+        self.assertIn('exec "$@"', entrypoint)
+        self.assertIn('exec daphne', entrypoint)
+        self.assertIn('dtcall.asgi:application', entrypoint)
+        self.assertNotIn('manage.py migrate', entrypoint)
+        self.assertNotIn('||', entrypoint)
+
+    def test_runtime_dependencies_are_pinned(self):
+        requirements = self.read_project_file('requirements.txt').splitlines()
+
+        self.assertIn('celery==5.4.0', requirements)
+        self.assertIn('django-celery-beat==2.7.0', requirements)
+        self.assertIn('daphne==4.1.2', requirements)
+
+    def test_celery_application_is_defined_and_exported(self):
+        celery_module = self.read_project_file('dtcall/celery.py')
+        package_init = self.read_project_file('dtcall/__init__.py')
+
+        self.assertIn("Celery('dtcall')", celery_module)
+        self.assertIn("config_from_object('django.conf:settings', namespace='CELERY')", celery_module)
+        self.assertIn('autodiscover_tasks()', celery_module)
+        self.assertIn('from .celery import app as celery_app', package_init)
+        self.assertIn("__all__ = ('celery_app',)", package_init)
+        self.assertIn("'django_celery_beat'", self.read_project_file('dtcall/settings.py'))
+
+    def test_compose_has_private_healthy_data_services_and_app_processes(self):
+        compose = self.load_yaml('docker-compose.yml')
+        services = compose['services']
+
+        for service_name in ('db', 'redis'):
+            self.assertNotIn('ports', services[service_name])
+            self.assertIn('healthcheck', services[service_name])
+
+        self.assertEqual(
+            services['redis']['command'],
+            ['sh', '-c', 'exec redis-server --requirepass "$${REDIS_PASSWORD}"'],
+        )
+
+        for service_name in (
+            'migration',
+            'web',
+            'worker',
+            'beat',
+            'onlyoffice',
+            'ai-orchestrator',
+            'project-risk-refresh',
+        ):
+            self.assertIn(service_name, services)
+
+        self.assertEqual(
+            services['migration']['command'],
+            ['python', 'manage.py', 'migrate', '--noinput'],
+        )
+        self.assertEqual(services['migration']['restart'], 'no')
+
+        migration_dependencies = services['migration']['depends_on']
+        self.assertEqual(
+            migration_dependencies['db']['condition'],
+            'service_healthy',
+        )
+        self.assertNotIn('redis', migration_dependencies)
+
+        for service_name in ('web', 'worker', 'beat'):
+            dependencies = services[service_name]['depends_on']
+            self.assertEqual(dependencies['db']['condition'], 'service_healthy')
+            self.assertEqual(dependencies['redis']['condition'], 'service_healthy')
+
+        for service_name in ('web', 'worker', 'beat'):
+            dependencies = services[service_name]['depends_on']
+            self.assertEqual(
+                dependencies['migration']['condition'],
+                'service_completed_successfully',
+            )
+
+        self.assertEqual(
+            services['worker']['command'],
+            ['celery', '-A', 'dtcall', 'worker', '--loglevel=INFO'],
+        )
+        self.assertEqual(
+            services['beat']['command'],
+            [
+                'celery',
+                '-A',
+                'dtcall',
+                'beat',
+                '--loglevel=INFO',
+                '--scheduler',
+                'django_celery_beat.schedulers:DatabaseScheduler',
+            ],
+        )
+        self.assertEqual(
+            services['ai-orchestrator']['command'],
+            ['python', 'manage.py', 'run_ai_orchestrator'],
+        )
+        self.assertEqual(
+            services['project-risk-refresh']['command'],
+            [
+                'python',
+                'manage.py',
+                'run_project_risk_refresh_scheduler',
+                '--hour',
+                '12',
+                '--minute',
+                '0',
+            ],
+        )
+
+    def test_dockerfile_installs_postgresql_client(self):
+        dockerfile = self.read_project_file('Dockerfile')
+
+        self.assertIn('postgresql-client', dockerfile)
 
 
 class DatabaseConfigurationTests(SimpleTestCase):
@@ -143,6 +312,16 @@ class DatabaseConfigurationTests(SimpleTestCase):
 
 
 class ProjectSmokeTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        get_user_model().objects.create_superuser(
+            username='project_smoke_admin',
+            password='test-pass-123',
+        )
+        from apps.system.database_setup import _clear_state_cache
+
+        _clear_state_cache()
+
     def test_root_redirects_to_login(self):
         response = self.client.get('/')
 
