@@ -180,6 +180,7 @@ INSTALLED_APPS = [
     'django_filters',
     'apps.user.apps.UserConfig',
     'apps.customer',
+    'apps.crm.apps.CrmConfig',
     'apps.finance',
     'apps.payroll.apps.PayrollConfig',
     'apps.common',

@@ -1,0 +1,620 @@
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
+
+MONEY_QUANTUM = Decimal('0.01')
+
+
+def _money(value):
+    return Decimal(value).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+class CRMTimeStampedModel(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+    deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='删除时间')
+
+    class Meta:
+        abstract = True
+
+
+class Lead(CRMTimeStampedModel):
+    class Status(models.TextChoices):
+        NEW = 'new', '新建'
+        ASSIGNED = 'assigned', '已分配'
+        CONTACTED = 'contacted', '已联系'
+        NURTURING = 'nurturing', '培育中'
+        QUALIFIED = 'qualified', '已确认'
+        INVALID = 'invalid', '无效'
+        CONVERTED = 'converted', '已转化'
+
+    company_name = models.CharField(max_length=255, blank=True, default='', verbose_name='企业名称')
+    contact_name = models.CharField(max_length=100, blank=True, default='', verbose_name='联系人姓名')
+    position = models.CharField(max_length=100, blank=True, default='', verbose_name='职位')
+    phone = models.CharField(max_length=50, blank=True, default='', verbose_name='联系电话')
+    email = models.EmailField(blank=True, default='', verbose_name='电子邮箱')
+    source = models.CharField(max_length=100, blank=True, default='', verbose_name='来源')
+    source_detail = models.CharField(max_length=255, blank=True, default='', verbose_name='来源详情')
+    industry = models.CharField(max_length=100, blank=True, default='', verbose_name='行业')
+    company_size = models.CharField(max_length=50, blank=True, default='', verbose_name='企业规模')
+    product_interest = models.CharField(max_length=255, blank=True, default='', verbose_name='意向产品')
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.NEW, verbose_name='状态')
+    score = models.PositiveSmallIntegerField(default=0, verbose_name='评分')
+    score_reasons = models.JSONField(default=dict, blank=True, verbose_name='评分原因')
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_leads', verbose_name='负责人'
+    )
+    department = models.ForeignKey(
+        'department.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_leads', verbose_name='所属部门'
+    )
+    first_response_at = models.DateTimeField(null=True, blank=True, verbose_name='首次响应时间')
+    last_activity_at = models.DateTimeField(null=True, blank=True, verbose_name='最后活动时间')
+    next_follow_at = models.DateTimeField(null=True, blank=True, verbose_name='下次跟进时间')
+    invalid_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='无效原因')
+    converted_at = models.DateTimeField(null=True, blank=True, verbose_name='转化时间')
+    converted_customer = models.ForeignKey(
+        'customer.Customer', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_converted_leads', verbose_name='转化客户'
+    )
+    converted_contact = models.ForeignKey(
+        'customer.Contact', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_converted_leads', verbose_name='转化联系人'
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_created_leads', verbose_name='创建人'
+    )
+
+    class Meta:
+        db_table = 'crm_lead'
+        verbose_name = '销售线索'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['status', 'owner', 'next_follow_at'], name='crm_lead_follow_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    (~models.Q(company_name=''))
+                    | (~models.Q(contact_name=''))
+                    | (~models.Q(phone=''))
+                    | (~models.Q(email=''))
+                ),
+                name='crm_lead_identity_required',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(score__gte=0) & models.Q(score__lte=100),
+                name='crm_lead_score_range',
+            ),
+        ]
+
+
+class SalesPipeline(CRMTimeStampedModel):
+    code = models.CharField(max_length=50, unique=True, verbose_name='流程编码')
+    name = models.CharField(max_length=100, verbose_name='流程名称')
+    is_default = models.BooleanField(default=False, verbose_name='是否默认')
+    is_active = models.BooleanField(default=True, verbose_name='是否启用')
+    sort_order = models.PositiveIntegerField(default=0, verbose_name='排序')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_created_pipelines', verbose_name='创建人'
+    )
+
+    class Meta:
+        db_table = 'crm_sales_pipeline'
+        verbose_name = '销售流程'
+        verbose_name_plural = verbose_name
+        ordering = ['sort_order', 'id']
+
+
+class OpportunityStage(CRMTimeStampedModel):
+    class StageType(models.TextChoices):
+        OPEN = 'open', '进行中'
+        WON = 'won', '赢单'
+        LOST = 'lost', '输单'
+
+    pipeline = models.ForeignKey(
+        'crm.SalesPipeline', on_delete=models.CASCADE, related_name='stages', verbose_name='销售流程'
+    )
+    code = models.CharField(max_length=50, verbose_name='阶段编码')
+    name = models.CharField(max_length=100, verbose_name='阶段名称')
+    sort_order = models.PositiveIntegerField(default=0, verbose_name='排序')
+    probability = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='赢单概率')
+    stage_type = models.CharField(max_length=10, choices=StageType.choices, default=StageType.OPEN, verbose_name='阶段类型')
+    entry_requirements = models.JSONField(default=dict, blank=True, verbose_name='进入要求')
+    sla_days = models.PositiveIntegerField(default=0, verbose_name='SLA天数')
+
+    class Meta:
+        db_table = 'crm_opportunity_stage'
+        verbose_name = '商机阶段'
+        verbose_name_plural = verbose_name
+        ordering = ['pipeline_id', 'sort_order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['pipeline', 'code'], name='crm_stage_pipeline_code_uniq'),
+            models.UniqueConstraint(fields=['pipeline', 'sort_order'], name='crm_stage_pipeline_order_uniq'),
+            models.CheckConstraint(
+                condition=models.Q(probability__gte=0) & models.Q(probability__lte=100),
+                name='crm_stage_probability_range',
+            ),
+        ]
+
+
+class Opportunity(CRMTimeStampedModel):
+    class ForecastCategory(models.TextChoices):
+        PIPELINE = 'pipeline', '管道'
+        BEST_CASE = 'best_case', '最佳情况'
+        COMMIT = 'commit', '承诺'
+        CLOSED = 'closed', '已关闭'
+
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT, related_name='crm_opportunities', verbose_name='客户')
+    primary_contact = models.ForeignKey('customer.Contact', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_opportunities', verbose_name='主要联系人')
+    source_lead = models.ForeignKey('crm.Lead', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_opportunities', verbose_name='来源线索')
+    pipeline = models.ForeignKey('crm.SalesPipeline', on_delete=models.PROTECT, related_name='opportunities', verbose_name='销售流程')
+    stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, related_name='opportunities', verbose_name='商机阶段')
+    name = models.CharField(max_length=255, verbose_name='商机名称')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_opportunities', verbose_name='负责人')
+    department = models.ForeignKey('department.Department', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_opportunities', verbose_name='所属部门')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='金额')
+    currency = models.CharField(max_length=3, default='CNY', verbose_name='币种')
+    probability = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='赢单概率')
+    forecast_category = models.CharField(max_length=20, choices=ForecastCategory.choices, default=ForecastCategory.PIPELINE, verbose_name='预测分类')
+    expected_close_date = models.DateField(null=True, blank=True, verbose_name='预计成交日期')
+    description = models.TextField(blank=True, default='', verbose_name='商机描述')
+    decision_criteria = models.TextField(blank=True, default='', verbose_name='决策标准')
+    procurement_process = models.TextField(blank=True, default='', verbose_name='采购流程')
+    risk_summary = models.TextField(blank=True, default='', verbose_name='风险摘要')
+    won_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='赢单原因')
+    lost_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='输单原因')
+    stage_entered_at = models.DateTimeField(null=True, blank=True, verbose_name='进入阶段时间')
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name='关闭时间')
+    version = models.PositiveIntegerField(default=1, verbose_name='版本')
+
+    class Meta:
+        db_table = 'crm_opportunity'
+        verbose_name = '销售商机'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['owner'], name='crm_opp_owner_idx'),
+            models.Index(fields=['stage'], name='crm_opp_stage_idx'),
+            models.Index(fields=['expected_close_date'], name='crm_opp_close_idx'),
+            models.Index(fields=['forecast_category'], name='crm_opp_forecast_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gte=0), name='crm_opp_amount_nonnegative'),
+            models.CheckConstraint(condition=models.Q(probability__gte=0) & models.Q(probability__lte=100), name='crm_opp_probability_range'),
+            models.CheckConstraint(condition=models.Q(version__gte=1), name='crm_opp_version_positive'),
+        ]
+
+
+class CustomerTeamMember(models.Model):
+    ROLE_CHOICES = (
+        ('owner', '负责人'), ('sales', '销售'), ('presales', '售前'),
+        ('success', '客户成功'), ('observer', '观察者'),
+    )
+
+    customer = models.ForeignKey('customer.Customer', on_delete=models.CASCADE, related_name='crm_team_members', verbose_name='客户')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='crm_customer_team_members', verbose_name='用户')
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='sales', verbose_name='角色')
+    can_edit = models.BooleanField(default=False, verbose_name='可编辑')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'crm_customer_team_member'
+        verbose_name = '客户团队成员'
+        verbose_name_plural = verbose_name
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(fields=['customer', 'user'], name='crm_customer_user_uniq'),
+        ]
+
+
+class OpportunityStageHistory(models.Model):
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='stage_history', verbose_name='商机')
+    from_stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, null=True, blank=True, related_name='history_from', verbose_name='原阶段')
+    to_stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, related_name='history_to', verbose_name='目标阶段')
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_stage_changes', verbose_name='变更人')
+    changed_at = models.DateTimeField(auto_now_add=True, verbose_name='变更时间')
+    duration_seconds = models.PositiveBigIntegerField(default=0, verbose_name='阶段持续秒数')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='金额快照')
+    probability = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='概率快照')
+    expected_close_date = models.DateField(null=True, blank=True, verbose_name='预计成交日期快照')
+    reason = models.CharField(max_length=255, blank=True, default='', verbose_name='变更原因')
+
+    class Meta:
+        db_table = 'crm_opportunity_stage_history'
+        verbose_name = '商机阶段历史'
+        verbose_name_plural = verbose_name
+        ordering = ['-changed_at', '-id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(duration_seconds__gte=0), name='crm_stage_history_duration_nonnegative'),
+            models.CheckConstraint(condition=models.Q(amount__gte=0), name='crm_stage_history_amount_nonnegative'),
+            models.CheckConstraint(condition=models.Q(probability__gte=0) & models.Q(probability__lte=100), name='crm_stage_history_probability_range'),
+        ]
+
+
+class OpportunityProduct(models.Model):
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='products', verbose_name='商机')
+    product = models.ForeignKey('contract.Product', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_opportunity_products', verbose_name='产品')
+    product_name = models.CharField(max_length=255, default='', verbose_name='产品名称快照')
+    product_code = models.CharField(max_length=100, blank=True, default='', verbose_name='产品编码快照')
+    spec = models.CharField(max_length=255, blank=True, default='', verbose_name='产品规格快照')
+    unit = models.CharField(max_length=50, blank=True, default='', verbose_name='单位快照')
+    quantity = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('1.00'), verbose_name='数量')
+    list_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='目录价')
+    unit_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='成交单价')
+    cost_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='成本价')
+    discount_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='折扣率')
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='税率')
+    line_total = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='行总额')
+    sort_order = models.PositiveIntegerField(default=0, verbose_name='排序')
+
+    @property
+    def calculated_line_total(self):
+        value = self.quantity * self.unit_price * (Decimal('1') - self.discount_rate / Decimal('100'))
+        return _money(value * (Decimal('1') + self.tax_rate / Decimal('100')))
+
+    def save(self, *args, **kwargs):
+        self.line_total = self.calculated_line_total
+        super().save(*args, **kwargs)
+
+    class Meta:
+        db_table = 'crm_opportunity_product'
+        verbose_name = '商机产品'
+        verbose_name_plural = verbose_name
+        ordering = ['sort_order', 'id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_opp_product_quantity_positive'),
+            models.CheckConstraint(condition=models.Q(list_price__gte=0) & models.Q(unit_price__gte=0) & models.Q(cost_price__gte=0) & models.Q(line_total__gte=0), name='crm_opp_product_money_nonnegative'),
+            models.CheckConstraint(condition=models.Q(discount_rate__gte=0) & models.Q(discount_rate__lte=100), name='crm_opp_product_discount_range'),
+            models.CheckConstraint(condition=models.Q(tax_rate__gte=0) & models.Q(tax_rate__lte=100), name='crm_opp_product_tax_range'),
+        ]
+
+
+class Competitor(CRMTimeStampedModel):
+    name = models.CharField(max_length=255, unique=True, verbose_name='竞争对手名称')
+    website = models.URLField(max_length=500, blank=True, default='', verbose_name='网站')
+    strengths = models.TextField(blank=True, default='', verbose_name='优势')
+    weaknesses = models.TextField(blank=True, default='', verbose_name='劣势')
+    active = models.BooleanField(default=True, verbose_name='是否有效')
+
+    class Meta:
+        db_table = 'crm_competitor'
+        verbose_name = '竞争对手'
+        verbose_name_plural = verbose_name
+        ordering = ['name', 'id']
+
+
+class OpportunityCompetitor(models.Model):
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='competitors', verbose_name='商机')
+    competitor = models.ForeignKey('crm.Competitor', on_delete=models.CASCADE, related_name='opportunities', verbose_name='竞争对手')
+    status = models.CharField(max_length=50, blank=True, default='', verbose_name='状态')
+    notes = models.TextField(blank=True, default='', verbose_name='备注')
+    influence = models.CharField(max_length=50, blank=True, default='', verbose_name='影响程度')
+
+    class Meta:
+        db_table = 'crm_opportunity_competitor'
+        verbose_name = '商机竞争对手'
+        verbose_name_plural = verbose_name
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['opportunity', 'competitor'], name='crm_opp_competitor_uniq')]
+
+
+class SalesActivity(models.Model):
+    ACTIVITY_TYPES = (
+        ('phone', '电话'), ('email', '邮件'), ('meeting', '会议'),
+        ('visit', '拜访'), ('chat', '聊天'), ('note', '备注'),
+    )
+    activity_type = models.CharField(max_length=20, choices=ACTIVITY_TYPES, verbose_name='活动类型')
+    subject = models.CharField(max_length=255, verbose_name='主题')
+    content = models.TextField(blank=True, default='', verbose_name='内容')
+    direction = models.CharField(max_length=20, blank=True, default='', verbose_name='方向')
+    status = models.CharField(max_length=50, blank=True, default='', verbose_name='状态')
+    outcome = models.TextField(blank=True, default='', verbose_name='结果')
+    occurred_at = models.DateTimeField(verbose_name='发生时间')
+    duration_minutes = models.PositiveIntegerField(default=0, verbose_name='时长分钟')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_activities', verbose_name='负责人')
+    lead = models.ForeignKey('crm.Lead', on_delete=models.CASCADE, null=True, blank=True, related_name='activities', verbose_name='线索')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.CASCADE, null=True, blank=True, related_name='crm_activities', verbose_name='客户')
+    contact = models.ForeignKey('customer.Contact', on_delete=models.CASCADE, null=True, blank=True, related_name='crm_activities', verbose_name='联系人')
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, null=True, blank=True, related_name='activities', verbose_name='商机')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_created_activities', verbose_name='创建人')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'crm_sales_activity'
+        verbose_name = '销售活动'
+        verbose_name_plural = verbose_name
+        ordering = ['-occurred_at', '-id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(duration_minutes__gte=0), name='crm_activity_duration_nonnegative'),
+            models.CheckConstraint(condition=(~models.Q(lead=None) | ~models.Q(customer=None) | ~models.Q(contact=None) | ~models.Q(opportunity=None)), name='crm_activity_object_required'),
+        ]
+
+
+class SalesTask(models.Model):
+    STATUS_CHOICES = (
+        ('pending', '待处理'), ('in_progress', '进行中'), ('completed', '已完成'), ('cancelled', '已取消'),
+    )
+    PRIORITY_CHOICES = (('low', '低'), ('normal', '普通'), ('high', '高'), ('urgent', '紧急'))
+    title = models.CharField(max_length=255, verbose_name='任务标题')
+    description = models.TextField(blank=True, default='', verbose_name='任务描述')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='normal', verbose_name='优先级')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_tasks', verbose_name='负责人')
+    due_at = models.DateTimeField(null=True, blank=True, verbose_name='截止时间')
+    remind_at = models.DateTimeField(null=True, blank=True, verbose_name='提醒时间')
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完成时间')
+    result = models.TextField(blank=True, default='', verbose_name='结果')
+    recurrence_rule = models.JSONField(default=dict, blank=True, verbose_name='重复规则')
+    lead = models.ForeignKey('crm.Lead', on_delete=models.CASCADE, null=True, blank=True, related_name='tasks', verbose_name='线索')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.CASCADE, null=True, blank=True, related_name='crm_tasks', verbose_name='客户')
+    contact = models.ForeignKey('customer.Contact', on_delete=models.CASCADE, null=True, blank=True, related_name='crm_tasks', verbose_name='联系人')
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, null=True, blank=True, related_name='tasks', verbose_name='商机')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_created_tasks', verbose_name='创建人')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'crm_sales_task'
+        verbose_name = '销售任务'
+        verbose_name_plural = verbose_name
+        ordering = ['due_at', 'id']
+        indexes = [models.Index(fields=['owner', 'status', 'due_at'], name='crm_task_owner_status_idx')]
+        constraints = [
+            models.CheckConstraint(condition=(~models.Q(lead=None) | ~models.Q(customer=None) | ~models.Q(contact=None) | ~models.Q(opportunity=None)), name='crm_task_object_required'),
+        ]
+
+
+class Quote(CRMTimeStampedModel):
+    STATUS_CHOICES = (
+        ('draft', '草稿'), ('submitted', '已提交'), ('approved', '已审批'), ('rejected', '已驳回'),
+        ('sent', '已发送'), ('accepted', '已接受'), ('expired', '已过期'), ('cancelled', '已取消'),
+    )
+    quote_number = models.CharField(max_length=100, unique=True, verbose_name='报价单号')
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='quotes', verbose_name='商机')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT, related_name='crm_quotes', verbose_name='客户')
+    version_no = models.PositiveIntegerField(default=1, verbose_name='版本号')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    approval_status = models.CharField(max_length=20, default='pending', verbose_name='审批状态')
+    currency = models.CharField(max_length=3, default='CNY', verbose_name='币种')
+    subtotal = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='小计')
+    discount_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='折扣金额')
+    tax_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='税额')
+    total_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='总金额')
+    valid_until = models.DateField(null=True, blank=True, verbose_name='有效期至')
+    terms = models.TextField(blank=True, default='', verbose_name='条款')
+    notes = models.TextField(blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_created_quotes', verbose_name='创建人')
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_approved_quotes', verbose_name='审批人')
+    accepted_at = models.DateTimeField(null=True, blank=True, verbose_name='接受时间')
+
+    @property
+    def calculated_total(self):
+        return _money(self.subtotal - self.discount_amount + self.tax_amount)
+
+    class Meta:
+        db_table = 'crm_quote'
+        verbose_name = '报价单'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(version_no__gte=1), name='crm_quote_version_positive'),
+            models.CheckConstraint(condition=models.Q(subtotal__gte=0) & models.Q(discount_amount__gte=0) & models.Q(tax_amount__gte=0) & models.Q(total_amount__gte=0), name='crm_quote_money_nonnegative'),
+        ]
+
+
+class QuoteLine(models.Model):
+    quote = models.ForeignKey('crm.Quote', on_delete=models.CASCADE, related_name='lines', verbose_name='报价单')
+    line_no = models.PositiveIntegerField(verbose_name='行号')
+    product = models.ForeignKey('contract.Product', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_quote_lines', verbose_name='产品')
+    product_name = models.CharField(max_length=255, default='', verbose_name='产品名称快照')
+    product_code = models.CharField(max_length=100, blank=True, default='', verbose_name='产品编码快照')
+    spec = models.CharField(max_length=255, blank=True, default='', verbose_name='产品规格快照')
+    unit = models.CharField(max_length=50, blank=True, default='', verbose_name='单位快照')
+    quantity = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('1.00'), verbose_name='数量')
+    unit_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='成交单价')
+    list_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='目录价')
+    cost_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='成本价')
+    discount_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='折扣金额')
+    tax_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='税额')
+    discount_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='折扣率')
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='税率')
+    line_total = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='行总额')
+
+    @property
+    def calculated_line_total(self):
+        value = self.quantity * self.unit_price * (Decimal('1') - self.discount_rate / Decimal('100'))
+        return _money(value * (Decimal('1') + self.tax_rate / Decimal('100')))
+
+    def save(self, *args, **kwargs):
+        self.line_total = self.calculated_line_total
+        super().save(*args, **kwargs)
+
+    class Meta:
+        db_table = 'crm_quote_line'
+        verbose_name = '报价单明细'
+        verbose_name_plural = verbose_name
+        ordering = ['line_no', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['quote', 'line_no'], name='crm_quote_line_no_uniq'),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_quote_line_quantity_positive'),
+            models.CheckConstraint(condition=models.Q(unit_price__gte=0) & models.Q(list_price__gte=0) & models.Q(cost_price__gte=0) & models.Q(discount_amount__gte=0) & models.Q(tax_amount__gte=0) & models.Q(line_total__gte=0), name='crm_quote_line_money_nonnegative'),
+            models.CheckConstraint(condition=models.Q(discount_rate__gte=0) & models.Q(discount_rate__lte=100), name='crm_quote_line_discount_range'),
+            models.CheckConstraint(condition=models.Q(tax_rate__gte=0) & models.Q(tax_rate__lte=100), name='crm_quote_line_tax_range'),
+        ]
+
+
+class QuoteVersion(models.Model):
+    quote = models.ForeignKey('crm.Quote', on_delete=models.CASCADE, related_name='versions', verbose_name='报价单')
+    version_no = models.PositiveIntegerField(verbose_name='版本号')
+    snapshot = models.JSONField(default=dict, verbose_name='快照')
+    change_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='变更原因')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_quote_versions', verbose_name='创建人')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_quote_version'
+        verbose_name = '报价单版本'
+        verbose_name_plural = verbose_name
+        ordering = ['-version_no', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['quote', 'version_no'], name='crm_quote_version_no_uniq'),
+            models.CheckConstraint(condition=models.Q(version_no__gte=1), name='crm_quote_version_no_positive'),
+        ]
+
+
+class CRMEvent(models.Model):
+    STATUS_CHOICES = (
+        ('pending', '待处理'), ('processing', '处理中'), ('completed', '已完成'),
+        ('failed', '失败'), ('dead', '已放弃'),
+    )
+    event_type = models.CharField(max_length=100, verbose_name='事件类型')
+    aggregate_type = models.CharField(max_length=100, verbose_name='聚合类型')
+    aggregate_id = models.CharField(max_length=100, verbose_name='聚合ID')
+    payload = models.JSONField(default=dict, verbose_name='事件载荷')
+    idempotency_key = models.CharField(max_length=255, unique=True, verbose_name='幂等键')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    available_at = models.DateTimeField(default=timezone.now, verbose_name='可处理时间')
+    attempts = models.PositiveIntegerField(default=0, verbose_name='尝试次数')
+    locked_at = models.DateTimeField(null=True, blank=True, verbose_name='锁定时间')
+    locked_by = models.CharField(max_length=100, blank=True, default='', verbose_name='锁定者')
+    processed_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
+    last_error = models.TextField(blank=True, default='', verbose_name='最后错误')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_event'
+        verbose_name = 'CRM事件'
+        verbose_name_plural = verbose_name
+        ordering = ['available_at', 'id']
+        indexes = [
+            models.Index(fields=['status', 'available_at'], name='crm_event_pending_idx'),
+        ]
+        constraints = [models.CheckConstraint(condition=models.Q(attempts__gte=0), name='crm_event_attempts_nonnegative')]
+
+
+class AutomationRule(CRMTimeStampedModel):
+    STATUS_CHOICES = (('draft', '草稿'), ('active', '启用'), ('inactive', '停用'))
+    code = models.CharField(max_length=100, unique=True, verbose_name='规则编码')
+    name = models.CharField(max_length=255, verbose_name='规则名称')
+    trigger_type = models.CharField(max_length=100, verbose_name='触发类型')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    version = models.PositiveIntegerField(default=1, verbose_name='版本')
+    conditions = models.JSONField(default=dict, verbose_name='条件')
+    actions = models.JSONField(default=dict, verbose_name='动作')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_automation_rules', verbose_name='创建人')
+
+    class Meta:
+        db_table = 'crm_automation_rule'
+        verbose_name = '自动化规则'
+        verbose_name_plural = verbose_name
+        ordering = ['code', 'id']
+        constraints = [models.CheckConstraint(condition=models.Q(version__gte=1), name='crm_automation_rule_version_positive')]
+
+
+class AutomationExecution(models.Model):
+    STATUS_CHOICES = (
+        ('pending', '待处理'), ('running', '运行中'), ('completed', '已完成'),
+        ('failed', '失败'), ('skipped', '已跳过'),
+    )
+    rule = models.ForeignKey('crm.AutomationRule', on_delete=models.CASCADE, related_name='executions', verbose_name='规则')
+    event = models.ForeignKey('crm.CRMEvent', on_delete=models.CASCADE, related_name='automation_executions', verbose_name='事件')
+    idempotency_key = models.CharField(max_length=255, unique=True, verbose_name='幂等键')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    input_snapshot = models.JSONField(default=dict, verbose_name='输入快照')
+    result = models.JSONField(default=dict, verbose_name='执行结果')
+    attempts = models.PositiveIntegerField(default=0, verbose_name='尝试次数')
+    error = models.TextField(blank=True, default='', verbose_name='错误')
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name='开始时间')
+    finished_at = models.DateTimeField(null=True, blank=True, verbose_name='结束时间')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_automation_execution'
+        verbose_name = '自动化执行记录'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['rule', 'event'], name='crm_automation_rule_event_uniq'),
+            models.CheckConstraint(condition=models.Q(attempts__gte=0), name='crm_automation_attempts_nonnegative'),
+        ]
+
+
+class ForecastSnapshot(models.Model):
+    snapshot_date = models.DateField(verbose_name='快照日期')
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='forecast_snapshots', verbose_name='商机')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_forecast_snapshots', verbose_name='负责人')
+    department = models.ForeignKey('department.Department', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_forecast_snapshots', verbose_name='所属部门')
+    stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, verbose_name='阶段')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='金额')
+    probability = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='概率')
+    weighted_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='加权金额')
+    forecast_category = models.CharField(max_length=20, default='pipeline', verbose_name='预测分类')
+    expected_close_date = models.DateField(null=True, blank=True, verbose_name='预计成交日期')
+    model_version = models.CharField(max_length=100, blank=True, default='', verbose_name='模型版本')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_forecast_snapshot'
+        verbose_name = '销售预测快照'
+        verbose_name_plural = verbose_name
+        ordering = ['-snapshot_date', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['snapshot_date', 'opportunity'], name='crm_forecast_date_opp_uniq'),
+            models.CheckConstraint(condition=models.Q(amount__gte=0) & models.Q(weighted_amount__gte=0), name='crm_forecast_money_nonnegative'),
+            models.CheckConstraint(condition=models.Q(probability__gte=0) & models.Q(probability__lte=100), name='crm_forecast_probability_range'),
+        ]
+
+
+class CRMModelVersion(models.Model):
+    STATUS_CHOICES = (('draft', '草稿'), ('active', '启用'), ('retired', '已退役'))
+    name = models.CharField(max_length=100, verbose_name='模型名称')
+    version = models.CharField(max_length=50, verbose_name='版本')
+    model_type = models.CharField(max_length=100, verbose_name='模型类型')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    feature_schema = models.JSONField(default=dict, verbose_name='特征结构')
+    config = models.JSONField(default=dict, verbose_name='配置')
+    metrics = models.JSONField(default=dict, verbose_name='指标')
+    training_start = models.DateTimeField(null=True, blank=True, verbose_name='训练开始时间')
+    training_end = models.DateTimeField(null=True, blank=True, verbose_name='训练结束时间')
+    activated_at = models.DateTimeField(null=True, blank=True, verbose_name='启用时间')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_model_version'
+        verbose_name = 'CRM模型版本'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(fields=['name', 'version'], name='crm_model_name_version_uniq')]
+
+
+class CRMAuditLog(models.Model):
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_audit_logs', verbose_name='操作人')
+    object_type = models.CharField(max_length=100, verbose_name='对象类型')
+    object_id = models.CharField(max_length=100, verbose_name='对象ID')
+    action = models.CharField(max_length=100, verbose_name='操作')
+    before_data = models.JSONField(default=dict, verbose_name='变更前数据')
+    after_data = models.JSONField(default=dict, verbose_name='变更后数据')
+    request_id = models.CharField(max_length=100, blank=True, default='', verbose_name='请求ID')
+    source = models.CharField(max_length=100, blank=True, default='', verbose_name='来源')
+    ip_address = models.GenericIPAddressField(null=True, blank=True, verbose_name='IP地址')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_audit_log'
+        verbose_name = 'CRM审计日志'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['object_type', 'object_id'], name='crm_audit_object_idx'),
+            models.Index(fields=['created_at'], name='crm_audit_created_idx'),
+        ]
