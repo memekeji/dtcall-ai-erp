@@ -43,6 +43,9 @@ def authorized_department_ids(user):
     if not _is_authenticated(user):
         return set()
     values = set()
+    auth_did = getattr(user, "auth_did", 0)
+    if isinstance(auth_did, int) and auth_did > 0:
+        values.add(auth_did)
     for attribute in ("auth_dids", "son_dids"):
         values.update(exact_legacy_share_ids(getattr(user, attribute, "")))
 

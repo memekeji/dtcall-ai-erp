@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -22,6 +23,7 @@ def response_json(response):
 class CRMCustomerPermissionTests(TestCase):
     def setUp(self):
         self.factory = RequestFactory()
+        self.id_one = User.objects.create_user(id=1, username='crm-id-one', password='password')
         self.owner = User.objects.create_user(username='crm-owner', password='password', did=10)
         self.shared = User.objects.create_user(username='crm-shared', password='password', did=20)
         self.department_user = User.objects.create_user(username='crm-department', password='password', did=30, auth_dids='10')
@@ -41,9 +43,11 @@ class CRMCustomerPermissionTests(TestCase):
         self.assertFalse(can_access_customer(self.unrelated, self.customer))
         self.assertFalse(customer_scope(self.unrelated).filter(pk=self.customer.pk).exists())
 
-        id_one = User.objects.create_user(username='crm-id-one', password='password')
-        self.assertFalse(can_access_customer(id_one, self.customer))
-        self.assertFalse(customer_scope(id_one).filter(pk=self.customer.pk).exists())
+        id_one_customer = Customer.objects.create(
+            name='精确共享客户', belong_uid=self.unrelated.id, share_ids='11'
+        )
+        self.assertFalse(can_access_customer(self.id_one, id_one_customer))
+        self.assertFalse(customer_scope(self.id_one).filter(pk=id_one_customer.pk).exists())
 
     def test_owner_team_department_and_administrator_have_customer_access(self):
         from apps.customer.crm.permissions import can_access_customer, customer_scope
@@ -147,3 +151,32 @@ class CRMCustomerPermissionTests(TestCase):
         self.assertEqual(public_customer.belong_uid, self.shared.id)
         self.assertEqual(public_customer.belong_did, self.shared.did)
         self.assertTrue(select_for_update.called)
+
+    def test_authorized_auth_did_grants_department_scope(self):
+        from apps.customer.crm.permissions import can_access_customer
+
+        department_customer = Customer.objects.create(
+            name='授权部门客户', belong_uid=self.unrelated.id, belong_did=77
+        )
+        self.department_user.auth_did = 77
+        self.department_user.save(update_fields=['auth_did'])
+        self.assertTrue(can_access_customer(self.department_user, department_customer))
+
+    def test_order_batch_delete_only_operates_on_visible_customers(self):
+        private_order = self.customer.orders.create(
+            order_number='CRM-PERM-ORDER',
+            product_name='受保护订单',
+            amount=0,
+            order_date=date.today(),
+            create_user=self.unrelated,
+        )
+        request = self.factory.post(
+            reverse('customer:customer_order_batch_delete'),
+            data=json.dumps({'ids': [private_order.id]}),
+            content_type='application/json',
+        )
+        request.user = self.unrelated
+        response = views.CustomerOrderBatchDeleteView.as_view()(request)
+        private_order.refresh_from_db()
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(private_order.delete_time, 0)
