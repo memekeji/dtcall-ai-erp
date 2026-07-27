@@ -77,6 +77,75 @@ class CRMModelTestCase(TestCase):
             pipeline=pipeline, code='proposal', name='同序号阶段', sort_order=1
         ))
 
+    def test_probability_constraints_reject_stage_and_opportunity_out_of_range(self):
+        pipeline = SalesPipeline.objects.create(code='probability', name='概率流程')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', sort_order=1
+        )
+        self.assert_integrity_error(lambda: OpportunityStage.objects.create(
+            pipeline=pipeline, code='negative', name='负概率', sort_order=2,
+            probability=Decimal('-0.01')
+        ))
+        self.assert_integrity_error(lambda: OpportunityStage.objects.create(
+            pipeline=pipeline, code='overflow', name='超概率', sort_order=3,
+            probability=Decimal('100.01')
+        ))
+        self.assert_integrity_error(lambda: Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage,
+            name='负概率商机', probability=Decimal('-0.01')
+        ))
+        self.assert_integrity_error(lambda: Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage,
+            name='超概率商机', probability=Decimal('100.01')
+        ))
+
+    def test_money_quantity_version_and_quote_line_constraints_reject_invalid_inserts(self):
+        pipeline = SalesPipeline.objects.create(code='integrity', name='约束流程')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='约束商机'
+        )
+        self.assert_integrity_error(lambda: Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage,
+            name='负金额商机', amount=Decimal('-0.01')
+        ))
+        self.assert_integrity_error(lambda: Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage,
+            name='零版本商机', version=0
+        ))
+        self.assert_integrity_error(lambda: OpportunityProduct.objects.create(
+            opportunity=opportunity, unit_price=Decimal('-0.01')
+        ))
+        self.assert_integrity_error(lambda: OpportunityProduct.objects.create(
+            opportunity=opportunity, quantity=Decimal('0.00')
+        ))
+        quote = Quote.objects.create(
+            quote_number='Q-integrity', opportunity=opportunity, customer=self.customer
+        )
+        self.assert_integrity_error(lambda: Quote.objects.create(
+            quote_number='Q-negative', opportunity=opportunity, customer=self.customer,
+            subtotal=Decimal('-0.01')
+        ))
+        self.assert_integrity_error(lambda: Quote.objects.create(
+            quote_number='Q-version-zero', opportunity=opportunity,
+            customer=self.customer, version_no=0
+        ))
+        self.assert_integrity_error(lambda: QuoteLine.objects.create(
+            quote=quote, line_no=1, unit_price=Decimal('-0.01')
+        ))
+        self.assert_integrity_error(lambda: QuoteLine.objects.create(
+            quote=quote, line_no=2, quantity=Decimal('0.00')
+        ))
+        QuoteLine.objects.create(quote=quote, line_no=3)
+        self.assert_integrity_error(lambda: QuoteLine.objects.create(
+            quote=quote, line_no=3
+        ))
+        self.assert_integrity_error(lambda: AutomationRule.objects.create(
+            code='invalid-version', name='无效版本', trigger_type='event', version=0
+        ))
+
     def test_opportunity_team_and_history_preserve_domain_relations(self):
         pipeline = SalesPipeline.objects.create(code='new', name='新流程')
         stage = OpportunityStage.objects.create(
@@ -136,7 +205,51 @@ class CRMModelTestCase(TestCase):
         self.assertEqual(quote_line.calculated_line_total, Decimal('203.40'))
         quote_line.save()
         self.assertEqual(quote_line.line_total, Decimal('203.40'))
-        self.assertEqual(quote.calculated_total, Decimal('0.00'))
+        self.assertEqual(quote_line.calculated_subtotal, Decimal('200.00'))
+        self.assertEqual(quote_line.calculated_discount, Decimal('20.00'))
+        self.assertEqual(quote_line.calculated_tax, Decimal('23.40'))
+        self.assertEqual(quote_line.calculated_total, Decimal('203.40'))
+        self.assertEqual(quote.calculated_subtotal, Decimal('200.00'))
+        self.assertEqual(quote.calculated_discount, Decimal('20.00'))
+        self.assertEqual(quote.calculated_tax, Decimal('23.40'))
+        self.assertEqual(quote.calculated_total, Decimal('203.40'))
+
+        empty_quote = Quote.objects.create(
+            quote_number='Q-empty', opportunity=opportunity, customer=self.customer
+        )
+        self.assertEqual(empty_quote.calculated_total, Decimal('0.00'))
+
+    def test_editable_business_objects_support_explicit_soft_delete_and_restore(self):
+        pipeline = SalesPipeline.objects.create(code='soft-delete', name='软删除流程')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='软删除商机'
+        )
+        opportunity_product = OpportunityProduct.objects.create(opportunity=opportunity)
+        quote = Quote.objects.create(
+            quote_number='Q-soft-delete', opportunity=opportunity, customer=self.customer
+        )
+        quote_line = QuoteLine.objects.create(quote=quote, line_no=1)
+        activity = SalesActivity.objects.create(
+            activity_type='note', subject='软删除活动', occurred_at=timezone.now(),
+            lead=Lead.objects.create(contact_name='软删除线索')
+        )
+        task = SalesTask.objects.create(title='软删除任务', customer=self.customer)
+
+        for obj in (opportunity_product, quote_line, activity, task):
+            obj.soft_delete()
+            self.assertTrue(obj.is_deleted)
+            self.assertTrue(obj.__class__.objects.filter(pk=obj.pk).exists())
+            self.assertFalse(obj.__class__.active.filter(pk=obj.pk).exists())
+            obj.restore()
+            self.assertFalse(obj.is_deleted)
+            self.assertTrue(obj.__class__.active.filter(pk=obj.pk).exists())
+
+        self.assertFalse(hasattr(OpportunityStageHistory, 'soft_delete'))
+        self.assertFalse(hasattr(CRMEvent, 'soft_delete'))
+        self.assertFalse(hasattr(CRMAuditLog, 'soft_delete'))
 
     def test_competitor_and_quote_versions_are_scoped_unique(self):
         competitor = Competitor.objects.create(name='竞争对手')

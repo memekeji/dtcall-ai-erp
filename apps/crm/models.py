@@ -12,10 +12,55 @@ def _money(value):
     return Decimal(value).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
-class CRMTimeStampedModel(models.Model):
+def _nonnegative_money(value):
+    return max(_money(value), Decimal('0.00'))
+
+
+class CRMQuerySet(models.QuerySet):
+    def active(self):
+        return self.filter(deleted_at__isnull=True)
+
+    def deleted(self):
+        return self.filter(deleted_at__isnull=False)
+
+
+class CRMManager(models.Manager.from_queryset(CRMQuerySet)):
+    pass
+
+
+class CRMActiveManager(CRMManager):
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+
+class CRMSoftDeleteModel(models.Model):
+    deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='删除时间')
+    objects = CRMManager()
+    active = CRMActiveManager()
+
+    def soft_delete(self, *, using=None):
+        if self.deleted_at is None:
+            self.deleted_at = timezone.now()
+            self.save(using=using, update_fields=['deleted_at'])
+        return self
+
+    def restore(self, *, using=None):
+        if self.deleted_at is not None:
+            self.deleted_at = None
+            self.save(using=using, update_fields=['deleted_at'])
+        return self
+
+    @property
+    def is_deleted(self):
+        return self.deleted_at is not None
+
+    class Meta:
+        abstract = True
+
+
+class CRMTimeStampedModel(CRMSoftDeleteModel):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
-    deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='删除时间')
 
     class Meta:
         abstract = True
@@ -193,7 +238,7 @@ class Opportunity(CRMTimeStampedModel):
         ]
 
 
-class CustomerTeamMember(models.Model):
+class CustomerTeamMember(CRMSoftDeleteModel):
     ROLE_CHOICES = (
         ('owner', '负责人'), ('sales', '销售'), ('presales', '售前'),
         ('success', '客户成功'), ('observer', '观察者'),
@@ -240,7 +285,7 @@ class OpportunityStageHistory(models.Model):
         ]
 
 
-class OpportunityProduct(models.Model):
+class OpportunityProduct(CRMSoftDeleteModel):
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='products', verbose_name='商机')
     product = models.ForeignKey('contract.Product', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_opportunity_products', verbose_name='产品')
     product_name = models.CharField(max_length=255, default='', verbose_name='产品名称快照')
@@ -292,7 +337,7 @@ class Competitor(CRMTimeStampedModel):
         ordering = ['name', 'id']
 
 
-class OpportunityCompetitor(models.Model):
+class OpportunityCompetitor(CRMSoftDeleteModel):
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='competitors', verbose_name='商机')
     competitor = models.ForeignKey('crm.Competitor', on_delete=models.CASCADE, related_name='opportunities', verbose_name='竞争对手')
     status = models.CharField(max_length=50, blank=True, default='', verbose_name='状态')
@@ -307,7 +352,7 @@ class OpportunityCompetitor(models.Model):
         constraints = [models.UniqueConstraint(fields=['opportunity', 'competitor'], name='crm_opp_competitor_uniq')]
 
 
-class SalesActivity(models.Model):
+class SalesActivity(CRMSoftDeleteModel):
     ACTIVITY_TYPES = (
         ('phone', '电话'), ('email', '邮件'), ('meeting', '会议'),
         ('visit', '拜访'), ('chat', '聊天'), ('note', '备注'),
@@ -340,7 +385,7 @@ class SalesActivity(models.Model):
         ]
 
 
-class SalesTask(models.Model):
+class SalesTask(CRMSoftDeleteModel):
     STATUS_CHOICES = (
         ('pending', '待处理'), ('in_progress', '进行中'), ('completed', '已完成'), ('cancelled', '已取消'),
     )
@@ -397,9 +442,34 @@ class Quote(CRMTimeStampedModel):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_approved_quotes', verbose_name='审批人')
     accepted_at = models.DateTimeField(null=True, blank=True, verbose_name='接受时间')
 
+    def _calculated_components(self):
+        if not self.pk:
+            return Decimal('0.00'), Decimal('0.00'), Decimal('0.00')
+        subtotal = Decimal('0.00')
+        discount = Decimal('0.00')
+        tax = Decimal('0.00')
+        for line in self.lines.all():
+            subtotal += line.calculated_subtotal
+            discount += line.calculated_discount
+            tax += line.calculated_tax
+        return _money(subtotal), _money(discount), _money(tax)
+
+    @property
+    def calculated_subtotal(self):
+        return self._calculated_components()[0]
+
+    @property
+    def calculated_discount(self):
+        return self._calculated_components()[1]
+
+    @property
+    def calculated_tax(self):
+        return self._calculated_components()[2]
+
     @property
     def calculated_total(self):
-        return _money(self.subtotal - self.discount_amount + self.tax_amount)
+        subtotal, discount, tax = self._calculated_components()
+        return _nonnegative_money(subtotal - discount + tax)
 
     class Meta:
         db_table = 'crm_quote'
@@ -412,7 +482,7 @@ class Quote(CRMTimeStampedModel):
         ]
 
 
-class QuoteLine(models.Model):
+class QuoteLine(CRMSoftDeleteModel):
     quote = models.ForeignKey('crm.Quote', on_delete=models.CASCADE, related_name='lines', verbose_name='报价单')
     line_no = models.PositiveIntegerField(verbose_name='行号')
     product = models.ForeignKey('contract.Product', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_quote_lines', verbose_name='产品')
@@ -431,12 +501,38 @@ class QuoteLine(models.Model):
     line_total = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='行总额')
 
     @property
+    def calculated_subtotal(self):
+        return _money(self.quantity * self.unit_price)
+
+    @property
+    def calculated_discount(self):
+        return _money(self.calculated_subtotal * self.discount_rate / Decimal('100'))
+
+    @property
+    def calculated_tax(self):
+        taxable_amount = self.calculated_subtotal - self.calculated_discount
+        return _money(taxable_amount * self.tax_rate / Decimal('100'))
+
+    @property
+    def calculated_total(self):
+        return _nonnegative_money(
+            self.calculated_subtotal - self.calculated_discount + self.calculated_tax
+        )
+
+    @property
+    def calculated_discount_amount(self):
+        return self.calculated_discount
+
+    @property
+    def calculated_tax_amount(self):
+        return self.calculated_tax
+
+    @property
     def calculated_line_total(self):
-        value = self.quantity * self.unit_price * (Decimal('1') - self.discount_rate / Decimal('100'))
-        return _money(value * (Decimal('1') + self.tax_rate / Decimal('100')))
+        return self.calculated_total
 
     def save(self, *args, **kwargs):
-        self.line_total = self.calculated_line_total
+        self.line_total = self.calculated_total
         super().save(*args, **kwargs)
 
     class Meta:
