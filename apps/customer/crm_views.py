@@ -11,6 +11,7 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.crm.models import (
@@ -18,7 +19,9 @@ from apps.crm.models import (
     Lead,
     Opportunity,
     OpportunityStage,
+    OpportunityStageHistory,
     Quote,
+    ForecastSnapshot,
     SalesActivity,
     SalesPipeline,
     SalesTask,
@@ -28,6 +31,7 @@ from apps.customer.models import FollowRecord
 from apps.department.models import Department
 
 from .crm.events import publish_event
+from .crm.analytics import pipeline_summary, sales_funnel, stage_duration_report
 from .crm.permissions import lead_scope, opportunity_scope
 from .crm.services import (
     LeadLifecycleError,
@@ -959,3 +963,74 @@ def crm_quote_revise(request, pk):
 @require_POST
 def crm_quote_convert(request, pk):
     return _quote_action_response(request, pk, 'convert')
+
+
+def _crm_date_filters(request):
+    values = {}
+    for name in ('start_date', 'end_date'):
+        raw = request.GET.get(name, '').strip()
+        if raw:
+            parsed = parse_date(raw)
+            if parsed is None:
+                raise ValueError(f'{name} 必须使用 YYYY-MM-DD 格式')
+            values[name] = parsed
+    if values.get('start_date') and values.get('end_date') and values['start_date'] > values['end_date']:
+        raise ValueError('开始日期不能晚于结束日期')
+    return values
+
+
+@login_required
+@require_GET
+def crm_dashboard(request):
+    try:
+        filters = _crm_date_filters(request)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    leads = lead_scope(request.user)
+    opportunities = opportunity_scope(request.user)
+    if filters.get('start_date'):
+        opportunities = opportunities.filter(created_at__date__gte=filters['start_date'])
+        leads = leads.filter(created_at__date__gte=filters['start_date'])
+    if filters.get('end_date'):
+        opportunities = opportunities.filter(created_at__date__lte=filters['end_date'])
+        leads = leads.filter(created_at__date__lte=filters['end_date'])
+    summary = pipeline_summary(opportunity_queryset=opportunities)
+    funnel = sales_funnel(lead_queryset=leads, opportunity_queryset=opportunities)
+    drilldown = reverse('customer:crm_opportunity_list')
+    metrics = [
+        {'label': '开放管道金额', 'value': f"{summary['open_amount']:,.2f}", 'url': drilldown},
+        {'label': '加权预测金额', 'value': f"{summary['weighted_amount']:,.2f}", 'url': drilldown},
+        {'label': '商机总数', 'value': funnel['opportunities']['total'], 'url': drilldown},
+        {'label': '赢单率', 'value': f"{funnel['opportunities']['win_rate']:.2f}%", 'url': drilldown + '?stage_type=won'},
+    ]
+    return render(request, 'customer/crm/dashboard.html', {
+        'metrics': metrics,
+        'funnel': funnel,
+        'forecast_categories': summary['forecast_categories'],
+        'stage_durations': stage_duration_report(
+            history_queryset=OpportunityStageHistory.objects.filter(opportunity__in=opportunities)
+        ),
+        'filters': filters,
+    })
+
+
+@login_required
+@require_GET
+def crm_forecast(request):
+    raw_date = request.GET.get('snapshot_date', '').strip()
+    snapshot_date = parse_date(raw_date) if raw_date else None
+    if raw_date and snapshot_date is None:
+        return _json_error('snapshot_date 必须使用 YYYY-MM-DD 格式')
+    visible_opportunities = opportunity_scope(request.user)
+    snapshots = ForecastSnapshot.objects.filter(opportunity__in=visible_opportunities).select_related(
+        'opportunity', 'opportunity__customer', 'stage', 'owner'
+    )
+    if snapshot_date:
+        snapshots = snapshots.filter(snapshot_date=snapshot_date)
+    latest_date = snapshots.order_by('-snapshot_date').values_list('snapshot_date', flat=True).first()
+    if not snapshot_date and latest_date:
+        snapshots = snapshots.filter(snapshot_date=latest_date)
+    return render(request, 'customer/crm/forecast.html', {
+        'snapshots': snapshots.order_by('-weighted_amount', 'opportunity_id')[:500],
+        'snapshot_date': snapshot_date or latest_date,
+    })
