@@ -5,9 +5,11 @@ try {
     python -m unittest test_inventory.py
     python -m unittest test_generate_schema_maps.py
     python -m unittest test_generate_route_maps.py
+    python -m unittest test_generate_template_maps.py
     python inventory.py --project-root ..\.. --output-dir ..\docs\inventory
     python generate_schema_maps.py --inventory-dir ..\docs\inventory --output-dir ..\database\schema-map\modules
     python generate_route_maps.py --inventory-dir ..\docs\inventory --output-dir ..\docs\route-map
+    python generate_template_maps.py --inventory-dir ..\docs\inventory --output-dir ..\docs\template-map
 } finally {
     Pop-Location
 }
