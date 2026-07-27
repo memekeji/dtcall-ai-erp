@@ -85,8 +85,46 @@ jobs:
         echo "Validating APIs against Swagger definitions..."
         # python scripts/validate_swagger.py
 
+  crm-postgresql-model-tests:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_ENGINE: postgresql
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 5432
+      DATABASE_NAME: dtcall_crm_ci
+      DATABASE_USER: crm_ci
+      DATABASE_PASSWORD: crm-ci-password
+      CSRF_TRUSTED_ORIGINS: http://localhost
+      DJANGO_SECRET_KEY: crm-postgresql-ci-secret
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_DB: dtcall_crm_ci
+          POSTGRES_USER: crm_ci
+          POSTGRES_PASSWORD: crm-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crm_ci -d dtcall_crm_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+    - uses: actions/checkout@v3
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+    - name: Run CRM model tests on PostgreSQL
+      run: python manage.py test apps.crm.tests.test_models -v 2
+
   deploy-with-ai-sidecar:
-    needs: test-and-audit
+    needs: [test-and-audit, crm-postgresql-model-tests]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:

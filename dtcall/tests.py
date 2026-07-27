@@ -45,6 +45,18 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('docker-entrypoint.sh', commands)
         self.assertIn('DJANGO_SECRET_KEY', workflow['jobs']['test-and-audit']['env'])
 
+        postgres_job = workflow['jobs']['crm-postgresql-model-tests']
+        self.assertIn('postgres', postgres_job['services'])
+        postgres_commands = '\n'.join(
+            step.get('run', '') for step in postgres_job.get('steps', [])
+        )
+        self.assertIn(
+            'python manage.py test apps.crm.tests.test_models -v 2',
+            postgres_commands,
+        )
+        self.assertEqual(postgres_job['env']['DATABASE_ENGINE'], 'postgresql')
+        self.assertEqual(postgres_job['env']['DATABASE_HOST'], '127.0.0.1')
+
     def test_dockerignore_excludes_secrets_runtime_data_and_worktree_noise(self):
         patterns = {
             line.strip()

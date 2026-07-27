@@ -1,7 +1,10 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.conf import settings
-from django.db import models
+from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist, ValidationError
+from django.db import IntegrityError, models, router, transaction
+from django.db.models import F, Sum
+from django.db.models.functions import Round
 from django.utils import timezone
 
 
@@ -9,7 +12,7 @@ MONEY_QUANTUM = Decimal('0.01')
 
 
 def _money(value):
-    return Decimal(value).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    return Decimal(str(value)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _nonnegative_money(value):
@@ -33,6 +36,223 @@ class CRMActiveManager(CRMManager):
         return super().get_queryset().active()
 
 
+class CRMImmutableError(RuntimeError):
+    """历史记录不允许通过 ORM 修改或删除。"""
+
+
+class SoftDeleteConflictError(RuntimeError):
+    """软删除关系恢复后会违反当前活动关系唯一性的错误。"""
+
+
+class OptimisticLockError(RuntimeError):
+    """商机版本已被其他事务推进。"""
+
+
+class CRMAppendOnlyQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise CRMImmutableError('追加写模型禁止 QuerySet.update')
+
+    def delete(self):
+        raise CRMImmutableError('追加写模型禁止 QuerySet.delete')
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise CRMImmutableError('追加写模型禁止 bulk_update')
+
+
+class CRMAppendOnlyManager(models.Manager.from_queryset(CRMAppendOnlyQuerySet)):
+    pass
+
+
+class CRMFrozenQuerySet(models.QuerySet):
+    frozen_fields = frozenset()
+
+    def update(self, **kwargs):
+        if self.frozen_fields.intersection(kwargs):
+            raise CRMImmutableError('对象身份字段不可修改')
+        return super().update(**kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        if self.frozen_fields.intersection(fields):
+            raise CRMImmutableError('对象身份字段不可修改')
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
+
+class CRMEventQuerySet(CRMFrozenQuerySet):
+    frozen_fields = frozenset({'event_type', 'aggregate_type', 'aggregate_id', 'payload', 'idempotency_key'})
+
+
+class AutomationExecutionQuerySet(CRMFrozenQuerySet):
+    frozen_fields = frozenset({'rule', 'rule_id', 'event', 'event_id', 'idempotency_key', 'input_snapshot'})
+
+
+class CRMEventManager(models.Manager.from_queryset(CRMEventQuerySet)):
+    pass
+
+
+class AutomationExecutionManager(models.Manager.from_queryset(AutomationExecutionQuerySet)):
+    pass
+
+
+class LeadQuerySet(CRMQuerySet):
+    protected_fields = frozenset({
+        'status', 'converted_at', 'converted_customer', 'converted_customer_id',
+        'converted_contact', 'converted_contact_id',
+    })
+
+    def update(self, **kwargs):
+        if self.protected_fields.intersection(kwargs):
+            raise CRMImmutableError('线索转化字段必须通过实例校验更新')
+        return super().update(**kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        if self.protected_fields.intersection(fields):
+            raise CRMImmutableError('线索转化字段禁止 bulk_update')
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
+
+class LeadManager(models.Manager.from_queryset(LeadQuerySet)):
+    pass
+
+
+class LeadActiveManager(LeadManager):
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+
+class OpportunityQuerySet(CRMQuerySet):
+    def update(self, **kwargs):
+        raise CRMImmutableError('商机必须通过 optimistic_update 更新')
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise CRMImmutableError('商机禁止 bulk_update')
+
+    def optimistic_update(self, pk, expected_version, **changes):
+        forbidden = {'id', 'pk', 'version', 'created_at', 'updated_at'}
+        if forbidden.intersection(changes):
+            raise CRMImmutableError('商机版本和系统字段不能直接更新')
+        if not changes:
+            return expected_version
+
+        current = self.filter(pk=pk).first()
+        if current is None or current.version != expected_version:
+            raise OptimisticLockError('商机版本已过期')
+
+        db_changes = {}
+        for name, value in changes.items():
+            field_name = name[:-3] if name.endswith('_id') else name
+            try:
+                field = self.model._meta.get_field(field_name)
+            except FieldDoesNotExist as exc:
+                raise ValueError(f'未知商机字段: {name}') from exc
+            if field.primary_key or not field.concrete:
+                raise ValueError(f'商机字段不可更新: {name}')
+            setattr(current, name, value)
+            if name.endswith('_id') and field.is_relation:
+                current._state.fields_cache.pop(field.name, None)
+            db_changes[name] = value
+
+        current.full_clean(validate_constraints=False)
+        db_changes['version'] = F('version') + 1
+        db_changes['updated_at'] = timezone.now()
+        updated = models.QuerySet.update(
+            self.filter(pk=pk, version=expected_version), **db_changes
+        )
+        if updated != 1:
+            raise OptimisticLockError('商机版本已过期')
+        return expected_version + 1
+
+
+class OpportunityManager(models.Manager.from_queryset(OpportunityQuerySet)):
+    pass
+
+
+class OpportunityActiveManager(OpportunityManager):
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+
+class QuoteQuerySet(CRMQuerySet):
+    derived_fields = frozenset({
+        'subtotal', 'discount_amount', 'tax_amount', 'total_amount',
+    })
+
+    def update(self, **kwargs):
+        if self.derived_fields.intersection(kwargs):
+            raise CRMImmutableError('报价汇总金额只能由报价行同步')
+        return super().update(**kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        if self.derived_fields.intersection(fields):
+            raise CRMImmutableError('报价汇总金额禁止 bulk_update')
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
+
+class QuoteManager(models.Manager.from_queryset(QuoteQuerySet)):
+    pass
+
+
+class QuoteActiveManager(QuoteManager):
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+
+class QuoteLineQuerySet(CRMQuerySet):
+    def update(self, **kwargs):
+        raise CRMImmutableError('报价行禁止 QuerySet.update')
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise CRMImmutableError('报价行禁止 bulk_update')
+
+    def bulk_create(self, objs, batch_size=None, ignore_conflicts=False,
+                    update_conflicts=False, update_fields=None, unique_fields=None):
+        raise CRMImmutableError('报价行禁止 bulk_create，请逐行保存以同步报价汇总')
+
+
+class QuoteLineManager(models.Manager.from_queryset(QuoteLineQuerySet)):
+    pass
+
+
+class QuoteLineActiveManager(QuoteLineManager):
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+
+class CRMAppendOnlyModel(models.Model):
+    objects = CRMAppendOnlyManager()
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise CRMImmutableError('追加写模型禁止修改')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise CRMImmutableError('追加写模型禁止删除')
+
+    class Meta:
+        abstract = True
+
+
+class CRMFrozenFieldsModel(models.Model):
+    frozen_fields = frozenset()
+
+    def _assert_frozen_fields_unchanged(self, *, using=None):
+        if self._state.adding:
+            return
+        database = using or self._state.db
+        original = type(self)._base_manager.using(database).values(
+            *self.frozen_fields
+        ).get(pk=self.pk)
+        if any(original[field] != getattr(self, field) for field in self.frozen_fields):
+            raise CRMImmutableError('对象身份字段不可修改')
+
+    def save(self, *args, **kwargs):
+        self._assert_frozen_fields_unchanged(using=kwargs.get('using'))
+        return super().save(*args, **kwargs)
+
+    class Meta:
+        abstract = True
+
+
 class CRMSoftDeleteModel(models.Model):
     deleted_at = models.DateTimeField(
         null=True, blank=True, db_index=True, verbose_name='删除时间'
@@ -48,8 +268,15 @@ class CRMSoftDeleteModel(models.Model):
 
     def restore(self, *, using=None):
         if self.deleted_at is not None:
+            original_deleted_at = self.deleted_at
             self.deleted_at = None
-            self.save(using=using, update_fields=['deleted_at'])
+            database = using or router.db_for_write(type(self), instance=self)
+            try:
+                with transaction.atomic(using=database):
+                    self.save(using=database, update_fields=['deleted_at'])
+            except IntegrityError as exc:
+                self.deleted_at = original_deleted_at
+                raise SoftDeleteConflictError('恢复记录会与活动关系冲突') from exc
         return self
 
     @property
@@ -116,6 +343,21 @@ class Lead(CRMTimeStampedModel):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='crm_created_leads', verbose_name='创建人'
     )
+    objects = LeadManager()
+    active = LeadActiveManager()
+
+    def clean(self):
+        super().clean()
+        if self.converted_customer_id and self.converted_contact_id:
+            contact_customer_id = getattr(self.converted_contact, 'customer_id', None)
+            if contact_customer_id != self.converted_customer_id:
+                raise ValidationError({'converted_contact': '转化联系人必须属于转化客户'})
+        if bool(self.converted_customer_id) != bool(self.converted_contact_id):
+            raise ValidationError('转化客户与转化联系人必须同时填写或同时为空')
+
+    def save(self, *args, **kwargs):
+        self.full_clean(validate_constraints=False)
+        return super().save(*args, **kwargs)
 
     class Meta:
         db_table = 'crm_lead'
@@ -138,6 +380,28 @@ class Lead(CRMTimeStampedModel):
             models.CheckConstraint(
                 condition=models.Q(score__gte=0) & models.Q(score__lte=100),
                 name='crm_lead_score_range',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(status='converted')
+                    | (
+                        models.Q(converted_at__isnull=False)
+                        & models.Q(converted_customer__isnull=False)
+                        & models.Q(converted_contact__isnull=False)
+                    )
+                ),
+                name='crm_lead_converted_targets_required',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status='converted') | models.Q(converted_at__isnull=True),
+                name='crm_lead_unconverted_at_null',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(converted_customer__isnull=True, converted_contact__isnull=True)
+                    | models.Q(converted_customer__isnull=False, converted_contact__isnull=False)
+                ),
+                name='crm_lead_conversion_refs_paired',
             ),
         ]
 
@@ -221,6 +485,64 @@ class Opportunity(CRMTimeStampedModel):
     stage_entered_at = models.DateTimeField(null=True, blank=True, verbose_name='进入阶段时间')
     closed_at = models.DateTimeField(null=True, blank=True, verbose_name='关闭时间')
     version = models.PositiveIntegerField(default=1, verbose_name='版本')
+    objects = OpportunityManager()
+    active = OpportunityActiveManager()
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        stage = None
+        if self.stage_id:
+            try:
+                stage = self.stage
+            except ObjectDoesNotExist:
+                stage = None
+        if stage and self.pipeline_id and stage.pipeline_id != self.pipeline_id:
+            errors['stage'] = '商机阶段必须属于所选销售流程'
+
+        if self.primary_contact_id:
+            try:
+                contact_customer_id = self.primary_contact.customer_id
+            except ObjectDoesNotExist:
+                contact_customer_id = None
+            if contact_customer_id != self.customer_id:
+                errors['primary_contact'] = '主要联系人必须属于商机客户'
+
+        if self.source_lead_id:
+            try:
+                source_customer_id = self.source_lead.converted_customer_id
+            except ObjectDoesNotExist:
+                source_customer_id = None
+            if source_customer_id and source_customer_id != self.customer_id:
+                errors['source_lead'] = '来源线索的转化客户必须与商机客户一致'
+
+        if stage:
+            is_closed = self.forecast_category == self.ForecastCategory.CLOSED
+            if stage.stage_type == OpportunityStage.StageType.OPEN:
+                if is_closed or self.closed_at or self.won_reason or self.lost_reason:
+                    errors['stage'] = '进行中商机不能包含关闭时间或赢输单原因'
+            elif stage.stage_type == OpportunityStage.StageType.WON:
+                if not is_closed or not self.closed_at or not self.won_reason or self.lost_reason:
+                    errors['stage'] = '赢单商机必须关闭且只填写赢单原因'
+            elif stage.stage_type == OpportunityStage.StageType.LOST:
+                if not is_closed or not self.closed_at or not self.lost_reason or self.won_reason:
+                    errors['stage'] = '输单商机必须关闭且只填写输单原因'
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean(validate_constraints=False)
+        return super().save(*args, **kwargs)
+
+    def optimistic_update(self, expected_version, **changes):
+        next_version = type(self).objects.optimistic_update(
+            self.pk, expected_version, **changes
+        )
+        for name, value in changes.items():
+            setattr(self, name, value)
+        self.version = next_version
+        self.updated_at = timezone.now()
+        return self
 
     class Meta:
         db_table = 'crm_opportunity'
@@ -228,8 +550,6 @@ class Opportunity(CRMTimeStampedModel):
         verbose_name_plural = verbose_name
         ordering = ['-created_at', '-id']
         indexes = [
-            models.Index(fields=['owner'], name='crm_opp_owner_idx'),
-            models.Index(fields=['stage'], name='crm_opp_stage_idx'),
             models.Index(fields=['expected_close_date'], name='crm_opp_close_idx'),
             models.Index(fields=['forecast_category'], name='crm_opp_forecast_idx'),
         ]
@@ -237,6 +557,29 @@ class Opportunity(CRMTimeStampedModel):
             models.CheckConstraint(condition=models.Q(amount__gte=0), name='crm_opp_amount_nonnegative'),
             models.CheckConstraint(condition=models.Q(probability__gte=0) & models.Q(probability__lte=100), name='crm_opp_probability_range'),
             models.CheckConstraint(condition=models.Q(version__gte=1), name='crm_opp_version_positive'),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(forecast_category='closed', closed_at__isnull=False)
+                    | (~models.Q(forecast_category='closed') & models.Q(closed_at__isnull=True))
+                ),
+                name='crm_opp_closed_at_consistent',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (
+                        models.Q(forecast_category='closed')
+                        & (
+                            (models.Q(won_reason='') & ~models.Q(lost_reason=''))
+                            | (~models.Q(won_reason='') & models.Q(lost_reason=''))
+                        )
+                    )
+                    | (
+                        ~models.Q(forecast_category='closed')
+                        & models.Q(won_reason='', lost_reason='')
+                    )
+                ),
+                name='crm_opp_close_reason_consistent',
+            ),
         ]
 
 
@@ -259,12 +602,16 @@ class CustomerTeamMember(CRMSoftDeleteModel):
         verbose_name_plural = verbose_name
         ordering = ['id']
         constraints = [
-            models.UniqueConstraint(fields=['customer', 'user'], name='crm_customer_user_uniq'),
+            models.UniqueConstraint(
+                fields=['customer', 'user'],
+                condition=models.Q(deleted_at__isnull=True),
+                name='crm_customer_user_active_uniq',
+            ),
         ]
 
 
-class OpportunityStageHistory(models.Model):
-    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='stage_history', verbose_name='商机')
+class OpportunityStageHistory(CRMAppendOnlyModel):
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='stage_history', verbose_name='商机')
     from_stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, null=True, blank=True, related_name='history_from', verbose_name='原阶段')
     to_stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, related_name='history_to', verbose_name='目标阶段')
     changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_stage_changes', verbose_name='变更人')
@@ -330,7 +677,7 @@ class Competitor(CRMTimeStampedModel):
     website = models.URLField(max_length=500, blank=True, default='', verbose_name='网站')
     strengths = models.TextField(blank=True, default='', verbose_name='优势')
     weaknesses = models.TextField(blank=True, default='', verbose_name='劣势')
-    active = models.BooleanField(default=True, verbose_name='是否有效')
+    is_active = models.BooleanField(default=True, verbose_name='是否有效')
 
     class Meta:
         db_table = 'crm_competitor'
@@ -351,7 +698,13 @@ class OpportunityCompetitor(CRMSoftDeleteModel):
         verbose_name = '商机竞争对手'
         verbose_name_plural = verbose_name
         ordering = ['id']
-        constraints = [models.UniqueConstraint(fields=['opportunity', 'competitor'], name='crm_opp_competitor_uniq')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['opportunity', 'competitor'],
+                condition=models.Q(deleted_at__isnull=True),
+                name='crm_opp_competitor_active_uniq',
+            )
+        ]
 
 
 class SalesActivity(CRMSoftDeleteModel):
@@ -443,6 +796,52 @@ class Quote(CRMTimeStampedModel):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_created_quotes', verbose_name='创建人')
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_approved_quotes', verbose_name='审批人')
     accepted_at = models.DateTimeField(null=True, blank=True, verbose_name='接受时间')
+    objects = QuoteManager()
+    active = QuoteActiveManager()
+
+    @classmethod
+    def _lock_for_totals(cls, quote_ids, *, using):
+        return list(
+            cls.objects.using(using).select_for_update()
+            .filter(pk__in=set(quote_ids)).order_by('pk').values_list('pk', flat=True)
+        )
+
+    @classmethod
+    def _sync_locked_totals(cls, quote_ids, *, using):
+        for quote_id in set(quote_ids):
+            totals = QuoteLine.objects.using(using).filter(
+                quote_id=quote_id, deleted_at__isnull=True
+            ).aggregate(
+                subtotal=Sum('subtotal'),
+                discount_amount=Sum('discount_amount'),
+                tax_amount=Sum('tax_amount'),
+                total_amount=Sum('line_total'),
+            )
+            values = {
+                name: _money(value or Decimal('0.00'))
+                for name, value in totals.items()
+            }
+            models.QuerySet.update(
+                cls.objects.using(using).filter(pk=quote_id), **values
+            )
+
+    def save(self, *args, **kwargs):
+        adding = self._state.adding
+        if not adding:
+            database = kwargs.get('using') or self._state.db or router.db_for_write(
+                type(self), instance=self
+            )
+            original = type(self)._base_manager.using(database).values(
+                'subtotal', 'discount_amount', 'tax_amount', 'total_amount'
+            ).get(pk=self.pk)
+            if any(getattr(self, field) != original[field] for field in original):
+                raise CRMImmutableError('报价汇总金额只能由报价行同步')
+        database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=database):
+            result = super().save(*args, **kwargs)
+            Quote._lock_for_totals({self.pk}, using=database)
+            Quote._sync_locked_totals({self.pk}, using=database)
+        return result
 
     def _calculated_components(self):
         if not self.pk:
@@ -496,11 +895,14 @@ class QuoteLine(CRMSoftDeleteModel):
     unit_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='成交单价')
     list_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='目录价')
     cost_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='成本价')
+    subtotal = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='小计')
     discount_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='折扣金额')
     tax_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='税额')
     discount_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='折扣率')
     tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='税率')
     line_total = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='行总额')
+    objects = QuoteLineManager()
+    active = QuoteLineActiveManager()
 
     @property
     def calculated_subtotal(self):
@@ -534,8 +936,38 @@ class QuoteLine(CRMSoftDeleteModel):
         return self.calculated_total
 
     def save(self, *args, **kwargs):
+        database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        old_quote_id = None
+        if not self._state.adding:
+            old_quote_id = type(self)._base_manager.using(database).filter(
+                pk=self.pk
+            ).values_list('quote_id', flat=True).first()
+        self.subtotal = self.calculated_subtotal
+        self.discount_amount = self.calculated_discount
+        self.tax_amount = self.calculated_tax
         self.line_total = self.calculated_total
-        super().save(*args, **kwargs)
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | {
+                'subtotal', 'discount_amount', 'tax_amount', 'line_total',
+            }
+            if old_quote_id and old_quote_id != self.quote_id:
+                kwargs['update_fields'].add('quote')
+        quote_ids = {quote_id for quote_id in (old_quote_id, self.quote_id) if quote_id}
+        with transaction.atomic(using=database):
+            Quote._lock_for_totals(quote_ids, using=database)
+            result = super().save(*args, **kwargs)
+            Quote._sync_locked_totals(quote_ids, using=database)
+        return result
+
+    def delete(self, *args, **kwargs):
+        database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        quote_id = self.quote_id
+        with transaction.atomic(using=database):
+            Quote._lock_for_totals({quote_id}, using=database)
+            result = super().delete(*args, **kwargs)
+            Quote._sync_locked_totals({quote_id}, using=database)
+        return result
 
     class Meta:
         db_table = 'crm_quote_line'
@@ -543,16 +975,19 @@ class QuoteLine(CRMSoftDeleteModel):
         verbose_name_plural = verbose_name
         ordering = ['line_no', 'id']
         constraints = [
-            models.UniqueConstraint(fields=['quote', 'line_no'], name='crm_quote_line_no_uniq'),
+            models.UniqueConstraint(
+                fields=['quote', 'line_no'], condition=models.Q(deleted_at__isnull=True),
+                name='crm_quote_line_no_active_uniq',
+            ),
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_quote_line_quantity_positive'),
-            models.CheckConstraint(condition=models.Q(unit_price__gte=0) & models.Q(list_price__gte=0) & models.Q(cost_price__gte=0) & models.Q(discount_amount__gte=0) & models.Q(tax_amount__gte=0) & models.Q(line_total__gte=0), name='crm_quote_line_money_nonnegative'),
+            models.CheckConstraint(condition=models.Q(unit_price__gte=0) & models.Q(list_price__gte=0) & models.Q(cost_price__gte=0) & models.Q(subtotal__gte=0) & models.Q(discount_amount__gte=0) & models.Q(tax_amount__gte=0) & models.Q(line_total__gte=0), name='crm_quote_line_money_nonnegative'),
             models.CheckConstraint(condition=models.Q(discount_rate__gte=0) & models.Q(discount_rate__lte=100), name='crm_quote_line_discount_range'),
             models.CheckConstraint(condition=models.Q(tax_rate__gte=0) & models.Q(tax_rate__lte=100), name='crm_quote_line_tax_range'),
         ]
 
 
-class QuoteVersion(models.Model):
-    quote = models.ForeignKey('crm.Quote', on_delete=models.CASCADE, related_name='versions', verbose_name='报价单')
+class QuoteVersion(CRMAppendOnlyModel):
+    quote = models.ForeignKey('crm.Quote', on_delete=models.PROTECT, related_name='versions', verbose_name='报价单')
     version_no = models.PositiveIntegerField(verbose_name='版本号')
     snapshot = models.JSONField(default=dict, verbose_name='快照')
     change_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='变更原因')
@@ -570,7 +1005,7 @@ class QuoteVersion(models.Model):
         ]
 
 
-class CRMEvent(models.Model):
+class CRMEvent(CRMFrozenFieldsModel):
     STATUS_CHOICES = (
         ('pending', '待处理'), ('processing', '处理中'), ('completed', '已完成'),
         ('failed', '失败'), ('dead', '已放弃'),
@@ -588,6 +1023,10 @@ class CRMEvent(models.Model):
     processed_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
     last_error = models.TextField(blank=True, default='', verbose_name='最后错误')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    frozen_fields = frozenset({
+        'event_type', 'aggregate_type', 'aggregate_id', 'payload', 'idempotency_key',
+    })
+    objects = CRMEventManager()
 
     class Meta:
         db_table = 'crm_event'
@@ -619,13 +1058,13 @@ class AutomationRule(CRMTimeStampedModel):
         constraints = [models.CheckConstraint(condition=models.Q(version__gte=1), name='crm_automation_rule_version_positive')]
 
 
-class AutomationExecution(models.Model):
+class AutomationExecution(CRMFrozenFieldsModel):
     STATUS_CHOICES = (
         ('pending', '待处理'), ('running', '运行中'), ('completed', '已完成'),
         ('failed', '失败'), ('skipped', '已跳过'),
     )
-    rule = models.ForeignKey('crm.AutomationRule', on_delete=models.CASCADE, related_name='executions', verbose_name='规则')
-    event = models.ForeignKey('crm.CRMEvent', on_delete=models.CASCADE, related_name='automation_executions', verbose_name='事件')
+    rule = models.ForeignKey('crm.AutomationRule', on_delete=models.PROTECT, related_name='executions', verbose_name='规则')
+    event = models.ForeignKey('crm.CRMEvent', on_delete=models.PROTECT, related_name='automation_executions', verbose_name='事件')
     idempotency_key = models.CharField(max_length=255, unique=True, verbose_name='幂等键')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
     input_snapshot = models.JSONField(default=dict, verbose_name='输入快照')
@@ -635,6 +1074,10 @@ class AutomationExecution(models.Model):
     started_at = models.DateTimeField(null=True, blank=True, verbose_name='开始时间')
     finished_at = models.DateTimeField(null=True, blank=True, verbose_name='结束时间')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    frozen_fields = frozenset({
+        'rule_id', 'event_id', 'idempotency_key', 'input_snapshot',
+    })
+    objects = AutomationExecutionManager()
 
     class Meta:
         db_table = 'crm_automation_execution'
@@ -647,19 +1090,35 @@ class AutomationExecution(models.Model):
         ]
 
 
-class ForecastSnapshot(models.Model):
+class ForecastSnapshot(CRMAppendOnlyModel):
     snapshot_date = models.DateField(verbose_name='快照日期')
-    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.CASCADE, related_name='forecast_snapshots', verbose_name='商机')
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='forecast_snapshots', verbose_name='商机')
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_forecast_snapshots', verbose_name='负责人')
     department = models.ForeignKey('department.Department', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_forecast_snapshots', verbose_name='所属部门')
     stage = models.ForeignKey('crm.OpportunityStage', on_delete=models.PROTECT, verbose_name='阶段')
     amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='金额')
     probability = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='概率')
     weighted_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='加权金额')
-    forecast_category = models.CharField(max_length=20, default='pipeline', verbose_name='预测分类')
+    forecast_category = models.CharField(
+        max_length=20, choices=Opportunity.ForecastCategory.choices,
+        default=Opportunity.ForecastCategory.PIPELINE, verbose_name='预测分类'
+    )
     expected_close_date = models.DateField(null=True, blank=True, verbose_name='预计成交日期')
     model_version = models.CharField(max_length=100, blank=True, default='', verbose_name='模型版本')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    def clean(self):
+        super().clean()
+        if self.stage_id and self.opportunity_id:
+            if self.stage.pipeline_id != self.opportunity.pipeline_id:
+                raise ValidationError({'stage': '快照阶段必须属于商机销售流程'})
+
+    def save(self, *args, **kwargs):
+        self.weighted_amount = _money(
+            self.amount * self.probability / Decimal('100')
+        )
+        self.full_clean(validate_constraints=False)
+        return super().save(*args, **kwargs)
 
     class Meta:
         db_table = 'crm_forecast_snapshot'
@@ -670,6 +1129,23 @@ class ForecastSnapshot(models.Model):
             models.UniqueConstraint(fields=['snapshot_date', 'opportunity'], name='crm_forecast_date_opp_uniq'),
             models.CheckConstraint(condition=models.Q(amount__gte=0) & models.Q(weighted_amount__gte=0), name='crm_forecast_money_nonnegative'),
             models.CheckConstraint(condition=models.Q(probability__gte=0) & models.Q(probability__lte=100), name='crm_forecast_probability_range'),
+            models.CheckConstraint(
+                condition=models.Q(forecast_category__in=[
+                    Opportunity.ForecastCategory.PIPELINE,
+                    Opportunity.ForecastCategory.BEST_CASE,
+                    Opportunity.ForecastCategory.COMMIT,
+                    Opportunity.ForecastCategory.CLOSED,
+                ]),
+                name='crm_forecast_category_valid',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    weighted_amount=Round(
+                        F('amount') * F('probability') / Decimal('100'), 2
+                    )
+                ),
+                name='crm_forecast_weighted_calculated',
+            ),
         ]
 
 
@@ -695,7 +1171,7 @@ class CRMModelVersion(models.Model):
         constraints = [models.UniqueConstraint(fields=['name', 'version'], name='crm_model_name_version_uniq')]
 
 
-class CRMAuditLog(models.Model):
+class CRMAuditLog(CRMAppendOnlyModel):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_audit_logs', verbose_name='操作人')
     object_type = models.CharField(max_length=100, verbose_name='对象类型')
     object_id = models.CharField(max_length=100, verbose_name='对象ID')

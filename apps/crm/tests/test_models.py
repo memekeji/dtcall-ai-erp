@@ -2,6 +2,7 @@ from decimal import Decimal
 from datetime import date
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
@@ -30,6 +31,9 @@ from apps.crm.models import (
     SalesActivity,
     SalesPipeline,
     SalesTask,
+    CRMImmutableError,
+    OptimisticLockError,
+    SoftDeleteConflictError,
 )
 
 
@@ -374,3 +378,376 @@ class CRMModelTestCase(TestCase):
             action='created', before_data={}, after_data={}
         )
         self.assertEqual(audit._meta.ordering, ['-created_at', '-id'])
+
+    def test_lead_conversion_integrity_and_pre_match_policy(self):
+        customer = Customer.objects.create(name='转化客户')
+        contact = Contact.objects.create(
+            customer=customer, contact_person='转化联系人', phone='13900000000'
+        )
+        lead = Lead.objects.create(
+            contact_name='预匹配联系人', converted_customer=customer,
+            converted_contact=contact,
+        )
+        self.assertEqual(lead.status, Lead.Status.NEW)
+        with self.assertRaises(ValidationError):
+            Lead(status=Lead.Status.CONVERTED).full_clean()
+        with self.assertRaises(ValidationError):
+            Lead(
+                company_name='不一致', converted_customer=customer,
+                converted_contact=self.contact,
+            ).full_clean()
+        with self.assertRaises(ValidationError):
+            Lead(
+                company_name='缺少联系人', converted_customer=customer,
+            ).full_clean()
+        converted = Lead(
+            company_name='已转化', status=Lead.Status.CONVERTED,
+            converted_at=timezone.now(), converted_customer=customer,
+            converted_contact=contact,
+        )
+        converted.full_clean()
+        converted.save()
+        with self.assertRaises(CRMImmutableError):
+            Lead.objects.filter(pk=converted.pk).update(converted_at=None)
+        converted.status = Lead.Status.QUALIFIED
+        with self.assertRaises(CRMImmutableError):
+            Lead.objects.bulk_update([converted], ['status'])
+
+    def test_opportunity_rejects_cross_object_and_terminal_inconsistency(self):
+        pipeline = SalesPipeline.objects.create(code='cross-object', name='跨对象')
+        other_pipeline = SalesPipeline.objects.create(code='other', name='另一流程')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        other_stage = OpportunityStage.objects.create(
+            pipeline=other_pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        other_customer = Customer.objects.create(name='另一客户')
+        other_contact = Contact.objects.create(
+            customer=other_customer, contact_person='另一联系人', phone='13900000001'
+        )
+        with self.assertRaises(ValidationError):
+            Opportunity(
+                customer=self.customer, pipeline=pipeline, stage=other_stage,
+                primary_contact=other_contact, name='不一致商机',
+            ).full_clean()
+        with self.assertRaises(ValidationError):
+            Opportunity(
+                customer=self.customer, pipeline=pipeline, stage=stage,
+                primary_contact=other_contact, name='联系人不一致',
+            ).full_clean()
+        with self.assertRaises(ValidationError):
+            Opportunity(
+                customer=self.customer, pipeline=pipeline, stage=stage,
+                name='开放却关闭', forecast_category=Opportunity.ForecastCategory.CLOSED,
+            ).full_clean()
+        won_stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='won', name='赢单', stage_type='won', sort_order=2
+        )
+        with self.assertRaises(ValidationError):
+            Opportunity(
+                customer=self.customer, pipeline=pipeline, stage=won_stage,
+                name='缺少赢单原因', forecast_category=Opportunity.ForecastCategory.CLOSED,
+                closed_at=timezone.now(),
+            ).full_clean()
+        lost_stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='lost', name='输单', stage_type='lost', sort_order=3
+        )
+        with self.assertRaises(ValidationError):
+            Opportunity(
+                customer=self.customer, pipeline=pipeline, stage=lost_stage,
+                name='输单却有赢单原因', forecast_category=Opportunity.ForecastCategory.CLOSED,
+                closed_at=timezone.now(), won_reason='错误原因', lost_reason='价格过高',
+            ).full_clean()
+
+    def test_opportunity_queryset_cannot_bypass_consistency_fields(self):
+        pipeline = SalesPipeline.objects.create(code='guarded-update', name='受保护更新')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='受保护商机'
+        )
+        with self.assertRaises(CRMImmutableError):
+            Opportunity.objects.filter(pk=opportunity.pk).update(closed_at=timezone.now())
+        opportunity.closed_at = timezone.now()
+        with self.assertRaises(CRMImmutableError):
+            Opportunity.objects.bulk_update([opportunity], ['closed_at'])
+
+    def test_opportunity_terminal_state_and_source_lead_customer_are_consistent(self):
+        pipeline = SalesPipeline.objects.create(code='terminal', name='终态')
+        won_stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='won', name='赢单', stage_type='won', sort_order=1
+        )
+        other_customer = Customer.objects.create(name='来源客户')
+        lead = Lead.objects.create(
+            company_name='来源线索', status=Lead.Status.CONVERTED,
+            converted_at=timezone.now(), converted_customer=other_customer,
+            converted_contact=Contact.objects.create(
+                customer=other_customer, contact_person='来源联系人', phone='13900000002'
+            ),
+        )
+        with self.assertRaises(ValidationError):
+            Opportunity(
+                customer=self.customer, pipeline=pipeline, stage=won_stage,
+                source_lead=lead, name='来源客户不一致',
+                forecast_category=Opportunity.ForecastCategory.CLOSED,
+                closed_at=timezone.now(), won_reason='已签约',
+            ).full_clean()
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=won_stage,
+            name='已赢单', forecast_category=Opportunity.ForecastCategory.CLOSED,
+            closed_at=timezone.now(), won_reason='已签约', amount=Decimal('123.45'),
+            probability=Decimal('80.00'),
+        )
+        self.assertEqual(opportunity.version, 1)
+
+    def test_forecast_snapshot_preserves_historical_stage_and_calculates_weighted_amount(self):
+        pipeline = SalesPipeline.objects.create(code='snapshot', name='快照')
+        old_stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='old', name='旧阶段', stage_type='open', sort_order=1
+        )
+        current_stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='current', name='当前阶段', stage_type='open', sort_order=2
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=current_stage,
+            name='历史阶段商机', amount=Decimal('123.45'), probability=Decimal('80.00')
+        )
+        snapshot = ForecastSnapshot.objects.create(
+            snapshot_date=date.today(), opportunity=opportunity, stage=old_stage,
+            amount=Decimal('123.45'), probability=Decimal('80.00'),
+            forecast_category=Opportunity.ForecastCategory.PIPELINE,
+            weighted_amount=Decimal('0.00'),
+        )
+        self.assertEqual(snapshot.weighted_amount, Decimal('98.76'))
+        other_pipeline = SalesPipeline.objects.create(code='snapshot-other', name='其他快照流程')
+        other_stage = OpportunityStage.objects.create(
+            pipeline=other_pipeline, code='other', name='其他阶段', stage_type='open', sort_order=1
+        )
+        with self.assertRaises(ValidationError):
+            ForecastSnapshot(
+                snapshot_date=date.today(), opportunity=opportunity, stage=other_stage,
+                amount=Decimal('1.00'), probability=Decimal('50.00'),
+                forecast_category=Opportunity.ForecastCategory.PIPELINE,
+            ).full_clean()
+        with self.assertRaises(ValidationError):
+            ForecastSnapshot(
+                snapshot_date=date.today(), opportunity=opportunity, stage=old_stage,
+                forecast_category='unsupported',
+            ).full_clean()
+
+    def test_quote_line_persists_derived_components_and_quote_recalculates_atomically(self):
+        pipeline = SalesPipeline.objects.create(code='quote-derived', name='报价派生')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='报价派生商机'
+        )
+        quote = Quote.objects.create(
+            quote_number='Q-derived', opportunity=opportunity, customer=self.customer
+        )
+        line = QuoteLine.objects.create(
+            quote=quote, line_no=1, quantity=Decimal('2'), unit_price=Decimal('100'),
+            discount_rate=Decimal('10'), tax_rate=Decimal('13'),
+        )
+        line.refresh_from_db()
+        quote.refresh_from_db()
+        self.assertEqual(line.subtotal, Decimal('200.00'))
+        self.assertEqual(line.discount_amount, Decimal('20.00'))
+        self.assertEqual(line.tax_amount, Decimal('23.40'))
+        self.assertEqual(line.line_total, Decimal('203.40'))
+        self.assertEqual(quote.subtotal, Decimal('200.00'))
+        self.assertEqual(quote.discount_amount, Decimal('20.00'))
+        self.assertEqual(quote.tax_amount, Decimal('23.40'))
+        self.assertEqual(quote.total_amount, Decimal('203.40'))
+        line.quantity = Decimal('3')
+        line.save()
+        quote.refresh_from_db()
+        self.assertEqual(quote.total_amount, Decimal('305.10'))
+        line.soft_delete()
+        quote.refresh_from_db()
+        self.assertEqual(quote.total_amount, Decimal('0.00'))
+        line.restore()
+        quote.refresh_from_db()
+        self.assertEqual(quote.total_amount, Decimal('305.10'))
+
+    def test_quote_and_line_bulk_updates_cannot_bypass_derived_amounts(self):
+        pipeline = SalesPipeline.objects.create(code='quote-guard', name='报价保护')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='报价保护商机'
+        )
+        quote = Quote.objects.create(
+            quote_number='Q-guard', opportunity=opportunity, customer=self.customer
+        )
+        line = QuoteLine.objects.create(
+            quote=quote, line_no=1, quantity=Decimal('1.00'), unit_price=Decimal('10.00')
+        )
+        with self.assertRaises(CRMImmutableError):
+            QuoteLine.objects.filter(pk=line.pk).update(quantity=Decimal('2.00'))
+        line.quantity = Decimal('2.00')
+        with self.assertRaises(CRMImmutableError):
+            QuoteLine.objects.bulk_update([line], ['quantity'])
+        with self.assertRaises(CRMImmutableError):
+            Quote.objects.filter(pk=quote.pk).update(total_amount=Decimal('999.00'))
+
+    def test_append_only_models_reject_instance_and_queryset_mutation(self):
+        pipeline = SalesPipeline.objects.create(code='immutable', name='不可变')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='历史商机'
+        )
+        history = OpportunityStageHistory.objects.create(
+            opportunity=opportunity, to_stage=stage
+        )
+        with self.assertRaises(CRMImmutableError):
+            history.save()
+        with self.assertRaises(CRMImmutableError):
+            OpportunityStageHistory.objects.filter(pk=history.pk).update(reason='绕过')
+        with self.assertRaises(CRMImmutableError):
+            history.delete()
+        with self.assertRaises(CRMImmutableError):
+            OpportunityStageHistory.objects.filter(pk=history.pk).delete()
+
+        quote = Quote.objects.create(
+            quote_number='Q-history', opportunity=opportunity, customer=self.customer
+        )
+        records = [
+            QuoteVersion.objects.create(quote=quote, version_no=1),
+            ForecastSnapshot.objects.create(
+                snapshot_date=date.today(), opportunity=opportunity, stage=stage,
+                forecast_category=Opportunity.ForecastCategory.PIPELINE,
+            ),
+            CRMAuditLog.objects.create(
+                object_type='opportunity', object_id=str(opportunity.pk),
+                action='created', before_data={}, after_data={},
+            ),
+        ]
+        for record in records:
+            with self.subTest(model=record._meta.label):
+                with self.assertRaises(CRMImmutableError):
+                    record.save()
+                with self.assertRaises(CRMImmutableError):
+                    type(record).objects.filter(pk=record.pk).delete()
+                with self.assertRaises(CRMImmutableError):
+                    type(record).objects.bulk_update([record], ['created_at'])
+
+    def test_event_and_execution_freeze_identity_fields_but_allow_processing_fields(self):
+        event = CRMEvent.objects.create(
+            event_type='identity.created', aggregate_type='customer', aggregate_id='1',
+            payload={'x': 1}, idempotency_key='identity-event'
+        )
+        event.status = 'completed'
+        event.save()
+        event.event_type = 'identity.changed'
+        with self.assertRaises(CRMImmutableError):
+            event.save()
+        with self.assertRaises(CRMImmutableError):
+            CRMEvent.objects.filter(pk=event.pk).update(payload={'x': 2})
+        rule = AutomationRule.objects.create(
+            code='identity-rule', name='身份规则', trigger_type='event'
+        )
+        execution = AutomationExecution.objects.create(
+            rule=rule, event=event, idempotency_key='identity-execution'
+        )
+        execution.status = 'completed'
+        execution.result = {'ok': True}
+        execution.save()
+        execution.rule_id = rule.pk + 1
+        with self.assertRaises(CRMImmutableError):
+            execution.save()
+        execution = AutomationExecution.objects.get(pk=execution.pk)
+        execution.input_snapshot = {'changed': True}
+        with self.assertRaises(CRMImmutableError):
+            AutomationExecution.objects.bulk_update([execution], ['input_snapshot'])
+
+    def test_optimistic_update_increments_version_and_rejects_stale_version(self):
+        pipeline = SalesPipeline.objects.create(code='optimistic', name='乐观锁')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='版本商机'
+        )
+        opportunity.optimistic_update(1, name='已更新')
+        opportunity.refresh_from_db()
+        self.assertEqual(opportunity.version, 2)
+        with self.assertRaises(OptimisticLockError):
+            opportunity.optimistic_update(1, name='过期更新')
+
+    def test_two_stale_opportunity_copies_cannot_both_update(self):
+        pipeline = SalesPipeline.objects.create(code='optimistic-race', name='并发乐观锁')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='并发商机'
+        )
+        first = Opportunity.objects.get(pk=opportunity.pk)
+        second = Opportunity.objects.get(pk=opportunity.pk)
+        first.optimistic_update(first.version, name='第一个更新')
+        with self.assertRaises(OptimisticLockError):
+            second.optimistic_update(second.version, name='第二个更新')
+
+    def test_soft_deleted_relationships_can_be_recreated_but_restore_detects_conflict(self):
+        member = CustomerTeamMember.objects.create(customer=self.customer, user=self.user)
+        member.soft_delete()
+        replacement = CustomerTeamMember.objects.create(
+            customer=self.customer, user=self.user
+        )
+        with self.assertRaises(SoftDeleteConflictError):
+            member.restore()
+        self.assertEqual(CustomerTeamMember.active.filter(customer=self.customer).count(), 1)
+
+        pipeline = SalesPipeline.objects.create(code='relation', name='关系')
+        stage = OpportunityStage.objects.create(
+            pipeline=pipeline, code='open', name='开放', stage_type='open', sort_order=1
+        )
+        opportunity = Opportunity.objects.create(
+            customer=self.customer, pipeline=pipeline, stage=stage, name='关系商机'
+        )
+        competitor = Competitor.objects.create(name='关系竞品')
+        relation = OpportunityCompetitor.objects.create(
+            opportunity=opportunity, competitor=competitor
+        )
+        relation.soft_delete()
+        OpportunityCompetitor.objects.create(opportunity=opportunity, competitor=competitor)
+        with self.assertRaises(SoftDeleteConflictError):
+            relation.restore()
+
+        quote = Quote.objects.create(
+            quote_number='Q-line-reuse', opportunity=opportunity, customer=self.customer
+        )
+        line = QuoteLine.objects.create(quote=quote, line_no=1)
+        line.soft_delete()
+        QuoteLine.objects.create(quote=quote, line_no=1)
+        with self.assertRaises(SoftDeleteConflictError):
+            line.restore()
+
+    def test_competitor_uses_is_active_and_business_indexes_are_structural_contract(self):
+        self.assertTrue(hasattr(Competitor, 'is_active'))
+        field_names = {field.name for field in Competitor._meta.local_fields}
+        self.assertNotIn('active', field_names)
+        self.assertTrue(hasattr(Competitor, 'active'))
+        index_names = {index.name for index in Opportunity._meta.indexes}
+        self.assertNotIn('crm_opp_owner_idx', index_names)
+        self.assertNotIn('crm_opp_stage_idx', index_names)
+
+    def test_historical_foreign_keys_are_protected(self):
+        protected_fields = (
+            (OpportunityStageHistory, 'opportunity'),
+            (QuoteVersion, 'quote'),
+            (ForecastSnapshot, 'opportunity'),
+            (AutomationExecution, 'rule'),
+            (AutomationExecution, 'event'),
+        )
+        for model, field_name in protected_fields:
+            with self.subTest(model=model._meta.label, field=field_name):
+                on_delete = model._meta.get_field(field_name).remote_field.on_delete
+                self.assertEqual(on_delete.__name__, 'PROTECT')
