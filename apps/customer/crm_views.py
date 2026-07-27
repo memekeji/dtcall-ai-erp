@@ -2,24 +2,41 @@ import json
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from apps.crm.models import CRMAuditLog, Lead
+from apps.crm.models import (
+    CRMAuditLog,
+    Lead,
+    Opportunity,
+    OpportunityStage,
+    SalesActivity,
+    SalesPipeline,
+    SalesTask,
+)
+from apps.crm.models import OptimisticLockError
+from apps.customer.models import FollowRecord
 from apps.department.models import Department
 
 from .crm.events import publish_event
-from .crm.permissions import lead_scope
+from .crm.permissions import lead_scope, opportunity_scope
 from .crm.services import (
     LeadLifecycleError,
+    OpportunityLifecycleError,
     assign_lead,
     change_lead_status,
     convert_lead,
     find_lead_duplicates,
+    opportunity_risk_signals,
+    transition_opportunity,
 )
 from .crm_forms import LeadForm
 
@@ -385,3 +402,381 @@ def crm_lead_convert(request, pk):
         },
     })
 
+
+def _scoped_opportunity_or_404(user, opportunity_id, *, lock=False):
+    queryset = opportunity_scope(user).select_related(
+        'customer', 'owner', 'department', 'pipeline', 'stage', 'primary_contact'
+    )
+    if lock:
+        queryset = queryset.select_for_update()
+    opportunity = queryset.filter(pk=opportunity_id).first()
+    if opportunity is None:
+        raise Http404('商机不存在或无权访问')
+    return opportunity
+
+
+def _serialize_opportunity(opportunity, *, include_risks=False):
+    payload = {
+        'id': opportunity.id,
+        'name': opportunity.name,
+        'customer_id': opportunity.customer_id,
+        'customer_name': opportunity.customer.name,
+        'pipeline_id': opportunity.pipeline_id,
+        'pipeline_name': opportunity.pipeline.name,
+        'stage_id': opportunity.stage_id,
+        'stage_name': opportunity.stage.name,
+        'stage_type': opportunity.stage.stage_type,
+        'owner_id': opportunity.owner_id,
+        'owner_name': _display_user(opportunity.owner),
+        'amount': str(opportunity.amount),
+        'currency': opportunity.currency,
+        'probability': str(opportunity.probability),
+        'forecast_category': opportunity.forecast_category,
+        'forecast_category_label': opportunity.get_forecast_category_display(),
+        'expected_close_date': opportunity.expected_close_date.isoformat() if opportunity.expected_close_date else '',
+        'version': opportunity.version,
+        'stage_entered_at': opportunity.stage_entered_at.strftime('%Y-%m-%d %H:%M') if opportunity.stage_entered_at else '',
+    }
+    if include_risks:
+        payload['risks'] = opportunity_risk_signals(opportunity)
+    return payload
+
+
+def _parse_positive_int(value, field_name):
+    try:
+        value = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'{field_name} 必须是正整数') from exc
+    if value <= 0:
+        raise ValueError(f'{field_name} 必须是正整数')
+    return value
+
+
+def _parse_optional_datetime(value, field_name):
+    if value in (None, ''):
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f'{field_name} 格式无效')
+    parsed = parse_datetime(value)
+    if parsed is None:
+        raise ValueError(f'{field_name} 格式无效')
+    if settings.USE_TZ and timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed
+
+
+def _task_scope(user):
+    visible_opportunity_ids = opportunity_scope(user).values_list('id', flat=True)
+    return SalesTask.active.filter(Q(owner_id=user.id) | Q(opportunity_id__in=visible_opportunity_ids)).distinct()
+
+
+def _record_activity_audit(*, actor, action, object_id, after_data):
+    CRMAuditLog.objects.create(
+        actor=actor,
+        object_type='crm.sales_activity',
+        object_id=str(object_id),
+        action=action,
+        after_data=after_data,
+        source='crm.workbench',
+    )
+
+
+@login_required
+@require_GET
+def crm_workbench(request):
+    opportunities = opportunity_scope(request.user).select_related('stage')
+    open_opportunities = opportunities.filter(stage__stage_type=OpportunityStage.StageType.OPEN)
+    now = timezone.now()
+    overdue_tasks = _task_scope(request.user).filter(
+        status__in=('pending', 'in_progress'), due_at__lt=now
+    )
+    risk_opportunities = [
+        opportunity for opportunity in open_opportunities
+        if opportunity_risk_signals(opportunity)
+    ]
+    weighted_amount = sum(
+        (opportunity.amount * opportunity.probability / 100 for opportunity in open_opportunities),
+        start=0,
+    )
+    context = {
+        'workbench_metrics': {
+            'open_opportunities': {
+                'label': '进行中商机', 'count': open_opportunities.count(),
+                'amount': str(open_opportunities.aggregate(total=Sum('amount'))['total'] or 0),
+                'url': reverse('customer:crm_opportunity_list'),
+            },
+            'overdue_tasks': {
+                'label': '逾期任务', 'count': overdue_tasks.count(),
+                'url': reverse('customer:crm_activity_task_center') + '?status=pending&overdue=1',
+            },
+            'risk_opportunities': {
+                'label': '风险商机', 'count': len(risk_opportunities),
+                'url': reverse('customer:crm_opportunity_list') + '?risk=1',
+            },
+            'weighted_pipeline': {
+                'label': '加权管道金额', 'count': open_opportunities.count(),
+                'amount': str(weighted_amount),
+                'url': reverse('customer:crm_opportunity_list'),
+            },
+        },
+        'overdue_tasks': overdue_tasks.select_related('customer', 'opportunity')[:10],
+        'risk_opportunities': risk_opportunities[:10],
+        'recent_activities': SalesActivity.active.filter(
+            opportunity_id__in=opportunities.values_list('id', flat=True)
+        ).select_related('customer', 'opportunity', 'owner')[:10],
+    }
+    return render(request, 'customer/crm/workbench.html', context)
+
+
+@login_required
+@require_GET
+def crm_opportunity_list(request):
+    pipelines = SalesPipeline.objects.filter(deleted_at__isnull=True, is_active=True).order_by('sort_order', 'id')
+    return render(request, 'customer/opportunity_list.html', {
+        'pipelines': pipelines,
+        'selected_pipeline_id': request.GET.get('pipeline_id', ''),
+    })
+
+
+@login_required
+@require_GET
+def crm_opportunity_list_data(request):
+    queryset = opportunity_scope(request.user).select_related(
+        'customer', 'owner', 'pipeline', 'stage'
+    )
+    pipeline_id = request.GET.get('pipeline_id', '').strip()
+    if pipeline_id:
+        if not pipeline_id.isdigit():
+            return _json_error('pipeline_id 必须是正整数')
+        queryset = queryset.filter(pipeline_id=int(pipeline_id))
+    query = request.GET.get('q', '').strip()
+    if query:
+        queryset = queryset.filter(
+            Q(name__icontains=query) | Q(customer__name__icontains=query)
+            | Q(owner__name__icontains=query)
+        )
+    try:
+        page = max(int(request.GET.get('page', 1)), 1)
+        limit = min(max(int(request.GET.get('limit', 50)), 1), 100)
+    except (TypeError, ValueError):
+        return _json_error('分页参数无效')
+    count = queryset.count()
+    rows = list(queryset[(page - 1) * limit:page * limit])
+    stage_queryset = OpportunityStage.objects.filter(
+        deleted_at__isnull=True,
+        pipeline__deleted_at__isnull=True,
+        pipeline__is_active=True,
+    ).select_related('pipeline').order_by('pipeline_id', 'sort_order', 'id')
+    if pipeline_id:
+        stage_queryset = stage_queryset.filter(pipeline_id=int(pipeline_id))
+    grouped = {}
+    for opportunity in rows:
+        grouped.setdefault(opportunity.stage_id, []).append(_serialize_opportunity(opportunity, include_risks=True))
+    stages = [
+        {
+            'id': stage.id,
+            'name': stage.name,
+            'stage_type': stage.stage_type,
+            'probability': str(stage.probability),
+            'opportunities': grouped.get(stage.id, []),
+        }
+        for stage in stage_queryset
+    ]
+    return JsonResponse({
+        'code': 0,
+        'message': '',
+        'count': count,
+        'data': [_serialize_opportunity(opportunity, include_risks=True) for opportunity in rows],
+        'stages': stages,
+    })
+
+
+@login_required
+@require_GET
+def crm_opportunity_detail(request, pk):
+    opportunity = _scoped_opportunity_or_404(request.user, pk)
+    activities = SalesActivity.active.filter(opportunity_id=opportunity.id).select_related('owner')
+    legacy_followups = FollowRecord.objects.filter(
+        customer_id=opportunity.customer_id, delete_time=0
+    ).select_related('follow_user')[:50]
+    return render(request, 'customer/crm/opportunity_detail.html', {
+        'opportunity': opportunity,
+        'risk_signals': opportunity_risk_signals(opportunity),
+        'stage_history': opportunity.stage_history.select_related('from_stage', 'to_stage', 'changed_by')[:50],
+        'activities': activities[:50],
+        'legacy_followups': legacy_followups,
+        'tasks': _task_scope(request.user).filter(opportunity_id=opportunity.id)[:50],
+        'stages': OpportunityStage.objects.filter(
+            pipeline_id=opportunity.pipeline_id, deleted_at__isnull=True
+        ).order_by('sort_order', 'id'),
+    })
+
+
+@login_required
+@require_POST
+def crm_opportunity_stage_move(request, pk):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    try:
+        target_stage_id = _parse_positive_int(data.get('stage_id'), 'stage_id')
+        version = _parse_positive_int(data.get('version'), 'version')
+        expected_close_date = data.get('expected_close_date')
+        if expected_close_date:
+            from datetime import date
+            expected_close_date = date.fromisoformat(expected_close_date)
+        opportunity = _scoped_opportunity_or_404(request.user, pk)
+        target_stage = OpportunityStage.objects.get(pk=target_stage_id, deleted_at__isnull=True)
+        updated = transition_opportunity(
+            opportunity.id,
+            target_stage=target_stage,
+            expected_version=version,
+            actor=request.user,
+            reason=str(data.get('reason') or '').strip(),
+            expected_close_date=expected_close_date,
+        )
+    except Http404:
+        return _json_error('商机不存在或无权访问', status=404)
+    except OpportunityStage.DoesNotExist:
+        return _json_error('目标阶段不存在', status=404)
+    except OptimisticLockError as exc:
+        return _json_error(str(exc), status=409)
+    except (OpportunityLifecycleError, ValueError, ValidationError) as exc:
+        return _json_error(str(exc))
+    return JsonResponse({'code': 0, 'message': '商机阶段已更新', 'data': _serialize_opportunity(updated, include_risks=True)})
+
+
+@login_required
+@require_GET
+def crm_activity_task_center(request):
+    status = request.GET.get('status', '').strip()
+    tasks = _task_scope(request.user).select_related('customer', 'opportunity', 'owner')
+    if status in dict(SalesTask.STATUS_CHOICES):
+        tasks = tasks.filter(status=status)
+    if request.GET.get('overdue') == '1':
+        tasks = tasks.filter(status__in=('pending', 'in_progress'), due_at__lt=timezone.now())
+    opportunities = opportunity_scope(request.user).select_related('customer').order_by('-updated_at')
+    return render(request, 'customer/crm/activity_task_center.html', {
+        'tasks': tasks[:100],
+        'activities': SalesActivity.active.filter(
+            opportunity_id__in=opportunities.values_list('id', flat=True)
+        ).select_related('customer', 'opportunity', 'owner')[:100],
+        'opportunities': opportunities[:100],
+        'task_statuses': SalesTask.STATUS_CHOICES,
+        'activity_types': SalesActivity.ACTIVITY_TYPES,
+    })
+
+
+@login_required
+@require_POST
+def crm_activity_create(request):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    try:
+        opportunity_id = _parse_positive_int(data.get('opportunity_id'), 'opportunity_id')
+        opportunity = _scoped_opportunity_or_404(request.user, opportunity_id)
+        activity_type = str(data.get('activity_type') or '').strip()
+        if activity_type not in dict(SalesActivity.ACTIVITY_TYPES):
+            raise ValueError('活动类型无效')
+        subject = str(data.get('subject') or '').strip()
+        if not subject:
+            raise ValueError('活动主题不能为空')
+        occurred_at = _parse_optional_datetime(data.get('occurred_at'), '发生时间') or timezone.now()
+        duration_minutes = int(data.get('duration_minutes') or 0)
+        if duration_minutes < 0:
+            raise ValueError('活动时长不能小于零')
+    except Http404:
+        return _json_error('商机不存在或无权访问', status=404)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    with transaction.atomic():
+        activity = SalesActivity.objects.create(
+            opportunity=opportunity,
+            customer=opportunity.customer,
+            activity_type=activity_type,
+            subject=subject,
+            content=str(data.get('content') or '').strip(),
+            occurred_at=occurred_at,
+            duration_minutes=duration_minutes,
+            owner=request.user,
+            created_by=request.user,
+        )
+        _record_activity_audit(
+            actor=request.user, action='sales_activity_created', object_id=activity.id,
+            after_data={'opportunity_id': opportunity.id, 'activity_type': activity_type},
+        )
+        publish_event(
+            event_type='sales_activity.created', aggregate_type='crm.sales_activity',
+            aggregate_id=str(activity.id), idempotency_key=f'sales_activity.created:{activity.id}',
+            payload={'activity_id': activity.id, 'opportunity_id': opportunity.id},
+        )
+    return JsonResponse({'code': 0, 'message': '活动已记录', 'data': {'id': activity.id}}, status=201)
+
+
+@login_required
+@require_POST
+def crm_task_create(request):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    try:
+        opportunity_id = _parse_positive_int(data.get('opportunity_id'), 'opportunity_id')
+        opportunity = _scoped_opportunity_or_404(request.user, opportunity_id)
+        title = str(data.get('title') or '').strip()
+        if not title:
+            raise ValueError('任务标题不能为空')
+        priority = str(data.get('priority') or 'normal').strip()
+        if priority not in dict(SalesTask.PRIORITY_CHOICES):
+            raise ValueError('任务优先级无效')
+        due_at = _parse_optional_datetime(data.get('due_at'), '截止时间')
+    except Http404:
+        return _json_error('商机不存在或无权访问', status=404)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    with transaction.atomic():
+        task = SalesTask.objects.create(
+            title=title, description=str(data.get('description') or '').strip(),
+            priority=priority, due_at=due_at, owner=request.user, created_by=request.user,
+            customer=opportunity.customer, opportunity=opportunity,
+        )
+        CRMAuditLog.objects.create(
+            actor=request.user, object_type='crm.sales_task', object_id=str(task.id),
+            action='sales_task_created', after_data={'opportunity_id': opportunity.id, 'priority': priority},
+            source='crm.workbench',
+        )
+        publish_event(
+            event_type='sales_task.created', aggregate_type='crm.sales_task',
+            aggregate_id=str(task.id), idempotency_key=f'sales_task.created:{task.id}',
+            payload={'task_id': task.id, 'opportunity_id': opportunity.id},
+        )
+    return JsonResponse({'code': 0, 'message': '任务已创建', 'data': {'id': task.id}}, status=201)
+
+
+@login_required
+@require_POST
+def crm_task_complete(request, pk):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    with transaction.atomic():
+        task = _task_scope(request.user).select_for_update().filter(pk=pk).first()
+        if task is None:
+            return _json_error('任务不存在或无权访问', status=404)
+        if task.status == 'cancelled':
+            return _json_error('已取消任务不能完成')
+        if task.status != 'completed':
+            task.status = 'completed'
+            task.completed_at = timezone.now()
+            task.result = str(data.get('result') or '').strip()
+            task.save(update_fields=['status', 'completed_at', 'result', 'updated_at'])
+            CRMAuditLog.objects.create(
+                actor=request.user, object_type='crm.sales_task', object_id=str(task.id),
+                action='sales_task_completed', after_data={'result': task.result}, source='crm.workbench',
+            )
+            publish_event(
+                event_type='sales_task.completed', aggregate_type='crm.sales_task',
+                aggregate_id=str(task.id), idempotency_key=f'sales_task.completed:{task.id}',
+                payload={'task_id': task.id, 'opportunity_id': task.opportunity_id},
+            )
+    return JsonResponse({'code': 0, 'message': '任务已完成', 'data': {'id': task.id, 'status': task.status}})

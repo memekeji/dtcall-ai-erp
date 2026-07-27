@@ -235,6 +235,36 @@
             </div>
         </div>
 
+        <div class="layui-card">
+            <div class="layui-card-header">
+                <div class="section-title">客户 360</div>
+            </div>
+            <div class="layui-card-body">
+                <div class="layui-row layui-col-space15">
+                    <div class="layui-col-md3"><strong>商机</strong><p>{{ crm_360.opportunities|length }} 项</p></div>
+                    <div class="layui-col-md3"><strong>销售任务</strong><p>{{ crm_360.tasks|length }} 项</p></div>
+                    <div class="layui-col-md3"><strong>销售活动</strong><p>{{ crm_360.activities|length }} 条</p></div>
+                    <div class="layui-col-md3"><strong>订单金额</strong><p>¥{{ crm_360.revenue.order_amount }}</p></div>
+                </div>
+                <div class="layui-row layui-col-space15">
+                    <div class="layui-col-md6">
+                        <h4>商机与风险</h4>
+                        {% for opportunity in crm_360.opportunities %}
+                        <p><a href="{% url 'customer:crm_opportunity_detail' opportunity.id %}">{{ opportunity.name }}</a> · {{ opportunity.stage.name }} · {{ opportunity.probability }}%</p>
+                        {% empty %}<p>暂无商机</p>{% endfor %}
+                        {% for item in crm_360.risks %}
+                        <p class="status-disabled">{{ item.opportunity.name }}：{% for signal in item.signals %}{{ signal.message }}{% if not forloop.last %}；{% endif %}{% endfor %}</p>
+                        {% endfor %}
+                    </div>
+                    <div class="layui-col-md6">
+                        <h4>近期活动与续约</h4>
+                        {% for activity in crm_360.activities|slice:":5" %}<p>{{ activity.subject }} · {{ activity.occurred_at|date:"Y-m-d H:i" }}</p>{% empty %}<p>暂无销售活动</p>{% endfor %}
+                        {% for contract in crm_360.renewals %}<p class="status-pending">续约关注：{{ contract.name }} · {{ contract.end_date|date:"Y-m-d" }}</p>{% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="layui-row layui-col-space15">
             <!-- 左侧信息 -->
             <div class="layui-col-md8">

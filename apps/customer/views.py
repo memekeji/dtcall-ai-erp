@@ -36,6 +36,7 @@ from apps.common.cache_service import SystemCache
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
 from apps.system.config_service import config_service
+from apps.crm.models import Quote, SalesActivity, SalesTask
 
 # 本地应用导入
 from .models import (
@@ -54,7 +55,9 @@ from .crm.permissions import (
     customer_scope,
     exact_legacy_share_ids,
     get_scoped_customer,
+    opportunity_scope,
 )
+from .crm.services import opportunity_risk_signals
 
 logger = logging.getLogger(__name__)
 CUSTOMER_FORMULA_TOKEN_PATTERN = re.compile(r'\{([a-zA-Z0-9_]+)\}')
@@ -1655,6 +1658,47 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
             context['projects'] = Project.objects.filter(customer_id=self.object.id, delete_time__isnull=True)[:5]  # 最近5个项目
         except:
             context['projects'] = []
+
+        crm_opportunities = list(
+            opportunity_scope(self.request.user).filter(customer_id=self.object.id).select_related(
+                'pipeline', 'stage', 'owner', 'primary_contact'
+            )
+        )
+        crm_activities = list(
+            SalesActivity.active.filter(customer_id=self.object.id).select_related(
+                'opportunity', 'owner'
+            )[:50]
+        )
+        crm_tasks = list(
+            SalesTask.active.filter(customer_id=self.object.id).select_related(
+                'opportunity', 'owner'
+            )[:50]
+        )
+        risk_rows = []
+        for opportunity in crm_opportunities:
+            signals = opportunity_risk_signals(opportunity)
+            if signals:
+                risk_rows.append({'opportunity': opportunity, 'signals': signals})
+        context['crm_360'] = {
+            'opportunities': crm_opportunities,
+            'quotes': list(Quote.active.filter(customer_id=self.object.id).select_related('opportunity')[:20]),
+            'activities': crm_activities,
+            'tasks': crm_tasks,
+            'risks': risk_rows,
+            'renewals': self.object.contracts.filter(
+                delete_time=0,
+                end_date__isnull=False,
+                end_date__lte=date.today() + timedelta(days=90),
+            ).exclude(status__in=('terminated', 'completed')).order_by('end_date')[:20],
+            'revenue': {
+                'order_amount': self.object.orders.filter(delete_time=0).aggregate(
+                    total=models.Sum('amount')
+                )['total'] or Decimal('0.00'),
+                'contract_amount': self.object.contracts.filter(delete_time=0).aggregate(
+                    total=models.Sum('amount')
+                )['total'] or Decimal('0.00'),
+            },
+        }
         
         return context
 

@@ -21,6 +21,15 @@ urlpatterns = [
         crm_views.crm_lead_invalidate,
         name='crm_lead_invalidate',
     ),
+    path('crm/workbench/', crm_views.crm_workbench, name='crm_workbench'),
+    path('crm/opportunities/', crm_views.crm_opportunity_list, name='crm_opportunity_list'),
+    path('crm/opportunities/data/', crm_views.crm_opportunity_list_data, name='crm_opportunity_list_data'),
+    path('crm/opportunities/<int:pk>/', crm_views.crm_opportunity_detail, name='crm_opportunity_detail'),
+    path('crm/opportunities/<int:pk>/stage/', crm_views.crm_opportunity_stage_move, name='crm_opportunity_stage_move'),
+    path('crm/activities-tasks/', crm_views.crm_activity_task_center, name='crm_activity_task_center'),
+    path('crm/activities/', crm_views.crm_activity_create, name='crm_activity_create'),
+    path('crm/tasks/', crm_views.crm_task_create, name='crm_task_create'),
+    path('crm/tasks/<int:pk>/complete/', crm_views.crm_task_complete, name='crm_task_complete'),
 
     # 客户管理路由
     path('', views.CustomerListView.as_view(), name='customer_list'),
@@ -353,11 +362,11 @@ urlpatterns = [
     # 机会线索管理
     path(
         'opportunity/',
-        views.OpportunityListView.as_view(),
+        crm_views.crm_opportunity_list,
         name='opportunity_list'),
     path(
         'opportunity/data/',
-        views.OpportunityListDataView.as_view(),
+        crm_views.crm_opportunity_list_data,
         name='opportunity_list_data'),
 
     # 跟进记录管理
