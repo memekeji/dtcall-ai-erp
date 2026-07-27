@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from .models import Customer, CustomerGrade, CustomerContract
+from .crm.permissions import get_scoped_customer
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +23,7 @@ class CustomerDetailAPIView(LoginRequiredMixin, View):
 
     def get(self, request, customer_id):
         try:
-            customer = Customer.objects.select_related('customer_source', 'principal').get(
-                id=customer_id, delete_time=0
-            )
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 获取客户等级信息
             customer_grade = CustomerGrade.objects.filter(id=customer.grade_id).first()
@@ -83,7 +82,7 @@ class CustomerContactsAPIView(LoginRequiredMixin, View):
 
     def get(self, request, customer_id):
         try:
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             contacts = customer.contacts.all()
             
             data = []
@@ -112,7 +111,7 @@ class CustomerFollowRecordsAPIView(LoginRequiredMixin, View):
 
     def get(self, request, customer_id):
         try:
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 暂时返回空数据，因为FollowRecord模型可能还没有创建
             try:
@@ -181,7 +180,7 @@ class CustomerOrdersAPIView(LoginRequiredMixin, View):
         try:
             from .models import CustomerOrder
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             orders = CustomerOrder.objects.filter(customer=customer, delete_time=0).select_related('contract', 'create_user')
             
             # 分页处理
@@ -241,7 +240,7 @@ class CustomerContractsAPIView(LoginRequiredMixin, View):
         try:
             from .models import CustomerContract
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             contracts = CustomerContract.objects.filter(customer=customer, delete_time=0).select_related('create_user')
             
             # 分页处理
@@ -288,7 +287,7 @@ class CustomerInvoicesAPIView(LoginRequiredMixin, View):
         try:
             from apps.customer.models import CustomerInvoice
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             invoices = CustomerInvoice.objects.filter(customer_id=customer.id, delete_time=0)
             
             # 分页处理
@@ -340,7 +339,7 @@ class CustomerPaymentsAPIView(LoginRequiredMixin, View):
         try:
             from apps.finance.models import Income
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             # 通过发票关联获取付款记录
             payments = Income.objects.filter(invoice__customer_id=customer.id)
             
@@ -386,7 +385,7 @@ class CustomerPendingPaymentsAPIView(LoginRequiredMixin, View):
         try:
             from apps.customer.models import CustomerInvoice
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             pending_invoices = CustomerInvoice.objects.filter(
                 customer_id=customer.id,
                 delete_time=0,
@@ -441,7 +440,7 @@ class CustomerFinanceStatsAPIView(LoginRequiredMixin, View):
             from apps.finance.models import Invoice as FinanceInvoice
             from apps.customer.models import CustomerInvoice
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             invoices = CustomerInvoice.objects.filter(customer_id=customer.id, delete_time=0)
             
@@ -484,7 +483,7 @@ class CustomerOrderAddAPIView(LoginRequiredMixin, View):
             data = json.loads(request.body)
             customer_id = data.get('customer_id')
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 检查订单编号是否重复
             if CustomerOrder.objects.filter(order_number=data['order_number'], delete_time=0).exists():

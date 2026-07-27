@@ -50,6 +50,11 @@ from apps.user.models.admin import Admin
 from .forms import CustomerForm, ContactFormSet, CustomerFieldForm, FollowFieldForm, OrderFieldForm
 from .forms import CustomerSourceForm, CustomerGradeForm, CustomerIntentForm
 from .serializers import CustomerFieldSerializer
+from .crm.permissions import (
+    customer_scope,
+    exact_legacy_share_ids,
+    get_scoped_customer,
+)
 
 logger = logging.getLogger(__name__)
 CUSTOMER_FORMULA_TOKEN_PATTERN = re.compile(r'\{([a-zA-Z0-9_]+)\}')
@@ -745,23 +750,10 @@ class CustomerListView(LoginRequiredMixin, ListView):
     
     def get_queryset(self):
         # 只返回未删除的客户记录，并预加载关联外键以解决 N+1 查询问题
-        queryset = super().get_queryset().select_related('customer_source')
-        queryset = queryset.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        return customer_scope(
+            self.request.user,
+            super().get_queryset().select_related('customer_source'),
         )
-        
-        return queryset
         
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -851,7 +843,7 @@ class CustomerListDataView(LoginRequiredMixin, View):
     def get(self, request):
         try:
             # 获取客户列表数据，并使用annotate添加实体关联计数
-            queryset = Customer.objects.filter(delete_time=0)
+            queryset = customer_scope(request.user)
             
             # 添加实体关联计数
             queryset = queryset.annotate(
@@ -865,21 +857,9 @@ class CustomerListDataView(LoginRequiredMixin, View):
                 invoice_count=Count('invoices', filter=models.Q(invoices__delete_time=0))
             )
             
-            # 添加数据权限过滤
-            user = self.request.user
-            
-            # 数据权限过滤：
-            # 1. 超级管理员：可以查看所有客户，但不包括已移入公海的客户（belong_uid=0）
-            # 2. 普通用户：只能查看自己的客户及共享给自己的客户
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员：排除已移入公海的客户
-                queryset = queryset.filter(belong_uid__gt=0)
-            else:
-                # 普通用户：只能查看自己的客户及共享给自己的客户
-                queryset = queryset.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                )
+            # Customer visibility is shared with details, APIs, AI and actions.
+            # Keep the historical list behavior of hiding public-pool records.
+            queryset = queryset.filter(belong_uid__gt=0)
             
             # 获取视图类型（列表视图或卡片视图）
             view_type = request.GET.get('view_type', 'list')  # 默认为列表视图
@@ -1277,22 +1257,7 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
     success_url = reverse_lazy('customer:customer_list')
     
     def get_queryset(self):
-        queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
-        )
-        
-        return queryset
+        return customer_scope(self.request.user)
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1404,23 +1369,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
     redirect_field_name = 'next'
     
     def get_queryset(self):
-        # 基础过滤：只返回未删除的客户
-        queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
-        )
-        
-        return queryset
+        return customer_scope(self.request.user)
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1716,7 +1665,7 @@ class CustomerDetailApiView(LoginRequiredMixin, View):
     
     def get(self, request, pk):
         try:
-            customer = get_object_or_404(Customer, id=pk, delete_time=0)
+            customer = get_scoped_customer(request.user, id=pk)
             
             # 获取主要联系人信息
             primary_contact = customer.contacts.filter(is_primary=True).first()
@@ -1727,7 +1676,7 @@ class CustomerDetailApiView(LoginRequiredMixin, View):
                 'id': customer.id,
                 'name': customer.name,
                 'contact_person': contact_person,
-                'phone': contact_phone or customer.phone or '',
+                'phone': contact_phone or customer.tax_mobile or '',
                 'address': customer.address or '',
             }
             
@@ -1743,24 +1692,7 @@ class CustomerDeleteView(LoginRequiredMixin, View):
     
     def post(self, request, pk):
         try:
-            customer = Customer.objects.get(id=pk, delete_time=0)
-            
-            # 检查当前用户是否有删除权限
-            # 1. 超级管理员可以删除任何客户
-            # 2. 客户归属人可以删除自己的客户
-            # 3. 共享用户可以删除共享给自己的客户
-            if not (hasattr(request.user, 'is_superuser') and request.user.is_superuser):
-                # 检查是否是归属人
-                is_owner = customer.belong_uid == request.user.id
-                
-                # 检查是否是共享用户
-                is_shared = False
-                if customer.share_ids:
-                    shared_ids = customer.share_ids.split(',')
-                    is_shared = str(request.user.id) in shared_ids
-                
-                if not (is_owner or is_shared):
-                    return JsonResponse({'status': 'error', 'msg': '您没有权限删除此客户'}, status=403)
+            customer = get_scoped_customer(request.user, id=pk)
             
             # 保存客户名称用于日志记录
             customer_name = customer.name
@@ -1805,18 +1737,13 @@ class CustomerBatchDeleteView(LoginRequiredMixin, View):
             if not ids:
                 return JsonResponse({'status': 'error', 'message': '未提供客户ID列表'}, status=400)
 
-            # 获取当前用户可操作的客户
-            if hasattr(request.user, 'is_superuser') and request.user.is_superuser:
-                # 超级管理员可以操作所有客户
-                customers = Customer.objects.filter(id__in=ids, delete_time=0)
-            else:
-                # 普通用户只能操作自己的客户或共享给自己的客户
-                customers = Customer.objects.filter(
-                    Q(id__in=ids) &
-                    Q(delete_time=0) &
-                    (Q(belong_uid=request.user.id) | 
-                     Q(share_ids__contains=str(request.user.id)))
-                )
+            requested_ids = {int(value) for value in ids if str(value).isdigit()}
+            if not requested_ids:
+                return JsonResponse({'status': 'error', 'message': '客户ID格式无效'}, status=400)
+
+            customers = customer_scope(request.user).filter(id__in=requested_ids)
+            if customers.count() != len(requested_ids):
+                return JsonResponse({'status': 'error', 'message': '客户不存在或无权操作'}, status=404)
 
             # 批量将客户移入公海：
             # 1. 清除归属人ID
@@ -2917,12 +2844,9 @@ def get_shared_employees(request, customer_id):
     获取指定客户已共享的员工ID列表
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         # 解析share_ids字段，获取已共享的员工ID列表
-        shared_ids = customer.share_ids.split(',') if customer.share_ids else []
-        # 过滤空字符串并转换为整数
-        shared_ids = [int(id) for id in shared_ids if id]
-        return JsonResponse(shared_ids, safe=False)
+        return JsonResponse(sorted(exact_legacy_share_ids(customer.share_ids)), safe=False)
     except Customer.DoesNotExist:
         return JsonResponse([], safe=False)
     except Exception as e:
@@ -2938,7 +2862,7 @@ def set_customer_share(request, customer_id):
         # 获取当前用户
         user = request.user
         # 获取客户对象
-        customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
+        customer = get_scoped_customer(user, id=customer_id)
         
         # 检查权限：只有客户归属人可以设置共享
         if customer.belong_uid != user.id and not (hasattr(user, 'is_superuser') and user.is_superuser):
@@ -2968,6 +2892,8 @@ def set_customer_share(request, customer_id):
         )
         
         return JsonResponse({'status': 'success', 'msg': '客户共享设置成功'})
+    except Customer.DoesNotExist:
+        return JsonResponse({'status': 'error', 'msg': '客户不存在'}, status=404)
     except Exception as e:
         logger.error(f"设置客户共享失败: {str(e)}")
         return JsonResponse({'status': 'error', 'msg': f'操作失败: {str(e)}'}, status=500)
@@ -2979,17 +2905,19 @@ def claim_public_customer(request, customer_id):
     认领公海客户
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
-        
-        # 检查客户是否在公海（没有归属人）
-        if customer.belong_uid != 0:
-            return JsonResponse({'status': 'error', 'msg': '该客户已被认领'})
-        
-        # 设置客户归属人为当前用户
-        customer.belong_uid = request.user.id
-        customer.belong_did = request.user.main_department_id if hasattr(request.user, 'main_department_id') else 0
-        customer.belong_time = int(timezone.now().timestamp())
-        customer.save()
+        # A public customer intentionally sits outside personal visibility.
+        # Lock the row so two concurrent claims cannot both succeed.
+        with transaction.atomic():
+            customer = Customer.objects.select_for_update().get(
+                id=customer_id,
+                delete_time=0,
+            )
+            if customer.belong_uid != 0:
+                return JsonResponse({'status': 'error', 'msg': '该客户已被认领'})
+            customer.belong_uid = request.user.id
+            customer.belong_did = getattr(request.user, 'did', 0) or 0
+            customer.belong_time = int(timezone.now().timestamp())
+            customer.save(update_fields=['belong_uid', 'belong_did', 'belong_time', 'update_time'])
         
         return JsonResponse({'status': 'success', 'msg': '客户认领成功'})
     except Customer.DoesNotExist:
@@ -3005,7 +2933,7 @@ def discard_customer(request, customer_id):
     将客户移入废弃列表
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         
         # 将客户移入废弃列表：
         # 1. 设置discard_time为当前时间戳
@@ -3027,7 +2955,7 @@ def restore_customer(request, customer_id):
     将废弃客户恢复至公海
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         
         # 将废弃客户恢复至公海：
         # 1. 清除discard_time
@@ -3191,22 +3119,10 @@ class CustomerOrderListView(LoginRequiredMixin, ListView):
     context_object_name = 'orders'
 
     def get_queryset(self):
-        # 获取当前用户有权限查看的客户ID列表
-        user = self.request.user
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            # 超级管理员可以查看所有订单
-            return CustomerOrder.objects.select_related('customer').filter(delete_time=0)
-        else:
-            # 获取当前用户有权限查看的客户
-            allowed_customers = Customer.objects.filter(
-                models.Q(belong_uid=user.id) | 
-                models.Q(share_ids__contains=str(user.id))
-            ).filter(delete_time=0)
-            # 只显示这些客户的订单
-            return CustomerOrder.objects.select_related('customer').filter(
-                customer__in=allowed_customers,
-                delete_time=0
-            )
+        return CustomerOrder.objects.select_related('customer').filter(
+            customer__in=customer_scope(self.request.user),
+            delete_time=0,
+        )
 
 class CustomerOrderListDataView(LoginRequiredMixin, View):
     """客户订单列表数据API"""
@@ -3215,22 +3131,10 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
-            # 获取当前用户有权限查看的客户
-            user = self.request.user
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员可以查看所有订单
-                orders = CustomerOrder.objects.filter(delete_time=0).select_related('customer').order_by('-create_time')
-            else:
-                # 获取当前用户有权限查看的客户
-                allowed_customers = Customer.objects.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                ).filter(delete_time=0)
-                # 只显示这些客户的订单
-                orders = CustomerOrder.objects.filter(
-                    customer__in=allowed_customers,
-                    delete_time=0
-                ).select_related('customer').order_by('-create_time')
+            orders = CustomerOrder.objects.filter(
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            ).select_related('customer').order_by('-create_time')
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -3278,15 +3182,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
         customer_id = request.GET.get('customer_id')
         if customer_id:
             try:
-                # 获取当前用户
-                user = request.user
-                # 检查客户是否存在且当前用户有权限查看
-                customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-                
-                # 检查权限
-                if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                    if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                        return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+                customer = get_scoped_customer(request.user, id=customer_id)
                         
                 # 获取客户的合同列表
                 contracts = customer.contracts.filter(delete_time=0)
@@ -3363,15 +3259,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             if missing_fields:
                 return JsonResponse({'status': 'error', 'message': f'必填字段不能为空: {", ".join(missing_fields)}'})
             
-            # 获取当前用户
-            user = request.user
-            # 检查客户是否存在且当前用户有权限查看
-            customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-            
-            # 检查权限
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                    return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 获取关联合同（如果选择了）
             contract = None

@@ -2,6 +2,7 @@ import logging
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from .models import Customer, FollowRecord, Contact
+from .crm.permissions import get_scoped_customer
 from apps.ai.services.business_result import build_business_ai_result
 from apps.ai.utils.analysis_tools import default_customer_analysis_tool
 
@@ -28,7 +29,7 @@ def ai_customer_classification(request, customer_id):
     """
     try:
         # 获取客户信息
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
 
         # 获取客户的联系人信息
         contacts = Contact.objects.filter(customer=customer)
@@ -96,7 +97,7 @@ def ai_customer_profile(request, customer_id):
     """
     try:
         # 获取客户信息
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
 
         # 获取客户的联系人信息
         contacts = Contact.objects.filter(customer=customer)
@@ -135,7 +136,7 @@ def ai_customer_profile(request, customer_id):
         for record in follow_records:
             follow_record_list.append({
                 'follow_type': record.follow_type,
-                'follow_content': record.follow_content,
+                'follow_content': record.content,
                 'follow_time': record.follow_time.strftime('%Y-%m-%d %H:%M:%S') if record.follow_time else '',
                 'next_follow_time': record.next_follow_time.strftime('%Y-%m-%d %H:%M:%S') if record.next_follow_time else '',
                 'follow_user': record.follow_user.username if record.follow_user else ''
