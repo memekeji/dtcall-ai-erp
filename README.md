@@ -253,6 +253,8 @@ python manage.py runserver
 
 对于生产环境部署，不建议使用Django自带的开发服务器。建议使用Gunicorn或uWSGI作为WSGI服务器，它们是高性能的Python WSGI服务器，能够更好地处理并发请求。
 
+如果日志里出现 `Watching for file changes with StatReloader`，说明当前进程仍然是 `python manage.py runserver`。这会启用开发态自动重载，并在文件变化、子进程重启、数据库连接重建等场景下造成服务中断，因此不应承载生产流量。
+
 使用Gunicorn部署时，推荐走项目提供的 `docker-entrypoint.sh` 或在自己的进程管理脚本中先执行迁移，再启动服务：
 
 ```bash
