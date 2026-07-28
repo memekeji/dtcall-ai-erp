@@ -2,6 +2,7 @@ package department
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,9 +25,55 @@ func NewHandler(s Store, o ...Option) Handler {
 func (h Handler) Register(m *http.ServeMux) {
 	h.handle(m, "GET /system/department/department-list-api/", "department.view_department", h.list)
 	h.handle(m, "GET /system/department/department-tree-api/", "department.view_department", h.tree)
+	h.handle(m, "POST /system/department/generate_code/", "department.view_department", h.generateCode)
+	h.handle(m, "GET /system/department/get_managers/", "department.view_department", h.managers)
+	h.handle(m, "GET /system/department/manager-phone/", "department.view_department", h.managerPhone)
 	h.handle(m, "GET /system/department/", "department.view_department", h.getDynamic)
 	h.handle(m, "POST /system/department/add/", "department.add_department", h.create)
 	h.handle(m, "POST /system/department/", "", h.postDynamic)
+}
+func (h Handler) generateCode(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name     string `json:"name"`
+		ParentID int64  `json:"pid"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&input)
+	if strings.TrimSpace(input.Name) == "" {
+		out(w, map[string]any{"code": 1, "msg": "部门名称不能为空"})
+		return
+	}
+	items, err := h.store.List(r.Context())
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "生成失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"code": nextDepartmentCode(items, input.ParentID)}})
+}
+func (h Handler) managers(w http.ResponseWriter, r *http.Request) {
+	pid, _ := strconv.ParseInt(r.URL.Query().Get("pid"), 10, 64)
+	items, err := h.store.Managers(r.Context(), pid)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取负责人失败"})
+		return
+	}
+	data := []map[string]any{}
+	for _, v := range items {
+		data = append(data, map[string]any{"id": v.ID, "name": first(v.Name, v.Username)})
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": data})
+}
+func (h Handler) managerPhone(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.URL.Query().Get("manager_id"), 10, 64)
+	if id <= 0 {
+		out(w, map[string]any{"code": 1, "msg": "负责人ID不能为空"})
+		return
+	}
+	phone, err := h.store.ManagerPhone(r.Context(), id)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "负责人不存在"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": phone})
 }
 func (h Handler) getDynamic(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/employees/") {
@@ -199,6 +246,34 @@ func treeData(items []Department, parent int64) []map[string]any {
 		}
 	}
 	return out
+}
+func nextDepartmentCode(items []Department, parentID int64) string {
+	if parentID == 0 {
+		max := 0
+		for _, v := range items {
+			if v.ParentID == 0 && len(v.Code) == 4 && strings.HasPrefix(v.Code, "D") {
+				n, _ := strconv.Atoi(v.Code[1:])
+				if n > max {
+					max = n
+				}
+			}
+		}
+		return "D" + fmt.Sprintf("%03d", max+1)
+	}
+	parent := ""
+	count := 0
+	for _, v := range items {
+		if v.ID == parentID {
+			parent = v.Code
+		}
+		if v.ParentID == parentID {
+			count++
+		}
+	}
+	if parent == "" {
+		return fmt.Sprintf("D%03d001", parentID)
+	}
+	return parent + fmt.Sprintf("%03d", count+1)
 }
 func out(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

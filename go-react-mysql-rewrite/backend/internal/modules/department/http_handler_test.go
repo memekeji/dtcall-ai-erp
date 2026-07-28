@@ -96,3 +96,25 @@ func TestDepartmentRoutesPreserveCreateStatusAndDeleteGuards(t *testing.T) {
 		t.Fatalf("child delete guard missing: %s", blocked.Body.String())
 	}
 }
+
+func TestDepartmentRoutesGenerateLegacyCodesAndManagerData(t *testing.T) {
+	store := &fakeStore{departments: []Department{{ID: 1, Name: "总部", Code: "D001", ParentID: 0}, {ID: 2, Name: "销售", Code: "D001001", ParentID: 1}}, employees: []Employee{{ID: 7, Name: "张三", Username: "zhang"}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	code := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/system/department/generate_code/", strings.NewReader(`{"name":"市场","pid":1}`))
+	mux.ServeHTTP(code, req)
+	if !strings.Contains(code.Body.String(), "D001002") {
+		t.Fatalf("legacy child code not generated: %s", code.Body.String())
+	}
+	managers := httptest.NewRecorder()
+	mux.ServeHTTP(managers, httptest.NewRequest(http.MethodGet, "/system/department/get_managers/?pid=1", nil))
+	if !strings.Contains(managers.Body.String(), "张三") {
+		t.Fatalf("manager list missing: %s", managers.Body.String())
+	}
+	phone := httptest.NewRecorder()
+	mux.ServeHTTP(phone, httptest.NewRequest(http.MethodGet, "/system/department/manager-phone/?manager_id=7", nil))
+	if !strings.Contains(phone.Body.String(), "13800000000") {
+		t.Fatalf("manager phone missing: %s", phone.Body.String())
+	}
+}
