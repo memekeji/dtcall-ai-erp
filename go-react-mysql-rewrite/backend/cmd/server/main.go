@@ -13,6 +13,7 @@ import (
 	"dtcall-rewrite/backend/internal/auth"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
+	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/platform/config"
@@ -68,6 +69,7 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	menuHandler := menu.NewHandler(menu.NewMySQLStore(mysqlDB), menu.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -92,6 +94,7 @@ func main() {
 			httpserver.WithRoleHandler(roleHandler),
 			httpserver.WithDepartmentHandler(departmentHandler),
 			httpserver.WithEmployeeHandler(employeeHandler),
+			httpserver.WithMenuHandler(menuHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
