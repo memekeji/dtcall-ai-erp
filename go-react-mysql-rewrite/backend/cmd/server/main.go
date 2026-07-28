@@ -12,6 +12,7 @@ import (
 
 	"dtcall-rewrite/backend/internal/auth"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/platform/config"
 	"dtcall-rewrite/backend/internal/platform/db"
 	"dtcall-rewrite/backend/internal/platform/httpserver"
@@ -55,6 +56,7 @@ func main() {
 		position.NewMySQLStore(mysqlDB),
 		position.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
 	)
+	roleHandler := role.NewHandler(role.NewMySQLStore(mysqlDB), role.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -76,6 +78,7 @@ func main() {
 			)),
 			httpserver.WithLogoutHandler(auth.NewLogoutHandler(sessionReader, auditLogger, cfg.SessionCookieSecure)),
 			httpserver.WithPositionHandler(positionHandler),
+			httpserver.WithRoleHandler(roleHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

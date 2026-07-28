@@ -6,6 +6,7 @@ import (
 
 	"dtcall-rewrite/backend/internal/modules"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/role"
 )
 
 type RuntimeConfig interface {
@@ -19,6 +20,7 @@ type routerOptions struct {
 	currentUserHandler http.Handler
 	logoutHandler      http.Handler
 	positionHandler    *position.Handler
+	roleHandler        *role.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -43,6 +45,9 @@ func WithPositionHandler(handler position.Handler) RouterOption {
 	return func(options *routerOptions) {
 		options.positionHandler = &handler
 	}
+}
+func WithRoleHandler(handler role.Handler) RouterOption {
+	return func(options *routerOptions) { options.roleHandler = &handler }
 }
 
 func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
@@ -86,6 +91,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.positionHandler != nil {
 		options.positionHandler.Register(mux)
+	}
+	if options.roleHandler != nil {
+		options.roleHandler.Register(mux)
 	}
 
 	return mux
