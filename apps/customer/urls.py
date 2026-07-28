@@ -22,6 +22,7 @@ urlpatterns = [
         name='crm_lead_invalidate',
     ),
     path('crm/workbench/', crm_views.crm_workbench, name='crm_workbench'),
+    path('crm/customer-success/', crm_views.crm_customer_success, name='crm_customer_success'),
     path('crm/dashboard/', crm_views.crm_dashboard, name='crm_dashboard'),
     path('crm/forecast/', crm_views.crm_forecast, name='crm_forecast'),
     path('crm/opportunities/', crm_views.crm_opportunity_list, name='crm_opportunity_list'),

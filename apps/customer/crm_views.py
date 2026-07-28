@@ -16,12 +16,14 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from apps.crm.models import (
     CRMAuditLog,
+    CustomerHealthSnapshot,
     Lead,
     Opportunity,
     OpportunityStage,
     OpportunityStageHistory,
     Quote,
     ForecastSnapshot,
+    RenewalPlan,
     SalesActivity,
     SalesPipeline,
     SalesTask,
@@ -33,6 +35,7 @@ from apps.department.models import Department
 from .crm.events import publish_event
 from .crm.analytics import pipeline_summary, sales_funnel, stage_duration_report
 from .crm.permissions import lead_scope, opportunity_scope
+from .crm.permissions import customer_scope
 from .crm.services import (
     LeadLifecycleError,
     OpportunityLifecycleError,
@@ -572,6 +575,30 @@ def crm_workbench(request):
         ).select_related('customer', 'opportunity', 'owner')[:10],
     }
     return render(request, 'customer/crm/workbench.html', context)
+
+
+@login_required
+@require_GET
+def crm_customer_success(request):
+    customers = customer_scope(request.user)
+    plans = RenewalPlan.active.filter(customer__in=customers).select_related(
+        'customer', 'contract', 'owner', 'health_snapshot', 'task'
+    )
+    health_rows = CustomerHealthSnapshot.objects.filter(
+        customer__in=customers
+    ).select_related('customer').order_by('customer_id', '-snapshot_date', '-id')
+    latest_health = {}
+    for snapshot in health_rows:
+        latest_health.setdefault(snapshot.customer_id, snapshot)
+    return render(request, 'customer/crm/customer_success.html', {
+        'renewal_plans': plans[:200],
+        'health_snapshots': list(latest_health.values())[:200],
+        'renewal_count': plans.count(),
+        'risk_count': sum(
+            snapshot.level in ('risk', 'critical')
+            for snapshot in latest_health.values()
+        ),
+    })
 
 
 @login_required

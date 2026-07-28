@@ -1272,6 +1272,110 @@ class AutomationExecution(CRMFrozenFieldsModel):
         ]
 
 
+class CustomerHealthSnapshot(CRMAppendOnlyModel):
+    LEVEL_CHOICES = (
+        ('healthy', '健康'), ('attention', '需关注'),
+        ('risk', '风险'), ('critical', '高风险'),
+    )
+
+    snapshot_date = models.DateField(verbose_name='快照日期')
+    customer = models.ForeignKey(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='crm_health_snapshots', verbose_name='客户',
+    )
+    score = models.PositiveSmallIntegerField(verbose_name='健康分')
+    level = models.CharField(
+        max_length=20, choices=LEVEL_CHOICES, verbose_name='健康等级'
+    )
+    factors = models.JSONField(default=dict, verbose_name='评分因素')
+    facts = models.JSONField(default=dict, verbose_name='事实依据')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_health_snapshots', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_customer_health_snapshot'
+        verbose_name = '客户健康快照'
+        verbose_name_plural = verbose_name
+        ordering = ['-snapshot_date', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['snapshot_date', 'customer'],
+                name='crm_health_date_customer_uniq',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(score__gte=0) & models.Q(score__lte=100),
+                name='crm_health_score_range',
+            ),
+        ]
+
+
+class RenewalPlan(CRMTimeStampedModel):
+    STATUS_CHOICES = (
+        ('upcoming', '待启动'), ('engaging', '续约沟通中'),
+        ('quoted', '已报价'), ('renewed', '已续约'), ('lost', '未续约'),
+    )
+
+    customer = models.ForeignKey(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='crm_renewal_plans', verbose_name='客户',
+    )
+    contract = models.ForeignKey(
+        'customer.CustomerContract', on_delete=models.PROTECT,
+        related_name='crm_renewal_plans', verbose_name='来源合同',
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_renewal_plans', verbose_name='负责人',
+    )
+    health_snapshot = models.ForeignKey(
+        'crm.CustomerHealthSnapshot', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='renewal_plans', verbose_name='健康快照',
+    )
+    opportunity = models.ForeignKey(
+        'crm.Opportunity', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='renewal_plans', verbose_name='续约商机',
+    )
+    task = models.OneToOneField(
+        'crm.SalesTask', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='renewal_plan', verbose_name='续约任务',
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='upcoming', verbose_name='状态'
+    )
+    renewal_date = models.DateField(verbose_name='续约日期')
+    target_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='目标金额'
+    )
+    next_action = models.CharField(
+        max_length=255, blank=True, default='', verbose_name='下一步行动'
+    )
+    source = models.CharField(
+        max_length=50, default='contract_expiry', verbose_name='来源'
+    )
+
+    class Meta:
+        db_table = 'crm_renewal_plan'
+        verbose_name = '客户续约计划'
+        verbose_name_plural = verbose_name
+        ordering = ['renewal_date', 'id']
+        indexes = [
+            models.Index(fields=['status', 'renewal_date'], name='crm_renewal_status_date_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['contract'], condition=models.Q(deleted_at__isnull=True),
+                name='crm_renewal_contract_active_uniq',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_amount__gte=0),
+                name='crm_renewal_amount_nonnegative',
+            ),
+        ]
+
+
 class ForecastSnapshot(CRMAppendOnlyModel):
     snapshot_date = models.DateField(verbose_name='快照日期')
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='forecast_snapshots', verbose_name='商机')
