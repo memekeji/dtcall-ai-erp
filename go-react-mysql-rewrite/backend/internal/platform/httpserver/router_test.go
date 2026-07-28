@@ -9,6 +9,7 @@ import (
 
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
+	"dtcall-rewrite/backend/internal/modules/workreport"
 )
 
 type testConfig struct{}
@@ -136,3 +137,26 @@ func (recordStore) Create(context.Context, int64, workrecord.Input) (workrecord.
 }
 func (recordStore) Update(context.Context, int64, int64, workrecord.Input) error { return nil }
 func (recordStore) Delete(context.Context, int64, int64) error                   { return nil }
+
+func TestRouterMountsWorkReportHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithWorkReportHandler(workreport.NewHandler(reportStore{}, workreport.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/personal/report/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected work report route to be mounted, got %d", response.Code)
+	}
+}
+
+type reportStore struct{}
+
+func (reportStore) List(context.Context, int64, workreport.Filter) ([]workreport.Report, int, error) {
+	return []workreport.Report{}, 0, nil
+}
+func (reportStore) Detail(context.Context, int64, int64) (workreport.Report, error) {
+	return workreport.Report{}, nil
+}
+func (reportStore) Create(context.Context, int64, workreport.Input) (workreport.Report, error) {
+	return workreport.Report{}, nil
+}
+func (reportStore) Update(context.Context, int64, int64, workreport.Input) error { return nil }
+func (reportStore) Delete(context.Context, int64, int64) error                   { return nil }

@@ -26,6 +26,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
+	"dtcall-rewrite/backend/internal/modules/workreport"
 	"dtcall-rewrite/backend/internal/platform/config"
 	"dtcall-rewrite/backend/internal/platform/db"
 	"dtcall-rewrite/backend/internal/platform/httpserver"
@@ -121,6 +122,14 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	workReportHandler := workreport.NewHandler(
+		workreport.NewMySQLStore(mysqlDB),
+		workreport.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		workreport.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
 	commonHandler := common.NewHandler()
 	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
@@ -156,6 +165,7 @@ func main() {
 			httpserver.WithPersonalContactHandler(personalContactHandler),
 			httpserver.WithPersonalTaskHandler(personalTaskHandler),
 			httpserver.WithWorkRecordHandler(workRecordHandler),
+			httpserver.WithWorkReportHandler(workReportHandler),
 			httpserver.WithHomeHandler(homeHandler),
 			httpserver.WithCommonHandler(commonHandler),
 			httpserver.WithSystemConfigHandler(systemConfigHandler),
