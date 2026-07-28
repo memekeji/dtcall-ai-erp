@@ -19,6 +19,7 @@ var ErrUserNotFound = errors.New("user not found")
 type UserCredential struct {
 	ID           int64
 	Username     string
+	Name         string
 	PasswordHash string
 	Status       int
 }
