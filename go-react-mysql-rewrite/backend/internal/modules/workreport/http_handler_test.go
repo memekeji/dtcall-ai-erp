@@ -35,7 +35,7 @@ func TestLegacyWorkReportListCreateAndDetail(t *testing.T) {
 	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	listed := httptest.NewRecorder()
 	mux.ServeHTTP(listed, httptest.NewRequest(http.MethodGet, "/personal/report/?report_type=weekly", nil))
-	if listed.Code != 200 || !strings.Contains(listed.Body.String(), "项目周报") {
+	if listed.Code != 200 || !strings.Contains(listed.Body.String(), "项目周报") || !strings.Contains(listed.Body.String(), "\"report_type\":\"weekly\"") {
 		t.Fatalf("list: %d %s", listed.Code, listed.Body.String())
 	}
 	form := url.Values{"title": {"项目周报"}, "report_type": {"weekly"}, "report_date": {"2026-07-28"}, "summary": {"进展顺利"}, "completed_work": {"完成联调"}, "next_work": {"准备上线"}, "recipient_users": {"2", "4"}, "submit": {"1"}}

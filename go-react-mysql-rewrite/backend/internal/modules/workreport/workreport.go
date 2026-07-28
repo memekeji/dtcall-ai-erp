@@ -6,11 +6,18 @@ import (
 )
 
 type Report struct {
-	ID                                                                                     int64 `json:"id"`
-	Title, ReportType, ReportDate, Summary, CompletedWork, NextWork, Problems, Suggestions string
-	Submitted                                                                              bool    `json:"is_submitted"`
-	RecipientCount                                                                         int     `json:"recipient_count"`
-	RecipientIDs                                                                           []int64 `json:"recipient_ids"`
+	ID             int64   `json:"id"`
+	Title          string  `json:"title"`
+	ReportType     string  `json:"report_type"`
+	ReportDate     string  `json:"report_date"`
+	Summary        string  `json:"summary"`
+	CompletedWork  string  `json:"completed_work"`
+	NextWork       string  `json:"next_work"`
+	Problems       string  `json:"problems"`
+	Suggestions    string  `json:"suggestions"`
+	Submitted      bool    `json:"is_submitted"`
+	RecipientCount int     `json:"recipient_count"`
+	RecipientIDs   []int64 `json:"recipient_ids"`
 }
 type Input struct {
 	Title, ReportType, ReportDate, Summary, CompletedWork, NextWork, Problems, Suggestions string

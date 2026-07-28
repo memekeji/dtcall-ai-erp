@@ -6,11 +6,19 @@ import (
 )
 
 type Record struct {
-	ID                                                     int64 `json:"id"`
-	Title, Content, WorkType, WorkDate, StartTime, EndTime string
-	Duration                                               float64 `json:"duration"`
-	Progress, Difficulty                                   int
-	Result, Problem, NextPlan                              string
+	ID         int64   `json:"id"`
+	Title      string  `json:"title"`
+	Content    string  `json:"content"`
+	WorkType   string  `json:"work_type"`
+	WorkDate   string  `json:"work_date"`
+	StartTime  string  `json:"start_time"`
+	EndTime    string  `json:"end_time"`
+	Duration   float64 `json:"duration"`
+	Progress   int     `json:"progress"`
+	Difficulty int     `json:"difficulty"`
+	Result     string  `json:"result"`
+	Problem    string  `json:"problem"`
+	NextPlan   string  `json:"next_plan"`
 }
 type Input struct {
 	Title, Content, WorkType, WorkDate, StartTime, EndTime, Result, Problem, NextPlan string

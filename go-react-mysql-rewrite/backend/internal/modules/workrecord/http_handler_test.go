@@ -40,7 +40,7 @@ func TestLegacyWorkRecordRoutesUseCurrentUserScope(t *testing.T) {
 
 	listed := httptest.NewRecorder()
 	mux.ServeHTTP(listed, httptest.NewRequest(http.MethodGet, "/personal/record/?search=%E5%AE%A2%E6%88%B7&work_type=meeting&date_from=2026-07-01", nil))
-	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "客户访谈") || !strings.Contains(listed.Body.String(), "\"count\":1") {
+	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "客户访谈") || !strings.Contains(listed.Body.String(), "\"count\":1") || !strings.Contains(listed.Body.String(), "\"work_type\":\"meeting\"") {
 		t.Fatalf("unexpected list response: %d %s", listed.Code, listed.Body.String())
 	}
 
