@@ -24,6 +24,39 @@ func NewHandler(s Store, opts ...Option) Handler {
 func (h Handler) Register(m *http.ServeMux) {
 	h.reg(m, "GET /system/storage/", "user.view_storage_config", h.list)
 	h.reg(m, "POST /system/storage/add/", "user.add_storage_config", h.save)
+	h.reg(m, "POST /system/storage/{id}/set_default/", "user.change_storage_config", h.setDefault)
+	h.reg(m, "POST /system/storage/{id}/toggle_status/", "user.change_storage_config", h.setStatus)
+	h.reg(m, "POST /system/storage/{id}/delete/", "user.delete_storage_config", h.delete)
+}
+func (h Handler) id(r *http.Request) (int64, bool) {
+	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, e == nil && id > 0
+}
+func (h Handler) setDefault(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.id(r)
+	if !ok || h.store.SetDefault(r.Context(), id) != nil {
+		out(w, 404, map[string]any{"code": 1, "msg": "配置不存在"})
+		return
+	}
+	out(w, 200, map[string]any{"code": 0, "msg": "已设置为默认存储"})
+}
+func (h Handler) setStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.id(r)
+	_ = r.ParseForm()
+	status := r.FormValue("status")
+	if !ok || (status != "active" && status != "inactive") || h.store.SetStatus(r.Context(), id, status) != nil {
+		out(w, 400, map[string]any{"code": 1, "msg": "无效的状态或配置"})
+		return
+	}
+	out(w, 200, map[string]any{"code": 0, "msg": "状态更新成功"})
+}
+func (h Handler) delete(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.id(r)
+	if !ok || h.store.Delete(r.Context(), id) != nil {
+		out(w, 404, map[string]any{"code": 1, "msg": "配置不存在"})
+		return
+	}
+	out(w, 200, map[string]any{"code": 0, "msg": "删除成功"})
 }
 func (h Handler) reg(m *http.ServeMux, p, perm string, f http.HandlerFunc) {
 	var x http.Handler = f
