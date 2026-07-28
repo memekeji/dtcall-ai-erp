@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dtcall-rewrite/backend/internal/auth"
+	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/platform/config"
 	"dtcall-rewrite/backend/internal/platform/db"
 	"dtcall-rewrite/backend/internal/platform/httpserver"
@@ -50,6 +51,10 @@ func main() {
 		os.Exit(1)
 	}
 	menuRepository := auth.NewMySQLMenuRepositoryFromDB(mysqlDB, menuPermissions)
+	positionHandler := position.NewHandler(
+		position.NewMySQLStore(mysqlDB),
+		position.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+	)
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -70,6 +75,7 @@ func main() {
 				auth.WithCurrentUserDataScope(dataScopeRepository),
 			)),
 			httpserver.WithLogoutHandler(auth.NewLogoutHandler(sessionReader, auditLogger, cfg.SessionCookieSecure)),
+			httpserver.WithPositionHandler(positionHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

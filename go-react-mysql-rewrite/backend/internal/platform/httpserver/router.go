@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"dtcall-rewrite/backend/internal/modules"
+	"dtcall-rewrite/backend/internal/modules/position"
 )
 
 type RuntimeConfig interface {
@@ -17,6 +18,7 @@ type routerOptions struct {
 	loginSubmitHandler http.Handler
 	currentUserHandler http.Handler
 	logoutHandler      http.Handler
+	positionHandler    *position.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -34,6 +36,12 @@ func WithCurrentUserHandler(handler http.Handler) RouterOption {
 func WithLogoutHandler(handler http.Handler) RouterOption {
 	return func(options *routerOptions) {
 		options.logoutHandler = handler
+	}
+}
+
+func WithPositionHandler(handler position.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.positionHandler = &handler
 	}
 }
 
@@ -75,6 +83,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	if options.logoutHandler != nil {
 		mux.Handle("GET /logout/", options.logoutHandler)
 		mux.Handle("GET /user/logout/", options.logoutHandler)
+	}
+	if options.positionHandler != nil {
+		options.positionHandler.Register(mux)
 	}
 
 	return mux
