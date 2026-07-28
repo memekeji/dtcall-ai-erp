@@ -18,6 +18,7 @@ from apps.crm.models import (
     CRMAuditLog,
     CustomerHealthSnapshot,
     Lead,
+    MarketingCampaign,
     Opportunity,
     OpportunityStage,
     OpportunityStageHistory,
@@ -56,6 +57,7 @@ from .crm.services import (
     transition_opportunity,
 )
 from .crm.customer_merge import merge_customers
+from .crm.campaigns import build_campaign_audience, create_campaign, queue_campaign_delivery
 from .crm.secure_export import export_customers_csv
 from .crm_forms import LeadForm, QuoteForm
 
@@ -600,6 +602,96 @@ def crm_customer_success(request):
             snapshot.level in ('risk', 'critical')
             for snapshot in latest_health.values()
         ),
+    })
+
+
+def _campaign_scope(user):
+    queryset = MarketingCampaign.active.select_related('owner', 'created_by')
+    if user.is_superuser:
+        return queryset
+    return queryset.filter(Q(owner=user) | Q(created_by=user))
+
+
+def _scoped_campaign_or_404(user, campaign_id):
+    campaign = _campaign_scope(user).filter(pk=campaign_id).first()
+    if campaign is None:
+        raise Http404('营销活动不存在或无权访问')
+    return campaign
+
+
+@login_required
+@require_GET
+def crm_campaign_list(request):
+    campaigns = _campaign_scope(request.user).prefetch_related('members').order_by('-created_at', '-id')
+    campaign_rows = []
+    for campaign in campaigns[:100]:
+        members = campaign.members.filter(deleted_at__isnull=True)
+        campaign_rows.append({
+            'campaign': campaign,
+            'member_count': members.count(),
+            'suppressed_count': members.filter(status='suppressed').count(),
+            'queued_count': members.filter(status='queued').count(),
+        })
+    return render(request, 'customer/crm/campaign_list.html', {
+        'campaign_rows': campaign_rows,
+        'channel_choices': MarketingCampaign.CHANNEL_CHOICES,
+        'status_choices': MarketingCampaign.STATUS_CHOICES,
+    })
+
+
+@login_required
+@require_POST
+def crm_campaign_create(request):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    try:
+        campaign = create_campaign(
+            name=data.get('name'), channel=data.get('channel'),
+            content_template=data.get('content_template'), objective=data.get('objective', ''),
+            status=data.get('status', 'draft'), audience_filter=data.get('audience_filter') or {},
+            owner=request.user, created_by=request.user,
+        )
+    except ValidationError as exc:
+        return _json_error('营销活动创建失败', errors=getattr(exc, 'message_dict', {'__all__': exc.messages}))
+    return JsonResponse({
+        'code': 0, 'message': '营销活动已创建',
+        'data': {'id': campaign.id, 'name': campaign.name},
+    }, status=201)
+
+
+@login_required
+@require_POST
+def crm_campaign_build_audience(request, pk):
+    try:
+        campaign = _scoped_campaign_or_404(request.user, pk)
+        members = build_campaign_audience(campaign=campaign, actor=request.user)
+    except Http404:
+        return _json_error('营销活动不存在或无权访问', status=404)
+    except ValidationError as exc:
+        return _json_error(str(exc))
+    return JsonResponse({
+        'code': 0, 'message': '受众已构建',
+        'data': {
+            'member_count': len(members),
+            'suppressed_count': sum(member.status == 'suppressed' for member in members),
+        },
+    })
+
+
+@login_required
+@require_POST
+def crm_campaign_queue_delivery(request, pk):
+    try:
+        campaign = _scoped_campaign_or_404(request.user, pk)
+        queued = queue_campaign_delivery(campaign=campaign, actor=request.user)
+    except Http404:
+        return _json_error('营销活动不存在或无权访问', status=404)
+    except ValidationError as exc:
+        return _json_error(str(exc))
+    return JsonResponse({
+        'code': 0, 'message': '投递已进入队列',
+        'data': {'queued_count': len(queued)},
     })
 
 
