@@ -84,7 +84,7 @@ func main() {
 	operationLogHandler := operationlog.NewHandler(operationlog.NewMySQLStore(mysqlDB), operationlog.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
 	commonHandler := common.NewHandler()
-	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),

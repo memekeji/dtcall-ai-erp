@@ -21,6 +21,8 @@ type Config struct {
 	RedisDB             int
 	DjangoSecretKey     string
 	SessionCookieSecure bool
+	MediaRoot           string
+	MediaURL            string
 }
 
 func LoadFromEnv() Config {
@@ -40,6 +42,8 @@ func LoadFromEnv() Config {
 		RedisDB:             envInt("REDIS_DB", 1),
 		DjangoSecretKey:     env("DJANGO_SECRET_KEY", ""),
 		SessionCookieSecure: envBool("SESSION_COOKIE_SECURE", appEnv == "production"),
+		MediaRoot:           env("MEDIA_ROOT", "media"),
+		MediaURL:            env("MEDIA_URL", "/media/"),
 	}
 }
 
