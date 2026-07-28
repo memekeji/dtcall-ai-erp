@@ -23,6 +23,23 @@ func TestHealthEndpoint(t *testing.T) {
 	}
 }
 
+func TestRouterMountsLegacyLoginSubmitHandler(t *testing.T) {
+	router := NewRouter(
+		testConfig{},
+		WithLoginSubmitHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		})),
+	)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/user/login-submit/", nil)
+
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("expected injected login handler to run, got %d", response.Code)
+	}
+}
+
 func TestModuleManifestEndpoint(t *testing.T) {
 	router := NewRouter(testConfig{})
 	response := httptest.NewRecorder()

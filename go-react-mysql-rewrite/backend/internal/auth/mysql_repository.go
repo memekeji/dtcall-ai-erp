@@ -22,6 +22,18 @@ func NewMySQLCredentialRepository(db queryRowContext) MySQLCredentialRepository 
 	return MySQLCredentialRepository{db: db}
 }
 
+func NewMySQLCredentialRepositoryFromDB(db *sql.DB) MySQLCredentialRepository {
+	return NewMySQLCredentialRepository(sqlDBAdapter{db: db})
+}
+
+type sqlDBAdapter struct {
+	db *sql.DB
+}
+
+func (adapter sqlDBAdapter) QueryRowContext(ctx context.Context, query string, args ...any) rowScanner {
+	return adapter.db.QueryRowContext(ctx, query, args...)
+}
+
 func (repository MySQLCredentialRepository) FindByUsername(ctx context.Context, username string) (UserCredential, error) {
 	const query = `
 SELECT id, username, name, pwd, status

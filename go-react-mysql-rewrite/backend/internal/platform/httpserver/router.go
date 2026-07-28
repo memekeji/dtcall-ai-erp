@@ -11,7 +11,24 @@ type RuntimeConfig interface {
 	HTTPAddr() string
 }
 
-func NewRouter(cfg RuntimeConfig) http.Handler {
+type RouterOption func(*routerOptions)
+
+type routerOptions struct {
+	loginSubmitHandler http.Handler
+}
+
+func WithLoginSubmitHandler(handler http.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.loginSubmitHandler = handler
+	}
+}
+
+func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
+	options := routerOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +50,11 @@ func NewRouter(cfg RuntimeConfig) http.Handler {
 	mux.HandleFunc("GET /api/modules", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, modules.Manifest())
 	})
+
+	if options.loginSubmitHandler != nil {
+		mux.Handle("POST /user/login-submit/", options.loginSubmitHandler)
+		mux.Handle("GET /user/login-submit/", options.loginSubmitHandler)
+	}
 
 	return mux
 }

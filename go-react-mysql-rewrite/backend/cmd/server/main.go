@@ -10,17 +10,29 @@ import (
 	"syscall"
 	"time"
 
+	"dtcall-rewrite/backend/internal/auth"
 	"dtcall-rewrite/backend/internal/platform/config"
+	"dtcall-rewrite/backend/internal/platform/db"
 	"dtcall-rewrite/backend/internal/platform/httpserver"
+	_ "github.com/go-sql-driver/mysql"
 )
 
 func main() {
 	cfg := config.LoadFromEnv()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	mysqlDB, err := db.OpenMySQL("mysql", cfg)
+	if err != nil {
+		logger.Error("failed to initialize mysql handle", "error", err)
+		os.Exit(1)
+	}
+	defer mysqlDB.Close()
+
+	credentialRepository := auth.NewMySQLCredentialRepositoryFromDB(mysqlDB)
+	authService := auth.NewService(credentialRepository)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr(),
-		Handler:           httpserver.NewRouter(cfg),
+		Handler:           httpserver.NewRouter(cfg, httpserver.WithLoginSubmitHandler(auth.NewLoginSubmitHandler(authService))),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
