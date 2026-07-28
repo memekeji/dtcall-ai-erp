@@ -2,6 +2,7 @@ package storageconfig
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,11 +30,23 @@ func (h Handler) Register(m *http.ServeMux) {
 }
 func (h Handler) action(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.Trim(r.PathValue("rest"), "/"), "/")
-	if len(p) != 2 {
+	if len(p) < 1 || len(p) > 2 {
 		http.NotFound(w, r)
 		return
 	}
 	r.SetPathValue("id", p[0])
+	if _, ok := h.id(r); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if len(p) == 1 {
+		if h.auth != nil {
+			h.auth.Require("user.change_storage_config", http.HandlerFunc(h.save)).ServeHTTP(w, r)
+			return
+		}
+		h.save(w, r)
+		return
+	}
 	var f http.HandlerFunc
 	perm := "user.change_storage_config"
 	switch p[1] {
@@ -44,6 +57,8 @@ func (h Handler) action(w http.ResponseWriter, r *http.Request) {
 	case "delete":
 		f = h.delete
 		perm = "user.delete_storage_config"
+	case "test":
+		f = h.testSaved
 	default:
 		http.NotFound(w, r)
 		return
@@ -101,8 +116,10 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) save(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	size, _ := strconv.ParseInt(r.FormValue("max_file_size"), 10, 64)
-	v := StorageConfig{Name: strings.TrimSpace(r.FormValue("name")), StorageType: r.FormValue("storage_type"), Default: boolv(r.FormValue("is_default")), SyncLocal: boolv(r.FormValue("sync_to_local")), LocalPath: r.FormValue("local_path"), MaxFileSize: size * 1024 * 1024, AllowedExtensions: r.FormValue("allowed_extensions"), Status: "active", Description: r.FormValue("description")}
+	v := storageConfigFromRequest(r)
+	if id, ok := h.id(r); ok {
+		v.ID = id
+	}
 	if v.Name == "" || v.StorageType == "" {
 		out(w, 400, map[string]any{"code": 1, "msg": "配置名称和存储类型不能为空"})
 		return
@@ -116,39 +133,70 @@ func (h Handler) save(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) testForm(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	storageType := r.FormValue("storage_type")
-	success := func(message string) {
-		out(w, http.StatusOK, map[string]string{"status": "success", "message": message})
+	message, err := validateStorageConfig(storageConfigFromRequest(r))
+	if err != nil {
+		out(w, http.StatusBadRequest, map[string]string{"status": "error", "message": err.Error()})
+		return
 	}
-	failure := func(message string) {
-		out(w, http.StatusBadRequest, map[string]string{"status": "error", "message": message})
+	out(w, http.StatusOK, map[string]string{"status": "success", "message": message})
+}
+func (h Handler) testSaved(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.id(r)
+	store, supportsTests := h.store.(TestResultStore)
+	if !ok || !supportsTests {
+		out(w, http.StatusNotFound, map[string]string{"status": "error", "message": "配置不存在"})
+		return
 	}
-
-	switch storageType {
+	config, err := store.Get(r.Context(), id)
+	if err != nil {
+		out(w, http.StatusNotFound, map[string]string{"status": "error", "message": "配置不存在"})
+		return
+	}
+	message, err := validateStorageConfig(config)
+	if err != nil {
+		_ = store.RecordTest(r.Context(), id, "error", err.Error())
+		out(w, http.StatusBadRequest, map[string]string{"status": "error", "message": err.Error()})
+		return
+	}
+	if err = store.RecordTest(r.Context(), id, "active", ""); err != nil {
+		out(w, http.StatusInternalServerError, map[string]string{"status": "error", "message": "保存测试结果失败"})
+		return
+	}
+	out(w, http.StatusOK, map[string]string{"status": "success", "message": message})
+}
+func storageConfigFromRequest(r *http.Request) StorageConfig {
+	size, _ := strconv.ParseInt(r.FormValue("max_file_size"), 10, 64)
+	nasPort, _ := strconv.Atoi(r.FormValue("nas_port"))
+	return StorageConfig{
+		Name: strings.TrimSpace(r.FormValue("name")), StorageType: r.FormValue("storage_type"), Default: boolv(r.FormValue("is_default")), SyncLocal: boolv(r.FormValue("sync_to_local")),
+		AccessKey: r.FormValue("access_key"), SecretKey: r.FormValue("secret_key"), BucketName: r.FormValue("bucket_name"), Endpoint: r.FormValue("endpoint"), Region: r.FormValue("region"), Domain: r.FormValue("domain"), BasePath: r.FormValue("base_path"),
+		NASHost: r.FormValue("nas_host"), NASPort: nasPort, NASSharePath: r.FormValue("nas_share_path"), WebDAVURL: r.FormValue("webdav_url"), WebDAVUsername: r.FormValue("webdav_username"), WebDAVPassword: r.FormValue("webdav_password"),
+		LocalPath: r.FormValue("local_path"), MaxFileSize: size * 1024 * 1024, AllowedExtensions: r.FormValue("allowed_extensions"), Status: "active", Description: r.FormValue("description"),
+	}
+}
+func validateStorageConfig(v StorageConfig) (string, error) {
+	switch v.StorageType {
 	case "local":
-		success("本地存储无需测试连接")
+		return "本地存储无需测试连接", nil
 	case "aliyun", "tencent", "huawei", "baidu", "qiniu", "aws":
-		if r.FormValue("access_key") == "" || r.FormValue("secret_key") == "" || r.FormValue("bucket_name") == "" {
-			failure("请填写完整的云存储配置信息")
-			return
+		if v.AccessKey == "" || v.SecretKey == "" || v.BucketName == "" {
+			return "", errors.New("请填写完整的云存储配置信息")
 		}
-		success("云存储配置已通过完整性校验")
+		return "云存储配置已通过完整性校验", nil
 	case "feiniu_nas", "qunhui_nas":
-		if r.FormValue("nas_host") == "" || r.FormValue("nas_share_path") == "" {
-			failure("请填写完整的NAS配置信息")
-			return
+		if v.NASHost == "" || v.NASSharePath == "" {
+			return "", errors.New("请填写完整的NAS配置信息")
 		}
-		success("NAS配置已通过完整性校验")
+		return "NAS配置已通过完整性校验", nil
 	case "webdav":
-		if r.FormValue("webdav_url") == "" {
-			failure("请填写WebDAV地址")
-			return
+		if v.WebDAVURL == "" {
+			return "", errors.New("请填写WebDAV地址")
 		}
-		success("WebDAV配置已通过完整性校验")
+		return "WebDAV配置已通过完整性校验", nil
 	case "":
-		failure("请选择存储类型")
+		return "", errors.New("请选择存储类型")
 	default:
-		failure("不支持的存储类型: " + storageType)
+		return "", errors.New("不支持的存储类型: " + v.StorageType)
 	}
 }
 func boolv(v string) bool { return v == "true" || v == "on" || v == "1" }

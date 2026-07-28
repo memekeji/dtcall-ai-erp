@@ -21,9 +21,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
-  const payload = (await response.json().catch(() => null)) as { msg?: string } | null;
+  const payload = (await response.json().catch(() => null)) as { msg?: string; message?: string } | null;
   if (!response.ok) {
-    throw new Error(payload?.msg ?? `请求失败 (${response.status})`);
+    throw new Error(payload?.msg ?? payload?.message ?? `请求失败 (${response.status})`);
   }
   return payload as T;
 }

@@ -372,6 +372,9 @@ textarea {
   background: #fff;
   box-shadow: 0 20px 50px rgb(19 27 24 / 22%);
 }
+.storage-dialog { width: min(780px, 100%); }
+.storage-provider-fields { margin-top: 14px; }
+.storage-error { color: var(--danger); }
 .form-dialog header { border-bottom: 1px solid var(--line); padding: 15px 18px; }
 .form-dialog h2 { margin: 0; font-size: 17px; }
 .form-dialog form { padding: 18px; }
