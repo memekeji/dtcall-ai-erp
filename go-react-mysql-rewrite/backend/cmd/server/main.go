@@ -12,6 +12,7 @@ import (
 
 	"dtcall-rewrite/backend/internal/auth"
 	"dtcall-rewrite/backend/internal/modules/department"
+	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/platform/config"
@@ -59,6 +60,7 @@ func main() {
 	)
 	roleHandler := role.NewHandler(role.NewMySQLStore(mysqlDB), role.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	departmentHandler := department.NewHandler(department.NewMySQLStore(mysqlDB), department.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	employeeHandler := employee.NewHandler(employee.NewMySQLStore(mysqlDB), employee.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -82,6 +84,7 @@ func main() {
 			httpserver.WithPositionHandler(positionHandler),
 			httpserver.WithRoleHandler(roleHandler),
 			httpserver.WithDepartmentHandler(departmentHandler),
+			httpserver.WithEmployeeHandler(employeeHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
