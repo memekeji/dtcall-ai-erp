@@ -19,6 +19,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/workrecord"
 )
 
 type RuntimeConfig interface {
@@ -45,6 +46,7 @@ type routerOptions struct {
 	commonHandler          *common.Handler
 	systemConfigHandler    *systemconfig.Handler
 	storageConfigHandler   *storageconfig.Handler
+	workRecordHandler      *workrecord.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -108,6 +110,9 @@ func WithSystemConfigHandler(handler systemconfig.Handler) RouterOption {
 }
 func WithStorageConfigHandler(handler storageconfig.Handler) RouterOption {
 	return func(o *routerOptions) { o.storageConfigHandler = &handler }
+}
+func WithWorkRecordHandler(handler workrecord.Handler) RouterOption {
+	return func(options *routerOptions) { options.workRecordHandler = &handler }
 }
 
 func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
@@ -190,6 +195,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.storageConfigHandler != nil {
 		options.storageConfigHandler.Register(mux)
+	}
+	if options.workRecordHandler != nil {
+		options.workRecordHandler.Register(mux)
 	}
 
 	return mux

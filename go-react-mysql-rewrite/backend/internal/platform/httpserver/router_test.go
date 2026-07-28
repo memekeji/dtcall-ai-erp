@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/workrecord"
 )
 
 type testConfig struct{}
@@ -115,3 +116,23 @@ func (contactStore) Create(context.Context, int64, personalcontact.Input) (perso
 }
 func (contactStore) Update(context.Context, int64, int64, personalcontact.Input) error { return nil }
 func (contactStore) Delete(context.Context, int64, int64) error                        { return nil }
+
+func TestRouterMountsWorkRecordHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithWorkRecordHandler(workrecord.NewHandler(recordStore{}, workrecord.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/personal/record/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected work record route to be mounted, got %d", response.Code)
+	}
+}
+
+type recordStore struct{}
+
+func (recordStore) List(context.Context, int64, workrecord.Filter) ([]workrecord.Record, int, error) {
+	return []workrecord.Record{}, 0, nil
+}
+func (recordStore) Create(context.Context, int64, workrecord.Input) (workrecord.Record, error) {
+	return workrecord.Record{}, nil
+}
+func (recordStore) Update(context.Context, int64, int64, workrecord.Input) error { return nil }
+func (recordStore) Delete(context.Context, int64, int64) error                   { return nil }

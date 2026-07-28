@@ -16,6 +16,7 @@ try {
     python -m unittest test_generate_module_seed_sql.py
     python -m unittest test_public_schema_migration.py
     python -m unittest test_personal_contact_schema_migration.py
+    python -m unittest test_work_record_schema_migration.py
     python generate_module_seed_sql.py --modules-json ..\database\rewrite-modules.json --output ..\database\migrations\000002_seed_rewrite_modules.sql
 } finally {
     Pop-Location
