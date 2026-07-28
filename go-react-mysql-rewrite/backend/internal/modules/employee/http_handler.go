@@ -40,11 +40,22 @@ func (h Handler) handle(m *http.ServeMux, pattern, permission string, next http.
 	m.Handle(pattern, handler)
 }
 func (h Handler) getDynamic(w http.ResponseWriter, r *http.Request) {
-	if strings.Contains(r.URL.Path, "/detail/") {
-		h.authorize("user.view_employee", h.detail).ServeHTTP(w, r)
+	var permission string
+	var next http.HandlerFunc
+	switch {
+	case strings.Contains(r.URL.Path, "/detail/"):
+		permission, next = "user.view_employee", h.detail
+	case strings.HasSuffix(r.URL.Path, "/file/"):
+		permission, next = "user.view_employeefile", h.employeeFile
+	case r.URL.Path == "/user/employee/transfer/":
+		permission, next = "user.view_employee_transfer", h.transfers
+	case r.URL.Path == "/user/employee/dimission/":
+		permission, next = "user.view_employee_dimission", h.dimissions
+	default:
+		http.NotFound(w, r)
 		return
 	}
-	http.NotFound(w, r)
+	h.authorize(permission, next).ServeHTTP(w, r)
 }
 func (h Handler) postDynamic(w http.ResponseWriter, r *http.Request) {
 	var permission string
@@ -103,6 +114,40 @@ func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "success", "data": detailData(v)})
+}
+func (h Handler) employeeFile(w http.ResponseWriter, r *http.Request) {
+	v, err := h.store.EmployeeFile(r.Context(), pathID(r))
+	if errors.Is(err, ErrNotFound) {
+		out(w, map[string]any{"code": 1, "msg": "员工档案不存在"})
+		return
+	}
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取员工档案失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": v})
+}
+func (h Handler) transfers(w http.ResponseWriter, r *http.Request) {
+	f := recordFilter(r)
+	items, count, err := h.store.Transfers(r.Context(), f)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取调动记录失败", "count": 0, "data": []any{}})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "count": count, "data": items})
+}
+func (h Handler) dimissions(w http.ResponseWriter, r *http.Request) {
+	f := recordFilter(r)
+	items, count, err := h.store.Dimissions(r.Context(), f)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取离职记录失败", "count": 0, "data": []any{}})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "count": count, "data": items})
+}
+func recordFilter(r *http.Request) RecordFilter {
+	employeeID, _ := strconv.ParseInt(r.URL.Query().Get("employee_id"), 10, 64)
+	return RecordFilter{Page: num(r.URL.Query().Get("page"), 1), Limit: num(r.URL.Query().Get("limit"), 20), EmployeeID: employeeID, Status: strings.TrimSpace(r.URL.Query().Get("status"))}
 }
 func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 	v, err := parseInput(r, true)

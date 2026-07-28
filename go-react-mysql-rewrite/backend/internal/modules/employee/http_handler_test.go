@@ -56,6 +56,15 @@ func (s *fakeStore) ResetPassword(_ context.Context, id int64, encoded string) e
 	s.requestedID, s.resetHash = id, encoded
 	return nil
 }
+func (s *fakeStore) EmployeeFile(context.Context, int64) (EmployeeFile, error) {
+	return EmployeeFile{EmployeeID: 7, IDCard: "110"}, nil
+}
+func (s *fakeStore) Transfers(context.Context, RecordFilter) ([]Transfer, int64, error) {
+	return []Transfer{{ID: 1, EmployeeName: "张三"}}, 1, nil
+}
+func (s *fakeStore) Dimissions(context.Context, RecordFilter) ([]Dimission, int64, error) {
+	return []Dimission{{ID: 2, EmployeeName: "李四"}}, 1, nil
+}
 func TestEmployeeListPreservesLegacyFiltersAndPayload(t *testing.T) {
 	store := &fakeStore{items: []Employee{{ID: 7, Username: "zhang", Name: "张三", JobNumber: "S001", Mobile: "138", DepartmentName: "销售", PositionName: "销售", Status: 1, EntryAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}}
 	mux := http.NewServeMux()
@@ -69,6 +78,23 @@ func TestEmployeeListPreservesLegacyFiltersAndPayload(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &p)
 	if p["code"] != float64(0) || p["count"] != float64(1) || p["data"].([]any)[0].(map[string]any)["entry_time"] != "2026-01-02" {
 		t.Fatalf("unexpected employee payload: %#v", p)
+	}
+}
+
+func TestEmployeePersonnelRecordRoutes(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	for path, expected := range map[string]string{
+		"/user/employee/7/file/":                                "110",
+		"/user/employee/transfer/?employee_id=7&status=pending": "张三",
+		"/user/employee/dimission/?employee_id=8":               "李四",
+	} {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		if !strings.Contains(rr.Body.String(), expected) {
+			t.Fatalf("%s missing %q: %s", path, expected, rr.Body.String())
+		}
 	}
 }
 

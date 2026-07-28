@@ -156,6 +156,78 @@ func (s MySQLStore) ResetPassword(ctx context.Context, id int64, encoded string)
 	return nil
 }
 
+func (s MySQLStore) EmployeeFile(ctx context.Context, employeeID int64) (EmployeeFile, error) {
+	const query = `SELECT employee_id,id_card,DATE_FORMAT(birth_date,'%Y-%m-%d'),gender,nationality,native_place,address,education,graduate_school,major,COALESCE(DATE_FORMAT(graduation_date,'%Y-%m-%d'),''),marital_status,emergency_contact,emergency_phone,bank_account,bank_name,social_security_number,housing_fund_number,work_experience,skills,remarks FROM user_employee_file WHERE employee_id=?`
+	var v EmployeeFile
+	err := s.db.QueryRowContext(ctx, query, employeeID).Scan(&v.EmployeeID, &v.IDCard, &v.BirthDate, &v.Gender, &v.Nationality, &v.NativePlace, &v.Address, &v.Education, &v.GraduateSchool, &v.Major, &v.GraduationDate, &v.MaritalStatus, &v.EmergencyContact, &v.EmergencyPhone, &v.BankAccount, &v.BankName, &v.SocialSecurityNumber, &v.HousingFundNumber, &v.WorkExperience, &v.Skills, &v.Remarks)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EmployeeFile{}, ErrNotFound
+	}
+	return v, err
+}
+
+func (s MySQLStore) Transfers(ctx context.Context, f RecordFilter) ([]Transfer, int64, error) {
+	where, args := recordWhere(f, "t")
+	var count int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_employee_transfer t"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	queryArgs := append(append([]any{}, args...), f.Limit, (f.Page-1)*f.Limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.employee_id,COALESCE(NULLIF(a.name,''),a.username,''),t.from_department_id,fd.name,t.to_department_id,td.name,t.from_position,t.to_position,t.transfer_reason,DATE_FORMAT(t.transfer_date,'%Y-%m-%d'),t.status,t.created_at FROM user_employee_transfer t JOIN mimu_admin a ON a.id=t.employee_id JOIN department_department fd ON fd.id=t.from_department_id JOIN department_department td ON td.id=t.to_department_id`+where+` ORDER BY t.created_at DESC LIMIT ? OFFSET ?`, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []Transfer{}
+	for rows.Next() {
+		var v Transfer
+		if err = rows.Scan(&v.ID, &v.EmployeeID, &v.EmployeeName, &v.FromDepartmentID, &v.FromDepartment, &v.ToDepartmentID, &v.ToDepartment, &v.FromPosition, &v.ToPosition, &v.Reason, &v.Date, &v.Status, &v.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, v)
+	}
+	return items, count, rows.Err()
+}
+
+func (s MySQLStore) Dimissions(ctx context.Context, f RecordFilter) ([]Dimission, int64, error) {
+	where, args := recordWhere(f, "d")
+	var count int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_employee_dimission d"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	queryArgs := append(append([]any{}, args...), f.Limit, (f.Page-1)*f.Limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.employee_id,COALESCE(NULLIF(a.name,''),a.username,''),d.dimission_type,d.dimission_reason,DATE_FORMAT(d.apply_date,'%Y-%m-%d'),DATE_FORMAT(d.dimission_date,'%Y-%m-%d'),d.status,COALESCE(NULLIF(h.name,''),h.username,''),d.created_at FROM user_employee_dimission d JOIN mimu_admin a ON a.id=d.employee_id LEFT JOIN mimu_admin h ON h.id=d.handover_person_id`+where+` ORDER BY d.created_at DESC LIMIT ? OFFSET ?`, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []Dimission{}
+	for rows.Next() {
+		var v Dimission
+		if err = rows.Scan(&v.ID, &v.EmployeeID, &v.EmployeeName, &v.Type, &v.Reason, &v.ApplyDate, &v.Date, &v.Status, &v.HandoverPerson, &v.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, v)
+	}
+	return items, count, rows.Err()
+}
+
+func recordWhere(f RecordFilter, alias string) (string, []any) {
+	terms, args := []string{}, []any{}
+	if f.EmployeeID > 0 {
+		terms = append(terms, alias+".employee_id=?")
+		args = append(args, f.EmployeeID)
+	}
+	if f.Status != "" {
+		terms = append(terms, alias+".status=?")
+		args = append(args, f.Status)
+	}
+	if len(terms) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(terms, " AND "), args
+}
+
 type employeeScanner interface{ Scan(...any) error }
 
 func scanEmployee(row employeeScanner) (Employee, error) {
