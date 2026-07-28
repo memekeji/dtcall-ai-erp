@@ -42,6 +42,7 @@ func main() {
 	sessionIssuer := auth.NewDjangoRedisSessionIssuer(redisStore, cfg.DjangoSecretKey)
 	sessionReader := auth.NewDjangoSessionReader(redisStore, credentialRepository, cfg.DjangoSecretKey)
 	auditLogger := auth.NewMySQLLoginAuditLoggerFromDB(mysqlDB)
+	permissionRepository := auth.NewMySQLPermissionRepositoryFromDB(mysqlDB)
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -55,7 +56,7 @@ func main() {
 				auth.WithLoginAuditLogger(auditLogger),
 			),
 		),
-			httpserver.WithCurrentUserHandler(auth.NewCurrentUserHandler(sessionReader)),
+			httpserver.WithCurrentUserHandler(auth.NewCurrentUserHandler(sessionReader, auth.WithCurrentUserPermissions(permissionRepository))),
 			httpserver.WithLogoutHandler(auth.NewLogoutHandler(sessionReader, auditLogger, cfg.SessionCookieSecure)),
 		),
 		ReadHeaderTimeout: 5 * time.Second,

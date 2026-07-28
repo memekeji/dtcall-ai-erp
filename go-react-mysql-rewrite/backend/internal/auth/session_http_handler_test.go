@@ -15,6 +15,16 @@ type fakeLegacySessionManager struct {
 	deletedID string
 }
 
+type fakePermissionCodeRepository struct {
+	codes  []string
+	userID int64
+}
+
+func (repository *fakePermissionCodeRepository) ListCodes(ctx context.Context, userID int64) ([]string, error) {
+	repository.userID = userID
+	return repository.codes, nil
+}
+
 func (manager *fakeLegacySessionManager) Read(ctx context.Context, sessionID string) (LegacySession, error) {
 	manager.readID = sessionID
 	return manager.session, manager.readErr
@@ -27,7 +37,8 @@ func (manager *fakeLegacySessionManager) Delete(ctx context.Context, sessionID s
 
 func TestCurrentUserHandlerReturnsDjangoSessionUser(t *testing.T) {
 	manager := &fakeLegacySessionManager{session: LegacySession{ID: "session-123", AdminID: 7, AdminName: "管理员", AdminUsername: "admin"}}
-	handler := NewCurrentUserHandler(manager)
+	permissions := &fakePermissionCodeRepository{codes: []string{"customer.view_customer", "user.view_role"}}
+	handler := NewCurrentUserHandler(manager, WithCurrentUserPermissions(permissions))
 	request := httptest.NewRequest(http.MethodGet, "/api/auth/current-user", nil)
 	request.AddCookie(&http.Cookie{Name: LegacySessionCookieName, Value: "session-123"})
 	response := httptest.NewRecorder()
@@ -44,6 +55,10 @@ func TestCurrentUserHandlerReturnsDjangoSessionUser(t *testing.T) {
 	data := payload["data"].(map[string]any)
 	if data["id"] != float64(7) || data["username"] != "admin" || data["name"] != "管理员" {
 		t.Fatalf("unexpected current user response: %#v", payload)
+	}
+	codes := data["permissions"].([]any)
+	if permissions.userID != 7 || len(codes) != 2 || codes[0] != "customer.view_customer" || codes[1] != "user.view_role" {
+		t.Fatalf("unexpected current user permissions: %#v", data)
 	}
 }
 

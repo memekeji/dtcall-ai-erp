@@ -11,7 +11,27 @@ type LegacySessionManager interface {
 	Delete(ctx context.Context, sessionID string) error
 }
 
-func NewCurrentUserHandler(manager LegacySessionManager) http.Handler {
+type PermissionCodeRepository interface {
+	ListCodes(ctx context.Context, userID int64) ([]string, error)
+}
+
+type currentUserOptions struct {
+	permissions PermissionCodeRepository
+}
+
+type CurrentUserOption func(*currentUserOptions)
+
+func WithCurrentUserPermissions(repository PermissionCodeRepository) CurrentUserOption {
+	return func(options *currentUserOptions) {
+		options.permissions = repository
+	}
+}
+
+func NewCurrentUserHandler(manager LegacySessionManager, opts ...CurrentUserOption) http.Handler {
+	options := currentUserOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(LegacySessionCookieName)
 		if err != nil {
@@ -27,10 +47,19 @@ func NewCurrentUserHandler(manager LegacySessionManager) http.Handler {
 			writeLegacyJSON(w, map[string]any{"code": 1, "msg": message})
 			return
 		}
+		data := map[string]any{"id": session.AdminID, "name": session.AdminName, "username": session.AdminUsername}
+		if options.permissions != nil {
+			codes, err := options.permissions.ListCodes(r.Context(), session.AdminID)
+			if err != nil {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": "获取当前用户失败"})
+				return
+			}
+			data["permissions"] = codes
+		}
 		writeLegacyJSON(w, map[string]any{
 			"code": 0,
 			"msg":  "获取成功",
-			"data": map[string]any{"id": session.AdminID, "name": session.AdminName, "username": session.AdminUsername},
+			"data": data,
 		})
 	})
 }
