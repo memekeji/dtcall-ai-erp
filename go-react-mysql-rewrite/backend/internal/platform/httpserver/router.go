@@ -13,6 +13,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 )
 
@@ -23,18 +24,19 @@ type RuntimeConfig interface {
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
-	loginSubmitHandler  http.Handler
-	currentUserHandler  http.Handler
-	logoutHandler       http.Handler
-	positionHandler     *position.Handler
-	roleHandler         *role.Handler
-	departmentHandler   *department.Handler
-	employeeHandler     *employee.Handler
-	menuHandler         *menu.Handler
-	operationLogHandler *operationlog.Handler
-	homeHandler         *home.Handler
-	commonHandler       *common.Handler
-	systemConfigHandler *systemconfig.Handler
+	loginSubmitHandler   http.Handler
+	currentUserHandler   http.Handler
+	logoutHandler        http.Handler
+	positionHandler      *position.Handler
+	roleHandler          *role.Handler
+	departmentHandler    *department.Handler
+	employeeHandler      *employee.Handler
+	menuHandler          *menu.Handler
+	operationLogHandler  *operationlog.Handler
+	homeHandler          *home.Handler
+	commonHandler        *common.Handler
+	systemConfigHandler  *systemconfig.Handler
+	storageConfigHandler *storageconfig.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -83,6 +85,9 @@ func WithCommonHandler(handler common.Handler) RouterOption {
 }
 func WithSystemConfigHandler(handler systemconfig.Handler) RouterOption {
 	return func(options *routerOptions) { options.systemConfigHandler = &handler }
+}
+func WithStorageConfigHandler(handler storageconfig.Handler) RouterOption {
+	return func(o *routerOptions) { o.storageConfigHandler = &handler }
 }
 
 func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
@@ -150,6 +155,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.systemConfigHandler != nil {
 		options.systemConfigHandler.Register(mux)
+	}
+	if options.storageConfigHandler != nil {
+		options.storageConfigHandler.Register(mux)
 	}
 
 	return mux

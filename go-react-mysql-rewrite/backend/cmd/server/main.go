@@ -19,6 +19,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/platform/config"
 	"dtcall-rewrite/backend/internal/platform/db"
@@ -85,6 +86,7 @@ func main() {
 	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
 	commonHandler := common.NewHandler()
 	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
+	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -114,6 +116,7 @@ func main() {
 			httpserver.WithHomeHandler(homeHandler),
 			httpserver.WithCommonHandler(commonHandler),
 			httpserver.WithSystemConfigHandler(systemConfigHandler),
+			httpserver.WithStorageConfigHandler(storageConfigHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
