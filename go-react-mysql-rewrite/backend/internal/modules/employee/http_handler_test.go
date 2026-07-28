@@ -20,6 +20,12 @@ type fakeStore struct {
 	resetHash     string
 	requestedID   int64
 	created       Employee
+	rewardInput   RewardInput
+	careInput     CareInput
+	contractInput ContractInput
+	rewards       []RewardPunishment
+	cares         []Care
+	contracts     []Contract
 }
 
 func (s *fakeStore) List(_ context.Context, f Filter) ([]Employee, int64, error) {
@@ -65,6 +71,58 @@ func (s *fakeStore) Transfers(context.Context, RecordFilter) ([]Transfer, int64,
 func (s *fakeStore) Dimissions(context.Context, RecordFilter) ([]Dimission, int64, error) {
 	return []Dimission{{ID: 2, EmployeeName: "李四"}}, 1, nil
 }
+func (s *fakeStore) Rewards(context.Context, RewardFilter) ([]RewardPunishment, int64, error) {
+	return s.rewards, int64(len(s.rewards)), nil
+}
+func (s *fakeStore) CreateReward(_ context.Context, input RewardInput) (RewardPunishment, error) {
+	s.rewardInput = input
+	return RewardPunishment{ID: 31}, nil
+}
+func (s *fakeStore) UpdateReward(_ context.Context, id int64, input RewardInput) error {
+	s.requestedID, s.rewardInput = id, input
+	return nil
+}
+func (s *fakeStore) DeleteReward(_ context.Context, id int64) error {
+	s.requestedID = id
+	return nil
+}
+func (s *fakeStore) Cares(context.Context, CareFilter) ([]Care, int64, error) {
+	return s.cares, int64(len(s.cares)), nil
+}
+func (s *fakeStore) CreateCare(_ context.Context, input CareInput) (Care, error) {
+	s.careInput = input
+	return Care{ID: 41}, nil
+}
+func (s *fakeStore) UpdateCare(_ context.Context, id int64, input CareInput) error {
+	s.requestedID, s.careInput = id, input
+	return nil
+}
+func (s *fakeStore) DeleteCare(_ context.Context, id int64) error {
+	s.requestedID = id
+	return nil
+}
+func (s *fakeStore) Contracts(context.Context, RecordFilter) ([]Contract, int64, error) {
+	return s.contracts, int64(len(s.contracts)), nil
+}
+func (s *fakeStore) Contract(_ context.Context, id int64) (Contract, error) {
+	s.requestedID = id
+	if len(s.contracts) == 0 {
+		return Contract{}, ErrNotFound
+	}
+	return s.contracts[0], nil
+}
+func (s *fakeStore) CreateContract(_ context.Context, input ContractInput) (Contract, error) {
+	s.contractInput = input
+	return Contract{ID: 51}, nil
+}
+func (s *fakeStore) UpdateContract(_ context.Context, id int64, input ContractInput) error {
+	s.requestedID, s.contractInput = id, input
+	return nil
+}
+func (s *fakeStore) DeleteContract(_ context.Context, id int64) error {
+	s.requestedID = id
+	return nil
+}
 func TestEmployeeListPreservesLegacyFiltersAndPayload(t *testing.T) {
 	store := &fakeStore{items: []Employee{{ID: 7, Username: "zhang", Name: "张三", JobNumber: "S001", Mobile: "138", DepartmentName: "销售", PositionName: "销售", Status: 1, EntryAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}}
 	mux := http.NewServeMux()
@@ -95,6 +153,81 @@ func TestEmployeePersonnelRecordRoutes(t *testing.T) {
 		if !strings.Contains(rr.Body.String(), expected) {
 			t.Fatalf("%s missing %q: %s", path, expected, rr.Body.String())
 		}
+	}
+}
+
+func TestEmployeeRewardCareAndContractLegacyRoutesAreRegistered(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+
+	for _, path := range []string{
+		"/user/reward-punishment/",
+		"/user/employee-care/",
+		"/user/employee-contract/",
+	} {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code == http.StatusNotFound {
+			t.Fatalf("legacy personnel route %s is not registered", path)
+		}
+	}
+}
+
+func TestPersonnelCreatesBindExecutorToVerifiedSession(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithActor(func(context.Context) (int64, bool) { return 99, true })).Register(mux)
+
+	responses := map[string]map[string]any{}
+	for _, request := range []struct {
+		path string
+		body string
+	}{
+		{"/user/reward-punishment/add/", "employee=7&type=reward&level=monetary&title=%E5%AD%A3%E5%BA%A6%E5%A5%96&reason=%E4%B8%9A%E7%BB%A9&amount=100.50&effective_date=2026-01-02&executor=1"},
+		{"/user/employee-care/add/", "employee=8&care_type=birthday&title=%E7%94%9F%E6%97%A5&content=%E7%A5%9D%E7%A6%8F&care_date=2026-01-02&amount=200&executor=1"},
+	} {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, request.path, strings.NewReader(request.body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", request.path, rr.Code, rr.Body.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("%s returned invalid JSON: %v", request.path, err)
+		}
+		responses[request.path] = payload
+	}
+	if store.rewardInput.ExecutorID != 99 || store.careInput.ExecutorID != 99 {
+		t.Fatalf("executors must come from verified session, reward=%d care=%d", store.rewardInput.ExecutorID, store.careInput.ExecutorID)
+	}
+	if store.rewardInput.Title != "季度奖" || store.careInput.Content != "祝福" {
+		t.Fatalf("personnel form fields were not preserved: reward=%#v care=%#v", store.rewardInput, store.careInput)
+	}
+	if _, ok := responses["/user/employee-care/add/"]["data"]; ok {
+		t.Fatalf("employee care create response must preserve its legacy success/message contract: %#v", responses["/user/employee-care/add/"])
+	}
+}
+
+func TestPersonnelContractLegacyWriteAndDetailRoutes(t *testing.T) {
+	store := &fakeStore{contracts: []Contract{{ID: 51, ContractNumber: "HT-001", Status: "active"}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	body := strings.NewReader("employee=7&department=4&contract_type=fixed&contract_number=HT-002&start_date=2026-01-01&end_date=2027-01-01&salary=8000.00&position=%E5%BC%80%E5%8F%91")
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/user/employee-contract/add/", body)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(rr, req)
+	if store.contractInput.EmployeeID != 7 || store.contractInput.DepartmentID != 4 || store.contractInput.Salary != "8000.00" {
+		t.Fatalf("contract form fields were not preserved: %#v", store.contractInput)
+	}
+
+	detail := httptest.NewRecorder()
+	mux.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/user/employee-contract/51/", nil))
+	if !strings.Contains(detail.Body.String(), "HT-001") || store.requestedID != 51 {
+		t.Fatalf("contract detail route was not dispatched: %s", detail.Body.String())
 	}
 }
 

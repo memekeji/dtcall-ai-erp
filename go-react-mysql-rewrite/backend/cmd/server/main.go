@@ -60,7 +60,14 @@ func main() {
 	)
 	roleHandler := role.NewHandler(role.NewMySQLStore(mysqlDB), role.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	departmentHandler := department.NewHandler(department.NewMySQLStore(mysqlDB), department.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
-	employeeHandler := employee.NewHandler(employee.NewMySQLStore(mysqlDB), employee.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	employeeHandler := employee.NewHandler(
+		employee.NewMySQLStore(mysqlDB),
+		employee.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		employee.WithActor(func(ctx context.Context) (int64, bool) {
+			session, ok := auth.SessionFromContext(ctx)
+			return session.AdminID, ok
+		}),
+	)
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),

@@ -212,6 +212,142 @@ func (s MySQLStore) Dimissions(ctx context.Context, f RecordFilter) ([]Dimission
 	return items, count, rows.Err()
 }
 
+func (s MySQLStore) Rewards(ctx context.Context, f RewardFilter) ([]RewardPunishment, int64, error) {
+	where, args := rewardWhere(f)
+	var count int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_reward_punishment r"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	queryArgs := append(append([]any{}, args...), f.Limit, (f.Page-1)*f.Limit)
+	query := `SELECT r.id,r.employee_id,COALESCE(NULLIF(a.name,''),a.username,''),r.type,r.level,r.title,r.reason,COALESCE(CAST(r.amount AS CHAR),''),DATE_FORMAT(r.effective_date,'%Y-%m-%d'),COALESCE(NULLIF(e.name,''),e.username,''),r.remarks,r.created_at FROM user_reward_punishment r JOIN mimu_admin a ON a.id=r.employee_id JOIN mimu_admin e ON e.id=r.executor_id` + where + ` ORDER BY r.created_at DESC LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []RewardPunishment{}
+	for rows.Next() {
+		var v RewardPunishment
+		if err = rows.Scan(&v.ID, &v.EmployeeID, &v.EmployeeName, &v.Type, &v.Level, &v.Title, &v.Reason, &v.Amount, &v.EffectiveDate, &v.ExecutorName, &v.Remarks, &v.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, v)
+	}
+	return items, count, rows.Err()
+}
+
+func (s MySQLStore) CreateReward(ctx context.Context, v RewardInput) (RewardPunishment, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO user_reward_punishment (employee_id,type,level,title,reason,amount,effective_date,executor_id,remarks,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,NOW(),NOW())`, v.EmployeeID, v.Type, v.Level, v.Title, v.Reason, nullable(v.Amount), v.EffectiveDate, v.ExecutorID, v.Remarks)
+	if err != nil {
+		return RewardPunishment{}, err
+	}
+	id, err := result.LastInsertId()
+	return RewardPunishment{ID: id}, err
+}
+
+func (s MySQLStore) UpdateReward(ctx context.Context, id int64, v RewardInput) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE user_reward_punishment SET employee_id=?,type=?,level=?,title=?,reason=?,amount=?,effective_date=?,remarks=?,updated_at=NOW() WHERE id=?`, v.EmployeeID, v.Type, v.Level, v.Title, v.Reason, nullable(v.Amount), v.EffectiveDate, v.Remarks, id)
+	return affected(result, err)
+}
+func (s MySQLStore) DeleteReward(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM user_reward_punishment WHERE id=?", id)
+	return affected(result, err)
+}
+
+func (s MySQLStore) Cares(ctx context.Context, f CareFilter) ([]Care, int64, error) {
+	join, where, args := careWhere(f)
+	var count int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_employee_care c"+join+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	queryArgs := append(append([]any{}, args...), f.Limit, (f.Page-1)*f.Limit)
+	query := `SELECT c.id,c.employee_id,COALESCE(NULLIF(a.name,''),a.username,''),c.care_type,c.title,c.content,DATE_FORMAT(c.care_date,'%Y-%m-%d'),COALESCE(CAST(c.amount AS CHAR),''),COALESCE(NULLIF(e.name,''),e.username,''),c.remarks,c.created_at FROM user_employee_care c` + join + where + ` ORDER BY c.created_at DESC LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []Care{}
+	for rows.Next() {
+		var v Care
+		if err = rows.Scan(&v.ID, &v.EmployeeID, &v.EmployeeName, &v.CareType, &v.Title, &v.Content, &v.CareDate, &v.Amount, &v.ExecutorName, &v.Remarks, &v.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, v)
+	}
+	return items, count, rows.Err()
+}
+
+func (s MySQLStore) CreateCare(ctx context.Context, v CareInput) (Care, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO user_employee_care (employee_id,care_type,title,content,care_date,amount,executor_id,remarks,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,NOW(),NOW())`, v.EmployeeID, v.CareType, v.Title, v.Content, v.CareDate, nullable(v.Amount), v.ExecutorID, v.Remarks)
+	if err != nil {
+		return Care{}, err
+	}
+	id, err := result.LastInsertId()
+	return Care{ID: id}, err
+}
+
+func (s MySQLStore) UpdateCare(ctx context.Context, id int64, v CareInput) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE user_employee_care SET employee_id=?,care_type=?,title=?,content=?,care_date=?,amount=?,remarks=?,updated_at=NOW() WHERE id=?`, v.EmployeeID, v.CareType, v.Title, v.Content, v.CareDate, nullable(v.Amount), v.Remarks, id)
+	return affected(result, err)
+}
+func (s MySQLStore) DeleteCare(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM user_employee_care WHERE id=?", id)
+	return affected(result, err)
+}
+
+func (s MySQLStore) Contracts(ctx context.Context, f RecordFilter) ([]Contract, int64, error) {
+	where, args := recordWhere(f, "c")
+	var count int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_employee_contract c"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	queryArgs := append(append([]any{}, args...), f.Limit, (f.Page-1)*f.Limit)
+	query := `SELECT c.id,c.employee_id,c.department_id,COALESCE(NULLIF(a.name,''),a.username,''),c.contract_type,c.contract_number,DATE_FORMAT(c.start_date,'%Y-%m-%d'),DATE_FORMAT(c.end_date,'%Y-%m-%d'),CAST(c.salary AS CHAR),c.position,d.name,c.status,c.remarks,c.created_at FROM user_employee_contract c JOIN mimu_admin a ON a.id=c.employee_id JOIN department_department d ON d.id=c.department_id` + where + ` ORDER BY c.created_at DESC LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []Contract{}
+	for rows.Next() {
+		var v Contract
+		if err = rows.Scan(&v.ID, &v.EmployeeID, &v.DepartmentID, &v.EmployeeName, &v.ContractType, &v.ContractNumber, &v.StartDate, &v.EndDate, &v.Salary, &v.Position, &v.DepartmentName, &v.Status, &v.Remarks, &v.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, v)
+	}
+	return items, count, rows.Err()
+}
+
+func (s MySQLStore) Contract(ctx context.Context, id int64) (Contract, error) {
+	const query = `SELECT c.id,c.employee_id,c.department_id,COALESCE(NULLIF(a.name,''),a.username,''),c.contract_type,c.contract_number,DATE_FORMAT(c.start_date,'%Y-%m-%d'),DATE_FORMAT(c.end_date,'%Y-%m-%d'),CAST(c.salary AS CHAR),c.position,d.name,c.status,c.remarks,c.created_at FROM user_employee_contract c JOIN mimu_admin a ON a.id=c.employee_id JOIN department_department d ON d.id=c.department_id WHERE c.id=?`
+	var v Contract
+	err := s.db.QueryRowContext(ctx, query, id).Scan(&v.ID, &v.EmployeeID, &v.DepartmentID, &v.EmployeeName, &v.ContractType, &v.ContractNumber, &v.StartDate, &v.EndDate, &v.Salary, &v.Position, &v.DepartmentName, &v.Status, &v.Remarks, &v.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Contract{}, ErrNotFound
+	}
+	return v, err
+}
+
+func (s MySQLStore) CreateContract(ctx context.Context, v ContractInput) (Contract, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO user_employee_contract (employee_id,contract_type,contract_number,start_date,end_date,salary,position,department_id,status,remarks,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?, 'active',?,NOW(),NOW())`, v.EmployeeID, v.ContractType, v.ContractNumber, v.StartDate, v.EndDate, v.Salary, v.Position, v.DepartmentID, v.Remarks)
+	if err != nil {
+		return Contract{}, err
+	}
+	id, err := result.LastInsertId()
+	return Contract{ID: id}, err
+}
+
+func (s MySQLStore) UpdateContract(ctx context.Context, id int64, v ContractInput) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE user_employee_contract SET employee_id=?,contract_type=?,contract_number=?,start_date=?,end_date=?,salary=?,position=?,department_id=?,remarks=?,updated_at=NOW() WHERE id=?`, v.EmployeeID, v.ContractType, v.ContractNumber, v.StartDate, v.EndDate, v.Salary, v.Position, v.DepartmentID, v.Remarks, id)
+	return affected(result, err)
+}
+func (s MySQLStore) DeleteContract(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM user_employee_contract WHERE id=?", id)
+	return affected(result, err)
+}
+
 func recordWhere(f RecordFilter, alias string) (string, []any) {
 	terms, args := []string{}, []any{}
 	if f.EmployeeID > 0 {
@@ -226,6 +362,56 @@ func recordWhere(f RecordFilter, alias string) (string, []any) {
 		return "", args
 	}
 	return " WHERE " + strings.Join(terms, " AND "), args
+}
+
+func rewardWhere(f RewardFilter) (string, []any) {
+	terms, args := []string{}, []any{}
+	if f.EmployeeID > 0 {
+		terms, args = append(terms, "r.employee_id=?"), append(args, f.EmployeeID)
+	}
+	if f.Type != "" {
+		terms, args = append(terms, "r.type=?"), append(args, f.Type)
+	}
+	if len(terms) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(terms, " AND "), args
+}
+
+func careWhere(f CareFilter) (string, string, []any) {
+	join := " JOIN mimu_admin a ON a.id=c.employee_id JOIN mimu_admin e ON e.id=c.executor_id"
+	terms, args := []string{}, []any{}
+	if f.EmployeeName != "" {
+		terms, args = append(terms, "a.username LIKE ?"), append(args, "%"+f.EmployeeName+"%")
+	}
+	if f.CareType != "" {
+		terms, args = append(terms, "c.care_type=?"), append(args, f.CareType)
+	}
+	if f.CareDate != "" {
+		terms, args = append(terms, "c.care_date=?"), append(args, f.CareDate)
+	}
+	if f.Month != "" && f.CareType == "birthday" {
+		join += " JOIN user_employee_file f ON f.employee_id=c.employee_id"
+		terms, args = append(terms, "MONTH(f.birth_date)=?"), append(args, f.Month)
+	}
+	if len(terms) == 0 {
+		return join, "", args
+	}
+	return join, " WHERE " + strings.Join(terms, " AND "), args
+}
+
+func affected(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 type employeeScanner interface{ Scan(...any) error }

@@ -48,10 +48,50 @@ type Dimission struct {
 	EmployeeName, Type, Reason, ApplyDate, Date, Status, HandoverPerson string
 	CreatedAt                                                           time.Time
 }
+type RewardPunishment struct {
+	ID, EmployeeID                               int64
+	EmployeeName, Type, Level, Title, Reason     string
+	Amount, EffectiveDate, ExecutorName, Remarks string
+	CreatedAt                                    time.Time
+}
+type Care struct {
+	ID, EmployeeID                                           int64
+	EmployeeName, CareType, Title, Content, CareDate, Amount string
+	ExecutorName, Remarks                                    string
+	CreatedAt                                                time.Time
+}
+type Contract struct {
+	ID, EmployeeID, DepartmentID                                   int64
+	EmployeeName, ContractType, ContractNumber, StartDate, EndDate string
+	Salary, Position, DepartmentName, Status, Remarks              string
+	CreatedAt                                                      time.Time
+}
 type RecordFilter struct {
 	Page, Limit int
 	EmployeeID  int64
 	Status      string
+}
+type RewardFilter struct {
+	Page, Limit int
+	EmployeeID  int64
+	Type        string
+}
+type CareFilter struct {
+	Page, Limit                             int
+	EmployeeName, CareType, CareDate, Month string
+}
+type RewardInput struct {
+	EmployeeID, ExecutorID                                     int64
+	Type, Level, Title, Reason, Amount, EffectiveDate, Remarks string
+}
+type CareInput struct {
+	EmployeeID, ExecutorID                              int64
+	CareType, Title, Content, CareDate, Amount, Remarks string
+}
+type ContractInput struct {
+	EmployeeID, DepartmentID                                 int64
+	ContractType, ContractNumber, StartDate, EndDate, Salary string
+	Position, Remarks                                        string
 }
 type Store interface {
 	List(context.Context, Filter) ([]Employee, int64, error)
@@ -64,6 +104,19 @@ type Store interface {
 	EmployeeFile(context.Context, int64) (EmployeeFile, error)
 	Transfers(context.Context, RecordFilter) ([]Transfer, int64, error)
 	Dimissions(context.Context, RecordFilter) ([]Dimission, int64, error)
+	Rewards(context.Context, RewardFilter) ([]RewardPunishment, int64, error)
+	CreateReward(context.Context, RewardInput) (RewardPunishment, error)
+	UpdateReward(context.Context, int64, RewardInput) error
+	DeleteReward(context.Context, int64) error
+	Cares(context.Context, CareFilter) ([]Care, int64, error)
+	CreateCare(context.Context, CareInput) (Care, error)
+	UpdateCare(context.Context, int64, CareInput) error
+	DeleteCare(context.Context, int64) error
+	Contracts(context.Context, RecordFilter) ([]Contract, int64, error)
+	Contract(context.Context, int64) (Contract, error)
+	CreateContract(context.Context, ContractInput) (Contract, error)
+	UpdateContract(context.Context, int64, ContractInput) error
+	DeleteContract(context.Context, int64) error
 }
 type Authorizer interface {
 	Require(string, http.Handler) http.Handler
