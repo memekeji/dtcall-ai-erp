@@ -1613,6 +1613,198 @@ class CampaignMember(CRMTimeStampedModel):
         ]
 
 
+class PriceBook(CRMTimeStampedModel):
+    name = models.CharField(max_length=255, verbose_name='价目表名称')
+    currency = models.CharField(max_length=3, default='CNY', verbose_name='币种')
+    segment = models.CharField(max_length=100, blank=True, default='', verbose_name='适用客户分层')
+    valid_from = models.DateField(null=True, blank=True, verbose_name='生效日')
+    valid_until = models.DateField(null=True, blank=True, verbose_name='失效日')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_price_books', verbose_name='创建人')
+
+    class Meta:
+        db_table = 'crm_price_book'
+        verbose_name = 'CPQ价目表'
+        verbose_name_plural = verbose_name
+        ordering = ['name', 'id']
+        constraints = [models.CheckConstraint(condition=models.Q(valid_until__isnull=True) | models.Q(valid_from__isnull=True) | models.Q(valid_until__gte=models.F('valid_from')), name='crm_price_book_valid_range')]
+
+
+class PriceBookEntry(CRMTimeStampedModel):
+    price_book = models.ForeignKey('crm.PriceBook', on_delete=models.CASCADE, related_name='entries', verbose_name='价目表')
+    product = models.ForeignKey('contract.Product', on_delete=models.PROTECT, related_name='crm_price_book_entries', verbose_name='产品')
+    list_price = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='目录价')
+    floor_price = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='底价')
+    max_discount_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='免审批最大折扣率')
+
+    class Meta:
+        db_table = 'crm_price_book_entry'
+        verbose_name = 'CPQ价目表条目'
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(fields=['price_book', 'product'], condition=models.Q(deleted_at__isnull=True), name='crm_price_book_product_active_uniq'),
+            models.CheckConstraint(condition=models.Q(list_price__gte=0) & models.Q(floor_price__gte=0) & models.Q(list_price__gte=models.F('floor_price')), name='crm_price_book_entry_price_range'),
+            models.CheckConstraint(condition=models.Q(max_discount_rate__gte=0) & models.Q(max_discount_rate__lte=100), name='crm_price_book_entry_discount_range'),
+        ]
+
+
+class CPQApprovalPolicy(CRMTimeStampedModel):
+    name = models.CharField(max_length=255, verbose_name='审批策略名称')
+    min_discount_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='触发折扣率')
+    min_margin_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='最低毛利率')
+    approver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_cpq_approval_policies', verbose_name='审批人')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+
+    class Meta:
+        db_table = 'crm_cpq_approval_policy'
+        verbose_name = 'CPQ审批策略'
+        verbose_name_plural = verbose_name
+        constraints = [models.CheckConstraint(condition=models.Q(min_discount_rate__gte=0) & models.Q(min_discount_rate__lte=100) & models.Q(min_margin_rate__gte=0) & models.Q(min_margin_rate__lte=100), name='crm_cpq_policy_rate_range')]
+
+
+class CPQApproval(CRMTimeStampedModel):
+    STATUS_CHOICES = (('pending', '待审批'), ('approved', '已批准'), ('rejected', '已拒绝'), ('cancelled', '已取消'))
+    quote = models.ForeignKey('crm.Quote', on_delete=models.CASCADE, related_name='cpq_approvals', verbose_name='报价单')
+    policy = models.ForeignKey('crm.CPQApprovalPolicy', on_delete=models.PROTECT, related_name='approvals', verbose_name='审批策略')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    reason = models.TextField(blank=True, default='', verbose_name='触发原因')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_cpq_decisions', verbose_name='审批人')
+    decided_at = models.DateTimeField(null=True, blank=True, verbose_name='审批时间')
+
+    class Meta:
+        db_table = 'crm_cpq_approval'
+        verbose_name = 'CPQ报价审批'
+        verbose_name_plural = verbose_name
+        constraints = [models.UniqueConstraint(fields=['quote', 'policy'], condition=models.Q(deleted_at__isnull=True), name='crm_cpq_quote_policy_active_uniq')]
+
+
+class SalesTerritory(CRMTimeStampedModel):
+    name = models.CharField(max_length=255, verbose_name='区域名称')
+    code = models.CharField(max_length=100, unique=True, verbose_name='区域编码')
+    parent = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='children', verbose_name='上级区域')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_territories', verbose_name='区域负责人')
+    rule = models.JSONField(default=dict, blank=True, verbose_name='分配规则')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+
+    class Meta:
+        db_table = 'crm_sales_territory'
+        verbose_name = '销售区域'
+        verbose_name_plural = verbose_name
+        ordering = ['code', 'id']
+
+
+class SalesQuota(CRMTimeStampedModel):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='crm_quotas', verbose_name='销售人员')
+    territory = models.ForeignKey('crm.SalesTerritory', on_delete=models.PROTECT, null=True, blank=True, related_name='quotas', verbose_name='销售区域')
+    period_start = models.DateField(verbose_name='周期开始')
+    period_end = models.DateField(verbose_name='周期结束')
+    target_amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='目标金额')
+    attained_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='已达成金额')
+    committed_amount = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), verbose_name='承诺金额')
+
+    class Meta:
+        db_table = 'crm_sales_quota'
+        verbose_name = '销售配额'
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(fields=['owner', 'territory', 'period_start', 'period_end'], condition=models.Q(deleted_at__isnull=True), name='crm_quota_active_period_uniq'),
+            models.CheckConstraint(condition=models.Q(period_end__gte=models.F('period_start')), name='crm_quota_period_range'),
+            models.CheckConstraint(condition=models.Q(target_amount__gte=0) & models.Q(attained_amount__gte=0) & models.Q(committed_amount__gte=0), name='crm_quota_amount_nonnegative'),
+        ]
+
+
+class PartnerAccount(CRMTimeStampedModel):
+    PARTNER_TYPES = (('reseller', '经销商'), ('referral', '推荐伙伴'), ('implementation', '实施伙伴'), ('technology', '技术伙伴'))
+    name = models.CharField(max_length=255, verbose_name='伙伴名称')
+    partner_type = models.CharField(max_length=30, choices=PARTNER_TYPES, verbose_name='伙伴类型')
+    tier = models.CharField(max_length=50, blank=True, default='', verbose_name='伙伴等级')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_partner_accounts', verbose_name='负责人')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_partner_accounts', verbose_name='关联客户')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+
+    class Meta:
+        db_table = 'crm_partner_account'
+        verbose_name = '合作伙伴'
+        verbose_name_plural = verbose_name
+
+
+class PartnerReferral(CRMTimeStampedModel):
+    STATUS_CHOICES = (('registered', '已注册'), ('accepted', '已接受'), ('rejected', '已拒绝'), ('won', '已赢单'), ('lost', '已输单'))
+    partner = models.ForeignKey('crm.PartnerAccount', on_delete=models.PROTECT, related_name='referrals', verbose_name='合作伙伴')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT, related_name='crm_partner_referrals', verbose_name='客户')
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.SET_NULL, null=True, blank=True, related_name='partner_referrals', verbose_name='商机')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='registered', verbose_name='状态')
+    referral_fee_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name='分佣比例')
+    registered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_partner_referrals_registered', verbose_name='登记人')
+
+    class Meta:
+        db_table = 'crm_partner_referral'
+        verbose_name = '伙伴报备'
+        verbose_name_plural = verbose_name
+        constraints = [models.CheckConstraint(condition=models.Q(referral_fee_rate__gte=0) & models.Q(referral_fee_rate__lte=100), name='crm_partner_referral_fee_range')]
+
+
+class CustomerPortalAccess(CRMTimeStampedModel):
+    STATUS_CHOICES = (('active', '有效'), ('revoked', '已撤销'), ('expired', '已过期'))
+    contact = models.ForeignKey('customer.Contact', on_delete=models.CASCADE, related_name='crm_portal_accesses', verbose_name='联系人')
+    token_digest = models.CharField(max_length=64, unique=True, verbose_name='访问令牌摘要')
+    scopes = models.JSONField(default=list, verbose_name='授权范围')
+    expires_at = models.DateTimeField(verbose_name='到期时间')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', verbose_name='状态')
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_portal_accesses_issued', verbose_name='签发人')
+
+    class Meta:
+        db_table = 'crm_customer_portal_access'
+        verbose_name = '客户门户访问'
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=['status', 'expires_at'], name='crm_portal_access_exp_idx')]
+
+
+class MarketingJourney(CRMTimeStampedModel):
+    STATUS_CHOICES = (('draft', '草稿'), ('active', '启用'), ('paused', '暂停'), ('completed', '已完成'))
+    name = models.CharField(max_length=255, verbose_name='旅程名称')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    entry_rule = models.JSONField(default=dict, blank=True, verbose_name='入组规则')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_marketing_journeys', verbose_name='负责人')
+
+    class Meta:
+        db_table = 'crm_marketing_journey'
+        verbose_name = '营销旅程'
+        verbose_name_plural = verbose_name
+
+
+class MarketingJourneyStep(CRMTimeStampedModel):
+    ACTION_TYPES = (('wait', '等待'), ('campaign', '营销活动'), ('task', '创建任务'), ('condition', '条件分支'))
+    journey = models.ForeignKey('crm.MarketingJourney', on_delete=models.CASCADE, related_name='steps', verbose_name='营销旅程')
+    step_no = models.PositiveIntegerField(verbose_name='步骤序号')
+    action_type = models.CharField(max_length=20, choices=ACTION_TYPES, verbose_name='动作类型')
+    config = models.JSONField(default=dict, blank=True, verbose_name='动作配置')
+    wait_days = models.PositiveIntegerField(default=0, verbose_name='等待天数')
+
+    class Meta:
+        db_table = 'crm_marketing_journey_step'
+        verbose_name = '营销旅程步骤'
+        verbose_name_plural = verbose_name
+        ordering = ['step_no', 'id']
+        constraints = [models.UniqueConstraint(fields=['journey', 'step_no'], condition=models.Q(deleted_at__isnull=True), name='crm_journey_step_active_uniq')]
+
+
+class JourneyEnrollment(CRMTimeStampedModel):
+    STATUS_CHOICES = (('active', '进行中'), ('completed', '已完成'), ('exited', '已退出'), ('suppressed', '已抑制'))
+    journey = models.ForeignKey('crm.MarketingJourney', on_delete=models.PROTECT, related_name='enrollments', verbose_name='营销旅程')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT, related_name='crm_journey_enrollments', verbose_name='客户')
+    contact = models.ForeignKey('customer.Contact', on_delete=models.SET_NULL, null=True, blank=True, related_name='crm_journey_enrollments', verbose_name='联系人')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', verbose_name='状态')
+    current_step = models.PositiveIntegerField(default=1, verbose_name='当前步骤')
+    next_action_at = models.DateTimeField(null=True, blank=True, verbose_name='下次执行时间')
+
+    class Meta:
+        db_table = 'crm_journey_enrollment'
+        verbose_name = '营销旅程入组'
+        verbose_name_plural = verbose_name
+        constraints = [models.UniqueConstraint(fields=['journey', 'customer'], condition=models.Q(deleted_at__isnull=True), name='crm_journey_customer_active_uniq')]
+
+
 class ForecastSnapshot(CRMAppendOnlyModel):
     snapshot_date = models.DateField(verbose_name='快照日期')
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='forecast_snapshots', verbose_name='商机')
