@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"net/http"
 )
 
@@ -39,6 +40,7 @@ func (authorizer PermissionAuthorizer) Require(permission string, next http.Hand
 }
 
 func writeUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
-	writeLegacyJSON(w, map[string]any{"code": 401, "msg": "登录已过期，请重新登录", "data": map[string]any{"redirect_url": "/user/login/"}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": 401, "msg": "登录已过期，请重新登录", "data": map[string]any{"redirect_url": "/user/login/"}})
 }

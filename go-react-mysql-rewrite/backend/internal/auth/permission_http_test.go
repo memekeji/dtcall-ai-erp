@@ -17,6 +17,9 @@ func TestPermissionAuthorizerRequiresDjangoSessionAndLegacyPermission(t *testing
 	if unauthenticated.Code != http.StatusUnauthorized {
 		t.Fatalf("missing Django session must be rejected, got %d", unauthenticated.Code)
 	}
+	if unauthenticated.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("unauthenticated legacy API response must be JSON, got %q", unauthenticated.Header().Get("Content-Type"))
+	}
 
 	allowedRequest := httptest.NewRequest(http.MethodPost, "/position/add/", nil)
 	allowedRequest.AddCookie(&http.Cookie{Name: LegacySessionCookieName, Value: "session-123"})
