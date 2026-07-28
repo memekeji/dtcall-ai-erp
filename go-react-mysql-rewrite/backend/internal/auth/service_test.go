@@ -22,7 +22,7 @@ func (repo fakeCredentialRepository) FindByUsername(ctx context.Context, usernam
 
 func TestAuthenticateAcceptsActiveLegacyUser(t *testing.T) {
 	service := NewService(fakeCredentialRepository{
-		user: UserCredential{ID: 1, Username: "admin", Name: "管理员", PasswordHash: testDjangoHash, Status: UserStatusActive},
+		user: UserCredential{ID: 1, Username: "admin", Name: "管理员", PasswordHash: testDjangoHash, DjangoPasswordHash: "django-auth-password-hash", Status: UserStatusActive},
 	})
 
 	result, err := service.Authenticate(context.Background(), "admin", "secret-pass")
@@ -34,6 +34,9 @@ func TestAuthenticateAcceptsActiveLegacyUser(t *testing.T) {
 	}
 	if result.RedirectURL != "/home/main/" {
 		t.Fatalf("expected legacy redirect url, got %q", result.RedirectURL)
+	}
+	if result.DjangoPasswordHash != "django-auth-password-hash" {
+		t.Fatalf("expected Django auth password hash for session compatibility, got %q", result.DjangoPasswordHash)
 	}
 }
 

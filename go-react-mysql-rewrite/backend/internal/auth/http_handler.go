@@ -16,15 +16,18 @@ type CaptchaVerifier interface {
 }
 
 type LoginGuard interface {
-	Check(ctx context.Context, clientIP string, username string) (bool, string)
-	Record(ctx context.Context, clientIP string, username string, authenticated bool)
+	Check(ctx context.Context, clientIP string, username string) (LoginGuardDecision, error)
+	Record(ctx context.Context, clientIP string, username string, authenticated bool) (LoginGuardDecision, error)
 }
 
 type LoginSubmitOption func(*loginSubmitOptions)
 
 type loginSubmitOptions struct {
-	captchaVerifier CaptchaVerifier
-	loginGuard      LoginGuard
+	captchaVerifier     CaptchaVerifier
+	loginGuard          LoginGuard
+	sessionIssuer       LegacySessionIssuer
+	sessionCookieSecure bool
+	auditLogger         LoginAuditLogger
 }
 
 func WithCaptchaVerifier(verifier CaptchaVerifier) LoginSubmitOption {
@@ -36,6 +39,24 @@ func WithCaptchaVerifier(verifier CaptchaVerifier) LoginSubmitOption {
 func WithLoginGuard(guard LoginGuard) LoginSubmitOption {
 	return func(options *loginSubmitOptions) {
 		options.loginGuard = guard
+	}
+}
+
+func WithLegacySessionIssuer(issuer LegacySessionIssuer) LoginSubmitOption {
+	return func(options *loginSubmitOptions) {
+		options.sessionIssuer = issuer
+	}
+}
+
+func WithLegacySessionCookieSecure(secure bool) LoginSubmitOption {
+	return func(options *loginSubmitOptions) {
+		options.sessionCookieSecure = secure
+	}
+}
+
+func WithLoginAuditLogger(logger LoginAuditLogger) LoginSubmitOption {
+	return func(options *loginSubmitOptions) {
+		options.auditLogger = logger
 	}
 }
 
@@ -70,9 +91,13 @@ func NewLoginSubmitHandler(authenticator Authenticator, opts ...LoginSubmitOptio
 
 		clientIP := clientIP(r)
 		if options.loginGuard != nil {
-			allowed, message := options.loginGuard.Check(r.Context(), clientIP, username)
-			if !allowed {
-				writeLegacyJSON(w, map[string]any{"code": 1, "msg": message})
+			decision, err := options.loginGuard.Check(r.Context(), clientIP, username)
+			if err != nil {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": "登录失败，请稍后重试"})
+				return
+			}
+			if !decision.Allowed {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": decision.Message})
 				return
 			}
 		}
@@ -83,11 +108,51 @@ func NewLoginSubmitHandler(authenticator Authenticator, opts ...LoginSubmitOptio
 			return
 		}
 		if options.loginGuard != nil {
-			options.loginGuard.Record(r.Context(), clientIP, username, result.Authenticated)
+			decision, err := options.loginGuard.Record(r.Context(), clientIP, username, result.Authenticated)
+			if err != nil {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": "登录失败，请稍后重试"})
+				return
+			}
+			if !decision.Allowed {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": decision.Message})
+				return
+			}
 		}
 		if !result.Authenticated {
 			writeLegacyJSON(w, map[string]any{"code": 1, "msg": "用户名或密码错误"})
 			return
+		}
+
+		if options.sessionIssuer != nil {
+			session, err := options.sessionIssuer.Issue(r.Context(), result)
+			if err != nil {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": "登录失败，请稍后重试"})
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name:     LegacySessionCookieName,
+				Value:    session.ID,
+				Path:     "/",
+				MaxAge:   LegacySessionMaxAge,
+				HttpOnly: true,
+				Secure:   options.sessionCookieSecure,
+				SameSite: http.SameSiteLaxMode,
+			})
+		}
+
+		if options.auditLogger != nil {
+			err := options.auditLogger.LogLogin(r.Context(), LoginAuditRecord{
+				AdminID:   result.UserID,
+				Username:  result.Username,
+				Title:     "用户登录",
+				Content:   "用户 " + result.Name + " 登录系统",
+				IP:        clientIP,
+				UserAgent: r.UserAgent(),
+			})
+			if err != nil {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": "登录失败，请稍后重试"})
+				return
+			}
 		}
 
 		writeLegacyJSON(w, map[string]any{

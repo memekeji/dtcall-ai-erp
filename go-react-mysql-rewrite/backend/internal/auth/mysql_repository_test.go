@@ -46,7 +46,7 @@ func (row fakeRow) Scan(dest ...any) error {
 
 func TestMySQLCredentialRepositoryFindByUsernameReadsLegacyAdminTable(t *testing.T) {
 	db := &fakeQueryRowDB{
-		row: fakeRow{values: []any{int64(7), "admin", "管理员", testDjangoHash, UserStatusActive}},
+		row: fakeRow{values: []any{int64(7), "admin", "管理员", testDjangoHash, "django-auth-password-hash", UserStatusActive}},
 	}
 	repository := NewMySQLCredentialRepository(db)
 
@@ -55,11 +55,11 @@ func TestMySQLCredentialRepositoryFindByUsernameReadsLegacyAdminTable(t *testing
 		t.Fatalf("find user: %v", err)
 	}
 
-	if user.ID != 7 || user.Username != "admin" || user.Name != "管理员" || user.PasswordHash != testDjangoHash {
+	if user.ID != 7 || user.Username != "admin" || user.Name != "管理员" || user.PasswordHash != testDjangoHash || user.DjangoPasswordHash != "django-auth-password-hash" {
 		t.Fatalf("unexpected user credential: %#v", user)
 	}
-	if !strings.Contains(db.query, "FROM mimu_admin") || !strings.Contains(db.query, "pwd") {
-		t.Fatalf("query must read legacy mimu_admin pwd column, got %q", db.query)
+	if !strings.Contains(db.query, "FROM mimu_admin") || !strings.Contains(db.query, "pwd") || !strings.Contains(db.query, "password") {
+		t.Fatalf("query must read legacy mimu_admin pwd and Django password columns, got %q", db.query)
 	}
 	if len(db.args) != 1 || db.args[0] != "admin" {
 		t.Fatalf("expected username query arg, got %#v", db.args)

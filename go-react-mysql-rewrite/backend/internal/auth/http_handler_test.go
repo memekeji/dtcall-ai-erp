@@ -37,14 +37,15 @@ type fakeLoginGuard struct {
 	recordCalls       int
 }
 
-func (guard *fakeLoginGuard) Check(ctx context.Context, clientIP string, username string) (bool, string) {
-	return guard.allowed, guard.message
+func (guard *fakeLoginGuard) Check(ctx context.Context, clientIP string, username string) (LoginGuardDecision, error) {
+	return LoginGuardDecision{Allowed: guard.allowed, Message: guard.message}, nil
 }
 
-func (guard *fakeLoginGuard) Record(ctx context.Context, clientIP string, username string, authenticated bool) {
+func (guard *fakeLoginGuard) Record(ctx context.Context, clientIP string, username string, authenticated bool) (LoginGuardDecision, error) {
 	guard.recordedUsername = username
 	guard.recordedSucceeded = authenticated
 	guard.recordCalls++
+	return LoginGuardDecision{Allowed: true}, nil
 }
 
 func TestLoginSubmitHandlerHonorsLoginGuardLock(t *testing.T) {

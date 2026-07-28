@@ -15,6 +15,7 @@ import (
 	"dtcall-rewrite/backend/internal/platform/db"
 	"dtcall-rewrite/backend/internal/platform/httpserver"
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -26,13 +27,33 @@ func main() {
 		os.Exit(1)
 	}
 	defer mysqlDB.Close()
+	redisClient := redis.NewClient(&redis.Options{
+		Addr:     cfg.RedisAddr(),
+		Password: cfg.RedisPassword,
+		DB:       cfg.RedisDB,
+	})
+	defer redisClient.Close()
 
 	credentialRepository := auth.NewMySQLCredentialRepositoryFromDB(mysqlDB)
 	authService := auth.NewService(credentialRepository)
+	captchaVerifier := auth.NewMySQLCaptchaVerifierFromDB(mysqlDB)
+	redisStore := auth.NewRedisLoginGuardStore(redisClient)
+	loginGuard := auth.NewRedisLoginGuard(redisStore)
+	sessionIssuer := auth.NewDjangoRedisSessionIssuer(redisStore, cfg.DjangoSecretKey)
+	auditLogger := auth.NewMySQLLoginAuditLoggerFromDB(mysqlDB)
 
 	server := &http.Server{
-		Addr:              cfg.HTTPAddr(),
-		Handler:           httpserver.NewRouter(cfg, httpserver.WithLoginSubmitHandler(auth.NewLoginSubmitHandler(authService))),
+		Addr: cfg.HTTPAddr(),
+		Handler: httpserver.NewRouter(cfg, httpserver.WithLoginSubmitHandler(
+			auth.NewLoginSubmitHandler(
+				authService,
+				auth.WithCaptchaVerifier(captchaVerifier),
+				auth.WithLoginGuard(loginGuard),
+				auth.WithLegacySessionIssuer(sessionIssuer),
+				auth.WithLegacySessionCookieSecure(cfg.SessionCookieSecure),
+				auth.WithLoginAuditLogger(auditLogger),
+			),
+		)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

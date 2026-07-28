@@ -17,11 +17,12 @@ const (
 var ErrUserNotFound = errors.New("user not found")
 
 type UserCredential struct {
-	ID           int64
-	Username     string
-	Name         string
-	PasswordHash string
-	Status       int
+	ID                 int64
+	Username           string
+	Name               string
+	PasswordHash       string
+	DjangoPasswordHash string
+	Status             int
 }
 
 type CredentialRepository interface {
@@ -33,11 +34,12 @@ type Service struct {
 }
 
 type AuthenticateResult struct {
-	Authenticated bool
-	UserID        int64
-	Username      string
-	Name          string
-	RedirectURL   string
+	Authenticated      bool
+	UserID             int64
+	Username           string
+	Name               string
+	DjangoPasswordHash string
+	RedirectURL        string
 }
 
 func NewService(repository CredentialRepository) Service {
@@ -65,10 +67,11 @@ func (service Service) Authenticate(ctx context.Context, username string, plainP
 	}
 
 	return AuthenticateResult{
-		Authenticated: true,
-		UserID:        user.ID,
-		Username:      user.Username,
-		Name:          user.Name,
-		RedirectURL:   "/home/main/",
+		Authenticated:      true,
+		UserID:             user.ID,
+		Username:           user.Username,
+		Name:               user.Name,
+		DjangoPasswordHash: user.DjangoPasswordHash,
+		RedirectURL:        "/home/main/",
 	}, nil
 }

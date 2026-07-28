@@ -36,7 +36,7 @@ func (adapter sqlDBAdapter) QueryRowContext(ctx context.Context, query string, a
 
 func (repository MySQLCredentialRepository) FindByUsername(ctx context.Context, username string) (UserCredential, error) {
 	const query = `
-SELECT id, username, name, pwd, status
+SELECT id, username, name, pwd, password, status
 FROM mimu_admin
 WHERE username = ?
 LIMIT 1`
@@ -47,6 +47,7 @@ LIMIT 1`
 		&credential.Username,
 		&credential.Name,
 		&credential.PasswordHash,
+		&credential.DjangoPasswordHash,
 		&credential.Status,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
