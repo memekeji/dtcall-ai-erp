@@ -3,6 +3,7 @@ import { AppShell, type AppPage } from "../shared/layout/AppShell";
 import { Dashboard } from "../modules/home/Dashboard";
 import { AdminConsole } from "../modules/admin/AdminConsole";
 import { StorageConsole } from "../modules/storage/StorageConsole";
+import { EnterpriseConsole } from "../modules/enterprise/EnterpriseConsole";
 
 export function App() {
   const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
@@ -15,7 +16,7 @@ export function App() {
 
   return (
     <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
-      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : <AdminConsole page={page} />}
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }

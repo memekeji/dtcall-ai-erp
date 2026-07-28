@@ -14,6 +14,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
+	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
@@ -74,6 +75,7 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	enterpriseHandler := enterprise.NewHandler(enterprise.NewMySQLStore(mysqlDB), enterprise.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	menuHandler := menu.NewHandler(
 		menu.NewMySQLStore(mysqlDB),
 		menu.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
@@ -111,6 +113,7 @@ func main() {
 			httpserver.WithRoleHandler(roleHandler),
 			httpserver.WithDepartmentHandler(departmentHandler),
 			httpserver.WithEmployeeHandler(employeeHandler),
+			httpserver.WithEnterpriseHandler(enterpriseHandler),
 			httpserver.WithMenuHandler(menuHandler),
 			httpserver.WithOperationLogHandler(operationLogHandler),
 			httpserver.WithHomeHandler(homeHandler),

@@ -1,11 +1,21 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
 describe("App", () => {
   afterEach(() => {
+    cleanup();
     window.location.hash = "";
     vi.unstubAllGlobals();
+  });
+
+  it("renders the enterprise management page for the enterprise hash", async () => {
+    window.location.hash = "#enterprise";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ code: 0, data: [] }) }));
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "企业管理" })).toBeInTheDocument();
   });
 
   it("renders the storage configuration page for the storage hash", async () => {

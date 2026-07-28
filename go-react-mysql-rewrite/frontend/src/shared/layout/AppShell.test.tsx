@@ -7,5 +7,6 @@ describe("AppShell", () => {
     render(<AppShell page="home" onNavigate={() => undefined}><div>content</div></AppShell>);
 
     expect(screen.getByRole("button", { name: "存储配置" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "企业信息" })).toBeInTheDocument();
   });
 });

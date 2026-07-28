@@ -410,6 +410,22 @@ textarea {
   font-size: 12px;
 }
 
+.enterprise-toolbar {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  background: var(--surface);
+  color: var(--muted);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.enterprise-table { min-height: 360px; }
+.enterprise-dialog { width: min(760px, 100%); }
+
 .storage-list { display: grid; gap: 10px; margin-top: 10px; }
 .storage-item {
   border: 1px solid var(--line);
@@ -453,7 +469,7 @@ textarea {
   }
 
   .app-brand { display: none; }
-  .app-nav { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin: 0; }
+  .app-nav { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin: 0; }
   .app-nav button { display: grid; place-items: center; gap: 1px; height: 46px; padding: 3px 1px; font-size: 10px; text-align: center; }
   .app-nav button svg { width: 15px; height: 15px; }
 
