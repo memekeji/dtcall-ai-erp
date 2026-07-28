@@ -24,9 +24,34 @@ func NewHandler(s Store, opts ...Option) Handler {
 func (h Handler) Register(m *http.ServeMux) {
 	h.reg(m, "GET /system/storage/", "user.view_storage_config", h.list)
 	h.reg(m, "POST /system/storage/add/", "user.add_storage_config", h.save)
-	h.reg(m, "POST /system/storage/{id}/set_default/", "user.change_storage_config", h.setDefault)
-	h.reg(m, "POST /system/storage/{id}/toggle_status/", "user.change_storage_config", h.setStatus)
-	h.reg(m, "POST /system/storage/{id}/delete/", "user.delete_storage_config", h.delete)
+	m.HandleFunc("POST /system/storage/{rest...}", h.action)
+}
+func (h Handler) action(w http.ResponseWriter, r *http.Request) {
+	p := strings.Split(strings.Trim(r.PathValue("rest"), "/"), "/")
+	if len(p) != 2 {
+		http.NotFound(w, r)
+		return
+	}
+	r.SetPathValue("id", p[0])
+	var f http.HandlerFunc
+	perm := "user.change_storage_config"
+	switch p[1] {
+	case "set_default":
+		f = h.setDefault
+	case "toggle_status":
+		f = h.setStatus
+	case "delete":
+		f = h.delete
+		perm = "user.delete_storage_config"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if h.auth != nil {
+		h.auth.Require(perm, f).ServeHTTP(w, r)
+		return
+	}
+	f(w, r)
 }
 func (h Handler) id(r *http.Request) (int64, bool) {
 	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
