@@ -45,8 +45,46 @@ func (s MySQLStore) Save(ctx context.Context, v StorageConfig) (StorageConfig, e
 	v.ID, _ = r.LastInsertId()
 	return v, tx.Commit()
 }
-func (s MySQLStore) SetDefault(context.Context, int64) error        { return nil }
-func (s MySQLStore) SetStatus(context.Context, int64, string) error { return nil }
-func (s MySQLStore) Delete(context.Context, int64) error            { return nil }
+func (s MySQLStore) SetDefault(ctx context.Context, id int64) error {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, "UPDATE system_storage_config SET is_default=0 WHERE is_default=1"); e != nil {
+		return e
+	}
+	r, e := tx.ExecContext(ctx, "UPDATE system_storage_config SET is_default=1,updated_at=NOW() WHERE id=?", id)
+	if e != nil {
+		return e
+	}
+	n, _ := r.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
+}
+func (s MySQLStore) SetStatus(ctx context.Context, id int64, status string) error {
+	r, e := s.db.ExecContext(ctx, "UPDATE system_storage_config SET status=?,updated_at=NOW() WHERE id=?", status, id)
+	if e != nil {
+		return e
+	}
+	n, _ := r.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+func (s MySQLStore) Delete(ctx context.Context, id int64) error {
+	r, e := s.db.ExecContext(ctx, "DELETE FROM system_storage_config WHERE id=?", id)
+	if e != nil {
+		return e
+	}
+	n, _ := r.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
 
 var _ Store = MySQLStore{}
