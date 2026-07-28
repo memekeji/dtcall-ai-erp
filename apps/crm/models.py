@@ -1409,6 +1409,37 @@ class CustomerMergeRecord(CRMAppendOnlyModel):
         ordering = ['-merged_at', '-id']
 
 
+class DataExportAudit(CRMAppendOnlyModel):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_export_audits', verbose_name='导出人',
+    )
+    resource = models.CharField(max_length=100, verbose_name='资源类型')
+    purpose = models.CharField(max_length=255, verbose_name='导出用途')
+    filter_summary = models.JSONField(default=dict, blank=True, verbose_name='筛选摘要')
+    row_count = models.PositiveIntegerField(default=0, verbose_name='导出行数')
+    masked = models.BooleanField(default=True, verbose_name='是否脱敏')
+    sensitivity = models.CharField(max_length=20, default='standard', verbose_name='敏感级别')
+    request_id = models.CharField(max_length=100, blank=True, default='', verbose_name='请求标识')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'crm_data_export_audit'
+        verbose_name = 'CRM数据导出审计'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['resource', 'created_at'], name='crm_export_resource_idx')]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(row_count__gte=0),
+                name='crm_export_row_count_nonnegative',
+            ),
+        ]
+        permissions = [
+            ('export_sensitive_customer', '导出客户敏感字段'),
+        ]
+
+
 class ForecastSnapshot(CRMAppendOnlyModel):
     snapshot_date = models.DateField(verbose_name='快照日期')
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='forecast_snapshots', verbose_name='商机')

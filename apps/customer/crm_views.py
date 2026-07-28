@@ -3,10 +3,10 @@ import json
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
@@ -56,6 +56,7 @@ from .crm.services import (
     transition_opportunity,
 )
 from .crm.customer_merge import merge_customers
+from .crm.secure_export import export_customers_csv
 from .crm_forms import LeadForm, QuoteForm
 
 
@@ -651,6 +652,26 @@ def crm_customer_merge(request, pk):
             'relation_counts': record.relation_counts,
         },
     })
+
+
+@login_required
+@require_GET
+def crm_customer_export(request):
+    try:
+        content, audit = export_customers_csv(
+            user=request.user,
+            purpose=request.GET.get('purpose', ''),
+            reveal_sensitive=request.GET.get('reveal_sensitive') == '1',
+            request_id=request.headers.get('X-Request-ID', ''),
+        )
+    except ValidationError as exc:
+        return _json_error(str(exc))
+    except PermissionDenied:
+        return _json_error('无权导出客户敏感字段', status=403)
+    response = HttpResponse(content, content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = 'attachment; filename="crm-customers.csv"'
+    response['X-CRM-Export-Audit-ID'] = str(audit.id)
+    return response
 
 
 @login_required
