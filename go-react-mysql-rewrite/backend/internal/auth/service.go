@@ -35,6 +35,9 @@ type Service struct {
 type AuthenticateResult struct {
 	Authenticated bool
 	UserID        int64
+	Username      string
+	Name          string
+	RedirectURL   string
 }
 
 func NewService(repository CredentialRepository) Service {
@@ -61,5 +64,11 @@ func (service Service) Authenticate(ctx context.Context, username string, plainP
 		return AuthenticateResult{}, nil
 	}
 
-	return AuthenticateResult{Authenticated: true, UserID: user.ID}, nil
+	return AuthenticateResult{
+		Authenticated: true,
+		UserID:        user.ID,
+		Username:      user.Username,
+		Name:          user.Name,
+		RedirectURL:   "/home/main/",
+	}, nil
 }
