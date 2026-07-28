@@ -1440,6 +1440,108 @@ class DataExportAudit(CRMAppendOnlyModel):
         ]
 
 
+class MarketingCampaign(CRMTimeStampedModel):
+    CHANNEL_CHOICES = (
+        ('email', '邮件'), ('sms', '短信'), ('wecom', '企业微信'),
+        ('webhook', 'Webhook'), ('phone', '电话'),
+    )
+    STATUS_CHOICES = (
+        ('draft', '草稿'), ('active', '进行中'),
+        ('paused', '已暂停'), ('completed', '已完成'),
+    )
+
+    name = models.CharField(max_length=255, verbose_name='活动名称')
+    objective = models.CharField(max_length=255, blank=True, default='', verbose_name='活动目标')
+    channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, verbose_name='渠道')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    content_template = models.TextField(verbose_name='内容模板')
+    audience_filter = models.JSONField(default=dict, blank=True, verbose_name='受众筛选')
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_marketing_campaigns', verbose_name='负责人',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_created_campaigns', verbose_name='创建人',
+    )
+
+    class Meta:
+        db_table = 'crm_marketing_campaign'
+        verbose_name = '营销活动'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at', '-id']
+
+
+class ContactChannelPreference(CRMAppendOnlyModel):
+    STATUS_CHOICES = (
+        ('opted_in', '已订阅'), ('opted_out', '已退订'), ('blocked', '已阻止'),
+    )
+
+    contact = models.ForeignKey(
+        'customer.Contact', on_delete=models.PROTECT,
+        related_name='crm_channel_preferences', verbose_name='联系人',
+    )
+    channel = models.CharField(
+        max_length=20, choices=MarketingCampaign.CHANNEL_CHOICES, verbose_name='渠道'
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, verbose_name='状态')
+    reason = models.CharField(max_length=255, blank=True, default='', verbose_name='原因')
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_contact_preferences', verbose_name='操作人',
+    )
+    changed_at = models.DateTimeField(auto_now_add=True, verbose_name='变更时间')
+
+    class Meta:
+        db_table = 'crm_contact_channel_preference'
+        verbose_name = '联系人渠道偏好'
+        verbose_name_plural = verbose_name
+        ordering = ['-changed_at', '-id']
+        indexes = [
+            models.Index(fields=['contact', 'channel', 'changed_at'], name='crm_contact_pref_idx'),
+        ]
+
+
+class CampaignMember(CRMTimeStampedModel):
+    STATUS_CHOICES = (
+        ('pending', '待处理'), ('suppressed', '已抑制'), ('queued', '待发送'),
+        ('sent', '已发送'), ('delivered', '已送达'), ('failed', '失败'),
+        ('responded', '已响应'),
+    )
+
+    campaign = models.ForeignKey(
+        'crm.MarketingCampaign', on_delete=models.CASCADE,
+        related_name='members', verbose_name='营销活动',
+    )
+    customer = models.ForeignKey(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='crm_campaign_memberships', verbose_name='客户',
+    )
+    contact = models.ForeignKey(
+        'customer.Contact', on_delete=models.PROTECT,
+        related_name='crm_campaign_memberships', verbose_name='联系人',
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    suppression_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='抑制原因')
+    provider_message_id = models.CharField(max_length=255, blank=True, default='', verbose_name='渠道消息ID')
+    queued_at = models.DateTimeField(null=True, blank=True, verbose_name='排队时间')
+    sent_at = models.DateTimeField(null=True, blank=True, verbose_name='发送时间')
+    delivered_at = models.DateTimeField(null=True, blank=True, verbose_name='送达时间')
+    last_error = models.TextField(blank=True, default='', verbose_name='最后错误')
+
+    class Meta:
+        db_table = 'crm_campaign_member'
+        verbose_name = '营销活动成员'
+        verbose_name_plural = verbose_name
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['campaign', 'contact'], condition=models.Q(deleted_at__isnull=True),
+                name='crm_campaign_contact_active_uniq',
+            ),
+        ]
+
+
 class ForecastSnapshot(CRMAppendOnlyModel):
     snapshot_date = models.DateField(verbose_name='快照日期')
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='forecast_snapshots', verbose_name='商机')
