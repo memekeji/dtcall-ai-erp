@@ -1,6 +1,7 @@
 from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -615,6 +616,7 @@ class PublicPoolImportTests(QualificationFixtureMixin, TestCase):
         self.assertGreaterEqual(Contact._meta.get_field("phone").max_length, 100)
 
 
+@skipUnless(connection.vendor == 'postgresql', '需要 PostgreSQL 行锁与并发连接语义')
 class PublicPoolConcurrencyTests(QualificationFixtureMixin, TransactionTestCase):
     reset_sequences = True
 

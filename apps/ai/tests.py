@@ -13903,7 +13903,7 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         )
         follow_record = SimpleNamespace(
             follow_type='call',
-            follow_content='客户关注交付周期',
+            content='客户关注交付周期',
             follow_time=None,
             next_follow_time=None,
             follow_user=SimpleNamespace(username='sales'),
@@ -13911,7 +13911,7 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         follow_queryset = MagicMock()
         follow_queryset.order_by.return_value.__getitem__.return_value = [follow_record]
 
-        with patch('apps.customer.ai_views.Customer.objects.get', return_value=customer), \
+        with patch('apps.customer.ai_views.get_scoped_customer', return_value=customer), \
                 patch('apps.customer.ai_views.Contact.objects.filter', return_value=[contact]), \
                 patch('apps.customer.ai_views.FollowRecord.objects.filter', return_value=follow_queryset), \
                 patch('apps.customer.ai_views.default_customer_analysis_tool.generate_customer_profile') as profile:
