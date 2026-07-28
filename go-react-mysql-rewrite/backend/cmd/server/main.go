@@ -14,6 +14,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/menu"
+	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/platform/config"
@@ -70,6 +71,7 @@ func main() {
 		}),
 	)
 	menuHandler := menu.NewHandler(menu.NewMySQLStore(mysqlDB), menu.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	operationLogHandler := operationlog.NewHandler(operationlog.NewMySQLStore(mysqlDB), operationlog.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -95,6 +97,7 @@ func main() {
 			httpserver.WithDepartmentHandler(departmentHandler),
 			httpserver.WithEmployeeHandler(employeeHandler),
 			httpserver.WithMenuHandler(menuHandler),
+			httpserver.WithOperationLogHandler(operationLogHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
