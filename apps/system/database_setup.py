@@ -1,6 +1,8 @@
 import os
 import time
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse
 
@@ -226,7 +228,15 @@ def apply_database_config(config):
 
 
 def run_base_migrations():
-    call_command('migrate', interactive=False, verbosity=1)
+    output = StringIO()
+    with redirect_stdout(output), redirect_stderr(output):
+        call_command(
+            'migrate',
+            interactive=False,
+            verbosity=0,
+            stdout=output,
+            stderr=output,
+        )
     _clear_state_cache()
     return get_database_state(force=True)
 

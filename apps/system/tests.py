@@ -221,6 +221,33 @@ class DatabaseSetupConfigValidationTests(SimpleTestCase):
             test_database_config({'ENGINE': '', 'NAME': 'dtcall'})
 
 
+class DatabaseSetupMigrationOutputTests(SimpleTestCase):
+    @patch('apps.system.database_setup.get_database_state')
+    @patch('apps.system.database_setup.call_command')
+    def test_migrations_do_not_depend_on_process_console(
+        self,
+        mock_call_command,
+        mock_get_database_state,
+    ):
+        from apps.system.database_setup import DatabaseState, run_base_migrations
+
+        class BrokenConsole:
+            def write(self, value):
+                raise OSError(22, 'Invalid argument')
+
+            def flush(self):
+                return None
+
+        mock_call_command.side_effect = lambda *args, **kwargs: print('migration output')
+        expected_state = DatabaseState(can_connect=True, has_tables=True)
+        mock_get_database_state.return_value = expected_state
+
+        with patch('sys.stdout', BrokenConsole()), patch('sys.stderr', BrokenConsole()):
+            state = run_base_migrations()
+
+        self.assertEqual(state, expected_state)
+
+
 class UpdateCenterPermissionTests(TestCase):
     @patch('apps.system.context_processors.cache')
     @patch('apps.system.version_service.check_for_updates')
