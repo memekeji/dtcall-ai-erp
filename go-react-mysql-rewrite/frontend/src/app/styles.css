@@ -429,6 +429,7 @@ textarea {
 .task-priority { font-size: 12px; }.priority-3 { color: #a25f20; }.priority-4 { color: var(--danger); font-weight: 700; }.task-progress { display:flex; align-items:center; gap:7px; min-width:110px; }.task-progress i { display:block; height:6px; max-width:80px; min-width:2px; background:var(--accent); border-radius:2px; }.task-progress span { color:var(--muted); font-size:12px; }
 .note-tags { display: flex; flex-wrap: wrap; gap: 4px; }.note-tags i { border-radius: 3px; background: #eef1ef; color: #58645e; font-size: 11px; font-style: normal; padding: 3px 6px; }.note-important { color: #b87613; }.note-muted { color: #b4bcb8; }.note-private { color: #a24d42; }.note-public { color: #29755d; }
 .contact-channel { display: inline-flex; align-items: center; gap: 5px; }.data-frame small.contact-channel { margin-top: 5px; }
+.record-stars { display: inline-flex; color: #b87613; }
 
 .storage-list { display: grid; gap: 10px; margin-top: 10px; }
 .storage-item {
@@ -473,7 +474,7 @@ textarea {
   }
 
   .app-brand { display: none; }
-  .app-nav { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin: 0; }
+  .app-nav { display: grid; grid-template-columns: repeat(11, 1fr); gap: 2px; margin: 0; }
   .app-nav button { display: grid; place-items: center; gap: 1px; height: 46px; padding: 3px 1px; font-size: 10px; text-align: center; }
   .app-nav button svg { width: 15px; height: 15px; }
 
