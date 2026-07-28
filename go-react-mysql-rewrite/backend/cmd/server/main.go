@@ -70,7 +70,14 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
-	menuHandler := menu.NewHandler(menu.NewMySQLStore(mysqlDB), menu.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	menuHandler := menu.NewHandler(
+		menu.NewMySQLStore(mysqlDB),
+		menu.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		menu.WithActor(func(ctx context.Context) (int64, bool) {
+			session, ok := auth.SessionFromContext(ctx)
+			return session.AdminID, ok
+		}),
+	)
 	operationLogHandler := operationlog.NewHandler(operationlog.NewMySQLStore(mysqlDB), operationlog.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{

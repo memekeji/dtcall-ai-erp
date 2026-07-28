@@ -39,6 +39,29 @@ func (s MySQLStore) Get(ctx context.Context, id int64) (Menu, error) {
 	}
 	return item, err
 }
+func (s MySQLStore) Permissions(ctx context.Context, resource string, groupID, userID int64) ([]Permission, error) {
+	selectedQuery, selectedArgs := "SELECT permission_id FROM auth_group_permissions WHERE group_id=?", []any{groupID}
+	if groupID <= 0 {
+		selectedQuery, selectedArgs = "SELECT agp.permission_id FROM auth_group_permissions agp INNER JOIN mimu_admin_groups mag ON mag.group_id=agp.group_id WHERE mag.admin_id=?", []any{userID}
+	}
+	query := `SELECT p.id,p.name,p.codename,CONCAT(ct.app_label,'.',p.codename),CASE WHEN selected.permission_id IS NULL THEN 0 ELSE 1 END FROM auth_permission p INNER JOIN django_content_type ct ON ct.id=p.content_type_id LEFT JOIN (` + selectedQuery + `) selected ON selected.permission_id=p.id WHERE ct.app_label='user' AND (p.codename=? OR p.codename LIKE ? OR p.codename LIKE ? OR p.codename LIKE ? ) ORDER BY p.id`
+	rows, err := s.db.QueryContext(ctx, query, append(selectedArgs, "view_"+resource, "add_"+resource+"%", "change_"+resource+"%", "delete_"+resource+"%")...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Permission{}
+	for rows.Next() {
+		var item Permission
+		var checked int
+		if err = rows.Scan(&item.ID, &item.Name, &item.Codename, &item.FullCodename, &checked); err != nil {
+			return nil, err
+		}
+		item.Checked = checked == 1
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
 func where(f Filter) (string, []any) {
 	terms, args := []string{}, []any{}
 	if f.Keyword != "" {

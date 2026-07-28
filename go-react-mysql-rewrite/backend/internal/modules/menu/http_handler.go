@@ -1,6 +1,7 @@
 package menu
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,11 +13,15 @@ import (
 type Handler struct {
 	store      Store
 	authorizer Authorizer
+	actor      func(context.Context) (int64, bool)
 }
 type Option func(*Handler)
 
 func WithAuthorizer(authorizer Authorizer) Option {
 	return func(h *Handler) { h.authorizer = authorizer }
+}
+func WithActor(actor func(context.Context) (int64, bool)) Option {
+	return func(h *Handler) { h.actor = actor }
 }
 func NewHandler(store Store, options ...Option) Handler {
 	h := Handler{store: store}
@@ -26,16 +31,33 @@ func NewHandler(store Store, options ...Option) Handler {
 	return h
 }
 func (h Handler) Register(mux *http.ServeMux) {
-	h.handle(mux, "GET /user/menu/", "user.view_menu", h.get)
+	h.handle(mux, "GET /user/menu/", "", h.get)
 }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
 	var handler http.Handler = next
-	if h.authorizer != nil {
+	if h.authorizer != nil && permission != "" {
 		handler = h.authorizer.Require(permission, next)
 	}
 	mux.Handle(pattern, handler)
 }
 func (h Handler) get(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/permissions/") {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.permissions(w, r, pathID(r.URL.Path)) })
+		if h.authorizer != nil {
+			h.authorizer.Require("user.config_role_permission", next).ServeHTTP(w, r)
+		} else {
+			next.ServeHTTP(w, r)
+		}
+		return
+	}
+	next := http.HandlerFunc(h.getMenu)
+	if h.authorizer != nil {
+		h.authorizer.Require("user.view_menu", next).ServeHTTP(w, r)
+	} else {
+		next.ServeHTTP(w, r)
+	}
+}
+func (h Handler) getMenu(w http.ResponseWriter, r *http.Request) {
 	if id := pathID(r.URL.Path); id > 0 {
 		h.detail(w, r, id)
 		return
@@ -50,6 +72,70 @@ func (h Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, map[string]any{"code": 200, "msg": "success", "data": map[string]any{"total": total, "items": legacyMenus(items)}})
+}
+func (h Handler) permissions(w http.ResponseWriter, r *http.Request, id int64) {
+	menu, err := h.store.Get(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		out(w, map[string]any{"code": 404, "msg": "菜单不存在"})
+		return
+	}
+	if err != nil {
+		out(w, map[string]any{"code": 500, "msg": "获取菜单权限失败"})
+		return
+	}
+	store, ok := h.store.(PermissionStore)
+	if !ok {
+		out(w, map[string]any{"code": 500, "msg": "获取菜单权限失败"})
+		return
+	}
+	groupID, _ := strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 64)
+	userID := int64(0)
+	if groupID <= 0 && h.actor != nil {
+		userID, _ = h.actor(r.Context())
+	}
+	if groupID <= 0 && userID <= 0 {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期，请重新登录"})
+		return
+	}
+	resource := menuResource(menu)
+	if resource == "" {
+		out(w, map[string]any{"code": 200, "msg": "success", "data": map[string]any{"menu_id": menu.ID, "menu_title": menu.Title, "menu_code": "", "view_permission": nil, "permissions": map[string]any{}}})
+		return
+	}
+	permissions, err := store.Permissions(r.Context(), resource, groupID, userID)
+	if err != nil {
+		out(w, map[string]any{"code": 500, "msg": "获取菜单权限失败"})
+		return
+	}
+	var view any
+	related := []map[string]any{}
+	for _, permission := range permissions {
+		item := map[string]any{"id": permission.ID, "name": permission.Name, "codename": permission.Codename, "full_codename": permission.FullCodename, "checked": permission.Checked, "category": map[bool]string{true: "页面权限", false: "操作权限"}[strings.HasPrefix(permission.Codename, "view_")]}
+		if permission.Codename == "view_"+resource {
+			view = item
+			continue
+		}
+		related = append(related, item)
+	}
+	out(w, map[string]any{"code": 200, "msg": "success", "data": map[string]any{"menu_id": menu.ID, "menu_title": menu.Title, "menu_code": resource, "view_permission": view, "permissions": map[string]any{menu.Title: related}}})
+}
+func menuResource(menu Menu) string {
+	if strings.Contains(menu.Src, "/employee") || menu.Title == "员工管理" {
+		return "employee"
+	}
+	if strings.Contains(menu.Src, "/group") || menu.Title == "角色管理" {
+		return "role"
+	}
+	if strings.Contains(menu.Src, "/department") || menu.Title == "部门管理" {
+		return "department"
+	}
+	if strings.Contains(menu.Src, "/position") || menu.Title == "岗位职称" {
+		return "position"
+	}
+	if strings.Contains(menu.Src, "/menu") || menu.Title == "菜单管理" {
+		return "menu"
+	}
+	return ""
 }
 func (h Handler) detail(w http.ResponseWriter, r *http.Request, id int64) {
 	item, err := h.store.Get(r.Context(), id)
