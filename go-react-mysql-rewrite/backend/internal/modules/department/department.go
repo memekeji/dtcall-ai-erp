@@ -9,11 +9,11 @@ import (
 var ErrNotFound = errors.New("department not found")
 
 type Department struct {
-	ID                        int64
-	Name, Code, Phone, Remark string
-	ParentID, ManagerID       int64
-	Sort, Status, Level       int
-	Active                    bool
+	ID                                                           int64
+	Name, Code, Phone, Remark, LeaderName, LeaderPhone, RolesCSV string
+	ParentID, ManagerID                                          int64
+	Sort, Status, Level                                          int
+	Active                                                       bool
 }
 type Employee struct {
 	ID                                              int64

@@ -45,7 +45,7 @@ func (s *fakeStore) Managers(context.Context, int64) ([]Employee, error)  { retu
 func (s *fakeStore) ManagerPhone(context.Context, int64) (string, error)  { return "13800000000", nil }
 
 func TestDepartmentRoutesPreserveLegacyTreeAndEmployees(t *testing.T) {
-	store := &fakeStore{departments: []Department{{ID: 1, Name: "总部", ParentID: 0, Sort: 1, Status: 1, Active: true}, {ID: 2, Name: "销售部", ParentID: 1, Sort: 2, Status: 1, Active: true}}, employees: []Employee{{ID: 7, Name: "张三", Username: "zhang", Mobile: "13800000000", PositionName: "销售", JobNumber: "S001"}}}
+	store := &fakeStore{departments: []Department{{ID: 1, Name: "总部", ParentID: 0, Sort: 1, Status: 1, Active: true}, {ID: 2, Name: "销售部", ParentID: 1, Sort: 2, Status: 1, Active: true, LeaderName: "张三", LeaderPhone: "13800000000", RolesCSV: "销售,审批"}}, employees: []Employee{{ID: 7, Name: "张三", Username: "zhang", Mobile: "13800000000", PositionName: "销售", JobNumber: "S001"}}}
 	mux := http.NewServeMux()
 	NewHandler(store).Register(mux)
 	list := httptest.NewRecorder()
@@ -53,7 +53,7 @@ func TestDepartmentRoutesPreserveLegacyTreeAndEmployees(t *testing.T) {
 	var payload map[string]any
 	_ = json.Unmarshal(list.Body.Bytes(), &payload)
 	items := payload["data"].([]any)
-	if len(items) != 2 || items[1].(map[string]any)["parent_name"] != "总部" || items[1].(map[string]any)["level"] != float64(2) {
+	if len(items) != 2 || items[1].(map[string]any)["parent_name"] != "总部" || items[1].(map[string]any)["leader_name"] != "张三" || len(items[1].(map[string]any)["roles"].([]any)) != 2 || items[1].(map[string]any)["level"] != float64(2) {
 		t.Fatalf("unexpected department list: %#v", payload)
 	}
 	tree := httptest.NewRecorder()
@@ -98,13 +98,13 @@ func TestDepartmentRoutesPreserveCreateStatusAndDeleteGuards(t *testing.T) {
 }
 
 func TestDepartmentRoutesGenerateLegacyCodesAndManagerData(t *testing.T) {
-	store := &fakeStore{departments: []Department{{ID: 1, Name: "总部", Code: "D001", ParentID: 0}, {ID: 2, Name: "销售", Code: "D001001", ParentID: 1}}, employees: []Employee{{ID: 7, Name: "张三", Username: "zhang"}}}
+	store := &fakeStore{departments: []Department{{ID: 1, Name: "总部", Code: "D001", ParentID: 0}, {ID: 2, Name: "销售", Code: "D001001", ParentID: 1}, {ID: 3, Name: "市场", Code: "D001004", ParentID: 1}}, employees: []Employee{{ID: 7, Name: "张三", Username: "zhang"}}}
 	mux := http.NewServeMux()
 	NewHandler(store).Register(mux)
 	code := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/system/department/generate_code/", strings.NewReader(`{"name":"市场","pid":1}`))
 	mux.ServeHTTP(code, req)
-	if !strings.Contains(code.Body.String(), "D001002") {
+	if !strings.Contains(code.Body.String(), "D001005") {
 		t.Fatalf("legacy child code not generated: %s", code.Body.String())
 	}
 	managers := httptest.NewRecorder()

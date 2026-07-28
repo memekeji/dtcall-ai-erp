@@ -234,7 +234,8 @@ func listData(items []Department) []map[string]any {
 				level = v.Level + 1
 			}
 		}
-		out = append(out, map[string]any{"id": v.ID, "name": v.Name, "parent_id": v.ParentID, "parent_name": parent, "sort": v.Sort, "status": v.Status, "code": v.Code, "phone": v.Phone, "is_active": v.Active, "level": level, "roles": []string{}, "role_count": 0})
+		roles := splitRoles(v.RolesCSV)
+		out = append(out, map[string]any{"id": v.ID, "name": v.Name, "parent_id": v.ParentID, "parent_name": parent, "leader_name": v.LeaderName, "leader_phone": v.LeaderPhone, "sort": v.Sort, "status": v.Status, "code": v.Code, "phone": v.Phone, "is_active": v.Active, "level": level, "roles": roles, "role_count": len(roles)})
 	}
 	return out
 }
@@ -249,31 +250,40 @@ func treeData(items []Department, parent int64) []map[string]any {
 }
 func nextDepartmentCode(items []Department, parentID int64) string {
 	if parentID == 0 {
-		max := 0
+		codes := []string{}
 		for _, v := range items {
-			if v.ParentID == 0 && len(v.Code) == 4 && strings.HasPrefix(v.Code, "D") {
-				n, _ := strconv.Atoi(v.Code[1:])
-				if n > max {
-					max = n
-				}
+			if v.ParentID == 0 {
+				codes = append(codes, v.Code)
 			}
 		}
-		return "D" + fmt.Sprintf("%03d", max+1)
+		return nextTopLevelCode(codes)
 	}
 	parent := ""
-	count := 0
+	codes := []string{}
 	for _, v := range items {
 		if v.ID == parentID {
 			parent = v.Code
 		}
 		if v.ParentID == parentID {
-			count++
+			codes = append(codes, v.Code)
 		}
 	}
 	if parent == "" {
 		return fmt.Sprintf("D%03d001", parentID)
 	}
-	return parent + fmt.Sprintf("%03d", count+1)
+	return nextChildCode(parent, codes)
+}
+func splitRoles(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return []string{}
+	}
+	roles := []string{}
+	for _, role := range strings.Split(value, ",") {
+		if role = strings.TrimSpace(role); role != "" {
+			roles = append(roles, role)
+		}
+	}
+	return roles
 }
 func out(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
