@@ -13,9 +13,11 @@ import (
 type fakeAuthenticator struct {
 	result AuthenticateResult
 	err    error
+	calls  int
 }
 
-func (authenticator fakeAuthenticator) Authenticate(ctx context.Context, username string, plainPassword string) (AuthenticateResult, error) {
+func (authenticator *fakeAuthenticator) Authenticate(ctx context.Context, username string, plainPassword string) (AuthenticateResult, error) {
+	authenticator.calls++
 	return authenticator.result, authenticator.err
 }
 
@@ -27,9 +29,55 @@ func (verifier fakeCaptchaVerifier) Verify(ctx context.Context, value string, ke
 	return verifier.ok
 }
 
+type fakeLoginGuard struct {
+	allowed           bool
+	message           string
+	recordedUsername  string
+	recordedSucceeded bool
+	recordCalls       int
+}
+
+func (guard *fakeLoginGuard) Check(ctx context.Context, clientIP string, username string) (bool, string) {
+	return guard.allowed, guard.message
+}
+
+func (guard *fakeLoginGuard) Record(ctx context.Context, clientIP string, username string, authenticated bool) {
+	guard.recordedUsername = username
+	guard.recordedSucceeded = authenticated
+	guard.recordCalls++
+}
+
+func TestLoginSubmitHandlerHonorsLoginGuardLock(t *testing.T) {
+	authenticator := &fakeAuthenticator{result: AuthenticateResult{Authenticated: true}}
+	guard := &fakeLoginGuard{allowed: false, message: "登录失败次数过多，请 15 分钟后再试"}
+	handler := NewLoginSubmitHandler(authenticator, WithLoginGuard(guard))
+
+	response := postLogin(handler, url.Values{"username": {"admin"}, "password": {"secret-pass"}})
+	payload := decodeResponse(t, response)
+
+	if payload["code"] != float64(1) || payload["msg"] != "登录失败次数过多，请 15 分钟后再试" {
+		t.Fatalf("unexpected guard payload: %#v", payload)
+	}
+	if authenticator.calls != 0 {
+		t.Fatal("locked login attempt must not call authenticator")
+	}
+}
+
+func TestLoginSubmitHandlerRecordsFailedAuthentication(t *testing.T) {
+	authenticator := &fakeAuthenticator{result: AuthenticateResult{Authenticated: false}}
+	guard := &fakeLoginGuard{allowed: true}
+	handler := NewLoginSubmitHandler(authenticator, WithLoginGuard(guard))
+
+	_ = postLogin(handler, url.Values{"username": {"admin"}, "password": {"wrong-pass"}})
+
+	if guard.recordCalls != 1 || guard.recordedUsername != "admin" || guard.recordedSucceeded {
+		t.Fatalf("expected failed attempt to be recorded, got %#v", guard)
+	}
+}
+
 func TestLoginSubmitHandlerRejectsInvalidCaptcha(t *testing.T) {
 	handler := NewLoginSubmitHandler(
-		fakeAuthenticator{result: AuthenticateResult{Authenticated: true}},
+		&fakeAuthenticator{result: AuthenticateResult{Authenticated: true}},
 		WithCaptchaVerifier(fakeCaptchaVerifier{ok: false}),
 	)
 
@@ -47,7 +95,7 @@ func TestLoginSubmitHandlerRejectsInvalidCaptcha(t *testing.T) {
 }
 
 func TestLoginSubmitHandlerReturnsLegacySuccessResponse(t *testing.T) {
-	handler := NewLoginSubmitHandler(fakeAuthenticator{
+	handler := NewLoginSubmitHandler(&fakeAuthenticator{
 		result: AuthenticateResult{
 			Authenticated: true,
 			UserID:        7,
@@ -73,7 +121,7 @@ func TestLoginSubmitHandlerReturnsLegacySuccessResponse(t *testing.T) {
 }
 
 func TestLoginSubmitHandlerRejectsInvalidCredentials(t *testing.T) {
-	handler := NewLoginSubmitHandler(fakeAuthenticator{result: AuthenticateResult{Authenticated: false}})
+	handler := NewLoginSubmitHandler(&fakeAuthenticator{result: AuthenticateResult{Authenticated: false}})
 
 	response := postLogin(handler, url.Values{"username": {"admin"}, "password": {"wrong-pass"}})
 	payload := decodeResponse(t, response)
@@ -84,7 +132,7 @@ func TestLoginSubmitHandlerRejectsInvalidCredentials(t *testing.T) {
 }
 
 func TestLoginSubmitHandlerRequiresUsernameAndPassword(t *testing.T) {
-	handler := NewLoginSubmitHandler(fakeAuthenticator{})
+	handler := NewLoginSubmitHandler(&fakeAuthenticator{})
 
 	response := postLogin(handler, url.Values{"username": {""}, "password": {"secret-pass"}})
 	payload := decodeResponse(t, response)
@@ -95,7 +143,7 @@ func TestLoginSubmitHandlerRequiresUsernameAndPassword(t *testing.T) {
 }
 
 func TestLoginSubmitHandlerRejectsNonPostMethod(t *testing.T) {
-	handler := NewLoginSubmitHandler(fakeAuthenticator{})
+	handler := NewLoginSubmitHandler(&fakeAuthenticator{})
 	request := httptest.NewRequest(http.MethodGet, "/user/login-submit/", nil)
 	response := httptest.NewRecorder()
 

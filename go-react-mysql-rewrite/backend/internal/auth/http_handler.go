@@ -15,15 +15,27 @@ type CaptchaVerifier interface {
 	Verify(ctx context.Context, value string, key string) bool
 }
 
+type LoginGuard interface {
+	Check(ctx context.Context, clientIP string, username string) (bool, string)
+	Record(ctx context.Context, clientIP string, username string, authenticated bool)
+}
+
 type LoginSubmitOption func(*loginSubmitOptions)
 
 type loginSubmitOptions struct {
 	captchaVerifier CaptchaVerifier
+	loginGuard      LoginGuard
 }
 
 func WithCaptchaVerifier(verifier CaptchaVerifier) LoginSubmitOption {
 	return func(options *loginSubmitOptions) {
 		options.captchaVerifier = verifier
+	}
+}
+
+func WithLoginGuard(guard LoginGuard) LoginSubmitOption {
+	return func(options *loginSubmitOptions) {
+		options.loginGuard = guard
 	}
 }
 
@@ -56,10 +68,22 @@ func NewLoginSubmitHandler(authenticator Authenticator, opts ...LoginSubmitOptio
 			return
 		}
 
+		clientIP := clientIP(r)
+		if options.loginGuard != nil {
+			allowed, message := options.loginGuard.Check(r.Context(), clientIP, username)
+			if !allowed {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": message})
+				return
+			}
+		}
+
 		result, err := authenticator.Authenticate(r.Context(), username, plainPassword)
 		if err != nil {
 			writeLegacyJSON(w, map[string]any{"code": 1, "msg": "登录失败，请稍后重试"})
 			return
+		}
+		if options.loginGuard != nil {
+			options.loginGuard.Record(r.Context(), clientIP, username, result.Authenticated)
 		}
 		if !result.Authenticated {
 			writeLegacyJSON(w, map[string]any{"code": 1, "msg": "用户名或密码错误"})
@@ -77,6 +101,19 @@ func NewLoginSubmitHandler(authenticator Authenticator, opts ...LoginSubmitOptio
 			},
 		})
 	})
+}
+
+func clientIP(r *http.Request) string {
+	forwardedFor := r.Header.Get("X-Forwarded-For")
+	if forwardedFor != "" {
+		parts := strings.Split(forwardedFor, ",")
+		return strings.TrimSpace(parts[0])
+	}
+	host := r.RemoteAddr
+	if index := strings.LastIndex(host, ":"); index > -1 {
+		return host[:index]
+	}
+	return host
 }
 
 func writeLegacyJSON(w http.ResponseWriter, payload map[string]any) {
