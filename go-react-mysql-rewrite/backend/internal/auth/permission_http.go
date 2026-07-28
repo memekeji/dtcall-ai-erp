@@ -1,9 +1,17 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 )
+
+type legacySessionContextKey struct{}
+
+func SessionFromContext(ctx context.Context) (LegacySession, bool) {
+	session, ok := ctx.Value(legacySessionContextKey{}).(LegacySession)
+	return session, ok
+}
 
 type PermissionAuthorizer struct {
 	sessions    LegacySessionManager
@@ -35,7 +43,7 @@ func (authorizer PermissionAuthorizer) Require(permission string, next http.Hand
 			http.Error(w, "您没有权限访问该页面", http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), legacySessionContextKey{}, session)))
 	})
 }
 

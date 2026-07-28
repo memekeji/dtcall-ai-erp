@@ -35,3 +35,22 @@ func TestPermissionAuthorizerRequiresDjangoSessionAndLegacyPermission(t *testing
 		t.Fatalf("missing legacy button permission must be forbidden, got %d", denied.Code)
 	}
 }
+
+func TestPermissionAuthorizerProvidesVerifiedSessionToHandler(t *testing.T) {
+	manager := &fakeLegacySessionManager{session: LegacySession{AdminID: 9, AdminUsername: "zhang"}}
+	authorizer := NewPermissionAuthorizer(manager, &fakePermissionCodeRepository{codes: []string{"user.view_employee"}})
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session, ok := SessionFromContext(r.Context())
+		if !ok || session.AdminID != 9 || session.AdminUsername != "zhang" {
+			t.Fatalf("verified session missing from request context: %#v", session)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodGet, "/user/admin/list/", nil)
+	request.AddCookie(&http.Cookie{Name: LegacySessionCookieName, Value: "session-123"})
+	response := httptest.NewRecorder()
+	authorizer.Require("user.view_employee", next).ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("unexpected status: %d", response.Code)
+	}
+}
