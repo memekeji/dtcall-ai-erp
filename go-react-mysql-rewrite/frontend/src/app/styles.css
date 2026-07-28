@@ -426,6 +426,7 @@ textarea {
 .enterprise-table { min-height: 360px; }
 .enterprise-dialog { width: min(760px, 100%); }
 .note-category { border: 1px solid #cad8d3; border-radius: 3px; color: #496058; padding: 3px 7px; font-size: 12px; }
+.task-priority { font-size: 12px; }.priority-3 { color: #a25f20; }.priority-4 { color: var(--danger); font-weight: 700; }.task-progress { display:flex; align-items:center; gap:7px; min-width:110px; }.task-progress i { display:block; height:6px; max-width:80px; min-width:2px; background:var(--accent); border-radius:2px; }.task-progress span { color:var(--muted); font-size:12px; }
 .note-tags { display: flex; flex-wrap: wrap; gap: 4px; }.note-tags i { border-radius: 3px; background: #eef1ef; color: #58645e; font-size: 11px; font-style: normal; padding: 3px 6px; }.note-important { color: #b87613; }.note-muted { color: #b4bcb8; }.note-private { color: #a24d42; }.note-public { color: #29755d; }
 
 .storage-list { display: grid; gap: 10px; margin-top: 10px; }
@@ -471,7 +472,7 @@ textarea {
   }
 
   .app-brand { display: none; }
-  .app-nav { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; margin: 0; }
+  .app-nav { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px; margin: 0; }
   .app-nav button { display: grid; place-items: center; gap: 1px; height: 46px; padding: 3px 1px; font-size: 10px; text-align: center; }
   .app-nav button svg { width: 15px; height: 15px; }
 

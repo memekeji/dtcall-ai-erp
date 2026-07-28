@@ -8,7 +8,11 @@ import (
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /personal/task/", h.list)
+	var list http.Handler = http.HandlerFunc(h.list)
+	if h.authorizer != nil {
+		list = h.authorizer.Require("personal.view_personaltask", list)
+	}
+	mux.Handle("GET /personal/task/", list)
 	mux.HandleFunc("POST /personal/task/", h.route)
 }
 func (h Handler) user(r *http.Request) (int64, bool) {
@@ -33,25 +37,31 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) route(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/personal/task/"), "/"), "/")
+	var next http.HandlerFunc
+	var permission string
 	if len(parts) == 1 && parts[0] == "add" {
-		h.create(w, r)
-		return
+		next, permission = h.create, "personal.add_personaltask"
 	}
 	if len(parts) == 2 {
 		if parts[1] == "toggle" {
-			h.toggle(w, r)
-			return
+			next, permission = h.toggle, "personal.change_personaltask"
 		}
 		if parts[1] == "edit" {
-			h.update(w, r)
-			return
+			next, permission = h.update, "personal.change_personaltask"
 		}
 		if parts[1] == "delete" {
-			h.remove(w, r)
-			return
+			next, permission = h.remove, "personal.delete_personaltask"
 		}
 	}
-	out(w, map[string]any{"code": 1, "msg": "任务不存在"})
+	if next == nil {
+		out(w, map[string]any{"code": 1, "msg": "任务不存在"})
+		return
+	}
+	var handler http.Handler = next
+	if h.authorizer != nil {
+		handler = h.authorizer.Require(permission, handler)
+	}
+	handler.ServeHTTP(w, r)
 }
 func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(r)

@@ -5,6 +5,7 @@ import { AdminConsole } from "../modules/admin/AdminConsole";
 import { StorageConsole } from "../modules/storage/StorageConsole";
 import { EnterpriseConsole } from "../modules/enterprise/EnterpriseConsole";
 import { PersonalNotesConsole } from "../modules/personal/PersonalNotesConsole";
+import { PersonalTasksConsole } from "../modules/personal/PersonalTasksConsole";
 
 export function App() {
   const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
@@ -17,7 +18,7 @@ export function App() {
 
   return (
     <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
-      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : <AdminConsole page={page} />}
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }

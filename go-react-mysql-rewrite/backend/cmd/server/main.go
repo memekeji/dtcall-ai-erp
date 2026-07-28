@@ -19,6 +19,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/personalnote"
+	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
@@ -94,6 +95,14 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	personalTaskHandler := personaltask.NewHandler(
+		personaltask.NewMySQLStore(mysqlDB),
+		personaltask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		personaltask.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
 	commonHandler := common.NewHandler()
 	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
@@ -126,6 +135,7 @@ func main() {
 			httpserver.WithMenuHandler(menuHandler),
 			httpserver.WithOperationLogHandler(operationLogHandler),
 			httpserver.WithPersonalNoteHandler(personalNoteHandler),
+			httpserver.WithPersonalTaskHandler(personalTaskHandler),
 			httpserver.WithHomeHandler(homeHandler),
 			httpserver.WithCommonHandler(commonHandler),
 			httpserver.WithSystemConfigHandler(systemConfigHandler),

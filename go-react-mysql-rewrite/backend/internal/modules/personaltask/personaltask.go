@@ -29,13 +29,18 @@ type Store interface {
 	Toggle(context.Context, int64, int64) (Task, error)
 }
 type CurrentUser func(*http.Request) (int64, bool)
+type Authorizer interface {
+	Require(string, http.Handler) http.Handler
+}
 type Handler struct {
 	store       Store
 	currentUser CurrentUser
+	authorizer  Authorizer
 }
 type Option func(*Handler)
 
 func WithCurrentUser(value CurrentUser) Option { return func(h *Handler) { h.currentUser = value } }
+func WithAuthorizer(value Authorizer) Option   { return func(h *Handler) { h.authorizer = value } }
 func NewHandler(store Store, opts ...Option) Handler {
 	h := Handler{store: store}
 	for _, opt := range opts {

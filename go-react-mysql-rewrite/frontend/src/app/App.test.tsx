@@ -36,4 +36,11 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "个人笔记" })).toBeInTheDocument();
   });
+
+  it("renders personal tasks for the personal-tasks hash", async () => {
+    window.location.hash = "#personal-tasks";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ code: 0, count: 0, data: [] }) }));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "个人任务" })).toBeInTheDocument();
+  });
 });
