@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
@@ -121,11 +122,34 @@ func (h Handler) toggle(w http.ResponseWriter, r *http.Request) {
 func input(r *http.Request) (Input, string) {
 	p, _ := strconv.Atoi(r.FormValue("priority"))
 	g, _ := strconv.Atoi(r.FormValue("progress"))
-	v := Input{Title: strings.TrimSpace(r.FormValue("title")), Description: strings.TrimSpace(r.FormValue("description")), Status: r.FormValue("status"), Priority: p, Progress: g}
-	if v.Title == "" || v.Priority < 1 || v.Priority > 4 || !map[string]bool{"todo": true, "in_progress": true, "completed": true, "cancelled": true}[v.Status] || v.Progress < 0 || v.Progress > 100 {
+	dueDate, validDueDate := optionalDateTime(r.FormValue("due_date"))
+	estimatedHours, validEstimatedHours := optionalFloat(r.FormValue("estimated_hours"))
+	actualHours, validActualHours := optionalFloat(r.FormValue("actual_hours"))
+	v := Input{Title: strings.TrimSpace(r.FormValue("title")), Description: strings.TrimSpace(r.FormValue("description")), Status: r.FormValue("status"), Priority: p, Progress: g, DueDate: dueDate, EstimatedHours: estimatedHours, ActualHours: actualHours}
+	if v.Title == "" || v.Priority < 1 || v.Priority > 4 || !map[string]bool{"todo": true, "in_progress": true, "completed": true, "cancelled": true}[v.Status] || v.Progress < 0 || v.Progress > 100 || !validDueDate || !validEstimatedHours || !validActualHours {
 		return Input{}, "任务参数错误"
 	}
 	return v, ""
+}
+func optionalDateTime(value string) (string, bool) {
+	if value == "" {
+		return "", true
+	}
+	parsed, err := time.Parse("2006-01-02T15:04", value)
+	if err != nil {
+		return "", false
+	}
+	return parsed.Format("2006-01-02 15:04:05"), true
+}
+func optionalFloat(value string) (*float64, bool) {
+	if value == "" {
+		return nil, true
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsed < 0 {
+		return nil, false
+	}
+	return &parsed, true
 }
 func id(r *http.Request) (int64, bool) {
 	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/personal/task/"), "/"), "/")

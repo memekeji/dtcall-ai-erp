@@ -18,9 +18,9 @@ type fakeStore struct {
 func (s *fakeStore) List(context.Context, int64, Filter) ([]Task, int, error) {
 	return s.items, len(s.items), nil
 }
-func (s *fakeStore) Create(context.Context, int64, Input) (Task, error) {
-	s.created = Input{Title: "新任务"}
-	return Task{ID: 4, Title: "新任务"}, nil
+func (s *fakeStore) Create(_ context.Context, _ int64, input Input) (Task, error) {
+	s.created = input
+	return Task{ID: 4, Title: input.Title}, nil
 }
 func (s *fakeStore) Update(context.Context, int64, int64, Input) error { return nil }
 func (s *fakeStore) Delete(context.Context, int64, int64) error        { return nil }
@@ -50,5 +50,19 @@ func TestLegacyPersonalTaskListCreateAndToggle(t *testing.T) {
 	mux.ServeHTTP(toggled, httptest.NewRequest(http.MethodPost, "/personal/task/4/toggle/", nil))
 	if toggled.Code != 200 || store.toggledID != 4 || !strings.Contains(toggled.Body.String(), "completed") {
 		t.Fatalf("toggle: %d %d %s", toggled.Code, store.toggledID, toggled.Body.String())
+	}
+}
+
+func TestLegacyPersonalTaskPreservesScheduleAndHourFields(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	form := url.Values{"title": {"发布版本"}, "priority": {"4"}, "status": {"in_progress"}, "progress": {"40"}, "due_date": {"2026-07-31T18:00"}, "estimated_hours": {"6.5"}, "actual_hours": {"2"}}
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/personal/task/add/", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || store.created.DueDate != "2026-07-31 18:00:00" || store.created.EstimatedHours == nil || *store.created.EstimatedHours != 6.5 || store.created.ActualHours == nil || *store.created.ActualHours != 2 {
+		t.Fatalf("task fields were not preserved: %d %#v", response.Code, store.created)
 	}
 }

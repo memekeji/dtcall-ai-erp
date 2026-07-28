@@ -28,4 +28,18 @@ describe("PersonalTasksConsole", () => {
     await screen.findByRole("status");
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/personal/task/add/", expect.objectContaining({ method: "POST" }));
   });
+
+  it("edits all personal task fields through the legacy edit path", async () => {
+    const item = { id: 5, title: "跟进客户", description: "电话回访", priority: 3, status: "in_progress", progress: 30, due_date: "2026-07-31T18:00", estimated_hours: 4.5, actual_hours: 1 };
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ code: 0, count: 1, data: [item] }) }).mockResolvedValueOnce({ ok: true, json: async () => ({ code: 0, msg: "任务保存成功" }) }).mockResolvedValueOnce({ ok: true, json: async () => ({ code: 0, count: 1, data: [] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PersonalTasksConsole />);
+    expect(await screen.findByText("跟进客户")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "编辑任务" }));
+    expect(screen.getByLabelText(/截止时间/)).toHaveValue("2026-07-31T18:00");
+    expect(screen.getByLabelText(/预估工时/)).toHaveValue(4.5);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await screen.findByRole("status");
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/personal/task/5/edit/", expect.objectContaining({ method: "POST" }));
+  });
 });

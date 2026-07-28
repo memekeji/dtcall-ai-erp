@@ -23,7 +23,7 @@ func (s MySQLStore) List(c context.Context, u int64, f Filter) ([]Task, int, err
 	if e := s.db.QueryRowContext(c, "SELECT COUNT(*) FROM personal_task"+q, a...).Scan(&n); e != nil {
 		return nil, 0, e
 	}
-	r, e := s.db.QueryContext(c, "SELECT id,title,description,priority,status,progress FROM personal_task"+q+" ORDER BY priority DESC,due_date", a...)
+	r, e := s.db.QueryContext(c, "SELECT id,title,description,priority,status,progress,DATE_FORMAT(due_date,'%Y-%m-%dT%H:%i'),estimated_hours,actual_hours FROM personal_task"+q+" ORDER BY priority DESC,due_date", a...)
 	if e != nil {
 		return nil, 0, e
 	}
@@ -31,7 +31,7 @@ func (s MySQLStore) List(c context.Context, u int64, f Filter) ([]Task, int, err
 	v := []Task{}
 	for r.Next() {
 		var x Task
-		if e = r.Scan(&x.ID, &x.Title, &x.Description, &x.Priority, &x.Status, &x.Progress); e != nil {
+		if e = r.Scan(&x.ID, &x.Title, &x.Description, &x.Priority, &x.Status, &x.Progress, &x.DueDate, &x.EstimatedHours, &x.ActualHours); e != nil {
 			return nil, 0, e
 		}
 		v = append(v, x)
@@ -39,7 +39,7 @@ func (s MySQLStore) List(c context.Context, u int64, f Filter) ([]Task, int, err
 	return v, n, r.Err()
 }
 func (s MySQLStore) Create(c context.Context, u int64, i Input) (Task, error) {
-	r, e := s.db.ExecContext(c, "INSERT INTO personal_task (title,description,priority,status,progress,user_id,created_at,updated_at) VALUES (?,?,?,?,?,?,NOW(6),NOW(6))", i.Title, i.Description, i.Priority, i.Status, i.Progress, u)
+	r, e := s.db.ExecContext(c, "INSERT INTO personal_task (title,description,priority,status,due_date,progress,estimated_hours,actual_hours,user_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))", i.Title, i.Description, i.Priority, i.Status, nullableString(i.DueDate), i.Progress, i.EstimatedHours, i.ActualHours, u)
 	if e != nil {
 		return Task{}, e
 	}
@@ -47,7 +47,7 @@ func (s MySQLStore) Create(c context.Context, u int64, i Input) (Task, error) {
 	return Task{ID: id, Title: i.Title}, e
 }
 func (s MySQLStore) Update(c context.Context, u, id int64, i Input) error {
-	_, e := s.db.ExecContext(c, "UPDATE personal_task SET title=?,description=?,priority=?,status=?,progress=?,updated_at=NOW(6) WHERE id=? AND user_id=?", i.Title, i.Description, i.Priority, i.Status, i.Progress, id, u)
+	_, e := s.db.ExecContext(c, "UPDATE personal_task SET title=?,description=?,priority=?,status=?,due_date=?,progress=?,estimated_hours=?,actual_hours=?,updated_at=NOW(6) WHERE id=? AND user_id=?", i.Title, i.Description, i.Priority, i.Status, nullableString(i.DueDate), i.Progress, i.EstimatedHours, i.ActualHours, id, u)
 	return e
 }
 func (s MySQLStore) Delete(c context.Context, u, id int64) error {
@@ -55,9 +55,15 @@ func (s MySQLStore) Delete(c context.Context, u, id int64) error {
 	return e
 }
 func (s MySQLStore) Toggle(c context.Context, u, id int64) (Task, error) {
-	_, e := s.db.ExecContext(c, "UPDATE personal_task SET status=IF(status='completed','todo','completed'),progress=IF(status='completed',0,100),completed_at=IF(status='completed',NULL,NOW(6)),updated_at=NOW(6) WHERE id=? AND user_id=?", id, u)
+	_, e := s.db.ExecContext(c, "UPDATE personal_task SET completed_at=IF(status='completed',NULL,NOW(6)),progress=IF(status='completed',0,100),status=IF(status='completed','todo','completed'),updated_at=NOW(6) WHERE id=? AND user_id=?", id, u)
 	if e != nil {
 		return Task{}, e
 	}
 	return Task{ID: id, Status: "completed", Progress: 100}, nil
+}
+func nullableString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }

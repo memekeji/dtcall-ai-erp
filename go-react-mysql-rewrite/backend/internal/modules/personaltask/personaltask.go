@@ -6,16 +6,20 @@ import (
 )
 
 type Task struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Priority    int    `json:"priority"`
-	Status      string `json:"status"`
-	Progress    int    `json:"progress"`
+	ID             int64    `json:"id"`
+	Title          string   `json:"title"`
+	Description    string   `json:"description"`
+	Priority       int      `json:"priority"`
+	Status         string   `json:"status"`
+	Progress       int      `json:"progress"`
+	DueDate        *string  `json:"due_date"`
+	EstimatedHours *float64 `json:"estimated_hours"`
+	ActualHours    *float64 `json:"actual_hours"`
 }
 type Input struct {
-	Title, Description, Status string
-	Priority, Progress         int
+	Title, Description, Status, DueDate string
+	Priority, Progress                  int
+	EstimatedHours, ActualHours         *float64
 }
 type Filter struct {
 	Status   string
