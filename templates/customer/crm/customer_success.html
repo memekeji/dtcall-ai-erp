@@ -1,25 +1,7 @@
 {% extends 'home/iframe_base.html' %}
+{% load static %}
+{% block css %}<link rel="stylesheet" href="/static/css/crm-workspace.css">{% endblock %}
 {% block content %}
-<style>
-    .success-page { padding: 16px; color: #1f2937; }
-    .success-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-    .success-head h1 { margin: 0; font-size: 22px; }
-    .success-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 12px; margin-bottom: 18px; }
-    .success-metric { padding: 14px; border-left: 3px solid #1677ff; background: #f7f9fc; }
-    .success-metric strong { display: block; margin-top: 6px; font-size: 24px; }
-    .success-section { margin-top: 20px; }
-    .success-section h2 { font-size: 17px; margin: 0 0 10px; }
-    .success-table-wrap { overflow-x: auto; }
-    .success-table { width: 100%; min-width: 760px; border-collapse: collapse; }
-    .success-table th, .success-table td { padding: 10px; text-align: left; border-bottom: 1px solid #e5e7eb; }
-    .health-level { font-weight: 600; }
-    .health-level.risk, .health-level.critical { color: #b42318; }
-    @media (max-width: 640px) {
-        .success-page { padding: 12px; }
-        .success-head { align-items: flex-start; flex-direction: column; }
-        .success-metrics { grid-template-columns: 1fr 1fr; width: 100%; }
-    }
-</style>
 <main class="success-page">
     <header class="success-head">
         <h1>客户成功</h1>

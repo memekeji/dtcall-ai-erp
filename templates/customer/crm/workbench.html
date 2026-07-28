@@ -1,3 +1,21 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>销售工作台</title><link rel="stylesheet" href="/static/layui/css/layui.css"><style>body{background:#f5f7fa}.page{max-width:1280px;margin:auto;padding:18px}.head{display:flex;align-items:center;margin-bottom:14px}.head h1{font-size:21px;margin:0 auto 0 0}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.metric,.section{background:#fff;border:1px solid #e5e7eb;border-radius:6px}.metric{padding:14px;text-decoration:none;color:#1f2937}.metric strong{display:block;font-size:26px;margin-top:8px}.section{margin-top:14px;padding:14px}.section h2{font-size:16px;margin:0 0 10px}@media(max-width:768px){.page{padding:10px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}</style></head>
-<body><main class="page"><div class="head"><h1>销售工作台</h1><a class="layui-btn layui-btn-sm" href="{% url 'customer:crm_opportunity_list' %}">商机管道</a></div><section class="metrics">{% for key, metric in workbench_metrics.items %}<a class="metric" href="{{ metric.url }}"><span>{{ metric.label }}</span><strong>{% if metric.amount %}{{ metric.amount }}{% else %}{{ metric.count }}{% endif %}</strong><small>{% if metric.amount %}{{ metric.count }} 项{% endif %}</small></a>{% endfor %}</section><section class="section"><h2>逾期任务</h2>{% for task in overdue_tasks %}<p><a href="{% url 'customer:crm_activity_task_center' %}">{{ task.title }}</a> · {{ task.customer.name }} · {{ task.due_at|date:"Y-m-d H:i" }}</p>{% empty %}<p>暂无逾期任务</p>{% endfor %}</section><section class="section"><h2>风险商机</h2>{% for opportunity in risk_opportunities %}<p><a href="{% url 'customer:crm_opportunity_detail' opportunity.id %}">{{ opportunity.name }}</a> · {{ opportunity.customer.name }}</p>{% empty %}<p>暂无风险商机</p>{% endfor %}</section></main></body></html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>销售工作台</title>
+    <link rel="stylesheet" href="/static/layui/css/layui.css">
+    <link rel="stylesheet" href="/static/css/dtcall-ui.css">
+    <link rel="stylesheet" href="/static/css/crm-workspace.css">
+</head>
+<body>
+<main class="crm-page">
+    <header class="head"><h1>销售工作台</h1><a class="layui-btn layui-btn-sm" href="{% url 'customer:crm_opportunity_list' %}">商机管道</a></header>
+    <section class="metrics">{% for key, metric in workbench_metrics.items %}<a class="metric" href="{{ metric.url }}"><span>{{ metric.label }}</span><strong>{% if metric.amount %}{{ metric.amount }}{% else %}{{ metric.count }}{% endif %}</strong><small>{% if metric.amount %}{{ metric.count }} 项{% endif %}</small></a>{% endfor %}</section>
+    <div class="grid">
+        <section class="section"><h2>逾期任务</h2>{% for task in overdue_tasks %}<p><a href="{% url 'customer:crm_activity_task_center' %}">{{ task.title }}</a> · {{ task.customer.name }} · {{ task.due_at|date:"Y-m-d H:i" }}</p>{% empty %}<div class="empty">暂无逾期任务</div>{% endfor %}</section>
+        <section class="section"><h2>风险商机</h2>{% for opportunity in risk_opportunities %}<p><a href="{% url 'customer:crm_opportunity_detail' opportunity.id %}">{{ opportunity.name }}</a> · {{ opportunity.customer.name }}</p>{% empty %}<div class="empty">暂无风险商机</div>{% endfor %}</section>
+    </div>
+</main>
+</body>
+</html>

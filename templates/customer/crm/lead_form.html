@@ -25,6 +25,8 @@
             .form-actions { padding: 10px 14px; }
         }
     </style>
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="/static/css/crm-workspace.css">
 </head>
 <body>
 <header class="form-header"><h1>{% if lead %}编辑线索{% else %}新建线索{% endif %}</h1></header>
@@ -81,4 +83,3 @@ layui.use(['form', 'layer'], function () {
 </script>
 </body>
 </html>
-
