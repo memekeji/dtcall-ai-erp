@@ -6,7 +6,11 @@ export default defineConfig({
   server: {
     port: Number(process.env.FRONTEND_PORT ?? 5173),
     proxy: {
-      "/api": "http://127.0.0.1:8080"
+      "/api": "http://127.0.0.1:8080",
+      "/user": "http://127.0.0.1:8080",
+      "/system": "http://127.0.0.1:8080",
+      "/position": "http://127.0.0.1:8080",
+      "/logout": "http://127.0.0.1:8080"
     }
   }
 });

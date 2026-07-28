@@ -1,10 +1,20 @@
-import { AppShell } from "../shared/layout/AppShell";
+import { useEffect, useState } from "react";
+import { AppShell, type AppPage } from "../shared/layout/AppShell";
 import { Dashboard } from "../modules/home/Dashboard";
+import { AdminConsole } from "../modules/admin/AdminConsole";
 
 export function App() {
+  const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
+
+  useEffect(() => {
+    const onHashChange = () => setPage((window.location.hash.slice(1) as AppPage) || "home");
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
   return (
-    <AppShell>
-      <Dashboard />
+    <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
+      {page === "home" ? <Dashboard /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }
