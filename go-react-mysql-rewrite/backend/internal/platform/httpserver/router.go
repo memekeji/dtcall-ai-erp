@@ -15,11 +15,25 @@ type RouterOption func(*routerOptions)
 
 type routerOptions struct {
 	loginSubmitHandler http.Handler
+	currentUserHandler http.Handler
+	logoutHandler      http.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
 	return func(options *routerOptions) {
 		options.loginSubmitHandler = handler
+	}
+}
+
+func WithCurrentUserHandler(handler http.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.currentUserHandler = handler
+	}
+}
+
+func WithLogoutHandler(handler http.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.logoutHandler = handler
 	}
 }
 
@@ -54,6 +68,13 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	if options.loginSubmitHandler != nil {
 		mux.Handle("POST /user/login-submit/", options.loginSubmitHandler)
 		mux.Handle("GET /user/login-submit/", options.loginSubmitHandler)
+	}
+	if options.currentUserHandler != nil {
+		mux.Handle("GET /api/auth/current-user", options.currentUserHandler)
+	}
+	if options.logoutHandler != nil {
+		mux.Handle("GET /logout/", options.logoutHandler)
+		mux.Handle("GET /user/logout/", options.logoutHandler)
 	}
 
 	return mux

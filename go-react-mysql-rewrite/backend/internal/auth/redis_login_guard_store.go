@@ -23,6 +23,14 @@ func (store RedisLoginGuardStore) Exists(ctx context.Context, key string) (bool,
 	return count > 0, err
 }
 
+func (store RedisLoginGuardStore) Get(ctx context.Context, key string) ([]byte, error) {
+	value, err := store.client.Get(ctx, key).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
+	return value, err
+}
+
 func (store RedisLoginGuardStore) TTL(ctx context.Context, key string) (time.Duration, error) {
 	return store.client.TTL(ctx, key).Result()
 }

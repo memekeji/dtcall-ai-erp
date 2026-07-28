@@ -86,3 +86,21 @@ func TestMySQLCredentialRepositoryReturnsUnexpectedScanError(t *testing.T) {
 		t.Fatalf("expected scan error, got %v", err)
 	}
 }
+
+func TestMySQLCredentialRepositoryFindByIDReadsActiveSessionUser(t *testing.T) {
+	db := &fakeQueryRowDB{
+		row: fakeRow{values: []any{int64(7), "admin", "管理员", testDjangoHash, "django-auth-password-hash", UserStatusActive}},
+	}
+	repository := NewMySQLCredentialRepository(db)
+
+	user, err := repository.FindByID(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("find session user: %v", err)
+	}
+	if user.ID != 7 || user.Username != "admin" || user.DjangoPasswordHash != "django-auth-password-hash" {
+		t.Fatalf("unexpected session user: %#v", user)
+	}
+	if !strings.Contains(db.query, "WHERE id = ?") || len(db.args) != 1 || db.args[0] != int64(7) {
+		t.Fatalf("expected mimu_admin id lookup, query=%q args=%#v", db.query, db.args)
+	}
+}

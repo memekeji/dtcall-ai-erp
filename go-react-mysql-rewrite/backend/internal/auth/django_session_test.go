@@ -54,3 +54,9 @@ func TestDjangoSessionIssuerWritesDjango52CacheSession(t *testing.T) {
 		t.Fatalf("Django session pickle mismatch:\nwant %s\n got %s", expectedHex, hex.EncodeToString(store.value))
 	}
 }
+
+func TestDjangoSessionPickleEncodesLargeAdminIDLikeDjango52(t *testing.T) {
+	if got := hex.EncodeToString(appendPickleInt(nil, 70000)); got != "4a70110100" {
+		t.Fatalf("Django BININT pickle mismatch for large user id: %s", got)
+	}
+}

@@ -58,3 +58,28 @@ LIMIT 1`
 	}
 	return credential, nil
 }
+
+func (repository MySQLCredentialRepository) FindByID(ctx context.Context, id int64) (UserCredential, error) {
+	const query = `
+SELECT id, username, name, pwd, password, status
+FROM mimu_admin
+WHERE id = ?
+LIMIT 1`
+
+	var credential UserCredential
+	err := repository.db.QueryRowContext(ctx, query, id).Scan(
+		&credential.ID,
+		&credential.Username,
+		&credential.Name,
+		&credential.PasswordHash,
+		&credential.DjangoPasswordHash,
+		&credential.Status,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserCredential{}, ErrUserNotFound
+	}
+	if err != nil {
+		return UserCredential{}, err
+	}
+	return credential, nil
+}

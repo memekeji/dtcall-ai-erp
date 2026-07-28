@@ -142,7 +142,13 @@ func appendPickleInt(target []byte, value int64) []byte {
 	if value >= 0 && value <= 0xffff {
 		return append(target, 'M', byte(value), byte(value>>8))
 	}
-	return append(target, []byte(fmt.Sprintf("L%dL\\n", value))...)
+	if value >= -2147483648 && value <= 2147483647 {
+		target = append(target, 'J')
+		encoded := make([]byte, 4)
+		binary.LittleEndian.PutUint32(encoded, uint32(int32(value)))
+		return append(target, encoded...)
+	}
+	return append(target, []byte(fmt.Sprintf("L%dL\n", value))...)
 }
 
 func djangoSessionAuthHash(passwordHash string, secretKey string) string {
