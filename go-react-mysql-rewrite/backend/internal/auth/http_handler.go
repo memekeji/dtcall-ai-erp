@@ -11,7 +11,28 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, username string, plainPassword string) (AuthenticateResult, error)
 }
 
-func NewLoginSubmitHandler(authenticator Authenticator) http.Handler {
+type CaptchaVerifier interface {
+	Verify(ctx context.Context, value string, key string) bool
+}
+
+type LoginSubmitOption func(*loginSubmitOptions)
+
+type loginSubmitOptions struct {
+	captchaVerifier CaptchaVerifier
+}
+
+func WithCaptchaVerifier(verifier CaptchaVerifier) LoginSubmitOption {
+	return func(options *loginSubmitOptions) {
+		options.captchaVerifier = verifier
+	}
+}
+
+func NewLoginSubmitHandler(authenticator Authenticator, opts ...LoginSubmitOption) http.Handler {
+	options := loginSubmitOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeLegacyJSON(w, map[string]any{"code": 1, "msg": "请求方法错误"})
@@ -27,6 +48,11 @@ func NewLoginSubmitHandler(authenticator Authenticator) http.Handler {
 		plainPassword := r.FormValue("password")
 		if username == "" || plainPassword == "" {
 			writeLegacyJSON(w, map[string]any{"code": 1, "msg": "用户名和密码不能为空"})
+			return
+		}
+
+		if options.captchaVerifier != nil && !options.captchaVerifier.Verify(r.Context(), r.FormValue("captcha"), r.FormValue("captcha_key")) {
+			writeLegacyJSON(w, map[string]any{"code": 1, "msg": "验证码错误"})
 			return
 		}
 

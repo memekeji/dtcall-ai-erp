@@ -19,6 +19,33 @@ func (authenticator fakeAuthenticator) Authenticate(ctx context.Context, usernam
 	return authenticator.result, authenticator.err
 }
 
+type fakeCaptchaVerifier struct {
+	ok bool
+}
+
+func (verifier fakeCaptchaVerifier) Verify(ctx context.Context, value string, key string) bool {
+	return verifier.ok
+}
+
+func TestLoginSubmitHandlerRejectsInvalidCaptcha(t *testing.T) {
+	handler := NewLoginSubmitHandler(
+		fakeAuthenticator{result: AuthenticateResult{Authenticated: true}},
+		WithCaptchaVerifier(fakeCaptchaVerifier{ok: false}),
+	)
+
+	response := postLogin(handler, url.Values{
+		"username":    {"admin"},
+		"password":    {"secret-pass"},
+		"captcha":     {"bad"},
+		"captcha_key": {"key"},
+	})
+	payload := decodeResponse(t, response)
+
+	if payload["code"] != float64(1) || payload["msg"] != "验证码错误" {
+		t.Fatalf("unexpected captcha payload: %#v", payload)
+	}
+}
+
 func TestLoginSubmitHandlerReturnsLegacySuccessResponse(t *testing.T) {
 	handler := NewLoginSubmitHandler(fakeAuthenticator{
 		result: AuthenticateResult{
