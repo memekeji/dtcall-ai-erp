@@ -62,6 +62,34 @@ class DatabaseConfigurationTests(SimpleTestCase):
             "SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ZERO_DATE'",
         )
 
+    def test_mysql_database_options_normalize_doubled_quotes_in_full_command(self):
+        from dtcall import settings as dtcall_settings
+
+        with patch.dict(
+            os.environ,
+            {'MYSQL_INIT_COMMAND': "SET sql_mode=''STRICT_TRANS_TABLES'';"},
+        ):
+            options = dtcall_settings._database_options('django.db.backends.mysql')
+
+        self.assertEqual(
+            options['init_command'],
+            "SET sql_mode='STRICT_TRANS_TABLES'",
+        )
+
+    def test_mysql_database_options_normalize_doubled_quotes_in_session_command(self):
+        from dtcall import settings as dtcall_settings
+
+        with patch.dict(
+            os.environ,
+            {'MYSQL_INIT_COMMAND': "SET SESSION sql_mode=''STRICT_TRANS_TABLES,NO_ZERO_DATE'';"},
+        ):
+            options = dtcall_settings._database_options('django.db.backends.mysql')
+
+        self.assertEqual(
+            options['init_command'],
+            "SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ZERO_DATE'",
+        )
+
     def test_mysql_database_options_normalize_double_quoted_init_command(self):
         from dtcall import settings as dtcall_settings
 
