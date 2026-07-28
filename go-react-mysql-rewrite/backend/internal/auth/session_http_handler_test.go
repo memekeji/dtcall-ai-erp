@@ -26,6 +26,12 @@ func (repository fakeMenuRepository) List(ctx context.Context) ([]MenuNode, erro
 	return repository.menus, nil
 }
 
+type fakeDataScopeRepository struct{ scope DataScope }
+
+func (repository fakeDataScopeRepository) Get(ctx context.Context, userID int64) (DataScope, error) {
+	return repository.scope, nil
+}
+
 func (repository *fakePermissionCodeRepository) ListCodes(ctx context.Context, userID int64) ([]string, error) {
 	repository.userID = userID
 	return repository.codes, nil
@@ -44,7 +50,12 @@ func (manager *fakeLegacySessionManager) Delete(ctx context.Context, sessionID s
 func TestCurrentUserHandlerReturnsDjangoSessionUser(t *testing.T) {
 	manager := &fakeLegacySessionManager{session: LegacySession{ID: "session-123", AdminID: 7, AdminName: "管理员", AdminUsername: "admin"}}
 	permissions := &fakePermissionCodeRepository{codes: []string{"customer.view_customer", "user.view_role"}}
-	handler := NewCurrentUserHandler(manager, WithCurrentUserPermissions(permissions), WithCurrentUserMenus(fakeMenuRepository{menus: []MenuNode{{ID: 1, Title: "系统"}, {ID: 2, ParentID: 1, Title: "角色", Permission: "view_role"}}}))
+	handler := NewCurrentUserHandler(
+		manager,
+		WithCurrentUserPermissions(permissions),
+		WithCurrentUserMenus(fakeMenuRepository{menus: []MenuNode{{ID: 1, Title: "系统"}, {ID: 2, ParentID: 1, Title: "角色", Permission: "view_role"}}}),
+		WithCurrentUserDataScope(fakeDataScopeRepository{scope: NewDataScope(UserAccessContext{UserID: 7, DepartmentID: 4})}),
+	)
 	request := httptest.NewRequest(http.MethodGet, "/api/auth/current-user", nil)
 	request.AddCookie(&http.Cookie{Name: LegacySessionCookieName, Value: "session-123"})
 	response := httptest.NewRecorder()
@@ -69,6 +80,10 @@ func TestCurrentUserHandlerReturnsDjangoSessionUser(t *testing.T) {
 	menus := data["menus"].([]any)
 	if len(menus) != 1 {
 		t.Fatalf("unexpected filtered menus: %#v", data)
+	}
+	scope := data["dataScope"].(map[string]any)
+	if scope["scope"] != string(DataScopeSelfAndDepartment) || scope["departmentId"] != float64(4) || scope["canViewAll"] != false || scope["canViewDepartment"] != true {
+		t.Fatalf("unexpected current user data scope: %#v", scope)
 	}
 }
 

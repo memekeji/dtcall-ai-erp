@@ -22,6 +22,7 @@ type MenuRepository interface {
 type currentUserOptions struct {
 	permissions PermissionCodeRepository
 	menus       MenuRepository
+	dataScope   DataScopeRepository
 }
 
 type CurrentUserOption func(*currentUserOptions)
@@ -35,6 +36,12 @@ func WithCurrentUserPermissions(repository PermissionCodeRepository) CurrentUser
 func WithCurrentUserMenus(repository MenuRepository) CurrentUserOption {
 	return func(options *currentUserOptions) {
 		options.menus = repository
+	}
+}
+
+func WithCurrentUserDataScope(repository DataScopeRepository) CurrentUserOption {
+	return func(options *currentUserOptions) {
+		options.dataScope = repository
 	}
 }
 
@@ -76,6 +83,14 @@ func NewCurrentUserHandler(manager LegacySessionManager, opts ...CurrentUserOpti
 				return
 			}
 			data["menus"] = FilterMenuTree(menus, NewPermissionSet(codes, false))
+		}
+		if options.dataScope != nil {
+			scope, err := options.dataScope.Get(r.Context(), session.AdminID)
+			if err != nil {
+				writeLegacyJSON(w, map[string]any{"code": 1, "msg": "获取当前用户失败"})
+				return
+			}
+			data["dataScope"] = scope
 		}
 		writeLegacyJSON(w, map[string]any{
 			"code": 0,

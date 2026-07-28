@@ -25,3 +25,16 @@ func TestPermissionSetTreatsLegacyWildcardAsSuperuser(t *testing.T) {
 		t.Fatal("legacy wildcard permission must allow every code")
 	}
 }
+
+func TestPermissionSetSupportsLegacyAnyAndAllButtonChecks(t *testing.T) {
+	permissions := NewPermissionSet([]string{"user.add_role", "user.change_role"}, false)
+	if !permissions.AllowsAny("delete_role", "add_role") {
+		t.Fatal("any check must accept the first granted legacy button permission")
+	}
+	if !permissions.AllowsAll("add_role", "change_role") {
+		t.Fatal("all check must accept every granted legacy button permission")
+	}
+	if permissions.AllowsAll("add_role", "delete_role") {
+		t.Fatal("all check must reject a missing legacy button permission")
+	}
+}

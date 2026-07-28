@@ -43,6 +43,7 @@ func main() {
 	sessionReader := auth.NewDjangoSessionReader(redisStore, credentialRepository, cfg.DjangoSecretKey)
 	auditLogger := auth.NewMySQLLoginAuditLoggerFromDB(mysqlDB)
 	permissionRepository := auth.NewMySQLPermissionRepositoryFromDB(mysqlDB)
+	dataScopeRepository := auth.NewMySQLDataScopeRepositoryFromDB(mysqlDB)
 	menuPermissions, err := auth.LegacyMenuPermissions()
 	if err != nil {
 		logger.Error("failed to load legacy menu permissions", "error", err)
@@ -66,6 +67,7 @@ func main() {
 				sessionReader,
 				auth.WithCurrentUserPermissions(permissionRepository),
 				auth.WithCurrentUserMenus(menuRepository),
+				auth.WithCurrentUserDataScope(dataScopeRepository),
 			)),
 			httpserver.WithLogoutHandler(auth.NewLogoutHandler(sessionReader, auditLogger, cfg.SessionCookieSecure)),
 		),

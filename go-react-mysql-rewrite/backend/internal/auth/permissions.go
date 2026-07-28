@@ -38,3 +38,21 @@ func (set PermissionSet) Allows(code string) bool {
 	}
 	return false
 }
+
+func (set PermissionSet) AllowsAny(codes ...string) bool {
+	for _, code := range codes {
+		if set.Allows(code) {
+			return true
+		}
+	}
+	return false
+}
+
+func (set PermissionSet) AllowsAll(codes ...string) bool {
+	for _, code := range codes {
+		if !set.Allows(code) {
+			return false
+		}
+	}
+	return true
+}
