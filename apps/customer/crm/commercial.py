@@ -9,8 +9,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.crm.models import (
-    CRMAuditLog, CRMEvent, CustomerPortalAccess, JourneyEnrollment,
-    MarketingJourney, PartnerReferral, SalesQuota,
+    CPQApproval, CPQApprovalPolicy, CRMAuditLog, CRMEvent, CustomerPortalAccess,
+    JourneyEnrollment, MarketingJourney, PartnerReferral, QuoteLine, SalesQuota,
 )
 
 
@@ -31,6 +31,59 @@ def _event(*, event_type, aggregate_type, aggregate_id, payload, key):
         event_type=event_type, aggregate_type=aggregate_type, aggregate_id=str(aggregate_id),
         payload=payload, idempotency_key=key,
     )
+
+
+def evaluate_cpq_approvals(*, quote, actor):
+    lines = list(QuoteLine.active.filter(quote=quote))
+    if not lines:
+        return []
+    max_discount = max(line.discount_rate for line in lines)
+    margins = []
+    for line in lines:
+        net = line.subtotal - line.discount_amount
+        margin = Decimal('100.00') if net <= 0 and line.cost_price <= 0 else (
+            ((net - line.cost_price * line.quantity) / net * 100) if net > 0 else Decimal('-100.00')
+        )
+        margins.append(margin)
+    min_margin = min(margins)
+    matched = []
+    with transaction.atomic():
+        for policy in CPQApprovalPolicy.active.filter(is_active=True).order_by('id'):
+            if max_discount < policy.min_discount_rate and min_margin >= policy.min_margin_rate:
+                continue
+            approval, _ = CPQApproval.objects.get_or_create(
+                quote=quote, policy=policy,
+                defaults={'reason': f'最大折扣 {max_discount:.2f}%，最低毛利 {min_margin:.2f}%'},
+            )
+            matched.append(approval)
+        if matched:
+            _audit(actor=actor, object_type='crm.quote', object_id=quote.id,
+                   action='cpq_approval_requested', after_data={'approval_ids': [item.id for item in matched], 'max_discount_rate': str(max_discount), 'min_margin_rate': str(min_margin)})
+            _event(event_type='cpq.approval_requested', aggregate_type='crm.quote', aggregate_id=quote.id,
+                   key=f'cpq.approval_requested:{quote.id}:v:{quote.version_no}', payload={'quote_id': quote.id, 'approval_ids': [item.id for item in matched]})
+    return matched
+
+
+def decide_cpq_approval(*, approval, actor, decision, reason=''):
+    if decision not in ('approved', 'rejected'):
+        raise ValidationError('CPQ审批决定无效')
+    with transaction.atomic():
+        locked = CPQApproval.objects.select_for_update().select_related('policy').get(pk=approval.pk)
+        if locked.status != 'pending':
+            return locked
+        if locked.policy.approver_id and locked.policy.approver_id != getattr(actor, 'id', None) and not getattr(actor, 'is_superuser', False):
+            raise PermissionDenied('不是该CPQ策略审批人')
+        locked.status = decision
+        locked.decided_by = actor
+        locked.decided_at = timezone.now()
+        if reason:
+            locked.reason = '\n'.join(filter(None, [locked.reason, str(reason).strip()]))
+        locked.save(update_fields=['status', 'decided_by', 'decided_at', 'reason', 'updated_at'])
+        _audit(actor=actor, object_type='crm.cpq_approval', object_id=locked.id,
+               action=f'cpq_approval_{decision}', after_data={'quote_id': locked.quote_id, 'reason': reason})
+        _event(event_type=f'cpq.approval_{decision}', aggregate_type='crm.cpq_approval', aggregate_id=locked.id,
+               key=f'cpq.approval_{decision}:{locked.id}', payload={'quote_id': locked.quote_id, 'decision': decision})
+    return locked
 
 
 def issue_portal_access(*, contact, actor, scopes, expires_at):

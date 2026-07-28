@@ -1149,6 +1149,8 @@ def submit_quote(quote_id, *, actor):
             quote=quote, version_no=quote.version_no, snapshot=_quote_snapshot(quote),
             created_by=actor, change_reason='提交审批',
         )
+        from .commercial import evaluate_cpq_approvals
+        evaluate_cpq_approvals(quote=quote, actor=actor)
         quote.status = 'submitted'
         quote.approval_status = 'pending'
         quote.save(update_fields=['status', 'approval_status', 'updated_at'])
@@ -1166,6 +1168,10 @@ def approve_quote(quote_id, *, actor):
         quote = _locked_quote(quote_id)
         if quote.status != 'submitted':
             return quote
+        if quote.cpq_approvals.filter(deleted_at__isnull=True, status='pending').exists():
+            raise QuoteLifecycleError('报价仍有待处理的CPQ商业审批')
+        if quote.cpq_approvals.filter(deleted_at__isnull=True, status='rejected').exists():
+            raise QuoteLifecycleError('报价存在已拒绝的CPQ商业审批')
         quote.status = 'approved'
         quote.approval_status = 'approved'
         quote.approved_by = actor

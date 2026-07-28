@@ -128,6 +128,34 @@ class CRMQuoteLifecycleTests(TestCase):
         with self.assertRaises(CRMImmutableError):
             line.save()
 
+    def test_cpq_policy_blocks_quote_until_commercial_approval_is_decided(self):
+        from apps.crm.models import CPQApproval, CPQApprovalPolicy
+        from apps.customer.crm.commercial import decide_cpq_approval
+        from apps.customer.crm.services import (
+            QuoteLifecycleError, add_quote_line, approve_quote, submit_quote,
+        )
+
+        CPQApprovalPolicy.objects.create(
+            name='高折扣审批', min_discount_rate=Decimal('15.00'),
+            min_margin_rate=Decimal('20.00'), approver=self.approver,
+        )
+        quote = self.create_quote()
+        add_quote_line(
+            quote.id, actor=self.owner, product_name='高级订阅',
+            unit_price=Decimal('1000.00'), list_price=Decimal('1000.00'),
+            cost_price=Decimal('500.00'), discount_rate=Decimal('20.00'),
+        )
+
+        submit_quote(quote.id, actor=self.owner)
+        approval = CPQApproval.objects.get(quote=quote)
+        self.assertEqual(approval.status, 'pending')
+        with self.assertRaises(QuoteLifecycleError):
+            approve_quote(quote.id, actor=self.approver)
+
+        decide_cpq_approval(approval=approval, actor=self.approver, decision='approved')
+        approved = approve_quote(quote.id, actor=self.approver)
+        self.assertEqual(approved.status, 'approved')
+
     def test_rejected_quote_can_open_a_new_editable_version_without_changing_prior_snapshot(self):
         from apps.customer.crm.services import (
             add_quote_line,
