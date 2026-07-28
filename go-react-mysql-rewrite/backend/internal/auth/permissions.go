@@ -22,6 +22,9 @@ func (set PermissionSet) Allows(code string) bool {
 	if set.isSuperuser {
 		return true
 	}
+	if _, ok := set.codes["*"]; ok {
+		return true
+	}
 	code = strings.TrimSpace(code)
 	if code == "" {
 		return false

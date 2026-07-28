@@ -43,6 +43,12 @@ func main() {
 	sessionReader := auth.NewDjangoSessionReader(redisStore, credentialRepository, cfg.DjangoSecretKey)
 	auditLogger := auth.NewMySQLLoginAuditLoggerFromDB(mysqlDB)
 	permissionRepository := auth.NewMySQLPermissionRepositoryFromDB(mysqlDB)
+	menuPermissions, err := auth.LegacyMenuPermissions()
+	if err != nil {
+		logger.Error("failed to load legacy menu permissions", "error", err)
+		os.Exit(1)
+	}
+	menuRepository := auth.NewMySQLMenuRepositoryFromDB(mysqlDB, menuPermissions)
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -56,7 +62,11 @@ func main() {
 				auth.WithLoginAuditLogger(auditLogger),
 			),
 		),
-			httpserver.WithCurrentUserHandler(auth.NewCurrentUserHandler(sessionReader, auth.WithCurrentUserPermissions(permissionRepository))),
+			httpserver.WithCurrentUserHandler(auth.NewCurrentUserHandler(
+				sessionReader,
+				auth.WithCurrentUserPermissions(permissionRepository),
+				auth.WithCurrentUserMenus(menuRepository),
+			)),
 			httpserver.WithLogoutHandler(auth.NewLogoutHandler(sessionReader, auditLogger, cfg.SessionCookieSecure)),
 		),
 		ReadHeaderTimeout: 5 * time.Second,

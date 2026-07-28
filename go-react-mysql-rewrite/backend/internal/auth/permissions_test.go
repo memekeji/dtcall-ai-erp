@@ -18,3 +18,10 @@ func TestPermissionSetSuperuserAllowsEveryCode(t *testing.T) {
 		t.Fatal("superuser must bypass permission-code checks")
 	}
 }
+
+func TestPermissionSetTreatsLegacyWildcardAsSuperuser(t *testing.T) {
+	permissions := NewPermissionSet([]string{"*"}, false)
+	if !permissions.Allows("user.delete_role") {
+		t.Fatal("legacy wildcard permission must allow every code")
+	}
+}
