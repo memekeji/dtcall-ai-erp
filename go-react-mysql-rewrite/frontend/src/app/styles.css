@@ -430,6 +430,7 @@ textarea {
 .note-tags { display: flex; flex-wrap: wrap; gap: 4px; }.note-tags i { border-radius: 3px; background: #eef1ef; color: #58645e; font-size: 11px; font-style: normal; padding: 3px 6px; }.note-important { color: #b87613; }.note-muted { color: #b4bcb8; }.note-private { color: #a24d42; }.note-public { color: #29755d; }
 .contact-channel { display: inline-flex; align-items: center; gap: 5px; }.data-frame small.contact-channel { margin-top: 5px; }
 .record-stars { display: inline-flex; color: #b87613; }
+.recipient-field{display:flex;flex-wrap:wrap;gap:10px;border:1px solid var(--line);margin:12px 0;padding:12px}.recipient-field label{display:flex;gap:5px}.report-detail{padding:18px}.report-detail h3{font-size:13px;margin:16px 0 5px}.report-detail p{white-space:pre-wrap;color:var(--muted)}
 
 .storage-list { display: grid; gap: 10px; margin-top: 10px; }
 .storage-item {
@@ -474,7 +475,7 @@ textarea {
   }
 
   .app-brand { display: none; }
-  .app-nav { display: grid; grid-template-columns: repeat(11, 1fr); gap: 2px; margin: 0; }
+  .app-nav { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; margin: 0; }
   .app-nav button { display: grid; place-items: center; gap: 1px; height: 46px; padding: 3px 1px; font-size: 10px; text-align: center; }
   .app-nav button svg { width: 15px; height: 15px; }
 

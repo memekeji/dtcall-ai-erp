@@ -8,6 +8,7 @@ import { PersonalNotesConsole } from "../modules/personal/PersonalNotesConsole";
 import { PersonalTasksConsole } from "../modules/personal/PersonalTasksConsole";
 import { PersonalContactsConsole } from "../modules/personal/PersonalContactsConsole";
 import { WorkRecordsConsole } from "../modules/personal/WorkRecordsConsole";
+import { WorkReportsConsole } from "../modules/personal/WorkReportsConsole";
 
 export function App() {
   const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
@@ -20,7 +21,7 @@ export function App() {
 
   return (
     <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
-      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : <AdminConsole page={page} />}
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : page === "work-reports" ? <WorkReportsConsole /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }
