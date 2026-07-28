@@ -24,6 +24,7 @@ func NewHandler(s Store, opts ...Option) Handler {
 func (h Handler) Register(m *http.ServeMux) {
 	h.reg(m, "GET /system/storage/", "user.view_storage_config", h.list)
 	h.reg(m, "POST /system/storage/add/", "user.add_storage_config", h.save)
+	h.reg(m, "POST /system/storage/test/", "user.add_storage_config", h.testForm)
 	m.HandleFunc("POST /system/storage/{rest...}", h.action)
 }
 func (h Handler) action(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +113,43 @@ func (h Handler) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, 200, map[string]any{"code": 0, "data": saved})
+}
+func (h Handler) testForm(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	storageType := r.FormValue("storage_type")
+	success := func(message string) {
+		out(w, http.StatusOK, map[string]string{"status": "success", "message": message})
+	}
+	failure := func(message string) {
+		out(w, http.StatusBadRequest, map[string]string{"status": "error", "message": message})
+	}
+
+	switch storageType {
+	case "local":
+		success("本地存储无需测试连接")
+	case "aliyun", "tencent", "huawei", "baidu", "qiniu", "aws":
+		if r.FormValue("access_key") == "" || r.FormValue("secret_key") == "" || r.FormValue("bucket_name") == "" {
+			failure("请填写完整的云存储配置信息")
+			return
+		}
+		success("云存储配置已通过完整性校验")
+	case "feiniu_nas", "qunhui_nas":
+		if r.FormValue("nas_host") == "" || r.FormValue("nas_share_path") == "" {
+			failure("请填写完整的NAS配置信息")
+			return
+		}
+		success("NAS配置已通过完整性校验")
+	case "webdav":
+		if r.FormValue("webdav_url") == "" {
+			failure("请填写WebDAV地址")
+			return
+		}
+		success("WebDAV配置已通过完整性校验")
+	case "":
+		failure("请选择存储类型")
+	default:
+		failure("不支持的存储类型: " + storageType)
+	}
 }
 func boolv(v string) bool { return v == "true" || v == "on" || v == "1" }
 func out(w http.ResponseWriter, s int, v any) {

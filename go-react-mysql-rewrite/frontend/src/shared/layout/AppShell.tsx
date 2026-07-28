@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { BadgeCheck, Boxes, BriefcaseBusiness, Building2, Gauge, ShieldCheck, Users } from "lucide-react";
+import { BadgeCheck, Boxes, BriefcaseBusiness, Building2, Database, Gauge, ShieldCheck, Users } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage";
 
 interface AppShellProps {
   children: ReactNode;
@@ -15,6 +15,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "department", label: "部门", icon: Building2 },
   { page: "position", label: "岗位", icon: BriefcaseBusiness },
   { page: "role", label: "角色与权限", icon: ShieldCheck },
+  { page: "storage", label: "存储配置", icon: Database },
 ];
 
 export function AppShell({ children, page, onNavigate }: AppShellProps) {

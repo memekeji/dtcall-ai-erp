@@ -31,6 +31,7 @@ try {
     if (-not (Test-Path "node_modules")) {
         npm install
     }
+    npm test
     npm run typecheck
     npm run build
 } finally {

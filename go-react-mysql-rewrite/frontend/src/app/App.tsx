@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AppShell, type AppPage } from "../shared/layout/AppShell";
 import { Dashboard } from "../modules/home/Dashboard";
 import { AdminConsole } from "../modules/admin/AdminConsole";
+import { StorageConsole } from "../modules/storage/StorageConsole";
 
 export function App() {
   const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
@@ -14,7 +15,7 @@ export function App() {
 
   return (
     <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
-      {page === "home" ? <Dashboard /> : <AdminConsole page={page} />}
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }
