@@ -1,0 +1,131 @@
+package personaltask
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /personal/task/", h.list)
+	mux.HandleFunc("POST /personal/task/", h.route)
+}
+func (h Handler) user(r *http.Request) (int64, bool) {
+	if h.currentUser == nil {
+		return 0, false
+	}
+	return h.currentUser(r)
+}
+func (h Handler) list(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	if !ok {
+		out(w, map[string]any{"code": 401})
+		return
+	}
+	priority, _ := strconv.Atoi(r.URL.Query().Get("priority"))
+	items, count, err := h.store.List(r.Context(), u, Filter{Status: r.URL.Query().Get("status"), Priority: priority})
+	if err != nil {
+		out(w, map[string]any{"code": 1, "data": []Task{}})
+		return
+	}
+	out(w, map[string]any{"code": 0, "count": count, "data": items})
+}
+func (h Handler) route(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/personal/task/"), "/"), "/")
+	if len(parts) == 1 && parts[0] == "add" {
+		h.create(w, r)
+		return
+	}
+	if len(parts) == 2 {
+		if parts[1] == "toggle" {
+			h.toggle(w, r)
+			return
+		}
+		if parts[1] == "edit" {
+			h.update(w, r)
+			return
+		}
+		if parts[1] == "delete" {
+			h.remove(w, r)
+			return
+		}
+	}
+	out(w, map[string]any{"code": 1, "msg": "任务不存在"})
+}
+func (h Handler) create(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	if !ok {
+		out(w, map[string]any{"code": 401})
+		return
+	}
+	input, msg := input(r)
+	if msg != "" {
+		out(w, map[string]any{"code": 1, "msg": msg})
+		return
+	}
+	item, err := h.store.Create(r.Context(), u, input)
+	if err != nil {
+		out(w, map[string]any{"code": 1})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": map[string]any{"id": item.ID}})
+}
+func (h Handler) update(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	id, okID := id(r)
+	input, msg := input(r)
+	if !ok || !okID || msg != "" {
+		out(w, map[string]any{"code": 1, "msg": "任务参数错误"})
+		return
+	}
+	if h.store.Update(r.Context(), u, id, input) != nil {
+		out(w, map[string]any{"code": 1})
+		return
+	}
+	out(w, map[string]any{"code": 0})
+}
+func (h Handler) remove(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	id, okID := id(r)
+	if !ok || !okID || h.store.Delete(r.Context(), u, id) != nil {
+		out(w, map[string]any{"code": 1})
+		return
+	}
+	out(w, map[string]any{"code": 0})
+}
+func (h Handler) toggle(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	id, okID := id(r)
+	if !ok || !okID {
+		out(w, map[string]any{"code": 1})
+		return
+	}
+	item, err := h.store.Toggle(r.Context(), u, id)
+	if err != nil {
+		out(w, map[string]any{"code": 1})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": item})
+}
+func input(r *http.Request) (Input, string) {
+	p, _ := strconv.Atoi(r.FormValue("priority"))
+	g, _ := strconv.Atoi(r.FormValue("progress"))
+	v := Input{Title: strings.TrimSpace(r.FormValue("title")), Description: strings.TrimSpace(r.FormValue("description")), Status: r.FormValue("status"), Priority: p, Progress: g}
+	if v.Title == "" || v.Priority < 1 || v.Priority > 4 || !map[string]bool{"todo": true, "in_progress": true, "completed": true, "cancelled": true}[v.Status] || v.Progress < 0 || v.Progress > 100 {
+		return Input{}, "任务参数错误"
+	}
+	return v, ""
+}
+func id(r *http.Request) (int64, bool) {
+	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/personal/task/"), "/"), "/")
+	if len(p) != 2 {
+		return 0, false
+	}
+	v, e := strconv.ParseInt(p[0], 10, 64)
+	return v, e == nil && v > 0
+}
+func out(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(v)
+}
