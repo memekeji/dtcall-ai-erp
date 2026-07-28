@@ -13,6 +13,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/systemconfig"
 )
 
 type RuntimeConfig interface {
@@ -33,6 +34,7 @@ type routerOptions struct {
 	operationLogHandler *operationlog.Handler
 	homeHandler         *home.Handler
 	commonHandler       *common.Handler
+	systemConfigHandler *systemconfig.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -78,6 +80,9 @@ func WithHomeHandler(handler home.Handler) RouterOption {
 }
 func WithCommonHandler(handler common.Handler) RouterOption {
 	return func(options *routerOptions) { options.commonHandler = &handler }
+}
+func WithSystemConfigHandler(handler systemconfig.Handler) RouterOption {
+	return func(options *routerOptions) { options.systemConfigHandler = &handler }
 }
 
 func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
@@ -142,6 +147,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.commonHandler != nil {
 		options.commonHandler.Register(mux)
+	}
+	if options.systemConfigHandler != nil {
+		options.systemConfigHandler.Register(mux)
 	}
 
 	return mux
