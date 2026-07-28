@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"dtcall-rewrite/backend/internal/modules"
+	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
 )
@@ -21,6 +22,7 @@ type routerOptions struct {
 	logoutHandler      http.Handler
 	positionHandler    *position.Handler
 	roleHandler        *role.Handler
+	departmentHandler  *department.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -48,6 +50,9 @@ func WithPositionHandler(handler position.Handler) RouterOption {
 }
 func WithRoleHandler(handler role.Handler) RouterOption {
 	return func(options *routerOptions) { options.roleHandler = &handler }
+}
+func WithDepartmentHandler(handler department.Handler) RouterOption {
+	return func(options *routerOptions) { options.departmentHandler = &handler }
 }
 
 func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
@@ -94,6 +99,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.roleHandler != nil {
 		options.roleHandler.Register(mux)
+	}
+	if options.departmentHandler != nil {
+		options.departmentHandler.Register(mux)
 	}
 
 	return mux
