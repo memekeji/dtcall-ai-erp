@@ -1,10 +1,13 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"dtcall-rewrite/backend/internal/modules/personalcontact"
 )
 
 type testConfig struct{}
@@ -89,3 +92,26 @@ func TestModuleManifestEndpoint(t *testing.T) {
 		t.Fatalf("expected migrated module manifest to cover major modules, got %d", len(modules))
 	}
 }
+
+func TestRouterMountsPersonalContactHandler(t *testing.T) {
+	router := NewRouter(
+		testConfig{},
+		WithPersonalContactHandler(personalcontact.NewHandler(contactStore{}, personalcontact.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))),
+	)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/personal/contact/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected personal contact route to be mounted, got %d", response.Code)
+	}
+}
+
+type contactStore struct{}
+
+func (contactStore) List(_ context.Context, _ int64, _ string) ([]personalcontact.Contact, int, error) {
+	return []personalcontact.Contact{}, 0, nil
+}
+func (contactStore) Create(context.Context, int64, personalcontact.Input) (personalcontact.Contact, error) {
+	return personalcontact.Contact{}, nil
+}
+func (contactStore) Update(context.Context, int64, int64, personalcontact.Input) error { return nil }
+func (contactStore) Delete(context.Context, int64, int64) error                        { return nil }

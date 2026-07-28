@@ -15,6 +15,7 @@ try {
     python export_menu_permissions.py --source ..\..\apps\system\context_processors.py --output ..\backend\internal\auth\menu_permissions.json
     python -m unittest test_generate_module_seed_sql.py
     python -m unittest test_public_schema_migration.py
+    python -m unittest test_personal_contact_schema_migration.py
     python generate_module_seed_sql.py --modules-json ..\database\rewrite-modules.json --output ..\database\migrations\000002_seed_rewrite_modules.sql
 } finally {
     Pop-Location

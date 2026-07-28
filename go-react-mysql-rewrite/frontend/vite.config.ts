@@ -14,6 +14,7 @@ export default defineConfig({
       "/user": "http://127.0.0.1:8080",
       "/system": "http://127.0.0.1:8080",
       "/position": "http://127.0.0.1:8080",
+      "/personal": "http://127.0.0.1:8080",
       "/logout": "http://127.0.0.1:8080"
     }
   }

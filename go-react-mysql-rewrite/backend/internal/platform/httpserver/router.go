@@ -12,6 +12,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
+	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/personalnote"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
@@ -27,22 +28,23 @@ type RuntimeConfig interface {
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
-	loginSubmitHandler   http.Handler
-	currentUserHandler   http.Handler
-	logoutHandler        http.Handler
-	positionHandler      *position.Handler
-	roleHandler          *role.Handler
-	departmentHandler    *department.Handler
-	employeeHandler      *employee.Handler
-	enterpriseHandler    *enterprise.Handler
-	menuHandler          *menu.Handler
-	operationLogHandler  *operationlog.Handler
-	personalNoteHandler  *personalnote.Handler
-	personalTaskHandler  *personaltask.Handler
-	homeHandler          *home.Handler
-	commonHandler        *common.Handler
-	systemConfigHandler  *systemconfig.Handler
-	storageConfigHandler *storageconfig.Handler
+	loginSubmitHandler     http.Handler
+	currentUserHandler     http.Handler
+	logoutHandler          http.Handler
+	positionHandler        *position.Handler
+	roleHandler            *role.Handler
+	departmentHandler      *department.Handler
+	employeeHandler        *employee.Handler
+	enterpriseHandler      *enterprise.Handler
+	menuHandler            *menu.Handler
+	operationLogHandler    *operationlog.Handler
+	personalNoteHandler    *personalnote.Handler
+	personalContactHandler *personalcontact.Handler
+	personalTaskHandler    *personaltask.Handler
+	homeHandler            *home.Handler
+	commonHandler          *common.Handler
+	systemConfigHandler    *systemconfig.Handler
+	storageConfigHandler   *storageconfig.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -88,6 +90,9 @@ func WithOperationLogHandler(handler operationlog.Handler) RouterOption {
 }
 func WithPersonalNoteHandler(handler personalnote.Handler) RouterOption {
 	return func(options *routerOptions) { options.personalNoteHandler = &handler }
+}
+func WithPersonalContactHandler(handler personalcontact.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalContactHandler = &handler }
 }
 func WithPersonalTaskHandler(handler personaltask.Handler) RouterOption {
 	return func(options *routerOptions) { options.personalTaskHandler = &handler }
@@ -167,6 +172,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.personalNoteHandler != nil {
 		options.personalNoteHandler.Register(mux)
+	}
+	if options.personalContactHandler != nil {
+		options.personalContactHandler.Register(mux)
 	}
 	if options.personalTaskHandler != nil {
 		options.personalTaskHandler.Register(mux)
