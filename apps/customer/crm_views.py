@@ -29,7 +29,7 @@ from apps.crm.models import (
     SalesTask,
 )
 from apps.crm.models import OptimisticLockError
-from apps.customer.models import FollowRecord
+from apps.customer.models import Customer, FollowRecord
 from apps.department.models import Department
 
 from .crm.events import publish_event
@@ -55,6 +55,7 @@ from .crm.services import (
     submit_quote,
     transition_opportunity,
 )
+from .crm.customer_merge import merge_customers
 from .crm_forms import LeadForm, QuoteForm
 
 
@@ -598,6 +599,57 @@ def crm_customer_success(request):
             snapshot.level in ('risk', 'critical')
             for snapshot in latest_health.values()
         ),
+    })
+
+
+def _can_edit_customer(user, customer):
+    if user.is_superuser or customer.belong_uid == user.id or customer.principal_id == user.id:
+        return True
+    return customer.crm_team_members.filter(
+        user=user, can_edit=True, deleted_at__isnull=True
+    ).exists()
+
+
+@login_required
+@require_POST
+def crm_customer_merge(request, pk):
+    data, error = _parse_json(request)
+    if error:
+        return error
+    try:
+        primary_customer_id = _parse_positive_int(
+            data.get('primary_customer_id'), 'primary_customer_id'
+        )
+        scoped = customer_scope(request.user)
+        merged_customer = scoped.get(pk=pk)
+        primary_customer = scoped.get(pk=primary_customer_id)
+        if not (
+            _can_edit_customer(request.user, merged_customer)
+            and _can_edit_customer(request.user, primary_customer)
+        ):
+            return _json_error('无权合并所选客户', status=403)
+        field_decisions = data.get('field_decisions') or {}
+        if not isinstance(field_decisions, dict):
+            raise ValueError('field_decisions 必须是对象')
+        record = merge_customers(
+            primary_customer=primary_customer,
+            merged_customer=merged_customer,
+            actor=request.user,
+            field_decisions=field_decisions,
+        )
+    except Customer.DoesNotExist:
+        return _json_error('客户不存在或无权访问', status=404)
+    except (ValidationError, ValueError) as exc:
+        return _json_error(str(exc))
+    return JsonResponse({
+        'code': 0,
+        'message': '客户合并完成',
+        'data': {
+            'merge_record_id': record.id,
+            'primary_customer_id': record.primary_customer_id,
+            'merged_customer_id': record.merged_customer_id,
+            'relation_counts': record.relation_counts,
+        },
     })
 
 

@@ -1376,6 +1376,39 @@ class RenewalPlan(CRMTimeStampedModel):
         ]
 
 
+class CustomerMergeRecord(CRMAppendOnlyModel):
+    primary_customer = models.ForeignKey(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='crm_merge_records_as_primary', verbose_name='主客户',
+    )
+    merged_customer = models.OneToOneField(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='crm_merge_record_as_duplicate', verbose_name='被合并客户',
+    )
+    field_decisions = models.JSONField(default=dict, blank=True, verbose_name='字段决策')
+    relation_counts = models.JSONField(default=dict, blank=True, verbose_name='关联迁移计数')
+    merged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_customer_merges', verbose_name='合并人',
+    )
+    merged_at = models.DateTimeField(auto_now_add=True, verbose_name='合并时间')
+
+    def clean(self):
+        super().clean()
+        if self.primary_customer_id and self.primary_customer_id == self.merged_customer_id:
+            raise ValidationError({'merged_customer': '主客户与被合并客户不能相同'})
+
+    def save(self, *args, **kwargs):
+        self.full_clean(validate_constraints=False)
+        return super().save(*args, **kwargs)
+
+    class Meta:
+        db_table = 'crm_customer_merge_record'
+        verbose_name = '客户合并记录'
+        verbose_name_plural = verbose_name
+        ordering = ['-merged_at', '-id']
+
+
 class ForecastSnapshot(CRMAppendOnlyModel):
     snapshot_date = models.DateField(verbose_name='快照日期')
     opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.PROTECT, related_name='forecast_snapshots', verbose_name='商机')

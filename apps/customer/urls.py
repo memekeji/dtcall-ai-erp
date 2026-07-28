@@ -23,6 +23,7 @@ urlpatterns = [
     ),
     path('crm/workbench/', crm_views.crm_workbench, name='crm_workbench'),
     path('crm/customer-success/', crm_views.crm_customer_success, name='crm_customer_success'),
+    path('crm/customers/<int:pk>/merge/', crm_views.crm_customer_merge, name='crm_customer_merge'),
     path('crm/dashboard/', crm_views.crm_dashboard, name='crm_dashboard'),
     path('crm/forecast/', crm_views.crm_forecast, name='crm_forecast'),
     path('crm/opportunities/', crm_views.crm_opportunity_list, name='crm_opportunity_list'),
