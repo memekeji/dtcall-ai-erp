@@ -876,6 +876,77 @@ class SalesActivity(CRMSoftDeleteModel):
         ]
 
 
+class MobileActivityEvidence(CRMFrozenFieldsModel):
+    """Evidence collected on a mobile device for a sales activity.
+
+    Source-side facts are frozen after creation.  Human transcript confirmation
+    is intentionally represented separately so ASR output remains reviewable.
+    """
+
+    EVIDENCE_TYPES = (
+        ('checkin', '拜访签到'),
+        ('voice_transcript', '语音转写'),
+    )
+    activity = models.ForeignKey(
+        'crm.SalesActivity', on_delete=models.CASCADE,
+        related_name='mobile_evidence', verbose_name='销售活动',
+    )
+    evidence_type = models.CharField(max_length=30, choices=EVIDENCE_TYPES, verbose_name='证据类型')
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True, verbose_name='纬度')
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True, verbose_name='经度')
+    accuracy_meters = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True, verbose_name='定位精度(米)')
+    address = models.CharField(max_length=500, blank=True, default='', verbose_name='地址')
+    device_recorded_at = models.DateTimeField(null=True, blank=True, verbose_name='设备记录时间')
+    provider = models.CharField(max_length=100, blank=True, default='', verbose_name='证据提供方')
+    provider_reference = models.CharField(max_length=255, blank=True, default='', verbose_name='提供方记录ID')
+    raw_transcript = models.TextField(blank=True, default='', verbose_name='原始转写')
+    confidence = models.DecimalField(max_digits=4, decimal_places=3, null=True, blank=True, verbose_name='转写置信度')
+    confirmed_transcript = models.TextField(blank=True, default='', verbose_name='人工确认转写')
+    is_human_confirmed = models.BooleanField(default=False, verbose_name='已人工确认')
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_confirmed_mobile_evidence', verbose_name='确认人',
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='crm_mobile_activity_evidence', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    frozen_fields = frozenset({
+        'activity_id', 'evidence_type', 'latitude', 'longitude', 'accuracy_meters',
+        'address', 'device_recorded_at', 'provider', 'provider_reference',
+        'raw_transcript', 'confidence', 'created_by_id',
+    })
+
+    class Meta:
+        db_table = 'crm_mobile_activity_evidence'
+        verbose_name = '移动销售活动证据'
+        verbose_name_plural = verbose_name
+        ordering = ['created_at', 'id']
+        indexes = [
+            models.Index(fields=['activity', 'evidence_type'], name='crm_mobile_evidence_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(latitude__isnull=True) | (models.Q(latitude__gte=-90) & models.Q(latitude__lte=90))),
+                name='crm_mobile_evidence_latitude_range',
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(longitude__isnull=True) | (models.Q(longitude__gte=-180) & models.Q(longitude__lte=180))),
+                name='crm_mobile_evidence_longitude_range',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(accuracy_meters__isnull=True) | models.Q(accuracy_meters__gte=0),
+                name='crm_mobile_evidence_accuracy_nonnegative',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(confidence__isnull=True) | (models.Q(confidence__gte=0) & models.Q(confidence__lte=1)),
+                name='crm_mobile_evidence_confidence_range',
+            ),
+        ]
+
+
 class SalesTask(CRMSoftDeleteModel):
     STATUS_CHOICES = (
         ('pending', '待处理'), ('in_progress', '进行中'), ('completed', '已完成'), ('cancelled', '已取消'),
