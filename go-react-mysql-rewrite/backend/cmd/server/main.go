@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dtcall-rewrite/backend/internal/auth"
+	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/home"
@@ -81,6 +82,7 @@ func main() {
 	)
 	operationLogHandler := operationlog.NewHandler(operationlog.NewMySQLStore(mysqlDB), operationlog.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
+	commonHandler := common.NewHandler()
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -108,6 +110,7 @@ func main() {
 			httpserver.WithMenuHandler(menuHandler),
 			httpserver.WithOperationLogHandler(operationLogHandler),
 			httpserver.WithHomeHandler(homeHandler),
+			httpserver.WithCommonHandler(commonHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
