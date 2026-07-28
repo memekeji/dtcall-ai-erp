@@ -13,9 +13,6 @@
         <div class="layui-row layui-col-space15">
             <div class="layui-col-md12">
                 <div class="layui-card">
-                    <div class="layui-card-header">
-                        <h3>工作汇报</h3>
-                    </div>
                     <div class="layui-card-body">
                         <!-- 搜索栏 -->
                         <div class="layui-form layui-form-pane" style="margin-bottom: 20px;">
@@ -71,7 +68,7 @@
                                     </td>
                                     <td>{{ report.report_date|date:"Y-m-d" }}</td>
                                     <td>
-                                        <span class="layui-badge layui-badge-rim">{{ report.receivers.count }}</span>
+                                        <span class="layui-badge layui-badge-rim">{{ report.recipient_users.count }}</span>
                                     </td>
                                     <td>
                                         {% if report.is_submitted %}
@@ -83,7 +80,8 @@
                                     <td>{{ report.created_at|date:"Y-m-d H:i" }}</td>
                                     <td>
                                         <a href="{% url 'personal:work_report_edit' report.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                                        <button class="layui-btn layui-btn-xs layui-btn-primary" onclick="showDetail({{ report.pk }})">详情</button>
+                                        <a class="layui-btn layui-btn-xs layui-btn-primary" href="{% url 'personal:work_report_detail' report.pk %}">详情</a>
+                                        <button class="layui-btn layui-btn-xs layui-btn-warm" onclick="summarizeReport({{ report.pk }})">AI总结</button>
                                         {% if not report.is_submitted %}
                                         <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="submitReport({{ report.pk }})">提交</button>
                                         {% endif %}
@@ -130,16 +128,15 @@
             });
             {% endif %}
             
-            window.showDetail = function(id) {
-                layer.msg('详情功能待实现');
-            };
-            
             window.submitReport = function(id) {
-                layer.confirm('确定要提交这个汇报吗？提交后将无法修改。', {
-                    btn: ['确定', '取消']
-                }, function(index) {
-                    layer.msg('提交功能待实现');
-                    layer.close(index);
+                window.location.href = '/personal/report/' + id + '/edit/';
+            };
+            window.summarizeReport = function(id) {
+                fetch('/personal/report/' + id + '/ai-summary/', {
+                    method: 'POST', headers: {'X-CSRFToken': '{{ csrf_token }}'}
+                }).then(function(response) { return response.json(); }).then(function(data) {
+                    if (data.success) { layer.alert(data.summary, {title: 'AI总结'}); }
+                    else { layer.msg(data.message || '总结失败', {icon: 2}); }
                 });
             };
         });

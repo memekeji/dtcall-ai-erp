@@ -7,15 +7,18 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
     <link rel="stylesheet" href="/static/layui/css/layui.css" media="all">
+    <style>
+        body { background: #f5f7fa; }
+        .metric-value { font-weight: 600; color: #1f2937; }
+        .metric-muted { color: #94a3b8; }
+        .layui-table-cell { height: auto; min-height: 28px; line-height: 28px; }
+    </style>
 </head>
 <body>
     <div class="layui-fluid">
         <div class="layui-row layui-col-space15">
             <div class="layui-col-md12">
                 <div class="layui-card">
-                    <div class="layui-card-header">
-                        <h3>公海客户列表</h3>
-                    </div>
                     <div class="layui-card-body">
                         <!-- 搜索表单 -->
                         <form class="layui-form" id="searchForm" style="margin-bottom: 15px;">
@@ -65,12 +68,25 @@
                     {field: 'name', title: '客户名称', width: 200},
                     {field: 'grade', title: '客户等级', width: 100},
                     {field: 'source', title: '客户来源', width: 100},
-                    {field: 'province', title: '省份', width: 80},
-                    {field: 'city', title: '城市', width: 80},
-                    {field: 'district', title: '区县', width: 80},
-                    {field: 'market', title: '主要业务', width: 200},
+                    {field: 'dossier_completeness', title: '档案完整度', width: 115, templet: function(row) {
+                        return row.enterprise_dossier_url
+                            ? '<span class="metric-value">' + Math.round(row.dossier_completeness * 100) + '%</span>'
+                            : '<span class="metric-muted">未建档</span>';
+                    }},
+                    {field: 'dossier_confidence', title: '可信度', width: 90, templet: function(row) {
+                        return row.enterprise_dossier_url
+                            ? '<span class="metric-value">' + Math.round(row.dossier_confidence * 100) + '%</span>'
+                            : '<span class="metric-muted">-</span>';
+                    }},
+                    {field: 'verified_contact_count', title: '已验证联系人', width: 120, align: 'center'},
+                    {field: 'business_signal_count', title: '业务信号', width: 90, align: 'center'},
+                    {field: 'dossier_last_refreshed_at', title: '档案刷新时间', width: 160, templet: function(row) {
+                        return row.dossier_last_refreshed_at || '<span class="metric-muted">-</span>';
+                    }},
+                    {field: 'province', title: '省份', width: 90},
+                    {field: 'city', title: '城市', width: 90},
+                    {field: 'market', title: '主要业务', width: 180},
                     {field: 'tax_num', title: '纳税人识别号', width: 180},
-                    {field: 'remark', title: '备注', width: 200},
                     {field: 'create_time', title: '创建时间', width: 160, sort: true},
                     {title: '操作', width: 200, fixed: 'right', align: 'center', toolbar: '#barDemo'}
                 ]],

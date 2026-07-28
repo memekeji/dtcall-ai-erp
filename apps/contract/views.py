@@ -561,11 +561,7 @@ def _filter_contract_queryset(request, queryset, date_field_map=None):
     keywords = params.get('keywords', '').strip()
     tab = params.get('tab', '').strip()
     uid = getattr(request.user, 'id', 0)
-    tab_filter_map = {
-        '1': ('admin_id', uid),
-        '2': ('check_status', 0),
-        '3': ('check_status__in', [2, 3]),
-    }
+    tab_filter_map = {'1': ('admin_id', uid)}
 
     if code:
         queryset = queryset.filter(code__icontains=code)
@@ -584,8 +580,11 @@ def _filter_contract_queryset(request, queryset, date_field_map=None):
         field, value = tab_filter_map[tab]
         if value is not None:
             queryset = queryset.filter(**{field: value})
-    elif tab == '4' and uid:
-        queryset = queryset.filter(check_copy_uids__contains=str(uid))
+    elif tab in ('2', '3', '4') and uid:
+        from apps.approval.services.business_approval import business_record_ids_for_scope
+        scope = {'2': 'pending', '3': 'reviewed', '4': 'cc'}[tab]
+        queryset = queryset.filter(pk__in=business_record_ids_for_scope(
+            request.user, 'sales_contract', scope))
     elif tab == '0' and request.method == 'POST' and not params.get('uid'):
         if not request.user.has_perm('contract.admin'):
             queryset = queryset.filter(
@@ -647,11 +646,7 @@ def _filter_purchase_queryset(request, queryset):
     date_range = params.get('sign_date', '').strip() or params.get('date', '').strip()
     tab = params.get('tab', '').strip()
     uid = getattr(request.user, 'id', 0)
-    tab_filter_map = {
-        '1': ('admin_id', uid),
-        '2': ('check_status', 0),
-        '3': ('check_status__in', [2, 3]),
-    }
+    tab_filter_map = {'1': ('admin_id', uid)}
 
     if code:
         queryset = queryset.filter(code__icontains=code)
@@ -665,6 +660,11 @@ def _filter_purchase_queryset(request, queryset):
         field, value = tab_filter_map[tab]
         if value is not None:
             queryset = queryset.filter(**{field: value})
+    elif tab in ('2', '3', '4') and uid:
+        from apps.approval.services.business_approval import business_record_ids_for_scope
+        scope = {'2': 'pending', '3': 'reviewed', '4': 'cc'}[tab]
+        queryset = queryset.filter(pk__in=business_record_ids_for_scope(
+            request.user, 'purchase_contract', scope))
     if date_range and ' - ' in date_range:
         start_text, end_text = date_range.split(' - ', 1)
         try:
@@ -1053,6 +1053,9 @@ class PurchaseView(LoginRequiredMixin, View):
 
         data = []
         for purchase in page_obj:
+            can_approve = bool(
+                purchase.approval_id and purchase.approval.tasks.filter(
+                    handler=request.user, status='pending').exists())
             data.append({
                 'id': purchase.id,
                 'name': purchase.name or '',
@@ -1065,6 +1068,9 @@ class PurchaseView(LoginRequiredMixin, View):
                 'amount': str(purchase.amount or 0),
                 'status': purchase.check_status,
                 'check_status': purchase.check_status,
+                'approval_id': purchase.approval_id or 0,
+                'can_submit': purchase.check_status in (0, 3, 4),
+                'can_approve': can_approve,
                 'sign_time': purchase.sign_time.strftime('%Y-%m-%d') if purchase.sign_time else '',
                 'start_time': purchase.start_time.strftime('%Y-%m-%d') if purchase.start_time else '',
                 'end_time': purchase.end_time.strftime('%Y-%m-%d') if purchase.end_time else '',
@@ -1183,6 +1189,53 @@ class PurchaseDeleteView(LoginRequiredMixin, View):
                 'code': ApiResponseCode.CODE_ERROR,
                 'msg': '删除失败，请确认采购合同状态后重试'
             })
+
+
+class BusinessApprovalActionView(LoginRequiredMixin, View):
+    business_type = ''
+    model = None
+
+    def post(self, request):
+        from apps.approval.services.business_approval import (
+            process_business_approval, submit_business_record)
+        try:
+            data = _parse_json_request(request)
+            record_id = safe_int(data.get('id') or data.get('record_id'), 0)
+            action = data.get('action', 'submit')
+            record = get_object_or_404(self.model, pk=record_id)
+            if action == 'submit':
+                if getattr(record, 'admin_id', 0) != request.user.pk and not request.user.is_superuser:
+                    raise PermissionError('仅记录创建人或管理员可以提交审批')
+                approval = submit_business_record(record, self.business_type, request.user)
+                message = '已提交审批'
+            else:
+                if not record.approval_id:
+                    raise ValueError('该记录尚未提交审批')
+                normalized = 'approve' if action in ('approve', 'approved') else 'reject'
+                approval = process_business_approval(
+                    record.approval, request.user, normalized,
+                    str(data.get('comment') or data.get('notes') or ''))
+                message = '审批已通过' if normalized == 'approve' else '审批已驳回'
+            return JsonResponse({
+                'code': ApiResponseCode.CODE_SUCCESS,
+                'msg': message,
+                'approval_id': approval.pk,
+                'approval_status': approval.status,
+            })
+        except (ValueError, PermissionError) as exc:
+            return JsonResponse({
+                'code': ApiResponseCode.CODE_ERROR, 'msg': str(exc)
+            }, status=400)
+
+
+class SalesContractApprovalActionView(BusinessApprovalActionView):
+    business_type = 'sales_contract'
+    model = Contract
+
+
+class PurchaseContractApprovalActionView(BusinessApprovalActionView):
+    business_type = 'purchase_contract'
+    model = Purchase
 
 
 class ArchiveListView(LoginRequiredMixin, View):
@@ -1365,6 +1418,9 @@ class ContractView(LoginRequiredMixin, View):
 
         data_list = []
         for contract in page_obj:
+            can_approve = bool(
+                contract.approval_id and contract.approval.tasks.filter(
+                    handler=request.user, status='pending').exists())
             data_list.append({
                 'id': contract.id,
                 'code': contract.code or '',
@@ -1372,6 +1428,9 @@ class ContractView(LoginRequiredMixin, View):
                 'customer': contract.customer or '',
                 'cost': str(contract.cost or 0),
                 'check_status': contract.check_status,
+                'approval_id': contract.approval_id or 0,
+                'can_submit': contract.check_status in (0, 3, 4),
+                'can_approve': can_approve,
                 'create_time': _format_datetime_value(contract.create_time),
                 'sign_time': timestamp_to_date(contract.sign_time),
                 'start_time': timestamp_to_date(contract.start_time),

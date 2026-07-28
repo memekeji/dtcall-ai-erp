@@ -123,7 +123,9 @@ class AIAnalysisService:
                 status='completed',
                 result={'analysis': result},
                 started_at=kwargs.get('started_at'),
-                completed_at=kwargs.get('completed_at')
+                completed_at=kwargs.get('completed_at'),
+                parent_task=kwargs.get('parent_task'),
+                retry_count=kwargs.get('retry_count', 0),
             )
 
             return {
@@ -187,7 +189,9 @@ class AIAnalysisService:
                 result={
                     'minutes': minutes},
                 started_at=kwargs.get('started_at'),
-                completed_at=kwargs.get('completed_at'))
+                completed_at=kwargs.get('completed_at'),
+                parent_task=kwargs.get('parent_task'),
+                retry_count=kwargs.get('retry_count', 0))
 
             return {
                 'success': True,
@@ -249,7 +253,9 @@ class AIAnalysisService:
                 status='completed',
                 result={'risk_assessment': risk_assessment},
                 started_at=kwargs.get('started_at'),
-                completed_at=kwargs.get('completed_at')
+                completed_at=kwargs.get('completed_at'),
+                parent_task=kwargs.get('parent_task'),
+                retry_count=kwargs.get('retry_count', 0),
             )
 
             return {
@@ -298,7 +304,9 @@ class AIAnalysisService:
                 status='completed',
                 result={'audit_result': audit_result},
                 started_at=kwargs.get('started_at'),
-                completed_at=kwargs.get('completed_at')
+                completed_at=kwargs.get('completed_at'),
+                parent_task=kwargs.get('parent_task'),
+                retry_count=kwargs.get('retry_count', 0),
             )
 
             return {
@@ -341,7 +349,9 @@ class AIAnalysisService:
                 status='completed',
                 result={'summary': summary},
                 started_at=kwargs.get('started_at'),
-                completed_at=kwargs.get('completed_at')
+                completed_at=kwargs.get('completed_at'),
+                parent_task=kwargs.get('parent_task'),
+                retry_count=kwargs.get('retry_count', 0),
             )
 
             return {

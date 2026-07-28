@@ -1,7 +1,16 @@
 from django.urls import path
-from . import views, ai_views, crm_views
+
+from apps.spider import views as spider_views
+from apps.marketing import views as marketing_views
+
+from . import ai_views, crm_views, views
 
 app_name = 'customer'
+customer_detail_view = views.CustomerDetailView.as_view()
+customer_detail_view.permission_required = (
+    'user.view_customer_detail',
+    'user.view_public_customer_detail',
+)
 urlpatterns = [
     # B2B 销售线索中心
     path('crm/leads/', crm_views.crm_lead_list, name='crm_lead_list'),
@@ -71,7 +80,7 @@ urlpatterns = [
         name='customer_edit'),
     path(
         'detail/<int:pk>/',
-        views.CustomerDetailView.as_view(),
+        customer_detail_view,
         name='customer_detail'),
     path(
         'detail-api/<int:pk>/',
@@ -263,7 +272,10 @@ urlpatterns = [
         'public/list/data/',
         views.PublicCustomerListDataView.as_view(),
         name='public_customer_list_data'),
-    path('public/ai-robot/', views.AIRobotView.as_view(), name='ai_robot'),
+    path(
+        'public/ai-robot/',
+        marketing_views.MarketingWorkbenchView.as_view(),
+        name='ai_robot'),
     path(
         'public/ai-robot/data/',
         views.AIRobotDataView.as_view(),
@@ -286,49 +298,49 @@ urlpatterns = [
         name='ai_robot_logs'),
     path(
         'public/ai-robot/marketing/data/',
-        views.MarketingRobotDataView.as_view(),
+        marketing_views.LegacyMarketingDataView.as_view(),
         name='marketing_robot_data'),
     path(
         'public/ai-robot/marketing/config/',
-        views.MarketingRobotConfigView.as_view(),
+        marketing_views.LegacyMarketingConfigView.as_view(),
         name='marketing_robot_config'),
     path(
         'public/ai-robot/marketing/execute/',
-        views.MarketingRobotExecuteView.as_view(),
+        marketing_views.LegacyMarketingExecuteView.as_view(),
         name='marketing_robot_execute'),
     path(
         'public/ai-robot/marketing/validate/',
-        views.MarketingRobotValidateView.as_view(),
+        marketing_views.LegacyMarketingValidateView.as_view(),
         name='marketing_robot_validate'),
     path(
         'public/ai-robot/marketing/logs/',
-        views.MarketingRobotLogView.as_view(),
+        marketing_views.LegacyMarketingLogView.as_view(),
         name='marketing_robot_logs'),
 
     # 爬虫任务管理
     path(
         'spider_task/',
-        views.SpiderTaskListView.as_view(),
+        spider_views.TaskListView.as_view(),
         name='spider_task_list'),
     path(
         'spider_task/data/',
-        views.SpiderTaskListDataView.as_view(),
+        spider_views.TaskListDataView.as_view(),
         name='spider_task_list_data'),
     path(
         'spider_task/create/',
-        views.SpiderTaskCreateView.as_view(),
+        spider_views.TaskCreateView.as_view(),
         name='spider_task_create'),
     path(
         'spider_task/<int:pk>/edit/',
-        views.SpiderTaskUpdateView.as_view(),
+        spider_views.TaskDetailView.as_view(),
         name='spider_task_edit'),
     path(
         'spider_task/<int:pk>/delete/',
-        views.SpiderTaskDeleteView.as_view(),
+        spider_views.TaskCancelView.as_view(),
         name='spider_task_delete'),
     path(
         'spider_task/<int:pk>/action/',
-        views.SpiderTaskActionView.as_view(),
+        spider_views.TaskCompatibilityActionView.as_view(),
         name='spider_task_action'),
     path('spider_task/batch/delete/',
          views.SpiderTaskBatchDeleteView.as_view(),

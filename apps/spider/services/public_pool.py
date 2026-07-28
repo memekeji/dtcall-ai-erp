@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from threading import Lock, RLock
+from time import sleep
 
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
+from django.db.models import Q
 
 from apps.customer.models import Contact, Customer
 from apps.spider.models import (
@@ -12,7 +13,7 @@ from apps.spider.models import (
 from apps.spider.services.contact_validation import validate_cn_phone
 from apps.spider.services.qualification import (
     evaluate_qualification,
-    valid_marketable_contacts,
+    validated_contact_channels,
 )
 
 
@@ -20,13 +21,8 @@ class ProfileNotQualified(ValueError):
     pass
 
 
-_PROFILE_LOCKS: dict[int, RLock] = {}
-_PROFILE_LOCKS_GUARD = Lock()
-
-
-def _profile_lock(profile_id: int) -> RLock:
-    with _PROFILE_LOCKS_GUARD:
-        return _PROFILE_LOCKS.setdefault(profile_id, RLock())
+class PublicPoolConflict(ValueError):
+    pass
 
 
 def _new_public_customer(profile: EnterpriseProfile) -> Customer:
@@ -57,55 +53,57 @@ def _customer_for_profile(profile: EnterpriseProfile) -> Customer:
             tax_num=credit_code,
             discard_time=0,
             delete_time=0,
+            enterprise_profile__isnull=True,
         )
     matching = list(compatible[:2])
-    customer = matching[0] if len(matching) == 1 else _new_public_customer(profile)
-    profile.customer = customer
-    profile.save(update_fields={"customer", "updated_at"})
-    return customer
+    created = len(matching) != 1
+    customer = _new_public_customer(profile) if created else matching[0]
+    claimed = EnterpriseProfile.objects.filter(
+        pk=profile.pk,
+        customer__isnull=True,
+    ).update(customer=customer)
+    if claimed:
+        profile.customer_id = customer.pk
+        return customer
 
-
-def _verified_phone(value: str) -> str:
-    result = validate_cn_phone(value)
-    return result.normalized_value if result.status == "verified" else ""
+    if created:
+        customer.delete()
+    winner_id = EnterpriseProfile.objects.values_list(
+        "customer_id",
+        flat=True,
+    ).get(pk=profile.pk)
+    if winner_id is None:
+        raise PublicPoolConflict("企业档案认领发生冲突，请重试")
+    profile.customer_id = winner_id
+    return Customer.objects.select_for_update().get(pk=winner_id)
 
 
 def _safe_manual_match(
     customer: Customer,
     source: EnterpriseContact,
+    phone: str,
+    email: str,
 ) -> Contact | None:
-    source_phone = _verified_phone(source.phone)
-    source_email = (source.email or "").casefold()
-    matches = []
-    candidates = (
+    identity_query = Q()
+    if phone:
+        identity_query |= Q(phone=phone)
+    if source.phone and source.phone != phone:
+        identity_query |= Q(phone=source.phone)
+    if email:
+        identity_query |= Q(email__iexact=email)
+    matches = list(
         Contact.objects.select_for_update()
         .filter(customer=customer, source_enterprise_contact__isnull=True)
-        .exclude(phone="", email="")
+        .filter(identity_query)[:2]
     )
-    for contact in candidates:
-        contact_phone = _verified_phone(contact.phone)
-        contact_email = (contact.email or "").casefold()
-        if (source_phone and contact_phone == source_phone) or (
-            source_email and contact_email == source_email
-        ):
-            matches.append(contact)
-            if len(matches) > 1:
-                return None
-
     if len(matches) != 1:
         return None
     contact = matches[0]
-    if (
-        contact.phone
-        and source_phone
-        and _verified_phone(contact.phone) != source_phone
-    ):
-        return None
-    if (
-        contact.email
-        and source.email
-        and contact.email.casefold() != source.email.casefold()
-    ):
+    if contact.phone and phone:
+        phone_result = validate_cn_phone(contact.phone)
+        if phone_result.status != "verified" or phone_result.normalized_value != phone:
+            return None
+    if contact.email and email and contact.email.casefold() != email.casefold():
         return None
     return contact
 
@@ -120,7 +118,11 @@ def _source_snapshot(source: EnterpriseContact):
     }
 
 
-def _import_contact(customer: Customer, source: EnterpriseContact) -> Contact:
+def _import_contact(
+    customer: Customer,
+    source: EnterpriseContact,
+    channels: tuple[str, str],
+) -> Contact:
     existing = (
         Contact.objects.select_for_update()
         .filter(
@@ -129,17 +131,20 @@ def _import_contact(customer: Customer, source: EnterpriseContact) -> Contact:
         .first()
     )
     if existing is not None:
+        if existing.customer_id != customer.pk:
+            raise PublicPoolConflict("来源联系人已关联其他客户")
         return existing
 
-    contact = _safe_manual_match(customer, source)
+    phone, email = channels
+    contact = _safe_manual_match(customer, source, phone, email)
     snapshot = _source_snapshot(source)
     if contact is not None:
         update_fields = list(snapshot)
         for field_name, value in (
             ("contact_person", source.name),
             ("position", source.position),
-            ("phone", source.phone),
-            ("email", source.email),
+            ("phone", phone),
+            ("email", email),
         ):
             if not getattr(contact, field_name) and value:
                 setattr(contact, field_name, value)
@@ -153,8 +158,8 @@ def _import_contact(customer: Customer, source: EnterpriseContact) -> Contact:
         customer=customer,
         contact_person=source.name,
         position=source.position or None,
-        phone=source.phone,
-        email=source.email or None,
+        phone=phone,
+        email=email or None,
         is_primary=not customer.contacts.filter(is_primary=True).exists(),
         **snapshot,
     )
@@ -170,9 +175,20 @@ def _import_qualified_profile(profile_id: int) -> Customer:
         )
 
     customer = _customer_for_profile(locked_profile)
-    sources = valid_marketable_contacts(locked_profile)
-    for source in sources:
-        _import_contact(customer, source)
+    sources_by_id = (
+        EnterpriseContact.objects.filter(
+            profile=locked_profile,
+            pk__in=decision.verified_marketable_contact_ids,
+        )
+        .select_related("source_document")
+        .in_bulk()
+    )
+    for source_id in decision.verified_marketable_contact_ids:
+        source = sources_by_id.get(source_id)
+        if source is None:
+            continue
+        channels = validated_contact_channels(locked_profile, source)
+        _import_contact(customer, source, channels)
     return customer
 
 
@@ -180,8 +196,20 @@ def import_qualified_profile(
     profile: EnterpriseProfile | int,
 ) -> Customer:
     profile_id = profile.pk if isinstance(profile, EnterpriseProfile) else profile
-    with _profile_lock(profile_id):
-        return _import_qualified_profile(profile_id)
+    for attempt in range(5):
+        try:
+            return _import_qualified_profile(profile_id)
+        except OperationalError as exc:
+            error_message = str(exc).casefold()
+            is_sqlite_lock = connection.vendor == "sqlite" and "locked" in error_message
+            if not is_sqlite_lock or attempt == 4:
+                raise
+            sleep(0.01 * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
-__all__ = ("ProfileNotQualified", "import_qualified_profile")
+__all__ = (
+    "ProfileNotQualified",
+    "PublicPoolConflict",
+    "import_qualified_profile",
+)

@@ -1,5 +1,6 @@
 from django.db import models
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 
 User = get_user_model()
 
@@ -35,11 +36,23 @@ class Approval(models.Model):
         null=True,
         blank=True)
     current_step_order = models.IntegerField(default=1, verbose_name='当前步骤')
+    business_type = models.CharField(
+        max_length=50, blank=True, default='', db_index=True, verbose_name='业务类型')
+    business_id = models.PositiveBigIntegerField(
+        default=0, db_index=True, verbose_name='业务记录ID')
+    cc_user_ids = models.JSONField(default=list, blank=True, verbose_name='抄送用户ID')
 
     class Meta:
         db_table = 'mimu_approval'
         verbose_name = '审批表'
         verbose_name_plural = '审批表'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['business_type', 'business_id'],
+                condition=models.Q(business_id__gt=0),
+                name='approval_business_record_uniq',
+            )
+        ]
 
     def __str__(self):
         return self.title
@@ -200,6 +213,10 @@ class ApprovalFlow(models.Model):
         verbose_name='发起用户')
     form_fields = models.TextField(
         blank=True, default='[]', verbose_name='自定义表单字段')
+    business_key = models.CharField(
+        max_length=50, null=True, blank=True, unique=True, verbose_name='稳定业务键')
+    is_system_default = models.BooleanField(default=False, verbose_name='系统默认流程')
+    is_delete_protected = models.BooleanField(default=False, verbose_name='禁止删除')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
 
     class Meta:
@@ -209,6 +226,11 @@ class ApprovalFlow(models.Model):
 
     def __str__(self):
         return self.name
+
+    def delete(self, *args, **kwargs):
+        if self.is_delete_protected:
+            raise ValidationError('系统默认审批流程不能删除，但允许修改流程配置和节点')
+        return super().delete(*args, **kwargs)
 
 
 class ApprovalStep(models.Model):

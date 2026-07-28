@@ -336,6 +336,14 @@ urlpatterns = [
         views.AIWorkflowExecutionListView.as_view(),
         name='ai_task_list'),
     path(
+        'tasks/action/',
+        views.AITaskCenterActionView.as_view(),
+        name='ai_task_action'),
+    path(
+        'tasks/<str:source>/<str:pk>/',
+        views.AIWorkflowExecutionDetailView.as_view(),
+        name='ai_task_center_detail'),
+    path(
         'tasks/<uuid:pk>/',
         views.AIWorkflowExecutionDetailView.as_view(),
         name='ai_task_detail'),

@@ -1384,6 +1384,11 @@ class AIClient:
             'temperature': 0.7,
             'max_tokens': 2000,
             'top_p': 1.0,
+            'embedding': (
+                getattr(self.model_config, 'embedding_model', '')
+                if hasattr(self.model_config, 'embedding_model')
+                else (self.model_config.get('embedding_model', '') if isinstance(self.model_config, dict) else '')
+            ),
         }
 
         client = OpenAIClient(
@@ -1414,6 +1419,13 @@ class AIClient:
             model_name = self.model_config.get('model_name', 'gpt-4o-mini') if isinstance(self.model_config, dict) else 'gpt-4o-mini'
         client.model_config['chat'] = model_name
         client.model_config['model_name'] = model_name
+        embedding_model = (
+            getattr(self.model_config, 'embedding_model', '')
+            if hasattr(self.model_config, 'embedding_model')
+            else self.model_config.get('embedding_model', '')
+        )
+        if embedding_model:
+            client.model_config['embedding'] = embedding_model
 
     def chat_completion(self, messages, **kwargs):
         self._refresh_database_client()

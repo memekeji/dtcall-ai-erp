@@ -37,6 +37,7 @@ from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
 from apps.system.config_service import config_service
 from apps.crm.models import Quote, SalesActivity, SalesTask
+from apps.customer.access import visible_customer_queryset
 
 # 本地应用导入
 from .models import (
@@ -1260,7 +1261,14 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
     success_url = reverse_lazy('customer:customer_list')
     
     def get_queryset(self):
-        return customer_scope(self.request.user)
+        queryset = customer_scope(self.request.user).select_related(
+            'enterprise_profile'
+        )
+        return visible_customer_queryset(
+            self.request.user,
+            queryset,
+            require_detail_permission=True,
+        )
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

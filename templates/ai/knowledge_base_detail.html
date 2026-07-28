@@ -23,6 +23,13 @@
                 </div>
                 <div class="layui-card-body">
                     <div class="layui-row">
+                        <div class="layui-col-md12" style="margin-bottom:15px;">
+                            <div class="layui-row layui-col-space10">
+                                <div class="layui-col-md4"><div style="padding:12px;border:1px solid #e5e9f0;"><div style="color:#667085;font-size:12px;">可检索分块</div><strong style="font-size:22px;">{{ index_stats.ready_chunks }}</strong></div></div>
+                                <div class="layui-col-md4"><div style="padding:12px;border:1px solid #e5e9f0;"><div style="color:#667085;font-size:12px;">索引中</div><strong style="font-size:22px;">{{ index_stats.pending_jobs }}</strong></div></div>
+                                <div class="layui-col-md4"><div style="padding:12px;border:1px solid #e5e9f0;"><div style="color:#667085;font-size:12px;">索引失败</div><strong style="font-size:22px;color:{% if index_stats.failed_jobs %}#c83f49{% else %}#172033{% endif %};">{{ index_stats.failed_jobs }}</strong></div></div>
+                            </div>
+                        </div>
                         <div class="layui-col-md6">
                             <div class="layui-form-item">
                                 <label class="layui-form-label">知识库名称</label>

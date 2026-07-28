@@ -437,6 +437,7 @@ class WorkflowService:
                 start_node.config['trigger_type'] = 'manual'
 
             context = input_data.copy()
+            context['_execution_user_id'] = execution.created_by_id
 
             # 初始化失败跟踪
             execution._node_failures = []
@@ -445,8 +446,10 @@ class WorkflowService:
             self._execute_node_recursive(
                 start_node, execution, execution_graph, context, nodes)
 
-            # 检查是否有节点失败
-            if execution._node_failures:
+            execution.refresh_from_db(fields=['cancel_requested'])
+            if execution.cancel_requested:
+                execution.status = 'cancelled'
+            elif execution._node_failures:
                 execution.status = 'failed'
                 error_summary = '; '.join([
                     f"{n['node_name']}: {n['error']}"
@@ -457,6 +460,7 @@ class WorkflowService:
                 execution.status = 'completed'
 
             execution.output_data = context
+            execution.output_data.pop('_execution_user_id', None)
             execution.completed_at = timezone.now()
             execution.save()
 
@@ -542,6 +546,13 @@ class WorkflowService:
             context: 执行上下文
             nodes: 所有节点的字典
         """
+        execution.refresh_from_db(fields=['cancel_requested'])
+        if execution.cancel_requested:
+            execution.status = 'cancelled'
+            execution.completed_at = timezone.now()
+            execution.save(update_fields=['status', 'completed_at'])
+            return
+
         # 执行当前节点
         result, has_error = self._execute_node(
             node, execution, execution_graph, context, nodes)

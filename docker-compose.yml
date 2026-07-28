@@ -15,6 +15,9 @@ x-django-environment: &django-environment
   CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/3}
   CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/4}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
+  MARKETING_CREDENTIAL_KEY: ${MARKETING_CREDENTIAL_KEY:?MARKETING_CREDENTIAL_KEY is required}
+  MARKETING_CREDENTIAL_KEY_VERSION: ${MARKETING_CREDENTIAL_KEY_VERSION:-1}
+  MARKETING_CREDENTIAL_PREVIOUS_KEYS: ${MARKETING_CREDENTIAL_PREVIOUS_KEYS:-}
   ONLYOFFICE_ENABLED: ${ONLYOFFICE_ENABLED:-false}
   ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,testserver,erp.dtcall.cn,www.dtcall.cn,dtcall.cn}
@@ -34,7 +37,7 @@ x-app-depends-on: &app-depends-on
 
 services:
   db:
-    image: postgres:14-alpine
+    image: pgvector/pgvector:pg14
     environment:
       POSTGRES_DB: ${DATABASE_NAME:-dtcall}
       POSTGRES_USER: ${DATABASE_USER:-dtcall_user}
@@ -138,6 +141,37 @@ services:
       - django_celery_beat.schedulers:DatabaseScheduler
     environment: *django-environment
     depends_on: *app-depends-on
+
+  acquisition-worker:
+    build: .
+    command: ["python", "manage.py", "run_acquisition_worker"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
+  marketing-worker:
+    build: .
+    command: ["python", "manage.py", "run_marketing_worker"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
+  knowledge-worker:
+    build: .
+    command: ["python", "manage.py", "run_knowledge_worker", "--poll-seconds", "${KNOWLEDGE_WORKER_POLL_SECONDS:-2}"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    volumes:
+      - media_data:/app/media
+    restart: unless-stopped
+
+  backup-scheduler:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py auto_backup || true; sleep ${BACKUP_SCHEDULER_INTERVAL_SECONDS:-60}; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    volumes:
+      - media_data:/app/media
     restart: unless-stopped
 
   ai-orchestrator:

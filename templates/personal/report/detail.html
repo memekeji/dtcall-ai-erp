@@ -1,0 +1,22 @@
+{% extends 'include/common.html' %}
+{% block title %}工作汇报详情{% endblock %}
+{% block content %}
+<div class="layui-card">
+    <div class="layui-card-header">{{ report.title }}</div>
+    <div class="layui-card-body">
+        <table class="layui-table">
+            <tbody>
+                <tr><th>汇报类型</th><td>{{ report.get_report_type_display }}</td><th>汇报日期</th><td>{{ report.report_date|date:"Y-m-d" }}</td></tr>
+                <tr><th>汇报人</th><td>{{ report.user.name|default:report.user.username }}</td><th>审批状态</th><td>{% if report.approval %}{{ report.approval.get_status_display }}{% else %}草稿{% endif %}</td></tr>
+                <tr><th>提交给</th><td colspan="3">{% for user in report.recipient_users.all %}{{ user.name|default:user.username }}{% if not forloop.last %}、{% endif %}{% empty %}-{% endfor %}</td></tr>
+                <tr><th>抄送给</th><td colspan="3">{% for user in report.cc_users.all %}{{ user.name|default:user.username }}{% if not forloop.last %}、{% endif %}{% empty %}-{% endfor %}</td></tr>
+                <tr><th>工作总结</th><td colspan="3" style="white-space: pre-wrap;">{{ report.summary }}</td></tr>
+                <tr><th>已完成工作</th><td colspan="3" style="white-space: pre-wrap;">{{ report.completed_work }}</td></tr>
+                <tr><th>存在问题</th><td colspan="3" style="white-space: pre-wrap;">{{ report.problems|default:"-" }}</td></tr>
+                <tr><th>下期计划</th><td colspan="3" style="white-space: pre-wrap;">{{ report.next_work }}</td></tr>
+                <tr><th>AI总结</th><td colspan="3" style="white-space: pre-wrap;">{{ report.ai_summary|default:"尚未生成" }}</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
