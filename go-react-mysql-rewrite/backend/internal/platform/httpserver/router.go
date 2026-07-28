@@ -7,6 +7,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
+	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/position"
@@ -29,6 +30,7 @@ type routerOptions struct {
 	employeeHandler     *employee.Handler
 	menuHandler         *menu.Handler
 	operationLogHandler *operationlog.Handler
+	homeHandler         *home.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -68,6 +70,9 @@ func WithMenuHandler(handler menu.Handler) RouterOption {
 }
 func WithOperationLogHandler(handler operationlog.Handler) RouterOption {
 	return func(options *routerOptions) { options.operationLogHandler = &handler }
+}
+func WithHomeHandler(handler home.Handler) RouterOption {
+	return func(options *routerOptions) { options.homeHandler = &handler }
 }
 
 func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
@@ -126,6 +131,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.operationLogHandler != nil {
 		options.operationLogHandler.Register(mux)
+	}
+	if options.homeHandler != nil {
+		options.homeHandler.Register(mux)
 	}
 
 	return mux
