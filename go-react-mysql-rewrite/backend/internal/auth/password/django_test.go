@@ -33,3 +33,14 @@ func TestVerifyDjangoPBKDF2SHA256RejectsInvalidHash(t *testing.T) {
 		t.Fatal("invalid hash must not verify")
 	}
 }
+
+func TestEncodeDjangoPBKDF2SHA256ProducesVerifiableHash(t *testing.T) {
+	encoded, err := EncodeDjangoPBKDF2SHA256("new-secret")
+	if err != nil {
+		t.Fatalf("encode password: %v", err)
+	}
+	ok, err := VerifyDjangoPBKDF2SHA256("new-secret", encoded)
+	if err != nil || !ok {
+		t.Fatalf("encoded password must verify, ok=%v err=%v", ok, err)
+	}
+}

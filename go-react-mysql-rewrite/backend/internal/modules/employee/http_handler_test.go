@@ -2,21 +2,59 @@ package employee
 
 import (
 	"context"
+	"dtcall-rewrite/backend/internal/auth/password"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
 
 type fakeStore struct {
-	filter Filter
-	items  []Employee
+	filter        Filter
+	items         []Employee
+	input         Input
+	deletedIDs    []int64
+	changedStatus int
+	resetHash     string
+	requestedID   int64
+	created       Employee
 }
 
 func (s *fakeStore) List(_ context.Context, f Filter) ([]Employee, int64, error) {
 	s.filter = f
 	return s.items, int64(len(s.items)), nil
+}
+func (s *fakeStore) Get(_ context.Context, id int64) (Employee, error) {
+	s.requestedID = id
+	if len(s.items) == 0 {
+		return Employee{}, ErrNotFound
+	}
+	return s.items[0], nil
+}
+func (s *fakeStore) Create(_ context.Context, v Input) (Employee, error) {
+	s.input = v
+	if s.created.ID == 0 {
+		s.created.ID = 8
+	}
+	return s.created, nil
+}
+func (s *fakeStore) Update(_ context.Context, id int64, v Input) error {
+	s.requestedID, s.input = id, v
+	return nil
+}
+func (s *fakeStore) DeleteMany(_ context.Context, ids []int64) (int64, error) {
+	s.deletedIDs = ids
+	return int64(len(ids)), nil
+}
+func (s *fakeStore) SetStatus(_ context.Context, id int64, status int) error {
+	s.requestedID, s.changedStatus = id, status
+	return nil
+}
+func (s *fakeStore) ResetPassword(_ context.Context, id int64, encoded string) error {
+	s.requestedID, s.resetHash = id, encoded
+	return nil
 }
 func TestEmployeeListPreservesLegacyFiltersAndPayload(t *testing.T) {
 	store := &fakeStore{items: []Employee{{ID: 7, Username: "zhang", Name: "张三", JobNumber: "S001", Mobile: "138", DepartmentName: "销售", PositionName: "销售", Status: 1, EntryAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}}
@@ -31,5 +69,60 @@ func TestEmployeeListPreservesLegacyFiltersAndPayload(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &p)
 	if p["code"] != float64(0) || p["count"] != float64(1) || p["data"].([]any)[0].(map[string]any)["entry_time"] != "2026-01-02" {
 		t.Fatalf("unexpected employee payload: %#v", p)
+	}
+}
+
+func TestEmployeeCreateHashesPasswordAndPreservesFormFields(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	body := strings.NewReader("username=zhang&password=secret&name=%E5%BC%A0%E4%B8%89&mobile=138&did=4&position_id=2&type=%E6%AD%A3%E5%BC%8F%E5%91%98%E5%B7%A5&status=1&entry_time=2026-01-02&job_number=S001&secondary_departments%5B%5D=5&secondary_departments%5B%5D=6")
+	rr := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/user/admin/create/", body)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(rr, request)
+	if store.input.Username != "zhang" || store.input.JobNumber != "S001" || store.input.DepartmentID != 4 || len(store.input.SecondaryDepartmentIDs) != 2 {
+		t.Fatalf("create fields were not preserved: %#v", store.input)
+	}
+	if store.input.Password == "secret" {
+		t.Fatal("plaintext password reached store")
+	}
+	if ok, err := password.VerifyDjangoPBKDF2SHA256("secret", store.input.Password); err != nil || !ok {
+		t.Fatalf("stored password hash must verify, ok=%v err=%v", ok, err)
+	}
+	var payload map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &payload)
+	if payload["code"] != float64(0) || payload["data"].(map[string]any)["id"] != float64(8) {
+		t.Fatalf("unexpected create response: %#v", payload)
+	}
+}
+
+func TestEmployeeDynamicActionsMatchLegacyRoutes(t *testing.T) {
+	store := &fakeStore{items: []Employee{{ID: 7, Username: "zhang", Name: "张三", DepartmentID: 4, PositionID: 2}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+
+	status := httptest.NewRecorder()
+	statusRequest := httptest.NewRequest(http.MethodPost, "/user/employee/7/change-status/", strings.NewReader("status=2"))
+	statusRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(status, statusRequest)
+	if store.requestedID != 7 || store.changedStatus != 2 {
+		t.Fatalf("status route was not dispatched: id=%d status=%d", store.requestedID, store.changedStatus)
+	}
+
+	reset := httptest.NewRecorder()
+	resetRequest := httptest.NewRequest(http.MethodPost, "/user/employee/7/reset-password/", strings.NewReader("password=new-secret"))
+	resetRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(reset, resetRequest)
+	if store.requestedID != 7 || store.resetHash == "" || store.resetHash == "new-secret" {
+		t.Fatalf("reset route did not hash password: %#v", store)
+	}
+
+	deleteResponse := httptest.NewRecorder()
+	deleteRequest := httptest.NewRequest(http.MethodPost, "/user/admin/delete/", strings.NewReader("ids%5B%5D=7&ids%5B%5D=8"))
+	deleteRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(deleteResponse, deleteRequest)
+	if len(store.deletedIDs) != 2 || store.deletedIDs[0] != 7 || store.deletedIDs[1] != 8 {
+		t.Fatalf("delete route was not dispatched: %#v", store.deletedIDs)
 	}
 }

@@ -3,6 +3,7 @@ package employee
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 )
@@ -36,6 +37,185 @@ func (s MySQLStore) List(ctx context.Context, f Filter) ([]Employee, int64, erro
 		out = append(out, v)
 	}
 	return out, count, rows.Err()
+}
+
+func (s MySQLStore) Get(ctx context.Context, id int64) (Employee, error) {
+	const query = `SELECT a.id,a.username,a.name,COALESCE(a.job_number,''),COALESCE(a.mobile,''),COALESCE(a.email,''),COALESCE(a.thumb,''),COALESCE(d.name,''),COALESCE(a.position_name,''),COALESCE(a.type,''),a.status,a.entry_time,a.create_time,a.last_login_time,a.did,a.pid,a.position_id,a.sex,COALESCE(a.sip_account,''),COALESCE(a.sip_password,''),COALESCE(a.desc,'') FROM mimu_admin a LEFT JOIN department_department d ON d.id=a.did WHERE a.id=?`
+	v, err := scanEmployee(s.db.QueryRowContext(ctx, query, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Employee{}, ErrNotFound
+	}
+	if err != nil {
+		return Employee{}, err
+	}
+	v.SecondaryDepartmentIDs, err = s.secondaryDepartmentIDs(ctx, id)
+	return v, err
+}
+
+func (s MySQLStore) Create(ctx context.Context, v Input) (Employee, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Employee{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().Unix()
+	const query = `INSERT INTO mimu_admin (password,is_superuser,username,first_name,last_name,is_active,date_joined,userid,pwd,salt,name,email,sip_account,sip_password,mobile,sex,nickname,thumb,theme,did,pid,position_id,position_name,position_rank,type,is_staff,job_number,birthday,age,work_date,work_location,native_place,nation,home_address,current_address,contact,contact_mobile,resident_type,resident_place,graduate_school,graduate_day,political,marital_status,idcard,education,speciality,social_account,medical_account,provident_account,bank_account,bank_info,file_ids,desc,is_hide,entry_time,create_time,update_time,last_login_time,login_num,last_login_ip,is_lock,auth_did,auth_dids,son_dids,status) VALUES (?,0,?,'','',1,NOW(),'',?,'',?,?,?,?,?,?,'',?,'white',?,?,?,?,0,?,1,?,0,0,0,'','','','','','',0,'','',0,1,1,'','','','','','','','','',NULL,0,?,?,?,0,0,'',0,0,'','',?)`
+	result, err := tx.ExecContext(ctx, query,
+		v.Password, v.Username, v.Password, v.Name, v.Email, nullable(v.SipAccount), nullable(v.SipPassword), v.Mobile, v.Sex, v.Thumb,
+		v.DepartmentID, v.ManagerID, v.PositionID, v.PositionName, v.Type, v.JobNumber, v.EntryAt.Unix(), now, now, v.Status,
+	)
+	if err != nil {
+		return Employee{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return Employee{}, err
+	}
+	if err = replaceSecondaryDepartments(ctx, tx, id, v.SecondaryDepartmentIDs); err != nil {
+		return Employee{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Employee{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+func (s MySQLStore) Update(ctx context.Context, id int64, v Input) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	sets := []string{"username=?", "name=?", "email=?", "mobile=?", "sex=?", "thumb=?", "did=?", "pid=?", "position_id=?", "position_name=?", "type=?", "job_number=?", "status=?", "entry_time=?", "sip_account=?", "update_time=?", "desc=?"}
+	args := []any{v.Username, v.Name, v.Email, v.Mobile, v.Sex, v.Thumb, v.DepartmentID, v.ManagerID, v.PositionID, v.PositionName, v.Type, v.JobNumber, v.Status, v.EntryAt.Unix(), nullable(v.SipAccount), time.Now().Unix(), nullable(v.Remark)}
+	if v.SipPassword != "" {
+		sets = append(sets, "sip_password=?")
+		args = append(args, v.SipPassword)
+	}
+	if v.Password != "" {
+		sets = append(sets, "pwd=?", "password=?")
+		args = append(args, v.Password, v.Password)
+	}
+	args = append(args, id)
+	result, err := tx.ExecContext(ctx, "UPDATE mimu_admin SET "+strings.Join(sets, ",")+" WHERE id=?", args...)
+	if err != nil {
+		return err
+	}
+	changed, _ := result.RowsAffected()
+	if changed == 0 {
+		return ErrNotFound
+	}
+	if err = replaceSecondaryDepartments(ctx, tx, id, v.SecondaryDepartmentIDs); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s MySQLStore) DeleteMany(ctx context.Context, ids []int64) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	placeholders, args := inArguments(ids)
+	if _, err = tx.ExecContext(ctx, "DELETE FROM admin_secondary_departments WHERE admin_id IN ("+placeholders+")", args...); err != nil {
+		return 0, err
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM mimu_admin WHERE id IN ("+placeholders+")", args...)
+	if err != nil {
+		return 0, err
+	}
+	count, _ := result.RowsAffected()
+	return count, tx.Commit()
+}
+
+func (s MySQLStore) SetStatus(ctx context.Context, id int64, status int) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE mimu_admin SET status=?,update_time=? WHERE id=?", status, time.Now().Unix(), id)
+	if err != nil {
+		return err
+	}
+	count, _ := result.RowsAffected()
+	if count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s MySQLStore) ResetPassword(ctx context.Context, id int64, encoded string) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE mimu_admin SET pwd=?,password=?,update_time=? WHERE id=?", encoded, encoded, time.Now().Unix(), id)
+	if err != nil {
+		return err
+	}
+	count, _ := result.RowsAffected()
+	if count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+type employeeScanner interface{ Scan(...any) error }
+
+func scanEmployee(row employeeScanner) (Employee, error) {
+	var v Employee
+	var entry, created, login int64
+	err := row.Scan(&v.ID, &v.Username, &v.Name, &v.JobNumber, &v.Mobile, &v.Email, &v.Thumb, &v.DepartmentName, &v.PositionName, &v.Type, &v.Status, &entry, &created, &login, &v.DepartmentID, &v.ManagerID, &v.PositionID, &v.Sex, &v.SipAccount, &v.SipPassword, &v.Remark)
+	v.EntryAt, v.CreatedAt, v.LastLoginAt = unix(entry), unix(created), unix(login)
+	return v, err
+}
+
+func (s MySQLStore) secondaryDepartmentIDs(ctx context.Context, id int64) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT department_id FROM admin_secondary_departments WHERE admin_id=? ORDER BY department_id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var departmentID int64
+		if err = rows.Scan(&departmentID); err != nil {
+			return nil, err
+		}
+		ids = append(ids, departmentID)
+	}
+	return ids, rows.Err()
+}
+
+func replaceSecondaryDepartments(ctx context.Context, tx *sql.Tx, employeeID int64, departmentIDs []int64) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM admin_secondary_departments WHERE admin_id=?", employeeID); err != nil {
+		return err
+	}
+	seen := make(map[int64]struct{}, len(departmentIDs))
+	for _, departmentID := range departmentIDs {
+		if departmentID <= 0 {
+			continue
+		}
+		if _, ok := seen[departmentID]; ok {
+			continue
+		}
+		seen[departmentID] = struct{}{}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO admin_secondary_departments (admin_id,department_id) VALUES (?,?)", employeeID, departmentID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func inArguments(ids []int64) (string, []any) {
+	parts, args := make([]string, len(ids)), make([]any, len(ids))
+	for index, id := range ids {
+		parts[index], args[index] = "?", id
+	}
+	return strings.Join(parts, ","), args
+}
+
+func nullable(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 func employeeWhere(f Filter) (string, []any) {
 	terms := []string{}
