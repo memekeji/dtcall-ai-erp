@@ -29,4 +29,11 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "存储配置管理" })).toBeInTheDocument();
   });
+
+  it("renders personal notes for the personal-notes hash", async () => {
+    window.location.hash = "#personal-notes";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ code: 0, count: 0, data: [] }) }));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "个人笔记" })).toBeInTheDocument();
+  });
 });

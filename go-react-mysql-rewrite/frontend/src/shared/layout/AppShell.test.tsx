@@ -8,5 +8,6 @@ describe("AppShell", () => {
 
     expect(screen.getByRole("button", { name: "存储配置" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "企业信息" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "个人笔记" })).toBeInTheDocument();
   });
 });
