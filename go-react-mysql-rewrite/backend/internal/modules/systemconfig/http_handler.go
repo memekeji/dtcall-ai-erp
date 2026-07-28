@@ -1,6 +1,7 @@
 package systemconfig
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -71,7 +72,7 @@ func (h Handler) uploadLogo(w http.ResponseWriter, r *http.Request) {
 	n, _ := io.ReadFull(file, buffer)
 	buffer = buffer[:n]
 	contentType := http.DetectContentType(buffer)
-	if ext == ".svg" {
+	if ext == ".svg" && bytes.Contains(bytes.ToLower(buffer), []byte("<svg")) {
 		contentType = "image/svg+xml"
 	}
 	allowedType := map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/x-icon": true, "image/vnd.microsoft.icon": true, "image/svg+xml": true}
