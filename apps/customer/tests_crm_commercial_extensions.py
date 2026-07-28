@@ -33,6 +33,7 @@ class CRMCommercialExtensionTests(TestCase):
 
     def test_territory_quota_partner_and_journey_have_auditable_lifecycle(self):
         from apps.customer.crm.commercial import (
+            advance_journey_enrollment,
             enroll_customer_in_journey,
             register_partner_referral,
             record_quota_attainment,
@@ -59,6 +60,7 @@ class CRMCommercialExtensionTests(TestCase):
         self.assertEqual(referral.status, 'registered')
 
         journey = MarketingJourney.objects.create(name='新品培育', status='active', owner=self.owner)
-        MarketingJourneyStep.objects.create(journey=journey, step_no=1, action_type='wait', wait_days=0)
+        MarketingJourneyStep.objects.create(journey=journey, step_no=1, action_type='task', config={'title': '跟进新品方案'})
         enrollment = enroll_customer_in_journey(journey=journey, customer=self.customer, actor=self.owner)
-        self.assertEqual(enrollment.status, 'active')
+        advanced = advance_journey_enrollment(enrollment=enrollment, actor=self.owner)
+        self.assertEqual(advanced.status, 'completed')

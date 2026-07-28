@@ -1,7 +1,7 @@
 """Commercial extensions: CPQ controls, quota, partner, portal and journeys."""
 import hashlib
 import secrets
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.crm.models import (
     CPQApproval, CPQApprovalPolicy, CRMAuditLog, CRMEvent, CustomerPortalAccess,
-    JourneyEnrollment, MarketingJourney, PartnerReferral, QuoteLine, SalesQuota,
+    JourneyEnrollment, MarketingJourney, PartnerReferral, QuoteLine, SalesQuota, SalesTask,
 )
 
 
@@ -169,3 +169,40 @@ def enroll_customer_in_journey(*, journey, customer, actor, contact=None):
             _event(event_type='marketing_journey.enrolled', aggregate_type='crm.journey_enrollment', aggregate_id=enrollment.id,
                    key=f'marketing_journey.enrolled:{enrollment.id}', payload={'journey_id': journey.id, 'customer_id': customer.id})
     return enrollment
+
+
+def advance_journey_enrollment(*, enrollment, actor=None, now=None):
+    """Execute exactly one due journey step and schedule the next one."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        locked = JourneyEnrollment.objects.select_for_update().select_related('journey', 'customer', 'contact').get(pk=enrollment.pk)
+        if locked.status != 'active' or (locked.next_action_at and locked.next_action_at > now):
+            return locked
+        step = locked.journey.steps.filter(deleted_at__isnull=True, step_no=locked.current_step).first()
+        if step is None:
+            locked.status = 'completed'
+            locked.next_action_at = None
+            locked.save(update_fields=['status', 'next_action_at', 'updated_at'])
+            return locked
+        if step.action_type == 'task':
+            SalesTask.objects.create(
+                title=str(step.config.get('title') or f'营销旅程：{locked.journey.name}'),
+                description=str(step.config.get('description') or ''), owner=locked.journey.owner,
+                customer=locked.customer, contact=locked.contact, created_by=actor,
+            )
+        elif step.action_type == 'campaign':
+            _event(event_type='marketing_journey.campaign_requested', aggregate_type='crm.journey_enrollment', aggregate_id=locked.id,
+                   key=f'marketing_journey.campaign_requested:{locked.id}:{step.step_no}', payload={'journey_id': locked.journey_id, 'enrollment_id': locked.id, 'campaign_id': step.config.get('campaign_id')})
+        next_step = locked.journey.steps.filter(deleted_at__isnull=True, step_no__gt=step.step_no).order_by('step_no').first()
+        if next_step is None:
+            locked.status = 'completed'
+            locked.next_action_at = None
+        else:
+            locked.current_step = next_step.step_no
+            locked.next_action_at = now + timedelta(days=step.wait_days)
+        locked.save(update_fields=['status', 'current_step', 'next_action_at', 'updated_at'])
+        _audit(actor=actor, object_type='crm.journey_enrollment', object_id=locked.id,
+               action='journey_step_advanced', after_data={'step_no': step.step_no, 'status': locked.status, 'next_step': locked.current_step if locked.status == 'active' else None})
+        _event(event_type='marketing_journey.step_completed', aggregate_type='crm.journey_enrollment', aggregate_id=locked.id,
+               key=f'marketing_journey.step_completed:{locked.id}:{step.step_no}', payload={'journey_id': locked.journey_id, 'step_no': step.step_no, 'status': locked.status})
+    return locked
