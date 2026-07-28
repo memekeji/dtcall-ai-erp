@@ -128,4 +128,67 @@ func (s MySQLStore) SetStatus(ctx context.Context, id int64, active bool) error 
 	return e
 }
 
+func (s MySQLStore) ReplacePermissions(ctx context.Context, id int64, ids []int64) (int, int, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return 0, 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	var removed int
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM auth_group_permissions WHERE group_id=?", id).Scan(&removed); err != nil {
+		return 0, 0, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM auth_group_permissions WHERE group_id=?", id); err != nil {
+		return 0, 0, err
+	}
+	for _, permissionID := range ids {
+		if _, err = tx.ExecContext(ctx, "INSERT IGNORE INTO auth_group_permissions (group_id,permission_id) VALUES (?,?)", id, permissionID); err != nil {
+			return 0, 0, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return len(ids), removed, nil
+}
+
+func (s MySQLStore) DepartmentRoles(ctx context.Context, departmentID int64) ([]Role, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT g.id,g.name,COALESCE(e.description,''),COALESCE(e.status,1) FROM department_group dg INNER JOIN auth_group g ON g.id=dg.group_id LEFT JOIN user_groupextension e ON e.group_id=g.id WHERE dg.department_id=?", departmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []Role{}
+	for rows.Next() {
+		var item Role
+		var active int
+		if err = rows.Scan(&item.ID, &item.Name, &item.Description, &active); err != nil {
+			return nil, err
+		}
+		item.Active = active == 1
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func (s MySQLStore) ReplaceDepartmentRoles(ctx context.Context, departmentID int64, ids []int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "DELETE FROM department_group WHERE department_id=?", departmentID); err != nil {
+		return err
+	}
+	for _, groupID := range ids {
+		if _, err = tx.ExecContext(ctx, "INSERT IGNORE INTO department_group (department_id,group_id,is_default,created_at,updated_at) VALUES (?,?,0,NOW(),NOW())", departmentID, groupID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 var _ Store = MySQLStore{}

@@ -26,8 +26,23 @@ func (h Handler) Register(m *http.ServeMux) {
 	h.handle(m, "GET /user/group/api/", "user.view_role", h.list)
 	h.handle(m, "GET /user/group/all/", "user.view_role", h.all)
 	h.handle(m, "GET /user/group/{id}/", "user.view_role", h.detail)
-	h.handle(m, "POST /user/group/", "user.view_role", h.mutate)
+	h.handle(m, "POST /user/group/", "", h.mutate)
 	h.handle(m, "DELETE /user/group/", "user.delete_role", h.delete)
+	h.handle(m, "GET /user/department/{id}/roles/list/", "department.view_department", h.departmentRoles)
+	h.handle(m, "POST /user/department/", "", h.departmentMutate)
+}
+
+func (h Handler) departmentMutate(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasSuffix(r.URL.Path, "/roles/") {
+		http.NotFound(w, r)
+		return
+	}
+	next := http.HandlerFunc(h.replaceDepartmentRoles)
+	if h.authorizer != nil {
+		h.authorizer.Require("department.change_department", next).ServeHTTP(w, r)
+		return
+	}
+	next.ServeHTTP(w, r)
 }
 
 func (h Handler) mutate(w http.ResponseWriter, r *http.Request) {
@@ -50,16 +65,50 @@ func (h Handler) mutate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.toggle(w, r)
+	case strings.HasSuffix(r.URL.Path, "/permission/"):
+		next := http.HandlerFunc(h.replacePermissions)
+		if h.authorizer != nil {
+			h.authorizer.Require("user.config_role_permission", next).ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
 	default:
 		http.NotFound(w, r)
 	}
 }
 func (h Handler) handle(m *http.ServeMux, p, perm string, fn http.HandlerFunc) {
 	var x http.Handler = fn
-	if h.authorizer != nil {
+	if h.authorizer != nil && perm != "" {
 		x = h.authorizer.Require(perm, x)
 	}
 	m.Handle(p, x)
+}
+
+func (h Handler) replacePermissions(w http.ResponseWriter, r *http.Request) {
+	permissionIDs := formIDs(r, "permissions[]")
+	added, removed, err := h.store.ReplacePermissions(r.Context(), id(r), permissionIDs)
+	if err != nil {
+		out(w, map[string]any{"code": 404, "msg": "角色不存在"})
+		return
+	}
+	out(w, map[string]any{"code": 200, "msg": "权限配置成功", "data": map[string]any{"permissions_count": len(permissionIDs), "added": added, "removed": removed}})
+}
+
+func (h Handler) departmentRoles(w http.ResponseWriter, r *http.Request) {
+	items, err := h.store.DepartmentRoles(r.Context(), id(r))
+	if err != nil {
+		out(w, map[string]any{"code": 404, "msg": "部门不存在"})
+		return
+	}
+	out(w, map[string]any{"code": 200, "msg": "获取成功", "data": roles(items)})
+}
+
+func (h Handler) replaceDepartmentRoles(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.ReplaceDepartmentRoles(r.Context(), id(r), formIDs(r, "department_role_ids[]")); err != nil {
+		out(w, map[string]any{"code": 404, "msg": "部门不存在"})
+		return
+	}
+	out(w, map[string]any{"code": 200, "msg": "部门角色分配成功"})
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	items, total, err := h.store.List(r.Context(), ListFilter{Page: num(r.URL.Query().Get("page"), 1), Limit: num(r.URL.Query().Get("limit"), 20), Keyword: strings.TrimSpace(r.URL.Query().Get("keyword"))})
@@ -151,6 +200,17 @@ func num(s string, d int) int {
 		return d
 	}
 	return v
+}
+func formIDs(r *http.Request, key string) []int64 {
+	result := []int64{}
+	_ = r.ParseForm()
+	for _, value := range r.Form[key] {
+		itemID, err := strconv.ParseInt(value, 10, 64)
+		if err == nil && itemID > 0 {
+			result = append(result, itemID)
+		}
+	}
+	return result
 }
 func roles(v []Role) []map[string]any {
 	x := make([]map[string]any, 0, len(v))

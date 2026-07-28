@@ -30,6 +30,9 @@ type Store interface {
 	Update(context.Context, int64, RoleInput) error
 	Delete(context.Context, int64) error
 	SetStatus(context.Context, int64, bool) error
+	ReplacePermissions(context.Context, int64, []int64) (int, int, error)
+	DepartmentRoles(context.Context, int64) ([]Role, error)
+	ReplaceDepartmentRoles(context.Context, int64, []int64) error
 }
 type Authorizer interface {
 	Require(string, http.Handler) http.Handler

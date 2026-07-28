@@ -10,10 +10,12 @@ import (
 )
 
 type fakeStore struct {
-	roles     []Role
-	created   RoleInput
-	toggledID int64
-	toggled   bool
+	roles             []Role
+	created           RoleInput
+	toggledID         int64
+	toggled           bool
+	permissionIDs     []int64
+	departmentRoleIDs []int64
 }
 
 func (s *fakeStore) List(context.Context, ListFilter) ([]Role, int64, error) {
@@ -38,7 +40,15 @@ func (s *fakeStore) SetStatus(_ context.Context, id int64, active bool) error {
 	s.toggled = active
 	return nil
 }
-
+func (s *fakeStore) ReplacePermissions(_ context.Context, _ int64, ids []int64) (int, int, error) {
+	s.permissionIDs = ids
+	return len(ids), 1, nil
+}
+func (s *fakeStore) DepartmentRoles(context.Context, int64) ([]Role, error) { return s.roles, nil }
+func (s *fakeStore) ReplaceDepartmentRoles(_ context.Context, _ int64, ids []int64) error {
+	s.departmentRoleIDs = ids
+	return nil
+}
 func TestRoleRoutesPreserveLegacyPayloads(t *testing.T) {
 	store := &fakeStore{roles: []Role{{ID: 7, Name: "销售", Description: "销售角色", Active: true, Departments: []string{"市场部"}}}}
 	mux := http.NewServeMux()
@@ -67,5 +77,19 @@ func TestRoleRoutesPreserveLegacyPayloads(t *testing.T) {
 	mux.ServeHTTP(toggle, httptest.NewRequest(http.MethodPost, "/user/group/7/toggle-status/", nil))
 	if store.toggledID != 7 || store.toggled {
 		t.Fatalf("toggle must invert enabled role: %#v", store)
+	}
+	permission := httptest.NewRecorder()
+	pReq := httptest.NewRequest(http.MethodPost, "/user/group/7/permission/", strings.NewReader("permissions%5B%5D=3&permissions%5B%5D=4"))
+	pReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(permission, pReq)
+	if len(store.permissionIDs) != 2 || !strings.Contains(permission.Body.String(), "权限配置成功") {
+		t.Fatalf("permission write not preserved: %#v %s", store, permission.Body.String())
+	}
+	department := httptest.NewRecorder()
+	dReq := httptest.NewRequest(http.MethodPost, "/user/department/8/roles/", strings.NewReader("department_role_ids%5B%5D=3"))
+	dReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(department, dReq)
+	if len(store.departmentRoleIDs) != 1 || !strings.Contains(department.Body.String(), "部门角色分配成功") {
+		t.Fatalf("department role write not preserved: %#v %s", store, department.Body.String())
 	}
 }
