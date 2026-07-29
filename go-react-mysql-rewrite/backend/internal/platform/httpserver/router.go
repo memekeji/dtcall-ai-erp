@@ -6,6 +6,7 @@ import (
 
 	"dtcall-rewrite/backend/internal/modules"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvalprocess"
 	"dtcall-rewrite/backend/internal/modules/approvalrequest"
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
@@ -76,6 +77,7 @@ type routerOptions struct {
 	approvalTypeHandler       *approvaltype.Handler
 	approvalFlowHandler       *approvalflow.Handler
 	approvalRequestHandler    *approvalrequest.Handler
+	approvalProcessHandler    *approvalprocess.Handler
 	financeExpenseHandler     *financecore.Handler
 	contractSupplierHandler   *contractcore.Handler
 	inventoryLocationHandler  *inventorylocation.Handler
@@ -184,6 +186,9 @@ func WithApprovalFlowHandler(handler approvalflow.Handler) RouterOption {
 }
 func WithApprovalRequestHandler(handler approvalrequest.Handler) RouterOption {
 	return func(options *routerOptions) { options.approvalRequestHandler = &handler }
+}
+func WithApprovalProcessHandler(handler approvalprocess.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalProcessHandler = &handler }
 }
 func WithFinanceExpenseHandler(handler financecore.Handler) RouterOption {
 	return func(options *routerOptions) { options.financeExpenseHandler = &handler }
@@ -329,6 +334,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.approvalRequestHandler != nil {
 		options.approvalRequestHandler.Register(mux)
+	}
+	if options.approvalProcessHandler != nil {
+		options.approvalProcessHandler.Register(mux)
 	}
 	if options.financeExpenseHandler != nil {
 		options.financeExpenseHandler.Register(mux)

@@ -59,6 +59,7 @@ describe("App", () => {
     ["#approval-types", "审批类型"],
     ["#approval-flows", "审批流程"],
     ["#approval-requests", "我的审批"],
+    ["#approval-pending", "待我审批"],
     ["#expenses", "报销申请"],
     ["#suppliers", "供应商管理"],
     ["#inventory-locations", "库位管理"],

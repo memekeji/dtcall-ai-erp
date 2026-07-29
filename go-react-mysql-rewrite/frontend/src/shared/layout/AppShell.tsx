@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -33,6 +33,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "approval-types", label: "审批类型", icon: Workflow },
   { page: "approval-flows", label: "审批流程", icon: Workflow },
   { page: "approval-requests", label: "我的审批", icon: ClipboardCheck },
+  { page: "approval-pending", label: "待我审批", icon: ClipboardCheck },
   { page: "expenses", label: "报销申请", icon: FileText },
   { page: "suppliers", label: "供应商", icon: ContactRound },
   { page: "personal-notes", label: "个人笔记", icon: NotebookPen },

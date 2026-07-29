@@ -12,6 +12,7 @@ import (
 
 	"dtcall-rewrite/backend/internal/auth"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvalprocess"
 	"dtcall-rewrite/backend/internal/modules/approvalrequest"
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
@@ -200,6 +201,13 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	approvalProcessHandler := approvalprocess.NewHandler(
+		approvalprocess.NewMySQLStore(mysqlDB),
+		approvalprocess.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	financeExpenseHandler := financecore.NewHandler(
 		financecore.NewMySQLStore(mysqlDB),
 		financecore.WithUser(func(request *http.Request) (int64, bool) {
@@ -275,6 +283,7 @@ func main() {
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
 			httpserver.WithApprovalRequestHandler(approvalRequestHandler),
+			httpserver.WithApprovalProcessHandler(approvalProcessHandler),
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),
