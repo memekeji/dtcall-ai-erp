@@ -59,6 +59,24 @@ test('内容运营人员可筛选并新增新闻内容', async ({ page }) => {
   await expect(page.locator('.editor-card .status-chip.success')).toHaveText('已发布')
 })
 
+test('咨询申请以官网表单来源和跟进动作为中心', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(new URL(route.request().url()).pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '咨询申请' }).click()
+
+  const firstApplication = page.locator('.lead-application-card').first()
+  await expect(page.getByRole('heading', { name: '官网咨询申请' })).toBeVisible()
+  await expect(firstApplication.getByText('官网表单申请', { exact: true })).toBeVisible()
+  await expect(firstApplication.getByText('来源页面', { exact: true })).toBeVisible()
+  await expect(firstApplication.getByText('/contact', { exact: true })).toBeVisible()
+  await expect(firstApplication.getByRole('button', { name: '新增跟进' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '新增内容' })).toHaveCount(0)
+})
+
 function adminFixture(pathname: string): unknown {
   if (pathname.endsWith('/dashboard')) return { pageCount: 2, productCount: 1, solutionCount: 1, caseCount: 0, newsCount: 1, releaseCount: 1, leadCount: 2, seoScore: 82 }
   if (pathname.endsWith('/site')) return { name: 'DT', subtitle: '', slogan: '', description: '', logo: 'DT', domain: '', phone: '', email: '', address: '', icp: '', seo: {} }
@@ -66,7 +84,7 @@ function adminFixture(pathname: string): unknown {
   if (pathname.endsWith('/products')) return [{ id: 3, title: 'CRM', slug: 'crm', summary: '', icon: '', tags: [], highlights: [], detail: '', status: 'published', order: 1, updatedAt: '2026-07-29', seo: { title: 'CRM', description: '产品描述', canonical: '/product' } }]
   if (pathname.endsWith('/solutions')) return [{ id: 4, title: '销售解决方案', slug: 'sales', summary: '', category: '销售', cover: '', tags: [], body: '', status: 'draft', order: 1, updatedAt: '2026-07-29', seo: {} }]
   if (pathname.endsWith('/news')) return [{ id: 5, title: '产品动态', slug: 'news', summary: '', category: '动态', cover: '', tags: [], body: '', status: 'published', order: 1, updatedAt: '2026-07-29', seo: {} }]
-  if (pathname.endsWith('/leads')) return [{ id: 1, name: '王经理', company: '示例公司', phone: '13800000000', message: '预约演示', status: 'new', createdAt: '2026-07-29 10:00' }, { id: 2, name: '李经理', company: '客户公司', phone: '13900000000', message: '询价', status: 'closed', createdAt: '2026-07-28 10:00' }]
+  if (pathname.endsWith('/leads')) return [{ id: 1, name: '王经理', company: '示例公司', phone: '13800000000', email: 'wang@example.com', demandType: '申请试用', message: '希望预约产品演示', status: 'new', sourcePath: '/contact', createdAt: '2026-07-29 10:00', followups: [] }, { id: 2, name: '李经理', company: '客户公司', phone: '13900000000', message: '询价', status: 'closed', sourcePath: '/product', createdAt: '2026-07-28 10:00' }]
   if (pathname.endsWith('/seo/audit')) return [{ path: '产品页', message: '缺少描述', level: 'warning' }]
   if (pathname.endsWith('/resources')) return { resources: [], faqs: [] }
   if (pathname.endsWith('/logs')) return [{ id: 1, user: '管理员', action: '发布新闻', targetType: 'news', targetId: 5, ip: '127.0.0.1', createdAt: '2026-07-29 12:00' }]

@@ -34,7 +34,7 @@ const tabs: Array<{ key: AdminTab; label: string; desc: string; group: AdminNavG
   { key: 'news', label: '新闻动态', desc: '管理产品动态和内容文章', group: '内容管理' },
   { key: 'resources', label: '资源与 FAQ', desc: '管理资料下载与常见问题', group: '内容管理' },
   { key: 'releases', label: '版本发布', desc: '管理部署包、更新说明与版本渠道', group: '内容管理' },
-  { key: 'leads', label: '线索管理', desc: '查看咨询线索与后续跟进', group: '获客增长' },
+  { key: 'leads', label: '咨询申请', desc: '处理官网表单提交的试用、演示与咨询申请', group: '获客增长' },
   { key: 'seo', label: 'SEO 体检', desc: '检查页面覆盖与待优化项', group: '获客增长' },
   { key: 'site', label: '站点配置', desc: '维护官网标识、联系信息与全站 SEO', group: '系统设置' },
   { key: 'users', label: '用户与角色', desc: '管理后台登录用户和权限', group: '系统设置' },
@@ -396,17 +396,21 @@ function ReleasePanel({ items, update }: { items: Release[]; update: (items: Rel
 }
 
 function LeadPanel({ items, update }: { items: Lead[]; update: (items: Lead[]) => void }) {
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('all')
   const statuses = ['new', 'contacted', 'qualified', 'closed', 'invalid']
-  return <EditableList items={items} update={update} emptyText="暂无线索，可点击新增录入线下咨询，或等待官网联系表单提交。" create={() => ({ id: Date.now(), name: '新线索', company: '', phone: '', email: '', demandType: '', message: '', status: 'new', sourcePath: '后台录入', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), followups: [] })} render={(item, index, setItem) => <>
-    {field('姓名', item.name, (name) => setItem({ ...item, name }))}
-    {field('公司', item.company, (company) => setItem({ ...item, company }))}
-    {field('电话', item.phone, (phone) => setItem({ ...item, phone }))}
-    {field('邮箱', item.email || '', (email) => setItem({ ...item, email }))}
-    {field('需求类型', item.demandType || '', (demandType) => setItem({ ...item, demandType }))}
-    {selectField('状态', item.status || 'new', statuses, (status) => setItem({ ...item, status }))}
-    {field('来源', item.sourcePath || '', (sourcePath) => setItem({ ...item, sourcePath }))}
-    {textareaField('需求', item.message, (message) => setItem({ ...item, message }))}
-  </>} />
+  const visibleItems = items.filter((item) => {
+    const searchable = [item.name, item.company, item.phone, item.email, item.demandType, item.sourcePath].filter(Boolean).join(' ').toLowerCase()
+    return (!query || searchable.includes(query.trim().toLowerCase())) && (status === 'all' || item.status === status)
+  })
+  const openCount = items.filter((item) => !['closed', 'invalid', 'lost'].includes(item.status || 'new')).length
+  const websiteCount = items.filter((item) => Boolean(item.sourcePath?.startsWith('/'))).length
+  const updateLead = (index: number, next: Lead) => update(items.map((item, itemIndex) => itemIndex === index ? next : item))
+
+  return <div className="lead-inbox"><section className="lead-inbox-overview"><div><span>WEBSITE INQUIRIES</span><h2>官网咨询申请</h2><p>集中处理用户从申请试用、预约演示和联系我们表单提交的咨询，不作为手工 CRM 录入入口。</p></div><div className="lead-inbox-stats"><span><strong>{openCount}</strong>待处理申请</span><span><strong>{websiteCount}</strong>官网表单来源</span></div></section><section className="lead-inbox-toolbar"><div className="list-filters"><input type="search" aria-label="搜索咨询申请" value={query} placeholder="搜索联系人、公司或来源页面" onChange={(event) => setQuery(event.target.value)} /><select aria-label="筛选申请状态" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">全部状态</option>{statuses.map((item) => <option value={item} key={item}>{statusLabel(item)}</option>)}</select></div><span>显示 {visibleItems.length} / {items.length} 条官网申请</span></section>{visibleItems.length ? <div className="lead-application-list">{visibleItems.map((item) => {
+    const index = items.indexOf(item)
+    return <article className="lead-application-card" key={item.id || `${item.name}-${index}`}><header><div><span className={`status-chip ${statusClass(item.status || 'new')}`}>{statusLabel(item.status || 'new')}</span><span className="lead-source-label">{item.sourcePath?.startsWith('/') ? '官网表单申请' : '历史手工录入'}</span></div><time>{item.createdAt || '时间未记录'}</time></header><div className="lead-application-main"><div><h3>{item.name || '未命名咨询人'}</h3><p>{item.company || '未填写公司'} · {item.phone || '未填写电话'}{item.email ? ` · ${item.email}` : ''}</p></div><dl><div><dt>来源页面</dt><dd>{item.sourcePath || '未记录来源'}</dd></div><div><dt>申请类型</dt><dd>{item.demandType || '网站咨询'}</dd></div></dl></div><div className="lead-application-fields"><label>跟进状态<select value={item.status || 'new'} onChange={(event) => updateLead(index, { ...item, status: event.target.value })}>{statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label><label>申请需求<textarea value={item.message || ''} onChange={(event) => updateLead(index, { ...item, message: event.target.value })} /></label></div><section className="lead-followups"><div className="lead-followups-head"><div><span>FOLLOW-UP</span><h4>跟进记录</h4></div><button type="button" className="secondary-action" onClick={() => updateLead(index, { ...item, followups: [...(item.followups || []), newLeadFollowup()] })}>新增跟进</button></div>{item.followups?.length ? item.followups.map((followup, followupIndex) => <div className="lead-followup-editor" key={`${followup.createdAt}-${followupIndex}`}><span>{followup.createdAt}</span><input aria-label="跟进内容" value={followup.content} placeholder="记录本次沟通情况" onChange={(event) => updateLead(index, { ...item, followups: (item.followups || []).map((current, currentIndex) => currentIndex === followupIndex ? { ...current, content: event.target.value } : current) })} /><input aria-label="下一步动作" value={followup.nextAction} placeholder="下一步动作" onChange={(event) => updateLead(index, { ...item, followups: (item.followups || []).map((current, currentIndex) => currentIndex === followupIndex ? { ...current, nextAction: event.target.value } : current) })} /></div>) : <p className="lead-followup-empty">尚未记录跟进动作，可在联系客户后补充沟通结果和下一步计划。</p>}</section></article>
+  })}</div> : <EmptyState text="当前没有匹配的官网咨询申请。用户提交试用或咨询表单后，会自动显示在这里。" />}</div>
 }
 
 function SEOPanel({ audit, pages, products }: { audit: SEOAudit | null; pages: Page[]; products: Product[] }) {
@@ -533,6 +537,10 @@ function emptySEO(): SEO {
 
 function newPageBlock(): PageBlock {
   return { id: Date.now(), type: 'section', title: '新区块', subtitle: '', content: '', image: '', metrics: [], features: [], cta: { title: '', text: '', primaryText: '', primaryLink: '', secondaryText: '', secondaryLink: '' }, order: 1, visible: true, extra: {} }
+}
+
+function newLeadFollowup() {
+  return { user: '官网运营', content: '', nextAction: '', createdAt: new Date().toLocaleString('zh-CN', { hour12: false }) }
 }
 
 function isSaveable(tab: AdminTab) {
