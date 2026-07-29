@@ -359,6 +359,7 @@ urlpatterns = [
     path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),
     path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),
     path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),
+    path('voice/tts/', views.DigitalHumanTTSAPIView.as_view(), name='voice_tts'),
 
     # 节点配置Schema API
     path(

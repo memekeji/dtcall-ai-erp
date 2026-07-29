@@ -47,6 +47,7 @@ from .forms import (
     AIActionTriggerForm
 )
 from .utils.ai_client import AIClient, AIClientError
+from .utils.tts_service import LocalTTSService, TTSError
 from .services.enhanced_intent_service import enhanced_intent_service
 from apps.common.cache_service import CacheManager
 from .services.complete_node_config import (
@@ -1834,6 +1835,36 @@ class LocalSTTAPIView(LoginRequiredMixin, View):
                     os.remove(temp_path)
                 except OSError:
                     pass
+
+
+class DigitalHumanTTSAPIView(LoginRequiredMixin, View):
+    """为右下角数字人提供受保护的服务端语音播报。"""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            payload = json.loads(request.body or '{}')
+        except ValueError:
+            return JsonResponse({'message': '无效的JSON格式'}, status=400)
+
+        text = str(payload.get('text') or '').strip() if isinstance(payload, dict) else ''
+        if not text:
+            return JsonResponse({'message': '播报内容不能为空'}, status=400)
+
+        voice_name = str(payload.get('voice_name') or '').strip() or None
+        voice_style = str(payload.get('voice_style') or 'natural').strip() or 'natural'
+        try:
+            audio = LocalTTSService().synthesize_wav(text, voice_name, voice_style)
+        except TTSError as exc:
+            logger.warning('数字人语音播报不可用: %s', exc)
+            return JsonResponse({'message': str(exc)}, status=503)
+        except Exception:
+            logger.exception('数字人语音播报失败')
+            return JsonResponse({'message': '语音播报服务暂不可用'}, status=503)
+
+        content_type = 'audio/wav' if audio[:4] == b'RIFF' else 'audio/mpeg'
+        response = HttpResponse(audio, content_type=content_type)
+        response['Cache-Control'] = 'no-store'
+        return response
 
 
 # 文件解析视图

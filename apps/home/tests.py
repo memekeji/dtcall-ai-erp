@@ -331,3 +331,25 @@ class DigitalHumanTemplateTests(SimpleTestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, template)
+
+    def test_voice_uses_server_services_with_browser_fallback(self):
+        project_root = Path(settings.BASE_DIR)
+        template = (project_root / 'templates' / 'home' / 'base.html').read_text(encoding='utf-8')
+        agent_sdk = (project_root / 'static' / 'js' / 'ai-agent-sdk.js').read_text(encoding='utf-8')
+
+        for marker in (
+            '/ai/voice/tts/',
+            'speakDigitalHumanWithServer',
+            'speakDigitalHumanWithBrowser',
+            'audioErrorHandled',
+        ):
+            with self.subTest(template_marker=marker):
+                self.assertIn(marker, template)
+
+        for marker in (
+            'fallbackToServerVoiceInput',
+            'startServerVoiceInput',
+            "'network'",
+        ):
+            with self.subTest(agent_sdk_marker=marker):
+                self.assertIn(marker, agent_sdk)

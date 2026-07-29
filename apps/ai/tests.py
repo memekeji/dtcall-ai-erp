@@ -13,6 +13,67 @@ from django.utils import timezone
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 
+class DigitalHumanTTSAPIViewTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True)
+
+    def post(self, payload):
+        request = self.factory.post(
+            '/ai/voice/tts/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        request.user = self.user
+
+        from apps.ai.views import DigitalHumanTTSAPIView
+
+        return DigitalHumanTTSAPIView.as_view()(request)
+
+    def test_returns_wav_audio_from_configured_tts_service(self):
+        audio = b'RIFF' + b'0' * 32
+
+        with patch(
+            'apps.ai.views.LocalTTSService.synthesize_wav',
+            return_value=audio,
+        ):
+            response = self.post({'text': '请播报本周待跟进商机。'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'audio/wav')
+        self.assertEqual(response.content, audio)
+
+    def test_returns_mpeg_audio_when_tts_service_returns_mp3(self):
+        audio = b'ID3' + b'0' * 32
+
+        with patch(
+            'apps.ai.views.LocalTTSService.synthesize_wav',
+            return_value=audio,
+        ):
+            response = self.post({'text': '播报测试。'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'audio/mpeg')
+
+    def test_rejects_empty_tts_text(self):
+        response = self.post({'text': '   '})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)['message'], '播报内容不能为空')
+
+    def test_returns_service_unavailable_when_tts_fails(self):
+        from apps.ai.utils.tts_service import TTSError
+
+        with patch(
+            'apps.ai.views.LocalTTSService.synthesize_wav',
+            side_effect=TTSError('TTS服务不可用'),
+        ):
+            response = self.post({'text': '播报测试。'})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)['message'], 'TTS服务不可用')
+
+
 class AIModelRegistryTests(SimpleTestCase):
     def test_enhanced_workflow_models_are_registered(self):
         expected_models = {
