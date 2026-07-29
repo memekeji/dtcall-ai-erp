@@ -1,8 +1,10 @@
+import importlib.util
 import os
 import shutil
 import subprocess
 import sys
 from importlib import import_module
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlparse
@@ -132,6 +134,40 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn("__all__ = ('celery_app',)", package_init)
         self.assertIn("'django_celery_beat'", self.read_project_file('dtcall/settings.py'))
 
+    def test_package_import_continues_when_celery_is_not_installed(self):
+        package_path = BASE_DIR / 'dtcall' / '__init__.py'
+        package_name = 'dtcall_without_celery_for_test'
+        spec = spec_from_file_location(
+            package_name,
+            package_path,
+            submodule_search_locations=[str(package_path.parent)],
+        )
+        module = module_from_spec(spec)
+
+        with patch.dict(sys.modules, {package_name: module, 'celery': None}):
+            spec.loader.exec_module(module)
+
+        self.assertIsNone(module.celery_app)
+
+    def test_settings_omit_celery_beat_when_celery_is_not_installed(self):
+        settings_path = BASE_DIR / 'dtcall' / 'settings.py'
+        spec = spec_from_file_location(
+            'dtcall_settings_without_celery_for_test',
+            settings_path,
+        )
+        module = module_from_spec(spec)
+        original_find_spec = importlib.util.find_spec
+
+        def find_spec_without_celery(name, *args, **kwargs):
+            if name in {'celery', 'django_celery_beat'}:
+                return None
+            return original_find_spec(name, *args, **kwargs)
+
+        with patch('importlib.util.find_spec', side_effect=find_spec_without_celery):
+            spec.loader.exec_module(module)
+
+        self.assertNotIn('django_celery_beat', module.INSTALLED_APPS)
+
     def test_celery_uses_redis_broker_and_result_backend(self):
         from dtcall import settings as dtcall_settings
 
@@ -215,7 +251,8 @@ class InfrastructureContractTests(SimpleTestCase):
                 'rediss://cache-user:p%40ss%3Aword@cache.example:6380/0'
                 '?ssl_cert_reqs=required',
             ):
-                parsed_urls = dtcall_settings._redis_service_urls()
+                with patch.object(dtcall_settings, 'REDIS_PASSWORD', ''):
+                    parsed_urls = dtcall_settings._redis_service_urls()
 
         self.assertEqual(
             parsed_urls['celery'],
