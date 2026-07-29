@@ -9,9 +9,48 @@ import (
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
-	h.handle(mux, "GET /personal/minutes/", "personal.view_meetingminutes", h.list)
-	h.handle(mux, "GET /personal/minutes/{id}/view/", "personal.view_meetingminutes", h.detail)
+	h.handle(mux, "GET /personal/minutes/", "personal.view_meetingminutes", h.readRoute)
 	mux.HandleFunc("POST /personal/minutes/", h.mutateRoute)
+}
+func (h Handler) readRoute(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/personal/minutes/"), "/"), "/")
+	if len(parts) == 1 && parts[0] == "" {
+		h.list(w, r)
+		return
+	}
+	if len(parts) == 2 && parts[0] == "download" {
+		h.downloadID(w, r, parts[1])
+		return
+	}
+	if len(parts) == 2 && parts[1] == "view" {
+		h.detailID(w, r, parts[0])
+		return
+	}
+	out(w, map[string]any{"code": 1, "msg": "会议纪要不存在"})
+}
+func (h Handler) download(w http.ResponseWriter, r *http.Request) {
+	h.downloadID(w, r, r.PathValue("id"))
+}
+func (h Handler) downloadID(w http.ResponseWriter, r *http.Request, rawID string) {
+	user, ok := h.user(r)
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if !ok || err != nil || id < 1 {
+		out(w, map[string]any{"code": 1, "msg": "会议纪要不存在"})
+		return
+	}
+	item, err := h.store.Detail(r.Context(), user, id)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "您没有权限访问此会议纪要"})
+		return
+	}
+	document, err := buildDOCX(item)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "会议纪要文档生成失败"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	w.Header().Set("Content-Disposition", `attachment; filename="meeting-minutes.docx"`)
+	_, _ = w.Write(document)
 }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
 	var wrapped http.Handler = next
@@ -40,8 +79,11 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0, "count": count, "data": items})
 }
 func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
+	h.detailID(w, r, r.PathValue("id"))
+}
+func (h Handler) detailID(w http.ResponseWriter, r *http.Request, rawID string) {
 	user, ok := h.user(r)
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := strconv.ParseInt(rawID, 10, 64)
 	if !ok || err != nil || id < 1 {
 		out(w, map[string]any{"code": 1, "msg": "会议纪要不存在"})
 		return

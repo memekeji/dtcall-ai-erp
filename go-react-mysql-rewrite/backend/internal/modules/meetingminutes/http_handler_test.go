@@ -1,6 +1,8 @@
 package meetingminutes
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -69,5 +71,30 @@ func TestLegacyMeetingMinutesRoutesSupportPersonalCRUD(t *testing.T) {
 	mux.ServeHTTP(deleted, httptest.NewRequest(http.MethodPost, "/personal/minutes/7/delete/", nil))
 	if deleted.Code != http.StatusOK || store.deleted != 7 {
 		t.Fatalf("delete: %d %d", deleted.Code, store.deleted)
+	}
+}
+
+func TestMeetingMinutesDownloadReturnsOfficeDocument(t *testing.T) {
+	store := &fakeStore{items: []Minute{{ID: 7, Title: "项目启动会", MeetingType: "project", MeetingDate: "2026-07-28T10:00", Content: "确认范围", Decisions: "本周完成排期", Attendees: "张三,李四", Host: "张三", RecorderName: "王五"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/personal/minutes/download/7/", nil))
+	if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+		t.Fatalf("download: %d %s", recorder.Code, recorder.Header().Get("Content-Type"))
+	}
+	archive, err := zip.NewReader(bytes.NewReader(recorder.Body.Bytes()), int64(recorder.Body.Len()))
+	if err != nil {
+		t.Fatalf("download is not docx: %v", err)
+	}
+	foundDocument := false
+	for _, file := range archive.File {
+		if file.Name == "word/document.xml" {
+			foundDocument = true
+		}
+	}
+	if !foundDocument {
+		t.Fatal("docx document.xml missing")
 	}
 }

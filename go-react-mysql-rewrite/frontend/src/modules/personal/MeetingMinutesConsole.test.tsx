@@ -13,6 +13,7 @@ describe("MeetingMinutesConsole", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<MeetingMinutesConsole />);
     expect(await screen.findByText("项目启动会")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "下载会议纪要" })).toHaveAttribute("href", "/personal/minutes/download/7/");
     fireEvent.click(screen.getByRole("button", { name: "新建会议纪要" }));
     fireEvent.change(screen.getByLabelText(/会议主题/), { target: { value: "周例会" } });
     fireEvent.change(screen.getByLabelText(/会议时间/), { target: { value: "2026-07-28T10:00" } });
