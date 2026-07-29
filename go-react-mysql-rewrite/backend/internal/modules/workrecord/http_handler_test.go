@@ -15,9 +15,11 @@ type fakeStore struct {
 	updated     Input
 	deletedID   int64
 	deletedUser int64
+	filter      Filter
 }
 
-func (s *fakeStore) List(context.Context, int64, Filter) ([]Record, int, error) {
+func (s *fakeStore) List(_ context.Context, _ int64, filter Filter) ([]Record, int, error) {
+	s.filter = filter
 	return s.items, len(s.items), nil
 }
 func (s *fakeStore) Create(_ context.Context, _ int64, input Input) (Record, error) {
@@ -65,5 +67,16 @@ func TestLegacyWorkRecordRoutesUseCurrentUserScope(t *testing.T) {
 	mux.ServeHTTP(deleted, httptest.NewRequest(http.MethodPost, "/personal/record/6/delete/", nil))
 	if deleted.Code != http.StatusOK || store.deletedID != 6 || store.deletedUser != 9 {
 		t.Fatalf("unexpected delete response: %d id=%d user=%d", deleted.Code, store.deletedID, store.deletedUser)
+	}
+}
+
+func TestWorkCalendarLimitsRecordsToRequestedMonth(t *testing.T) {
+	store := &fakeStore{items: []Record{{ID: 6, Title: "客户访谈", WorkDate: "2026-07-28"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/personal/workcalendar/?year=2026&month=7", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "客户访谈") || store.filter.DateFrom != "2026-07-01" || store.filter.DateTo != "2026-07-31" {
+		t.Fatalf("calendar: %d %s %#v", recorder.Code, recorder.Body.String(), store.filter)
 	}
 }

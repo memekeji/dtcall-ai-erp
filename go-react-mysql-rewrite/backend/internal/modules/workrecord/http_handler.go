@@ -10,7 +10,29 @@ import (
 
 func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /personal/record/", "personal.view_workrecord", h.list)
+	h.handle(mux, "GET /personal/workcalendar/", "personal.view_workrecord", h.calendar)
 	mux.HandleFunc("POST /personal/record/", h.mutateRoute)
+}
+func (h Handler) calendar(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.user(request)
+	year, yearErr := strconv.Atoi(request.URL.Query().Get("year"))
+	month, monthErr := strconv.Atoi(request.URL.Query().Get("month"))
+	if !ok {
+		writeJSON(writer, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if yearErr != nil || monthErr != nil || month < 1 || month > 12 {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "年月参数错误"})
+		return
+	}
+	start := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.Local)
+	end := start.AddDate(0, 1, -1)
+	items, count, err := h.store.List(request.Context(), userID, Filter{DateFrom: start.Format("2006-01-02"), DateTo: end.Format("2006-01-02")})
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "工作日历加载失败", "data": []Record{}})
+		return
+	}
+	writeJSON(writer, map[string]any{"code": 0, "count": count, "data": items})
 }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
 	var wrapped http.Handler = next
