@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 )
@@ -160,3 +161,20 @@ func (reportStore) Create(context.Context, int64, workreport.Input) (workreport.
 }
 func (reportStore) Update(context.Context, int64, int64, workreport.Input) error { return nil }
 func (reportStore) Delete(context.Context, int64, int64) error                   { return nil }
+
+func TestRouterMountsPersonalNoticeHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithPersonalNoticeHandler(personalnotice.NewHandler(noticeStore{}, personalnotice.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))))
+	for _, path := range []string{"/personal/notice/", "/personal/news/"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("expected personal notice route %s to be mounted, got %d", path, response.Code)
+		}
+	}
+}
+
+type noticeStore struct{}
+
+func (noticeStore) List(context.Context, personalnotice.Filter) ([]personalnotice.Notice, int, error) {
+	return []personalnotice.Notice{}, 0, nil
+}

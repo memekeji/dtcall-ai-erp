@@ -20,6 +20,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/personalnote"
+	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/role"
@@ -114,6 +115,14 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	personalNoticeHandler := personalnotice.NewHandler(
+		personalnotice.NewMySQLStore(mysqlDB),
+		personalnotice.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		personalnotice.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	workRecordHandler := workrecord.NewHandler(
 		workrecord.NewMySQLStore(mysqlDB),
 		workrecord.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
@@ -164,6 +173,7 @@ func main() {
 			httpserver.WithPersonalNoteHandler(personalNoteHandler),
 			httpserver.WithPersonalContactHandler(personalContactHandler),
 			httpserver.WithPersonalTaskHandler(personalTaskHandler),
+			httpserver.WithPersonalNoticeHandler(personalNoticeHandler),
 			httpserver.WithWorkRecordHandler(workRecordHandler),
 			httpserver.WithWorkReportHandler(workReportHandler),
 			httpserver.WithHomeHandler(homeHandler),
