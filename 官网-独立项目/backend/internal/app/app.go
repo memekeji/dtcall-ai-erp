@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,6 +18,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,6 +41,11 @@ const defaultPublicDomain = "https://www.dtcall.cn"
 var adminSessions sync.Map
 
 var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
+var titleTagPattern = regexp.MustCompile(`(?is)<title[^>]*>\s*(.*?)\s*</title>`)
+var h1TagPattern = regexp.MustCompile(`(?is)<h1(?:\s[^>]*)?>\s*(.*?)\s*</h1>`)
+var canonicalTagPattern = regexp.MustCompile(`(?is)<link\b[^>]*\brel\s*=\s*["']?canonical["']?[^>]*>`)
+var metaTagPattern = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
+var attributePattern = regexp.MustCompile(`(?is)\b([a-z][a-z0-9:_-]*)\s*=\s*["']([^"']*)["']`)
 
 type Store struct {
 	mu      sync.RWMutex
@@ -63,6 +70,8 @@ type SiteData struct {
 	Users      []AdminUser      `json:"users"`
 	Roles      []Role           `json:"roles"`
 	Logs       []OperationLog   `json:"logs"`
+	SEOAudit   []SEOAuditIssue  `json:"seoAudit"`
+	SEOAuditAt string           `json:"seoAuditAt"`
 	UpdatedAt  string           `json:"updatedAt"`
 	NextLeadID int              `json:"nextLeadId"`
 	NextLogID  int              `json:"nextLogId"`
@@ -273,6 +282,19 @@ type BackupInfo struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+type SEOAuditIssue struct {
+	Path    string `json:"path"`
+	Title   string `json:"title"`
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type SEOAuditReport struct {
+	Issues    []SEOAuditIssue `json:"issues"`
+	CheckedAt string          `json:"checkedAt"`
+	Online    bool            `json:"online"`
+}
+
 type ReleasePackageUpload struct {
 	PackageURL  string `json:"packageUrl"`
 	PackageName string `json:"packageName"`
@@ -351,6 +373,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/admin/leads", s.withAuth(s.handleAdminLeads))
 	mux.HandleFunc("/api/admin/leads/export", s.withAuth(s.handleAdminLeadExport))
 	mux.HandleFunc("/api/admin/seo/audit", s.withAuth(s.handleAdminSEOAudit))
+	mux.HandleFunc("/api/admin/seo/audit/run", s.withAuth(s.handleAdminSEOAuditRun))
 	mux.HandleFunc("/api/admin/logs", s.withAuth(s.handleAdminLogs))
 	mux.HandleFunc("/api/admin/roles", s.withAuth(s.handleAdminRoles))
 	mux.HandleFunc("/api/admin/users", s.withAuth(s.handleAdminUsers))
@@ -571,6 +594,9 @@ func (s *Store) normalizeLocked() {
 	}
 	if s.data.Logs == nil {
 		s.data.Logs = []OperationLog{}
+	}
+	if s.data.SEOAudit == nil {
+		s.data.SEOAudit = []SEOAuditIssue{}
 	}
 	if s.data.NextLeadID <= 0 {
 		s.data.NextLeadID = 1
@@ -1587,7 +1613,37 @@ func (s *Server) handleAdminLeadExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminSEOAudit(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, "获取成功", buildSEOAudit(s.store.Snapshot()))
+	data := s.store.Snapshot()
+	if data.SEOAuditAt != "" {
+		writeJSON(w, http.StatusOK, "获取成功", SEOAuditReport{Issues: data.SEOAudit, CheckedAt: data.SEOAuditAt, Online: true})
+		return
+	}
+	writeJSON(w, http.StatusOK, "获取成功", SEOAuditReport{Issues: buildSEOAudit(data), Online: false})
+}
+
+func (s *Server) handleAdminSEOAuditRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, "请求方法不允许", nil)
+		return
+	}
+	data := s.store.Snapshot()
+	issues, err := runOnlineSEOAudit(r.Context(), data)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	checkedAt := nowString()
+	session := currentSession(r)
+	if err := s.store.Update(func(data *SiteData) error {
+		data.SEOAudit = issues
+		data.SEOAuditAt = checkedAt
+		appendLog(data, session.DisplayName, "执行官网 SEO 在线检测", "seo_audit", 0, clientIP(r))
+		return nil
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, "保存在线检测结果失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, "在线检测完成", issues)
 }
 
 func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {
@@ -1831,23 +1887,23 @@ func firstLogs(items []OperationLog, count int) []OperationLog {
 	return items[:count]
 }
 
-func buildSEOAudit(data SiteData) []map[string]string {
-	issues := []map[string]string{}
+func buildSEOAudit(data SiteData) []SEOAuditIssue {
+	issues := []SEOAuditIssue{}
 	check := func(path, title string, seo SEO) {
 		description := strings.TrimSpace(seo.Description)
 		if strings.TrimSpace(seo.Title) == "" {
-			issues = append(issues, map[string]string{"path": path, "title": title, "level": "high", "message": "缺少 SEO 标题"})
+			issues = append(issues, SEOAuditIssue{Path: path, Title: title, Level: "high", Message: "缺少 SEO 标题"})
 		}
 		if description == "" {
-			issues = append(issues, map[string]string{"path": path, "title": title, "level": "high", "message": "缺少 SEO 描述"})
+			issues = append(issues, SEOAuditIssue{Path: path, Title: title, Level: "high", Message: "缺少 SEO 描述"})
 		} else if len([]rune(description)) < 40 {
-			issues = append(issues, map[string]string{"path": path, "title": title, "level": "medium", "message": "SEO 描述建议进一步补充行业场景与核心价值"})
+			issues = append(issues, SEOAuditIssue{Path: path, Title: title, Level: "medium", Message: "SEO 描述建议进一步补充行业场景与核心价值"})
 		}
 		if strings.TrimSpace(seo.Keywords) == "" {
-			issues = append(issues, map[string]string{"path": path, "title": title, "level": "medium", "message": "缺少关键词策略"})
+			issues = append(issues, SEOAuditIssue{Path: path, Title: title, Level: "medium", Message: "缺少关键词策略"})
 		}
 		if strings.TrimSpace(seo.Canonical) == "" {
-			issues = append(issues, map[string]string{"path": path, "title": title, "level": "low", "message": "缺少 canonical URL"})
+			issues = append(issues, SEOAuditIssue{Path: path, Title: title, Level: "low", Message: "缺少 canonical URL"})
 		}
 	}
 	for _, page := range data.Pages {
@@ -1863,6 +1919,165 @@ func buildSEOAudit(data SiteData) []map[string]string {
 		check("/news/"+item.Slug, item.Title, item.SEO)
 	}
 	return issues
+}
+
+type seoAuditTarget struct {
+	Path  string
+	Title string
+}
+
+func runOnlineSEOAudit(ctx context.Context, data SiteData) ([]SEOAuditIssue, error) {
+	baseURL, err := configuredWebsiteURL(data.Site.Domain)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	issues := []SEOAuditIssue{}
+	for _, target := range onlineSEOAuditTargets(data) {
+		pageURL := baseURL.ResolveReference(&url.URL{Path: target.Path})
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL.String(), nil)
+		if err != nil {
+			issues = append(issues, seoAuditIssue(target, "high", "无法创建在线检测请求"))
+			continue
+		}
+		request.Header.Set("User-Agent", "DTCall-SEO-Audit/1.0")
+		response, err := client.Do(request)
+		if err != nil {
+			issues = append(issues, seoAuditIssue(target, "high", "页面在线访问失败："+shortAuditError(err)))
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+		_ = response.Body.Close()
+		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+			issues = append(issues, seoAuditIssue(target, "high", fmt.Sprintf("页面返回 HTTP %d", response.StatusCode)))
+			continue
+		}
+		if readErr != nil {
+			issues = append(issues, seoAuditIssue(target, "high", "页面内容读取失败"))
+			continue
+		}
+		issues = append(issues, inspectOnlineSEOPage(target, pageURL, string(body))...)
+	}
+	return issues, nil
+}
+
+func configuredWebsiteURL(domain string) (*url.URL, error) {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return nil, errors.New("请先在站点设置中配置官网域名")
+	}
+	if !strings.Contains(domain, "://") {
+		domain = "https://" + domain
+	}
+	parsed, err := url.Parse(domain)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, errors.New("官网域名格式不正确，仅支持 http 或 https 地址")
+	}
+	parsed.Path = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed, nil
+}
+
+func onlineSEOAuditTargets(data SiteData) []seoAuditTarget {
+	seen := map[string]bool{}
+	targets := []seoAuditTarget{}
+	add := func(path, title string) {
+		path = "/" + strings.Trim(strings.TrimSpace(path), "/")
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		targets = append(targets, seoAuditTarget{Path: path, Title: title})
+	}
+	for _, page := range data.Pages {
+		if page.Status == "published" {
+			add(page.Path, page.Title)
+		}
+	}
+	for _, item := range data.Solutions {
+		if item.Status == "published" {
+			add("/solutions/"+item.Slug, item.Title)
+		}
+	}
+	for _, item := range data.Cases {
+		if item.Status == "published" {
+			add("/cases/"+item.Slug, item.Title)
+		}
+	}
+	for _, item := range data.News {
+		if item.Status == "published" {
+			add("/news/"+item.Slug, item.Title)
+		}
+	}
+	return targets
+}
+
+func inspectOnlineSEOPage(target seoAuditTarget, pageURL *url.URL, document string) []SEOAuditIssue {
+	issues := []SEOAuditIssue{}
+	if match := titleTagPattern.FindStringSubmatch(document); len(match) < 2 || strings.TrimSpace(plainText(match[1])) == "" {
+		issues = append(issues, seoAuditIssue(target, "high", "缺少页面标题"))
+	}
+	meta := htmlMetaAttributes(document)
+	if strings.TrimSpace(meta["description"]) == "" {
+		issues = append(issues, seoAuditIssue(target, "high", "缺少页面描述"))
+	}
+	if strings.Contains(strings.ToLower(meta["robots"]), "noindex") {
+		issues = append(issues, seoAuditIssue(target, "high", "robots 设置为 noindex，页面不会被收录"))
+	}
+	canonical := onlineCanonical(document)
+	if canonical == "" {
+		issues = append(issues, seoAuditIssue(target, "medium", "缺少 canonical URL"))
+	} else if canonicalURL, err := pageURL.Parse(canonical); err != nil || canonicalURL.Path != pageURL.Path {
+		issues = append(issues, seoAuditIssue(target, "medium", "canonical URL 与页面地址不一致"))
+	}
+	if match := h1TagPattern.FindStringSubmatch(document); len(match) < 2 || strings.TrimSpace(plainText(match[1])) == "" {
+		issues = append(issues, seoAuditIssue(target, "medium", "缺少 H1 标题"))
+	}
+	return issues
+}
+
+func htmlMetaAttributes(document string) map[string]string {
+	result := map[string]string{}
+	for _, tag := range metaTagPattern.FindAllString(document, -1) {
+		attrs := htmlTagAttributes(tag)
+		name := strings.ToLower(strings.TrimSpace(attrs["name"]))
+		if name == "description" || name == "robots" {
+			result[name] = strings.TrimSpace(attrs["content"])
+		}
+	}
+	return result
+}
+
+func onlineCanonical(document string) string {
+	for _, tag := range canonicalTagPattern.FindAllString(document, -1) {
+		if href := strings.TrimSpace(htmlTagAttributes(tag)["href"]); href != "" {
+			return href
+		}
+	}
+	return ""
+}
+
+func htmlTagAttributes(tag string) map[string]string {
+	attrs := map[string]string{}
+	for _, match := range attributePattern.FindAllStringSubmatch(tag, -1) {
+		if len(match) == 3 {
+			attrs[strings.ToLower(match[1])] = html.UnescapeString(match[2])
+		}
+	}
+	return attrs
+}
+
+func seoAuditIssue(target seoAuditTarget, level, message string) SEOAuditIssue {
+	return SEOAuditIssue{Path: target.Path, Title: target.Title, Level: level, Message: message}
+}
+
+func shortAuditError(err error) string {
+	message := strings.TrimSpace(err.Error())
+	if len([]rune(message)) > 80 {
+		return string([]rune(message)[:80])
+	}
+	return message
 }
 
 func (s *Server) resolveSEO(path string) (SEO, string) {

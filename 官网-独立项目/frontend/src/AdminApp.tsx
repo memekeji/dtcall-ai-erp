@@ -69,6 +69,7 @@ export function AdminApp() {
   const [tab, setTab] = useState<AdminTab>('dashboard')
   const [data, setData] = useState<AdminData>(initialData)
   const [loading, setLoading] = useState(false)
+  const [seoAuditing, setSEOAuditing] = useState(false)
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
@@ -182,6 +183,19 @@ export function AdminApp() {
     )
   }
 
+  async function runSEOAudit() {
+    setSEOAuditing(true)
+    try {
+      const audit = await api.admin.runSEOAudit()
+      setData((value) => ({ ...value, audit }))
+      setNotice(`在线检测完成，发现 ${audit.issues.length} 项待优化内容`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '在线检测失败')
+    } finally {
+      setSEOAuditing(false)
+    }
+  }
+
   const currentTab = tabs.find((item) => item.key === tab)
 
   return (
@@ -214,13 +228,13 @@ export function AdminApp() {
           </div>
         </header>
         {notice ? <div className="admin-notice">{notice}</div> : null}
-        {renderPanel(tab, data, setData, createBackup, setTab)}
+        {renderPanel(tab, data, setData, createBackup, setTab, runSEOAudit, seoAuditing)}
       </section>
     </main>
   )
 }
 
-function renderPanel(tab: AdminTab, data: AdminData, setData: (next: AdminData | ((value: AdminData) => AdminData)) => void, createBackup: () => void, navigate: (tab: AdminTab) => void) {
+function renderPanel(tab: AdminTab, data: AdminData, setData: (next: AdminData | ((value: AdminData) => AdminData)) => void, createBackup: () => void, navigate: (tab: AdminTab) => void, runSEOAudit: () => void, seoAuditing: boolean) {
   if (tab === 'dashboard') return <DashboardPanel data={data} navigate={navigate} />
   if (tab === 'site' && data.site) return <SitePanel site={data.site} update={(site) => setData((value) => ({ ...value, site }))} />
   if (tab === 'navigation') return <NavigationPanel items={data.navigation} update={(navigation) => setData((value) => ({ ...value, navigation }))} />
@@ -232,7 +246,7 @@ function renderPanel(tab: AdminTab, data: AdminData, setData: (next: AdminData |
   if (tab === 'resources' && data.resources) return <ResourcesPanel data={data.resources} update={(resources) => setData((value) => ({ ...value, resources }))} />
   if (tab === 'releases') return <ReleasePanel items={data.releases} update={(releases) => setData((value) => ({ ...value, releases }))} />
   if (tab === 'leads') return <LeadPanel items={data.leads} update={(leads) => setData((value) => ({ ...value, leads }))} />
-  if (tab === 'seo') return <SEOPanel audit={data.audit} pages={data.pages} products={data.products} />
+  if (tab === 'seo') return <SEOPanel audit={data.audit} pages={data.pages} products={data.products} runAudit={runSEOAudit} auditing={seoAuditing} />
   if (tab === 'users') return <UsersPanel users={data.users} roles={data.roles} updateUsers={(users) => setData((value) => ({ ...value, users }))} updateRoles={(roles) => setData((value) => ({ ...value, roles }))} />
   if (tab === 'logs') return <LogsPanel items={data.logs} />
   if (tab === 'backups') return <BackupsPanel items={data.backups} createBackup={createBackup} />
@@ -442,8 +456,9 @@ function LeadPanel({ items, update }: { items: Lead[]; update: (items: Lead[]) =
   })}</div> : <EmptyState text="当前没有匹配的官网咨询申请。用户提交试用或咨询表单后，会自动显示在这里。" />}</div>
 }
 
-function SEOPanel({ audit, pages, products }: { audit: SEOAudit | null; pages: Page[]; products: Product[] }) {
-  return <div className="admin-grid-panels"><div className="seo-score"><span>SEO 综合评分</span><strong>{audit?.score || 0}</strong></div><div className="admin-card"><h2>待优化项</h2>{audit?.issues.length ? audit.issues.map((item) => <p key={item}>{item}</p>) : <EmptyState text="暂无严重 SEO 问题。" />}</div><div className="admin-card"><h2>优化建议</h2>{audit?.suggestions.map((item) => <p key={item}>{item}</p>)}</div><div className="admin-card wide"><h2>SEO 覆盖</h2><p>页面 {pages.length} 个，产品 {products.length} 个，均支持标题、关键词、描述、canonical、OG 与结构化数据。</p></div></div>
+function SEOPanel({ audit, pages, products, runAudit, auditing }: { audit: SEOAudit | null; pages: Page[]; products: Product[]; runAudit: () => void; auditing: boolean }) {
+  const checkedLabel = audit?.online && audit.checkedAt ? `最近在线检测：${audit.checkedAt}` : '尚未执行在线检测，当前仅展示内容配置检查。'
+  return <div className="admin-grid-panels"><section className="seo-score seo-audit-action"><div><span>SEO 综合评分</span><strong>{audit?.score || 0}</strong></div><button type="button" className="primary-action" onClick={runAudit} disabled={auditing}>{auditing ? '正在检测...' : '立即在线检测'}</button><p>{checkedLabel}</p></section><div className="admin-card"><h2>待优化项</h2>{audit?.issues.length ? audit.issues.map((item) => <p key={item}>{item}</p>) : <EmptyState text="暂无严重 SEO 问题。" />}</div><div className="admin-card"><h2>优化建议</h2>{audit?.suggestions.map((item) => <p key={item}>{item}</p>)}</div><div className="admin-card wide"><h2>SEO 覆盖</h2><p>在线检测会访问已发布页面的实际地址，检查 HTTP 状态、标题、描述、canonical、robots/noindex 与 H1。当前内容包含页面 {pages.length} 个、产品 {products.length} 个。</p></div></div>
 }
 
 function UsersPanel({ users, roles, updateUsers, updateRoles }: { users: AdminUser[]; roles: Role[]; updateUsers: (items: AdminUser[]) => void; updateRoles: (items: Role[]) => void }) {

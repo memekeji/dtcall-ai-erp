@@ -77,6 +77,29 @@ test('咨询申请以官网表单来源和跟进动作为中心', async ({ page 
   await expect(page.getByRole('button', { name: '新增内容' })).toHaveCount(0)
 })
 
+test('SEO 体检可在线检查并显示最新检测结果', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  let completeAudit: (() => void) | undefined
+  await page.route('**/api/admin/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname.endsWith('/seo/audit/run')) {
+      await new Promise<void>((resolve) => { completeAudit = resolve })
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: '在线检测完成', data: [{ path: '/contact', message: '缺少页面描述', level: 'high' }] }) })
+      return
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'SEO 体检' }).click()
+  await page.getByRole('button', { name: '立即在线检测' }).click()
+  await expect(page.getByRole('button', { name: '正在检测...' })).toBeDisabled()
+  completeAudit?.()
+
+  await expect(page.getByText('/contact：缺少页面描述', { exact: true })).toBeVisible()
+  await expect(page.getByText(/最近在线检测：/)).toBeVisible()
+})
+
 test('版本发布可上传并关联可下载的更新包', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
   await page.route('**/api/admin/**', async (route) => {

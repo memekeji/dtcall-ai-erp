@@ -1692,6 +1692,28 @@ th {
   background: #f4f7f5;
 }
 
+.seo-audit-action {
+  display: flex;
+  min-height: 206px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.seo-audit-action .primary-action {
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+.seo-audit-action p {
+  margin: 12px 0 0;
+  color: #698078;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 .admin-sidebar {
   padding: 22px 14px;
   border-right-color: #dfe8e3;

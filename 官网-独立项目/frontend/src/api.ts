@@ -264,6 +264,8 @@ export type SEOAudit = {
   score: number
   issues: string[]
   suggestions: string[]
+  checkedAt: string
+  online: boolean
 }
 
 export type BackupInfo = {
@@ -415,6 +417,12 @@ type BackendSEOIssue = {
   title?: string
   level?: string
   message?: string
+}
+
+type BackendSEOAuditReport = {
+  issues?: BackendSEOIssue[]
+  checkedAt?: string
+  online?: boolean
 }
 
 type BackendSession = {
@@ -811,12 +819,16 @@ function fromDashboard(data: BackendDashboard): DashboardStats {
   }
 }
 
-function fromSEOAudit(items: BackendSEOIssue[]): SEOAudit {
+function fromSEOAudit(payload: BackendSEOIssue[] | BackendSEOAuditReport, fallbackCheckedAt = ''): SEOAudit {
+  const report = Array.isArray(payload) ? { issues: payload, checkedAt: fallbackCheckedAt, online: Boolean(fallbackCheckedAt) } : payload
+  const items = report.issues || []
   const issues = (items || []).map((item) => `${item.path || '/'}：${item.message || 'SEO 待优化'}`)
   return {
     score: Math.max(60, 100 - issues.length * 8),
     issues,
-    suggestions: issues.length ? ['补齐每个页面的标题、关键词、描述、canonical 与结构化数据。', '保持核心关键词自然分布在 H1、首屏文案、内容段落与链接锚文本中。'] : ['当前核心页面 SEO 基础配置完整，可继续优化长尾关键词内容。']
+    suggestions: issues.length ? ['优先处理 HTTP 可用性、标题、描述、canonical、robots 与 H1 等线上问题。', '修复后重新执行在线检测，确认已发布页面实际返回的 SEO 标签已更新。'] : ['当前已检测页面没有发现基础 SEO 问题，可继续优化长尾关键词内容。'],
+    checkedAt: report.checkedAt || '',
+    online: Boolean(report.online)
   }
 }
 
@@ -931,7 +943,8 @@ export const api = {
     },
     leads: () => requestData<Lead[] | null>('/api/admin/leads').then((items) => (items || []).map(toLead)),
     updateLeads: (items: Lead[]) => requestData<Lead[]>('/api/admin/leads', { method: 'PUT', body: JSON.stringify(items.map(toLead)) }).then((saved) => (saved || []).map(toLead)),
-    seoAudit: () => requestData<BackendSEOIssue[]>('/api/admin/seo/audit').then(fromSEOAudit),
+    seoAudit: () => requestData<BackendSEOIssue[] | BackendSEOAuditReport>('/api/admin/seo/audit').then(fromSEOAudit),
+    runSEOAudit: () => requestData<BackendSEOIssue[]>('/api/admin/seo/audit/run', { method: 'POST' }).then((items) => fromSEOAudit(items, new Date().toLocaleString('zh-CN', { hour12: false }))),
     logs: () => requestData<OperationLog[]>('/api/admin/logs'),
     roles: () => requestData<Role[]>('/api/admin/roles'),
     updateRoles: (items: Role[]) => requestData<Role[]>('/api/admin/roles', { method: 'PUT', body: JSON.stringify(items) }),
