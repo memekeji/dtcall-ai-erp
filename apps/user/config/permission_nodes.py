@@ -822,7 +822,7 @@ PERMISSION_NODES = {
                 ]
             },
             'customer_field': {
-                'name': '客户字段',
+                'name': '客户字段管理',
                 'permissions': [
                     {'codename': 'view_customer_field', 'name': '菜单查看'},
                     {'codename': 'add_customer_field', 'name': '新增字段'},
