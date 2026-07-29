@@ -117,7 +117,7 @@ SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', not DEBUG)
 # CSRF信任的源列表，可通过 CSRF_TRUSTED_ORIGINS 追加或覆盖生产域名。
 _default_csrf_trusted_origins = [
     'https://www.dtcall.cn',  # 主域名
-    '192.168.1.152',      # 裸域名
+    'http://192.168.1.152',
     'https://erp.dtcall.cn',  # ERP生产域名
     'https://erp.51mimu.com',   # 正式环境
 ]
