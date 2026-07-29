@@ -1,11 +1,11 @@
 from django.shortcuts import render
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import get_user_model
-from django.db.models import Avg, Count, Sum
+from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.user.models import Admin
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import logging
 
@@ -35,6 +35,34 @@ def _timestamp(value):
 
 def _amount(value):
     return float(value or 0)
+
+
+def _percent(current, previous):
+    if not previous:
+        return 0
+    return round((current - previous) / previous * 100, 1)
+
+
+def _safe_ratio(part, whole):
+    if not whole:
+        return 0
+    return min(round(part / whole * 100), 100)
+
+
+def _json_dumps(data):
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _display_admin_name(admin):
+    if not admin:
+        return '未分配'
+    return admin.name or admin.nickname or admin.username or f'员工#{admin.id}'
+
+
+def _build_customer_access_q(user):
+    if hasattr(user, 'is_superuser') and user.is_superuser:
+        return Q()
+    return Q(belong_uid=user.id) | Q(share_ids__contains=str(user.id))
 
 
 def _build_menu_tree(
@@ -653,283 +681,372 @@ def finance_dashboard(request):
 
 @login_required
 def business_dashboard(request):
-    """经营大屏"""
+    """统一销售驾驶舱。"""
     try:
-        from apps.customer.models import Customer
         from apps.contract.models import Contract
-        from apps.customer.models import CustomerOrder
-        from apps.finance.models import Expense
+        from apps.customer.models import Customer, CustomerIntent, CustomerOrder, FollowRecord
 
-        current_month = _month_start()
-        last_month = _month_start(offset=-1)
+        now = timezone.now()
+        current_month = _month_start(now)
+        last_month = _month_start(now, offset=-1)
+        next_month = _month_start(now, offset=1)
+        follow_deadline_ts = _timestamp(now)
+        next_week_ts = _timestamp(now + timedelta(days=7))
+        stale_follow_ts = _timestamp(now - timedelta(days=14))
+        customer_access_q = _build_customer_access_q(request.user)
 
-        # 经营核心指标
-        # 新增客户 - 客户的 create_time 是 DateTimeField
-        new_customers = Customer.objects.filter(
-            create_time__gte=current_month,
-            delete_time=0
-        ).count()
+        customers = Customer.objects.filter(delete_time=0).filter(customer_access_q)
+        orders = CustomerOrder.objects.filter(delete_time=0).select_related('customer').filter(
+            customer__delete_time=0
+        ).filter(customer__in=customers)
+        follow_records = FollowRecord.objects.filter(delete_time=0).select_related(
+            'customer', 'follow_user'
+        ).filter(customer__delete_time=0).filter(customer__in=customers)
+        contracts = Contract.objects.filter(delete_time=0).filter(
+            customer_id__in=customers.values_list('id', flat=True)
+        )
 
-        # 上月新增客户
-        new_customers_last = Customer.objects.filter(
+        total_customers = customers.count()
+        new_customers = customers.filter(create_time__gte=current_month).count()
+        new_customers_last = customers.filter(
             create_time__gte=last_month,
             create_time__lt=current_month,
-            delete_time=0
         ).count()
+        new_customers_growth = _percent(new_customers, new_customers_last)
 
-        # 增长率
-        new_customers_growth = round((new_customers -
-                                      new_customers_last) /
-                                     max(new_customers_last, 1) *
-                                     100, 1) if new_customers_last > 0 else 0
+        engaged_customers = customers.filter(follow_time__gt=0).count()
+        opportunity_customers = customers.filter(intent_status__in=[1, 2, 3]).count()
+        signed_customer_ids = list(
+            contracts.filter(check_status=2).exclude(customer_id=0).values_list(
+                'customer_id', flat=True
+            ).distinct()
+        )
+        signed_customers = customers.filter(id__in=signed_customer_ids).count()
+        signed_customers_last = contracts.filter(
+            check_status=2,
+            check_time__gte=_timestamp(last_month),
+            check_time__lt=_timestamp(current_month),
+        ).exclude(customer_id=0).values('customer_id').distinct().count()
+        signed_customers_growth = _percent(signed_customers, signed_customers_last)
 
-        # 签约客户（有合同的客户）
-        signed_customer_ids = Contract.objects.filter(
-            check_status=2
-        ).values_list('customer_id', flat=True).distinct()
+        current_month_orders = orders.filter(
+            order_date__gte=current_month.date(),
+            order_date__lt=next_month.date(),
+        )
+        last_month_orders = orders.filter(
+            order_date__gte=last_month.date(),
+            order_date__lt=current_month.date(),
+        )
+        current_month_order_amount = _amount(
+            current_month_orders.aggregate(total=Sum('amount'))['total']
+        )
+        last_month_order_amount = _amount(
+            last_month_orders.aggregate(total=Sum('amount'))['total']
+        )
+        current_month_order_count = current_month_orders.count()
+        current_month_order_growth = _percent(
+            current_month_order_amount, last_month_order_amount
+        )
 
-        signed_customers = Customer.objects.filter(
-            delete_time=0,
-            id__in=signed_customer_ids
+        pending_finance_orders = orders.filter(finance_status='pending').count()
+        pending_invoice_orders = orders.filter(
+            invoice_request_status__in=['requested', 'approved']
         ).count()
-
-        # 上月签约客户
-        signed_customers_last = Customer.objects.filter(
-            delete_time=0,
-            id__in=signed_customer_ids,
-            create_time__gte=last_month,
-            create_time__lt=current_month
+        overdue_followups = customers.filter(
+            next_time__gt=0,
+            next_time__lt=follow_deadline_ts,
         ).count()
+        upcoming_followups = customers.filter(
+            next_time__gte=follow_deadline_ts,
+            next_time__lte=next_week_ts,
+        ).count()
+        stale_customers = customers.filter(
+            Q(follow_time=0) | Q(follow_time__lt=stale_follow_ts)
+        ).count()
+        average_order_value = round(
+            _amount(orders.aggregate(avg=Avg('amount'))['avg']), 2
+        )
 
-        signed_customers_growth = round((signed_customers -
-                                         signed_customers_last) /
-                                        max(signed_customers_last, 1) *
-                                        100, 1) if signed_customers_last > 0 else 0
-
-        # 客户满意度（从系统配置获取或计算）
-        try:
-            from apps.user.models import SystemConfiguration
-            sat_cfg = SystemConfiguration.objects.filter(
-                key='customer_satisfaction', is_active=True).first()
-            customer_satisfaction = float(sat_cfg.value) if sat_cfg else 85.0
-        except BaseException:
-            customer_satisfaction = 85.0
-
-        # 客户满意度变化
-        try:
-            from apps.user.models import SystemConfiguration
-            sat_cfg_last = SystemConfiguration.objects.filter(
-                key='customer_satisfaction_last', is_active=True).first()
-            satisfaction_last = float(
-                sat_cfg_last.value) if sat_cfg_last else customer_satisfaction
-            satisfaction_growth = round(
-                customer_satisfaction - satisfaction_last, 1)
-        except BaseException:
-            satisfaction_growth = 0
-
-        # 市场占有率（从系统配置获取）
-        try:
-            from apps.user.models import SystemConfiguration
-            share_cfg = SystemConfiguration.objects.filter(
-                key='market_share', is_active=True).first()
-            market_share = float(share_cfg.value) if share_cfg else 0
-        except BaseException:
-            market_share = 0
-
-        # 市场占有率变化
-        try:
-            from apps.user.models import SystemConfiguration
-            share_cfg_last = SystemConfiguration.objects.filter(
-                key='market_share_last', is_active=True).first()
-            share_last = float(
-                share_cfg_last.value) if share_cfg_last else market_share
-            market_share_growth = round(market_share - share_last, 1)
-        except BaseException:
-            market_share_growth = 0
-
-        # 客户分布数据（按省份）
-        customer_distribution = Customer.objects.filter(delete_time=0).values(
-            'province'
-        ).annotate(count=Count('id')).order_by('-count')[:8]
-
-        distribution_data = {
-            'labels': json.dumps([item['province'] or '未知地区' for item in customer_distribution]),
-            'data': json.dumps([item['count'] for item in customer_distribution])
-        }
-
-        # 客户转化漏斗数据
-        all_customers = Customer.objects.filter(delete_time=0).count()
-        interested_customers = Customer.objects.filter(
-            delete_time=0, services_id__in=[2, 3]).count()
-        opportunity_customers = Customer.objects.filter(
-            delete_time=0, services_id__in=[4, 6]).count()
-        signed_all_customers = signed_customers
+        metric_cards = [
+            {
+                'title': '本月新增客户',
+                'value': new_customers,
+                'suffix': '',
+                'delta': new_customers_growth,
+                'note': f'客户池 {total_customers} 家',
+                'tone': 'blue',
+            },
+            {
+                'title': '商机客户',
+                'value': opportunity_customers,
+                'suffix': '',
+                'delta': signed_customers_growth,
+                'note': f'已签约 {signed_customers} 家',
+                'tone': 'violet',
+            },
+            {
+                'title': '本月订单金额',
+                'value': round(current_month_order_amount, 2),
+                'suffix': '元',
+                'delta': current_month_order_growth,
+                'note': f'订单 {current_month_order_count} 笔',
+                'tone': 'emerald',
+            },
+            {
+                'title': '待跟进客户',
+                'value': overdue_followups,
+                'suffix': '',
+                'delta': 0,
+                'note': f'7日内到期 {upcoming_followups} 家',
+                'tone': 'amber',
+            },
+            {
+                'title': '待财务同步',
+                'value': pending_finance_orders,
+                'suffix': '单',
+                'delta': 0,
+                'note': f'待开票 {pending_invoice_orders} 单',
+                'tone': 'rose',
+            },
+            {
+                'title': '平均订单额',
+                'value': average_order_value,
+                'suffix': '元',
+                'delta': 0,
+                'note': f'14日未跟进 {stale_customers} 家',
+                'tone': 'slate',
+            },
+        ]
 
         funnel_data = {
-            'potential': all_customers,
-            'interested': interested_customers,
+            'potential': total_customers,
+            'engaged': engaged_customers,
             'opportunity': opportunity_customers,
-            'signed': signed_all_customers
+            'signed': signed_customers,
         }
-        funnel_base = max(all_customers, 1)
         funnel_rates = {
-            'potential': 100 if all_customers > 0 else 0,
-            'interested': min(round(interested_customers / funnel_base * 100), 100),
-            'opportunity': min(round(opportunity_customers / funnel_base * 100), 100),
-            'signed': min(round(signed_all_customers / funnel_base * 100), 100),
+            'potential': 100 if total_customers else 0,
+            'engaged': _safe_ratio(engaged_customers, total_customers),
+            'opportunity': _safe_ratio(opportunity_customers, total_customers),
+            'signed': _safe_ratio(signed_customers, total_customers),
         }
 
-        # 销售排行榜（基于订单金额）
-        sales_ranking = []
-        try:
-            # 按客户统计订单金额
-            customer_orders = CustomerOrder.objects.filter(
-                delete_time=0,
-                status__in=[
-                    'confirmed',
-                    'processing',
-                    'shipped',
-                    'delivered',
-                    'completed']
-            ).values('customer_id', 'customer__name').annotate(
-                total_amount=Sum('amount')
-            ).order_by('-total_amount')[:5]
+        trend_labels = []
+        order_amount_series = []
+        order_count_series = []
+        for month_offset in range(-5, 1):
+            month_start = _month_start(now, offset=month_offset)
+            month_end = _month_start(now, offset=month_offset + 1)
+            month_orders = orders.filter(
+                order_date__gte=month_start.date(),
+                order_date__lt=month_end.date(),
+            )
+            trend_labels.append(f'{month_start.month}月')
+            order_amount_series.append(
+                round(_amount(month_orders.aggregate(total=Sum('amount'))['total']), 2)
+            )
+            order_count_series.append(month_orders.count())
 
-            for item in customer_orders:
-                sales_ranking.append({
-                    'name': item['customer__name'] or '未知客户',
-                    'amount': float(item['total_amount'])
-                })
-        except Exception as e:
-            logger.error(f'获取销售排行失败: {str(e)}')
-            sales_ranking = []
+        trend_chart = {
+            'labels': _json_dumps(trend_labels),
+            'amounts': _json_dumps(order_amount_series),
+            'counts': _json_dumps(order_count_series),
+        }
 
-        # 客户行业分布
-        industry_data = {'labels': '[]', 'data': '[]'}
-        try:
-            industry_dist = Customer.objects.filter(delete_time=0).values(
-                'industry_id'
-            ).annotate(
-                count=Count('id')
-            ).order_by('-count')[:6]
+        region_rows = customers.values('province').annotate(total=Count('id')).order_by('-total')[:8]
+        region_chart = {
+            'labels': _json_dumps([item['province'] or '未知地区' for item in region_rows]),
+            'data': _json_dumps([item['total'] for item in region_rows]),
+        }
 
-            industry_data = {
-                'labels': json.dumps([CUSTOMER_INDUSTRY_CHOICES.get(item['industry_id'], '其他') for item in industry_dist]),
-                'data': json.dumps([item['count'] for item in industry_dist])
+        source_rows = customers.values('customer_source__title').annotate(
+            total=Count('id')
+        ).order_by('-total')[:6]
+        source_chart = {
+            'labels': _json_dumps(
+                [item['customer_source__title'] or '未标记来源' for item in source_rows]
+            ),
+            'data': _json_dumps([item['total'] for item in source_rows]),
+        }
+
+        industry_rows = customers.values('industry_id').annotate(total=Count('id')).order_by('-total')[:6]
+        industry_chart = {
+            'labels': _json_dumps(
+                [CUSTOMER_INDUSTRY_CHOICES.get(item['industry_id'], '其他') for item in industry_rows]
+            ),
+            'data': _json_dumps([item['total'] for item in industry_rows]),
+        }
+
+        order_status_rows = orders.values('status').annotate(total=Count('id')).order_by('-total')
+        order_status_chart = {
+            'labels': _json_dumps(
+                [dict(CustomerOrder.STATUS_CHOICES).get(item['status'], item['status']) for item in order_status_rows]
+            ),
+            'data': _json_dumps([item['total'] for item in order_status_rows]),
+        }
+
+        intent_map = {
+            item.id: item.name
+            for item in CustomerIntent.objects.filter(delete_time=0, status=1)
+        }
+        intent_rows = customers.values('services_id').annotate(
+            total=Count('id'),
+            avg_score=Avg('ai_score'),
+        ).order_by('-total')[:6]
+        intent_breakdown = [
+            {
+                'name': intent_map.get(item['services_id'], '未分类'),
+                'count': item['total'],
+                'avg_score': round(item['avg_score'] or 0, 1),
             }
-        except Exception as e:
-            logger.error(f'获取行业分布失败: {str(e)}')
+            for item in intent_rows
+        ]
 
-        # 经营指标
-        # CAC - 客户获取成本
-        try:
-            current_month_ts = int(current_month.timestamp())
-            marketing_expense = Expense.objects.filter(
-                create_time__gte=current_month_ts,
-                category__name__icontains='市场'
-            ).aggregate(total=Sum('cost'))['total'] or 0
-            cac = round(marketing_expense / max(new_customers, 1),
-                        2) if new_customers > 0 else 0
-        except BaseException:
-            cac = 0
+        owner_rows = orders.values('customer__belong_uid').annotate(
+            total_amount=Sum('amount'),
+            order_count=Count('id'),
+            customer_count=Count('customer', distinct=True),
+        ).order_by('-total_amount')[:6]
+        owner_ids = [item['customer__belong_uid'] for item in owner_rows if item['customer__belong_uid']]
+        owner_map = Admin.objects.in_bulk(owner_ids)
+        sales_ranking = [
+            {
+                'name': _display_admin_name(owner_map.get(item['customer__belong_uid'])),
+                'amount': round(_amount(item['total_amount']), 2),
+                'order_count': item['order_count'],
+                'customer_count': item['customer_count'],
+            }
+            for item in owner_rows
+        ]
 
-        # LTV - 客户生命周期价值 = 平均订单金额 * 平均订单数 * 平均客户生命周期
-        try:
-            avg_order_amount = CustomerOrder.objects.filter(
-                delete_time=0,
-                status__in=[
-                    'confirmed',
-                    'processing',
-                    'shipped',
-                    'delivered',
-                    'completed']).aggregate(avg=Avg('amount'))['avg'] or 0
-            avg_orders_per_customer = CustomerOrder.objects.filter(
-                delete_time=0,
-                status__in=[
-                    'confirmed',
-                    'processing',
-                    'shipped',
-                    'delivered',
-                    'completed']
-            ).count() / max(Customer.objects.filter(delete_time=0).count(), 1)
-            ltv = round(
-                avg_order_amount *
-                avg_orders_per_customer *
-                24,
-                2)  # 假设24个月生命周期
-        except BaseException:
-            ltv = 0
+        recent_followups = [
+            {
+                'customer_name': record.customer.name,
+                'follow_type': record.get_follow_type_display(),
+                'content': record.content,
+                'follow_user': _display_admin_name(record.follow_user),
+                'follow_time': record.follow_time,
+            }
+            for record in follow_records.order_by('-follow_time')[:6]
+        ]
 
-        # 客户流失率
-        try:
-            churn_rate = 0  # 需要历史数据计算
-        except BaseException:
-            churn_rate = 0
+        followup_queue = []
+        queue_customers = customers.filter(
+            next_time__gt=0,
+            next_time__lte=next_week_ts,
+        ).order_by('next_time')[:6]
+        queue_owner_ids = [item.belong_uid for item in queue_customers if item.belong_uid]
+        queue_owner_map = Admin.objects.in_bulk(queue_owner_ids)
+        for customer in queue_customers:
+            followup_queue.append(
+                {
+                    'name': customer.name,
+                    'owner': _display_admin_name(queue_owner_map.get(customer.belong_uid)),
+                    'next_time': datetime.fromtimestamp(
+                        customer.next_time, tz=timezone.get_current_timezone()
+                    ) if customer.next_time else None,
+                    'ai_suggestion': customer.ai_next_followup_suggestion or '',
+                    'ai_score': round(customer.ai_score or 0, 1),
+                }
+            )
 
-        # AOV - 平均订单价值
-        try:
-            aov = CustomerOrder.objects.filter(
-                delete_time=0,
-                status__in=[
-                    'confirmed',
-                    'processing',
-                    'shipped',
-                    'delivered',
-                    'completed']).aggregate(avg=Avg('amount'))['avg'] or 0
-            aov = round(aov, 2)
-        except BaseException:
-            aov = 0
+        recent_orders = [
+            {
+                'customer_name': order.customer.name,
+                'order_number': order.order_number,
+                'status': order.get_status_display(),
+                'finance_status': order.get_finance_status_display(),
+                'amount': round(_amount(order.amount), 2),
+                'order_date': order.order_date,
+            }
+            for order in orders.order_by('-order_date', '-id')[:6]
+        ]
 
+        alert_items = [
+            {
+                'label': '待处理跟进',
+                'value': overdue_followups,
+                'note': '已超过计划跟进时间',
+                'tone': 'amber',
+            },
+            {
+                'label': '财务待同步',
+                'value': pending_finance_orders,
+                'note': '订单尚未进入财务链路',
+                'tone': 'rose',
+            },
+            {
+                'label': '沉默客户',
+                'value': stale_customers,
+                'note': '14天内没有有效跟进',
+                'tone': 'slate',
+            },
+            {
+                'label': '审批中合同',
+                'value': contracts.filter(check_status__in=[0, 1]).count(),
+                'note': '需要推进签约或审批',
+                'tone': 'blue',
+            },
+        ]
     except Exception as e:
-        logger.error(f'获取经营数据失败: {str(e)}')
-        new_customers = 0
+        logger.error(f'获取销售驾驶舱数据失败: {str(e)}')
+        metric_cards = []
+        total_customers = 0
+        opportunity_customers = 0
         signed_customers = 0
-        new_customers_growth = 0
-        signed_customers_growth = 0
-        customer_satisfaction = 0
-        satisfaction_growth = 0
-        market_share = 0
-        market_share_growth = 0
-        distribution_data = {
-            'labels': '[]',
-            'data': '[]'
-        }
+        current_month_order_amount = 0
+        pending_finance_orders = 0
+        overdue_followups = 0
+        upcoming_followups = 0
+        sales_ranking = []
         funnel_data = {
             'potential': 0,
-            'interested': 0,
-            'opportunity': 0,
-            'signed': 0}
-        funnel_rates = {
-            'potential': 0,
-            'interested': 0,
+            'engaged': 0,
             'opportunity': 0,
             'signed': 0,
         }
-        sales_ranking = []
-        industry_data = {'labels': '[]', 'data': '[]'}
-        cac = 0
-        ltv = 0
-        churn_rate = 0
-        aov = 0
+        funnel_rates = {
+            'potential': 0,
+            'engaged': 0,
+            'opportunity': 0,
+            'signed': 0,
+        }
+        trend_chart = {'labels': '[]', 'amounts': '[]', 'counts': '[]'}
+        region_chart = {'labels': '[]', 'data': '[]'}
+        source_chart = {'labels': '[]', 'data': '[]'}
+        industry_chart = {'labels': '[]', 'data': '[]'}
+        order_status_chart = {'labels': '[]', 'data': '[]'}
+        intent_breakdown = []
+        recent_followups = []
+        followup_queue = []
+        recent_orders = []
+        alert_items = []
 
     context = {
-        'new_customers': new_customers,
-        'signed_customers': signed_customers,
-        'new_customers_growth': new_customers_growth,
-        'signed_customers_growth': signed_customers_growth,
-        'customer_satisfaction': customer_satisfaction,
-        'satisfaction_growth': satisfaction_growth,
-        'market_share': market_share,
-        'market_share_growth': market_share_growth,
-        'distribution_data': distribution_data,
+        'page_title': '销售驾驶舱',
+        'metric_cards': metric_cards,
+        'sales_summary': {
+            'total_customers': total_customers,
+            'opportunity_customers': opportunity_customers,
+            'signed_customers': signed_customers,
+            'current_month_order_amount': round(current_month_order_amount, 2),
+            'pending_finance_orders': pending_finance_orders,
+            'overdue_followups': overdue_followups,
+            'upcoming_followups': upcoming_followups,
+        },
         'funnel_data': funnel_data,
         'funnel_rates': funnel_rates,
+        'trend_chart': trend_chart,
+        'region_chart': region_chart,
+        'source_chart': source_chart,
+        'industry_chart': industry_chart,
+        'order_status_chart': order_status_chart,
+        'intent_breakdown': intent_breakdown,
         'sales_ranking': sales_ranking,
-        'industry_data': industry_data,
-        'cac': cac,
-        'ltv': ltv,
-        'churn_rate': churn_rate,
-        'aov': aov,
+        'recent_followups': recent_followups,
+        'followup_queue': followup_queue,
+        'recent_orders': recent_orders,
+        'alert_items': alert_items,
         'last_updated': timezone.now(),
     }
 

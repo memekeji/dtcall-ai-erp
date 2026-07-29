@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -8,6 +9,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.home.views import quick_menus
+from apps.contract.models import Contract
+from apps.customer.models import Customer, CustomerOrder, FollowRecord
 from apps.user.models import Menu, SystemModule
 
 
@@ -237,3 +240,117 @@ class UserQuickMenuViewTests(TestCase):
         first_menu = frequent[0]
         self.assertIn('icon', first_menu)
         self.assertEqual(first_menu['icon'], menu.icon)
+
+
+class BusinessDashboardViewTests(TestCase):
+    def setUp(self):
+        self.user_model = get_user_model()
+        self.password = 'test-pass-123'
+        self.superuser = self.user_model.objects.create_user(
+            username='sales-admin',
+            password=self.password,
+            is_superuser=True,
+            is_staff=1,
+            name='销售总监',
+        )
+        self.owner = self.user_model.objects.create_user(
+            username='sales-owner',
+            password=self.password,
+            is_staff=1,
+            name='客户经理A',
+        )
+        self.other_owner = self.user_model.objects.create_user(
+            username='sales-owner-b',
+            password=self.password,
+            is_staff=1,
+            name='客户经理B',
+        )
+
+    def _create_customer(self, **kwargs):
+        payload = {
+            'name': '华东客户',
+            'belong_uid': self.owner.id,
+            'province': '上海',
+            'industry_id': 1,
+            'intent_status': 2,
+            'services_id': 3,
+            'follow_time': int(timezone.now().timestamp()),
+            'next_time': int((timezone.now() + timedelta(days=1)).timestamp()),
+        }
+        payload.update(kwargs)
+        return Customer.objects.create(**payload)
+
+    def _create_order(self, customer, **kwargs):
+        payload = {
+            'customer': customer,
+            'order_number': f'ORD-{customer.id}-{CustomerOrder.objects.count() + 1}',
+            'product_name': '智能外呼套餐',
+            'amount': Decimal('12000.00'),
+            'order_date': timezone.now().date(),
+            'status': 'confirmed',
+            'finance_status': 'pending',
+            'invoice_request_status': 'requested',
+            'create_user': self.owner,
+        }
+        payload.update(kwargs)
+        return CustomerOrder.objects.create(**payload)
+
+    def test_business_dashboard_renders_merged_sales_cockpit(self):
+        customer = self._create_customer(ai_score=88.5)
+        self._create_order(customer)
+        Contract.objects.create(
+            name='年度服务合同',
+            code='HT-2026-001',
+            customer_id=customer.id,
+            customer=customer.name,
+            admin_id=self.owner.id,
+            sign_time=int(timezone.now().timestamp()),
+            cost=Decimal('30000.00'),
+            check_status=2,
+            check_time=int(timezone.now().timestamp()),
+        )
+        FollowRecord.objects.create(
+            customer=customer,
+            follow_type='phone',
+            content='已确认采购窗口，本周推进报价。',
+            follow_user=self.owner,
+        )
+
+        self.client.force_login(self.superuser)
+        response = self.client.get(reverse('home:business_dashboard'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '销售驾驶舱')
+        self.assertContains(response, '客户转化漏斗')
+        self.assertContains(response, '最近跟进')
+        self.assertEqual(response.context['sales_summary']['total_customers'], 1)
+        self.assertEqual(response.context['sales_summary']['opportunity_customers'], 1)
+        self.assertEqual(response.context['sales_summary']['signed_customers'], 1)
+        self.assertEqual(len(response.context['metric_cards']), 6)
+        self.assertEqual(response.context['sales_ranking'][0]['name'], '客户经理A')
+        self.assertEqual(response.context['recent_orders'][0]['customer_name'], '华东客户')
+
+    def test_business_dashboard_respects_customer_scope_for_normal_user(self):
+        visible_customer = self._create_customer(name='可见客户')
+        hidden_customer = self._create_customer(
+            name='不可见客户',
+            belong_uid=self.other_owner.id,
+            province='北京',
+            next_time=int((timezone.now() + timedelta(days=2)).timestamp()),
+        )
+        self._create_order(visible_customer, amount=Decimal('5000.00'))
+        self._create_order(
+            hidden_customer,
+            amount=Decimal('9000.00'),
+            order_number='ORD-HIDDEN-1',
+            create_user=self.other_owner,
+        )
+
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('home:business_dashboard'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['sales_summary']['total_customers'], 1)
+        self.assertEqual(response.context['sales_summary']['current_month_order_amount'], 5000.00)
+        recent_customer_names = [item['customer_name'] for item in response.context['recent_orders']]
+        self.assertEqual(recent_customer_names, ['可见客户'])

@@ -4,366 +4,986 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>经营大屏 - DTCall管理系统</title>
+    <title>{{ page_title }} - DTCall管理系统</title>
     <link rel="stylesheet" href="{% static 'css/tailwind-runtime-replacement.css' %}">
     <link rel="stylesheet" href="{% static 'css/font-awesome.min.css' %}">
     <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
     <script src="{% static 'js/simple-chart.js' %}"></script>
     <style>
+        :root {
+            --shell-bg: #f4f7fb;
+            --panel-bg: rgba(255, 255, 255, 0.95);
+            --panel-border: rgba(15, 23, 42, 0.08);
+            --panel-shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
+            --text-main: #0f172a;
+            --text-muted: #64748b;
+            --line-soft: rgba(148, 163, 184, 0.22);
+            --blue: #2563eb;
+            --violet: #7c3aed;
+            --emerald: #059669;
+            --amber: #d97706;
+            --rose: #e11d48;
+            --slate: #334155;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
         html, body {
-            width: 100%;
-            min-height: 100%;
             margin: 0;
-            overflow-x: hidden;
+            min-height: 100%;
+            background: var(--shell-bg);
+            color: var(--text-main);
         }
+
         body {
-            display: flex;
-            flex-direction: column;
+            font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
         }
-        .dashboard-shell {
+
+        .cockpit-shell {
             width: 100%;
             max-width: none;
-            margin: 0;
-            padding-left: 24px;
-            padding-right: 24px;
-        }
-        .dashboard-content {
-            width: 100%;
-            flex: 1 1 auto;
             padding: 24px;
         }
-        .card-gradient {
-            background: linear-gradient(145deg, rgba(255, 255, 255, 0.9), rgba(248, 250, 252, 1));
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(0, 0, 0, 0.05);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+
+        .cockpit-header {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 16px;
+            align-items: start;
+            margin-bottom: 22px;
+        }
+
+        .cockpit-header h1 {
+            margin: 0;
+            font-size: 28px;
+            line-height: 1.15;
+            font-weight: 700;
+        }
+
+        .cockpit-header p {
+            margin: 10px 0 0;
+            color: var(--text-muted);
+            font-size: 14px;
+            line-height: 1.7;
+        }
+
+        .cockpit-header-meta {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .meta-pill,
+        .shortcut-link {
+            border: 1px solid var(--line-soft);
+            background: rgba(255, 255, 255, 0.84);
+            color: var(--text-muted);
+            border-radius: 8px;
+            height: 38px;
+            padding: 0 14px;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            text-decoration: none;
+            font-size: 13px;
+        }
+
+        .shortcut-row {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 18px;
+        }
+
+        .shortcut-link {
+            color: var(--text-main);
+            min-width: 132px;
+            justify-content: center;
+            transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+        }
+
+        .shortcut-link:hover {
+            transform: translateY(-1px);
+            border-color: rgba(37, 99, 235, 0.25);
+            box-shadow: 0 10px 24px rgba(37, 99, 235, 0.08);
+        }
+
+        .metric-grid,
+        .dashboard-grid {
+            display: grid;
+            gap: 16px;
+        }
+
+        .metric-grid {
+            grid-template-columns: repeat(6, minmax(0, 1fr));
+            margin-bottom: 18px;
+        }
+
+        .dashboard-grid {
+            grid-template-columns: repeat(12, minmax(0, 1fr));
+        }
+
+        .panel,
+        .metric-card {
+            background: var(--panel-bg);
+            border: 1px solid var(--panel-border);
+            border-radius: 8px;
+            box-shadow: var(--panel-shadow);
+        }
+
+        .metric-card {
+            padding: 18px 18px 16px;
+            min-height: 138px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .metric-card::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            width: 4px;
+            background: var(--card-accent, var(--blue));
+        }
+
+        .metric-card-title {
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .metric-card-value {
+            margin-top: 12px;
+            font-size: 28px;
+            font-weight: 700;
+            line-height: 1;
+            color: var(--text-main);
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+        }
+
+        .metric-card-suffix {
+            font-size: 12px;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+
+        .metric-card-foot {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-top: 16px;
+            font-size: 12px;
+        }
+
+        .metric-note {
+            color: var(--text-muted);
+        }
+
+        .metric-delta {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-weight: 600;
+            color: var(--card-accent, var(--blue));
+        }
+
+        .metric-delta.is-neutral {
+            color: var(--text-muted);
+        }
+
+        .panel {
+            padding: 18px;
+        }
+
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        .panel-title {
+            margin: 0;
+            font-size: 16px;
+            font-weight: 700;
+        }
+
+        .panel-subtitle {
+            color: var(--text-muted);
+            font-size: 12px;
+        }
+
+        .span-3 { grid-column: span 3; }
+        .span-4 { grid-column: span 4; }
+        .span-5 { grid-column: span 5; }
+        .span-6 { grid-column: span 6; }
+        .span-7 { grid-column: span 7; }
+        .span-8 { grid-column: span 8; }
+
+        .chart-box {
+            position: relative;
+            min-height: 300px;
+        }
+
+        .chart-box canvas {
+            width: 100% !important;
+            height: 100% !important;
+        }
+
+        .summary-strip {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+            margin-top: 14px;
+        }
+
+        .summary-item {
+            border-top: 1px solid var(--line-soft);
+            padding-top: 12px;
+        }
+
+        .summary-item strong {
+            display: block;
+            font-size: 22px;
+            line-height: 1.1;
+            margin-top: 6px;
+        }
+
+        .summary-item span {
+            color: var(--text-muted);
+            font-size: 12px;
+        }
+
+        .funnel-list,
+        .list-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .funnel-row {
+            display: grid;
+            grid-template-columns: 108px minmax(0, 1fr) auto;
+            gap: 10px;
+            align-items: center;
+            font-size: 13px;
+        }
+
+        .funnel-row .track {
+            width: 100%;
+            height: 10px;
+            background: #e2e8f0;
+            border-radius: 999px;
+            overflow: hidden;
+        }
+
+        .funnel-row .fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #3b82f6, #60a5fa);
+        }
+
+        .tag-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .tag-card {
+            border: 1px solid var(--line-soft);
+            border-radius: 8px;
+            padding: 14px;
+        }
+
+        .tag-card strong {
+            display: block;
+            font-size: 20px;
+            margin-top: 6px;
+        }
+
+        .tag-card small {
+            color: var(--text-muted);
+            font-size: 12px;
+        }
+
+        .leaderboard-row,
+        .queue-row,
+        .activity-row,
+        .order-row,
+        .intent-row {
+            display: grid;
+            gap: 12px;
+            align-items: start;
+            padding: 12px 0;
+            border-top: 1px solid var(--line-soft);
+        }
+
+        .leaderboard-row:first-child,
+        .queue-row:first-child,
+        .activity-row:first-child,
+        .order-row:first-child,
+        .intent-row:first-child {
+            border-top: 0;
+            padding-top: 0;
+        }
+
+        .leaderboard-row {
+            grid-template-columns: 34px minmax(0, 1fr) auto;
+        }
+
+        .rank-badge {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: #dbeafe;
+            color: var(--blue);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 700;
+        }
+
+        .leaderboard-meta,
+        .queue-meta,
+        .activity-meta,
+        .order-meta {
+            color: var(--text-muted);
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        .leaderboard-amount {
+            text-align: right;
+            font-weight: 700;
+            font-size: 16px;
+        }
+
+        .queue-row {
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+
+        .queue-time {
+            text-align: right;
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+
+        .activity-row,
+        .order-row {
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+
+        .status-chip {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            height: 24px;
+            padding: 0 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            background: #eef2ff;
+            color: #4338ca;
+            white-space: nowrap;
+        }
+
+        .alert-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .alert-card {
+            border: 1px solid var(--line-soft);
+            border-radius: 8px;
+            padding: 14px;
+        }
+
+        .alert-card strong {
+            display: block;
+            font-size: 22px;
+            line-height: 1.1;
+            margin: 6px 0;
+        }
+
+        .alert-card p,
+        .empty-state {
+            margin: 0;
+            color: var(--text-muted);
+            font-size: 12px;
+            line-height: 1.7;
+        }
+
+        .tone-blue { --card-accent: var(--blue); }
+        .tone-violet { --card-accent: var(--violet); }
+        .tone-emerald { --card-accent: var(--emerald); }
+        .tone-amber { --card-accent: var(--amber); }
+        .tone-rose { --card-accent: var(--rose); }
+        .tone-slate { --card-accent: var(--slate); }
+
+        @media (max-width: 1440px) {
+            .metric-grid {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 1080px) {
+            .cockpit-shell {
+                padding: 16px;
+            }
+
+            .cockpit-header {
+                grid-template-columns: 1fr;
+            }
+
+            .cockpit-header-meta {
+                justify-content: flex-start;
+            }
+
+            .metric-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .span-3,
+            .span-4,
+            .span-5,
+            .span-6,
+            .span-7,
+            .span-8 {
+                grid-column: span 1;
+            }
+
+            .summary-strip,
+            .tag-grid,
+            .alert-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 640px) {
+            .metric-grid,
+            .summary-strip,
+            .tag-grid,
+            .alert-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .shortcut-link {
+                min-width: 0;
+                flex: 1 1 calc(50% - 10px);
+            }
+
+            .funnel-row,
+            .leaderboard-row,
+            .queue-row,
+            .activity-row,
+            .order-row {
+                grid-template-columns: 1fr;
+            }
+
+            .leaderboard-amount,
+            .queue-time {
+                text-align: left;
+            }
         }
     </style>
 </head>
-<body class="bg-gray-50 font-sans text-gray-800 min-h-screen">
-    <!-- 顶部导航 -->
-    <header class="bg-white/80 backdrop-blur-md border-b border-gray-200 sticky top-0 z-50">
-        <div class="dashboard-shell py-3 flex items-center justify-between">
-            <div class="flex items-center space-x-6">
-                <h1 class="text-xl font-bold text-purple-600">经营数据大屏</h1>
+<body>
+    <main class="cockpit-shell">
+        <section class="cockpit-header">
+            <div>
+                <h1>{{ page_title }}</h1>
+                <p>统一承接原有销售驾驶舱与 CRM 工作台能力，围绕客户、商机、订单、跟进和财务协同给出同一套实时经营视图。</p>
             </div>
-            <div class="flex items-center space-x-4">
-                <span class="text-sm text-gray-500">数据更新时间: {{ last_updated|date:"Y-m-d H:i:s" }}</span>
-                <a href="/dashboard/" class="text-purple-600 hover:text-purple-800">返回总览</a>
+            <div class="cockpit-header-meta">
+                <span class="meta-pill"><i class="fa fa-clock-o"></i> {{ last_updated|date:"Y-m-d H:i:s" }}</span>
+                <a href="/dashboard/" class="meta-pill"><i class="fa fa-th-large"></i> 返回总览</a>
             </div>
-        </div>
-    </header>
+        </section>
 
-    <!-- 主内容区 -->
-    <main class="dashboard-content">
-        <!-- 核心指标卡片 -->
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-            <!-- 新增客户 -->
-            <div class="card-gradient rounded-xl p-6 transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                <div class="flex justify-between items-start mb-4">
-                    <div>
-                        <p class="text-gray-500 text-sm">本月新增客户</p>
-                        <h3 class="text-3xl font-bold mt-1 text-blue-600">{{ new_customers }}</h3>
-                    </div>
-                    <div class="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center">
-                        <i class="fa fa-user-plus text-blue-600 text-xl"></i>
+        <section class="shortcut-row">
+            <a href="{% url 'customer:customer_list' %}" class="shortcut-link"><i class="fa fa-building-o"></i> 客户列表</a>
+            <a href="{% url 'customer:opportunity_list' %}" class="shortcut-link"><i class="fa fa-bullseye"></i> 商机线索</a>
+            <a href="{% url 'customer:customer_order_list' %}" class="shortcut-link"><i class="fa fa-credit-card"></i> 客户订单</a>
+            <a href="{% url 'customer:follow_record_list' %}" class="shortcut-link"><i class="fa fa-comments-o"></i> 跟进记录</a>
+        </section>
+
+        <section class="metric-grid">
+            {% for card in metric_cards %}
+            <article class="metric-card tone-{{ card.tone }}">
+                <div>
+                    <div class="metric-card-title">{{ card.title }}</div>
+                    <div class="metric-card-value">
+                        <span>{{ card.value|floatformat:0 }}</span>
+                        {% if card.suffix %}<span class="metric-card-suffix">{{ card.suffix }}</span>{% endif %}
                     </div>
                 </div>
-                <div class="flex items-center">
-                    <span class="text-green-600 flex items-center text-sm">
-                        <i class="fa fa-arrow-up mr-1"></i> {{ new_customers_growth|floatformat:1 }}%
+                <div class="metric-card-foot">
+                    <span class="metric-note">{{ card.note }}</span>
+                    <span class="metric-delta{% if not card.delta %} is-neutral{% endif %}">
+                        {% if card.delta %}
+                        <i class="fa fa-arrow-up"></i> {{ card.delta|floatformat:1 }}%
+                        {% else %}
+                        稳态
+                        {% endif %}
                     </span>
-                    <span class="text-gray-500 text-sm ml-2">较上月</span>
                 </div>
-            </div>
+            </article>
+            {% empty %}
+            <article class="metric-card tone-slate">
+                <div class="metric-card-title">暂无数据</div>
+                <div class="metric-card-value"><span>0</span></div>
+                <div class="metric-card-foot"><span class="metric-note">当前无可展示的销售指标</span></div>
+            </article>
+            {% endfor %}
+        </section>
 
-            <!-- 签约客户 -->
-            <div class="card-gradient rounded-xl p-6 transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                <div class="flex justify-between items-start mb-4">
+        <section class="dashboard-grid">
+            <article class="panel span-8">
+                <div class="panel-header">
                     <div>
-                        <p class="text-gray-500 text-sm">本月签约客户</p>
-                        <h3 class="text-3xl font-bold mt-1 text-green-600">{{ signed_customers }}</h3>
-                    </div>
-                    <div class="w-12 h-12 rounded-lg bg-green-100 flex items-center justify-center">
-                        <i class="fa fa-handshake-o text-green-600 text-xl"></i>
+                        <h2 class="panel-title">订单趋势</h2>
+                        <div class="panel-subtitle">最近 6 个月订单金额与成交笔数</div>
                     </div>
                 </div>
-                <div class="flex items-center">
-                    <span class="text-green-600 flex items-center text-sm">
-                        <i class="fa fa-arrow-up mr-1"></i> {{ signed_customers_growth|floatformat:1 }}%
-                    </span>
-                    <span class="text-gray-500 text-sm ml-2">较上月</span>
+                <div class="chart-box">
+                    <canvas id="trendChart"></canvas>
                 </div>
-            </div>
+                <div class="summary-strip">
+                    <div class="summary-item">
+                        <span>客户总量</span>
+                        <strong>{{ sales_summary.total_customers }}</strong>
+                    </div>
+                    <div class="summary-item">
+                        <span>商机客户</span>
+                        <strong>{{ sales_summary.opportunity_customers }}</strong>
+                    </div>
+                    <div class="summary-item">
+                        <span>本月订单金额</span>
+                        <strong>{{ sales_summary.current_month_order_amount|floatformat:0 }}</strong>
+                    </div>
+                    <div class="summary-item">
+                        <span>待财务同步</span>
+                        <strong>{{ sales_summary.pending_finance_orders }}</strong>
+                    </div>
+                </div>
+            </article>
 
-            <!-- 客户满意度 -->
-            <div class="card-gradient rounded-xl p-6 transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                <div class="flex justify-between items-start mb-4">
+            <article class="panel span-4">
+                <div class="panel-header">
                     <div>
-                        <p class="text-gray-500 text-sm">客户满意度</p>
-                        <h3 class="text-3xl font-bold mt-1 text-yellow-600">{{ customer_satisfaction }}%</h3>
-                    </div>
-                    <div class="w-12 h-12 rounded-lg bg-yellow-100 flex items-center justify-center">
-                        <i class="fa fa-star text-yellow-600 text-xl"></i>
+                        <h2 class="panel-title">客户转化漏斗</h2>
+                        <div class="panel-subtitle">统一销售工作台与 CRM 线索阶段</div>
                     </div>
                 </div>
-                <div class="flex items-center">
-                    <span class="text-green-600 flex items-center text-sm">
-                        <i class="fa fa-arrow-up mr-1"></i> {{ satisfaction_growth|floatformat:1 }}%
-                    </span>
-                    <span class="text-gray-500 text-sm ml-2">较上月</span>
+                <div class="funnel-list">
+                    <div class="funnel-row">
+                        <span>潜在客户</span>
+                        <div class="track"><div class="fill" style="width: {{ funnel_rates.potential }}%;"></div></div>
+                        <strong>{{ funnel_data.potential }}</strong>
+                    </div>
+                    <div class="funnel-row">
+                        <span>已跟进客户</span>
+                        <div class="track"><div class="fill" style="width: {{ funnel_rates.engaged }}%;"></div></div>
+                        <strong>{{ funnel_data.engaged }}</strong>
+                    </div>
+                    <div class="funnel-row">
+                        <span>商机客户</span>
+                        <div class="track"><div class="fill" style="width: {{ funnel_rates.opportunity }}%;"></div></div>
+                        <strong>{{ funnel_data.opportunity }}</strong>
+                    </div>
+                    <div class="funnel-row">
+                        <span>已签约客户</span>
+                        <div class="track"><div class="fill" style="width: {{ funnel_rates.signed }}%;"></div></div>
+                        <strong>{{ funnel_data.signed }}</strong>
+                    </div>
                 </div>
-            </div>
+                <div class="tag-grid" style="margin-top: 18px;">
+                    <div class="tag-card">
+                        <small>到期跟进</small>
+                        <strong>{{ sales_summary.overdue_followups }}</strong>
+                        <small>需要优先处理</small>
+                    </div>
+                    <div class="tag-card">
+                        <small>7日内计划</small>
+                        <strong>{{ sales_summary.upcoming_followups }}</strong>
+                        <small>建议排班跟进</small>
+                    </div>
+                </div>
+            </article>
 
-            <!-- 市场占有率 -->
-            <div class="card-gradient rounded-xl p-6 transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                <div class="flex justify-between items-start mb-4">
+            <article class="panel span-4">
+                <div class="panel-header">
                     <div>
-                        <p class="text-gray-500 text-sm">市场占有率</p>
-                        <h3 class="text-3xl font-bold mt-1 text-purple-600">{{ market_share }}%</h3>
-                    </div>
-                    <div class="w-12 h-12 rounded-lg bg-purple-100 flex items-center justify-center">
-                        <i class="fa fa-pie-chart text-purple-600 text-xl"></i>
+                        <h2 class="panel-title">销售排行</h2>
+                        <div class="panel-subtitle">按订单金额聚合负责人</div>
                     </div>
                 </div>
-                <div class="flex items-center">
-                    <span class="text-green-600 flex items-center text-sm">
-                        <i class="fa fa-arrow-up mr-1"></i> {{ market_share_growth|floatformat:1 }}%
-                    </span>
-                    <span class="text-gray-500 text-sm ml-2">较上月</span>
-                </div>
-            </div>
-        </div>
-
-        <!-- 图表区域 -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-            <!-- 客户地区分布 -->
-            <div class="card-gradient rounded-xl p-6 shadow-lg">
-                <div class="flex justify-between items-center mb-6">
-                    <h3 class="font-semibold text-lg">客户地区分布</h3>
-                </div>
-                <div class="h-[300px]">
-                    <canvas id="distributionChart"></canvas>
-                </div>
-            </div>
-
-            <!-- 客户转化漏斗 -->
-            <div class="card-gradient rounded-xl p-6 shadow-lg">
-                <div class="flex justify-between items-center mb-6">
-                    <h3 class="font-semibold text-lg">客户转化漏斗</h3>
-                </div>
-                <div class="space-y-4">
-                    <!-- 潜在客户 -->
-                    <div class="relative">
-                        <div class="flex justify-between text-sm mb-2">
-                            <span>潜在客户</span>
-                            <span class="font-medium">{{ funnel_data.potential|default:0 }}</span>
-                        </div>
-                        <div class="w-full bg-gray-200 rounded-full h-8 relative overflow-hidden">
-                            <div class="h-8 rounded-full bg-blue-500 flex items-center justify-center text-white text-xs font-medium" style="width: {{ funnel_rates.potential|default:0 }}%">
-                                {{ funnel_rates.potential|default:0 }}%
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 意向客户 -->
-                    <div class="relative">
-                        <div class="flex justify-between text-sm mb-2">
-                            <span>意向客户</span>
-                            <span class="font-medium">{{ funnel_data.interested|default:0 }}</span>
-                        </div>
-                        <div class="w-full bg-gray-200 rounded-full h-8 relative overflow-hidden">
-                            <div class="h-8 rounded-full bg-green-500 flex items-center justify-center text-white text-xs font-medium" style="width: {{ funnel_rates.interested|default:0 }}%">
-                                {{ funnel_rates.interested|default:0 }}%
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 商机客户 -->
-                    <div class="relative">
-                        <div class="flex justify-between text-sm mb-2">
-                            <span>商机客户</span>
-                            <span class="font-medium">{{ funnel_data.opportunity|default:0 }}</span>
-                        </div>
-                        <div class="w-full bg-gray-200 rounded-full h-8 relative overflow-hidden">
-                            <div class="h-8 rounded-full bg-yellow-500 flex items-center justify-center text-white text-xs font-medium" style="width: {{ funnel_rates.opportunity|default:0 }}%">
-                                {{ funnel_rates.opportunity|default:0 }}%
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 签约客户 -->
-                    <div class="relative">
-                        <div class="flex justify-between text-sm mb-2">
-                            <span>签约客户</span>
-                            <span class="font-medium">{{ funnel_data.signed|default:0 }}</span>
-                        </div>
-                        <div class="w-full bg-gray-200 rounded-full h-8 relative overflow-hidden">
-                            <div class="h-8 rounded-full bg-purple-500 flex items-center justify-center text-white text-xs font-medium" style="width: {{ funnel_rates.signed|default:0 }}%">
-                                {{ funnel_rates.signed|default:0 }}%
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 详细数据 -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <!-- 销售排行榜 -->
-            <div class="card-gradient rounded-xl p-6 shadow-lg">
-                <h3 class="font-semibold text-lg mb-4">销售排行榜</h3>
-                <div class="space-y-3">
+                <div class="list-stack">
                     {% for seller in sales_ranking %}
-                    <div class="flex items-center justify-between p-3 {% if forloop.first %}bg-gradient-to-r from-yellow-50 to-yellow-100 rounded-lg border-l-4 border-yellow-400{% elif forloop.counter == 2 %}bg-gradient-to-r from-gray-50 to-gray-100 rounded-lg border-l-4 border-gray-400{% elif forloop.counter == 3 %}bg-gradient-to-r from-orange-50 to-orange-100 rounded-lg border-l-4 border-orange-400{% else %}bg-gray-50 rounded-lg{% endif %}">
-                        <div class="flex items-center">
-                            <span class="w-6 h-6 {% if forloop.first %}bg-yellow-400{% elif forloop.counter == 2 %}bg-gray-400{% elif forloop.counter == 3 %}bg-orange-400{% else %}bg-gray-300 text-gray-600{% endif %} text-white rounded-full flex items-center justify-center text-xs font-bold mr-3">{{ forloop.counter }}</span>
-                            <span class="font-medium">{{ seller.name }}</span>
+                    <div class="leaderboard-row">
+                        <span class="rank-badge">{{ forloop.counter }}</span>
+                        <div>
+                            <strong>{{ seller.name }}</strong>
+                            <div class="leaderboard-meta">{{ seller.customer_count }} 家客户，{{ seller.order_count }} 笔订单</div>
                         </div>
-                        <span class="font-bold {% if forloop.first %}text-yellow-600{% elif forloop.counter == 2 %}text-gray-600{% elif forloop.counter == 3 %}text-orange-600{% else %}text-gray-600{% endif %}">¥{{ seller.amount|default:0|floatformat:0 }}</span>
+                        <div class="leaderboard-amount">{{ seller.amount|floatformat:0 }}</div>
                     </div>
                     {% empty %}
-                    <div class="text-center text-gray-500 py-4">暂无销售数据</div>
+                    <p class="empty-state">暂无可统计的负责人订单数据。</p>
                     {% endfor %}
                 </div>
-            </div>
+            </article>
 
-            <!-- 客户行业分布 -->
-            <div class="card-gradient rounded-xl p-6 shadow-lg">
-                <h3 class="font-semibold text-lg mb-4">客户行业分布</h3>
-                <div class="h-[250px]">
+            <article class="panel span-4">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">待办跟进</h2>
+                        <div class="panel-subtitle">7 日内需要触达的客户</div>
+                    </div>
+                </div>
+                <div class="list-stack">
+                    {% for item in followup_queue %}
+                    <div class="queue-row">
+                        <div>
+                            <strong>{{ item.name }}</strong>
+                            <div class="queue-meta">{{ item.owner }} · AI评分 {{ item.ai_score|floatformat:1 }}</div>
+                            {% if item.ai_suggestion %}
+                            <div class="queue-meta">{{ item.ai_suggestion|truncatechars:48 }}</div>
+                            {% endif %}
+                        </div>
+                        <div class="queue-time">
+                            {% if item.next_time %}{{ item.next_time|date:"m-d H:i" }}{% else %}待排期{% endif %}
+                        </div>
+                    </div>
+                    {% empty %}
+                    <p class="empty-state">近期没有待排跟进客户。</p>
+                    {% endfor %}
+                </div>
+            </article>
+
+            <article class="panel span-4">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">最近跟进</h2>
+                        <div class="panel-subtitle">沉淀 CRM 工作台的实时动作记录</div>
+                    </div>
+                </div>
+                <div class="list-stack">
+                    {% for item in recent_followups %}
+                    <div class="activity-row">
+                        <div>
+                            <strong>{{ item.customer_name }}</strong>
+                            <div class="activity-meta">{{ item.follow_type }} · {{ item.follow_user }}</div>
+                            <div class="activity-meta">{{ item.content|truncatechars:56 }}</div>
+                        </div>
+                        <div class="queue-time">{{ item.follow_time|date:"m-d H:i" }}</div>
+                    </div>
+                    {% empty %}
+                    <p class="empty-state">暂无跟进记录。</p>
+                    {% endfor %}
+                </div>
+            </article>
+
+            <article class="panel span-4">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">最近订单</h2>
+                        <div class="panel-subtitle">订单与财务链路一览</div>
+                    </div>
+                </div>
+                <div class="list-stack">
+                    {% for order in recent_orders %}
+                    <div class="order-row">
+                        <div>
+                            <strong>{{ order.customer_name }}</strong>
+                            <div class="order-meta">{{ order.order_number }} · {{ order.amount|floatformat:0 }} 元</div>
+                            <div class="order-meta">{{ order.order_date|date:"Y-m-d" }}</div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+                            <span class="status-chip">{{ order.status }}</span>
+                            <span class="status-chip">{{ order.finance_status }}</span>
+                        </div>
+                    </div>
+                    {% empty %}
+                    <p class="empty-state">暂无订单记录。</p>
+                    {% endfor %}
+                </div>
+            </article>
+
+            <article class="panel span-4">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">商机意向分布</h2>
+                        <div class="panel-subtitle">按客户意向与 AI 分值聚合</div>
+                    </div>
+                </div>
+                <div class="list-stack">
+                    {% for item in intent_breakdown %}
+                    <div class="intent-row">
+                        <div>
+                            <strong>{{ item.name }}</strong>
+                            <div class="queue-meta">AI均分 {{ item.avg_score|floatformat:1 }}</div>
+                        </div>
+                        <div class="leaderboard-amount">{{ item.count }}</div>
+                    </div>
+                    {% empty %}
+                    <p class="empty-state">暂无客户意向数据。</p>
+                    {% endfor %}
+                </div>
+            </article>
+
+            <article class="panel span-4">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">订单状态分布</h2>
+                        <div class="panel-subtitle">订单处理阶段占比</div>
+                    </div>
+                </div>
+                <div class="chart-box" style="min-height: 260px;">
+                    <canvas id="orderStatusChart"></canvas>
+                </div>
+            </article>
+
+            <article class="panel span-4">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">来源与风险</h2>
+                        <div class="panel-subtitle">线索来源分布与待处理风险点</div>
+                    </div>
+                </div>
+                <div class="chart-box" style="min-height: 210px; margin-bottom: 14px;">
+                    <canvas id="sourceChart"></canvas>
+                </div>
+                <div class="alert-grid">
+                    {% for item in alert_items %}
+                    <div class="alert-card tone-{{ item.tone }}">
+                        <small>{{ item.label }}</small>
+                        <strong>{{ item.value }}</strong>
+                        <p>{{ item.note }}</p>
+                    </div>
+                    {% empty %}
+                    <p class="empty-state">当前没有风险提示。</p>
+                    {% endfor %}
+                </div>
+            </article>
+
+            <article class="panel span-6">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">客户地区分布</h2>
+                        <div class="panel-subtitle">重点区域客户密度</div>
+                    </div>
+                </div>
+                <div class="chart-box" style="min-height: 280px;">
+                    <canvas id="regionChart"></canvas>
+                </div>
+            </article>
+
+            <article class="panel span-6">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">客户行业分布</h2>
+                        <div class="panel-subtitle">行业集中度与投放方向参考</div>
+                    </div>
+                </div>
+                <div class="chart-box" style="min-height: 280px;">
                     <canvas id="industryChart"></canvas>
                 </div>
-            </div>
-
-            <!-- 经营指标 -->
-            <div class="card-gradient rounded-xl p-6 shadow-lg">
-                <h3 class="font-semibold text-lg mb-4">关键经营指标</h3>
-                <div class="space-y-4">
-                    <!-- 客户获取成本 -->
-                    <div class="flex justify-between items-center p-3 bg-blue-50 rounded-lg">
-                        <div>
-                            <p class="text-sm font-medium text-blue-800">客户获取成本</p>
-                            <p class="text-xs text-blue-600">CAC</p>
-                        </div>
-                        <span class="text-xl font-bold text-blue-600">¥{{ cac|default:0|floatformat:0 }}</span>
-                    </div>
-
-                    <!-- 客户生命周期价值 -->
-                    <div class="flex justify-between items-center p-3 bg-green-50 rounded-lg">
-                        <div>
-                            <p class="text-sm font-medium text-green-800">客户生命周期价值</p>
-                            <p class="text-xs text-green-600">LTV</p>
-                        </div>
-                        <span class="text-xl font-bold text-green-600">¥{{ ltv|default:0|floatformat:0 }}</span>
-                    </div>
-
-                    <!-- 客户流失率 -->
-                    <div class="flex justify-between items-center p-3 bg-red-50 rounded-lg">
-                        <div>
-                            <p class="text-sm font-medium text-red-800">月客户流失率</p>
-                            <p class="text-xs text-red-600">Churn Rate</p>
-                        </div>
-                        <span class="text-xl font-bold text-red-600">{{ churn_rate|default:0|floatformat:1 }}%</span>
-                    </div>
-
-                    <!-- 平均订单价值 -->
-                    <div class="flex justify-between items-center p-3 bg-purple-50 rounded-lg">
-                        <div>
-                            <p class="text-sm font-medium text-purple-800">平均订单价值</p>
-                            <p class="text-xs text-purple-600">AOV</p>
-                        </div>
-                        <span class="text-xl font-bold text-purple-600">¥{{ aov|default:0|floatformat:0 }}</span>
-                    </div>
-                </div>
-            </div>
-        </div>
+            </article>
+        </section>
     </main>
 
-    <!-- JavaScript -->
     <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            // 客户地区分布图
-            const distributionCtx = document.getElementById('distributionChart').getContext('2d');
-            new Chart(distributionCtx, {
-                type: 'bar',
-                data: {
-                    labels: {{ distribution_data.labels|safe }},
-                    datasets: [{
-                        label: '客户数量',
-                        data: {{ distribution_data.data|safe }},
-                        backgroundColor: [
-                            '#3B82F6',
-                            '#10B981',
-                            '#F59E0B',
-                            '#EF4444',
-                            '#8B5CF6',
-                            '#06B6D4'
-                        ],
-                        borderRadius: 8,
-                        borderSkipped: false,
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            display: false
-                        }
-                    },
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            grid: {
-                                color: 'rgba(0, 0, 0, 0.05)'
-                            }
-                        },
-                        x: {
-                            grid: {
-                                display: false
-                            }
-                        }
-                    }
-                }
-            });
+        document.addEventListener('DOMContentLoaded', function () {
+            const palette = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#e11d48', '#0f766e', '#334155', '#38bdf8'];
 
-            // 客户行业分布饼图
-            const industryCtx = document.getElementById('industryChart').getContext('2d');
-            new Chart(industryCtx, {
-                type: 'doughnut',
-                data: {
-                    labels: {{ industry_data.labels|safe }},
-                    datasets: [{
-                        data: {{ industry_data.data|safe }},
-                        backgroundColor: [
-                            '#3B82F6',
-                            '#10B981',
-                            '#F59E0B',
-                            '#EF4444',
-                            '#8B5CF6',
-                            '#06B6D4'
-                        ],
-                        borderWidth: 0,
-                        borderRadius: 4,
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    cutout: '60%',
-                    plugins: {
-                        legend: {
-                            position: 'bottom',
-                            labels: {
-                                boxWidth: 12,
-                                padding: 8,
-                                usePointStyle: true
+            const trendCanvas = document.getElementById('trendChart');
+            if (trendCanvas) {
+                new Chart(trendCanvas.getContext('2d'), {
+                    data: {
+                        labels: {{ trend_chart.labels|safe }},
+                        datasets: [
+                            {
+                                type: 'bar',
+                                label: '订单金额',
+                                data: {{ trend_chart.amounts|safe }},
+                                backgroundColor: 'rgba(37, 99, 235, 0.18)',
+                                borderColor: '#2563eb',
+                                borderWidth: 1,
+                                borderRadius: 6,
+                                yAxisID: 'y'
+                            },
+                            {
+                                type: 'line',
+                                label: '订单笔数',
+                                data: {{ trend_chart.counts|safe }},
+                                borderColor: '#7c3aed',
+                                backgroundColor: '#7c3aed',
+                                tension: 0.35,
+                                pointRadius: 3,
+                                pointHoverRadius: 4,
+                                yAxisID: 'y1'
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { position: 'bottom' } },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: 'rgba(148, 163, 184, 0.18)' }
+                            },
+                            y1: {
+                                beginAtZero: true,
+                                position: 'right',
+                                grid: { display: false }
+                            },
+                            x: {
+                                grid: { display: false }
                             }
                         }
                     }
-                }
-            });
+                });
+            }
+
+            const orderStatusCanvas = document.getElementById('orderStatusChart');
+            if (orderStatusCanvas) {
+                new Chart(orderStatusCanvas.getContext('2d'), {
+                    type: 'doughnut',
+                    data: {
+                        labels: {{ order_status_chart.labels|safe }},
+                        datasets: [{
+                            data: {{ order_status_chart.data|safe }},
+                            backgroundColor: palette,
+                            borderWidth: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '68%',
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    boxWidth: 10,
+                                    usePointStyle: true,
+                                    padding: 12
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            const sourceCanvas = document.getElementById('sourceChart');
+            if (sourceCanvas) {
+                new Chart(sourceCanvas.getContext('2d'), {
+                    type: 'doughnut',
+                    data: {
+                        labels: {{ source_chart.labels|safe }},
+                        datasets: [{
+                            data: {{ source_chart.data|safe }},
+                            backgroundColor: palette,
+                            borderWidth: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '62%',
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    boxWidth: 10,
+                                    usePointStyle: true,
+                                    padding: 10
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            const regionCanvas = document.getElementById('regionChart');
+            if (regionCanvas) {
+                new Chart(regionCanvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: {{ region_chart.labels|safe }},
+                        datasets: [{
+                            label: '客户数',
+                            data: {{ region_chart.data|safe }},
+                            backgroundColor: 'rgba(59, 130, 246, 0.82)',
+                            borderRadius: 6,
+                            borderSkipped: false
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: 'rgba(148, 163, 184, 0.18)' }
+                            },
+                            x: {
+                                grid: { display: false }
+                            }
+                        }
+                    }
+                });
+            }
+
+            const industryCanvas = document.getElementById('industryChart');
+            if (industryCanvas) {
+                new Chart(industryCanvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: {{ industry_chart.labels|safe }},
+                        datasets: [{
+                            label: '客户数',
+                            data: {{ industry_chart.data|safe }},
+                            backgroundColor: palette.slice(0, 6),
+                            borderRadius: 6,
+                            borderSkipped: false
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: 'rgba(148, 163, 184, 0.18)' }
+                            },
+                            x: {
+                                grid: { display: false }
+                            }
+                        }
+                    }
+                });
+            }
         });
     </script>
 </body>
