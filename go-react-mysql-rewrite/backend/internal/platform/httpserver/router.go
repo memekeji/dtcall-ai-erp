@@ -20,6 +20,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
+	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
@@ -75,6 +76,7 @@ type routerOptions struct {
 	oaScheduleHandler         *oaschedule.Handler
 	inventoryCategoryHandler  *inventorycategory.Handler
 	inventoryItemHandler      *inventoryitem.Handler
+	inventoryLedgerHandler    *inventoryledger.Handler
 	inventoryWarehouseHandler *inventorywarehouse.Handler
 	approvalTypeHandler       *approvaltype.Handler
 	approvalFlowHandler       *approvalflow.Handler
@@ -179,6 +181,9 @@ func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOptio
 }
 func WithInventoryItemHandler(handler inventoryitem.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryItemHandler = &handler }
+}
+func WithInventoryLedgerHandler(handler inventoryledger.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryLedgerHandler = &handler }
 }
 func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
@@ -330,6 +335,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.inventoryItemHandler != nil {
 		options.inventoryItemHandler.Register(mux)
+	}
+	if options.inventoryLedgerHandler != nil {
+		options.inventoryLedgerHandler.Register(mux)
 	}
 	if options.inventoryWarehouseHandler != nil {
 		options.inventoryWarehouseHandler.Register(mux)

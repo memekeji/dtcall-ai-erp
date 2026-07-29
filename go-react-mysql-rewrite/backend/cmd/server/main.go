@@ -26,6 +26,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
+	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
@@ -196,6 +197,7 @@ func main() {
 	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
 	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
+	inventoryLedgerHandler := inventoryledger.NewHandler(inventoryledger.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
@@ -285,6 +287,7 @@ func main() {
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
+			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
