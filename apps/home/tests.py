@@ -1,6 +1,8 @@
 import json
+import os
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import RequestFactory, TestCase
@@ -178,9 +180,25 @@ class UserQuickMenuViewTests(TestCase):
         self.assertIn('grid-column: 3;', content)
         self.assertIn('id="quickMenuManageBtn"', content)
         self.assertIn(
-            '/static/js/home.js?v=20260708-quick-menu-icon-sync',
+            '/static/js/home.js?v=20260729-tab-menu-dismiss',
             content,
         )
+
+    def test_tab_context_menu_dismisses_on_embedded_page_focus_and_escape(self):
+        source_path = os.path.join(
+            settings.BASE_DIR,
+            'static',
+            'js',
+            'home.js',
+        )
+        with open(source_path, encoding='utf-8') as source_file:
+            source = source_file.read()
+
+        self.assertIn("document.addEventListener('pointerdown'", source)
+        self.assertIn("window.addEventListener('blur'", source)
+        self.assertIn("document.activeElement.tagName === 'IFRAME'", source)
+        self.assertIn("e.key === 'Escape'", source)
+
     def test_quick_menu_list_allows_horizontal_scroll(self):
         user = self.create_user(username='scroll_user', is_superuser=True)
         self.client.force_login(user)

@@ -908,13 +908,17 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!contextMenu) {
             return;
         }
+
+        function hideContextMenu() {
+            contextMenu.style.display = 'none';
+        }
         
         // 右键点击标签页标题显示菜单
         document.addEventListener('contextmenu', function(e) {
             const tabTitle = e.target.closest('.layui-tab-title li');
             if (!tabTitle) {
                 // 点击其他区域隐藏菜单
-                contextMenu.style.display = 'none';
+                hideContextMenu();
                 return;
             }
             
@@ -927,9 +931,39 @@ document.addEventListener('DOMContentLoaded', function() {
             contextMenu.style.display = 'block';
         });
         
-        // 点击其他区域隐藏菜单
-        document.addEventListener('click', function() {
-            contextMenu.style.display = 'none';
+        // 在父页面任意位置按下时关闭，菜单本身的操作点击除外。
+        document.addEventListener('pointerdown', function(e) {
+            if (!contextMenu.contains(e.target)) {
+                hideContextMenu();
+            }
+        }, true);
+
+        // 保留 click 回退，兼容不支持 Pointer Events 的浏览器。
+        document.addEventListener('click', function(e) {
+            if (!contextMenu.contains(e.target)) {
+                hideContextMenu();
+            }
+        });
+
+        // 点击标签页的嵌入内容会使父窗口失焦，事件不会冒泡到 document。
+        window.addEventListener('blur', function() {
+            window.setTimeout(function() {
+                if (document.activeElement && document.activeElement.tagName === 'IFRAME') {
+                    hideContextMenu();
+                }
+            }, 0);
+        });
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                hideContextMenu();
+            }
+        });
+
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden) {
+                hideContextMenu();
+            }
         });
         
         // 刷新当前标签
@@ -943,7 +977,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         iframe.contentWindow.location.reload(true);
                     }
                 }
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
         
@@ -952,7 +986,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (closeTabBtn) {
             closeTabBtn.addEventListener('click', function() {
                 closeTabById(currentTabId);
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
         
@@ -961,7 +995,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (closeOtherTabsBtn) {
             closeOtherTabsBtn.addEventListener('click', function() {
                 closeOtherTabs(currentTabId);
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
         
@@ -970,7 +1004,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (closeAllTabsBtn) {
             closeAllTabsBtn.addEventListener('click', function() {
                 closeAllTabs();
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
     }
