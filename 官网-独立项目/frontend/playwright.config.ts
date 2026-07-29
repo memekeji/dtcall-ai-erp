@@ -7,11 +7,11 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:51931',
     trace: 'retain-on-failure',
-    screenshot: 'only-on-failure'
+    screenshot: 'on'
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['iPhone 13'] } }
+    { name: 'mobile', use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true } }
   ],
   webServer: {
     command: 'npm run dev -- --port 51931',

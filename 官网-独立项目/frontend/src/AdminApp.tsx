@@ -3,6 +3,7 @@ import type { AdminUser, BackupInfo, ContentItem, DashboardStats, FAQ, Lead, Nav
 import { api } from './api'
 
 type AdminTab = 'dashboard' | 'site' | 'navigation' | 'pages' | 'products' | 'solutions' | 'cases' | 'news' | 'resources' | 'releases' | 'leads' | 'seo' | 'users' | 'logs' | 'backups'
+type AdminNavGroup = '总览' | '内容管理' | '获客增长' | '系统设置'
 
 type AdminData = {
   dashboard: DashboardStats | null
@@ -23,23 +24,25 @@ type AdminData = {
   backups: BackupInfo[]
 }
 
-const tabs: Array<{ key: AdminTab; label: string; desc: string }> = [
-  { key: 'dashboard', label: '工作台', desc: '查看官网运营数据、最新线索和最近操作' },
-  { key: 'site', label: '站点配置', desc: '统一维护官网名称、联系方式、域名、备案与全站 SEO' },
-  { key: 'navigation', label: '导航管理', desc: '维护顶部导航、页脚导航、路径、排序与打开方式' },
-  { key: 'pages', label: '页面内容', desc: '维护每个独立页面的标题、路径、SEO 与页面区块' },
-  { key: 'products', label: '产品能力', desc: '维护首页与产品页展示的核心产品能力卡片' },
-  { key: 'solutions', label: '解决方案', desc: '维护解决方案页面和首页方案卡片内容' },
-  { key: 'cases', label: '客户案例', desc: '维护客户案例、行业分类、成果亮点与 SEO' },
-  { key: 'news', label: '新闻动态', desc: '维护产品动态、行业洞察和数字化管理内容' },
-  { key: 'resources', label: '资源 FAQ', desc: '维护资料下载、FAQ、资源状态和线索收集开关' },
-  { key: 'releases', label: '版本发布', desc: '发布 DT 企业管理系统客户部署升级包和校验信息' },
-  { key: 'leads', label: '线索管理', desc: '维护官网咨询线索、跟进状态和客户需求' },
-  { key: 'seo', label: 'SEO 体检', desc: '检查核心页面 SEO 覆盖情况和优化建议' },
-  { key: 'users', label: '用户角色', desc: '维护后台用户、角色和权限点' },
-  { key: 'logs', label: '操作日志', desc: '查看后台登录、保存、备份等操作记录' },
-  { key: 'backups', label: '数据备份', desc: '创建和查看官网后台数据备份' }
+const tabs: Array<{ key: AdminTab; label: string; desc: string; group: AdminNavGroup }> = [
+  { key: 'dashboard', label: '经营总览', desc: '查看官网运营状态、待办事项和近期动态', group: '总览' },
+  { key: 'pages', label: '页面内容', desc: '维护页面结构、路径与搜索优化', group: '内容管理' },
+  { key: 'navigation', label: '导航管理', desc: '维护顶部与页脚导航入口', group: '内容管理' },
+  { key: 'products', label: '产品能力', desc: '管理产品能力、亮点与展示顺序', group: '内容管理' },
+  { key: 'solutions', label: '解决方案', desc: '管理行业和场景解决方案内容', group: '内容管理' },
+  { key: 'cases', label: '客户案例', desc: '管理案例、成果和行业标签', group: '内容管理' },
+  { key: 'news', label: '新闻动态', desc: '管理产品动态和内容文章', group: '内容管理' },
+  { key: 'resources', label: '资源与 FAQ', desc: '管理资料下载与常见问题', group: '内容管理' },
+  { key: 'releases', label: '版本发布', desc: '管理部署包、更新说明与版本渠道', group: '内容管理' },
+  { key: 'leads', label: '线索管理', desc: '查看咨询线索与后续跟进', group: '获客增长' },
+  { key: 'seo', label: 'SEO 体检', desc: '检查页面覆盖与待优化项', group: '获客增长' },
+  { key: 'site', label: '站点配置', desc: '维护官网标识、联系信息与全站 SEO', group: '系统设置' },
+  { key: 'users', label: '用户与角色', desc: '管理后台登录用户和权限', group: '系统设置' },
+  { key: 'logs', label: '操作日志', desc: '查看后台变更历史', group: '系统设置' },
+  { key: 'backups', label: '数据备份', desc: '创建与查看网站数据备份', group: '系统设置' }
 ]
+
+const navGroups: AdminNavGroup[] = ['总览', '内容管理', '获客增长', '系统设置']
 
 const initialData: AdminData = {
   dashboard: null,
@@ -73,14 +76,14 @@ export function AdminApp() {
     void loadAll()
   }, [logged])
 
-  async function loadAll() {
+  async function loadAll(announce = false) {
     setLoading(true)
     try {
       const [dashboard, site, navigation, pages, products, solutions, cases, news, resources, releases, leads, audit, users, roles, logs, backups] = await Promise.all([
         api.admin.dashboard(), api.admin.site(), api.admin.navigation(), api.admin.pages(), api.admin.products(), api.admin.solutions(), api.admin.cases(), api.admin.news(), api.admin.resources(), api.admin.releases(), api.admin.leads(), api.admin.seoAudit(), api.admin.users(), api.admin.roles(), api.admin.logs(), api.admin.backups()
       ])
       setData({ dashboard, site, navigation, pages, products, solutions, cases, news, resources, releases, leads, audit, users, roles, logs, backups })
-      setNotice('数据已同步')
+      setNotice(announce ? '数据已同步' : '')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '后台数据加载失败')
     } finally {
@@ -184,37 +187,41 @@ export function AdminApp() {
   return (
     <main className="admin-shell">
       <aside className="admin-sidebar">
-        <div>
-          <strong>DT 官网后台</strong>
-          <span>Official Site Console</span>
+        <div className="admin-sidebar-brand">
+          <span className="admin-brand-mark">DT</span>
+          <div><strong>官网运营</strong><span>Official Site Console</span></div>
         </div>
         <nav>
-          {tabs.map((item) => (
-            <button className={tab === item.key ? 'active' : ''} key={item.key} onClick={() => setTab(item.key)}><span>{item.label}</span><small>{item.desc}</small></button>
-          ))}
+          {navGroups.map((group) => <div className="admin-nav-group" key={group}>
+            <span className="admin-nav-group-title">{group}</span>
+            {tabs.filter((item) => item.group === group).map((item) => (
+              <button className={tab === item.key ? 'active' : ''} key={item.key} onClick={() => setTab(item.key)}><span>{item.label}</span></button>
+            ))}
+          </div>)}
         </nav>
       </aside>
       <section className="admin-workspace">
         <header className="admin-topbar">
           <div>
-            <span className="eyebrow">{currentTab?.label}</span>
-            <h1>{currentTab?.desc}</h1>
+            <span className="eyebrow">{currentTab?.group} / {currentTab?.label}</span>
+            <h1>{tab === 'dashboard' ? '官网经营总览' : currentTab?.label}</h1>
+            <p>{currentTab?.desc}</p>
           </div>
           <div className="admin-actions">
-            <button className="secondary-action" onClick={loadAll} disabled={loading}>刷新</button>
+            <button className="secondary-action" onClick={() => void loadAll(true)} disabled={loading}>刷新</button>
             {isSaveable(tab) ? <button className="primary-action" onClick={saveCurrent} disabled={loading}>保存并发布</button> : null}
             <button className="ghost-action" onClick={logout}>退出</button>
           </div>
         </header>
         {notice ? <div className="admin-notice">{notice}</div> : null}
-        {renderPanel(tab, data, setData, createBackup)}
+        {renderPanel(tab, data, setData, createBackup, setTab)}
       </section>
     </main>
   )
 }
 
-function renderPanel(tab: AdminTab, data: AdminData, setData: (next: AdminData | ((value: AdminData) => AdminData)) => void, createBackup: () => void) {
-  if (tab === 'dashboard') return <DashboardPanel data={data} />
+function renderPanel(tab: AdminTab, data: AdminData, setData: (next: AdminData | ((value: AdminData) => AdminData)) => void, createBackup: () => void, navigate: (tab: AdminTab) => void) {
+  if (tab === 'dashboard') return <DashboardPanel data={data} navigate={navigate} />
   if (tab === 'site' && data.site) return <SitePanel site={data.site} update={(site) => setData((value) => ({ ...value, site }))} />
   if (tab === 'navigation') return <NavigationPanel items={data.navigation} update={(navigation) => setData((value) => ({ ...value, navigation }))} />
   if (tab === 'pages') return <PagePanel items={data.pages} update={(pages) => setData((value) => ({ ...value, pages }))} />
@@ -232,16 +239,33 @@ function renderPanel(tab: AdminTab, data: AdminData, setData: (next: AdminData |
   return <div className="admin-card">数据加载中</div>
 }
 
-function DashboardPanel({ data }: { data: AdminData }) {
-  const stats = data.dashboard
+function DashboardPanel({ data, navigate }: { data: AdminData; navigate: (tab: AdminTab) => void }) {
+  const contentItems = [...data.pages, ...data.products, ...data.solutions, ...data.cases, ...data.news, ...(data.resources?.resources || []), ...data.releases]
+  const publishedCount = contentItems.filter((item) => item.status === 'published').length
+  const draftCount = contentItems.filter((item) => item.status === 'draft').length
+  const openLeads = data.leads.filter((item) => !['closed', 'lost', 'invalid'].includes(item.status || 'new'))
+  const seoIssues = data.audit?.issues || []
   const cards = [
-    ['页面', stats?.pageCount || 0], ['产品', stats?.productCount || 0], ['解决方案', stats?.solutionCount || 0], ['案例', stats?.caseCount || 0], ['版本', stats?.releaseCount || 0], ['线索', stats?.leadCount || 0], ['SEO 分', stats?.seoScore || 0]
+    { label: '已发布内容', value: publishedCount, note: '可在官网公开访问' },
+    { label: '草稿待发布', value: draftCount, note: '需要确认后发布' },
+    { label: '待跟进线索', value: openLeads.length, note: '仍在转化流程中' },
+    { label: 'SEO 健康度', value: `${data.audit?.score || 0}%`, note: seoIssues.length ? `${seoIssues.length} 项需要优化` : '当前没有严重问题' }
+  ]
+  const actions = [
+    ...seoIssues.map((text) => ({ label: text, tag: 'SEO 风险', tab: 'seo' as AdminTab })),
+    ...(draftCount ? [{ label: `${draftCount} 项内容仍处于草稿状态`, tag: '待发布', tab: 'pages' as AdminTab }] : []),
+    ...(openLeads.length ? [{ label: `${openLeads.length} 条线索等待跟进`, tag: '获客', tab: 'leads' as AdminTab }] : [])
   ]
   return (
-    <div className="admin-grid-panels">
-      {cards.map(([label, value]) => <div className="admin-stat-card" key={label}><span>{label}</span><strong>{value}</strong></div>)}
-      <div className="admin-card wide"><h2>待跟进线索</h2>{data.leads.length ? data.leads.slice(0, 6).map((lead) => <p key={lead.id}>{lead.name} · {lead.phone} · {lead.status}</p>) : <EmptyState text="暂无线索，可在“线索管理”新增或等待前台表单提交。" />}</div>
-      <div className="admin-card wide"><h2>最新操作</h2>{data.logs.length ? data.logs.slice(0, 6).map((log) => <p key={log.id}>{log.user} · {log.action} · {log.createdAt}</p>) : <EmptyState text="暂无操作记录。" />}</div>
+    <div className="admin-dashboard">
+      <section className="admin-metric-grid" aria-label="官网运营指标">
+        {cards.map((card) => <div className="admin-metric-card" key={card.label}><span>{card.label}</span><strong>{card.value}</strong><small>{card.note}</small></div>)}
+      </section>
+      <section className="admin-dashboard-grid">
+        <div className="admin-panel admin-actions-panel"><div className="admin-panel-heading"><div><span>OPERATION QUEUE</span><h2>待处理事项</h2></div><button className="text-action" type="button" onClick={() => navigate('seo')}>查看 SEO</button></div>{actions.length ? <div className="admin-action-list">{actions.map((action) => <button type="button" key={`${action.tag}-${action.label}`} onClick={() => navigate(action.tab)}><span className="status-chip warning">{action.tag}</span><strong>{action.label}</strong><b>›</b></button>)}</div> : <EmptyState text="当前没有需要立即处理的事项。" />}</div>
+        <div className="admin-panel"><div className="admin-panel-heading"><div><span>LEAD PIPELINE</span><h2>待跟进线索</h2></div><button className="text-action" type="button" onClick={() => navigate('leads')}>全部线索</button></div>{openLeads.length ? <div className="admin-lead-list">{openLeads.slice(0, 5).map((lead) => <button type="button" key={lead.id} onClick={() => navigate('leads')}><span className="lead-avatar">{lead.name.slice(0, 1)}</span><span><strong>{lead.name}</strong><small>{lead.company || lead.demandType || '官网咨询'}</small></span><em>{lead.status || 'new'}</em></button>)}</div> : <EmptyState text="暂无待跟进线索，新的官网咨询会自动出现在这里。" />}</div>
+        <div className="admin-panel admin-activity-panel"><div className="admin-panel-heading"><div><span>RECENT ACTIVITY</span><h2>最近操作</h2></div><button className="text-action" type="button" onClick={() => navigate('logs')}>查看日志</button></div>{data.logs.length ? <div className="admin-activity-list">{data.logs.slice(0, 5).map((log) => <div key={log.id}><span></span><p><strong>{log.user}</strong>{log.action}<small>{log.createdAt}</small></p></div>)}</div> : <EmptyState text="暂无操作记录。" />}</div>
+      </section>
     </div>
   )
 }
@@ -429,7 +453,34 @@ function SEOEditor({ seo, update }: { seo: SEO; update: (seo: SEO) => void }) {
 }
 
 function EditableList<T>({ items, update, create, render, emptyText }: { items: T[]; update: (items: T[]) => void; create: () => T; render: (item: T, index: number, setItem: (item: T) => void) => JSX.Element; emptyText: string }) {
-  return <div className="editable-list"><div className="list-toolbar"><button className="secondary-action" type="button" onClick={() => update([...items, create()])}>新增</button><span>共 {items.length} 条</span></div>{items.length ? items.map((item, index) => <section className="editor-card" key={index}><div className="editor-card-head"><strong>#{index + 1}</strong><button className="ghost-action" type="button" onClick={() => update(items.filter((_, itemIndex) => itemIndex !== index))}>删除</button></div><div className="admin-form-grid">{render(item, index, (next) => update(items.map((current, itemIndex) => itemIndex === index ? next : current)))}</div></section>) : <EmptyState text={emptyText} />}</div>
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('all')
+  const filtered = items.map((item, index) => ({ item, index })).filter(({ item }) => {
+    const record = item as Record<string, unknown>
+    const searchable = [record.title, record.label, record.question, record.name, record.username, record.version, record.category, record.slug].filter(Boolean).join(' ').toLowerCase()
+    return (!query || searchable.includes(query.trim().toLowerCase())) && (status === 'all' || record.status === status)
+  })
+  return <div className="editable-list"><div className="list-toolbar"><div className="list-filters"><input type="search" aria-label="搜索内容" value={query} placeholder="搜索标题、名称或标识" onChange={(event) => setQuery(event.target.value)} /><select aria-label="按状态筛选" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">全部状态</option><option value="published">已发布</option><option value="draft">草稿</option><option value="hidden">已隐藏</option><option value="active">启用</option><option value="disabled">停用</option></select></div><div className="list-toolbar-actions"><span>显示 {filtered.length} / {items.length} 条</span><button className="secondary-action" type="button" onClick={() => update([...items, create()])}>新增内容</button></div></div>{items.length ? (filtered.length ? filtered.map(({ item, index }) => <section className="editor-card" key={index}><div className="editor-card-head"><div className="editor-card-title"><span className={`status-chip ${statusClass(itemStatus(item))}`}>{statusLabel(itemStatus(item))}</span><strong>{itemTitle(item, index)}</strong></div><button className="ghost-action" type="button" onClick={() => update(items.filter((_, itemIndex) => itemIndex !== index))}>删除</button></div><div className="admin-form-grid">{render(item, index, (next) => update(items.map((current, itemIndex) => itemIndex === index ? next : current)))}</div></section>) : <EmptyState text="没有匹配的内容，请调整搜索词或状态筛选。" />) : <EmptyState text={emptyText} />}</div>
+}
+
+function itemTitle<T>(item: T, index: number) {
+  const record = item as Record<string, unknown>
+  return String(record.title || record.label || record.question || record.name || record.username || record.version || `条目 #${index + 1}`)
+}
+
+function itemStatus<T>(item: T) {
+  const record = item as Record<string, unknown>
+  return String(record.status || 'draft')
+}
+
+function statusLabel(status: string) {
+  return ({ published: '已发布', draft: '草稿', hidden: '已隐藏', active: '启用', disabled: '停用', new: '新线索', contacted: '已联系', qualified: '已确认', closed: '已结案', invalid: '无效' } as Record<string, string>)[status] || status
+}
+
+function statusClass(status: string) {
+  if (status === 'published' || status === 'active' || status === 'closed') return 'success'
+  if (status === 'hidden' || status === 'disabled' || status === 'invalid') return 'muted'
+  return 'warning'
 }
 
 function PanelIntro({ title, text, children }: { title: string; text: string; children: JSX.Element }) {
@@ -458,7 +509,14 @@ function switchField(label: string, value: boolean, update: (value: boolean) => 
 
 function selectField(label: string, value: string, options: string[], update: (value: string) => void) {
   const values = options.length ? options : [value || '']
-  return <label>{label}<select value={value || values[0]} onChange={(event) => update(event.target.value)}>{values.map((item) => <option value={item} key={item}>{item}</option>)}</select></label>
+  return <label>{label}<select value={value || values[0]} onChange={(event) => update(event.target.value)}>{values.map((item) => <option value={item} key={item}>{optionLabel(label, item)}</option>)}</select></label>
+}
+
+function optionLabel(label: string, value: string) {
+  if (label === '状态') return statusLabel(value)
+  if (label === '位置') return value === 'header' ? '顶部导航' : value === 'footer' ? '页脚导航' : value
+  if (label === '打开方式') return value === '_self' ? '当前窗口' : value === '_blank' ? '新窗口' : value
+  return value
 }
 
 function updateItem<T>(items: T[], update: (items: T[]) => void, index: number, next: T) {
