@@ -22,6 +22,18 @@ func (h Handler) readRoute(w http.ResponseWriter, r *http.Request) {
 		h.downloadID(w, r, parts[1])
 		return
 	}
+	if len(parts) == 3 && parts[0] == "preview" && parts[1] == "config" {
+		h.previewConfig(w, r, parts[2])
+		return
+	}
+	if len(parts) == 3 && parts[0] == "preview" && parts[1] == "document" {
+		h.previewDocument(w, r, parts[2])
+		return
+	}
+	if len(parts) == 2 && parts[0] == "preview" {
+		h.previewPage(w, r, parts[1])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "view" {
 		h.detailID(w, r, parts[0])
 		return

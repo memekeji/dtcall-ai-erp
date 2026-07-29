@@ -197,6 +197,9 @@ func (minutesStore) List(context.Context, int64, meetingminutes.Filter) ([]meeti
 func (minutesStore) Detail(context.Context, int64, int64) (meetingminutes.Minute, error) {
 	return meetingminutes.Minute{}, nil
 }
+func (minutesStore) Document(context.Context, int64) (meetingminutes.Minute, error) {
+	return meetingminutes.Minute{}, nil
+}
 func (minutesStore) Create(context.Context, int64, meetingminutes.Input) (meetingminutes.Minute, error) {
 	return meetingminutes.Minute{}, nil
 }

@@ -32,6 +32,7 @@ type Filter struct{ Search, MeetingType, DateFrom, DateTo string }
 type Store interface {
 	List(context.Context, int64, Filter) ([]Minute, int, error)
 	Detail(context.Context, int64, int64) (Minute, error)
+	Document(context.Context, int64) (Minute, error)
 	Create(context.Context, int64, Input) (Minute, error)
 	Update(context.Context, int64, int64, Input) error
 	Delete(context.Context, int64, int64) error
@@ -44,11 +45,13 @@ type Handler struct {
 	store       Store
 	authorizer  Authorizer
 	currentUser CurrentUser
+	preview     PreviewConfig
 }
 type Option func(*Handler)
 
-func WithAuthorizer(value Authorizer) Option   { return func(h *Handler) { h.authorizer = value } }
-func WithCurrentUser(value CurrentUser) Option { return func(h *Handler) { h.currentUser = value } }
+func WithAuthorizer(value Authorizer) Option       { return func(h *Handler) { h.authorizer = value } }
+func WithCurrentUser(value CurrentUser) Option     { return func(h *Handler) { h.currentUser = value } }
+func WithPreviewConfig(value PreviewConfig) Option { return func(h *Handler) { h.preview = value } }
 func NewHandler(store Store, options ...Option) Handler {
 	h := Handler{store: store}
 	for _, option := range options {

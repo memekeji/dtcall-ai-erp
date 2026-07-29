@@ -51,6 +51,11 @@ func (s MySQLStore) Detail(ctx context.Context, userID, id int64) (Minute, error
 	err := scanMinute(s.db.QueryRowContext(ctx, minuteSelect+" WHERE m.id=? AND (m.user_id=? OR m.is_public=1)", id, userID), &item)
 	return item, err
 }
+func (s MySQLStore) Document(ctx context.Context, id int64) (Minute, error) {
+	var item Minute
+	err := scanMinute(s.db.QueryRowContext(ctx, minuteSelect+" WHERE m.id=?", id), &item)
+	return item, err
+}
 func (s MySQLStore) Create(ctx context.Context, userID int64, input Input) (Minute, error) {
 	result, err := s.db.ExecContext(ctx, "INSERT INTO personal_meeting_minutes (title,meeting_type,meeting_date,location,host,recorder_id,attendees,content,decisions,action_items,attachments,is_public,user_id,meeting_record_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))", input.Title, input.MeetingType, input.MeetingDate, input.Location, input.Host, userID, input.Attendees, input.Content, input.Decisions, input.ActionItems, input.Attachments, input.Public, userID, nullID(input.MeetingRecord))
 	if err != nil {

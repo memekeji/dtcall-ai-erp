@@ -26,6 +26,7 @@ func (s *fakeStore) List(_ context.Context, _ int64, filter Filter) ([]Minute, i
 func (s *fakeStore) Detail(_ context.Context, _ int64, id int64) (Minute, error) {
 	return s.items[0], nil
 }
+func (s *fakeStore) Document(_ context.Context, id int64) (Minute, error) { return s.items[0], nil }
 func (s *fakeStore) Create(_ context.Context, _ int64, input Input) (Minute, error) {
 	s.created = input
 	return Minute{ID: 7, Title: input.Title}, nil
@@ -96,5 +97,16 @@ func TestMeetingMinutesDownloadReturnsOfficeDocument(t *testing.T) {
 	}
 	if !foundDocument {
 		t.Fatal("docx document.xml missing")
+	}
+}
+
+func TestMeetingMinutesPreviewConfigReturnsSignedReadOnlyDocument(t *testing.T) {
+	store := &fakeStore{items: []Minute{{ID: 7, Title: "项目启动会", MeetingDate: "2026-07-28T10:00"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }), WithPreviewConfig(PreviewConfig{Enabled: true, PublicPath: "https://office.example/office/", TokenSecret: "test-secret"})).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/personal/minutes/preview/config/7/", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"documentType":"word"`) || !strings.Contains(recorder.Body.String(), `"edit":false`) || !strings.Contains(recorder.Body.String(), "/personal/minutes/preview/document/7/?token=") {
+		t.Fatalf("preview config: %d %s", recorder.Code, recorder.Body.String())
 	}
 }

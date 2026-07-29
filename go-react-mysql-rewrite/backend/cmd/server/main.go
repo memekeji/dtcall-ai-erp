@@ -127,6 +127,7 @@ func main() {
 	meetingMinutesHandler := meetingminutes.NewHandler(
 		meetingminutes.NewMySQLStore(mysqlDB),
 		meetingminutes.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		meetingminutes.WithPreviewConfig(meetingminutes.PreviewConfig{Enabled: cfg.OnlyOfficeEnabled, PublicPath: cfg.OnlyOfficePublicPath, TokenSecret: cfg.DjangoSecretKey}),
 		meetingminutes.WithCurrentUser(func(request *http.Request) (int64, bool) {
 			session, ok := auth.SessionFromContext(request.Context())
 			return session.AdminID, ok

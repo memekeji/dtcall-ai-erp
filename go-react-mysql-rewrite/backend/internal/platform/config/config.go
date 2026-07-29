@@ -7,43 +7,47 @@ import (
 )
 
 type Config struct {
-	AppEnv              string
-	AppHost             string
-	AppPort             string
-	MySQLHost           string
-	MySQLPort           string
-	MySQLDatabase       string
-	MySQLUser           string
-	MySQLPassword       string
-	RedisHost           string
-	RedisPort           string
-	RedisPassword       string
-	RedisDB             int
-	DjangoSecretKey     string
-	SessionCookieSecure bool
-	MediaRoot           string
-	MediaURL            string
+	AppEnv               string
+	AppHost              string
+	AppPort              string
+	MySQLHost            string
+	MySQLPort            string
+	MySQLDatabase        string
+	MySQLUser            string
+	MySQLPassword        string
+	RedisHost            string
+	RedisPort            string
+	RedisPassword        string
+	RedisDB              int
+	DjangoSecretKey      string
+	SessionCookieSecure  bool
+	MediaRoot            string
+	MediaURL             string
+	OnlyOfficeEnabled    bool
+	OnlyOfficePublicPath string
 }
 
 func LoadFromEnv() Config {
 	appEnv := env("APP_ENV", "development")
 	return Config{
-		AppEnv:              appEnv,
-		AppHost:             env("APP_HOST", "127.0.0.1"),
-		AppPort:             env("APP_PORT", "8080"),
-		MySQLHost:           env("MYSQL_HOST", "127.0.0.1"),
-		MySQLPort:           env("MYSQL_PORT", "3306"),
-		MySQLDatabase:       env("MYSQL_DATABASE", "dtcall_rewrite"),
-		MySQLUser:           env("MYSQL_USER", "dtcall"),
-		MySQLPassword:       env("MYSQL_PASSWORD", ""),
-		RedisHost:           env("REDIS_HOST", "127.0.0.1"),
-		RedisPort:           env("REDIS_PORT", "6379"),
-		RedisPassword:       env("REDIS_PASSWORD", ""),
-		RedisDB:             envInt("REDIS_DB", 1),
-		DjangoSecretKey:     env("DJANGO_SECRET_KEY", ""),
-		SessionCookieSecure: envBool("SESSION_COOKIE_SECURE", appEnv == "production"),
-		MediaRoot:           env("MEDIA_ROOT", "media"),
-		MediaURL:            env("MEDIA_URL", "/media/"),
+		AppEnv:               appEnv,
+		AppHost:              env("APP_HOST", "127.0.0.1"),
+		AppPort:              env("APP_PORT", "8080"),
+		MySQLHost:            env("MYSQL_HOST", "127.0.0.1"),
+		MySQLPort:            env("MYSQL_PORT", "3306"),
+		MySQLDatabase:        env("MYSQL_DATABASE", "dtcall_rewrite"),
+		MySQLUser:            env("MYSQL_USER", "dtcall"),
+		MySQLPassword:        env("MYSQL_PASSWORD", ""),
+		RedisHost:            env("REDIS_HOST", "127.0.0.1"),
+		RedisPort:            env("REDIS_PORT", "6379"),
+		RedisPassword:        env("REDIS_PASSWORD", ""),
+		RedisDB:              envInt("REDIS_DB", 1),
+		DjangoSecretKey:      env("DJANGO_SECRET_KEY", ""),
+		SessionCookieSecure:  envBool("SESSION_COOKIE_SECURE", appEnv == "production"),
+		MediaRoot:            env("MEDIA_ROOT", "media"),
+		MediaURL:             env("MEDIA_URL", "/media/"),
+		OnlyOfficeEnabled:    envBool("ONLYOFFICE_ENABLED", false),
+		OnlyOfficePublicPath: env("ONLYOFFICE_PUBLIC_PATH", "/office/"),
 	}
 }
 
