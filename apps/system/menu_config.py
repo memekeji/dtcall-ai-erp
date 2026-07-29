@@ -910,50 +910,10 @@ system_menus = {
     1201: {
         "id": 1201,
         "title": "客户字段管理",
-        "src": "/customer/field/list/",
+        "src": "/customer/field-management/",
         "pid_id": 1187,
         "sort": 79,
         "status": 1
-    },
-    1202: {
-        "id": 1202,
-        "title": "客户来源",
-        "src": "/customer/source/list/",
-        "pid_id": 1187,
-        "sort": 80,
-        "status": 1
-    },
-    1203: {
-        "id": 1203,
-        "title": "客户等级",
-        "src": "/customer/grade/list/",
-        "pid_id": 1187,
-        "sort": 81,
-        "status": 1
-    },
-    1204: {
-        "id": 1204,
-        "title": "客户意向",
-        "src": "/customer/intent/list/",
-        "pid_id": 1187,
-        "sort": 82,
-        "status": 1
-    },
-    1205: {
-        "id": 1205,
-        "title": "跟进字段",
-        "src": "/customer/follow/field/list/",
-        "pid_id": 1187,
-        "sort": 83,
-        "status": 0
-    },
-    1206: {
-        "id": 1206,
-        "title": "订单字段",
-        "src": "/customer/order/field/list/",
-        "pid_id": 1187,
-        "sort": 84,
-        "status": 0
     },
     1207: {
         "id": 1207,
@@ -1686,7 +1646,14 @@ system_menus = {
         "pid_id": 1400,
         "sort": 4,
         "status": 1
-    }
+    },
+    12530: {"id": 12530, "title": "CRM工作台", "src": "/customer/crm/workbench/", "pid_id": 1187, "sort": 69, "status": 1},
+    12531: {"id": 12531, "title": "销售线索", "src": "/customer/crm/leads/", "pid_id": 1187, "sort": 70, "status": 1},
+    12532: {"id": 12532, "title": "商机管道", "src": "/customer/crm/opportunities/", "pid_id": 1187, "sort": 71, "status": 1},
+    12533: {"id": 12533, "title": "活动与任务", "src": "/customer/crm/activities-tasks/", "pid_id": 1187, "sort": 72, "status": 1},
+    12534: {"id": 12534, "title": "报价管理", "src": "/customer/crm/quotes/", "pid_id": 1187, "sort": 73, "status": 1},
+    12535: {"id": 12535, "title": "销售驾驶舱", "src": "/customer/crm/dashboard/", "pid_id": 1187, "sort": 74, "status": 1},
+    12536: {"id": 12536, "title": "销售预测", "src": "/customer/crm/forecast/", "pid_id": 1187, "sort": 75, "status": 1}
 }
 
 # 菜单树结构

@@ -35,6 +35,7 @@ urlpatterns = [
         'report/<int:pk>/view/',
         views.work_report_detail,
         name='work_report_detail'),
+    path('report/<int:pk>/ai-summary/', views.work_report_ai_summary, name='work_report_ai_summary'),
 
     # 个人笔记
     path('note/', views.note_list, name='note_list'),

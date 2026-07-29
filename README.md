@@ -52,7 +52,7 @@ DT企业智能管理系统深度集成了多种主流云存储服务，包括阿
 
 发票管理功能支持发票的开具、作废以及回款跟踪，与财务模块深度集成。拨号记录功能记录了每一次电话沟通的详情，支持通话状态追踪和拨打结果统计。自定义字段功能允许企业根据自身业务需求，在客户、跟进记录、订单等实体上添加自定义字段，灵活扩展系统能力。
 
-此外，系统还集成了天眼查等数据源的爬虫任务，支持自动获取潜在客户的企业信息，辅助销售团队快速了解客户背景，提高商机转化效率。
+此外，系统提供可插拔公开数据源采集架构，首期接入国家企业信用信息公示、ICP备案、公开招投标、公开招聘与企业官网等合法来源。受限来源只有在完成授权、限流与现场验证后才可启用，系统不会把未验证连接器标记为采集成功。
 
 ### 合同管理模块
 
@@ -128,9 +128,9 @@ AI聊天功能提供了智能对话能力，用户可与AI助手进行自然语�
 
 AI意图识别功能支持询价、比价、投诉、复购等多种客户意图的自动识别，帮助企业快速响应客户需求。AI情绪分析功能分析客户反馈的情绪倾向，为服务质量评估和客户关系管理提供数据支持。AI合规检查功能实现敏感词检测和内容合规审核，降低企业合规风险。AI自动触发功能支持基于条件的自动化行动触发，实现业务流程的智能化编排。A/B测试功能支持AI模型效果的对比测试，帮助企业选择最优的AI服务配置。
 
-### 蜘蛛爬虫模块
+### 公开数据采集模块
 
-蜘蛛爬虫模块提供了数据采集任务的管理能力，支持配置爬虫任务、定时执行、数据存储等功能。系统已集成天眼查等数据源的爬虫模板，可自动获取企业工商信息、股东信息、经营异常等数据，为客户开发和风险评估提供数据支撑。
+公开数据采集模块提供目标解析、来源编排、字段证据、企业合并、质量判定和公海入池闭环。每个字段保留来源网址、采集时间与证据状态；任务区分成功、无数据、来源不可用、限流、无效数据和失败，不使用演示数据填补真实采集结果。
 
 ### 工作流模块
 
@@ -322,7 +322,19 @@ ONLYOFFICE_CALLBACK_BASE_URL=https://erp.example.com
 }
 ```
 
-`docker-compose.yml` 已包含 `onlyoffice` 服务；手工 Linux 部署请参考：
+基础容器默认不启动 ONLYOFFICE：
+
+```bash
+docker compose up -d
+```
+
+启用 ONLYOFFICE 时，先设置 `ONLYOFFICE_JWT_SECRET`，再使用唯一的 override 命令：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d
+```
+
+ONLYOFFICE 仅绑定宿主机 `127.0.0.1`；手工 Linux 部署请参考：
 
 - [ONLYOFFICE Manual Linux Deployment](</E:/研发/dtcall/docs/deployment/onlyoffice-manual-linux.md>)
 - [Nginx Example](</E:/研发/dtcall/docs/deployment/onlyoffice-nginx.conf.example>)
@@ -344,7 +356,69 @@ python manage.py check_onlyoffice
 
 它会检查 iframe、回调域名、公共代理路径，以及可选的 ONLYOFFICE 服务连通性。
 
-生产环境必须启用HTTPS以确保数据传输安全，建议使用Let's Encrypt获取免费的SSL证书。还需要配置定期数据库备份策略，建议每日全量备份并保留最近30天的备份文件。此外，建议部署监控系统监控服务器资源使用情况和应用运行状态，及时发现和处理异常情况。
+### 自动获客与营销上线
+
+本地使用 `python manage.py runserver` 时会自动启动采集 Worker，确保页面创建的
+任务立即进入执行。可通过 `AUTO_START_ACQUISITION_WORKER=false` 关闭，轮询间隔由
+`ACQUISITION_WORKER_POLL_SECONDS` 控制，默认 5 秒。
+
+生产环境必须把采集和营销 Worker 作为独立常驻服务运行，不能放进
+Web 进程：
+
+```bash
+python manage.py run_acquisition_worker \
+  --poll-seconds ${ACQUISITION_WORKER_POLL_SECONDS:-5}
+python manage.py run_marketing_worker \
+  --poll-interval ${MARKETING_WORKER_POLL_SECONDS:-2}
+python manage.py run_knowledge_worker \
+  --poll-seconds ${KNOWLEDGE_WORKER_POLL_SECONDS:-2}
+```
+
+上线前生成独立的渠道凭证加密密钥，并通过密钥管理系统注入环境变量：
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+将输出写入 `MARKETING_CREDENTIAL_KEY`。轮换时递增
+`MARKETING_CREDENTIAL_KEY_VERSION`，旧密钥只放入
+`MARKETING_CREDENTIAL_PREVIOUS_KEYS` 用于解密历史凭证。日志、工单和
+截图中不得记录明文凭证。
+
+首次启用步骤：
+
+1. 逐项确认国家企业信用信息公示、ICP备案、招投标、招聘和企业官网的
+   使用条款、访问许可、域名白名单与限流策略；未确认的来源保持 disabled。
+2. 分别启动两个 Worker，执行 `check_acquisition_readiness --json` 和
+   `check_marketing_readiness --json`。没有近期成功记录或受控试发证据时，
+   `degraded`、`disabled` 和 `blocked` 都不得解释为成功。
+3. 在营销工作台配置渠道凭证，先做健康验证，再向内部测试地址受控试发。
+   只有服务商返回消息 ID 且 `last_live_test_at` 已记录后，渠道才为 ready。
+4. 配置服务商 HTTPS 回调地址和签名密钥，验证 accepted、delivered、
+   bounced、replied、unsubscribed、complained 事件均可审计且重复回调幂等。
+5. 创建最小受众活动，完成受众冻结、人工审批、启动、暂停和取消验收；
+   首个生产活动不得跳过审批。
+
+建议每天运行数据保留任务，先用 `--dry-run` 查看影响范围：
+
+```bash
+python manage.py purge_source_documents --dry-run
+python manage.py purge_source_documents
+python manage.py purge_marketing_payloads --dry-run
+python manage.py purge_marketing_payloads
+```
+
+来源正文默认保留 90 天，Webhook 原始 payload 默认保留 30 天。清理后仍会
+保留来源 URL、内容哈希、字段证据关系、服务商事件 ID、签名结果、处理状态和
+错误摘要。生产监控应告警 Worker 心跳过期、租约积压、来源熔断、渠道验证
+失败、Webhook 拒绝和活动失败率。回滚时先暂停活动并停止 Worker，再回滚 Web
+版本；不要删除受众快照、抑制名单、投递尝试或 Webhook 审计记录。
+
+自动备份调度器应至少每分钟调用一次 `python manage.py auto_backup`。命令会补跑最近到期槽并防止并发重复，备份文件原子发布且记录 SHA-256；下载和还原前会再次校验。生产还原必须先完成隔离恢复演练，再由系统管理员输入完整备份名称确认。PostgreSQL 部署需要 `pg_dump`、`pg_restore`、`createdb`、`dropdb` 与 `psql` 客户端。
+
+生产环境必须启用HTTPS以确保数据传输安全，建议使用Let's Encrypt获取免费的SSL证书。建议每日全量备份、保留至少30天并同步到独立存储，同时监控 Web、采集 Worker、营销 Worker、知识库 Worker、备份调度器、Redis、数据库和渠道回调。
+
+完整上线门禁与回测记录见 [商业化上线检查清单](docs/release/commercial-readiness-checklist.md)。
 
 ## 目录结构
 

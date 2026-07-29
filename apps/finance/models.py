@@ -97,6 +97,10 @@ class PaymentMethodChoices:
 class Expense(models.Model):
     """报销申请"""
 
+    approval = models.OneToOneField(
+        'approval.Approval', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='reimbursement_record', verbose_name='审批实例')
+
     code = models.CharField(max_length=100, default="", verbose_name="报销编码")
     subject_id = models.IntegerField(default=0, verbose_name="报销企业主体")
     admin_id = models.PositiveIntegerField(default=0, verbose_name="报销人ID")

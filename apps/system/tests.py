@@ -191,10 +191,20 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/setup/database/')
 
+    @patch('apps.system.views.database_setup_views.run_base_migrations')
+    @patch('apps.system.views.database_setup_views.apply_database_config')
+    @patch('apps.system.views.database_setup_views.save_database_environment')
+    @patch('apps.system.views.database_setup_views.test_database_config')
+    @patch('apps.system.views.database_setup_views.build_database_config')
     @patch('apps.system.views.database_setup_views.get_database_state')
     def test_setup_page_rejects_mismatched_admin_password_confirmation(
         self,
         mock_get_database_state,
+        mock_build_database_config,
+        mock_test_database_config,
+        mock_save_database_environment,
+        mock_apply_database_config,
+        mock_run_base_migrations,
     ):
         from apps.system.database_setup import DatabaseState
 
@@ -217,6 +227,11 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(get_user_model().objects.filter(username='bootstrap_admin').exists())
         self.assertContains(response, '管理员密码与确认密码不一致')
+        mock_build_database_config.assert_not_called()
+        mock_test_database_config.assert_not_called()
+        mock_save_database_environment.assert_not_called()
+        mock_apply_database_config.assert_not_called()
+        mock_run_base_migrations.assert_not_called()
 
 
 class DatabaseSetupConfigValidationTests(SimpleTestCase):
@@ -410,6 +425,25 @@ class MenuPermissionMappingTests(TestCase):
         for src, expected in cases.items():
             with self.subTest(src=src):
                 self.assertEqual(get_permission_from_src(src), expected)
+
+    def test_customer_field_management_uses_any_field_view_permission(self):
+        self.assertEqual(
+            get_permission_from_src('/customer/field-management/'),
+            (
+                'view_customer_field',
+                'view_customer_source',
+                'view_customer_grade',
+                'view_customer_intent',
+                'view_follow_field',
+                'view_order_field',
+            ),
+        )
+
+    def test_customer_field_menus_are_consolidated(self):
+        self.assertEqual(system_menus[1201]['title'], '客户字段管理')
+        self.assertEqual(system_menus[1201]['src'], '/customer/field-management/')
+        for menu_id in (1202, 1203, 1204, 1205, 1206):
+            self.assertNotIn(menu_id, system_menus)
 
     def test_root_permissions_exist_in_permission_config(self):
         permission_codes = set(get_all_permission_codenames())

@@ -1,0 +1,85 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% if lead %}编辑线索{% else %}新建线索{% endif %}</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #fff; color: #1f2937; }
+        .form-header { padding: 18px 22px 14px; border-bottom: 1px solid #e5e7eb; }
+        .form-header h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: 0; }
+        .lead-form { padding: 18px 22px 78px; }
+        .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+        .field-wide { grid-column: 1 / -1; }
+        .field label { display: block; margin-bottom: 7px; color: #374151; font-weight: 500; }
+        .field-error { min-height: 18px; margin-top: 5px; color: #b91c1c; font-size: 12px; }
+        .form-actions { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px; background: #fff; border-top: 1px solid #e5e7eb; }
+        .form-actions .layui-btn { margin: 0; border-radius: 4px; }
+        @media (max-width: 768px) {
+            .form-header, .lead-form { padding-left: 14px; padding-right: 14px; }
+            .form-grid { grid-template-columns: 1fr; }
+            .field-wide { grid-column: auto; }
+            .form-actions { padding: 10px 14px; }
+        }
+    </style>
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="/static/css/crm-workspace.css">
+</head>
+<body>
+<header class="form-header"><h1>{% if lead %}编辑线索{% else %}新建线索{% endif %}</h1></header>
+<form class="layui-form lead-form" method="post" id="leadForm" novalidate>
+    {% csrf_token %}
+    <div class="form-grid">
+        {% for field in form %}
+        <div class="field {% if field.name == 'company_name' or field.name == 'product_interest' %}field-wide{% endif %}">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            <div class="field-error" data-error-for="{{ field.name }}">{% for error in field.errors %}{{ error }}{% endfor %}</div>
+        </div>
+        {% endfor %}
+        <div class="field-error field-wide" data-error-for="__all__">{% for error in form.non_field_errors %}{{ error }}{% endfor %}</div>
+    </div>
+    <div class="form-actions">
+        <button class="layui-btn layui-btn-primary" type="button" id="cancelButton">取消</button>
+        <button class="layui-btn" type="submit"><i class="layui-icon layui-icon-ok"></i> 保存</button>
+    </div>
+</form>
+<script src="{% static 'layui/layui.js' %}"></script>
+<script>
+layui.use(['form', 'layer'], function () {
+    const form = layui.form;
+    const layer = layui.layer;
+    const leadForm = document.getElementById('leadForm');
+    function closeWindow() {
+        const index = parent.layer ? parent.layer.getFrameIndex(window.name) : null;
+        if (index !== null && index !== undefined) parent.layer.close(index);
+    }
+    document.getElementById('cancelButton').addEventListener('click', closeWindow);
+    leadForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        document.querySelectorAll('[data-error-for]').forEach(function (node) { node.textContent = ''; });
+        const response = await fetch(window.location.href, {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: new FormData(leadForm)
+        });
+        const payload = await response.json();
+        if (!response.ok) {
+            Object.entries(payload.errors || {}).forEach(function (entry) {
+                const target = document.querySelector('[data-error-for="' + entry[0] + '"]');
+                if (target) target.textContent = entry[1].join('；');
+            });
+            return layer.msg(payload.message || '保存失败');
+        }
+        layer.msg(payload.message);
+        if (parent.layui && parent.layui.table) parent.layui.table.reload('leadTable');
+        window.setTimeout(closeWindow, 450);
+    });
+    form.render();
+});
+</script>
+</body>
+</html>

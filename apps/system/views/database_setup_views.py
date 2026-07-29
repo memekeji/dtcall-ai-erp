@@ -15,6 +15,7 @@ from apps.system.database_setup import (
     run_base_migrations,
     save_database_environment,
     test_database_config,
+    validate_initial_admin_input,
 )
 
 
@@ -38,6 +39,7 @@ def database_setup_view(request):
         values = _posted_values(request)
         context['values'] = values
         try:
+            validate_initial_admin_input(values)
             config = build_database_config(values)
             test_database_config(config)
             save_database_environment(values)

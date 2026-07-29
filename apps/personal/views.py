@@ -10,7 +10,7 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import FileResponse, JsonResponse, HttpResponse
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 from datetime import datetime, timedelta
 from docx import Document
 from docx.shared import Inches, Pt
@@ -122,7 +122,9 @@ def work_report_list(request):
     search = request.GET.get('search', '')
     report_type = request.GET.get('report_type', '')
 
-    reports = WorkReport.objects.filter(user=request.user)
+    reports = WorkReport.objects.filter(
+        Q(user=request.user) | Q(recipient_users=request.user) | Q(cc_users=request.user)
+    ).distinct()
 
     if search:
         reports = reports.filter(title__icontains=search)
@@ -158,18 +160,24 @@ def work_report_form(request, pk=None):
         if form.is_valid():
             report = form.save(commit=False)
             report.user = request.user
-            report.department = request.user.department
+            report.department_id = getattr(request.user, 'did', 0) or None
 
             # 处理提交状态
-            if 'submit' in request.POST:
-                report.is_submitted = True
-                report.submitted_at = timezone.now()
-
             report.save()
 
             # 处理接收人
             recipient_ids = request.POST.getlist('recipient_users')
-            report.recipient_users.set(recipient_ids)
+            cc_ids = request.POST.getlist('cc_users')
+            if 'submit' in request.POST:
+                from .services.report_workflow import submit_report
+                try:
+                    submit_report(report, request.user, reviewer_ids=recipient_ids, cc_user_ids=cc_ids)
+                except ValueError as exc:
+                    form.add_error('recipient_users', str(exc))
+                    return render(request, 'personal/report/form.html', {'form': form, 'report': report})
+            else:
+                report.recipient_users.set(recipient_ids)
+                report.cc_users.set(cc_ids)
 
             messages.success(request, '工作汇报保存成功！')
             return redirect('personal:work_report_list')
@@ -470,9 +478,24 @@ def work_report_delete(request, pk):
 @login_required
 def work_report_detail(request, pk):
     """工作汇报详情"""
-    report = get_object_or_404(WorkReport, pk=pk, user=request.user)
+    report = get_object_or_404(WorkReport, pk=pk)
+    if not report.is_visible_to(request.user):
+        from django.http import HttpResponseForbidden
+        return HttpResponseForbidden('无权查看该工作汇报')
     context = {'report': report}
     return render(request, 'personal/report/detail.html', context)
+
+
+@login_required
+@require_POST
+def work_report_ai_summary(request, pk):
+    report = get_object_or_404(WorkReport, pk=pk)
+    try:
+        from .services.report_summary import generate_report_summary
+        task = generate_report_summary(report, request.user)
+        return JsonResponse({'success': True, 'summary': task.result['summary'], 'task_id': task.pk})
+    except (PermissionError, ValueError) as exc:
+        return JsonResponse({'success': False, 'message': str(exc)}, status=400)
 
 
 @login_required

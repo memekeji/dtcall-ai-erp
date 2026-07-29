@@ -1,7 +1,24 @@
 from django.shortcuts import redirect
 from django.http import JsonResponse
 from django.contrib import messages
+from django.core.cache import cache
+from types import SimpleNamespace
 from apps.user.models import SystemModule
+
+
+MODULE_CACHE_VERSION_KEY = 'module_access_cache_version'
+MODULE_CACHE_TIMEOUT = 5 * 60
+
+
+def _cache_module_state(cache_key, module):
+    state = {
+        'pk': module.pk,
+        'name': module.name,
+        'code': module.code,
+        'is_active': module.is_active,
+    }
+    cache.set(cache_key, state, MODULE_CACHE_TIMEOUT)
+    return SimpleNamespace(**state)
 
 
 def get_module_from_request(request):
@@ -25,14 +42,22 @@ def get_module_from_request(request):
     # 查找对应的模块
     try:
         # 首先尝试完全匹配code（不考虑is_active，后面统一检查）
+        version = cache.get(MODULE_CACHE_VERSION_KEY, 1)
+        cache_key = f'module_access_state_v{version}_{app}'
+        cached = cache.get(cache_key)
+        if cached:
+            if cached.get('missing'):
+                return None
+            return SimpleNamespace(**cached)
+
         module = SystemModule.objects.filter(code=app).first()
         if module:
-            return module
+            return _cache_module_state(cache_key, module)
 
         # 尝试匹配name
         module = SystemModule.objects.filter(name__icontains=app).first()
         if module:
-            return module
+            return _cache_module_state(cache_key, module)
 
         # 处理子路径
         if len(parts) >= 2:
@@ -40,7 +65,7 @@ def get_module_from_request(request):
             full_code = f"{app}_{sub_module}" or f"{app}.{sub_module}"
             module = SystemModule.objects.filter(code=full_code).first()
             if module:
-                return module
+                return _cache_module_state(cache_key, module)
 
             # 尝试匹配name包含子模块
             from django.db.models import Q
@@ -48,10 +73,14 @@ def get_module_from_request(request):
                 Q(name__icontains=app) | Q(name__icontains=sub_module)
             ).first()
             if module:
-                return module
+                return _cache_module_state(cache_key, module)
     except Exception:
         pass
 
+    try:
+        cache.set(cache_key, {'missing': True}, MODULE_CACHE_TIMEOUT)
+    except UnboundLocalError:
+        pass
     return None
 
 

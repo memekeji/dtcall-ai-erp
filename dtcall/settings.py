@@ -13,7 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 import sys
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlparse, urlunparse
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -67,6 +67,15 @@ def _env_list(name, default=None):
     return [item.strip() for item in value.split(',') if item.strip()]
 
 
+def _resolve_secret_key(value):
+    secret_key = (value or '').strip()
+    if not secret_key:
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY must be set for every Django process'
+        )
+    return secret_key
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -75,12 +84,7 @@ DEBUG = _env_bool('DEBUG', True)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # 使用环境变量存储 SECRET_KEY，生产环境必须设置此环境变量
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '').strip()
-if not SECRET_KEY:
-    if DEBUG:
-        SECRET_KEY = 'django-insecure-fallback-key-for-development-only'
-    else:
-        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DEBUG=False')
+SECRET_KEY = _resolve_secret_key(os.environ.get('DJANGO_SECRET_KEY'))
 
 # 域名和网络配置
 # 允许访问的主机名/IP列表
@@ -138,7 +142,21 @@ X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'SAMEORIGIN' if DEBUG else '
 ONLYOFFICE_ENABLED = _env_bool('ONLYOFFICE_ENABLED', False)
 ONLYOFFICE_SERVER_URL = os.environ.get('ONLYOFFICE_SERVER_URL', '').strip()
 ONLYOFFICE_PUBLIC_PATH = os.environ.get('ONLYOFFICE_PUBLIC_PATH', '/office/').strip() or '/office/'
-ONLYOFFICE_JWT_SECRET = os.environ.get('ONLYOFFICE_JWT_SECRET', '').strip()
+
+
+def _resolve_onlyoffice_jwt_secret(enabled, value):
+    secret = (value or '').strip()
+    if enabled and not secret:
+        raise ImproperlyConfigured(
+            'ONLYOFFICE_JWT_SECRET must be set when ONLYOFFICE_ENABLED=True'
+        )
+    return secret
+
+
+ONLYOFFICE_JWT_SECRET = _resolve_onlyoffice_jwt_secret(
+    ONLYOFFICE_ENABLED,
+    os.environ.get('ONLYOFFICE_JWT_SECRET'),
+)
 ONLYOFFICE_JWT_HEADER = os.environ.get('ONLYOFFICE_JWT_HEADER', 'Authorization').strip() or 'Authorization'
 ONLYOFFICE_VERIFY_SSL = _env_bool('ONLYOFFICE_VERIFY_SSL', not DEBUG)
 ONLYOFFICE_CALLBACK_BASE_URL = os.environ.get('ONLYOFFICE_CALLBACK_BASE_URL', '').strip()
@@ -154,12 +172,14 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'channels',
+    'django_celery_beat',
     'captcha',
     'rest_framework',
     'rest_framework_simplejwt',
     'django_filters',
     'apps.user.apps.UserConfig',
     'apps.customer',
+    'apps.crm.apps.CrmConfig',
     'apps.finance',
     'apps.payroll.apps.PayrollConfig',
     'apps.common',
@@ -175,6 +195,7 @@ INSTALLED_APPS = [
     'apps.approval',
     'apps.message',
     'apps.spider',
+    'apps.marketing.apps.MarketingConfig',
     'apps.disk',
     'apps.system.apps.SystemConfig',
     'apps.personal',
@@ -202,12 +223,14 @@ CAPTCHA_BACKGROUND_COLOR = '#FFFFFF'  # 白色背景
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'apps.system.middleware.session_middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
+    'apps.system.middleware.module_access_middleware.ModuleAccessMiddleware',
     'apps.system.middleware.data_permission_middleware.DataPermissionMiddleware',
     'apps.system.middleware.permission_middleware.PermissionMiddleware',
     'apps.system.middleware.operation_log_middleware.OperationLogMiddleware',
@@ -242,15 +265,127 @@ TEMPLATES = [
 REDIS_HOST = os.environ.get('REDIS_HOST', '').strip()
 REDIS_PORT = os.environ.get('REDIS_PORT', '6379').strip()
 REDIS_PASSWORD = os.environ.get('REDIS_PASSWORD', '').strip()
-if REDIS_HOST:
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+REDIS_SCHEME = os.environ.get('REDIS_SCHEME', 'redis').strip() or 'redis'
+REDIS_USERNAME = os.environ.get('REDIS_USERNAME', '').strip()
+REDIS_QUERY = os.environ.get('REDIS_QUERY', '').strip()
+
+
+def _redis_is_configured(host=None, url=None):
+    configured_host = REDIS_HOST if host is None else host
+    configured_url = REDIS_URL if url is None else url
+    return bool((configured_host or '').strip() or (configured_url or '').strip())
+
+
+def _build_redis_url(
+    host,
+    port,
+    password,
+    database,
+    scheme='redis',
+    username='',
+    query='',
+):
+    auth = quote(username, safe='') if username else ''
+    if password:
+        auth += f':{quote(password, safe="")}'
+    if auth:
+        auth += '@'
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    return urlunparse(
+        (scheme, f'{auth}{host}:{port}', f'/{database}', '', query, '')
+    )
+
+
+def _redis_service_urls(
+    host=None,
+    port=None,
+    password=None,
+    scheme=None,
+    username=None,
+    query=None,
+):
+    explicit_components = any(
+        value is not None
+        for value in (host, port, password, scheme, username, query)
+    )
+    parsed = urlparse(REDIS_URL) if REDIS_URL and not explicit_components else None
+    host = host if host is not None else REDIS_HOST or 'redis'
+    port = str(port if port is not None else REDIS_PORT)
+    password = REDIS_PASSWORD if password is None else password
+    scheme = scheme if scheme is not None else REDIS_SCHEME
+    username = REDIS_USERNAME if username is None else username
+    query = query if query is not None else REDIS_QUERY
+
+    if parsed and parsed.scheme in ('redis', 'rediss'):
+        host = parsed.hostname or host
+        port = str(parsed.port or port)
+        scheme = parsed.scheme
+        username = unquote(parsed.username or '')
+        if not password:
+            password = unquote(parsed.password or '')
+        query = parsed.query
+
+    return {
+        'cache': _build_redis_url(
+            host, port, password, 1, scheme, username, query
+        ),
+        'channels': _build_redis_url(
+            host, port, password, 2, scheme, username, query
+        ),
+        'celery': _build_redis_url(
+            host, port, password, 3, scheme, username, query
+        ),
+        'results': _build_redis_url(
+            host, port, password, 4, scheme, username, query
+        ),
+    }
+
+
+def _redis_url(database):
+    key = {1: 'cache', 2: 'channels', 3: 'celery', 4: 'results'}.get(database)
+    if key:
+        return _redis_service_urls()[key]
+    return _build_redis_url(
+        REDIS_HOST or 'redis', REDIS_PORT, REDIS_PASSWORD, database,
+        REDIS_SCHEME, REDIS_USERNAME, REDIS_QUERY,
+    )
+
+
+def _celery_redis_url(name, database):
+    configured = os.environ.get(name, '').strip()
+    if not configured:
+        return _redis_url(database)
+
+    parsed = urlparse(configured)
+    if parsed.scheme not in ('redis', 'rediss') or not REDIS_PASSWORD:
+        if parsed.scheme not in ('redis', 'rediss'):
+            return configured
+
+    configured_database = parsed.path.lstrip('/') or str(database)
+    return _build_redis_url(
+        parsed.hostname or REDIS_HOST or 'redis',
+        str(parsed.port or REDIS_PORT),
+        REDIS_PASSWORD or unquote(parsed.password or ''),
+        configured_database,
+        parsed.scheme,
+        unquote(parsed.username or ''),
+        parsed.query,
+    )
+
+
+CELERY_BROKER_URL = _celery_redis_url('CELERY_BROKER_URL', 3)
+CELERY_RESULT_BACKEND = _celery_redis_url('CELERY_RESULT_BACKEND', 4)
+
+if _redis_is_configured():
     try:
         import channels_redis  # noqa: F401
-        _redis_auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
         CHANNEL_LAYERS = {
             "default": {
                 "BACKEND": "channels_redis.core.RedisChannelLayer",
                 "CONFIG": {
-                    "hosts": [f"redis://{_redis_auth}{REDIS_HOST}:{REDIS_PORT}/2"],
+                    "hosts": [_redis_service_urls()['channels']],
                 },
             },
         }
@@ -267,12 +402,11 @@ else:
         },
     }
 
-if REDIS_HOST:
-    _redis_auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
+if _redis_is_configured():
     CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
-            "LOCATION": f"redis://{_redis_auth}{REDIS_HOST}:{REDIS_PORT}/1",
+            "LOCATION": _redis_service_urls()['cache'],
             "TIMEOUT": 300,
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
@@ -481,6 +615,9 @@ USE_I18N = True
 
 USE_TZ = False
 
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = False
+
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
@@ -488,6 +625,15 @@ USE_TZ = False
 STATIC_URL = '/static/'
 STATICFILES_DIRS = [os.path.join(BASE_DIR, 'static')]
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+WHITENOISE_MANIFEST_STRICT = False
 
 # Media files (User uploaded files)
 MEDIA_URL = '/media/'

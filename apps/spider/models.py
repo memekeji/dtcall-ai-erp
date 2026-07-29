@@ -1,12 +1,22 @@
 import hashlib
 from urllib.parse import urlsplit, urlunsplit
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.functions import Length, Trim
 from django.db.models.lookups import GreaterThan
 from django.utils import timezone
+
+
+def validate_public_source_url(value, *, allow_blank=False):
+    rendered = str(value or "").strip()
+    if not rendered and allow_blank:
+        return
+    parsed = urlsplit(rendered)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValidationError("公开来源 URL 必须使用 http 或 https 协议。")
 
 
 class Company(models.Model):
@@ -99,6 +109,14 @@ class AcquisitionTask(TimestampedModel):
     target_count = models.PositiveIntegerField(default=100, verbose_name="期望数量")
     target_spec = models.JSONField(default=dict, blank=True, verbose_name="目标条件")
     source_config = models.JSONField(default=dict, blank=True, verbose_name="来源配置")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="acquisition_tasks",
+        verbose_name="创建人",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -254,6 +272,35 @@ class AcquisitionStep(TimestampedModel):
         ]
 
 
+class SourceCircuitState(TimestampedModel):
+    class State(models.TextChoices):
+        CLOSED = "closed", "关闭"
+        OPEN = "open", "打开"
+
+    source_key = models.CharField(
+        max_length=100,
+        unique=True,
+        verbose_name="来源标识",
+    )
+    failures = models.PositiveIntegerField(default=0, verbose_name="连续失败次数")
+    state = models.CharField(
+        max_length=20,
+        choices=State.choices,
+        default=State.CLOSED,
+        verbose_name="熔断状态",
+    )
+    open_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="熔断结束时间",
+    )
+    last_error = models.TextField(blank=True, verbose_name="最近错误")
+
+    class Meta:
+        verbose_name = "采集来源熔断状态"
+        verbose_name_plural = verbose_name
+
+
 class SourceDocument(TimestampedModel):
     class Status(models.TextChoices):
         FETCHED = "fetched", "已获取"
@@ -338,6 +385,7 @@ class SourceDocument(TimestampedModel):
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     def save(self, *args, **kwargs):
+        validate_public_source_url(self.source_url)
         self.identity_hash = self.build_identity_hash()
         if kwargs.get("update_fields") is not None:
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {
@@ -623,6 +671,7 @@ class EnterpriseRecord(TimestampedModel):
         ]
 
     def save(self, *args, **kwargs):
+        validate_public_source_url(self.source_url, allow_blank=True)
         normalized_key = (self.source_record_key or "").strip()
         self.source_record_key = normalized_key or None
         if kwargs.get("update_fields") is not None:

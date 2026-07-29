@@ -2652,3 +2652,52 @@ class CustomerAutoCreateOptionTests(TestCase):
         self.assertEqual(payload['status'], 'success')
         self.assertEqual(CustomerContract.objects.filter(customer=customer, auto_generated=True).count(), 1)
         self.assertEqual(Project.objects.filter(customer=customer, auto_generated=True).count(), 1)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerFieldManagementViewTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='field-management-user',
+            email='field-management@example.com',
+            password='password123',
+            name='字段管理测试员',
+        )
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        self.client.force_login(self.user)
+
+    def test_unified_page_renders_all_tabs_and_activates_requested_tab(self):
+        response = self.client.get(
+            reverse('customer:customer_field_management'),
+            {'tab': 'order-field'},
+        )
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        for tab_id, title, url_name in (
+                ('customer-field', '客户字段', 'customer:customer_field_list'),
+                ('customer-source', '客户来源', 'customer:customer_source_list'),
+                ('customer-grade', '客户等级', 'customer:customer_grade_list'),
+                ('customer-intent', '客户意向', 'customer:customer_intent_list'),
+                ('follow-field', '跟进字段', 'customer:follow_field_list'),
+                ('order-field', '订单字段', 'customer:order_field_list')):
+            self.assertIn(f'data-tab-id="{tab_id}"', content)
+            self.assertIn(title, content)
+            self.assertIn(f'data-url="{reverse(url_name)}"', content)
+        self.assertIn('data-tab-id="order-field"', content)
+        self.assertIn('src="/customer/order/field/list/"', content)
+
+    def test_original_field_pages_remain_available(self):
+        for url_name in (
+                'customer:customer_field_list',
+                'customer:customer_source_list',
+                'customer:customer_grade_list',
+                'customer:customer_intent_list',
+                'customer:follow_field_list',
+                'customer:order_field_list'):
+            with self.subTest(url_name=url_name):
+                self.assertEqual(
+                    self.client.get(reverse(url_name)).status_code,
+                    200,
+                )

@@ -1,0 +1,236 @@
+import json
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from django.core.exceptions import PermissionDenied
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.contract.models import Contract
+from apps.department.models import Department
+from apps.finance.models import Expense, Income
+from apps.home.dashboard_metrics import (
+    build_finance_metrics,
+    build_production_metrics,
+    resolve_dashboard_filters,
+)
+from apps.production.models import ProductionPlan, ProductionProcedure, ProductionTask
+from apps.user.models import Admin
+
+
+class DashboardFilterTests(TestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = Admin.objects.create_user(
+            username="bi-user",
+            password="test-pass-123",
+            did=10,
+            auth_dids="10,11",
+        )
+
+    def test_rejects_department_outside_user_scope(self):
+        request = self.factory.get("/dashboard/finance/", {"department": "99"})
+        request.user = self.user
+
+        with self.assertRaises(PermissionDenied):
+            resolve_dashboard_filters(request)
+
+    def test_parses_inclusive_date_range_and_allowed_department(self):
+        request = self.factory.get(
+            "/dashboard/finance/",
+            {
+                "start_date": "2026-07-01",
+                "end_date": "2026-07-15",
+                "department": "11",
+            },
+        )
+        request.user = self.user
+
+        filters = resolve_dashboard_filters(request)
+
+        self.assertEqual(filters.start.date().isoformat(), "2026-07-01")
+        self.assertEqual(filters.end.date().isoformat(), "2026-07-16")
+        self.assertEqual(filters.department_id, 11)
+
+
+class FinanceDashboardMetricTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-bi-user",
+            password="test-pass-123",
+            did=10,
+            auth_dids="10",
+        )
+        self.factory = RequestFactory()
+
+    def _filters(self):
+        request = self.factory.get(
+            "/dashboard/finance/",
+            {"start_date": "2026-07-01", "end_date": "2026-07-31"},
+        )
+        request.user = self.user
+        return resolve_dashboard_filters(request)
+
+    def test_metrics_apply_date_and_department_scope_without_invented_profit(self):
+        inside = Contract.objects.create(
+            code="BI-IN",
+            name="范围内合同",
+            customer="客户甲",
+            cost=Decimal("1200"),
+            did=10,
+            admin_id=self.user.pk,
+            check_status=2,
+        )
+        outside = Contract.objects.create(
+            code="BI-OUT",
+            name="范围外合同",
+            customer="客户乙",
+            cost=Decimal("9000"),
+            did=99,
+            admin_id=999,
+            check_status=2,
+        )
+        Contract.objects.filter(pk__in=[inside.pk, outside.pk]).update(
+            create_time=datetime(2026, 7, 10)
+        )
+        Expense.objects.create(
+            code="EXP-IN",
+            admin_id=self.user.pk,
+            did=10,
+            cost=Decimal("200"),
+            create_time=int(datetime(2026, 7, 11).timestamp()),
+        )
+        Income.objects.create(
+            invoice_id=0,
+            amount=Decimal("5000"),
+            income_date=timezone.now(),
+            create_time=int(datetime(2026, 6, 20).timestamp()),
+        )
+
+        metrics = build_finance_metrics(self.user, self._filters())
+
+        self.assertEqual(metrics["revenue"], 1200.0)
+        self.assertEqual(metrics["expense"], 200.0)
+        self.assertEqual(metrics["net_cash_flow"], 1000.0)
+        self.assertIsNone(metrics["gross_profit"])
+        self.assertTrue(metrics["has_data"])
+
+    def test_empty_range_reports_empty_state(self):
+        metrics = build_finance_metrics(self.user, self._filters())
+
+        self.assertFalse(metrics["has_data"])
+        self.assertEqual(json.loads(metrics["income_expense_trend"]["income"]), [0.0])
+
+
+class ProductionDashboardMetricTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="production-bi-user",
+            password="test-pass-123",
+            did=20,
+            auth_dids="20",
+        )
+        self.department = Department.objects.create(name="制造中心")
+        self.user.did = self.department.pk
+        self.user.auth_dids = str(self.department.pk)
+        self.user.save(update_fields=["did", "auth_dids"])
+        self.factory = RequestFactory()
+
+    def test_quality_rates_are_calculated_from_real_task_quantities(self):
+        now = timezone.now()
+        procedure = ProductionProcedure.objects.create(
+            name="装配",
+            code="PROC-BI",
+            department=self.department,
+            creator=self.user,
+        )
+        plan = ProductionPlan.objects.create(
+            name="七月计划",
+            code="PLAN-BI",
+            quantity=100,
+            unit="件",
+            plan_start_date=now.date(),
+            plan_end_date=(now + timedelta(days=5)).date(),
+            department=self.department,
+            manager=self.user,
+            creator=self.user,
+            status=3,
+        )
+        ProductionTask.objects.create(
+            plan=plan,
+            name="装配任务",
+            code="TASK-BI",
+            procedure=procedure,
+            quantity=100,
+            completed_quantity=80,
+            qualified_quantity=76,
+            defective_quantity=4,
+            plan_start_time=now,
+            plan_end_time=now + timedelta(days=2),
+            actual_start_time=now,
+            assignee=self.user,
+            creator=self.user,
+            status=2,
+        )
+        request = self.factory.get(
+            "/dashboard/production/",
+            {
+                "start_date": now.date().isoformat(),
+                "end_date": now.date().isoformat(),
+                "department": str(self.department.pk),
+            },
+        )
+        request.user = self.user
+
+        metrics = build_production_metrics(
+            self.user,
+            resolve_dashboard_filters(request),
+        )
+
+        self.assertEqual(metrics["production_efficiency"], 80.0)
+        self.assertEqual(metrics["pass_rate"], 95.0)
+        self.assertEqual(metrics["scrap_rate"], 5.0)
+        self.assertIsNone(metrics["rework_rate"])
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "dashboard-presentation-tests",
+        }
+    },
+    SESSION_ENGINE="django.contrib.sessions.backends.db",
+)
+class DashboardPresentationTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="dashboard-presentation",
+            password="test-pass-123",
+            is_superuser=True,
+        )
+        self.client.force_login(self.user)
+
+    def test_all_screens_use_shared_bi_shell_filters_and_empty_state(self):
+        for route_name in (
+            "home:dashboard",
+            "home:finance_dashboard",
+            "home:business_dashboard",
+            "home:production_dashboard",
+        ):
+            with self.subTest(route_name=route_name):
+                response = self.client.get(reverse(route_name))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "css/bi-dashboard.css")
+                self.assertContains(response, "data-bi-shell")
+                self.assertContains(response, "data-bi-filter")
+                self.assertContains(response, "data-empty-state")
+
+    def test_dashboard_switches_all_four_screens_without_page_navigation(self):
+        response = self.client.get(reverse("home:dashboard"))
+        content = response.content.decode()
+
+        self.assertIn("activateDashboard", content)
+        self.assertNotIn("window.location.href = tab.href", content)
+        self.assertEqual(content.count("data-dashboard-panel="), 4)

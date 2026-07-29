@@ -20,6 +20,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
+	"dtcall-rewrite/backend/internal/modules/diskcore"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
@@ -28,6 +29,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorystockin"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
@@ -40,6 +42,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
@@ -198,6 +201,18 @@ func main() {
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
 	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
 	inventoryLedgerHandler := inventoryledger.NewHandler(inventoryledger.NewMySQLStore(mysqlDB))
+	stockInHandler := inventorystockin.NewHandler(inventorystockin.NewMySQLStore(mysqlDB), inventorystockin.WithActor(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	diskHandler := diskcore.NewHandler(diskcore.NewMySQLStore(mysqlDB), diskcore.WithCurrentUser(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	productionTaskHandler := productiontask.NewHandler(productiontask.NewMySQLStore(mysqlDB), productiontask.WithCurrentUser(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}), productiontask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
@@ -288,6 +303,9 @@ func main() {
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
 			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
+			httpserver.WithInventoryStockInHandler(stockInHandler),
+			httpserver.WithDiskHandler(diskHandler),
+			httpserver.WithProductionTaskHandler(productionTaskHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),

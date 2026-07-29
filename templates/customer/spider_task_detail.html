@@ -1,0 +1,228 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ task.name }}</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f4f6f8; color: #1f2937; }
+        .detail-shell { padding: 20px; }
+        .detail-header { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 18px; }
+        .back-button { width: 34px; height: 34px; padding: 0; border: 1px solid #d1d5db; border-radius: 4px; background: #fff; cursor: pointer; }
+        .detail-title { min-width: 0; flex: 1; }
+        .detail-title h1 { margin: 0; font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
+        .detail-title p { margin: 6px 0 0; color: #64748b; overflow-wrap: anywhere; }
+        .header-actions { display: flex; gap: 8px; }
+        .header-actions .is-hidden { display: none !important; }
+        .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; margin-bottom: 18px; }
+        .metric { min-width: 0; padding: 16px; border-right: 1px solid #e5e7eb; }
+        .metric:last-child { border-right: 0; }
+        .metric-label { color: #64748b; font-size: 12px; }
+        .metric-value { margin-top: 5px; font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+        .section { margin-bottom: 18px; }
+        .section h2 { margin: 0 0 10px; font-size: 16px; }
+        .table-wrap { overflow-x: auto; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; }
+        table { width: 100%; min-width: 760px; border-collapse: collapse; table-layout: fixed; }
+        th, td { padding: 11px 12px; border-bottom: 1px solid #edf0f2; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+        th { background: #f8fafc; color: #475569; font-size: 13px; }
+        tr:last-child td { border-bottom: 0; }
+        .status { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #e5e7eb; font-size: 12px; }
+        .error-summary { display: none; padding: 12px 14px; border-left: 3px solid #dc2626; background: #fff; color: #991b1b; white-space: pre-wrap; }
+        .error-summary.is-visible { display: block; }
+        .guidance { display: none; margin-bottom: 18px; padding: 14px 16px; border: 1px solid #f2d7a0; border-left: 3px solid #d69e2e; border-radius: 4px; background: #fffaf0; }
+        .guidance.is-visible { display: block; }
+        .guidance h2 { margin: 0 0 8px; font-size: 15px; color: #7c5b16; }
+        .guidance ul { margin: 0; padding-left: 20px; color: #6b5524; }
+        .readiness-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #e8eef5; color: #334155; font-size: 12px; }
+        @media (max-width: 800px) {
+            .detail-shell { padding: 12px; }
+            .detail-header { flex-wrap: wrap; }
+            .header-actions { width: 100%; justify-content: flex-end; }
+            .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .metric { border-bottom: 1px solid #e5e7eb; }
+        }
+    </style>
+</head>
+<body>
+    {% csrf_token %}
+    <main class="detail-shell" id="task-detail-root">
+        <header class="detail-header">
+            <button class="back-button" type="button" title="返回" onclick="window.location.href='{% url 'spider:task_list' %}'">
+                <i class="layui-icon layui-icon-left"></i>
+            </button>
+            <div class="detail-title">
+                <h1 id="task-name">{{ task.name }}</h1>
+                <p id="task-target">{{ task.target_description }}</p>
+            </div>
+            <div class="header-actions">
+                <button class="layui-btn layui-btn-danger" id="cancel-button" {% if not task_data.can_cancel %}hidden{% endif %}>
+                    <i class="layui-icon layui-icon-pause"></i> 取消
+                </button>
+                <button class="layui-btn{% if not task_data.can_retry %} is-hidden{% endif %}" id="retry-button" {% if not task_data.can_retry %}hidden style="display: none !important;"{% endif %}>
+                    <i class="layui-icon layui-icon-refresh"></i> 重试
+                </button>
+            </div>
+        </header>
+
+        <section class="metrics" aria-label="任务指标">
+            <div class="metric"><div class="metric-label">状态</div><div class="metric-value" id="metric-status">{{ task_data.status_display }}</div></div>
+            <div class="metric"><div class="metric-label">已采集</div><div class="metric-value" id="metric-documents">{{ task_data.progress.documents }}</div></div>
+            <div class="metric"><div class="metric-label">达标企业</div><div class="metric-value" id="metric-qualified">{{ task_data.qualified_count }}</div></div>
+            <div class="metric"><div class="metric-label">入池企业</div><div class="metric-value" id="metric-imported">{{ task_data.imported_count }}</div></div>
+            <div class="metric"><div class="metric-label">联系人覆盖率</div><div class="metric-value" id="metric-coverage">{% widthratio task_data.contact_coverage.rate 1 100 %}%</div></div>
+        </section>
+
+        <section class="guidance" id="fallback-guidance">
+            <h2>下一步建议</h2>
+            <ul id="fallback-list"></ul>
+        </section>
+
+        <section class="section">
+            <h2>来源步骤</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>来源</th><th>运行状态</th><th>采集结果</th><th>尝试次数</th><th>处理量</th><th>下次运行</th><th>处理建议</th><th>错误</th></tr></thead>
+                    <tbody id="step-rows">
+                        {% for step in task_data.steps %}
+                        <tr>
+                            <td>{{ step.source_key }}</td><td><span class="status">{{ step.status_display }}</span></td><td>{{ step.outcome_display }}</td><td>{{ step.attempt }}</td><td>{{ step.stats.processed|default:0 }}</td><td>{{ step.next_run_at|default:'-' }}</td><td>{{ step.suggestion|default:'-' }}</td><td>{{ step.error|default:'-' }}</td>
+                        </tr>
+                        {% empty %}<tr><td colspan="8">等待 Worker 领取任务</td></tr>{% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="section">
+            <h2>来源状态 <span class="readiness-badge" id="readiness-status">尚未检查</span></h2>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>来源</th><th>熔断状态</th><th>连续失败</th><th>恢复时间</th><th>最近错误</th></tr></thead>
+                    <tbody id="source-rows"><tr><td colspan="5">暂无熔断记录</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <div class="error-summary" id="error-summary"></div>
+    </main>
+    {{ task_data|json_script:"initial-task-data" }}
+    <script src="{% static 'layui/layui.js' %}"></script>
+    <script>
+        layui.use(['layer'], function () {
+            const layer = layui.layer;
+            const statusUrl = '{% url "spider:task_status" task.pk %}';
+            const cancelUrl = '{% url "spider:task_cancel" task.pk %}';
+            const retryUrl = '{% url "spider:task_retry" task.pk %}';
+            const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+
+            function cell(text) {
+                const td = document.createElement('td');
+                td.textContent = text === null || text === undefined || text === '' ? '-' : text;
+                return td;
+            }
+
+            function renderSteps(steps) {
+                const body = document.getElementById('step-rows');
+                body.replaceChildren();
+                if (!steps.length) {
+                    const row = document.createElement('tr');
+                    const empty = cell('等待 Worker 领取任务');
+                    empty.colSpan = 8;
+                    row.appendChild(empty);
+                    body.appendChild(row);
+                    return;
+                }
+                steps.forEach(function (step) {
+                    const row = document.createElement('tr');
+                    row.appendChild(cell(step.source_key));
+                    row.appendChild(cell(step.status_display));
+                    row.appendChild(cell(step.outcome_display));
+                    row.appendChild(cell(step.attempt));
+                    row.appendChild(cell((step.stats || {}).processed || 0));
+                    row.appendChild(cell(step.next_run_at));
+                    row.appendChild(cell(step.suggestion));
+                    row.appendChild(cell(step.error));
+                    body.appendChild(row);
+                });
+            }
+
+            function renderSources(sources) {
+                const body = document.getElementById('source-rows');
+                body.replaceChildren();
+                if (!sources.length) {
+                    const row = document.createElement('tr');
+                    const empty = cell('暂无熔断记录');
+                    empty.colSpan = 5;
+                    row.appendChild(empty);
+                    body.appendChild(row);
+                    return;
+                }
+                sources.forEach(function (source) {
+                    const row = document.createElement('tr');
+                    row.appendChild(cell(source.source_key));
+                    row.appendChild(cell(source.state));
+                    row.appendChild(cell(source.failures));
+                    row.appendChild(cell(source.open_until));
+                    row.appendChild(cell(source.last_error));
+                    body.appendChild(row);
+                });
+            }
+
+            function render(data) {
+                document.getElementById('metric-status').textContent = data.status_display;
+                document.getElementById('metric-documents').textContent = data.progress.documents || 0;
+                document.getElementById('metric-qualified').textContent = data.qualified_count || 0;
+                document.getElementById('metric-imported').textContent = data.imported_count || 0;
+                document.getElementById('metric-coverage').textContent = Math.round((data.contact_coverage.rate || 0) * 100) + '%';
+                document.getElementById('cancel-button').hidden = !data.can_cancel;
+                const retryButton = document.getElementById('retry-button');
+                retryButton.hidden = !data.can_retry;
+                retryButton.classList.toggle('is-hidden', !data.can_retry);
+                if (data.can_retry) {
+                    retryButton.style.removeProperty('display');
+                } else {
+                    retryButton.style.setProperty('display', 'none', 'important');
+                }
+                const error = document.getElementById('error-summary');
+                error.textContent = data.last_error || '';
+                error.classList.toggle('is-visible', Boolean(data.last_error));
+                const readiness = data.readiness_snapshot || {};
+                document.getElementById('readiness-status').textContent = readiness.status || '尚未检查';
+                const guidance = document.getElementById('fallback-guidance');
+                const guidanceList = document.getElementById('fallback-list');
+                guidanceList.replaceChildren();
+                (data.fallback_suggestions || []).forEach(function (suggestion) {
+                    const item = document.createElement('li');
+                    item.textContent = suggestion;
+                    guidanceList.appendChild(item);
+                });
+                guidance.classList.toggle('is-visible', Boolean((data.fallback_suggestions || []).length));
+                renderSteps(data.steps || []);
+                renderSources(data.source_health || []);
+            }
+
+            async function refresh() {
+                const response = await fetch(statusUrl, {headers: {'X-Requested-With': 'XMLHttpRequest'}});
+                const payload = await response.json();
+                if (response.ok && payload.code === 0) render(payload.data);
+            }
+
+            async function action(url, confirmation) {
+                if (!window.confirm(confirmation)) return;
+                const response = await fetch(url, {method: 'POST', headers: {'X-CSRFToken': csrf}});
+                const payload = await response.json();
+                layer.msg(payload.msg, {icon: response.ok ? 1 : 2});
+                if (response.ok) refresh();
+            }
+
+            document.getElementById('cancel-button').addEventListener('click', function () { action(cancelUrl, '确认取消该任务？'); });
+            document.getElementById('retry-button').addEventListener('click', function () { action(retryUrl, '确认从断点重试该任务？'); });
+            render(JSON.parse(document.getElementById('initial-task-data').textContent));
+            window.setInterval(refresh, 5000);
+        });
+    </script>
+</body>
+</html>

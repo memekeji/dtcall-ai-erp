@@ -7666,8 +7666,12 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         result = QueryService().handle_approval_type_list({'status': 'active'}, user)
         codes = {item['code'] for item in result['items']}
 
-        self.assertEqual(result['total'], 1)
-        self.assertEqual(codes, {'TYPE-ACTIVE'})
+        self.assertEqual(
+            result['total'],
+            ApprovalType.objects.filter(is_active=True).count(),
+        )
+        self.assertIn('TYPE-ACTIVE', codes)
+        self.assertNotIn('TYPE-INACTIVE', codes)
 
     def test_meeting_minutes_list_scope_only_returns_owned_minutes(self):
         from django.contrib.auth import get_user_model
@@ -7707,13 +7711,13 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='approval-step-user')
         approval_type = ApprovalType.objects.create(name='流程类型', code='FLOW-TYPE')
-        purchase_flow = ApprovalFlow.objects.create(name='采购审批流程', code='FLOW-PURCHASE', approval_type=approval_type)
+        purchase_flow = ApprovalFlow.objects.create(name='测试采购审批流程', code='FLOW-PURCHASE', approval_type=approval_type)
         leave_flow = ApprovalFlow.objects.create(name='请假审批流程', code='FLOW-LEAVE', approval_type=approval_type)
 
         ApprovalStep.objects.create(flow=purchase_flow, step_name='采购经理审批', step_order=1, step_type='specific_user')
         ApprovalStep.objects.create(flow=leave_flow, step_name='人事审批', step_order=1, step_type='specific_user')
 
-        result = QueryService().handle_approval_step_list({'flow_name': '采购'}, user)
+        result = QueryService().handle_approval_step_list({'flow_name': '测试采购'}, user)
         step_names = {item['step_name'] for item in result['items']}
 
         self.assertEqual(result['total'], 1)
@@ -12540,15 +12544,14 @@ class AIModelConfigCompatibilityTests(SimpleTestCase):
 
 
 class AIDatabaseManagedServiceTests(SimpleTestCase):
-    def test_rag_services_use_database_managed_clients(self):
+    def test_rag_services_lazily_create_database_managed_clients(self):
         from apps.ai.services.rag_service import EnhancedRAGService, RAGService
 
         with patch('apps.ai.services.rag_service.AIClient', return_value=MagicMock()) as client_class:
             EnhancedRAGService()
             RAGService()
 
-        self.assertEqual(client_class.call_count, 3)
-        self.assertTrue(all(not item.args and not item.kwargs for item in client_class.call_args_list))
+        client_class.assert_not_called()
 
     def test_vector_generation_service_uses_database_managed_client(self):
         from apps.ai.services.vector_generation_service import VectorGenerationService
@@ -13903,7 +13906,7 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         )
         follow_record = SimpleNamespace(
             follow_type='call',
-            follow_content='客户关注交付周期',
+            content='客户关注交付周期',
             follow_time=None,
             next_follow_time=None,
             follow_user=SimpleNamespace(username='sales'),
@@ -13911,7 +13914,7 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         follow_queryset = MagicMock()
         follow_queryset.order_by.return_value.__getitem__.return_value = [follow_record]
 
-        with patch('apps.customer.ai_views.Customer.objects.get', return_value=customer), \
+        with patch('apps.customer.ai_views.get_scoped_customer', return_value=customer), \
                 patch('apps.customer.ai_views.Contact.objects.filter', return_value=[contact]), \
                 patch('apps.customer.ai_views.FollowRecord.objects.filter', return_value=follow_queryset), \
                 patch('apps.customer.ai_views.default_customer_analysis_tool.generate_customer_profile') as profile:

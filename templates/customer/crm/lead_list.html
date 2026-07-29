@@ -1,0 +1,261 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>销售线索中心</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <style>
+        :root { color-scheme: light; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f5f7fa; color: #1f2937; font-size: 14px; }
+        .lead-shell { min-height: 100vh; display: flex; flex-direction: column; }
+        .lead-header { padding: 18px 22px 14px; background: #fff; border-bottom: 1px solid #e5e7eb; }
+        .lead-header h1 { margin: 0; font-size: 20px; line-height: 30px; font-weight: 600; letter-spacing: 0; }
+        .lead-header p { margin: 3px 0 0; color: #6b7280; font-size: 13px; }
+        .lead-toolbar { padding: 12px 22px; background: #fff; border-bottom: 1px solid #e5e7eb; }
+        .filter-grid { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(140px, 1fr)) auto; gap: 10px; align-items: center; }
+        .filter-grid .layui-form-select { width: 100%; }
+        .action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .action-row .layui-btn { margin: 0; border-radius: 4px; }
+        .lead-content { flex: 1; min-height: 0; padding: 14px 22px 22px; }
+        .table-panel { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; overflow: hidden; }
+        .table-panel .layui-table-view { margin: 0; border: 0; }
+        .score { display: inline-flex; justify-content: center; min-width: 34px; font-weight: 600; color: #0f766e; }
+        .status { display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; border-radius: 4px; background: #eef2f7; color: #374151; font-size: 12px; }
+        .status-qualified { background: #dcfce7; color: #166534; }
+        .status-invalid { background: #fee2e2; color: #991b1b; }
+        .status-converted { background: #dbeafe; color: #1d4ed8; }
+        .row-tools { display: flex; justify-content: center; gap: 2px; }
+        .row-tools .layui-btn { width: 30px; height: 30px; padding: 0; margin: 0; line-height: 30px; border-radius: 4px; }
+        [data-mobile-list] { display: none; }
+        .mobile-lead { padding: 14px; border-bottom: 1px solid #e5e7eb; background: #fff; }
+        .mobile-lead:last-child { border-bottom: 0; }
+        .mobile-title { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+        .mobile-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 9px; color: #64748b; font-size: 13px; }
+        .empty-state { padding: 48px 20px; text-align: center; color: #94a3b8; }
+        @media (max-width: 768px) {
+            .lead-header { padding: 14px 14px 10px; }
+            .lead-toolbar { padding: 10px 14px; }
+            .filter-grid { grid-template-columns: 1fr 1fr; }
+            .filter-grid .search-input { grid-column: 1 / -1; }
+            .filter-grid .search-button { grid-column: 1 / -1; width: 100%; }
+            .action-row { display: grid; grid-template-columns: 1fr 1fr; }
+            .action-row .layui-btn { width: 100%; }
+            .lead-content { padding: 10px 14px 18px; }
+            .table-panel .layui-table-view { display: none; }
+            [data-mobile-list] { display: block; }
+            .mobile-title { overflow-wrap: anywhere; }
+        }
+    </style>
+    <link rel="stylesheet" href="/static/css/crm-workspace.css">
+</head>
+<body>
+<main class="lead-shell" data-list-url="{% url 'customer:crm_lead_list_data' %}"
+      data-create-url="{% url 'customer:crm_lead_create' %}"
+      data-detail-url="{% url 'customer:crm_lead_detail' 0 %}"
+      data-edit-url="{% url 'customer:crm_lead_edit' 0 %}"
+      data-convert-url="{% url 'customer:crm_lead_convert' 0 %}"
+      data-assign-url="{% url 'customer:crm_lead_assign' %}"
+      data-invalidate-url="{% url 'customer:crm_lead_invalidate' %}">
+    <header class="lead-header">
+        <h1>销售线索中心</h1>
+        <p>统一处理线索筛选、分配、培育、去重和客户转化。</p>
+    </header>
+
+    <section class="lead-toolbar">
+        <form class="layui-form" id="filterForm">
+            {% csrf_token %}
+            <div class="filter-grid">
+                <input class="layui-input search-input" name="q" placeholder="搜索企业、联系人、电话、邮箱或意向产品">
+                <select name="status">
+                    <option value="">全部状态</option>
+                    {% for value, label in lead_statuses %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select>
+                <select name="owner_id" id="ownerSelect">
+                    <option value="">全部负责人</option>
+                    {% for owner in owners %}<option value="{{ owner.id }}">{{ owner.name|default:owner.username }}</option>{% endfor %}
+                </select>
+                <select name="department_id" id="departmentSelect">
+                    <option value="">全部部门</option>
+                    {% for department in departments %}<option value="{{ department.id }}">{{ department.name }}</option>{% endfor %}
+                </select>
+                <button class="layui-btn search-button" type="submit"><i class="layui-icon layui-icon-search"></i> 查询</button>
+            </div>
+        </form>
+        <div class="action-row">
+            <button class="layui-btn" type="button" id="createLead"><i class="layui-icon layui-icon-add-1"></i> 新建线索</button>
+            <button class="layui-btn layui-btn-primary" type="button" id="assignSelected"><i class="layui-icon layui-icon-username"></i> 分配所选</button>
+            <button class="layui-btn layui-btn-primary" type="button" id="invalidateSelected"><i class="layui-icon layui-icon-close"></i> 标记无效</button>
+            <button class="layui-btn layui-btn-primary" type="button" id="refreshList" title="刷新线索列表"><i class="layui-icon layui-icon-refresh"></i></button>
+        </div>
+    </section>
+
+    <section class="lead-content">
+        <div class="table-panel">
+            <table class="layui-hide" id="leadTable" lay-filter="leadTable"></table>
+            <div data-mobile-list aria-live="polite"></div>
+        </div>
+    </section>
+</main>
+
+{% verbatim %}
+<script type="text/html" id="statusTpl">
+    <span class="status status-{{ d.status }}">{{ d.status_label }}</span>
+</script>
+<script type="text/html" id="scoreTpl"><span class="score">{{ d.score }}</span></script>
+<script type="text/html" id="rowToolsTpl">
+    <div class="row-tools">
+        <button class="layui-btn layui-btn-primary layui-btn-xs" lay-event="detail" title="查看详情"><i class="layui-icon layui-icon-read"></i></button>
+        <button class="layui-btn layui-btn-primary layui-btn-xs" lay-event="edit" title="编辑线索"><i class="layui-icon layui-icon-edit"></i></button>
+        {{# if (d.status === 'qualified') { }}
+        <button class="layui-btn layui-btn-normal layui-btn-xs" lay-event="convert" title="转化为客户"><i class="layui-icon layui-icon-transfer"></i></button>
+        {{# } }}
+    </div>
+</script>
+{% endverbatim %}
+<script src="{% static 'layui/layui.js' %}"></script>
+<script>
+layui.use(['table', 'form', 'layer'], function () {
+    const table = layui.table;
+    const form = layui.form;
+    const layer = layui.layer;
+    const shell = document.querySelector('.lead-shell');
+    const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+    const endpoint = (name) => shell.dataset[name];
+    const objectUrl = (name, id) => endpoint(name).replace('/0/', '/' + id + '/');
+    const safeText = (value) => layui.util.escape(String(value || ''));
+
+    const leadTable = table.render({
+        elem: '#leadTable',
+        id: 'leadTable',
+        url: endpoint('listUrl'),
+        page: true,
+        limit: 20,
+        limits: [20, 50, 100],
+        text: {none: '暂无符合条件的线索'},
+        cols: [[
+            {type: 'checkbox', fixed: 'left'},
+            {field: 'company_name', title: '企业', minWidth: 190, templet: function (d) { return safeText(d.company_name); }},
+            {field: 'contact_name', title: '联系人', width: 110, templet: function (d) { return safeText(d.contact_name); }},
+            {field: 'phone', title: '电话', width: 130, templet: function (d) { return safeText(d.phone); }},
+            {field: 'source', title: '来源', width: 110, templet: function (d) { return safeText(d.source); }},
+            {field: 'status_label', title: '状态', width: 92, templet: '#statusTpl'},
+            {field: 'score', title: '评分', width: 72, align: 'center', templet: '#scoreTpl'},
+            {field: 'owner_name', title: '负责人', width: 110, templet: function (d) { return safeText(d.owner_name); }},
+            {field: 'next_follow_at', title: '下次跟进', width: 150, templet: function (d) { return safeText(d.next_follow_at); }},
+            {title: '操作', width: 120, fixed: 'right', align: 'center', toolbar: '#rowToolsTpl'}
+        ]],
+        done: function (response) { renderMobile(response.data || []); }
+    });
+
+    function renderMobile(rows) {
+        const container = document.querySelector('[data-mobile-list]');
+        container.replaceChildren();
+        if (!rows.length) {
+            const empty = document.createElement('div');
+            empty.className = 'empty-state';
+            empty.textContent = '暂无符合条件的线索';
+            container.appendChild(empty);
+            return;
+        }
+        rows.forEach(function (lead) {
+            const item = document.createElement('article');
+            item.className = 'mobile-lead';
+            const title = document.createElement('div');
+            title.className = 'mobile-title';
+            const name = document.createElement('a');
+            name.href = objectUrl('detailUrl', lead.id);
+            name.textContent = lead.company_name || lead.contact_name || '未命名线索';
+            const score = document.createElement('span');
+            score.className = 'score';
+            score.textContent = String(lead.score);
+            title.append(name, score);
+            const meta = document.createElement('div');
+            meta.className = 'mobile-meta';
+            [lead.contact_name || '未填联系人', lead.phone || '未填电话', lead.status_label, lead.owner_name].forEach(function (value) {
+                const cell = document.createElement('span');
+                cell.textContent = value;
+                meta.appendChild(cell);
+            });
+            item.append(title, meta);
+            container.appendChild(item);
+        });
+    }
+
+    function selectedIds() {
+        return table.checkStatus('leadTable').data.map(function (row) { return row.id; });
+    }
+
+    async function postJSON(url, body) {
+        const response = await fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+            body: JSON.stringify(body)
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.message || '操作失败');
+        return payload;
+    }
+
+    function showBatchResult(payload) {
+        const failed = payload.results.filter(function (row) { return !row.ok; });
+        if (!failed.length) {
+            layer.msg('操作完成，共处理 ' + payload.summary.success + ' 条');
+        } else {
+            layer.alert('成功 ' + payload.summary.success + ' 条，失败 ' + payload.summary.failed + ' 条。\n' + failed.map(function (row) {
+                return '#' + row.id + ' ' + row.message;
+            }).join('\n'));
+        }
+        table.reload('leadTable');
+    }
+
+    document.getElementById('filterForm').addEventListener('submit', function (event) {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        delete data.csrfmiddlewaretoken;
+        table.reload('leadTable', {where: data, page: {curr: 1}});
+    });
+    document.getElementById('refreshList').addEventListener('click', function () { table.reload('leadTable'); });
+    document.getElementById('createLead').addEventListener('click', function () {
+        layer.open({type: 2, title: '新建线索', area: ['min(920px, 96vw)', '88vh'], content: endpoint('createUrl')});
+    });
+    document.getElementById('assignSelected').addEventListener('click', async function () {
+        const ids = selectedIds();
+        const ownerId = document.getElementById('ownerSelect').value;
+        const departmentId = document.getElementById('departmentSelect').value;
+        if (!ids.length) return layer.msg('请先选择线索');
+        if (!ownerId || !departmentId) return layer.msg('请在筛选区选择负责人和部门');
+        try { showBatchResult(await postJSON(endpoint('assignUrl'), {ids: ids, owner_id: ownerId, department_id: departmentId})); }
+        catch (error) { layer.alert(error.message); }
+    });
+    document.getElementById('invalidateSelected').addEventListener('click', function () {
+        const ids = selectedIds();
+        if (!ids.length) return layer.msg('请先选择线索');
+        layer.prompt({title: '填写无效原因', formType: 2}, async function (value, index) {
+            try {
+                const payload = await postJSON(endpoint('invalidateUrl'), {ids: ids, reason: value});
+                layer.close(index);
+                showBatchResult(payload);
+            } catch (error) { layer.alert(error.message); }
+        });
+    });
+    table.on('tool(leadTable)', function (event) {
+        const routes = {detail: 'detailUrl', edit: 'editUrl', convert: 'convertUrl'};
+        const titles = {detail: '线索详情', edit: '编辑线索', convert: '转化线索'};
+        if (!routes[event.event]) return;
+        layer.open({
+            type: 2,
+            title: titles[event.event],
+            area: ['min(920px, 96vw)', '88vh'],
+            content: objectUrl(routes[event.event], event.data.id)
+        });
+    });
+    form.render();
+});
+</script>
+</body>
+</html>

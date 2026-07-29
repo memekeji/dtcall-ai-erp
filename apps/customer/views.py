@@ -17,7 +17,6 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
 from django.db import models, transaction
 from django.db.models import Prefetch, Q, Count
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
@@ -37,6 +36,8 @@ from apps.common.cache_service import SystemCache
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
 from apps.system.config_service import config_service
+from apps.crm.models import Quote, SalesActivity, SalesTask
+from apps.customer.access import visible_customer_queryset
 
 # 本地应用导入
 from .models import (
@@ -51,6 +52,13 @@ from apps.user.models.admin import Admin
 from .forms import CustomerForm, ContactFormSet, CustomerFieldForm, FollowFieldForm, OrderFieldForm
 from .forms import CustomerSourceForm, CustomerGradeForm, CustomerIntentForm
 from .serializers import CustomerFieldSerializer
+from .crm.permissions import (
+    customer_scope,
+    exact_legacy_share_ids,
+    get_scoped_customer,
+    opportunity_scope,
+)
+from .crm.services import opportunity_risk_signals
 
 logger = logging.getLogger(__name__)
 CUSTOMER_FORMULA_TOKEN_PATTERN = re.compile(r'\{([a-zA-Z0-9_]+)\}')
@@ -746,23 +754,10 @@ class CustomerListView(LoginRequiredMixin, ListView):
     
     def get_queryset(self):
         # 只返回未删除的客户记录，并预加载关联外键以解决 N+1 查询问题
-        queryset = super().get_queryset().select_related('customer_source')
-        queryset = queryset.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        return customer_scope(
+            self.request.user,
+            super().get_queryset().select_related('customer_source'),
         )
-        
-        return queryset
         
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -852,7 +847,7 @@ class CustomerListDataView(LoginRequiredMixin, View):
     def get(self, request):
         try:
             # 获取客户列表数据，并使用annotate添加实体关联计数
-            queryset = Customer.objects.filter(delete_time=0)
+            queryset = customer_scope(request.user)
             
             # 添加实体关联计数
             queryset = queryset.annotate(
@@ -866,21 +861,9 @@ class CustomerListDataView(LoginRequiredMixin, View):
                 invoice_count=Count('invoices', filter=models.Q(invoices__delete_time=0))
             )
             
-            # 添加数据权限过滤
-            user = self.request.user
-            
-            # 数据权限过滤：
-            # 1. 超级管理员：可以查看所有客户，但不包括已移入公海的客户（belong_uid=0）
-            # 2. 普通用户：只能查看自己的客户及共享给自己的客户
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员：排除已移入公海的客户
-                queryset = queryset.filter(belong_uid__gt=0)
-            else:
-                # 普通用户：只能查看自己的客户及共享给自己的客户
-                queryset = queryset.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                )
+            # Customer visibility is shared with details, APIs, AI and actions.
+            # Keep the historical list behavior of hiding public-pool records.
+            queryset = queryset.filter(belong_uid__gt=0)
             
             # 获取视图类型（列表视图或卡片视图）
             view_type = request.GET.get('view_type', 'list')  # 默认为列表视图
@@ -1278,22 +1261,14 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
     success_url = reverse_lazy('customer:customer_list')
     
     def get_queryset(self):
-        queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        queryset = customer_scope(self.request.user).select_related(
+            'enterprise_profile'
         )
-        
-        return queryset
+        return visible_customer_queryset(
+            self.request.user,
+            queryset,
+            require_detail_permission=True,
+        )
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1405,23 +1380,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
     redirect_field_name = 'next'
     
     def get_queryset(self):
-        # 基础过滤：只返回未删除的客户
-        queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
-        )
-        
-        return queryset
+        return customer_scope(self.request.user)
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1707,6 +1666,47 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
             context['projects'] = Project.objects.filter(customer_id=self.object.id, delete_time__isnull=True)[:5]  # 最近5个项目
         except:
             context['projects'] = []
+
+        crm_opportunities = list(
+            opportunity_scope(self.request.user).filter(customer_id=self.object.id).select_related(
+                'pipeline', 'stage', 'owner', 'primary_contact'
+            )
+        )
+        crm_activities = list(
+            SalesActivity.active.filter(customer_id=self.object.id).select_related(
+                'opportunity', 'owner'
+            )[:50]
+        )
+        crm_tasks = list(
+            SalesTask.active.filter(customer_id=self.object.id).select_related(
+                'opportunity', 'owner'
+            )[:50]
+        )
+        risk_rows = []
+        for opportunity in crm_opportunities:
+            signals = opportunity_risk_signals(opportunity)
+            if signals:
+                risk_rows.append({'opportunity': opportunity, 'signals': signals})
+        context['crm_360'] = {
+            'opportunities': crm_opportunities,
+            'quotes': list(Quote.active.filter(customer_id=self.object.id).select_related('opportunity')[:20]),
+            'activities': crm_activities,
+            'tasks': crm_tasks,
+            'risks': risk_rows,
+            'renewals': self.object.contracts.filter(
+                delete_time=0,
+                end_date__isnull=False,
+                end_date__lte=date.today() + timedelta(days=90),
+            ).exclude(status__in=('terminated', 'completed')).order_by('end_date')[:20],
+            'revenue': {
+                'order_amount': self.object.orders.filter(delete_time=0).aggregate(
+                    total=models.Sum('amount')
+                )['total'] or Decimal('0.00'),
+                'contract_amount': self.object.contracts.filter(delete_time=0).aggregate(
+                    total=models.Sum('amount')
+                )['total'] or Decimal('0.00'),
+            },
+        }
         
         return context
 
@@ -1717,7 +1717,7 @@ class CustomerDetailApiView(LoginRequiredMixin, View):
     
     def get(self, request, pk):
         try:
-            customer = get_object_or_404(Customer, id=pk, delete_time=0)
+            customer = get_scoped_customer(request.user, id=pk)
             
             # 获取主要联系人信息
             primary_contact = customer.contacts.filter(is_primary=True).first()
@@ -1728,7 +1728,7 @@ class CustomerDetailApiView(LoginRequiredMixin, View):
                 'id': customer.id,
                 'name': customer.name,
                 'contact_person': contact_person,
-                'phone': contact_phone or customer.phone or '',
+                'phone': contact_phone or customer.tax_mobile or '',
                 'address': customer.address or '',
             }
             
@@ -1744,24 +1744,7 @@ class CustomerDeleteView(LoginRequiredMixin, View):
     
     def post(self, request, pk):
         try:
-            customer = Customer.objects.get(id=pk, delete_time=0)
-            
-            # 检查当前用户是否有删除权限
-            # 1. 超级管理员可以删除任何客户
-            # 2. 客户归属人可以删除自己的客户
-            # 3. 共享用户可以删除共享给自己的客户
-            if not (hasattr(request.user, 'is_superuser') and request.user.is_superuser):
-                # 检查是否是归属人
-                is_owner = customer.belong_uid == request.user.id
-                
-                # 检查是否是共享用户
-                is_shared = False
-                if customer.share_ids:
-                    shared_ids = customer.share_ids.split(',')
-                    is_shared = str(request.user.id) in shared_ids
-                
-                if not (is_owner or is_shared):
-                    return JsonResponse({'status': 'error', 'msg': '您没有权限删除此客户'}, status=403)
+            customer = get_scoped_customer(request.user, id=pk)
             
             # 保存客户名称用于日志记录
             customer_name = customer.name
@@ -1806,18 +1789,13 @@ class CustomerBatchDeleteView(LoginRequiredMixin, View):
             if not ids:
                 return JsonResponse({'status': 'error', 'message': '未提供客户ID列表'}, status=400)
 
-            # 获取当前用户可操作的客户
-            if hasattr(request.user, 'is_superuser') and request.user.is_superuser:
-                # 超级管理员可以操作所有客户
-                customers = Customer.objects.filter(id__in=ids, delete_time=0)
-            else:
-                # 普通用户只能操作自己的客户或共享给自己的客户
-                customers = Customer.objects.filter(
-                    Q(id__in=ids) &
-                    Q(delete_time=0) &
-                    (Q(belong_uid=request.user.id) | 
-                     Q(share_ids__contains=str(request.user.id)))
-                )
+            requested_ids = {int(value) for value in ids if str(value).isdigit()}
+            if not requested_ids:
+                return JsonResponse({'status': 'error', 'message': '客户ID格式无效'}, status=400)
+
+            customers = customer_scope(request.user).filter(id__in=requested_ids)
+            if customers.count() != len(requested_ids):
+                return JsonResponse({'status': 'error', 'message': '客户不存在或无权操作'}, status=404)
 
             # 批量将客户移入公海：
             # 1. 清除归属人ID
@@ -2918,12 +2896,9 @@ def get_shared_employees(request, customer_id):
     获取指定客户已共享的员工ID列表
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         # 解析share_ids字段，获取已共享的员工ID列表
-        shared_ids = customer.share_ids.split(',') if customer.share_ids else []
-        # 过滤空字符串并转换为整数
-        shared_ids = [int(id) for id in shared_ids if id]
-        return JsonResponse(shared_ids, safe=False)
+        return JsonResponse(sorted(exact_legacy_share_ids(customer.share_ids)), safe=False)
     except Customer.DoesNotExist:
         return JsonResponse([], safe=False)
     except Exception as e:
@@ -2939,7 +2914,7 @@ def set_customer_share(request, customer_id):
         # 获取当前用户
         user = request.user
         # 获取客户对象
-        customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
+        customer = get_scoped_customer(user, id=customer_id)
         
         # 检查权限：只有客户归属人可以设置共享
         if customer.belong_uid != user.id and not (hasattr(user, 'is_superuser') and user.is_superuser):
@@ -2969,6 +2944,8 @@ def set_customer_share(request, customer_id):
         )
         
         return JsonResponse({'status': 'success', 'msg': '客户共享设置成功'})
+    except Customer.DoesNotExist:
+        return JsonResponse({'status': 'error', 'msg': '客户不存在'}, status=404)
     except Exception as e:
         logger.error(f"设置客户共享失败: {str(e)}")
         return JsonResponse({'status': 'error', 'msg': f'操作失败: {str(e)}'}, status=500)
@@ -2980,17 +2957,19 @@ def claim_public_customer(request, customer_id):
     认领公海客户
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
-        
-        # 检查客户是否在公海（没有归属人）
-        if customer.belong_uid != 0:
-            return JsonResponse({'status': 'error', 'msg': '该客户已被认领'})
-        
-        # 设置客户归属人为当前用户
-        customer.belong_uid = request.user.id
-        customer.belong_did = request.user.main_department_id if hasattr(request.user, 'main_department_id') else 0
-        customer.belong_time = int(timezone.now().timestamp())
-        customer.save()
+        # A public customer intentionally sits outside personal visibility.
+        # Lock the row so two concurrent claims cannot both succeed.
+        with transaction.atomic():
+            customer = Customer.objects.select_for_update().get(
+                id=customer_id,
+                delete_time=0,
+            )
+            if customer.belong_uid != 0:
+                return JsonResponse({'status': 'error', 'msg': '该客户已被认领'})
+            customer.belong_uid = request.user.id
+            customer.belong_did = getattr(request.user, 'did', 0) or 0
+            customer.belong_time = int(timezone.now().timestamp())
+            customer.save(update_fields=['belong_uid', 'belong_did', 'belong_time', 'update_time'])
         
         return JsonResponse({'status': 'success', 'msg': '客户认领成功'})
     except Customer.DoesNotExist:
@@ -3006,7 +2985,7 @@ def discard_customer(request, customer_id):
     将客户移入废弃列表
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         
         # 将客户移入废弃列表：
         # 1. 设置discard_time为当前时间戳
@@ -3028,7 +3007,7 @@ def restore_customer(request, customer_id):
     将废弃客户恢复至公海
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         
         # 将废弃客户恢复至公海：
         # 1. 清除discard_time
@@ -3192,22 +3171,10 @@ class CustomerOrderListView(LoginRequiredMixin, ListView):
     context_object_name = 'orders'
 
     def get_queryset(self):
-        # 获取当前用户有权限查看的客户ID列表
-        user = self.request.user
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            # 超级管理员可以查看所有订单
-            return CustomerOrder.objects.select_related('customer').filter(delete_time=0)
-        else:
-            # 获取当前用户有权限查看的客户
-            allowed_customers = Customer.objects.filter(
-                models.Q(belong_uid=user.id) | 
-                models.Q(share_ids__contains=str(user.id))
-            ).filter(delete_time=0)
-            # 只显示这些客户的订单
-            return CustomerOrder.objects.select_related('customer').filter(
-                customer__in=allowed_customers,
-                delete_time=0
-            )
+        return CustomerOrder.objects.select_related('customer').filter(
+            customer__in=customer_scope(self.request.user),
+            delete_time=0,
+        )
 
 class CustomerOrderListDataView(LoginRequiredMixin, View):
     """客户订单列表数据API"""
@@ -3216,22 +3183,10 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
-            # 获取当前用户有权限查看的客户
-            user = self.request.user
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员可以查看所有订单
-                orders = CustomerOrder.objects.filter(delete_time=0).select_related('customer').order_by('-create_time')
-            else:
-                # 获取当前用户有权限查看的客户
-                allowed_customers = Customer.objects.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                ).filter(delete_time=0)
-                # 只显示这些客户的订单
-                orders = CustomerOrder.objects.filter(
-                    customer__in=allowed_customers,
-                    delete_time=0
-                ).select_related('customer').order_by('-create_time')
+            orders = CustomerOrder.objects.filter(
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            ).select_related('customer').order_by('-create_time')
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -3279,15 +3234,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
         customer_id = request.GET.get('customer_id')
         if customer_id:
             try:
-                # 获取当前用户
-                user = request.user
-                # 检查客户是否存在且当前用户有权限查看
-                customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-                
-                # 检查权限
-                if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                    if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                        return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+                customer = get_scoped_customer(request.user, id=customer_id)
                         
                 # 获取客户的合同列表
                 contracts = customer.contracts.filter(delete_time=0)
@@ -3364,15 +3311,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             if missing_fields:
                 return JsonResponse({'status': 'error', 'message': f'必填字段不能为空: {", ".join(missing_fields)}'})
             
-            # 获取当前用户
-            user = request.user
-            # 检查客户是否存在且当前用户有权限查看
-            customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-            
-            # 检查权限
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                    return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 获取关联合同（如果选择了）
             contract = None
@@ -3632,7 +3571,14 @@ class CustomerOrderBatchDeleteView(LoginRequiredMixin, View):
             if not ids:
                 return JsonResponse({'status': 'error', 'message': '请选择要删除的订单'})
             
-            CustomerOrder.objects.filter(id__in=ids).delete()
+            requested_ids = {int(value) for value in ids if str(value).isdigit()}
+            orders = CustomerOrder.objects.filter(
+                id__in=requested_ids,
+                customer__in=customer_scope(request.user),
+            )
+            if len(requested_ids) != orders.count():
+                return JsonResponse({'status': 'error', 'message': '订单不存在或无权操作'}, status=404)
+            orders.delete()
             return JsonResponse({'status': 'success', 'message': f'成功删除{len(ids)}个订单'})
         except json.JSONDecodeError:
             return JsonResponse({'status': 'error', 'message': '无效的请求数据'})
@@ -3650,22 +3596,7 @@ class OpportunityListView(LoginRequiredMixin, ListView):
 
     def get_queryset(self):
         # 机会线索：意向状态为高意向的客户
-        queryset = Customer.objects.filter(delete_time=0, intent_status__in=[1, 2, 3])
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
-        )
-        
-        return queryset
+        return customer_scope(self.request.user).filter(intent_status__in=[1, 2, 3])
 
 class OpportunityListDataView(LoginRequiredMixin, View):
     """机会线索列表数据API"""
@@ -3674,18 +3605,7 @@ class OpportunityListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
-            queryset = Customer.objects.filter(delete_time=0, intent_status__in=[1, 2, 3])
-            
-            # 添加数据权限过滤
-            user = self.request.user
-            
-            # 超级管理员可以查看所有客户
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-                queryset = queryset.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                )
+            queryset = customer_scope(request.user).filter(intent_status__in=[1, 2, 3])
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -3734,21 +3654,10 @@ class FollowRecordListView(LoginRequiredMixin, ListView):
 
     def get_queryset(self):
         # 获取当前用户有权限查看的客户ID列表
-        user = self.request.user
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            # 超级管理员可以查看所有跟进记录
-            return FollowRecord.objects.filter(delete_time=0)
-        else:
-            # 获取当前用户有权限查看的客户
-            allowed_customers = Customer.objects.filter(
-                models.Q(belong_uid=user.id) | 
-                models.Q(share_ids__contains=str(user.id))
-            ).filter(delete_time=0)
-            # 只显示这些客户的跟进记录
-            return FollowRecord.objects.filter(
-                customer__in=allowed_customers,
-                delete_time=0
-            )
+        return FollowRecord.objects.filter(
+            customer__in=customer_scope(self.request.user),
+            delete_time=0,
+        )
 
 class FollowRecordListDataView(LoginRequiredMixin, View):
     """跟进记录列表数据API"""
@@ -3760,21 +3669,10 @@ class FollowRecordListDataView(LoginRequiredMixin, View):
             # 获取当前用户
             user = self.request.user
             
-            # 根据用户权限获取可查看的跟进记录
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员可以查看所有跟进记录
-                records = FollowRecord.objects.filter(delete_time=0).select_related('customer', 'follow_user').order_by('-follow_time')
-            else:
-                # 获取当前用户有权限查看的客户
-                allowed_customers = Customer.objects.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                ).filter(delete_time=0)
-                # 只显示这些客户的跟进记录
-                records = FollowRecord.objects.filter(
-                    customer__in=allowed_customers,
-                    delete_time=0
-                ).select_related('customer', 'follow_user').order_by('-follow_time')
+            records = FollowRecord.objects.filter(
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            ).select_related('customer', 'follow_user').order_by('-follow_time')
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -3824,12 +3722,7 @@ class FollowRecordCreateView(LoginRequiredMixin, View):
                 # 获取当前用户
                 user = request.user
                 # 检查客户是否存在且当前用户有权限查看
-                customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-                
-                # 检查权限
-                if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                    if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                        return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+                customer = get_scoped_customer(user, id=customer_id)
                         
                 # 获取客户的联系人列表
                 contacts = customer.contacts.all()
@@ -3872,12 +3765,7 @@ class FollowRecordCreateView(LoginRequiredMixin, View):
             # 获取当前用户
             user = request.user
             # 检查客户是否存在且当前用户有权限查看
-            customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-            
-            # 检查权限
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                    return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+            customer = get_scoped_customer(user, id=customer_id)
             
             # 创建跟进记录
             follow_record = FollowRecord.objects.create(
@@ -5724,14 +5612,41 @@ class SpiderTaskStopView(LoginRequiredMixin, View):
 @login_required
 def customer_field_page(request):
     """客户字段页面"""
-    return redirect('customer:customer_field_list')
+    return render(request, 'customer/customer_field_list.html')
 
 
-customer_field_page.permission_required = (
-    'user.view_customer_field',
-    'user.view_follow_field',
-    'user.view_order_field',
-)
+@login_required
+def customer_field_management(request):
+    """统一承载客户、跟进和订单的字段配置页面。"""
+    tab_definitions = (
+        ('customer-field', '客户字段', 'view_customer_field', 'customer:customer_field_list'),
+        ('customer-source', '客户来源', 'view_customer_source', 'customer:customer_source_list'),
+        ('customer-grade', '客户等级', 'view_customer_grade', 'customer:customer_grade_list'),
+        ('customer-intent', '客户意向', 'view_customer_intent', 'customer:customer_intent_list'),
+        ('follow-field', '跟进字段', 'view_follow_field', 'customer:follow_field_list'),
+        ('order-field', '订单字段', 'view_order_field', 'customer:order_field_list'),
+    )
+    is_superuser = getattr(request.user, 'is_superuser', False)
+    tabs = [
+        {
+            'id': tab_id,
+            'title': title,
+            'url': reverse(url_name),
+        }
+        for tab_id, title, permission, url_name in tab_definitions
+        if is_superuser or request.user.has_perm(f'user.{permission}')
+    ]
+
+    requested_tab = request.GET.get('tab', '')
+    available_tab_ids = {tab['id'] for tab in tabs}
+    active_tab = requested_tab if requested_tab in available_tab_ids else ''
+    if not active_tab and tabs:
+        active_tab = tabs[0]['id']
+
+    return render(request, 'customer/field_management.html', {
+        'tabs': tabs,
+        'active_tab': active_tab,
+    })
 
 
 @login_required
@@ -6357,7 +6272,7 @@ class ContractAddView(LoginRequiredMixin, View):
         
         if customer_id:
             try:
-                customer = Customer.objects.get(id=customer_id, delete_time=0)
+                customer = get_scoped_customer(request.user, id=customer_id)
                 context['customer'] = customer
                 return render(request, 'customer/add_contract.html', context)
             except Customer.DoesNotExist:
@@ -6387,7 +6302,7 @@ class ContractAddView(LoginRequiredMixin, View):
             
             # 验证客户是否存在
             try:
-                customer = Customer.objects.get(id=customer_id, delete_time=0)
+                customer = get_scoped_customer(request.user, id=customer_id)
             except Customer.DoesNotExist:
                 return JsonResponse({
                     'code': 1,
@@ -6618,7 +6533,7 @@ class CustomerContractListView(LoginRequiredMixin, View):
         """获取客户合同列表HTML片段"""
         try:
             # 获取客户信息
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 获取客户的最近合同（最多5个）
             contracts = customer.contracts.filter(delete_time=0).order_by('-create_time')[:5]
@@ -6937,106 +6852,14 @@ def customer_intent_batch_update_sort(request):
         return JsonResponse({'code': 1, 'msg': f'批量排序更新失败: {str(e)}'})
 
 
-CUSTOMER_FIELD_TAB_DEFINITIONS = (
-    {
-        'key': 'customer',
-        'title': '客户字段',
-        'view_perm': 'user.view_customer_field',
-        'add_perm': 'user.add_customer_field',
-    },
-    {
-        'key': 'follow',
-        'title': '跟进字段',
-        'view_perm': 'user.view_follow_field',
-        'add_perm': 'user.add_follow_field',
-    },
-    {
-        'key': 'order',
-        'title': '订单字段',
-        'view_perm': 'user.view_order_field',
-        'add_perm': 'user.add_order_field',
-    },
-)
-
-
-def _get_customer_field_management_tab_key(requested_tab, visible_tabs):
-    visible_keys = [tab['key'] for tab in visible_tabs]
-    if requested_tab in visible_keys:
-        return requested_tab
-    return visible_keys[0] if visible_keys else 'customer'
-
-
-def _build_customer_field_management_context(request, requested_tab='customer'):
-    tab_counts = {
-        'customer': {
-            'total': CustomerField.objects.filter(delete_time=0).count(),
-            'active': CustomerField.objects.filter(delete_time=0, status=1).count(),
-        },
-        'follow': {
-            'total': FollowField.objects.count(),
-            'active': FollowField.objects.filter(is_active=True).count(),
-        },
-        'order': {
-            'total': OrderField.objects.count(),
-            'active': OrderField.objects.filter(is_active=True).count(),
-        },
-    }
-    order_summary_count = OrderField.objects.filter(is_summary=True).count()
-
-    tabs = []
-    for definition in CUSTOMER_FIELD_TAB_DEFINITIONS:
-        if request.user.is_superuser or request.user.has_perm(definition['view_perm']):
-            tab_context = definition.copy()
-            tab_context.update(tab_counts[definition['key']])
-            tab_context['can_add'] = request.user.is_superuser or request.user.has_perm(definition['add_perm'])
-            tabs.append(tab_context)
-
-    if not tabs:
-        raise PermissionDenied('您没有权限访问客户字段管理')
-
-    active_tab = _get_customer_field_management_tab_key(requested_tab, tabs)
-
-    return {
-        'page_title': '客户字段管理',
-        'tabs': tabs,
-        'active_tab': active_tab,
-        'summary_cards': [
-            {
-                'label': '客户字段',
-                'value': tab_counts['customer']['total'],
-                'note': f"启用 {tab_counts['customer']['active']}",
-            },
-            {
-                'label': '跟进字段',
-                'value': tab_counts['follow']['total'],
-                'note': f"启用 {tab_counts['follow']['active']}",
-            },
-            {
-                'label': '订单字段',
-                'value': tab_counts['order']['total'],
-                'note': f"启用 {tab_counts['order']['active']}",
-            },
-            {
-                'label': '统计字段',
-                'value': order_summary_count,
-                'note': '订单字段汇总项',
-            },
-        ],
-    }
-
-
 @login_required
 def customer_field_list(request):
-    requested_tab = request.GET.get('tab', 'customer')
-    context = _build_customer_field_management_context(request, requested_tab=requested_tab)
-    return render(request, 'customer/customer_field_management.html', context)
-
-
-customer_field_list.permission_required = (
-    'user.view_customer_field',
-    'user.view_follow_field',
-    'user.view_order_field',
-)
+    return generic_list_view(
+        request,
+        CustomerField,
+        'customer/customer_field_list.html',
+        search_fields=['name', 'field_name']
+    )
 
 
 @login_required
@@ -7129,7 +6952,16 @@ def customer_field_delete(request, pk):
 
 @login_required
 def follow_field_list(request):
-    return redirect(f"{reverse('customer:customer_field_list')}?tab=follow")
+    return generic_list_view(
+        request,
+        FollowField,
+        'customer/follow_field_list.html',
+        search_fields=['name', 'field_name'],
+        list_url=reverse_lazy('customer:follow_field_list_data'),
+        add_url=reverse_lazy('customer:follow_field_form'),
+        edit_url='/customer/follow/field/form/{id}/',
+        delete_url='/customer/follow/field/delete/{id}/',
+    )
 
 
 @login_required
@@ -7146,7 +6978,16 @@ def follow_field_form(request, pk=None):
 
 @login_required
 def order_field_list(request):
-    return redirect(f"{reverse('customer:customer_field_list')}?tab=order")
+    return generic_list_view(
+        request,
+        OrderField,
+        'customer/order_field_list.html',
+        search_fields=['name', 'field_name'],
+        list_url=reverse_lazy('customer:order_field_list_data'),
+        add_url=reverse_lazy('customer:order_field_form'),
+        edit_url='/customer/order/field/form/{id}/',
+        delete_url='/customer/order/field/delete/{id}/',
+    )
 
 
 @login_required

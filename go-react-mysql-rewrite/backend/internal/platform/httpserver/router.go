@@ -14,6 +14,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
+	"dtcall-rewrite/backend/internal/modules/diskcore"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
@@ -22,6 +23,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorystockin"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
@@ -34,6 +36,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
@@ -77,6 +80,9 @@ type routerOptions struct {
 	inventoryCategoryHandler  *inventorycategory.Handler
 	inventoryItemHandler      *inventoryitem.Handler
 	inventoryLedgerHandler    *inventoryledger.Handler
+	inventoryStockInHandler   *inventorystockin.Handler
+	diskHandler               *diskcore.Handler
+	productionTaskHandler     *productiontask.Handler
 	inventoryWarehouseHandler *inventorywarehouse.Handler
 	approvalTypeHandler       *approvaltype.Handler
 	approvalFlowHandler       *approvalflow.Handler
@@ -184,6 +190,15 @@ func WithInventoryItemHandler(handler inventoryitem.Handler) RouterOption {
 }
 func WithInventoryLedgerHandler(handler inventoryledger.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryLedgerHandler = &handler }
+}
+func WithInventoryStockInHandler(handler inventorystockin.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryStockInHandler = &handler }
+}
+func WithDiskHandler(handler diskcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.diskHandler = &handler }
+}
+func WithProductionTaskHandler(handler productiontask.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionTaskHandler = &handler }
 }
 func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
@@ -338,6 +353,15 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.inventoryLedgerHandler != nil {
 		options.inventoryLedgerHandler.Register(mux)
+	}
+	if options.inventoryStockInHandler != nil {
+		options.inventoryStockInHandler.Register(mux)
+	}
+	if options.diskHandler != nil {
+		options.diskHandler.Register(mux)
+	}
+	if options.productionTaskHandler != nil {
+		options.productionTaskHandler.Register(mux)
 	}
 	if options.inventoryWarehouseHandler != nil {
 		options.inventoryWarehouseHandler.Register(mux)

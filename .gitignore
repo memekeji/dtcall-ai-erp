@@ -48,6 +48,9 @@ staticfiles/
 logs/
 *.log
 
+# Local test data and browser artifacts
+*.sqlite3
+.playwright-cli/
 # Temporary files
 *.tmp
 *.temp

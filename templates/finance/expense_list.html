@@ -92,10 +92,10 @@
     <a class="layui-btn layui-btn-xs" lay-event="view">查看</a>
     <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
     {% verbatim %}
-    {{# if(d.check_status === 0 || d.check_status === 3 || d.check_status === 4){ }}
+    {{# if(d.can_submit){ }}
     <a class="layui-btn layui-btn-xs" lay-event="submit">提交</a>
     {{# } }}
-    {{# if(d.check_status === 1){ }}
+    {{# if(d.can_approve){ }}
     <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="approve">审批</a>
     <a class="layui-btn layui-btn-xs layui-btn-primary" lay-event="reject">驳回</a>
     {{# } }}

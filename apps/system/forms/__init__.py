@@ -58,6 +58,10 @@ class SystemBackupForm(forms.ModelForm):
             'description': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入备份描述', 'rows': 3}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['backup_type'].choices = [('full', '完整备份')]
+
 
 class SystemTaskForm(forms.ModelForm):
     class Meta:
@@ -100,6 +104,7 @@ class BackupPolicyForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['backup_type'].choices = [('full', '完整备份')]
         # 设置默认值
         if not self.instance.pk:
             self.initial['hour'] = 2
@@ -109,6 +114,25 @@ class BackupPolicyForm(forms.ModelForm):
             self.initial['keep_count'] = 7
             self.initial['is_active'] = True
             self.initial['backup_type'] = 'full'
+
+    def clean(self):
+        cleaned = super().clean()
+        hour = cleaned.get('hour')
+        minute = cleaned.get('minute')
+        week_day = cleaned.get('week_day')
+        month_day = cleaned.get('month_day')
+        keep_count = cleaned.get('keep_count')
+        if hour is not None and not 0 <= hour <= 23:
+            self.add_error('hour', '小时必须在 0 到 23 之间')
+        if minute is not None and not 0 <= minute <= 59:
+            self.add_error('minute', '分钟必须在 0 到 59 之间')
+        if week_day is not None and not 0 <= week_day <= 6:
+            self.add_error('week_day', '星期必须在 0 到 6 之间')
+        if month_day is not None and not 1 <= month_day <= 31:
+            self.add_error('month_day', '日期必须在 1 到 31 之间')
+        if keep_count is not None and keep_count < 1:
+            self.add_error('keep_count', '至少保留 1 份备份')
+        return cleaned
 
 # 导入行政办公相关表单
 from .admin_office_forms import *

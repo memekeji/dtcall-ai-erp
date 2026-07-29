@@ -116,6 +116,11 @@ class PermissionMiddleware:
 
             perm_codename = get_permission_from_src(path)
             if perm_codename:
+                if isinstance(perm_codename, (list, tuple, set)):
+                    return any(
+                        self._check_permission(request, permission)
+                        for permission in perm_codename
+                    )
                 return self._check_permission(request, perm_codename)
 
             cache_key = f'menu_path_{path}'

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.ai.services.module_adapters.base import AIBaseModuleAdapter
-from apps.ai.services.permission_guard import AIPermissionGuard, build_csv_membership_q
+from apps.ai.services.permission_guard import AIPermissionGuard
 
 
 class CustomerModuleAdapter(AIBaseModuleAdapter):
@@ -238,13 +237,6 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
         }
 
     def _get_customer_for_update(self, customer_id, user):
-        from apps.customer.models import Customer
+        from apps.customer.crm.permissions import customer_scope
 
-        queryset = Customer.objects.filter(delete_time=0)
-        if getattr(user, 'is_superuser', False):
-            return queryset.get(id=customer_id)
-        user_id = str(getattr(user, 'id', '') or '')
-        return queryset.filter(
-            Q(belong_uid=getattr(user, 'id', None)) |
-            build_csv_membership_q('share_ids', user_id)
-        ).distinct().get(id=customer_id)
+        return customer_scope(user).get(id=customer_id)

@@ -259,6 +259,9 @@ class ContractCate(models.Model):
 
 
 class Contract(models.Model):
+    approval = models.OneToOneField(
+        'approval.Approval', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='sales_contract_record', verbose_name='审批实例')
     pid = models.IntegerField(default=0, verbose_name='父协议id')
     code = models.CharField(max_length=255, verbose_name='合同编号', default='')
     name = models.CharField(max_length=255, verbose_name='合同名称', default='')
@@ -454,6 +457,9 @@ class Services(models.Model):
 
 
 class Purchase(models.Model):
+    approval = models.OneToOneField(
+        'approval.Approval', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='purchase_contract_record', verbose_name='审批实例')
     name = models.CharField(max_length=100, verbose_name='采购名称', default='')
     code = models.CharField(max_length=50, verbose_name='采购编号', default='')
     cate = models.ForeignKey(

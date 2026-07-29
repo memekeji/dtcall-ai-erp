@@ -6,7 +6,11 @@ django-simple-captcha==0.6.0
 django-redis==5.4.0
 channels==4.1.0
 channels-redis==4.2.0
+celery==5.4.0
+django-celery-beat==2.9.0
+daphne==4.1.2
 psycopg2-binary==2.9.7
+pgvector==0.3.6
 PyMySQL==1.1.1
 
 # Code quality tools
