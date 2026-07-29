@@ -3424,7 +3424,7 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
     redirect_field_name = 'next'
     model = CustomerOrder
     template_name = 'customer/order/edit.html'
-    fields = ['customer', 'order_number', 'product_name', 'amount', 'order_date', 'status', 'description', 'remark']
+    fields = ['product_name', 'amount', 'order_date', 'status', 'description', 'remark']
     context_object_name = 'order'
     success_url = reverse_lazy('customer:customer_order_list')
     
@@ -3439,40 +3439,50 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
             context['custom_field_values'][custom_value.field_id] = custom_value.value
         return context
     
-    def post(self, request, *args, **kwargs):
-        # 获取订单对象
-        self.object = self.get_object()
-        
-        # 使用父类的post方法处理常规字段
-        response = super().post(request, *args, **kwargs)
-        
-        # 处理自定义字段值
-        from apps.customer.models import OrderField
+    def form_valid(self, form):
+        with transaction.atomic():
+            self.object = form.save()
+            self._replace_custom_field_values()
+
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'status': 'success',
+                'message': '订单已保存',
+                'data': {'id': self.object.id},
+            })
+        return HttpResponseRedirect(self.get_success_url())
+
+    def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            errors = [
+                message
+                for messages in form.errors.values()
+                for message in messages
+            ]
+            return JsonResponse({
+                'status': 'error',
+                'message': errors[0] if errors else '订单信息校验失败',
+                'errors': form.errors,
+            }, status=400)
+        return super().form_invalid(form)
+
+    def _replace_custom_field_values(self):
         order_fields = OrderField.objects.filter(is_active=True)
-        
-        # 删除现有的自定义字段值
         self.object.custom_fields.all().delete()
-        
-        # 添加新的自定义字段值
         for field in order_fields:
             field_key = f'custom_field_{field.id}'
-            if field_key in request.POST:
-                # 对于复选框类型，值可能是列表
+            if field_key in self.request.POST:
                 if field.field_type == 'checkbox':
-                    values = request.POST.getlist(field_key)
+                    values = self.request.POST.getlist(field_key)
                     value = ','.join(values)
                 else:
-                    value = request.POST.get(field_key)
-                
+                    value = self.request.POST.get(field_key)
                 if value:
-                    # 保存自定义字段值
                     CustomerOrderCustomFieldValue.objects.create(
                         order=self.object,
                         field=field,
                         value=value
                     )
-        
-        return response
 
 class CustomerOrderDeleteView(LoginRequiredMixin, DeleteView):
     """删除客户订单视图"""
