@@ -66,6 +66,12 @@ func TestCustomerProfileRoutesListCreateEditAndMoveToPublic(t *testing.T) {
 	if deleted.Code != http.StatusOK || store.deletedID != 4 || !strings.Contains(deleted.Body.String(), "客户已成功移入公海") {
 		t.Fatalf("unexpected delete: %d %s", deleted.Code, deleted.Body.String())
 	}
+
+	invalidPath := httptest.NewRecorder()
+	mux.ServeHTTP(invalidPath, httptest.NewRequest(http.MethodPost, "/customer/delete/4/extra/", nil))
+	if invalidPath.Code != http.StatusNotFound {
+		t.Fatalf("expected exact delete route, got: %d %s", invalidPath.Code, invalidPath.Body.String())
+	}
 }
 
 func TestCustomerProfileRequiresCurrentUserAndName(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /customer/list/data/", h.list)
 	mux.HandleFunc("POST /customer/create/", h.create)
-	mux.HandleFunc("POST /customer/edit/", h.edit)
-	mux.HandleFunc("POST /customer/delete/", h.delete)
+	mux.HandleFunc("POST /customer/edit/{id}/", h.edit)
+	mux.HandleFunc("POST /customer/delete/{id}/", h.delete)
 }
 
 func (h Handler) user(r *http.Request) (int64, bool) {
@@ -62,9 +62,13 @@ func (h Handler) edit(w http.ResponseWriter, r *http.Request) {
 		unauthenticated(w)
 		return
 	}
-	id, valid := pathID(r.URL.Path, "/customer/edit/")
+	id, valid := exactPathID(r, "/customer/edit/")
+	if !valid {
+		http.NotFound(w, r)
+		return
+	}
 	input, message := parseInput(r)
-	if !valid || message != "" || h.store.Update(r.Context(), userID, id, input) != nil {
+	if message != "" || h.store.Update(r.Context(), userID, id, input) != nil {
 		if message != "" {
 			output(w, map[string]any{"code": 1, "msg": message})
 			return
@@ -81,8 +85,12 @@ func (h Handler) delete(w http.ResponseWriter, r *http.Request) {
 		unauthenticated(w)
 		return
 	}
-	id, valid := pathID(r.URL.Path, "/customer/delete/")
-	if !valid || h.store.MoveToPublic(r.Context(), userID, id) != nil {
+	id, valid := exactPathID(r, "/customer/delete/")
+	if !valid {
+		http.NotFound(w, r)
+		return
+	}
+	if h.store.MoveToPublic(r.Context(), userID, id) != nil {
 		output(w, map[string]any{"code": 1, "msg": "客户不存在或无权限操作"})
 		return
 	}
@@ -118,8 +126,12 @@ func parseOptionalID(value string) (int64, error) {
 	}
 	return strconv.ParseInt(value, 10, 64)
 }
-func pathID(path, prefix string) (int64, bool) {
-	return parseID(strings.Trim(strings.TrimPrefix(path, prefix), "/"))
+func exactPathID(r *http.Request, prefix string) (int64, bool) {
+	raw := r.PathValue("id")
+	if r.URL.Path != prefix+raw+"/" {
+		return 0, false
+	}
+	return parseID(raw)
 }
 func positive(raw string, fallback int) int {
 	value, err := strconv.Atoi(raw)
