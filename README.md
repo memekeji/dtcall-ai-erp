@@ -194,7 +194,6 @@ export DATABASE_PORT=''              # 留空时 PostgreSQL 默认 5432，MySQL 
 export DATABASE_NAME='dtcall'
 export DATABASE_USER='dtcall_user'
 export DATABASE_PASSWORD='<your-database-password>'
-export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'  # 仅 MySQL/MariaDB 使用；不要再额外包单引号
 ```
 
 也可以使用 `DATABASE_URL` 统一配置数据库连接：
@@ -203,8 +202,6 @@ export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'  # 仅 MySQL/MariaDB 使用；�
 export DATABASE_URL='postgresql://dtcall_user:password@127.0.0.1:5432/dtcall'
 # 或
 export DATABASE_URL='mysql://dtcall_user:password@127.0.0.1:3306/dtcall'
-# 如需指定 MySQL SQL_MODE，可额外设置：
-# export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'
 ```
 
 Redis缓存环境变量配置如下：

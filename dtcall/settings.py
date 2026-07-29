@@ -16,7 +16,6 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlparse, urlunparse
 
 from django.core.exceptions import ImproperlyConfigured
-from apps.system.database_config_utils import normalize_mysql_init_command
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -471,11 +470,6 @@ def _database_options(engine):
         options['connect_timeout'] = connect_timeout
     if engine == 'django.db.backends.mysql':
         options['charset'] = os.environ.get('MYSQL_CHARSET', 'utf8mb4')
-        mysql_init_command = os.environ.get('MYSQL_INIT_COMMAND', '').strip()
-        if mysql_init_command:
-            options['init_command'] = normalize_mysql_init_command(
-                mysql_init_command,
-            )
     return options
 
 
@@ -502,6 +496,9 @@ def _database_from_url(database_url):
         }
 
     query_options = dict(parse_qsl(parsed.query))
+    # 历史部署曾使用 init_command 写入 sql_mode；部分 MySQL 兼容实例会
+    # 拒绝该值。应用不再控制服务端 sql_mode，始终忽略该遗留参数。
+    query_options.pop('init_command', None)
     config = {
         'ENGINE': engine,
         'NAME': unquote(parsed.path.lstrip('/')),
@@ -514,10 +511,6 @@ def _database_from_url(database_url):
     }
     options = _database_options(engine)
     options.update(query_options)
-    if engine == 'django.db.backends.mysql':
-        options['init_command'] = normalize_mysql_init_command(
-            options.get('init_command') or os.environ.get('MYSQL_INIT_COMMAND'),
-        )
     if options:
         config['OPTIONS'] = options
     return config
