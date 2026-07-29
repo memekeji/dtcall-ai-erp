@@ -202,6 +202,14 @@ class ProductionDashboardMetricTests(TestCase):
         }
     },
     SESSION_ENGINE="django.contrib.sessions.backends.db",
+    STORAGES={
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    },
 )
 class DashboardPresentationTests(TestCase):
     def setUp(self):
