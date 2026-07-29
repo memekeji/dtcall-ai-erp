@@ -16,6 +16,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
@@ -123,6 +124,14 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	meetingMinutesHandler := meetingminutes.NewHandler(
+		meetingminutes.NewMySQLStore(mysqlDB),
+		meetingminutes.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		meetingminutes.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	workRecordHandler := workrecord.NewHandler(
 		workrecord.NewMySQLStore(mysqlDB),
 		workrecord.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
@@ -174,6 +183,7 @@ func main() {
 			httpserver.WithPersonalContactHandler(personalContactHandler),
 			httpserver.WithPersonalTaskHandler(personalTaskHandler),
 			httpserver.WithPersonalNoticeHandler(personalNoticeHandler),
+			httpserver.WithMeetingMinutesHandler(meetingMinutesHandler),
 			httpserver.WithWorkRecordHandler(workRecordHandler),
 			httpserver.WithWorkReportHandler(workReportHandler),
 			httpserver.WithHomeHandler(homeHandler),

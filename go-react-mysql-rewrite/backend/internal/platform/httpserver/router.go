@@ -10,6 +10,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
@@ -45,6 +46,7 @@ type routerOptions struct {
 	personalContactHandler *personalcontact.Handler
 	personalTaskHandler    *personaltask.Handler
 	personalNoticeHandler  *personalnotice.Handler
+	meetingMinutesHandler  *meetingminutes.Handler
 	homeHandler            *home.Handler
 	commonHandler          *common.Handler
 	systemConfigHandler    *systemconfig.Handler
@@ -105,6 +107,9 @@ func WithPersonalTaskHandler(handler personaltask.Handler) RouterOption {
 }
 func WithPersonalNoticeHandler(handler personalnotice.Handler) RouterOption {
 	return func(options *routerOptions) { options.personalNoticeHandler = &handler }
+}
+func WithMeetingMinutesHandler(handler meetingminutes.Handler) RouterOption {
+	return func(options *routerOptions) { options.meetingMinutesHandler = &handler }
 }
 func WithHomeHandler(handler home.Handler) RouterOption {
 	return func(options *routerOptions) { options.homeHandler = &handler }
@@ -196,6 +201,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.personalNoticeHandler != nil {
 		options.personalNoticeHandler.Register(mux)
+	}
+	if options.meetingMinutesHandler != nil {
+		options.meetingMinutesHandler.Register(mux)
 	}
 	if options.homeHandler != nil {
 		options.homeHandler.Register(mux)

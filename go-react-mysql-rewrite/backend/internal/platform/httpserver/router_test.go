@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
@@ -178,3 +179,26 @@ type noticeStore struct{}
 func (noticeStore) List(context.Context, personalnotice.Filter) ([]personalnotice.Notice, int, error) {
 	return []personalnotice.Notice{}, 0, nil
 }
+
+func TestRouterMountsMeetingMinutesHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithMeetingMinutesHandler(meetingminutes.NewHandler(minutesStore{}, meetingminutes.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/personal/minutes/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected minutes route, got %d", response.Code)
+	}
+}
+
+type minutesStore struct{}
+
+func (minutesStore) List(context.Context, int64, meetingminutes.Filter) ([]meetingminutes.Minute, int, error) {
+	return []meetingminutes.Minute{}, 0, nil
+}
+func (minutesStore) Detail(context.Context, int64, int64) (meetingminutes.Minute, error) {
+	return meetingminutes.Minute{}, nil
+}
+func (minutesStore) Create(context.Context, int64, meetingminutes.Input) (meetingminutes.Minute, error) {
+	return meetingminutes.Minute{}, nil
+}
+func (minutesStore) Update(context.Context, int64, int64, meetingminutes.Input) error { return nil }
+func (minutesStore) Delete(context.Context, int64, int64) error                       { return nil }

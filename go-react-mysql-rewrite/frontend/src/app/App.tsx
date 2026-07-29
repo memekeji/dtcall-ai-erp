@@ -10,6 +10,7 @@ import { PersonalContactsConsole } from "../modules/personal/PersonalContactsCon
 import { WorkRecordsConsole } from "../modules/personal/WorkRecordsConsole";
 import { WorkReportsConsole } from "../modules/personal/WorkReportsConsole";
 import { PersonalNoticesConsole } from "../modules/personal/PersonalNoticesConsole";
+import { MeetingMinutesConsole } from "../modules/personal/MeetingMinutesConsole";
 
 export function App() {
   const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
@@ -22,7 +23,7 @@ export function App() {
 
   return (
     <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
-      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : page === "work-reports" ? <WorkReportsConsole /> : page === "personal-notices" ? <PersonalNoticesConsole mode="notice" /> : page === "company-news" ? <PersonalNoticesConsole mode="news" /> : <AdminConsole page={page} />}
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : page === "work-reports" ? <WorkReportsConsole /> : page === "personal-notices" ? <PersonalNoticesConsole mode="notice" /> : page === "company-news" ? <PersonalNoticesConsole mode="news" /> : page === "meeting-minutes" ? <MeetingMinutesConsole /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }
