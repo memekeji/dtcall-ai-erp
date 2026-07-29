@@ -876,6 +876,8 @@ class AIChatDetailView(
                 data['mcp_context'] = payload.get('mcp_context')
             if isinstance(payload.get('citations'), list):
                 data['citations'] = payload.get('citations')
+            if isinstance(payload.get('components'), list):
+                data['components'] = payload.get('components')
         return data
 
     def _hydrate_pending_operation_payload(self, message, payload):
@@ -2265,6 +2267,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'mcp_context': payload.get('mcp_context'),
                 'citations': payload.get('citations') or [],
                 'grounded': payload.get('grounded'),
+                'components': payload.get('components') or [],
             }
             update_fields = ['runtime_payload']
             if payload.get('ai_message') and getattr(ai_message, 'content', None) != payload.get('ai_message'):
@@ -2453,6 +2456,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
     def get_response_text(self, intent_result):
         if intent_result.get('success'):
+            if intent_result.get('components'):
+                return intent_result.get('display_summary') or '查询已完成，详细结果见下方。'
             ai_response = intent_result.get(
                 'result', intent_result.get('message', ''))
             if intent_result.get('requires_confirmation'):

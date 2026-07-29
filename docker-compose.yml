@@ -93,6 +93,7 @@ services:
       - '${APP_PORT:-8000}:${APP_PORT:-8000}'
     environment:
       <<: *django-environment
+      AUTO_START_PROJECT_RISK_REFRESH_SCHEDULER: 'false'
       ONLYOFFICE_SERVER_URL: ${ONLYOFFICE_SERVER_URL:-}
       ONLYOFFICE_PUBLIC_PATH: ${ONLYOFFICE_PUBLIC_PATH:-/office/}
       ONLYOFFICE_JWT_HEADER: ${ONLYOFFICE_JWT_HEADER:-Authorization}

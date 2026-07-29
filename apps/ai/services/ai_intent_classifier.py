@@ -270,7 +270,7 @@ class AIIntentClassifier:
         ('project_category', ['项目分类', '分类管理', '分类列表']),
         ('work_type', ['工作类型', '工作类别', '工时类型']),
         ('document', ['业务文档', '文档', '公文', '发文', '公函']),
-        ('order', ['订单', '销售单']),
+        ('order', ['订单', '销售单', '成交金额', '销售金额', '销售额']),
         ('customer', ['客户', '客资', '线索']),
         ('contact', ['客户联系人', '对接人', '联系人']),
         ('contract', ['合同', '协议']),
@@ -1092,14 +1092,40 @@ class AIIntentClassifier:
 
 
         candidate_data_types = self._infer_candidate_data_types_from_query(query)
+        if 'project_document' in candidate_data_types:
+            candidate_data_types = [
+                item for item in candidate_data_types if item != 'document'
+            ]
+        model_candidates = result['entities'].get('candidate_data_types')
+        if not isinstance(model_candidates, list):
+            model_candidates = []
+        merged_candidates = []
+        for candidate in [*model_candidates, *candidate_data_types]:
+            candidate = str(candidate or '').lower()
+            if candidate in self.ALLOWED_DATA_TYPES and candidate not in merged_candidates:
+                merged_candidates.append(candidate)
+        if 'project_document' in merged_candidates:
+            merged_candidates = [
+                item for item in merged_candidates if item != 'document'
+            ]
+
+        explicit_write_target = self._infer_explicit_write_target_data_type(query)
+        if explicit_write_target:
+            result['data_type'] = explicit_write_target
+            merged_candidates = [
+                explicit_write_target,
+                *[item for item in merged_candidates if item != explicit_write_target],
+            ]
         if not result.get('data_type'):
             result['data_type'] = candidate_data_types[0] if candidate_data_types else None
-        elif result.get('data_type') in {'finance', 'production', 'customer'}:
+        elif not explicit_write_target and result.get('data_type') in {'finance', 'production', 'customer'}:
             preferred = candidate_data_types[0] if candidate_data_types else None
             if preferred and preferred != result.get('data_type'):
                 result['data_type'] = preferred
-        if len(candidate_data_types) > 1:
-            result['entities'].setdefault('candidate_data_types', candidate_data_types)
+        if len(merged_candidates) > 1:
+            result['entities']['candidate_data_types'] = merged_candidates
+        else:
+            result['entities'].pop('candidate_data_types', None)
 
         rule_action = self._infer_action_from_query(query)
         approval_create_request = bool(
@@ -1163,6 +1189,8 @@ class AIIntentClassifier:
                 result['status'] = 'completed'
             else:
                 result['status'] = self._infer_business_status_from_query(query, result.get('data_type'))
+        if result.get('status'):
+            result['entities'].setdefault('status', result['status'])
 
         if result['action'] in self.MUTATING_ACTIONS or result['intent'] in {'DATA_CREATE', 'DATA_UPDATE', 'DATA_DELETE'}:
             result['requires_confirmation'] = True
@@ -1179,6 +1207,36 @@ class AIIntentClassifier:
             ]
 
         return result
+
+    def _infer_explicit_write_target_data_type(self, query: str) -> str | None:
+        query_text = str(query or '').lower()
+        update_verbs = ('修改', '改成', '改为', '调整为', '更新', '设置为', '设为')
+        if (
+                any(verb in query_text for verb in update_verbs) and
+                any(marker in query_text for marker in ('客户负责人', '客户归属人', '客户所属人'))):
+            return 'customer'
+        write_verbs = ('新增', '添加', '创建', '新建', '录入', '登记', '删除', '移除')
+        unit_pattern = r'(?:一个|一条|一张|一份|个|条|张|份)?\s*'
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        aliases = []
+        for resource, metadata in ProjectMCPService.RESOURCE_METADATA.items():
+            if resource not in self.ALLOWED_DATA_TYPES:
+                continue
+            for alias in [metadata.get('label'), *(metadata.get('aliases') or [])]:
+                if alias:
+                    aliases.append((str(alias).lower(), resource))
+        aliases.sort(key=lambda item: len(item[0]), reverse=True)
+
+        for verb in write_verbs:
+            match = re.search(re.escape(verb) + unit_pattern, query_text)
+            if not match:
+                continue
+            tail = query_text[match.end():match.end() + 16].lstrip()
+            for alias, resource in aliases:
+                if tail.startswith(alias):
+                    return resource
+        return None
 
     def _infer_approval_request_type_from_query(self, query: str) -> str:
         query_lower = (query or '').lower()
