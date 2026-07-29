@@ -52,13 +52,17 @@ describe("App", () => {
     ["#customer-sources", "客户来源管理"],
     ["#customer-grades", "客户等级管理"],
     ["#customer-intents", "客户意向管理"],
+    ["#customers", "客户档案"],
     ["#oa-schedules", "工作日程"],
     ["#inventory-categories", "库存类别"],
     ["#inventory-warehouses", "仓库管理"],
     ["#approval-types", "审批类型"],
     ["#approval-flows", "审批流程"],
+    ["#approval-requests", "我的审批"],
+    ["#expenses", "报销申请"],
     ["#suppliers", "供应商管理"],
     ["#inventory-locations", "库位管理"],
+    ["#inventory-items", "物料管理"],
   ])("renders %s navigation page", async (hash, heading) => {
     window.location.hash = hash;
     const dashboard = hash === "#personal-dashboard";

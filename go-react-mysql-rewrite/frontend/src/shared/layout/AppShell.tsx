@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "approval-types" | "approval-flows" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -24,12 +24,16 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "customer-sources", label: "客户来源", icon: ContactRound },
   { page: "customer-grades", label: "客户等级", icon: Tags },
   { page: "customer-intents", label: "客户意向", icon: Tags },
+  { page: "customers", label: "客户档案", icon: ContactRound },
   { page: "oa-schedules", label: "工作日程", icon: CalendarDays },
   { page: "inventory-categories", label: "库存类别", icon: Boxes },
   { page: "inventory-warehouses", label: "仓库管理", icon: Boxes },
   { page: "inventory-locations", label: "库位管理", icon: Boxes },
+  { page: "inventory-items", label: "物料管理", icon: Boxes },
   { page: "approval-types", label: "审批类型", icon: Workflow },
   { page: "approval-flows", label: "审批流程", icon: Workflow },
+  { page: "approval-requests", label: "我的审批", icon: ClipboardCheck },
+  { page: "expenses", label: "报销申请", icon: FileText },
   { page: "suppliers", label: "供应商", icon: ContactRound },
   { page: "personal-notes", label: "个人笔记", icon: NotebookPen },
   { page: "personal-tasks", label: "个人任务", icon: ClipboardCheck },

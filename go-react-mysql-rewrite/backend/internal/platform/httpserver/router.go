@@ -6,15 +6,19 @@ import (
 
 	"dtcall-rewrite/backend/internal/modules"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvalrequest"
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
 	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
+	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
@@ -64,11 +68,15 @@ type routerOptions struct {
 	customerSourceHandler     *customercore.SourceHandler
 	customerGradeHandler      *customercore.GradeHandler
 	customerIntentHandler     *customercore.IntentHandler
+	customerProfileHandler    *customerprofile.Handler
 	oaScheduleHandler         *oaschedule.Handler
 	inventoryCategoryHandler  *inventorycategory.Handler
+	inventoryItemHandler      *inventoryitem.Handler
 	inventoryWarehouseHandler *inventorywarehouse.Handler
 	approvalTypeHandler       *approvaltype.Handler
 	approvalFlowHandler       *approvalflow.Handler
+	approvalRequestHandler    *approvalrequest.Handler
+	financeExpenseHandler     *financecore.Handler
 	contractSupplierHandler   *contractcore.Handler
 	inventoryLocationHandler  *inventorylocation.Handler
 	homeHandler               *home.Handler
@@ -153,11 +161,17 @@ func WithCustomerGradeHandler(handler customercore.GradeHandler) RouterOption {
 func WithCustomerIntentHandler(handler customercore.IntentHandler) RouterOption {
 	return func(options *routerOptions) { options.customerIntentHandler = &handler }
 }
+func WithCustomerProfileHandler(handler customerprofile.Handler) RouterOption {
+	return func(options *routerOptions) { options.customerProfileHandler = &handler }
+}
 func WithOAScheduleHandler(handler oaschedule.Handler) RouterOption {
 	return func(options *routerOptions) { options.oaScheduleHandler = &handler }
 }
 func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
+}
+func WithInventoryItemHandler(handler inventoryitem.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryItemHandler = &handler }
 }
 func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
@@ -167,6 +181,12 @@ func WithApprovalTypeHandler(handler approvaltype.Handler) RouterOption {
 }
 func WithApprovalFlowHandler(handler approvalflow.Handler) RouterOption {
 	return func(options *routerOptions) { options.approvalFlowHandler = &handler }
+}
+func WithApprovalRequestHandler(handler approvalrequest.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalRequestHandler = &handler }
+}
+func WithFinanceExpenseHandler(handler financecore.Handler) RouterOption {
+	return func(options *routerOptions) { options.financeExpenseHandler = &handler }
 }
 func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.contractSupplierHandler = &handler }
@@ -286,11 +306,17 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	if options.customerIntentHandler != nil {
 		options.customerIntentHandler.Register(mux)
 	}
+	if options.customerProfileHandler != nil {
+		options.customerProfileHandler.Register(mux)
+	}
 	if options.oaScheduleHandler != nil {
 		options.oaScheduleHandler.Register(mux)
 	}
 	if options.inventoryCategoryHandler != nil {
 		options.inventoryCategoryHandler.Register(mux)
+	}
+	if options.inventoryItemHandler != nil {
+		options.inventoryItemHandler.Register(mux)
 	}
 	if options.inventoryWarehouseHandler != nil {
 		options.inventoryWarehouseHandler.Register(mux)
@@ -300,6 +326,12 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.approvalFlowHandler != nil {
 		options.approvalFlowHandler.Register(mux)
+	}
+	if options.approvalRequestHandler != nil {
+		options.approvalRequestHandler.Register(mux)
+	}
+	if options.financeExpenseHandler != nil {
+		options.financeExpenseHandler.Register(mux)
 	}
 	if options.contractSupplierHandler != nil {
 		options.contractSupplierHandler.Register(mux)

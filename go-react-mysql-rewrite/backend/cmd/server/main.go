@@ -12,15 +12,19 @@ import (
 
 	"dtcall-rewrite/backend/internal/auth"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvalrequest"
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
 	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
+	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
@@ -170,6 +174,13 @@ func main() {
 	customerSourceHandler := customercore.NewSourceHandler(customercore.NewSourceMySQLStore(mysqlDB))
 	customerGradeHandler := customercore.NewGradeHandler(customercore.NewGradeMySQLStore(mysqlDB))
 	customerIntentHandler := customercore.NewIntentHandler(customercore.NewIntentMySQLStore(mysqlDB))
+	customerProfileHandler := customerprofile.NewHandler(
+		customerprofile.NewMySQLStore(mysqlDB),
+		customerprofile.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	oaScheduleHandler := oaschedule.NewHandler(
 		oaschedule.NewMySQLStore(mysqlDB),
 		oaschedule.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -178,9 +189,24 @@ func main() {
 		}),
 	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
+	approvalRequestHandler := approvalrequest.NewHandler(
+		approvalrequest.NewMySQLStore(mysqlDB),
+		approvalrequest.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	financeExpenseHandler := financecore.NewHandler(
+		financecore.NewMySQLStore(mysqlDB),
+		financecore.WithUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	contractSupplierHandler := contractcore.NewHandler(contractcore.NewMySQLStore(mysqlDB))
 	inventoryLocationHandler := inventorylocation.NewHandler(inventorylocation.NewMySQLStore(mysqlDB))
 	workRecordHandler := workrecord.NewHandler(
@@ -241,11 +267,15 @@ func main() {
 			httpserver.WithCustomerSourceHandler(customerSourceHandler),
 			httpserver.WithCustomerGradeHandler(customerGradeHandler),
 			httpserver.WithCustomerIntentHandler(customerIntentHandler),
+			httpserver.WithCustomerProfileHandler(customerProfileHandler),
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryItemHandler(inventoryItemHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
+			httpserver.WithApprovalRequestHandler(approvalRequestHandler),
+			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),
 			httpserver.WithWorkRecordHandler(workRecordHandler),
