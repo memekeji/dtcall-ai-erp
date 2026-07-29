@@ -2113,6 +2113,31 @@ th {
 .lead-followup-editor > span { display: flex; align-items: center; color: #84968d; font-size: 11px; }
 .lead-followup-editor input { min-width: 0; height: 36px; padding: 0 9px; font-size: 13px; }
 
+.release-package-uploader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px 20px;
+  padding: 18px;
+  border: 1px dashed #91bbae;
+  border-radius: 6px;
+  background: #f3faf6;
+}
+
+.release-package-uploader > div:first-child > span { color: #277964; font-size: 10px; font-weight: 800; }
+.release-package-uploader h3 { margin: 4px 0; color: #214a3d; font-size: 15px; }
+.release-package-uploader p { margin: 0; color: #668279; font-size: 12px; line-height: 1.55; }
+
+.release-package-actions { display: flex; align-items: end; gap: 8px; }
+.release-package-actions label { display: grid; gap: 6px; color: #527068; font-size: 12px; font-weight: 700; }
+.release-package-actions input[type="file"] { width: 220px; border: 1px solid #cddbd5; border-radius: 5px; padding: 7px; color: #527068; font-size: 11px; background: #fff; }
+.release-package-actions .secondary-action { min-height: 36px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.release-package-current,
+.release-package-notice { grid-column: 1 / -1; }
+.release-package-current { display: flex; align-items: center; gap: 9px; min-width: 0; padding-top: 2px; }
+.release-package-current strong { overflow: hidden; color: #24604b; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.release-package-current span { color: #7d9288; font-size: 12px; }
+.release-package-notice { color: #17684f !important; font-weight: 800; }
+
 @media (max-width: 760px) {
   .list-toolbar { align-items: stretch; flex-direction: column; }
   .list-filters { width: 100%; }
@@ -2129,6 +2154,9 @@ th {
   .lead-application-fields { grid-template-columns: 1fr; }
   .lead-followup-editor { grid-template-columns: 1fr; }
   .lead-followup-editor > span { min-height: 20px; }
+  .release-package-uploader { grid-template-columns: 1fr; }
+  .release-package-actions { align-items: stretch; flex-direction: column; }
+  .release-package-actions input[type="file"] { width: 100%; }
 }
 
 @media (max-width: 1080px) {

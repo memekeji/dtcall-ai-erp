@@ -77,6 +77,27 @@ test('咨询申请以官网表单来源和跟进动作为中心', async ({ page 
   await expect(page.getByRole('button', { name: '新增内容' })).toHaveCount(0)
 })
 
+test('版本发布可上传并关联可下载的更新包', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname.endsWith('/releases/upload')) {
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: { packageUrl: '/downloads/releases/dtcall-1.2.3.zip', packageName: 'dtcall-1.2.3.zip', checksum: 'a'.repeat(64), checksumType: 'sha256', packageSize: 2048 } }) })
+      return
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '版本发布' }).click()
+  await page.getByLabel('选择更新包').setInputFiles({ name: 'dtcall-1.2.3.zip', mimeType: 'application/zip', buffer: Buffer.from('release package') })
+  await page.getByRole('button', { name: '上传并关联' }).click()
+
+  await expect(page.getByText('已生成 SHA-256 校验码', { exact: true })).toBeVisible()
+  await expect(page.locator('input[value="/downloads/releases/dtcall-1.2.3.zip"]')).toBeVisible()
+  await expect(page.locator('input[value="2048"]')).toBeVisible()
+})
+
 function adminFixture(pathname: string): unknown {
   if (pathname.endsWith('/dashboard')) return { pageCount: 2, productCount: 1, solutionCount: 1, caseCount: 0, newsCount: 1, releaseCount: 1, leadCount: 2, seoScore: 82 }
   if (pathname.endsWith('/site')) return { name: 'DT', subtitle: '', slogan: '', description: '', logo: 'DT', domain: '', phone: '', email: '', address: '', icp: '', seo: {} }
@@ -87,6 +108,7 @@ function adminFixture(pathname: string): unknown {
   if (pathname.endsWith('/leads')) return [{ id: 1, name: '王经理', company: '示例公司', phone: '13800000000', email: 'wang@example.com', demandType: '申请试用', message: '希望预约产品演示', status: 'new', sourcePath: '/contact', createdAt: '2026-07-29 10:00', followups: [] }, { id: 2, name: '李经理', company: '客户公司', phone: '13900000000', message: '询价', status: 'closed', sourcePath: '/product', createdAt: '2026-07-28 10:00' }]
   if (pathname.endsWith('/seo/audit')) return [{ path: '产品页', message: '缺少描述', level: 'warning' }]
   if (pathname.endsWith('/resources')) return { resources: [], faqs: [] }
+  if (pathname.endsWith('/releases')) return [{ id: 6, version: '1.2.3', title: 'DT 企业管理系统 1.2.3 稳定版', summary: '版本说明', packageUrl: '', checksum: '', checksumType: 'sha256', target: 'Linux Docker', channel: 'stable', platform: 'linux-docker-x64', build: '20260729.1', packageSize: 0, status: 'draft', publishedAt: '2026-07-29', updatedAt: '2026-07-29', highlights: [] }]
   if (pathname.endsWith('/logs')) return [{ id: 1, user: '管理员', action: '发布新闻', targetType: 'news', targetId: 5, ip: '127.0.0.1', createdAt: '2026-07-29 12:00' }]
   return []
 }

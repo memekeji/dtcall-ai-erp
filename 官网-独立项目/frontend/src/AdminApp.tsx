@@ -380,6 +380,7 @@ function ReleasePanel({ items, update }: { items: Release[]; update: (items: Rel
     {field('构建号', item.build || '', (build) => setItem({ ...item, build }))}
     {field('目标环境', item.target, (target) => setItem({ ...item, target }))}
     {selectField('状态', item.status, ['published', 'draft', 'hidden'], (status) => setItem({ ...item, status }))}
+    <ReleasePackageUploader release={item} update={setItem} />
     {field('更新包地址', item.packageUrl, (packageUrl) => setItem({ ...item, packageUrl }))}
     {field('校验码', item.checksum, (checksum) => setItem({ ...item, checksum }))}
     {field('校验算法', item.checksumType || 'sha256', (checksumType) => setItem({ ...item, checksumType }))}
@@ -393,6 +394,34 @@ function ReleasePanel({ items, update }: { items: Release[]; update: (items: Rel
     {textareaField('版本说明', item.summary, (summary) => setItem({ ...item, summary }))}
     {textareaField('详细发布说明（Markdown）', item.releaseNotesMarkdown || '', (releaseNotesMarkdown) => setItem({ ...item, releaseNotesMarkdown }))}
   </>} /></PanelIntro>
+}
+
+function ReleasePackageUploader({ release, update }: { release: Release; update: (release: Release) => void }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  async function upload() {
+    if (!file) return
+    if (!release.version.trim()) {
+      setNotice('请先填写版本号，再上传更新包。')
+      return
+    }
+    setUploading(true)
+    setNotice('')
+    try {
+      const uploaded = await api.admin.uploadReleasePackage(file, release.version)
+      update({ ...release, packageUrl: uploaded.packageUrl, packageName: uploaded.packageName, checksum: uploaded.checksum, checksumType: uploaded.checksumType, packageSize: uploaded.packageSize })
+      setNotice('已生成 SHA-256 校验码')
+      setFile(null)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '更新包上传失败')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return <section className="release-package-uploader full"><div><span>PACKAGE DELIVERY</span><h3>更新包管理</h3><p>上传的包将由官网托管并生成固定下载地址。保存并发布版本后，已部署客户端才能检查到并下载该更新包。</p></div><div className="release-package-actions"><label>选择更新包<input type="file" accept=".zip,.tar,.tar.gz,.tgz,.deb,.rpm,.exe,.msi" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label><button className="secondary-action" type="button" onClick={() => void upload()} disabled={!file || uploading}>{uploading ? '正在上传' : '上传并关联'}</button></div>{release.packageName ? <div className="release-package-current"><strong>{release.packageName}</strong><span>{release.packageSize ? `${Math.ceil(release.packageSize / 1024)} KB` : '等待保存'} · SHA-256</span></div> : null}{notice ? <p className="release-package-notice" role="status">{notice}</p> : null}</section>
 }
 
 function LeadPanel({ items, update }: { items: Lead[]; update: (items: Lead[]) => void }) {
