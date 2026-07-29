@@ -1,0 +1,79 @@
+package contractcore
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"time"
+)
+
+func (s MySQLStore) ListContracts(ctx context.Context, filter ContractFilter) ([]Contract, int, error) {
+	where, args := " WHERE delete_time=0", []any{}
+	if filter.Search != "" {
+		where += " AND (code LIKE ? OR name LIKE ? OR customer LIKE ?)"
+		term := "%" + filter.Search + "%"
+		args = append(args, term, term, term)
+	}
+	if filter.Status >= 0 {
+		where += " AND check_status=?"
+		args = append(args, filter.Status)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM mimu_contract"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, filter.Limit, (filter.Page-1)*filter.Limit)
+	rows, err := s.db.QueryContext(ctx, contractSelect+where+" ORDER BY create_time DESC,id DESC LIMIT ? OFFSET ?", args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []Contract{}
+	for rows.Next() {
+		var item Contract
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.CustomerID, &item.Customer, &item.CategoryID, &item.Types, &item.Cost, &item.SignTime, &item.StartTime, &item.EndTime, &item.TaxIncluded, &item.Tax, &item.Content, &item.Remark, &item.CheckStatus, &item.CreateTime); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	return items, count, rows.Err()
+}
+
+func (s MySQLStore) CreateContract(ctx context.Context, input ContractInput) (Contract, error) {
+	result, err := s.db.ExecContext(ctx, "INSERT INTO mimu_contract (code,name,cate_id,types,customer_id,customer,start_time,end_time,sign_time,cost,content,is_tax,tax,remark,create_time,update_time,delete_time,check_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(6),NOW(6),0,0)", input.Code, input.Name, input.CategoryID, input.Types, input.CustomerID, input.Customer, input.StartTime, input.EndTime, input.SignTime, input.Cost, input.Content, input.TaxIncluded, input.Tax, input.Remark)
+	if err != nil {
+		return Contract{}, err
+	}
+	id, err := result.LastInsertId()
+	return Contract{ID: id, Code: input.Code, Name: input.Name}, err
+}
+
+func (s MySQLStore) UpdateContract(ctx context.Context, id int64, input ContractInput) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE mimu_contract SET code=?,name=?,cate_id=?,types=?,customer_id=?,customer=?,start_time=?,end_time=?,sign_time=?,cost=?,content=?,is_tax=?,tax=?,remark=?,update_time=NOW(6) WHERE id=? AND delete_time=0", input.Code, input.Name, input.CategoryID, input.Types, input.CustomerID, input.Customer, input.StartTime, input.EndTime, input.SignTime, input.Cost, input.Content, input.TaxIncluded, input.Tax, input.Remark, id)
+	return contractAffected(result, err)
+}
+
+func (s MySQLStore) DeleteContract(ctx context.Context, ids []int64) error {
+	placeholders, args := make([]string, 0, len(ids)), make([]any, 0, len(ids))
+	for _, id := range ids {
+		placeholders, args = append(placeholders, "?"), append(args, id)
+	}
+	args = append([]any{time.Now().Unix()}, args...)
+	result, err := s.db.ExecContext(ctx, "UPDATE mimu_contract SET delete_time=?,update_time=NOW(6) WHERE delete_time=0 AND id IN ("+strings.Join(placeholders, ",")+")", args...)
+	return contractAffected(result, err)
+}
+
+func contractAffected(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+const contractSelect = "SELECT id,code,name,customer_id,customer,cate_id,types,CAST(cost AS CHAR),CASE WHEN sign_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(sign_time),'%Y-%m-%d') ELSE '' END,CASE WHEN start_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(start_time),'%Y-%m-%d') ELSE '' END,CASE WHEN end_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(end_time),'%Y-%m-%d') ELSE '' END,is_tax,CAST(tax AS CHAR),content,remark,check_status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') FROM mimu_contract"
+
+var _ ContractStore = MySQLStore{}

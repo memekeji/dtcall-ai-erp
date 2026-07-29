@@ -12,6 +12,9 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /contract/supplier/add/", h.save)
 	m.HandleFunc("POST /contract/supplier/edit/{id}/", h.save)
 	m.HandleFunc("POST /contract/supplier/delete/{id}/", h.delete)
+	if h.contracts != nil {
+		h.registerContracts(m)
+	}
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	x, n, e := h.store.List(r.Context(), strings.TrimSpace(r.URL.Query().Get("search")))
