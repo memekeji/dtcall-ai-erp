@@ -1479,6 +1479,228 @@
             }
         }
 
+        /* 卡通数字人形象 */
+        .digital-human-container {
+            gap: 8px;
+        }
+
+        .digital-human-toggle {
+            width: 192px;
+            height: 76px;
+            padding: 5px 14px 5px 6px;
+            border-radius: 18px;
+            gap: 11px;
+            background: linear-gradient(135deg, #ffffff 0%, #f8fbff 58%, #ecfeff 100%);
+            border-color: rgba(56, 189, 248, 0.25);
+        }
+
+        .digital-human-stage {
+            flex: 0 0 64px;
+            width: 64px;
+            height: 64px;
+            overflow: visible;
+            border: 0;
+            border-radius: 50%;
+            background: transparent;
+            box-shadow: none;
+        }
+
+        .digital-human-stage::before,
+        .digital-human-stage::after {
+            content: "";
+            position: absolute;
+            border-radius: 50%;
+            pointer-events: none;
+        }
+
+        .digital-human-stage::before {
+            inset: -5px;
+            border: 1px solid rgba(56, 189, 248, 0.32);
+            background: radial-gradient(circle, rgba(255, 255, 255, 0) 59%, rgba(186, 230, 253, 0.2) 100%);
+            animation: digitalAvatarHalo 3.8s ease-in-out infinite;
+        }
+
+        .digital-human-stage::after {
+            inset: -10px;
+            border: 1px dashed rgba(45, 212, 191, 0.36);
+            animation: digitalAvatarOrbit 13s linear infinite;
+        }
+
+        .digital-human-portrait {
+            position: relative;
+            z-index: 1;
+            display: block;
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            object-fit: cover;
+            object-position: center;
+            background: #fdf2f8;
+            box-shadow: 0 10px 20px rgba(120, 83, 74, 0.24), 0 0 0 3px #ffffff;
+            animation: digitalAvatarIdle 4.6s ease-in-out infinite;
+        }
+
+        .digital-human-status {
+            position: absolute;
+            z-index: 2;
+            right: 0;
+            bottom: 2px;
+            width: 12px;
+            height: 12px;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            background: #22c55e;
+            box-shadow: 0 2px 8px rgba(34, 197, 94, 0.38);
+        }
+
+        .digital-human-label strong {
+            color: #334155;
+            font-size: 14px;
+        }
+
+        .digital-human-label em {
+            color: #0f9f9a;
+        }
+
+        .digital-human-speech {
+            max-width: 224px;
+            border-color: rgba(56, 189, 248, 0.22);
+            border-radius: 12px;
+        }
+
+        .digital-human-container.speaking .digital-human-stage::before {
+            border-color: rgba(244, 114, 182, 0.66);
+            animation-duration: 0.9s;
+        }
+
+        .digital-human-container.speaking .digital-human-portrait {
+            animation: digitalAvatarSpeaking 0.66s ease-in-out infinite;
+        }
+
+        .digital-human-container.mood-wave .digital-human-portrait {
+            animation: digitalAvatarWave 0.62s ease-in-out 3;
+        }
+
+        .digital-human-container.mood-happy .digital-human-portrait {
+            animation: digitalAvatarHappy 0.52s ease-in-out 3;
+        }
+
+        .digital-human-container.mood-thinking .digital-human-portrait {
+            animation: digitalAvatarThinking 1.1s ease-in-out infinite;
+        }
+
+        .digital-human-container.mood-wave .digital-human-status,
+        .digital-human-container.mood-happy .digital-human-status {
+            background: #f59e0b;
+        }
+
+        .digital-human-container.mood-thinking .digital-human-status {
+            background: #8b5cf6;
+        }
+
+        .digital-human-container.is-hidden {
+            display: none !important;
+        }
+
+        .digital-human-restore {
+            position: fixed;
+            right: 20px;
+            bottom: 20px;
+            z-index: 1004;
+            display: none;
+            width: 52px;
+            height: 52px;
+            padding: 0;
+            overflow: hidden;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            background: #fdf2f8;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18), 0 0 0 4px rgba(56, 189, 248, 0.12);
+            cursor: pointer;
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .digital-human-restore:hover {
+            transform: translateY(-2px) scale(1.04);
+            box-shadow: 0 16px 32px rgba(15, 23, 42, 0.22), 0 0 0 6px rgba(45, 212, 191, 0.14);
+        }
+
+        .digital-human-restore img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        @keyframes digitalAvatarIdle {
+            0%, 100% { transform: translateY(0) rotate(-1deg); }
+            50% { transform: translateY(-3px) rotate(1deg); }
+        }
+
+        @keyframes digitalAvatarSpeaking {
+            0%, 100% { transform: translateY(0) rotate(-1deg) scale(1); }
+            50% { transform: translateY(-3px) rotate(1deg) scale(1.035); }
+        }
+
+        @keyframes digitalAvatarWave {
+            0%, 100% { transform: rotate(0); }
+            30% { transform: rotate(-9deg) translateY(-3px); }
+            65% { transform: rotate(8deg) translateY(-4px); }
+        }
+
+        @keyframes digitalAvatarHappy {
+            0%, 100% { transform: translateY(0) scale(1); }
+            50% { transform: translateY(-7px) scale(1.08); }
+        }
+
+        @keyframes digitalAvatarThinking {
+            0%, 100% { transform: translateY(0) rotate(-3deg); }
+            50% { transform: translateY(-2px) rotate(4deg); }
+        }
+
+        @keyframes digitalAvatarHalo {
+            0%, 100% { transform: scale(0.92); opacity: 0.45; }
+            50% { transform: scale(1.08); opacity: 1; }
+        }
+
+        @keyframes digitalAvatarOrbit {
+            to { transform: rotate(360deg); }
+        }
+
+        @media (max-width: 768px) {
+            .digital-human-container {
+                right: 12px;
+                bottom: 16px;
+                transform: none;
+            }
+
+            .digital-human-toggle {
+                width: 70px;
+                height: 70px;
+                padding: 3px;
+                border-radius: 50%;
+            }
+
+            .digital-human-stage,
+            .digital-human-portrait {
+                width: 62px;
+                height: 62px;
+            }
+
+            .digital-human-actions {
+                display: none;
+            }
+
+            .digital-human-speech {
+                max-width: 184px;
+            }
+
+            .digital-human-restore {
+                right: 14px;
+                bottom: 16px;
+            }
+        }
+
         /* 标签页右键菜单 */
         .tab-contextmenu {
             display: none;
@@ -1520,13 +1742,19 @@
         // 控制数字人和水印显示
         document.addEventListener('DOMContentLoaded', function() {
             const hideDigitalHuman = isInIframe || window.location.pathname === '/ai/chat/';
-            const display = hideDigitalHuman ? 'none' : 'flex';
+            const isManuallyHidden = localStorage.getItem('dtcall_digital_human_hidden') === 'true';
             const watermarkDisplay = isInIframe ? 'none' : 'block';
 
             const digitalHumanContainer = document.getElementById('digitalHumanContainer');
+            const digitalHumanRestore = document.getElementById('digitalHumanRestore');
             const watermarkBg = document.getElementById('watermarkBg');
 
-            if (digitalHumanContainer) digitalHumanContainer.style.display = display;
+            if (digitalHumanContainer) {
+                digitalHumanContainer.style.display = hideDigitalHuman || isManuallyHidden ? 'none' : 'flex';
+            }
+            if (digitalHumanRestore) {
+                digitalHumanRestore.style.display = !hideDigitalHuman && isManuallyHidden ? 'inline-flex' : 'none';
+            }
             if (watermarkBg) watermarkBg.style.display = watermarkDisplay;
         });
     </script>
@@ -1736,25 +1964,19 @@
     <div class="digital-human-container ready" id="digitalHumanContainer">
         <button type="button" class="digital-human-toggle" id="digitalHumanToggle" title="打开AI助手" aria-label="打开AI助手">
             <span class="digital-human-stage" aria-hidden="true">
-                <span class="digital-human-wave"></span>
-                <span class="digital-human-head">
-                    <span class="digital-human-hair"></span>
-                    <span class="digital-human-face">
-                        <span class="digital-eye left"></span>
-                        <span class="digital-eye right"></span>
-                        <span class="digital-mouth"></span>
-                    </span>
-                </span>
-                <span class="digital-human-body"></span>
-                <span class="digital-human-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <img class="digital-human-portrait" src="{% static 'img/digital-assistant-girl.png' %}" alt="">
+                <span class="digital-human-status"></span>
             </span>
             <span class="digital-human-label" aria-hidden="true">
                 <strong>AI助手</strong>
-                <em>语音 / 业务分析</em>
+                <em>数字人在线</em>
             </span>
         </button>
         <div class="digital-human-speech" id="digitalHumanSpeech">您好，我是DTCall数字助手</div>
         <div class="digital-human-actions">
+            <button type="button" class="digital-human-action" id="digitalHumanGreetBtn" title="互动问候" aria-label="互动问候">
+                <i class="layui-icon layui-icon-face-smile"></i>
+            </button>
             <button type="button" class="digital-human-action" id="digitalHumanVoiceBtn" data-voice-icon-button="true" title="语音输入" aria-label="语音输入">
                 <i class="layui-icon layui-icon-mike"></i>
             </button>
@@ -1767,8 +1989,14 @@
             <button type="button" class="digital-human-action" id="digitalHumanVoiceSettingsBtn" title="播报设置" aria-label="播报设置">
                 <i class="layui-icon layui-icon-set"></i>
             </button>
+            <button type="button" class="digital-human-action" id="digitalHumanHideBtn" title="隐藏数字人" aria-label="隐藏数字人">
+                <i class="layui-icon layui-icon-down"></i>
+            </button>
         </div>
     </div>
+    <button type="button" class="digital-human-restore" id="digitalHumanRestore" title="显示AI助手" aria-label="显示AI助手">
+        <img src="{% static 'img/digital-assistant-girl.png' %}" alt="">
+    </button>
 
     <script>
         // 用户菜单相关函数
@@ -2029,6 +2257,41 @@
             if (container) {
                 container.classList.toggle('speaking', !!speaking);
                 container.classList.toggle('ready', !speaking);
+            }
+        }
+
+        function setDigitalHumanMood(mood, text, duration) {
+            const container = document.getElementById('digitalHumanContainer');
+            if (!container) return;
+            if (window.digitalHumanMoodTimer) {
+                clearTimeout(window.digitalHumanMoodTimer);
+                window.digitalHumanMoodTimer = null;
+            }
+            container.classList.remove('mood-wave', 'mood-happy', 'mood-thinking');
+            if (mood) {
+                container.classList.add(mood);
+            }
+            setDigitalHumanSpeech(text, false);
+            if (mood && duration) {
+                window.digitalHumanMoodTimer = setTimeout(function() {
+                    container.classList.remove('mood-wave', 'mood-happy', 'mood-thinking');
+                    window.digitalHumanMoodTimer = null;
+                }, duration);
+            }
+        }
+
+        function setDigitalHumanVisible(visible) {
+            const container = document.getElementById('digitalHumanContainer');
+            const restore = document.getElementById('digitalHumanRestore');
+            localStorage.setItem('dtcall_digital_human_hidden', visible ? 'false' : 'true');
+            if (!visible) {
+                stopDigitalHumanSpeech();
+            }
+            if (container) {
+                container.style.display = visible ? 'flex' : 'none';
+            }
+            if (restore) {
+                restore.style.display = visible ? 'none' : 'inline-flex';
             }
         }
 
@@ -2430,6 +2693,7 @@
 
         // 统一 AI 入口：数字人只打开完整 AI 助手，不再维护独立迷你对话框。
         function toggleDigitalHuman() {
+            setDigitalHumanMood('mood-happy', '正在打开聊天助手。', 1300);
             if (window.aiAgent && typeof window.aiAgent.openAIAssistant === 'function') {
                 window.aiAgent.openAIAssistant();
             } else {
@@ -2472,6 +2736,14 @@
                 });
             }
 
+            const digitalHumanGreetBtn = document.getElementById('digitalHumanGreetBtn');
+            if (digitalHumanGreetBtn) {
+                digitalHumanGreetBtn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    setDigitalHumanMood('mood-wave', '你好呀，我在这里，随时可以协助你。', 2200);
+                });
+            }
+
             const digitalHumanSpeakBtn = document.getElementById('digitalHumanSpeakBtn');
             if (digitalHumanSpeakBtn) {
                 digitalHumanSpeakBtn.addEventListener('click', function(e) {
@@ -2490,6 +2762,7 @@
                 digitalHumanVoiceBtn.addEventListener('click', function(e) {
                     e.stopPropagation();
                     if (window.aiAgent && typeof window.aiAgent.startVoiceInput === 'function') {
+                        setDigitalHumanMood('mood-thinking', '正在准备语音输入。', 1200);
                         window.aiAgent.startVoiceInput(digitalHumanVoiceBtn);
                     } else {
                         setDigitalHumanSpeech('语音识别模块尚未初始化，请稍后再试。', false);
@@ -2513,6 +2786,22 @@
                 });
             }
 
+            const digitalHumanHideBtn = document.getElementById('digitalHumanHideBtn');
+            if (digitalHumanHideBtn) {
+                digitalHumanHideBtn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    setDigitalHumanVisible(false);
+                });
+            }
+
+            const digitalHumanRestore = document.getElementById('digitalHumanRestore');
+            if (digitalHumanRestore) {
+                digitalHumanRestore.addEventListener('click', function() {
+                    setDigitalHumanVisible(true);
+                    setDigitalHumanMood('mood-happy', '我回来了。', 1800);
+                });
+            }
+
             if (window.speechSynthesis) {
                 preloadDigitalHumanBrowserVoices();
             }
@@ -2520,7 +2809,7 @@
             window.addEventListener('message', function(event) {
                 if (event.data && event.data.type === 'digital_human_speak') {
                     window.digitalHumanLastAssistantText = event.data.text || '';
-                    setDigitalHumanSpeech('收到新的 AI 回复，可点击播报。', false);
+                    setDigitalHumanMood('mood-happy', '收到新的 AI 回复，可点击播报。', 1800);
                 }
             });
 

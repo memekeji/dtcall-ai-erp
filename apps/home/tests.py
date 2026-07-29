@@ -1,11 +1,12 @@
 import json
 import os
 from datetime import timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -311,3 +312,22 @@ class DashboardScreenNavigationTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, 'dashboard-embedded')
                 self.assertNotContains(response, '返回总览')
+
+
+class DigitalHumanTemplateTests(SimpleTestCase):
+    def test_cartoon_digital_human_controls_and_asset_are_present(self):
+        project_root = Path(settings.BASE_DIR)
+        template = (project_root / 'templates' / 'home' / 'base.html').read_text(encoding='utf-8')
+
+        self.assertTrue((project_root / 'static' / 'img' / 'digital-assistant-girl.png').is_file())
+        for marker in (
+            'digitalHumanGreetBtn',
+            'digitalHumanHideBtn',
+            'digitalHumanRestore',
+            'setDigitalHumanVisible',
+            'setDigitalHumanMood',
+            'dtcall_digital_human_hidden',
+            'window.aiAgent.openAIAssistant',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, template)
