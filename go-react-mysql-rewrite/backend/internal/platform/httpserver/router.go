@@ -5,15 +5,25 @@ import (
 	"net/http"
 
 	"dtcall-rewrite/backend/internal/modules"
+	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
+	"dtcall-rewrite/backend/internal/modules/contractcore"
+	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
+	"dtcall-rewrite/backend/internal/modules/messagecore"
+	"dtcall-rewrite/backend/internal/modules/oaschedule"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnote"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
@@ -21,6 +31,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 )
@@ -32,27 +43,40 @@ type RuntimeConfig interface {
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
-	loginSubmitHandler     http.Handler
-	currentUserHandler     http.Handler
-	logoutHandler          http.Handler
-	positionHandler        *position.Handler
-	roleHandler            *role.Handler
-	departmentHandler      *department.Handler
-	employeeHandler        *employee.Handler
-	enterpriseHandler      *enterprise.Handler
-	menuHandler            *menu.Handler
-	operationLogHandler    *operationlog.Handler
-	personalNoteHandler    *personalnote.Handler
-	personalContactHandler *personalcontact.Handler
-	personalTaskHandler    *personaltask.Handler
-	personalNoticeHandler  *personalnotice.Handler
-	meetingMinutesHandler  *meetingminutes.Handler
-	homeHandler            *home.Handler
-	commonHandler          *common.Handler
-	systemConfigHandler    *systemconfig.Handler
-	storageConfigHandler   *storageconfig.Handler
-	workRecordHandler      *workrecord.Handler
-	workReportHandler      *workreport.Handler
+	loginSubmitHandler        http.Handler
+	currentUserHandler        http.Handler
+	logoutHandler             http.Handler
+	positionHandler           *position.Handler
+	roleHandler               *role.Handler
+	departmentHandler         *department.Handler
+	employeeHandler           *employee.Handler
+	enterpriseHandler         *enterprise.Handler
+	menuHandler               *menu.Handler
+	operationLogHandler       *operationlog.Handler
+	personalNoteHandler       *personalnote.Handler
+	personalContactHandler    *personalcontact.Handler
+	personalTaskHandler       *personaltask.Handler
+	personalNoticeHandler     *personalnotice.Handler
+	meetingMinutesHandler     *meetingminutes.Handler
+	personalDashboardHandler  *personaldashboard.Handler
+	messageCoreHandler        *messagecore.Handler
+	taskCoreHandler           *taskcore.Handler
+	customerSourceHandler     *customercore.SourceHandler
+	customerGradeHandler      *customercore.GradeHandler
+	customerIntentHandler     *customercore.IntentHandler
+	oaScheduleHandler         *oaschedule.Handler
+	inventoryCategoryHandler  *inventorycategory.Handler
+	inventoryWarehouseHandler *inventorywarehouse.Handler
+	approvalTypeHandler       *approvaltype.Handler
+	approvalFlowHandler       *approvalflow.Handler
+	contractSupplierHandler   *contractcore.Handler
+	inventoryLocationHandler  *inventorylocation.Handler
+	homeHandler               *home.Handler
+	commonHandler             *common.Handler
+	systemConfigHandler       *systemconfig.Handler
+	storageConfigHandler      *storageconfig.Handler
+	workRecordHandler         *workrecord.Handler
+	workReportHandler         *workreport.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -110,6 +134,45 @@ func WithPersonalNoticeHandler(handler personalnotice.Handler) RouterOption {
 }
 func WithMeetingMinutesHandler(handler meetingminutes.Handler) RouterOption {
 	return func(options *routerOptions) { options.meetingMinutesHandler = &handler }
+}
+func WithPersonalDashboardHandler(handler personaldashboard.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalDashboardHandler = &handler }
+}
+func WithMessageCoreHandler(handler messagecore.Handler) RouterOption {
+	return func(options *routerOptions) { options.messageCoreHandler = &handler }
+}
+func WithTaskCoreHandler(handler taskcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.taskCoreHandler = &handler }
+}
+func WithCustomerSourceHandler(handler customercore.SourceHandler) RouterOption {
+	return func(options *routerOptions) { options.customerSourceHandler = &handler }
+}
+func WithCustomerGradeHandler(handler customercore.GradeHandler) RouterOption {
+	return func(options *routerOptions) { options.customerGradeHandler = &handler }
+}
+func WithCustomerIntentHandler(handler customercore.IntentHandler) RouterOption {
+	return func(options *routerOptions) { options.customerIntentHandler = &handler }
+}
+func WithOAScheduleHandler(handler oaschedule.Handler) RouterOption {
+	return func(options *routerOptions) { options.oaScheduleHandler = &handler }
+}
+func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
+}
+func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
+}
+func WithApprovalTypeHandler(handler approvaltype.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalTypeHandler = &handler }
+}
+func WithApprovalFlowHandler(handler approvalflow.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalFlowHandler = &handler }
+}
+func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.contractSupplierHandler = &handler }
+}
+func WithInventoryLocationHandler(handler inventorylocation.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryLocationHandler = &handler }
 }
 func WithHomeHandler(handler home.Handler) RouterOption {
 	return func(options *routerOptions) { options.homeHandler = &handler }
@@ -204,6 +267,45 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.meetingMinutesHandler != nil {
 		options.meetingMinutesHandler.Register(mux)
+	}
+	if options.personalDashboardHandler != nil {
+		options.personalDashboardHandler.Register(mux)
+	}
+	if options.messageCoreHandler != nil {
+		options.messageCoreHandler.Register(mux)
+	}
+	if options.taskCoreHandler != nil {
+		options.taskCoreHandler.Register(mux)
+	}
+	if options.customerSourceHandler != nil {
+		options.customerSourceHandler.Register(mux)
+	}
+	if options.customerGradeHandler != nil {
+		options.customerGradeHandler.Register(mux)
+	}
+	if options.customerIntentHandler != nil {
+		options.customerIntentHandler.Register(mux)
+	}
+	if options.oaScheduleHandler != nil {
+		options.oaScheduleHandler.Register(mux)
+	}
+	if options.inventoryCategoryHandler != nil {
+		options.inventoryCategoryHandler.Register(mux)
+	}
+	if options.inventoryWarehouseHandler != nil {
+		options.inventoryWarehouseHandler.Register(mux)
+	}
+	if options.approvalTypeHandler != nil {
+		options.approvalTypeHandler.Register(mux)
+	}
+	if options.approvalFlowHandler != nil {
+		options.approvalFlowHandler.Register(mux)
+	}
+	if options.contractSupplierHandler != nil {
+		options.contractSupplierHandler.Register(mux)
+	}
+	if options.inventoryLocationHandler != nil {
+		options.inventoryLocationHandler.Register(mux)
 	}
 	if options.homeHandler != nil {
 		options.homeHandler.Register(mux)

@@ -11,15 +11,25 @@ import (
 	"time"
 
 	"dtcall-rewrite/backend/internal/auth"
+	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
+	"dtcall-rewrite/backend/internal/modules/contractcore"
+	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/employee"
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
+	"dtcall-rewrite/backend/internal/modules/messagecore"
+	"dtcall-rewrite/backend/internal/modules/oaschedule"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnote"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
@@ -27,6 +37,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 	"dtcall-rewrite/backend/internal/platform/config"
@@ -133,6 +144,45 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	personalDashboardHandler := personaldashboard.NewHandler(
+		personaldashboard.NewMySQLStore(mysqlDB),
+		personaldashboard.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	messageCoreHandler := messagecore.NewHandler(
+		messagecore.NewMySQLStore(mysqlDB),
+		messagecore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		messagecore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	taskCoreHandler := taskcore.NewHandler(
+		taskcore.NewMySQLStore(mysqlDB),
+		taskcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		taskcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	customerSourceHandler := customercore.NewSourceHandler(customercore.NewSourceMySQLStore(mysqlDB))
+	customerGradeHandler := customercore.NewGradeHandler(customercore.NewGradeMySQLStore(mysqlDB))
+	customerIntentHandler := customercore.NewIntentHandler(customercore.NewIntentMySQLStore(mysqlDB))
+	oaScheduleHandler := oaschedule.NewHandler(
+		oaschedule.NewMySQLStore(mysqlDB),
+		oaschedule.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
+	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
+	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
+	contractSupplierHandler := contractcore.NewHandler(contractcore.NewMySQLStore(mysqlDB))
+	inventoryLocationHandler := inventorylocation.NewHandler(inventorylocation.NewMySQLStore(mysqlDB))
 	workRecordHandler := workrecord.NewHandler(
 		workrecord.NewMySQLStore(mysqlDB),
 		workrecord.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
@@ -185,6 +235,19 @@ func main() {
 			httpserver.WithPersonalTaskHandler(personalTaskHandler),
 			httpserver.WithPersonalNoticeHandler(personalNoticeHandler),
 			httpserver.WithMeetingMinutesHandler(meetingMinutesHandler),
+			httpserver.WithPersonalDashboardHandler(personalDashboardHandler),
+			httpserver.WithMessageCoreHandler(messageCoreHandler),
+			httpserver.WithTaskCoreHandler(taskCoreHandler),
+			httpserver.WithCustomerSourceHandler(customerSourceHandler),
+			httpserver.WithCustomerGradeHandler(customerGradeHandler),
+			httpserver.WithCustomerIntentHandler(customerIntentHandler),
+			httpserver.WithOAScheduleHandler(oaScheduleHandler),
+			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
+			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
+			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
+			httpserver.WithContractSupplierHandler(contractSupplierHandler),
+			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),
 			httpserver.WithWorkRecordHandler(workRecordHandler),
 			httpserver.WithWorkReportHandler(workReportHandler),
 			httpserver.WithHomeHandler(homeHandler),

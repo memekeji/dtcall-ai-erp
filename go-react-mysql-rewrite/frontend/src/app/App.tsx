@@ -11,6 +11,20 @@ import { WorkRecordsConsole } from "../modules/personal/WorkRecordsConsole";
 import { WorkReportsConsole } from "../modules/personal/WorkReportsConsole";
 import { PersonalNoticesConsole } from "../modules/personal/PersonalNoticesConsole";
 import { MeetingMinutesConsole } from "../modules/personal/MeetingMinutesConsole";
+import { PersonalDashboardConsole } from "../modules/personal/PersonalDashboardConsole";
+import { WorkCalendarConsole } from "../modules/personal/WorkCalendarConsole";
+import { MessageConsole } from "../modules/message/MessageConsole";
+import { TaskConsole } from "../modules/task/TaskConsole";
+import { CustomerSourcesConsole } from "../modules/customer/CustomerSourcesConsole";
+import { CustomerGradesConsole } from "../modules/customer/CustomerGradesConsole";
+import { CustomerIntentsConsole } from "../modules/customer/CustomerIntentsConsole";
+import { OASchedulesConsole } from "../modules/oa/OASchedulesConsole";
+import { InventoryCategoriesConsole } from "../modules/inventory/InventoryCategoriesConsole";
+import { InventoryWarehousesConsole } from "../modules/inventory/InventoryWarehousesConsole";
+import { ApprovalTypesConsole } from "../modules/approval/ApprovalTypesConsole";
+import { ApprovalFlowsConsole } from "../modules/approval/ApprovalFlowsConsole";
+import { SuppliersConsole } from "../modules/contract/SuppliersConsole";
+import { InventoryLocationsConsole } from "../modules/inventory/InventoryLocationsConsole";
 
 export function App() {
   const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
@@ -23,7 +37,7 @@ export function App() {
 
   return (
     <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
-      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : page === "work-reports" ? <WorkReportsConsole /> : page === "personal-notices" ? <PersonalNoticesConsole mode="notice" /> : page === "company-news" ? <PersonalNoticesConsole mode="news" /> : page === "meeting-minutes" ? <MeetingMinutesConsole /> : <AdminConsole page={page} />}
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-dashboard" ? <PersonalDashboardConsole /> : page === "work-calendar" ? <WorkCalendarConsole /> : page === "messages" ? <MessageConsole /> : page === "tasks" ? <TaskConsole /> : page === "customer-sources" ? <CustomerSourcesConsole /> : page === "customer-grades" ? <CustomerGradesConsole /> : page === "customer-intents" ? <CustomerIntentsConsole /> : page === "oa-schedules" ? <OASchedulesConsole /> : page === "inventory-categories" ? <InventoryCategoriesConsole /> : page === "inventory-warehouses" ? <InventoryWarehousesConsole /> : page === "inventory-locations" ? <InventoryLocationsConsole /> : page === "approval-types" ? <ApprovalTypesConsole /> : page === "approval-flows" ? <ApprovalFlowsConsole /> : page === "suppliers" ? <SuppliersConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : page === "work-reports" ? <WorkReportsConsole /> : page === "personal-notices" ? <PersonalNoticesConsole mode="notice" /> : page === "company-news" ? <PersonalNoticesConsole mode="news" /> : page === "meeting-minutes" ? <MeetingMinutesConsole /> : <AdminConsole page={page} />}
     </AppShell>
   );
 }

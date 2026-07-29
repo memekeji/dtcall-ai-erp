@@ -3,7 +3,7 @@ import { CircleAlert, Filter, Plus, RefreshCw, Search, Trash2, UserRoundCog, X }
 import { api, formPost, type LegacyResponse } from "../../shared/api/client";
 import type { AppPage } from "../../shared/layout/AppShell";
 
-type AdminPage = Exclude<AppPage, "home" | "storage" | "enterprise" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes">;
+type AdminPage = Exclude<AppPage, "home" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "approval-types" | "approval-flows" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes">;
 type Employee = { id: number; username: string; name: string; mobile: string; department_name: string; position_name: string; type: string; status: number; entry_time: string; job_number: string };
 type Department = { id: number; name: string; parent_id: number; parent_name: string; leader_name: string; leader_phone: string; code: string; roles: string[]; status: number; sort: number };
 type Position = { id: number; title: string; department_name?: string; desc: string; sort: number; status: number };

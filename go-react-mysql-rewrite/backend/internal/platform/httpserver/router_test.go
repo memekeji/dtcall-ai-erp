@@ -6,10 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
+	"dtcall-rewrite/backend/internal/modules/messagecore"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
+	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 )
@@ -188,6 +192,60 @@ func TestRouterMountsMeetingMinutesHandler(t *testing.T) {
 		t.Fatalf("expected minutes route, got %d", response.Code)
 	}
 }
+
+func TestRouterMountsPersonalDashboardMessageAndTaskHandlers(t *testing.T) {
+	router := NewRouter(
+		testConfig{},
+		WithPersonalDashboardHandler(personaldashboard.NewHandler(dashboardStore{}, personaldashboard.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))),
+		WithMessageCoreHandler(messagecore.NewHandler(messageStore{}, messagecore.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))),
+		WithTaskCoreHandler(taskcore.NewHandler(taskStore{}, taskcore.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))),
+	)
+	for _, path := range []string{"/personal/", "/message/messages/", "/task/datalist/"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("expected mounted handler for %s, got %d", path, response.Code)
+		}
+	}
+}
+
+type dashboardStore struct{}
+
+func (dashboardStore) Load(context.Context, int64, time.Time) (personaldashboard.Dashboard, error) {
+	return personaldashboard.Dashboard{}, nil
+}
+
+type messageStore struct{}
+
+func (messageStore) List(context.Context, int64, messagecore.Filter) ([]messagecore.Message, int, error) {
+	return []messagecore.Message{}, 0, nil
+}
+func (messageStore) MarkRead(context.Context, int64, int64) error    { return nil }
+func (messageStore) UnreadCount(context.Context, int64) (int, error) { return 0, nil }
+
+type taskStore struct{}
+
+func (taskStore) ListTasks(context.Context, int64, taskcore.TaskFilter) ([]taskcore.Task, int, error) {
+	return []taskcore.Task{}, 0, nil
+}
+func (taskStore) DetailTask(context.Context, int64, int64) (taskcore.Task, error) {
+	return taskcore.Task{}, nil
+}
+func (taskStore) CreateTask(context.Context, int64, taskcore.TaskInput) (taskcore.Task, error) {
+	return taskcore.Task{}, nil
+}
+func (taskStore) UpdateTask(context.Context, int64, int64, taskcore.TaskInput) error { return nil }
+func (taskStore) DeleteTask(context.Context, int64, int64) error                     { return nil }
+func (taskStore) ListWorkHours(context.Context, int64, taskcore.WorkHourFilter) ([]taskcore.WorkHour, int, error) {
+	return []taskcore.WorkHour{}, 0, nil
+}
+func (taskStore) CreateWorkHour(context.Context, int64, taskcore.WorkHourInput) (taskcore.WorkHour, error) {
+	return taskcore.WorkHour{}, nil
+}
+func (taskStore) UpdateWorkHour(context.Context, int64, int64, taskcore.WorkHourInput) error {
+	return nil
+}
+func (taskStore) DeleteWorkHour(context.Context, int64, int64) error { return nil }
 
 type minutesStore struct{}
 
