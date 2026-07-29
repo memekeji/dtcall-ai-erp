@@ -2404,6 +2404,58 @@ class CustomerSipCallTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerOrderUpdateTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-order-update-user',
+            email='customer-order-update@example.com',
+            password='password123',
+            name='订单编辑测试员',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='订单编辑客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.order = CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number='ORD-UPDATE-001',
+            product_name='原始产品',
+            amount='1200.00',
+            order_date='2026-07-02',
+            status='pending',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+    def test_ajax_order_update_preserves_customer_and_returns_success_json(self):
+        response = self.client.post(
+            reverse('customer:customer_order_edit', args=[self.order.id]),
+            {
+                'order_number': self.order.order_number,
+                'product_name': '更新后的产品',
+                'amount': '1288.50',
+                'order_date': '2026-07-03',
+                'status': 'delivered',
+                'description': '更新说明',
+                'remark': '更新备注',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'].split(';', 1)[0], 'application/json')
+        self.assertEqual(response.json()['status'], 'success')
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.customer_id, self.customer.id)
+        self.assertEqual(self.order.product_name, '更新后的产品')
+        self.assertEqual(str(self.order.amount), '1288.50')
+        self.assertEqual(self.order.status, 'delivered')
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerAutoCreateOptionTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
