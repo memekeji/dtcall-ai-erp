@@ -14,11 +14,6 @@ from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.utils import load_backend
 from django.db.migrations.executor import MigrationExecutor
 
-from apps.system.database_config_utils import (
-    normalize_mysql_init_command,
-)
-
-
 SETUP_PATH = '/setup/database/'
 BASE_DIR = Path(settings.BASE_DIR)
 ENV_PATH = BASE_DIR / '.env'
@@ -131,9 +126,6 @@ def build_database_config(data):
         options['connect_timeout'] = connect_timeout
     if engine == 'django.db.backends.mysql':
         options['charset'] = (data.get('MYSQL_CHARSET') or 'utf8mb4').strip()
-        init_command = (data.get('MYSQL_INIT_COMMAND') or '').strip()
-        if init_command:
-            options['init_command'] = normalize_mysql_init_command(init_command)
     if options:
         config['OPTIONS'] = options
     return config
@@ -422,11 +414,9 @@ def _database_config_from_url(database_url):
         'CONN_HEALTH_CHECKS': True,
     }
     options = dict(parse_qsl(parsed.query))
+    options.pop('init_command', None)
     if engine == 'django.db.backends.mysql':
         options.setdefault('charset', os.environ.get('MYSQL_CHARSET', 'utf8mb4'))
-        options['init_command'] = normalize_mysql_init_command(
-            options.get('init_command') or os.environ.get('MYSQL_INIT_COMMAND'),
-        )
     if options:
         config['OPTIONS'] = options
     return config
