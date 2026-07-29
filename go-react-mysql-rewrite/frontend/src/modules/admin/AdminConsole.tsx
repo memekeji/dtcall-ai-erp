@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CircleAlert, Filter, Plus, RefreshCw, Search, Trash2, UserRoundCog, X } from "lucide-react";
 import { api, formPost, type LegacyResponse } from "../../shared/api/client";
 import type { AppPage } from "../../shared/layout/AppShell";
+import { ProjectsConsole } from "../project/ProjectsConsole";
 
 type AdminPage = Exclude<AppPage, "home" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes">;
 type Employee = { id: number; username: string; name: string; mobile: string; department_name: string; position_name: string; type: string; status: number; entry_time: string; job_number: string };
@@ -9,9 +10,10 @@ type Department = { id: number; name: string; parent_id: number; parent_name: st
 type Position = { id: number; title: string; department_name?: string; desc: string; sort: number; status: number };
 type Role = { id: number; name: string; description: string; status: number; departments: string[] };
 
-const labels: Record<AdminPage, string> = { employee: "员工", department: "部门", position: "岗位", role: "角色" };
+const labels: Record<AdminPage, string> = { employee: "员工", department: "部门", position: "岗位", role: "角色", projects: "项目" };
 
 export function AdminConsole({ page }: { page: AdminPage }) {
+  if (page === "projects") return <ProjectsConsole />;
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [loading, setLoading] = useState(true);
@@ -59,7 +61,7 @@ export function AdminConsole({ page }: { page: AdminPage }) {
   useEffect(() => { setQuery(""); setStatus("all"); setNotice(""); setCreateOpen(false); }, [page]);
 
   const title = labels[page];
-  const count = useMemo(() => ({ employee: employees.length, department: departments.length, position: positions.length, role: roles.length })[page], [page, employees, departments, positions, roles]);
+  const count = useMemo(() => ({ employee: employees.length, department: departments.length, position: positions.length, role: roles.length, projects: 0 })[page], [page, employees, departments, positions, roles]);
   const message = (text: string) => { setNotice(text); window.setTimeout(() => setNotice(""), 2600); };
 
   async function mutate(path: string, values: Record<string, string | number | string[]>, success: string, method = "POST") {

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -21,6 +21,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "work-calendar", label: "工作日历", icon: CalendarDays },
   { page: "messages", label: "站内消息", icon: Bell },
   { page: "tasks", label: "任务与工时", icon: ListChecks },
+  { page: "projects", label: "项目管理", icon: BriefcaseBusiness },
   { page: "customer-sources", label: "客户来源", icon: ContactRound },
   { page: "customer-grades", label: "客户等级", icon: Tags },
   { page: "customer-intents", label: "客户意向", icon: Tags },

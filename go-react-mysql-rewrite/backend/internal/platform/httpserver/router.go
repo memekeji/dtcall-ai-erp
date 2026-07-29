@@ -33,6 +33,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
@@ -66,6 +67,7 @@ type routerOptions struct {
 	personalDashboardHandler  *personaldashboard.Handler
 	messageCoreHandler        *messagecore.Handler
 	taskCoreHandler           *taskcore.Handler
+	projectCoreHandler        *projectcore.Handler
 	customerSourceHandler     *customercore.SourceHandler
 	customerGradeHandler      *customercore.GradeHandler
 	customerIntentHandler     *customercore.IntentHandler
@@ -153,6 +155,9 @@ func WithMessageCoreHandler(handler messagecore.Handler) RouterOption {
 }
 func WithTaskCoreHandler(handler taskcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.taskCoreHandler = &handler }
+}
+func WithProjectCoreHandler(handler projectcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.projectCoreHandler = &handler }
 }
 func WithCustomerSourceHandler(handler customercore.SourceHandler) RouterOption {
 	return func(options *routerOptions) { options.customerSourceHandler = &handler }
@@ -301,6 +306,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.taskCoreHandler != nil {
 		options.taskCoreHandler.Register(mux)
+	}
+	if options.projectCoreHandler != nil {
+		options.projectCoreHandler.Register(mux)
 	}
 	if options.customerSourceHandler != nil {
 		options.customerSourceHandler.Register(mux)

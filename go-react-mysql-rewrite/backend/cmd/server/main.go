@@ -39,6 +39,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
@@ -172,6 +173,10 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	projectCoreHandler := projectcore.NewHandler(projectcore.NewMySQLStore(mysqlDB), projectcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}), projectcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	customerSourceHandler := customercore.NewSourceHandler(customercore.NewSourceMySQLStore(mysqlDB))
 	customerGradeHandler := customercore.NewGradeHandler(customercore.NewGradeMySQLStore(mysqlDB))
 	customerIntentHandler := customercore.NewIntentHandler(customercore.NewIntentMySQLStore(mysqlDB))
@@ -272,6 +277,7 @@ func main() {
 			httpserver.WithPersonalDashboardHandler(personalDashboardHandler),
 			httpserver.WithMessageCoreHandler(messageCoreHandler),
 			httpserver.WithTaskCoreHandler(taskCoreHandler),
+			httpserver.WithProjectCoreHandler(projectCoreHandler),
 			httpserver.WithCustomerSourceHandler(customerSourceHandler),
 			httpserver.WithCustomerGradeHandler(customerGradeHandler),
 			httpserver.WithCustomerIntentHandler(customerIntentHandler),
