@@ -470,12 +470,12 @@ def _database_options(engine):
     if connect_timeout:
         options['connect_timeout'] = connect_timeout
     if engine == 'django.db.backends.mysql':
-        options.update({
-            'charset': os.environ.get('MYSQL_CHARSET', 'utf8mb4'),
-            'init_command': normalize_mysql_init_command(
-                os.environ.get('MYSQL_INIT_COMMAND'),
-            ),
-        })
+        options['charset'] = os.environ.get('MYSQL_CHARSET', 'utf8mb4')
+        mysql_init_command = os.environ.get('MYSQL_INIT_COMMAND', '').strip()
+        if mysql_init_command:
+            options['init_command'] = normalize_mysql_init_command(
+                mysql_init_command,
+            )
     return options
 
 

@@ -47,7 +47,7 @@ def database_setup_view(request):
             migrated_state = run_base_migrations()
             context['state'] = migrated_state
             if not migrated_state.is_locked:
-                context['errors'].append('迁移已执行，但未检测到数据表，请检查迁移输出。')
+                context['errors'].append('数据库结构校验未通过，请检查数据库账号是否具备建表和改表权限。')
             elif has_initial_admin():
                 context['success'] = True
                 context['admin_ready'] = True
@@ -67,7 +67,6 @@ def _posted_values(request):
     is_sqlite = engine.lower() in ('sqlite', 'sqlite3')
     default_name = 'db.sqlite3' if is_sqlite else 'dtcall'
     values = {
-        'DATABASE_URL': request.POST.get('DATABASE_URL', '').strip(),
         'DATABASE_ENGINE': engine,
         'DATABASE_HOST': request.POST.get('DATABASE_HOST', '').strip(),
         'DATABASE_PORT': request.POST.get('DATABASE_PORT', '').strip(),
@@ -76,27 +75,13 @@ def _posted_values(request):
         ),
         'DATABASE_USER': request.POST.get('DATABASE_USER', '').strip(),
         'DATABASE_PASSWORD': request.POST.get('DATABASE_PASSWORD', '').strip(),
-        'DATABASE_CONN_MAX_AGE': request.POST.get(
-            'DATABASE_CONN_MAX_AGE', '1800').strip(),
-        'DATABASE_CONN_HEALTH_CHECKS': request.POST.get(
-            'DATABASE_CONN_HEALTH_CHECKS', 'True').strip(),
-        'DATABASE_CONNECT_TIMEOUT': request.POST.get(
-            'DATABASE_CONNECT_TIMEOUT', '10').strip(),
-        'MYSQL_CHARSET': request.POST.get('MYSQL_CHARSET', 'utf8mb4').strip(),
-        'MYSQL_INIT_COMMAND': request.POST.get('MYSQL_INIT_COMMAND', '').strip(),
     }
     values.update(normalize_admin_form_data(request.POST))
     if is_sqlite:
         values.update({
-            'DATABASE_URL': '',
             'DATABASE_HOST': '',
             'DATABASE_PORT': '',
             'DATABASE_USER': '',
             'DATABASE_PASSWORD': '',
-            'DATABASE_CONN_MAX_AGE': '0',
-            'DATABASE_CONN_HEALTH_CHECKS': 'False',
-            'DATABASE_CONNECT_TIMEOUT': '',
-            'MYSQL_CHARSET': '',
-            'MYSQL_INIT_COMMAND': '',
         })
     return values

@@ -68,6 +68,31 @@ class ServiceConfigFormInitialTests(TestCase):
 class DatabaseSetupAdminInitializationTests(TestCase):
     @patch('apps.system.views.database_setup_views.has_initial_admin')
     @patch('apps.system.views.database_setup_views.get_database_state')
+    def test_setup_form_only_shows_basic_database_connection_fields(
+        self,
+        mock_get_database_state,
+        mock_has_initial_admin,
+    ):
+        from apps.system.database_setup import DatabaseState
+
+        mock_get_database_state.return_value = DatabaseState(
+            can_connect=False,
+            has_tables=False,
+            reason='未配置数据库连接',
+        )
+        mock_has_initial_admin.return_value = False
+
+        response = self.client.get('/setup/database/')
+
+        self.assertContains(response, '数据库类型')
+        self.assertContains(response, '数据库名')
+        self.assertContains(response, '用户名')
+        self.assertNotContains(response, 'DATABASE_URL')
+        self.assertNotContains(response, 'MySQL模式')
+        self.assertNotContains(response, '连接复用')
+
+    @patch('apps.system.views.database_setup_views.has_initial_admin')
+    @patch('apps.system.views.database_setup_views.get_database_state')
     def test_setup_page_remains_accessible_until_admin_is_created(
         self,
         mock_get_database_state,
@@ -136,7 +161,7 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(admin.name, '初始化管理员')
         self.assertEqual(admin.email, 'bootstrap@example.com')
         self.assertTrue(check_password('InitPass123!', admin.pwd))
-        self.assertContains(response, '数据库连接验证、基础迁移和管理员创建已完成。')
+        self.assertContains(response, '数据库连接验证、结构完整性检查和管理员创建已完成。')
         mock_build_database_config.assert_called_once()
         mock_test_database_config.assert_called_once()
         mock_save_database_environment.assert_called_once()
@@ -210,6 +235,18 @@ class DatabaseSetupAdminInitializationTests(TestCase):
 
 
 class DatabaseSetupConfigValidationTests(SimpleTestCase):
+    def test_mysql_config_uses_server_sql_mode_when_no_custom_mode_is_supplied(self):
+        config = build_database_config({
+            'DATABASE_ENGINE': 'mysql',
+            'DATABASE_HOST': '127.0.0.1',
+            'DATABASE_PORT': '3306',
+            'DATABASE_NAME': 'dtcall',
+            'DATABASE_USER': 'root',
+            'DATABASE_PASSWORD': 'secret',
+        })
+
+        self.assertNotIn('init_command', config['OPTIONS'])
+
     def test_malformed_database_url_raises_readable_error(self):
         with self.assertRaisesMessage(ValueError, 'DATABASE_URL格式不正确'):
             build_database_config({
@@ -237,6 +274,47 @@ class DatabaseSetupConfigValidationTests(SimpleTestCase):
 
 
 class DatabaseSetupMigrationOutputTests(SimpleTestCase):
+    @patch('apps.system.database_setup.call_command')
+    @patch('apps.system.database_setup.get_database_state')
+    def test_complete_schema_skips_database_migrations(
+        self,
+        mock_get_database_state,
+        mock_call_command,
+    ):
+        from apps.system.database_setup import DatabaseState, run_base_migrations
+
+        expected_state = DatabaseState(
+            can_connect=True,
+            has_tables=True,
+            missing_tables=(),
+            missing_columns={},
+        )
+        mock_get_database_state.return_value = expected_state
+
+        state = run_base_migrations()
+
+        self.assertEqual(state, expected_state)
+        mock_call_command.assert_not_called()
+
+    def test_database_state_marks_missing_tables_or_columns_as_incomplete(self):
+        from apps.system.database_setup import DatabaseState
+
+        missing_table_state = DatabaseState(
+            can_connect=True,
+            has_tables=True,
+            missing_tables=('customer_customer',),
+        )
+        missing_column_state = DatabaseState(
+            can_connect=True,
+            has_tables=True,
+            missing_columns={'customer_customer': ('credit_code',)},
+        )
+
+        self.assertFalse(missing_table_state.is_schema_complete)
+        self.assertFalse(missing_column_state.is_schema_complete)
+        self.assertTrue(missing_table_state.needs_setup)
+        self.assertTrue(missing_column_state.needs_setup)
+
     @patch('apps.system.database_setup.get_database_state')
     @patch('apps.system.database_setup.call_command')
     def test_migrations_do_not_depend_on_process_console(
@@ -254,8 +332,13 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
                 return None
 
         mock_call_command.side_effect = lambda *args, **kwargs: print('migration output')
+        initial_state = DatabaseState(can_connect=True, has_tables=False)
         expected_state = DatabaseState(can_connect=True, has_tables=True)
-        mock_get_database_state.return_value = expected_state
+        mock_get_database_state.side_effect = [
+            initial_state,
+            expected_state,
+            expected_state,
+        ]
 
         with patch('sys.stdout', BrokenConsole()), patch('sys.stderr', BrokenConsole()):
             state = run_base_migrations()
