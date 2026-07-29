@@ -21,7 +21,7 @@ from django.db import models, transaction
 from django.db.models import Prefetch, Q, Count
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
 from django.shortcuts import render, get_object_or_404
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
@@ -5613,6 +5613,40 @@ class SpiderTaskStopView(LoginRequiredMixin, View):
 def customer_field_page(request):
     """客户字段页面"""
     return render(request, 'customer/customer_field_list.html')
+
+
+@login_required
+def customer_field_management(request):
+    """统一承载客户、跟进和订单的字段配置页面。"""
+    tab_definitions = (
+        ('customer-field', '客户字段', 'view_customer_field', 'customer:customer_field_list'),
+        ('customer-source', '客户来源', 'view_customer_source', 'customer:customer_source_list'),
+        ('customer-grade', '客户等级', 'view_customer_grade', 'customer:customer_grade_list'),
+        ('customer-intent', '客户意向', 'view_customer_intent', 'customer:customer_intent_list'),
+        ('follow-field', '跟进字段', 'view_follow_field', 'customer:follow_field_list'),
+        ('order-field', '订单字段', 'view_order_field', 'customer:order_field_list'),
+    )
+    is_superuser = getattr(request.user, 'is_superuser', False)
+    tabs = [
+        {
+            'id': tab_id,
+            'title': title,
+            'url': reverse(url_name),
+        }
+        for tab_id, title, permission, url_name in tab_definitions
+        if is_superuser or request.user.has_perm(f'user.{permission}')
+    ]
+
+    requested_tab = request.GET.get('tab', '')
+    available_tab_ids = {tab['id'] for tab in tabs}
+    active_tab = requested_tab if requested_tab in available_tab_ids else ''
+    if not active_tab and tabs:
+        active_tab = tabs[0]['id']
+
+    return render(request, 'customer/field_management.html', {
+        'tabs': tabs,
+        'active_tab': active_tab,
+    })
 
 
 @login_required

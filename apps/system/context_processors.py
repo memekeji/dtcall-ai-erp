@@ -141,6 +141,14 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/customer/intent/list/': 'view_customer_intent',
     '/customer/follow/field/list/': 'view_follow_field',
     '/customer/order/field/list/': 'view_order_field',
+    '/customer/field-management/': (
+        'view_customer_field',
+        'view_customer_source',
+        'view_customer_grade',
+        'view_customer_intent',
+        'view_follow_field',
+        'view_order_field',
+    ),
     '/customer/public/list/': 'view_public_customer',
     '/customer/public/ai-robot/': 'view_ai_robot',
     '/customer/spider_task/': 'view_spider_task',
@@ -462,13 +470,17 @@ def get_menus(request):
         if not perm_codename:
             return None
 
-        normalized_perm = _normalize_permission(perm_codename)
-
-        if normalized_perm in user_permissions:
-            return True
-
-        if perm_codename in user_permissions:
-            return True
+        permission_codenames = (
+            perm_codename
+            if isinstance(perm_codename, (list, tuple, set))
+            else (perm_codename,)
+        )
+        for permission_codename in permission_codenames:
+            normalized_perm = _normalize_permission(permission_codename)
+            if normalized_perm in user_permissions:
+                return True
+            if permission_codename in user_permissions:
+                return True
 
         return False
 
