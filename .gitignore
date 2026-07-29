@@ -48,10 +48,6 @@ staticfiles/
 logs/
 *.log
 
-# Test files
-test_*.py
-tests/
-
 # Temporary files
 *.tmp
 *.temp
@@ -119,6 +115,7 @@ docs/
 
 # Codex / local temp artifacts
 .agents/
+.playwright-cli/
 runtime/
 .codex-*.png
 output/
