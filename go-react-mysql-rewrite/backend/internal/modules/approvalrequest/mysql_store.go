@@ -42,7 +42,7 @@ func (s MySQLStore) List(ctx context.Context, userID int64, filter Filter) ([]Re
 }
 
 func (s MySQLStore) Create(ctx context.Context, userID int64, input Input) (Request, error) {
-	result, err := s.db.ExecContext(ctx, "INSERT INTO oa_approval_request (title,content,applicant_id,flow_id,status,attachments,created_at,updated_at,submit_time,is_deleted) VALUES (?,?,?,?,?,?,NOW(6),NOW(6),NOW(6),0)", input.Title, input.Content, userID, input.FlowID, "pending", input.Attachments)
+	result, err := s.db.ExecContext(ctx, "INSERT INTO oa_approval_request (title,content,applicant_id,flow_id,status,attachments,created_at,updated_at,submit_time,is_deleted) SELECT ?,?,?,f.id,?,?,NOW(6),NOW(6),NOW(6),0 FROM basedata_approval_flow f WHERE f.id=? AND f.is_active=1", input.Title, input.Content, userID, "pending", input.Attachments, input.FlowID)
 	if err != nil {
 		return Request{}, err
 	}
@@ -54,7 +54,7 @@ func (s MySQLStore) Create(ctx context.Context, userID int64, input Input) (Requ
 }
 
 func (s MySQLStore) Update(ctx context.Context, userID, id int64, input Input) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE oa_approval_request SET title=?,content=?,flow_id=?,attachments=?,updated_at=NOW(6) WHERE id=? AND applicant_id=? AND is_deleted=0 AND deleted_at IS NULL", input.Title, input.Content, input.FlowID, input.Attachments, id, userID)
+	result, err := s.db.ExecContext(ctx, "UPDATE oa_approval_request r INNER JOIN basedata_approval_flow f ON f.id=? AND f.is_active=1 SET r.title=?,r.content=?,r.flow_id=?,r.attachments=?,r.updated_at=NOW(6) WHERE r.id=? AND r.applicant_id=? AND r.is_deleted=0 AND r.deleted_at IS NULL", input.FlowID, input.Title, input.Content, input.FlowID, input.Attachments, id, userID)
 	if err != nil {
 		return err
 	}

@@ -3,7 +3,7 @@ import { CircleAlert, Pencil, Plus, RefreshCw, Search, Trash2, X } from "lucide-
 import { api, formPost, type LegacyResponse } from "../../shared/api/client";
 
 type ApprovalRequest = { id: number; title: string; content: string; flow_id: number; flow_name: string; status: string; submit_time: string; attachments: string };
-type ApprovalFlow = { id: number; name: string; code: string };
+type ApprovalFlow = { id: number; name: string; code: string; is_active: boolean };
 type Values = Record<string, string>;
 
 const statusLabels: Record<string, string> = { draft: "草稿", pending: "待审核", in_review: "审核中", approved: "已通过", rejected: "已拒绝", cancelled: "已撤销" };
@@ -19,7 +19,7 @@ export function ApprovalRequestsConsole() {
 
 function RequestDialog({ item, onClose, onSave }: { item: ApprovalRequest | null; onClose: () => void; onSave: (values: Values) => Promise<void> }) {
   const [flows, setFlows] = useState<ApprovalFlow[]>([]), [saving, setSaving] = useState(false);
-  useEffect(() => { void api<LegacyResponse<ApprovalFlow[]>>("/approval/approvalflow/?page=1&limit=100").then((response) => setFlows(response.code === 0 ? response.data ?? [] : [])).catch(() => setFlows([])); }, []);
+  useEffect(() => { void api<LegacyResponse<ApprovalFlow[]>>("/approval/approvalflow/?page=1&limit=100").then((response) => setFlows(response.code === 0 ? (response.data ?? []).filter((flow) => flow.is_active) : [])).catch(() => setFlows([])); }, []);
   async function submit(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setSaving(true); try { const values = Object.fromEntries(new FormData(event.currentTarget).entries()) as Values; values.attachments = item?.attachments || "[]"; await onSave(values); } finally { setSaving(false); } }
   return <div className="modal-backdrop"><section className="form-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-request-title"><header><div><p className="eyebrow">审批管理</p><h2 id="approval-request-title">{item ? "编辑审批申请" : "发起审批"}</h2></div><button type="button" className="icon-button" title="关闭" onClick={onClose}><X size={18} /></button></header><form onSubmit={submit}><label className="form-field"><span>申请标题 <b>*</b></span><input name="title" required autoFocus defaultValue={item?.title} /></label><label className="form-field"><span>审批流程 <b>*</b></span><select name="flow_id" required defaultValue={item?.flow_id ?? ""}><option value="">请选择审批流程</option>{flows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name} ({flow.code})</option>)}</select></label><label className="form-field"><span>申请说明</span><textarea name="content" rows={5} defaultValue={item?.content} /></label><footer><button type="button" className="secondary-command" onClick={onClose}>取消</button><button type="submit" className="primary-command" disabled={saving}>{saving ? "提交中..." : "提交申请"}</button></footer></form></section></div>;
 }
