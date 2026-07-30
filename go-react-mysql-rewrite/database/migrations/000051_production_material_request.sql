@@ -1,0 +1,43 @@
+CREATE TABLE IF NOT EXISTS production_material_request (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code VARCHAR(50) NOT NULL,
+  production_plan_id BIGINT UNSIGNED NOT NULL,
+  production_task_id BIGINT UNSIGNED NULL,
+  request_date DATE NOT NULL,
+  created_by BIGINT UNSIGNED NULL,
+  approved_by BIGINT UNSIGNED NULL,
+  status TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  description TEXT NOT NULL,
+  create_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  update_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_production_material_request_code (code),
+  KEY idx_production_material_request_status_time (status, create_time),
+  KEY idx_production_material_request_plan (production_plan_id),
+  CONSTRAINT fk_production_material_request_plan FOREIGN KEY (production_plan_id) REFERENCES production_plan(id) ON DELETE CASCADE,
+  CONSTRAINT fk_production_material_request_task FOREIGN KEY (production_task_id) REFERENCES production_task(id) ON DELETE SET NULL,
+  CONSTRAINT fk_production_material_request_created_by FOREIGN KEY (created_by) REFERENCES mimu_admin(id) ON DELETE SET NULL,
+  CONSTRAINT fk_production_material_request_approved_by FOREIGN KEY (approved_by) REFERENCES mimu_admin(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS production_material_request_item (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  material_request_id BIGINT UNSIGNED NOT NULL,
+  item_id BIGINT UNSIGNED NOT NULL,
+  bom_item_id BIGINT UNSIGNED NULL,
+  material_name VARCHAR(100) NOT NULL,
+  material_code VARCHAR(50) NOT NULL,
+  specification VARCHAR(100) NOT NULL DEFAULT '',
+  unit VARCHAR(20) NOT NULL,
+  request_quantity DECIMAL(10,4) NOT NULL,
+  issued_quantity DECIMAL(10,4) NOT NULL DEFAULT 0,
+  unit_cost DECIMAL(10,2) NOT NULL DEFAULT 0,
+  amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  remark TEXT NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_production_material_request_item_request (material_request_id),
+  CONSTRAINT fk_production_material_request_item_request FOREIGN KEY (material_request_id) REFERENCES production_material_request(id) ON DELETE CASCADE,
+  CONSTRAINT fk_production_material_request_item_item FOREIGN KEY (item_id) REFERENCES inventory_item(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_production_material_request_item_bom FOREIGN KEY (bom_item_id) REFERENCES production_bom_item(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
