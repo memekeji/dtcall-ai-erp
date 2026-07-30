@@ -51,6 +51,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
+	"dtcall-rewrite/backend/internal/modules/productionmaterialflow"
 	"dtcall-rewrite/backend/internal/modules/productionplan"
 	"dtcall-rewrite/backend/internal/modules/productionprocedure"
 	"dtcall-rewrite/backend/internal/modules/productionquality"
@@ -242,6 +243,7 @@ func main() {
 	}), productiontask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	productionPlanHandler := productionplan.NewHandler(productionplan.NewMySQLStore(mysqlDB))
 	productionEquipmentHandler := productionequipment.NewHandler(productionequipment.NewMySQLStore(mysqlDB))
+	productionMaterialFlowHandler := productionmaterialflow.NewHandler(productionmaterialflow.NewMySQLStore(mysqlDB))
 	productionBOMHandler := productionbom.NewHandler(productionbom.NewMySQLStore(mysqlDB))
 	productionCompletionHandler := productioncompletion.NewHandler(productioncompletion.NewMySQLStore(mysqlDB))
 	productionProcedureHandler := productionprocedure.NewHandler(productionprocedure.NewMySQLStore(mysqlDB))
@@ -351,6 +353,7 @@ func main() {
 			httpserver.WithProductionCompletionHandler(productionCompletionHandler),
 			httpserver.WithProductionProcedureHandler(productionProcedureHandler),
 			httpserver.WithProductionQualityHandler(productionQualityHandler),
+			httpserver.WithProductionMaterialFlowHandler(productionMaterialFlowHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
