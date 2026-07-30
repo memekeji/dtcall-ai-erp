@@ -51,6 +51,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionquality"
 	"dtcall-rewrite/backend/internal/modules/productionreceipt"
 	"dtcall-rewrite/backend/internal/modules/productionroute"
+	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
@@ -112,6 +113,7 @@ type routerOptions struct {
 	productionQualityHandler      *productionquality.Handler
 	productionReceiptHandler      *productionreceipt.Handler
 	productionRouteHandler        *productionroute.Handler
+	productionStatisticsHandler   *productionstatistics.Handler
 	productionMaterialFlowHandler *productionmaterialflow.Handler
 	inventoryWarehouseHandler     *inventorywarehouse.Handler
 	approvalTypeHandler           *approvaltype.Handler
@@ -271,6 +273,9 @@ func WithProductionReceiptHandler(handler productionreceipt.Handler) RouterOptio
 }
 func WithProductionRouteHandler(handler productionroute.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionRouteHandler = &handler }
+}
+func WithProductionStatisticsHandler(handler productionstatistics.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionStatisticsHandler = &handler }
 }
 func WithProductionMaterialFlowHandler(handler productionmaterialflow.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionMaterialFlowHandler = &handler }
@@ -479,6 +484,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.productionRouteHandler != nil {
 		options.productionRouteHandler.Register(mux)
+	}
+	if options.productionStatisticsHandler != nil {
+		options.productionStatisticsHandler.Register(mux)
 	}
 	if options.productionMaterialFlowHandler != nil {
 		options.productionMaterialFlowHandler.Register(mux)

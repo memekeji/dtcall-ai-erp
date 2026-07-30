@@ -57,6 +57,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionquality"
 	"dtcall-rewrite/backend/internal/modules/productionreceipt"
 	"dtcall-rewrite/backend/internal/modules/productionroute"
+	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
@@ -252,6 +253,7 @@ func main() {
 	productionQualityHandler := productionquality.NewHandler(productionquality.NewMySQLStore(mysqlDB))
 	productionReceiptHandler := productionreceipt.NewHandler(productionreceipt.NewMySQLStore(mysqlDB))
 	productionRouteHandler := productionroute.NewHandler(productionroute.NewMySQLStore(mysqlDB))
+	productionStatisticsHandler := productionstatistics.NewHandler(productionstatistics.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
@@ -359,6 +361,7 @@ func main() {
 			httpserver.WithProductionQualityHandler(productionQualityHandler),
 			httpserver.WithProductionReceiptHandler(productionReceiptHandler),
 			httpserver.WithProductionRouteHandler(productionRouteHandler),
+			httpserver.WithProductionStatisticsHandler(productionStatisticsHandler),
 			httpserver.WithProductionMaterialFlowHandler(productionMaterialFlowHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
