@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowLeftRight, BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, CircleAlert, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "production-plans" | "production-tasks" | "production-procedures" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -26,6 +26,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "production-plans", label: "生产计划", icon: Factory },
   { page: "production-tasks", label: "生产工单", icon: ClipboardCheck },
   { page: "production-procedures", label: "生产工序", icon: Factory },
+  { page: "production-equipment", label: "生产设备", icon: Factory },
   { page: "inventory-balances", label: "库存查询", icon: Boxes },
   { page: "inventory-transactions", label: "库存流水", icon: Boxes },
   { page: "inventory-stockouts", label: "出库管理", icon: Truck },
