@@ -290,7 +290,7 @@ function SitePanel({ site, update }: { site: SiteConfig; update: (site: SiteConf
     {field('LOGO 文案', site.logo, (logo) => update({ ...site, logo }))}
     {field('副标题', site.subtitle, (subtitle) => update({ ...site, subtitle }))}
     {field('主标语', site.slogan, (slogan) => update({ ...site, slogan }))}
-    {field('官网域名', site.domain, (domain) => update({ ...site, domain }))}
+    {readonlyField('官网域名', 'https://www.dtcall.cn')}
     {field('联系电话', site.phone, (phone) => update({ ...site, phone }))}
     {field('联系邮箱', site.email, (email) => update({ ...site, email }))}
     {field('地址', site.address, (address) => update({ ...site, address }))}
@@ -386,20 +386,20 @@ function FAQEditor({ item, setItem }: { item: FAQ; setItem: (item: FAQ) => void 
 }
 
 function ReleasePanel({ items, update }: { items: Release[]; update: (items: Release[]) => void }) {
-  return <PanelIntro title="DT 企业管理系统版本发布" text="这里维护的是客户部署的 DT 企业管理系统升级包、版本说明、目标环境、校验信息、渠道与升级规则。官网会基于这些数据作为固定域名更新中心。"><EditableList items={items} update={update} emptyText="暂无版本发布，点击新增创建客户部署升级包信息。" create={() => ({ id: Date.now(), version: '1.0.0', title: '新版本发布', summary: '', packageUrl: '', checksum: '', checksumType: 'sha256', manifestUrl: '', target: 'Ubuntu 22.04 x86_64 / Docker Compose', channel: 'stable', platform: 'linux-docker-x64', build: '', packageSize: 0, minSupportedVersion: '1.0.0', forceUpdate: false, dockerImageTags: [], releaseNotesMarkdown: '', status: 'draft', publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), highlights: [] })} render={(item, index, setItem) => <>
+  return <PanelIntro title="DT 企业管理系统版本发布" text="上传的发布包由 https://www.dtcall.cn 托管。保存为已发布后，DT 客户端会从固定更新接口获取版本、下载地址和校验信息。"><EditableList items={items} update={update} emptyText="暂无版本发布，点击新增创建客户部署升级包信息。" create={() => ({ id: Date.now(), version: '1.0.0', title: '新版本发布', summary: '', packageUrl: '', checksum: '', checksumType: 'sha256', manifestUrl: '', target: 'Ubuntu 22.04 x86_64 / Docker Compose', channel: 'stable', platform: 'linux-docker-x64', build: '', packageSize: 0, minSupportedVersion: '1.0.0', forceUpdate: false, dockerImageTags: [], releaseNotesMarkdown: '', status: 'draft', publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), highlights: [] })} render={(item, index, setItem) => <>
     {field('版本号', item.version, (version) => setItem({ ...item, version }))}
     {field('标题', item.title, (title) => setItem({ ...item, title }))}
     {field('发布渠道', item.channel || 'stable', (channel) => setItem({ ...item, channel }))}
-    {field('平台标识', item.platform || 'linux-docker-x64', (platform) => setItem({ ...item, platform }))}
+    {readonlyField('平台标识', 'linux-docker-x64')}
     {field('构建号', item.build || '', (build) => setItem({ ...item, build }))}
     {field('目标环境', item.target, (target) => setItem({ ...item, target }))}
     {selectField('状态', item.status, ['published', 'draft', 'hidden'], (status) => setItem({ ...item, status }))}
     <ReleasePackageUploader release={item} update={setItem} />
-    {field('更新包地址', item.packageUrl, (packageUrl) => setItem({ ...item, packageUrl }))}
-    {field('校验码', item.checksum, (checksum) => setItem({ ...item, checksum }))}
-    {field('校验算法', item.checksumType || 'sha256', (checksumType) => setItem({ ...item, checksumType }))}
-    {field('Manifest 地址', item.manifestUrl || '', (manifestUrl) => setItem({ ...item, manifestUrl }))}
-    {numberField('更新包大小（字节）', item.packageSize || 0, (packageSize) => setItem({ ...item, packageSize }))}
+    {readonlyField('更新包地址', item.packageUrl, '上传更新包后自动生成')}
+    {readonlyField('校验码', item.checksum, '上传更新包后自动生成')}
+    {readonlyField('校验算法', item.checksumType || 'sha256')}
+    {readonlyField('在线更新检测地址', item.manifestUrl || '', '保存版本后自动生成')}
+    {readonlyField('更新包大小（字节）', item.packageSize ? String(item.packageSize) : '', '上传更新包后自动生成')}
     {field('最低可升级版本', item.minSupportedVersion || '', (minSupportedVersion) => setItem({ ...item, minSupportedVersion }))}
     {switchField('是否强制更新', Boolean(item.forceUpdate), (forceUpdate) => setItem({ ...item, forceUpdate }))}
     {field('Docker 镜像标签，逗号分隔', (item.dockerImageTags || []).join(','), (dockerImageTags) => setItem({ ...item, dockerImageTags: split(dockerImageTags) }))}
@@ -424,8 +424,8 @@ function ReleasePackageUploader({ release, update }: { release: Release; update:
     setUploading(true)
     setNotice('')
     try {
-      const uploaded = await api.admin.uploadReleasePackage(file, release.version)
-      update({ ...release, packageUrl: uploaded.packageUrl, packageName: uploaded.packageName, checksum: uploaded.checksum, checksumType: uploaded.checksumType, packageSize: uploaded.packageSize })
+      const uploaded = await api.admin.uploadReleasePackage(file, release.version, release.channel || 'stable', release.platform || 'linux-docker-x64')
+      update({ ...release, packageUrl: uploaded.packageUrl, packageName: uploaded.packageName, checksum: uploaded.checksum, checksumType: uploaded.checksumType, packageSize: uploaded.packageSize, manifestUrl: uploaded.manifestUrl })
       setNotice('已生成 SHA-256 校验码')
       setFile(null)
     } catch (error) {
@@ -435,7 +435,7 @@ function ReleasePackageUploader({ release, update }: { release: Release; update:
     }
   }
 
-  return <section className="release-package-uploader full"><div><span>PACKAGE DELIVERY</span><h3>更新包管理</h3><p>上传的包将由官网托管并生成固定下载地址。保存并发布版本后，已部署客户端才能检查到并下载该更新包。</p></div><div className="release-package-actions"><label>选择更新包<input type="file" accept=".zip,.tar,.tar.gz,.tgz,.deb,.rpm,.exe,.msi" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label><button className="secondary-action" type="button" onClick={() => void upload()} disabled={!file || uploading}>{uploading ? '正在上传' : '上传并关联'}</button></div>{release.packageName ? <div className="release-package-current"><strong>{release.packageName}</strong><span>{release.packageSize ? `${Math.ceil(release.packageSize / 1024)} KB` : '等待保存'} · SHA-256</span></div> : null}{notice ? <p className="release-package-notice" role="status">{notice}</p> : null}</section>
+  return <section className="release-package-uploader full"><div><span>PACKAGE DELIVERY</span><h3>更新包管理</h3><p>上传 Linux Docker ZIP 包后由 www.dtcall.cn 自动生成下载地址、SHA-256 与更新检测地址。保存并发布后，已部署 DT 客户端才能检测、下载并校验更新包。</p></div><div className="release-package-actions"><label>选择更新包<input type="file" accept=".zip,application/zip" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label><button className="secondary-action" type="button" onClick={() => void upload()} disabled={!file || uploading}>{uploading ? '正在上传' : '上传并关联'}</button></div>{release.packageName ? <div className="release-package-current"><strong>{release.packageName}</strong><span>{release.packageSize ? `${Math.ceil(release.packageSize / 1024)} KB` : '等待保存'} · SHA-256</span></div> : null}{notice ? <p className="release-package-notice" role="status">{notice}</p> : null}</section>
 }
 
 function LeadPanel({ items, update }: { items: Lead[]; update: (items: Lead[]) => void }) {
@@ -541,6 +541,10 @@ function EmptyState({ text }: { text: string }) {
 
 function field(label: string, value: string, update: (value: string) => void) {
   return <label>{label}<input value={value || ''} onChange={(event) => update(event.target.value)} /></label>
+}
+
+function readonlyField(label: string, value: string, placeholder = '') {
+  return <label>{label}<input value={value || ''} placeholder={placeholder} readOnly /></label>
 }
 
 function textareaField(label: string, value: string, update: (value: string) => void) {

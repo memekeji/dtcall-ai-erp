@@ -105,7 +105,7 @@ test('版本发布可上传并关联可下载的更新包', async ({ page }) => 
   await page.route('**/api/admin/**', async (route) => {
     const pathname = new URL(route.request().url()).pathname
     if (pathname.endsWith('/releases/upload')) {
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: { packageUrl: '/downloads/releases/dtcall-1.2.3.zip', packageName: 'dtcall-1.2.3.zip', checksum: 'a'.repeat(64), checksumType: 'sha256', packageSize: 2048 } }) })
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: { packageUrl: 'https://www.dtcall.cn/downloads/releases/dtcall-1.2.3.zip', packageName: 'dtcall-1.2.3.zip', checksum: 'a'.repeat(64), checksumType: 'sha256', packageSize: 2048, manifestUrl: 'https://www.dtcall.cn/api/public/updates/latest?channel=stable&platform=linux-docker-x64&releaseVersion=1.2.3' } }) })
       return
     }
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
@@ -117,7 +117,8 @@ test('版本发布可上传并关联可下载的更新包', async ({ page }) => 
   await page.getByRole('button', { name: '上传并关联' }).click()
 
   await expect(page.getByText('已生成 SHA-256 校验码', { exact: true })).toBeVisible()
-  await expect(page.locator('input[value="/downloads/releases/dtcall-1.2.3.zip"]')).toBeVisible()
+  await expect(page.getByLabel('更新包地址')).toHaveValue('https://www.dtcall.cn/downloads/releases/dtcall-1.2.3.zip')
+  await expect(page.getByLabel('更新包地址')).toHaveAttribute('readonly', '')
   await expect(page.locator('input[value="2048"]')).toBeVisible()
 })
 

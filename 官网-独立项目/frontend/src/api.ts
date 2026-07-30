@@ -168,6 +168,7 @@ export type ReleasePackageUpload = {
   checksum: string
   checksumType: string
   packageSize: number
+  manifestUrl: string
 }
 
 export type FAQ = {
@@ -931,10 +932,12 @@ export const api = {
       requestData<{ resources: BackendResource[]; faqs: FAQ[] }>('/api/admin/resources', { method: 'PUT', body: JSON.stringify({ resources: items.resources.map(toResource), faqs: items.faqs }) }).then((data) => ({ resources: (data.resources || []).map(fromResource), faqs: data.faqs || [] })),
     releases: () => requestData<BackendRelease[]>('/api/admin/releases').then((items) => (items || []).map(fromRelease)),
     saveReleases: (items: Release[]) => requestData<BackendRelease[]>('/api/admin/releases', { method: 'PUT', body: JSON.stringify(items.map(toRelease)) }).then((saved) => (saved || []).map(fromRelease)),
-    uploadReleasePackage: async (file: File, version: string): Promise<ReleasePackageUpload> => {
+    uploadReleasePackage: async (file: File, version: string, channel: string, platform: string): Promise<ReleasePackageUpload> => {
       const form = new FormData()
       form.set('package', file)
       form.set('version', version)
+      form.set('channel', channel)
+      form.set('platform', platform)
       const response = await fetch('/api/admin/releases/upload', { method: 'POST', headers: token() ? { Authorization: `Bearer ${token()}` } : {}, body: form })
       const payload = (await response.json()) as ApiResponse<ReleasePackageUpload>
       const successCode = payload.code === 0 || payload.code === 200 || (payload.code >= 200 && payload.code < 300)

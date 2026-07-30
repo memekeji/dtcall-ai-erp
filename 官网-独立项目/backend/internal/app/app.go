@@ -1,6 +1,7 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -296,11 +297,12 @@ type SEOAuditReport struct {
 }
 
 type ReleasePackageUpload struct {
-	PackageURL  string `json:"packageUrl"`
-	PackageName string `json:"packageName"`
-	Checksum    string `json:"checksum"`
+	PackageURL   string `json:"packageUrl"`
+	PackageName  string `json:"packageName"`
+	Checksum     string `json:"checksum"`
 	ChecksumType string `json:"checksumType"`
-	PackageSize int64  `json:"packageSize"`
+	PackageSize  int64  `json:"packageSize"`
+	ManifestURL  string `json:"manifestUrl"`
 }
 
 type APIResponse struct {
@@ -765,6 +767,18 @@ func refreshLegacyReleases(items *[]Release) {
 	legacy := len(*items) <= 2 && ((*items)[0].Version == "v3.6.0" || (*items)[0].Version == "v3.5.2" || strings.Contains((*items)[0].Target, "MySQL 8.0"))
 	if legacy {
 		*items = defaultReleases(nowString())
+		return
+	}
+	for i := range *items {
+		if !releasePackageReady((*items)[i]) {
+			(*items)[i].Status = "draft"
+			(*items)[i].PackageURL = ""
+			(*items)[i].ManifestURL = ""
+			(*items)[i].Checksum = ""
+			(*items)[i].PackageSize = 0
+			continue
+		}
+		(*items)[i] = releaseWithOfficialDelivery((*items)[i])
 	}
 }
 
@@ -931,7 +945,7 @@ func compareVersions(a, b string) int {
 }
 
 func releaseMatches(release Release, channel, platform string) bool {
-	if !published(release.Status) {
+	if !published(release.Status) || !releasePackageReady(release) {
 		return false
 	}
 	if strings.TrimSpace(channel) != "" && !strings.EqualFold(strings.TrimSpace(release.Channel), strings.TrimSpace(channel)) {
@@ -982,8 +996,8 @@ func releaseByVersion(items []Release, version, channel, platform string) (Relea
 func filterReleases(items []Release) []Release {
 	result := make([]Release, 0, len(items))
 	for _, item := range items {
-		if published(item.Status) {
-			result = append(result, item)
+		if published(item.Status) && releasePackageReady(item) {
+			result = append(result, releaseWithOfficialDelivery(item))
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -1140,7 +1154,7 @@ func (s *Server) handlePublicLatestRelease(w http.ResponseWriter, r *http.Reques
 		"releaseVersion":  release.Version,
 		"latestVersion":   release.Version,
 		"updateAvailable": updateAvailable,
-		"release":         release,
+		"release":         releaseWithOfficialDelivery(release),
 		"releaseNotes":    release.ReleaseNotesMarkdown,
 		"highlights":      release.Highlights,
 	})
@@ -1367,8 +1381,11 @@ func (s *Server) handleAdminReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := currentSession(r)
-	_ = s.store.Update(func(data *SiteData) error {
+	if err := s.store.Update(func(data *SiteData) error {
 		for i := range items {
+			if err := prepareReleaseDelivery(&items[i]); err != nil {
+				return err
+			}
 			if items[i].ID <= 0 {
 				items[i].ID = data.NextItemID
 				data.NextItemID++
@@ -1381,7 +1398,10 @@ func (s *Server) handleAdminReleases(w http.ResponseWriter, r *http.Request) {
 		data.Releases = items
 		appendLog(data, session.DisplayName, "更新 DT 系统版本发布", "release", 0, clientIP(r))
 		return nil
-	})
+	}); err != nil {
+		writeJSON(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
 	writeJSON(w, http.StatusOK, "保存成功", items)
 }
 
@@ -1418,6 +1438,22 @@ func (s *Server) handleAdminReleaseUpload(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, "请先填写版本号再上传更新包", nil)
 		return
 	}
+	channel := safeReleaseFilePart(r.FormValue("channel"))
+	if channel == "" {
+		channel = "stable"
+	}
+	platform := safeReleaseFilePart(r.FormValue("platform"))
+	if platform == "" {
+		platform = "linux-docker-x64"
+	}
+	if platform != "linux-docker-x64" {
+		writeJSON(w, http.StatusBadRequest, "当前在线更新仅支持 linux-docker-x64 平台", nil)
+		return
+	}
+	if extension != ".zip" {
+		writeJSON(w, http.StatusBadRequest, "Linux Docker 在线更新仅支持 ZIP 发布包", nil)
+		return
+	}
 	if err := os.MkdirAll(releasePackageDirectory(), 0755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, "创建更新包目录失败", nil)
 		return
@@ -1441,13 +1477,21 @@ func (s *Server) handleAdminReleaseUpload(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, "保存更新包失败", nil)
 		return
 	}
+	if platform == "linux-docker-x64" {
+		if err := validateLinuxDockerReleasePackage(destination, version); err != nil {
+			_ = os.Remove(destination)
+			writeJSON(w, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+	}
 
 	upload := ReleasePackageUpload{
-		PackageURL:  "/downloads/releases/" + packageName,
-		PackageName: packageName,
-		Checksum:    fmt.Sprintf("%x", hash.Sum(nil)),
+		PackageURL:   officialReleasePackageURL(packageName),
+		PackageName:  packageName,
+		Checksum:     fmt.Sprintf("%x", hash.Sum(nil)),
 		ChecksumType: "sha256",
-		PackageSize: size,
+		PackageSize:  size,
+		ManifestURL:  officialReleaseManifestURL(Release{Version: version, Channel: channel, Platform: platform}),
 	}
 	session := currentSession(r)
 	_ = s.store.Update(func(data *SiteData) error {
@@ -1484,6 +1528,127 @@ func releasePackageDirectory() string {
 		return directory
 	}
 	return filepath.Join("storage", "releases")
+}
+
+func releasePackageReady(release Release) bool {
+	packageName := filepath.Base(strings.TrimSpace(release.PackageName))
+	if packageName == "" || packageName == "." || releasePackageExtension(packageName) != ".zip" {
+		return false
+	}
+	packagePath := filepath.Join(releasePackageDirectory(), packageName)
+	info, err := os.Stat(packagePath)
+	return err == nil && !info.IsDir() && validateLinuxDockerReleasePackage(packagePath, release.Version) == nil
+}
+
+func releaseWithOfficialDelivery(release Release) Release {
+	packageName := filepath.Base(strings.TrimSpace(release.PackageName))
+	if packageName == "" || packageName == "." {
+		release.PackageURL = ""
+		release.ManifestURL = ""
+		return release
+	}
+	release.PackageName = packageName
+	release.PackageURL = officialReleasePackageURL(packageName)
+	release.ManifestURL = officialReleaseManifestURL(release)
+	return release
+}
+
+func prepareReleaseDelivery(release *Release) error {
+	if strings.TrimSpace(release.Version) == "" {
+		return errors.New("版本号不能为空")
+	}
+	if strings.TrimSpace(release.PackageName) == "" {
+		if published(release.Status) {
+			return errors.New("已发布版本必须先上传更新包")
+		}
+		release.PackageURL = ""
+		release.ManifestURL = ""
+		release.Checksum = ""
+		release.PackageSize = 0
+		return nil
+	}
+	packageName := filepath.Base(strings.TrimSpace(release.PackageName))
+	if packageName == "." || releasePackageExtension(packageName) != ".zip" {
+		return errors.New("更新包文件名不合法")
+	}
+	file, err := os.Open(filepath.Join(releasePackageDirectory(), packageName))
+	if err != nil {
+		return errors.New("关联的更新包不存在，请重新上传")
+	}
+	defer file.Close()
+	if err := validateLinuxDockerReleasePackage(filepath.Join(releasePackageDirectory(), packageName), release.Version); err != nil {
+		return err
+	}
+	hash := sha256.New()
+	size, err := io.Copy(hash, file)
+	if err != nil {
+		return errors.New("读取关联更新包失败")
+	}
+	release.PackageName = packageName
+	release.PackageURL = officialReleasePackageURL(packageName)
+	release.ManifestURL = officialReleaseManifestURL(*release)
+	release.Checksum = fmt.Sprintf("%x", hash.Sum(nil))
+	release.ChecksumType = "sha256"
+	release.PackageSize = size
+	return nil
+}
+
+func officialReleasePackageURL(packageName string) string {
+	return strings.TrimRight(defaultPublicDomain, "/") + "/downloads/releases/" + url.PathEscape(filepath.Base(packageName))
+}
+
+func officialReleaseManifestURL(release Release) string {
+	channel := strings.TrimSpace(release.Channel)
+	if channel == "" {
+		channel = "stable"
+	}
+	platform := strings.TrimSpace(release.Platform)
+	if platform == "" {
+		platform = "linux-docker-x64"
+	}
+	query := url.Values{"channel": {channel}, "platform": {platform}, "releaseVersion": {release.Version}}
+	return strings.TrimRight(defaultPublicDomain, "/") + "/api/public/updates/latest?" + query.Encode()
+}
+
+func validateLinuxDockerReleasePackage(packagePath, version string) error {
+	archive, err := zip.OpenReader(packagePath)
+	if err != nil {
+		return errors.New("Linux Docker 在线更新包必须是 ZIP 格式")
+	}
+	defer archive.Close()
+	var manifestVersion string
+	composeFound := false
+	for _, file := range archive.File {
+		name := strings.Trim(strings.ReplaceAll(file.Name, "\\", "/"), "/")
+		switch name {
+		case "manifest.json":
+			reader, err := file.Open()
+			if err != nil {
+				return errors.New("读取更新包 manifest 失败")
+			}
+			var manifest struct {
+				Version string `json:"version"`
+			}
+			decodeErr := json.NewDecoder(io.LimitReader(reader, 1<<20)).Decode(&manifest)
+			_ = reader.Close()
+			if decodeErr != nil {
+				return errors.New("更新包 manifest.json 格式不正确")
+			}
+			manifestVersion = strings.TrimSpace(manifest.Version)
+		case "compose/docker-compose.yml":
+			composeFound = true
+		}
+	}
+	if manifestVersion == "" {
+		return errors.New("更新包缺少 manifest.json 或版本号")
+	}
+	if compareVersions(manifestVersion, version) != 0 {
+		return errors.New("更新包 manifest 版本与发布版本不一致")
+	}
+	if !composeFound {
+		return errors.New("更新包缺少 compose/docker-compose.yml")
+	}
+	return nil
 }
 
 func releasePackageExtension(fileName string) string {
@@ -2353,7 +2518,7 @@ func defaultFAQs() []FAQ {
 
 func defaultReleases(now string) []Release {
 	return []Release{
-		{ID: 701, Version: "1.0.0", Title: "DT 企业管理系统 1.0.0 稳定版", Summary: "Linux Docker Compose 首个标准化离线发布版本，支持官网更新中心检测、Docker ZIP 升级包和版本目录切换。", PackageURL: "", Checksum: "", ChecksumType: "sha256", ManifestURL: "", Target: "Ubuntu 22.04 x86_64 / Docker Compose", Channel: "stable", Platform: "linux-docker-x64", Build: "20260701.1", PackageSize: 0, MinSupportedVersion: "1.0.0", ForceUpdate: false, DockerImageTags: []string{"dtcall-web:1.0.0", "dtcall-ai-orchestrator:1.0.0"}, ReleaseNotesMarkdown: "- 首次提供官网更新中心\n- 支持 Docker ZIP 离线升级包\n- 支持版本目录切换和回滚", Status: "published", PublishedAt: now, UpdatedAt: now, Highlights: []string{"官网统一版本检测", "Docker 离线更新包", "版本目录切换与回滚"}},
+		{ID: 701, Version: "1.0.0", Title: "DT 企业管理系统 1.0.0 稳定版", Summary: "待上传正式 Linux Docker Compose 更新包后发布。", PackageURL: "", Checksum: "", ChecksumType: "sha256", ManifestURL: "", Target: "Ubuntu 22.04 x86_64 / Docker Compose", Channel: "stable", Platform: "linux-docker-x64", Build: "20260701.1", PackageSize: 0, MinSupportedVersion: "1.0.0", ForceUpdate: false, DockerImageTags: []string{"dtcall-web:1.0.0", "dtcall-ai-orchestrator:1.0.0"}, ReleaseNotesMarkdown: "- 待上传正式更新包\n- 上传后由官网固定更新接口发布", Status: "draft", PublishedAt: now, UpdatedAt: now, Highlights: []string{"等待更新包上传"}},
 	}
 }
 
