@@ -13,9 +13,17 @@ def extract_menu_permissions(source: Path) -> dict[str, str]:
             continue
         if any(isinstance(target, ast.Name) and target.id == "MENU_URL_TO_PERMISSION_MAP" for target in node.targets):
             value = ast.literal_eval(node.value)
-            if not isinstance(value, dict) or not all(isinstance(key, str) and isinstance(item, str) for key, item in value.items()):
+            if not isinstance(value, dict) or not all(isinstance(key, str) and isinstance(item, (str, tuple, list)) for key, item in value.items()):
                 raise ValueError("MENU_URL_TO_PERMISSION_MAP must be a string dictionary")
-            return dict(sorted(value.items()))
+            result: dict[str, str] = {}
+            for key, item in value.items():
+                if isinstance(item, str):
+                    result[key] = item
+                elif item and all(isinstance(permission, str) for permission in item):
+                    result[key] = item[0]
+                else:
+                    raise ValueError("MENU_URL_TO_PERMISSION_MAP must contain non-empty string permissions")
+            return dict(sorted(result.items()))
     raise ValueError("MENU_URL_TO_PERMISSION_MAP was not found")
 
 
