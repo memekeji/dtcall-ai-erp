@@ -2,6 +2,7 @@
 
 | Django Template | React Route/Page | Screenshot Parity | Notes |
 | --- | --- | --- | --- |
+| `home/_bi_filter.html` | pending | pending | |
 | `home/base.html` | pending | pending | |
 | `home/business_dashboard.html` | pending | pending | |
 | `home/dashboard.html` | pending | pending | |

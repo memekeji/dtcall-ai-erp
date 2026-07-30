@@ -2,13 +2,13 @@
 
 ## Django Sources
 
-- `Approval`: `apps/approval/models.py:5`
-- `ApprovalRecord`: `apps/approval/models.py:46`
-- `ApprovalTask`: `apps/approval/models.py:98`
-- `ApprovalType`: `apps/approval/models.py:145`
-- `ApprovalFlow`: `apps/approval/models.py:165`
-- `ApprovalStep`: `apps/approval/models.py:212`
-- `ApprovalFlowEdge`: `apps/approval/models.py:358`
+- `Approval`: `apps/approval/models.py:6`
+- `ApprovalRecord`: `apps/approval/models.py:59`
+- `ApprovalTask`: `apps/approval/models.py:111`
+- `ApprovalType`: `apps/approval/models.py:158`
+- `ApprovalFlow`: `apps/approval/models.py:178`
+- `ApprovalStep`: `apps/approval/models.py:234`
+- `ApprovalFlowEdge`: `apps/approval/models.py:380`
 
 ## MySQL Target Tables
 

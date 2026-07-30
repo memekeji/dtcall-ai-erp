@@ -77,31 +77,34 @@
 | `apps/ai/urls.py:328` | `path(` | pending | |
 | `apps/ai/urls.py:334` | `path(` | pending | |
 | `apps/ai/urls.py:338` | `path(` | pending | |
-| `apps/ai/urls.py:344` | `path(` | pending | |
-| `apps/ai/urls.py:349` | `path('intent/recognize/', views.AIIntentRecognizeAPIView.as_view(), name='intent_recognize'),` | pending | |
-| `apps/ai/urls.py:350` | `path('chat/stream/', views.AIChatStreamView.as_view(), name='chat_stream'),` | pending | |
-| `apps/ai/urls.py:351` | `path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),` | pending | |
-| `apps/ai/urls.py:352` | `path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),` | pending | |
-| `apps/ai/urls.py:353` | `path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),` | pending | |
-| `apps/ai/urls.py:356` | `path(` | pending | |
-| `apps/ai/urls.py:360` | `path(` | pending | |
-| `apps/ai/urls.py:364` | `path(` | pending | |
-| `apps/ai/urls.py:368` | `path('workflow/nodes/<str:node_type>/input-schema/',` | pending | |
-| `apps/ai/urls.py:370` | `path('workflow/nodes/<str:node_type>/output-schema/',` | pending | |
-| `apps/ai/urls.py:372` | `path(` | pending | |
-| `apps/ai/urls.py:378` | `path('knowledge-base/list/api/',` | pending | |
-| `apps/ai/urls.py:381` | `path('model-config/list/api/',` | pending | |
-| `apps/ai/urls.py:384` | `path(` | pending | |
-| `apps/ai/urls.py:388` | `path(` | pending | |
-| `apps/ai/urls.py:394` | `path(` | pending | |
-| `apps/ai/urls.py:398` | `path(` | pending | |
-| `apps/ai/urls.py:402` | `path(` | pending | |
-| `apps/ai/urls.py:406` | `path('workflow/interaction/<uuid:interaction_id>/cancel/',` | pending | |
-| `apps/ai/urls.py:408` | `path(` | pending | |
-| `apps/ai/urls.py:412` | `path('workflow/interaction/<uuid:interaction_id>/schema/',` | pending | |
-| `apps/ai/urls.py:414` | `path('workflow/interaction/template/list/',` | pending | |
-| `apps/ai/urls.py:417` | `path('workflow/interaction/template/create/',` | pending | |
-| `apps/ai/urls.py:420` | `path('workflow/execution/<uuid:execution_id>/checkpoint/',` | pending | |
-| `apps/ai/urls.py:422` | `path('workflow/checkpoint/<uuid:checkpoint_id>/restore/',` | pending | |
-| `apps/ai/urls.py:424` | `path('workflow/interaction/notifications/',` | pending | |
-| `apps/ai/urls.py:427` | `path(` | pending | |
+| `apps/ai/urls.py:342` | `path(` | pending | |
+| `apps/ai/urls.py:346` | `path(` | pending | |
+| `apps/ai/urls.py:352` | `path(` | pending | |
+| `apps/ai/urls.py:357` | `path('intent/recognize/', views.AIIntentRecognizeAPIView.as_view(), name='intent_recognize'),` | pending | |
+| `apps/ai/urls.py:358` | `path('chat/stream/', views.AIChatStreamView.as_view(), name='chat_stream'),` | pending | |
+| `apps/ai/urls.py:359` | `path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),` | pending | |
+| `apps/ai/urls.py:360` | `path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),` | pending | |
+| `apps/ai/urls.py:361` | `path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),` | pending | |
+| `apps/ai/urls.py:362` | `path('voice/tts/', views.DigitalHumanTTSAPIView.as_view(), name='voice_tts'),` | pending | |
+| `apps/ai/urls.py:365` | `path(` | pending | |
+| `apps/ai/urls.py:369` | `path(` | pending | |
+| `apps/ai/urls.py:373` | `path(` | pending | |
+| `apps/ai/urls.py:377` | `path('workflow/nodes/<str:node_type>/input-schema/',` | pending | |
+| `apps/ai/urls.py:379` | `path('workflow/nodes/<str:node_type>/output-schema/',` | pending | |
+| `apps/ai/urls.py:381` | `path(` | pending | |
+| `apps/ai/urls.py:387` | `path('knowledge-base/list/api/',` | pending | |
+| `apps/ai/urls.py:390` | `path('model-config/list/api/',` | pending | |
+| `apps/ai/urls.py:393` | `path(` | pending | |
+| `apps/ai/urls.py:397` | `path(` | pending | |
+| `apps/ai/urls.py:403` | `path(` | pending | |
+| `apps/ai/urls.py:407` | `path(` | pending | |
+| `apps/ai/urls.py:411` | `path(` | pending | |
+| `apps/ai/urls.py:415` | `path('workflow/interaction/<uuid:interaction_id>/cancel/',` | pending | |
+| `apps/ai/urls.py:417` | `path(` | pending | |
+| `apps/ai/urls.py:421` | `path('workflow/interaction/<uuid:interaction_id>/schema/',` | pending | |
+| `apps/ai/urls.py:423` | `path('workflow/interaction/template/list/',` | pending | |
+| `apps/ai/urls.py:426` | `path('workflow/interaction/template/create/',` | pending | |
+| `apps/ai/urls.py:429` | `path('workflow/execution/<uuid:execution_id>/checkpoint/',` | pending | |
+| `apps/ai/urls.py:431` | `path('workflow/checkpoint/<uuid:checkpoint_id>/restore/',` | pending | |
+| `apps/ai/urls.py:433` | `path('workflow/interaction/notifications/',` | pending | |
+| `apps/ai/urls.py:436` | `path(` | pending | |

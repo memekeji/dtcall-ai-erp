@@ -1,0 +1,30 @@
+import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { api, type LegacyResponse } from "../../shared/api/client";
+
+type Summary = { plans: { total: number; completed: number; completion_rate: number }; tasks: { total: number; completed: number }; production: { total_quantity: number; completed_quantity: number; qualified_quantity: number; completion_rate: number; quality_rate: number } };
+type Trend = { date: string; completed_quantity: number; qualified_quantity: number; quality_rate: number };
+type Quality = { summary: { total_checks: number; overall_quality_rate: number; defect_rate: number }; defect_distribution: { defect: string; count: number }[] };
+type Equipment = { equipment_id: number; equipment_name: string; total_tasks: number; utilization_rate: number; oee: number };
+type Labor = { user_id: number; user_name: string; completed_tasks: number; avg_output_per_hour: number; quality_rate: number };
+type Cost = { total_cost: number; unit_cost: number; material_cost: { total: number }; labor_cost: { total: number }; overhead_cost: { total: number } };
+type Delivery = { total_completed: number; on_time_count: number; on_time_rate: number; delayed_count: number };
+type Dashboard = { summary: Summary; trend: Trend[]; quality: Quality; equipment: Equipment[]; labor: Labor[]; cost: Cost; delivery: Delivery };
+
+export function ProductionStatisticsConsole() {
+  const [data, setData] = useState<Dashboard | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(false);
+  const load = async () => { setLoading(true); try { const [summary, trend, quality, equipment, labor, cost, delivery] = await Promise.all([get<Summary>("summary"), get<Trend[]>("trend"), get<Quality>("quality"), get<Equipment[]>("equipment"), get<Labor[]>("labor"), get<Cost>("cost"), get<Delivery>("delivery")]); setData({ summary, trend, quality, equipment, labor, cost, delivery }); setError(""); } catch { setError("生产统计加载失败"); } finally { setLoading(false); } };
+  useEffect(() => { void load(); }, []);
+  return <div className="resource-page"><div className="resource-heading"><div><p className="eyebrow">生产分析</p><h1 className="page-title">生产绩效分析</h1></div><button type="button" className="secondary-command" onClick={() => void load()} disabled={loading}><RefreshCw size={16} />刷新</button></div>{error ? <div className="error-state" role="alert">{error}</div> : null}{data ? <DashboardView data={data} /> : !error ? <div className="empty-state">正在加载生产统计...</div> : null}</div>;
+}
+
+function DashboardView({ data }: { data: Dashboard }) {
+  const summary = data.summary;
+  return <><section className="data-frame"><div className="resource-heading"><h2>生产概览</h2></div><div className="stats-grid"><Metric label="计划完成率" value={rate(summary.plans.completion_rate)} /><Metric label="任务完成数" value={`${summary.tasks.completed} / ${summary.tasks.total}`} /><Metric label="产量完成率" value={rate(summary.production.completion_rate)} /><Metric label="合格率" value={rate(summary.production.quality_rate)} /></div></section><section className="data-frame"><div className="resource-heading"><h2>生产趋势</h2></div><table><thead><tr><th>日期</th><th>完成数量</th><th>合格数量</th><th>合格率</th></tr></thead><tbody>{data.trend.length ? data.trend.map((item) => <tr key={item.date}><td>{item.date}</td><td>{item.completed_quantity}</td><td>{item.qualified_quantity}</td><td>{rate(item.quality_rate)}</td></tr>) : <Empty columns={4} />}</tbody></table></section><section className="data-frame"><div className="resource-heading"><h2>质量与交期</h2></div><div className="stats-grid"><Metric label="检查次数" value={data.quality.summary.total_checks} /><Metric label="质量合格率" value={rate(data.quality.summary.overall_quality_rate)} /><Metric label="准时交付率" value={rate(data.delivery.on_time_rate)} /><Metric label="延期计划" value={data.delivery.delayed_count} /></div>{data.quality.defect_distribution.length ? <p>主要缺陷：{data.quality.defect_distribution.map((item) => `${item.defect} (${item.count})`).join("、")}</p> : null}</section><section className="data-frame"><div className="resource-heading"><h2>设备效率</h2></div><table><thead><tr><th>设备</th><th>任务数</th><th>利用率</th><th>OEE</th></tr></thead><tbody>{data.equipment.length ? data.equipment.map((item) => <tr key={item.equipment_id}><td>{item.equipment_name}</td><td>{item.total_tasks}</td><td>{rate(item.utilization_rate)}</td><td>{rate(item.oee)}</td></tr>) : <Empty columns={4} />}</tbody></table></section><section className="data-frame"><div className="resource-heading"><h2>人员效率</h2></div><table><thead><tr><th>人员</th><th>完成任务</th><th>每小时产出</th><th>合格率</th></tr></thead><tbody>{data.labor.length ? data.labor.map((item) => <tr key={item.user_id}><td>{item.user_name}</td><td>{item.completed_tasks}</td><td>{item.avg_output_per_hour}</td><td>{rate(item.quality_rate)}</td></tr>) : <Empty columns={4} />}</tbody></table></section><section className="data-frame"><div className="resource-heading"><h2>成本分析</h2></div><div className="stats-grid"><Metric label="总成本" value={currency(data.cost.total_cost)} /><Metric label="单位成本" value={currency(data.cost.unit_cost)} /><Metric label="材料成本" value={currency(data.cost.material_cost.total)} /><Metric label="人工成本" value={currency(data.cost.labor_cost.total)} /><Metric label="制造费用" value={currency(data.cost.overhead_cost.total)} /></div></section></>;
+}
+
+function Metric({ label, value }: { label: string; value: string | number }) { return <div><p className="eyebrow">{label}</p><strong>{value}</strong></div>; }
+function Empty({ columns }: { columns: number }) { return <tr><td className="empty-cell" colSpan={columns}>暂无统计数据</td></tr>; }
+function rate(value: number) { return `${Number(value ?? 0).toFixed(2)}%`; }
+function currency(value: number) { return `¥${Number(value ?? 0).toFixed(2)}`; }
+async function get<T>(section: string) { const response = await api<LegacyResponse<T>>(`/production/api/statistics/${section}/`); if (response.code !== 0 || response.data == null) throw new Error("statistics request failed"); return response.data; }

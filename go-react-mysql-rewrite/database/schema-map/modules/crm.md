@@ -2,7 +2,10 @@
 
 ## Django Sources
 
-- No active Django model classes detected in inventory.
+- `CRMAppendOnlyModel`: `apps/crm/models.py:275`
+- `CRMFrozenFieldsModel`: `apps/crm/models.py:290`
+- `CRMSoftDeleteModel`: `apps/crm/models.py:311`
+- `CRMModelVersion`: `apps/crm/models.py:1865`
 
 ## MySQL Target Tables
 
