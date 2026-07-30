@@ -50,8 +50,11 @@ import (
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
+	"dtcall-rewrite/backend/internal/modules/productiondayplan"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialflow"
+	"dtcall-rewrite/backend/internal/modules/productionmaterialrequest"
+	"dtcall-rewrite/backend/internal/modules/productionorderchange"
 	"dtcall-rewrite/backend/internal/modules/productionplan"
 	"dtcall-rewrite/backend/internal/modules/productionprocedure"
 	"dtcall-rewrite/backend/internal/modules/productionquality"
@@ -249,6 +252,12 @@ func main() {
 	productionMaterialFlowHandler := productionmaterialflow.NewHandler(productionmaterialflow.NewMySQLStore(mysqlDB))
 	productionBOMHandler := productionbom.NewHandler(productionbom.NewMySQLStore(mysqlDB))
 	productionCompletionHandler := productioncompletion.NewHandler(productioncompletion.NewMySQLStore(mysqlDB))
+	productionDayPlanHandler := productiondayplan.NewHandler(productiondayplan.NewMySQLStore(mysqlDB), productiondayplan.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), productiondayplan.WithCurrentUser(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	productionMaterialRequestHandler := productionmaterialrequest.NewHandler(productionmaterialrequest.NewMySQLStore(mysqlDB))
+	productionOrderChangeHandler := productionorderchange.NewHandler(productionorderchange.NewMySQLStore(mysqlDB))
 	productionProcedureHandler := productionprocedure.NewHandler(productionprocedure.NewMySQLStore(mysqlDB))
 	productionQualityHandler := productionquality.NewHandler(productionquality.NewMySQLStore(mysqlDB))
 	productionReceiptHandler := productionreceipt.NewHandler(productionreceipt.NewMySQLStore(mysqlDB))
@@ -357,6 +366,9 @@ func main() {
 			httpserver.WithProductionEquipmentHandler(productionEquipmentHandler),
 			httpserver.WithProductionBOMHandler(productionBOMHandler),
 			httpserver.WithProductionCompletionHandler(productionCompletionHandler),
+			httpserver.WithProductionDayPlanHandler(productionDayPlanHandler),
+			httpserver.WithProductionMaterialRequestHandler(productionMaterialRequestHandler),
+			httpserver.WithProductionOrderChangeHandler(productionOrderChangeHandler),
 			httpserver.WithProductionProcedureHandler(productionProcedureHandler),
 			httpserver.WithProductionQualityHandler(productionQualityHandler),
 			httpserver.WithProductionReceiptHandler(productionReceiptHandler),

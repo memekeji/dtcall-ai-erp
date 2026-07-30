@@ -44,8 +44,11 @@ import (
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
+	"dtcall-rewrite/backend/internal/modules/productiondayplan"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialflow"
+	"dtcall-rewrite/backend/internal/modules/productionmaterialrequest"
+	"dtcall-rewrite/backend/internal/modules/productionorderchange"
 	"dtcall-rewrite/backend/internal/modules/productionplan"
 	"dtcall-rewrite/backend/internal/modules/productionprocedure"
 	"dtcall-rewrite/backend/internal/modules/productionquality"
@@ -69,66 +72,69 @@ type RuntimeConfig interface {
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
-	loginSubmitHandler            http.Handler
-	currentUserHandler            http.Handler
-	logoutHandler                 http.Handler
-	positionHandler               *position.Handler
-	roleHandler                   *role.Handler
-	departmentHandler             *department.Handler
-	employeeHandler               *employee.Handler
-	enterpriseHandler             *enterprise.Handler
-	menuHandler                   *menu.Handler
-	operationLogHandler           *operationlog.Handler
-	personalNoteHandler           *personalnote.Handler
-	personalContactHandler        *personalcontact.Handler
-	personalTaskHandler           *personaltask.Handler
-	personalNoticeHandler         *personalnotice.Handler
-	meetingMinutesHandler         *meetingminutes.Handler
-	personalDashboardHandler      *personaldashboard.Handler
-	messageCoreHandler            *messagecore.Handler
-	taskCoreHandler               *taskcore.Handler
-	projectCoreHandler            *projectcore.Handler
-	customerSourceHandler         *customercore.SourceHandler
-	customerGradeHandler          *customercore.GradeHandler
-	customerIntentHandler         *customercore.IntentHandler
-	customerProfileHandler        *customerprofile.Handler
-	oaScheduleHandler             *oaschedule.Handler
-	inventoryCategoryHandler      *inventorycategory.Handler
-	inventoryAlertHandler         *inventoryalert.Handler
-	inventoryItemHandler          *inventoryitem.Handler
-	inventoryLedgerHandler        *inventoryledger.Handler
-	inventoryStockInHandler       *inventorystockin.Handler
-	inventoryStockOutHandler      *inventorystockout.Handler
-	inventoryStockCheckHandler    *inventorystockcheck.Handler
-	inventoryPurchaseHandler      *inventorypurchase.Handler
-	inventorySalesHandler         *inventorysales.Handler
-	inventoryTransferHandler      *inventorytransfer.Handler
-	diskHandler                   *diskcore.Handler
-	productionTaskHandler         *productiontask.Handler
-	productionPlanHandler         *productionplan.Handler
-	productionEquipmentHandler    *productionequipment.Handler
-	productionBOMHandler          *productionbom.Handler
-	productionCompletionHandler   *productioncompletion.Handler
-	productionProcedureHandler    *productionprocedure.Handler
-	productionQualityHandler      *productionquality.Handler
-	productionReceiptHandler      *productionreceipt.Handler
-	productionRouteHandler        *productionroute.Handler
-	productionStatisticsHandler   *productionstatistics.Handler
-	productionMaterialFlowHandler *productionmaterialflow.Handler
-	inventoryWarehouseHandler     *inventorywarehouse.Handler
-	approvalTypeHandler           *approvaltype.Handler
-	approvalFlowHandler           *approvalflow.Handler
-	approvalRequestHandler        *approvalrequest.Handler
-	approvalProcessHandler        *approvalprocess.Handler
-	financeExpenseHandler         *financecore.Handler
-	contractSupplierHandler       *contractcore.Handler
-	inventoryLocationHandler      *inventorylocation.Handler
-	homeHandler                   *home.Handler
-	commonHandler                 *common.Handler
-	systemConfigHandler           *systemconfig.Handler
-	storageConfigHandler          *storageconfig.Handler
-	workRecordHandler             *workrecord.Handler
-	workReportHandler             *workreport.Handler
+	loginSubmitHandler               http.Handler
+	currentUserHandler               http.Handler
+	logoutHandler                    http.Handler
+	positionHandler                  *position.Handler
+	roleHandler                      *role.Handler
+	departmentHandler                *department.Handler
+	employeeHandler                  *employee.Handler
+	enterpriseHandler                *enterprise.Handler
+	menuHandler                      *menu.Handler
+	operationLogHandler              *operationlog.Handler
+	personalNoteHandler              *personalnote.Handler
+	personalContactHandler           *personalcontact.Handler
+	personalTaskHandler              *personaltask.Handler
+	personalNoticeHandler            *personalnotice.Handler
+	meetingMinutesHandler            *meetingminutes.Handler
+	personalDashboardHandler         *personaldashboard.Handler
+	messageCoreHandler               *messagecore.Handler
+	taskCoreHandler                  *taskcore.Handler
+	projectCoreHandler               *projectcore.Handler
+	customerSourceHandler            *customercore.SourceHandler
+	customerGradeHandler             *customercore.GradeHandler
+	customerIntentHandler            *customercore.IntentHandler
+	customerProfileHandler           *customerprofile.Handler
+	oaScheduleHandler                *oaschedule.Handler
+	inventoryCategoryHandler         *inventorycategory.Handler
+	inventoryAlertHandler            *inventoryalert.Handler
+	inventoryItemHandler             *inventoryitem.Handler
+	inventoryLedgerHandler           *inventoryledger.Handler
+	inventoryStockInHandler          *inventorystockin.Handler
+	inventoryStockOutHandler         *inventorystockout.Handler
+	inventoryStockCheckHandler       *inventorystockcheck.Handler
+	inventoryPurchaseHandler         *inventorypurchase.Handler
+	inventorySalesHandler            *inventorysales.Handler
+	inventoryTransferHandler         *inventorytransfer.Handler
+	diskHandler                      *diskcore.Handler
+	productionTaskHandler            *productiontask.Handler
+	productionPlanHandler            *productionplan.Handler
+	productionEquipmentHandler       *productionequipment.Handler
+	productionBOMHandler             *productionbom.Handler
+	productionCompletionHandler      *productioncompletion.Handler
+	productionDayPlanHandler         *productiondayplan.Handler
+	productionProcedureHandler       *productionprocedure.Handler
+	productionQualityHandler         *productionquality.Handler
+	productionReceiptHandler         *productionreceipt.Handler
+	productionRouteHandler           *productionroute.Handler
+	productionStatisticsHandler      *productionstatistics.Handler
+	productionMaterialFlowHandler    *productionmaterialflow.Handler
+	productionMaterialRequestHandler *productionmaterialrequest.Handler
+	productionOrderChangeHandler     *productionorderchange.Handler
+	inventoryWarehouseHandler        *inventorywarehouse.Handler
+	approvalTypeHandler              *approvaltype.Handler
+	approvalFlowHandler              *approvalflow.Handler
+	approvalRequestHandler           *approvalrequest.Handler
+	approvalProcessHandler           *approvalprocess.Handler
+	financeExpenseHandler            *financecore.Handler
+	contractSupplierHandler          *contractcore.Handler
+	inventoryLocationHandler         *inventorylocation.Handler
+	homeHandler                      *home.Handler
+	commonHandler                    *common.Handler
+	systemConfigHandler              *systemconfig.Handler
+	storageConfigHandler             *storageconfig.Handler
+	workRecordHandler                *workrecord.Handler
+	workReportHandler                *workreport.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -262,6 +268,9 @@ func WithProductionBOMHandler(handler productionbom.Handler) RouterOption {
 func WithProductionCompletionHandler(handler productioncompletion.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionCompletionHandler = &handler }
 }
+func WithProductionDayPlanHandler(handler productiondayplan.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionDayPlanHandler = &handler }
+}
 func WithProductionProcedureHandler(handler productionprocedure.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionProcedureHandler = &handler }
 }
@@ -279,6 +288,12 @@ func WithProductionStatisticsHandler(handler productionstatistics.Handler) Route
 }
 func WithProductionMaterialFlowHandler(handler productionmaterialflow.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionMaterialFlowHandler = &handler }
+}
+func WithProductionMaterialRequestHandler(handler productionmaterialrequest.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionMaterialRequestHandler = &handler }
+}
+func WithProductionOrderChangeHandler(handler productionorderchange.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionOrderChangeHandler = &handler }
 }
 func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
@@ -473,6 +488,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	if options.productionCompletionHandler != nil {
 		options.productionCompletionHandler.Register(mux)
 	}
+	if options.productionDayPlanHandler != nil {
+		options.productionDayPlanHandler.Register(mux)
+	}
 	if options.productionProcedureHandler != nil {
 		options.productionProcedureHandler.Register(mux)
 	}
@@ -490,6 +508,12 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.productionMaterialFlowHandler != nil {
 		options.productionMaterialFlowHandler.Register(mux)
+	}
+	if options.productionMaterialRequestHandler != nil {
+		options.productionMaterialRequestHandler.Register(mux)
+	}
+	if options.productionOrderChangeHandler != nil {
+		options.productionOrderChangeHandler.Register(mux)
 	}
 	if options.inventoryWarehouseHandler != nil {
 		options.inventoryWarehouseHandler.Register(mux)
