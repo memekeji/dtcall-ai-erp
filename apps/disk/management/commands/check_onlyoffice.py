@@ -4,6 +4,8 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from apps.disk.services.onlyoffice import get_runtime_config
+
 
 class Command(BaseCommand):
     help = 'Validate ONLYOFFICE integration settings and optional service reachability.'
@@ -30,10 +32,11 @@ class Command(BaseCommand):
         issues = []
         warnings = []
 
-        enabled = bool(getattr(settings, 'ONLYOFFICE_ENABLED', False))
-        public_path = (getattr(settings, 'ONLYOFFICE_PUBLIC_PATH', '') or '').strip() or '/office/'
-        callback_base_url = (getattr(settings, 'ONLYOFFICE_CALLBACK_BASE_URL', '') or '').strip()
-        jwt_secret = (getattr(settings, 'ONLYOFFICE_JWT_SECRET', '') or '').strip()
+        runtime_config = get_runtime_config()
+        enabled = bool(runtime_config['enabled'])
+        public_path = (runtime_config['public_path'] or '').strip() or '/office/'
+        callback_base_url = (runtime_config['callback_base_url'] or '').strip()
+        jwt_secret = (runtime_config['jwt_secret'] or '').strip()
         frame_options = (getattr(settings, 'X_FRAME_OPTIONS', '') or '').strip().upper()
 
         self.stdout.write('ONLYOFFICE integration check')
@@ -62,7 +65,7 @@ class Command(BaseCommand):
             warnings.append('ONLYOFFICE_JWT_SECRET is empty; production deployment should configure a shared secret.')
 
         if not options['skip_network']:
-            server_url = (options['server_url'] or getattr(settings, 'ONLYOFFICE_SERVER_URL', '') or '').strip()
+            server_url = (options['server_url'] or runtime_config['server_url'] or '').strip()
             if not server_url:
                 warnings.append('Skipping health check because ONLYOFFICE_SERVER_URL is empty.')
             elif not self._is_absolute_http_url(server_url):
@@ -74,7 +77,7 @@ class Command(BaseCommand):
                     response = requests.get(
                         health_url,
                         timeout=max(1, options['timeout']),
-                        verify=getattr(settings, 'ONLYOFFICE_VERIFY_SSL', True),
+                        verify=runtime_config['verify_ssl'],
                     )
                     response.raise_for_status()
                 except requests.RequestException as exc:

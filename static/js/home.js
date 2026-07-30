@@ -645,7 +645,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 // 创建标签页标题
                 const tabTitle = document.createElement('li');
                 tabTitle.setAttribute('lay-id', id);
-                tabTitle.innerHTML = `${title}<i class="layui-icon layui-icon-close layui-unselect layui-tab-close"></i>`;
+                tabTitle.appendChild(document.createTextNode(String(title || '')));
+                const closeIcon = document.createElement('i');
+                closeIcon.className = 'layui-icon layui-icon-close layui-unselect layui-tab-close';
+                tabTitle.appendChild(closeIcon);
                 tabTitleContainer.appendChild(tabTitle);
                 
                 // 创建标签页内容
@@ -737,7 +740,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 const tabContent = document.createElement('div');
                 tabContent.className = 'layui-tab-item';
                 tabContent.setAttribute('lay-id', id);
-                tabContent.innerHTML = `<iframe src="${buildIframeSrc(url)}" style="width:100%;height:100%;border:none;"></iframe>`;
+                const iframe = document.createElement('iframe');
+                iframe.setAttribute('src', buildIframeSrc(url));
+                iframe.style.width = '100%';
+                iframe.style.height = '100%';
+                iframe.style.border = 'none';
+                tabContent.appendChild(iframe);
                 tabContentContainer.appendChild(tabContent);
                 
                 // 渲染标签页
@@ -838,14 +846,22 @@ document.addEventListener('DOMContentLoaded', function() {
                         // 创建标签页标题
                         const tabTitle = document.createElement('li');
                         tabTitle.setAttribute('lay-id', tab.id);
-                        tabTitle.innerHTML = `${tab.title}<i class="layui-icon layui-icon-close layui-unselect layui-tab-close"></i>`;
+                        tabTitle.appendChild(document.createTextNode(String(tab.title || '')));
+                        const closeIcon = document.createElement('i');
+                        closeIcon.className = 'layui-icon layui-icon-close layui-unselect layui-tab-close';
+                        tabTitle.appendChild(closeIcon);
                         tabTitleContainer.appendChild(tabTitle);
                         
                         // 创建标签页内容
                         const tabContent = document.createElement('div');
                         tabContent.className = 'layui-tab-item';
                         tabContent.setAttribute('lay-id', tab.id);
-                        tabContent.innerHTML = `<iframe src="${buildIframeSrc(normalizedUrl)}" style="width:100%;height:100%;border:none;"></iframe>`;
+                        const iframe = document.createElement('iframe');
+                        iframe.setAttribute('src', buildIframeSrc(normalizedUrl));
+                        iframe.style.width = '100%';
+                        iframe.style.height = '100%';
+                        iframe.style.border = 'none';
+                        tabContent.appendChild(iframe);
                         tabContentContainer.appendChild(tabContent);
                     });
                     

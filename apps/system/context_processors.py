@@ -144,6 +144,13 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/customer/public/list/': 'view_public_customer',
     '/customer/public/ai-robot/': 'view_ai_robot',
     '/customer/spider_task/': 'view_spider_task',
+    '/customer/crm/workbench/': 'view_customer',
+    '/customer/crm/leads/': 'view_customer',
+    '/customer/crm/opportunities/': 'view_customer',
+    '/customer/crm/activities-tasks/': 'view_follow_record',
+    '/customer/crm/quotes/': 'view_customer_order',
+    '/customer/crm/dashboard/': 'view_customer',
+    '/customer/crm/forecast/': 'view_customer',
     '/project/': 'view_project',
     '/project/list/': 'view_project',
     '/project/category/': 'view_project_category',
@@ -406,7 +413,8 @@ def get_menus(request):
     if not user.is_authenticated:
         return {'menus': []}
 
-    cache_key = f'menus_user_{user.id}'
+    menu_cache_version = cache.get('menu_cache_version', 1)
+    cache_key = f'menus_user_{user.id}_v{menu_cache_version}'
     cached_menus = cache.get(cache_key)
     if cached_menus is not None:
         return {'menus': cached_menus}

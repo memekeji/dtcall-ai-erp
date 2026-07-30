@@ -1,6 +1,8 @@
 import os
 import time
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse
 
@@ -226,7 +228,15 @@ def apply_database_config(config):
 
 
 def run_base_migrations():
-    call_command('migrate', interactive=False, verbosity=1)
+    output = StringIO()
+    with redirect_stdout(output), redirect_stderr(output):
+        call_command(
+            'migrate',
+            interactive=False,
+            verbosity=0,
+            stdout=output,
+            stderr=output,
+        )
     _clear_state_cache()
     return get_database_state(force=True)
 
@@ -316,17 +326,28 @@ def normalize_admin_form_data(form_data):
     }
 
 
+def validate_initial_admin_input(form_data):
+    values = normalize_admin_form_data(form_data)
+    _validate_initial_admin_fields(values)
+
+
 def _validate_initial_admin(values):
+    _validate_initial_admin_fields(values)
+
+    username = values['ADMIN_USERNAME']
+    if has_initial_admin():
+        raise ValueError('系统已存在可用管理员账号，无需重复创建。')
+    if _user_exists(username):
+        raise ValueError('管理员账号已存在，请更换用户名')
+
+
+def _validate_initial_admin_fields(values):
     username = values['ADMIN_USERNAME']
     password = values['ADMIN_PASSWORD']
     password_confirm = values['ADMIN_PASSWORD_CONFIRM']
 
-    if has_initial_admin():
-        raise ValueError('系统已存在可用管理员账号，无需重复创建。')
     if not username:
         raise ValueError('管理员账号不能为空')
-    if _user_exists(username):
-        raise ValueError('管理员账号已存在，请更换用户名')
     if not password:
         raise ValueError('管理员密码不能为空')
     if len(password) < 8:

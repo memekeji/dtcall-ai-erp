@@ -11,12 +11,12 @@ from .models import (
 
 class ContactForm(forms.ModelForm):
     contact_person = forms.CharField(
-        required=True,
+        required=False,
         widget=forms.TextInput(
             attrs={
                 'class': 'layui-input',
                 'placeholder': '请输入联系人姓名'}))
-    phone = forms.CharField(required=True, widget=forms.TextInput(
+    phone = forms.CharField(required=False, widget=forms.TextInput(
         attrs={'class': 'layui-input', 'placeholder': '请输入联系电话'}))
 
     class Meta:
@@ -48,16 +48,15 @@ class ContactForm(forms.ModelForm):
         delete = cleaned_data.get('DELETE', False)
         contact_person = cleaned_data.get('contact_person', '').strip()
         phone = cleaned_data.get('phone', '').strip()
+        email = (cleaned_data.get('email') or '').strip()
+        position = (cleaned_data.get('position') or '').strip()
 
-        # 如果表单被标记为删除，或者联系人和电话都为空，则跳过验证
-        if delete or (not contact_person and not phone):
+        # 删除或空白的表单行不参与联系人渠道校验。
+        if delete or not any((contact_person, phone, email, position)):
             return cleaned_data
 
-        # 否则，执行正常的验证
-        if not contact_person:
-            self.add_error('contact_person', '这个字段是必须的')
-        if not phone:
-            self.add_error('phone', '这个字段是必须的')
+        if not (phone or email):
+            raise forms.ValidationError('请至少填写联系电话或电子邮箱')
 
         return cleaned_data
 

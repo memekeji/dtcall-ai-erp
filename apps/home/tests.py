@@ -177,7 +177,10 @@ class UserQuickMenuViewTests(TestCase):
         self.assertIn('grid-column: 2;', content)
         self.assertIn('grid-column: 3;', content)
         self.assertIn('id="quickMenuManageBtn"', content)
-        self.assertIn("home.js' %}?v=20260708-quick-menu-icon-sync", content)
+        self.assertIn(
+            '/static/js/home.js?v=20260708-quick-menu-icon-sync',
+            content,
+        )
     def test_quick_menu_list_allows_horizontal_scroll(self):
         user = self.create_user(username='scroll_user', is_superuser=True)
         self.client.force_login(user)
@@ -237,3 +240,56 @@ class UserQuickMenuViewTests(TestCase):
         first_menu = frequent[0]
         self.assertIn('icon', first_menu)
         self.assertEqual(first_menu['icon'], menu.icon)
+
+
+class DashboardScreenNavigationTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username='dashboard_screen_user',
+            password='test-pass-123',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_login(user)
+
+    def test_dashboard_navigation_switches_content_panels_in_place(self):
+        response = self.client.get(reverse('home:dashboard'))
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        for screen in ('overview', 'finance', 'business', 'production'):
+            with self.subTest(screen=screen):
+                self.assertIn(
+                    f'data-dashboard-target="{screen}"',
+                    content,
+                )
+                self.assertIn(
+                    f'data-dashboard-panel="{screen}"',
+                    content,
+                )
+        for route_name in (
+            'home:finance_dashboard',
+            'home:business_dashboard',
+            'home:production_dashboard',
+        ):
+            with self.subTest(route_name=route_name):
+                self.assertIn(
+                    f'data-src="{reverse(route_name)}?embedded=1"',
+                    content,
+                )
+        self.assertIn('event.preventDefault()', content)
+
+    def test_embedded_dashboards_hide_standalone_navigation(self):
+        for route_name in (
+            'home:finance_dashboard',
+            'home:business_dashboard',
+            'home:production_dashboard',
+        ):
+            with self.subTest(route_name=route_name):
+                response = self.client.get(
+                    reverse(route_name),
+                    {'embedded': '1'},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, 'dashboard-embedded')
+                self.assertNotContains(response, '返回总览')

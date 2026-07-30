@@ -50,7 +50,10 @@ logs/
 
 # Test files
 test_*.py
+!apps/message/test_urls.py
 tests/
+*.sqlite3
+.playwright-cli/
 
 # Temporary files
 *.tmp

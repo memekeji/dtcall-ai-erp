@@ -357,7 +357,13 @@ def quick_menu_pin(request):
 
 @login_required
 def dashboard(request):
+    from apps.home.dashboard_metrics import (
+        dashboard_filter_context,
+        resolve_dashboard_filters,
+    )
+
     web_config = get_system_config('web', 'web_config')
+    dashboard_filters = resolve_dashboard_filters(request)
 
     try:
         top_menus, menus = _get_menus_for_user(request)
@@ -905,7 +911,7 @@ def dashboard(request):
 
         months.append(month_start.strftime('%Y-%m'))
         sales_trend_data.append(float(month_sales))
-        target_data.append(float(month_sales) * 1.2)
+        target_data.append(None)
 
     months.reverse()
     sales_trend_data.reverse()
@@ -1098,7 +1104,16 @@ def dashboard(request):
         'last_updated': last_updated,
         'system_stats': system_stats,
         'system_stat_cards': system_stat_cards,
+        'has_data': any(
+            (
+                system_stats.get('total_customers', 0),
+                system_stats.get('total_contracts', 0),
+                system_stats.get('total_orders', 0),
+                total_projects,
+            )
+        ),
     }
+    context.update(dashboard_filter_context(request.user, dashboard_filters))
     return render(request, 'home/dashboard.html', context)
 
 

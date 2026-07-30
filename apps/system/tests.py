@@ -166,10 +166,20 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/setup/database/')
 
+    @patch('apps.system.views.database_setup_views.run_base_migrations')
+    @patch('apps.system.views.database_setup_views.apply_database_config')
+    @patch('apps.system.views.database_setup_views.save_database_environment')
+    @patch('apps.system.views.database_setup_views.test_database_config')
+    @patch('apps.system.views.database_setup_views.build_database_config')
     @patch('apps.system.views.database_setup_views.get_database_state')
     def test_setup_page_rejects_mismatched_admin_password_confirmation(
         self,
         mock_get_database_state,
+        mock_build_database_config,
+        mock_test_database_config,
+        mock_save_database_environment,
+        mock_apply_database_config,
+        mock_run_base_migrations,
     ):
         from apps.system.database_setup import DatabaseState
 
@@ -192,6 +202,11 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(get_user_model().objects.filter(username='bootstrap_admin').exists())
         self.assertContains(response, '管理员密码与确认密码不一致')
+        mock_build_database_config.assert_not_called()
+        mock_test_database_config.assert_not_called()
+        mock_save_database_environment.assert_not_called()
+        mock_apply_database_config.assert_not_called()
+        mock_run_base_migrations.assert_not_called()
 
 
 class DatabaseSetupConfigValidationTests(SimpleTestCase):
@@ -219,6 +234,33 @@ class DatabaseSetupConfigValidationTests(SimpleTestCase):
     def test_empty_database_engine_raises_readable_error_before_backend_import(self):
         with self.assertRaisesMessage(ValueError, '数据库类型不能为空'):
             test_database_config({'ENGINE': '', 'NAME': 'dtcall'})
+
+
+class DatabaseSetupMigrationOutputTests(SimpleTestCase):
+    @patch('apps.system.database_setup.get_database_state')
+    @patch('apps.system.database_setup.call_command')
+    def test_migrations_do_not_depend_on_process_console(
+        self,
+        mock_call_command,
+        mock_get_database_state,
+    ):
+        from apps.system.database_setup import DatabaseState, run_base_migrations
+
+        class BrokenConsole:
+            def write(self, value):
+                raise OSError(22, 'Invalid argument')
+
+            def flush(self):
+                return None
+
+        mock_call_command.side_effect = lambda *args, **kwargs: print('migration output')
+        expected_state = DatabaseState(can_connect=True, has_tables=True)
+        mock_get_database_state.return_value = expected_state
+
+        with patch('sys.stdout', BrokenConsole()), patch('sys.stderr', BrokenConsole()):
+            state = run_base_migrations()
+
+        self.assertEqual(state, expected_state)
 
 
 class UpdateCenterPermissionTests(TestCase):

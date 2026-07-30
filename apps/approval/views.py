@@ -152,7 +152,13 @@ def _get_step_handlers(step, approval=None):
             if dept:
                 leader_ids = [value for value in _split_ids(dept.leader_ids) if value.isdigit()]
                 users.extend(User.objects.filter(pk__in=leader_ids, is_active=True))
-            return _unique_users(users)
+            resolved = _unique_users(users)
+            if resolved:
+                return resolved
+        fallback = User.objects.filter(
+            is_superuser=True, is_active=True
+        ).order_by('id').first()
+        return [fallback] if fallback else []
 
     if step.step_type == 'department':
         dept_ids = [value for value in _split_ids(step.approver_department) if value.isdigit()]
@@ -1705,6 +1711,10 @@ def approval_action(request, pk):
             'timeout': '超时策略已执行',
         }.get(action, '操作成功')
 
+        from apps.approval.services.business_approval import sync_business_record
+        approval.refresh_from_db()
+        sync_business_record(approval)
+
         return JsonResponse({
             'success': True,
             'message': action_msg
@@ -1877,6 +1887,11 @@ def delete_item(request, model_name, pk):
 
     try:
         obj = get_object_or_404(model_class, pk=pk)
+        if isinstance(obj, ApprovalFlow) and obj.is_delete_protected:
+            return JsonResponse({
+                'success': False,
+                'message': '系统默认审批流程不能删除，但允许修改流程配置和节点',
+            }, status=400, json_dumps_params={'ensure_ascii': False})
         obj.delete()
         return JsonResponse({'success': True, 'message': '删除成功'},
                             json_dumps_params={'ensure_ascii': False})

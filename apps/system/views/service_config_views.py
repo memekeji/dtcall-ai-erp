@@ -24,6 +24,7 @@ class ServiceConfigListView(LoginRequiredMixin, ListView):
         context['tts_providers'] = ServiceProvider.TTS_PROVIDERS
         context['ocr_providers'] = ServiceProvider.OCR_PROVIDERS
         context['ai_providers'] = ServiceProvider.AI_PROVIDERS
+        context['document_providers'] = ServiceProvider.DOCUMENT_PROVIDERS
         return context
 
 
@@ -78,6 +79,7 @@ class ServiceConfigFormView(LoginRequiredMixin, CreateView):
         context['tts_providers'] = ServiceProvider.TTS_PROVIDERS
         context['ocr_providers'] = ServiceProvider.OCR_PROVIDERS
         context['ai_providers'] = ServiceProvider.AI_PROVIDERS
+        context['document_providers'] = ServiceProvider.DOCUMENT_PROVIDERS
         context['initial_category'] = initial.get('category', '')
         context['initial_provider'] = initial.get('provider', '')
         context['initial_name'] = initial.get('name', '')
@@ -128,6 +130,7 @@ class ServiceConfigDetailView(LoginRequiredMixin, DetailView):
         context['tts_providers'] = ServiceProvider.TTS_PROVIDERS
         context['ocr_providers'] = ServiceProvider.OCR_PROVIDERS
         context['ai_providers'] = ServiceProvider.AI_PROVIDERS
+        context['document_providers'] = ServiceProvider.DOCUMENT_PROVIDERS
         context['current_category'] = self.object.category
         context['current_provider'] = self.object.provider
         return context
@@ -164,6 +167,7 @@ class ServiceConfigUpdateView(LoginRequiredMixin, UpdateView):
         context['tts_providers'] = ServiceProvider.TTS_PROVIDERS
         context['ocr_providers'] = ServiceProvider.OCR_PROVIDERS
         context['ai_providers'] = ServiceProvider.AI_PROVIDERS
+        context['document_providers'] = ServiceProvider.DOCUMENT_PROVIDERS
         context['current_category'] = self.object.category
         context['current_provider'] = self.object.provider
         return context
@@ -303,6 +307,8 @@ def test_service_connection(config):
         elif category == ServiceCategory.AI:
             return test_ai_service(
                 provider, api_key, api_secret, base_url, headers)
+        elif category == ServiceCategory.DOCUMENT:
+            return test_document_service(provider, api_key, api_secret, base_url, headers)
         else:
             return {'status': 'error', 'message': '不支持的服务类型'}
     except requests.exceptions.Timeout:
@@ -430,6 +436,15 @@ def test_ai_service(provider, api_key, api_secret, base_url, headers):
     return {'status': 'success', 'message': 'AI服务配置正确'}
 
 
+def test_document_service(provider, api_key, api_secret, base_url, headers):
+    """测试文档协同服务"""
+    if provider == ServiceProvider.ONLYOFFICE:
+        if not base_url:
+            return {'status': 'error', 'message': 'ONLYOFFICE 公共访问路径未配置'}
+        return {'status': 'success', 'message': 'ONLYOFFICE 文档服务配置已保存'}
+    return {'status': 'error', 'message': '不支持的文档协同服务商'}
+
+
 def get_provider_options(category):
     if category == ServiceCategory.SMS:
         return ServiceProvider.SMS_PROVIDERS
@@ -441,6 +456,8 @@ def get_provider_options(category):
         return ServiceProvider.OCR_PROVIDERS
     if category == ServiceCategory.AI:
         return ServiceProvider.AI_PROVIDERS
+    if category == ServiceCategory.DOCUMENT:
+        return ServiceProvider.DOCUMENT_PROVIDERS
     return []
 
 

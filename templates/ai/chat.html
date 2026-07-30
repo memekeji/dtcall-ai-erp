@@ -663,7 +663,7 @@ layui.use(['layer', 'jquery'], function() {
         }
     }
 
-    function renderMessage(role, content, createdAt, task, options, recognitionMeta, components) {
+    function renderMessage(role, content, createdAt, task, options, recognitionMeta, components, citations) {
         var isUser = role === 'user';
         var align = isUser ? 'right' : 'left';
         var bg = isUser ? '#e6f4ff' : '#fff';
@@ -676,6 +676,7 @@ layui.use(['layer', 'jquery'], function() {
         var componentsHtml = !isUser ? renderResultComponents(components) : '';
         var maxWidth = isUser ? '80%' : '96%';
         var messageWidth = isUser ? 'auto' : '96%';
+        var citationHtml = !isUser ? renderCitations(citations) : '';
 
         return '' +
             '<div style="margin-bottom:12px;text-align:' + align + ';">' +
@@ -684,6 +685,7 @@ layui.use(['layer', 'jquery'], function() {
                     '<div style="word-break:break-word;">' + displayContent + '</div>' +
                     componentsHtml +
                     recognitionHtml +
+                    citationHtml +
                     taskHtml +
                     timeText +
                 '</div>' +
@@ -708,6 +710,7 @@ layui.use(['layer', 'jquery'], function() {
                     '<div class="ai-stream-message-content" style="word-break:break-word;white-space:pre-wrap;">正在思考....</div>' +
                     '<div class="ai-stream-message-components"></div>' +
                     '<div class="ai-stream-message-meta"></div>' +
+                    '<div class="ai-stream-message-citations"></div>' +
                     '<div class="ai-stream-message-task"></div>' +
                     '<div class="ai-stream-message-time" style="font-size:12px;color:#999;margin-top:6px;"></div>' +
                 '</div>' +
@@ -798,6 +801,26 @@ layui.use(['layer', 'jquery'], function() {
         if (html) {
             $meta.append(html);
         }
+    }
+
+    function renderCitations(citations) {
+        if (!Array.isArray(citations) || !citations.length) return '';
+        var html = '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #edf0f4;font-size:12px;color:#667085;">';
+        citations.forEach(function(citation) {
+            var label = '[' + escapeHtml(citation.number || '') + '] ' + escapeHtml(citation.title || '知识来源');
+            var detail = escapeHtml(citation.knowledge_base || '') + (citation.heading ? ' · ' + escapeHtml(citation.heading) : '');
+            if (citation.file_url) {
+                html += '<a href="' + escapeHtml(citation.file_url) + '" target="_blank" rel="noopener" style="display:block;color:#1769e0;margin-top:4px;">' + label + '<span style="color:#8a94a6;margin-left:6px;">' + detail + '</span></a>';
+            } else {
+                html += '<div style="margin-top:4px;color:#475467;">' + label + '<span style="color:#8a94a6;margin-left:6px;">' + detail + '</span></div>';
+            }
+        });
+        return html + '</div>';
+    }
+
+    function setAssistantStreamCitations($message, citations) {
+        if (!$message || !$message.length) return;
+        $message.find('.ai-stream-message-citations').html(renderCitations(citations));
     }
 
     function setAssistantStreamTime($message, createdAt) {
@@ -898,6 +921,7 @@ layui.use(['layer', 'jquery'], function() {
                         var options = payload.options || (payload.task && payload.task.options) || [];
                         setAssistantStreamComponents(assistantMessage, payload.components || []);
                         setAssistantStreamRecognitionMeta(assistantMessage, payload.recognition_meta);
+                        setAssistantStreamCitations(assistantMessage, payload.citations);
                         setAssistantStreamTask(assistantMessage, payload.task, options);
                         setAssistantStreamTime(assistantMessage, payload.ai_message_created_at || '');
                         bindRenderedTaskCards();
@@ -1297,7 +1321,7 @@ layui.use(['layer', 'jquery'], function() {
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
-                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.components);
+                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.components, m.citations);
                 });
                 $('#chatMessages').html(html);
                 bindRenderedTaskCards();

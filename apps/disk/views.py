@@ -1159,7 +1159,7 @@ class OnlyOfficeEditorView(View):
 
         response = render(request, 'disk/onlyoffice_editor.html', {
             'disk_file': disk_file,
-            'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+            'onlyoffice_enabled': onlyoffice_service.is_enabled(),
             'onlyoffice_config_url': config_url,
             'onlyoffice_editor_id': f'onlyoffice-editor-{disk_file.id}',
             'onlyoffice_api_script_url': onlyoffice_service.get_editor_api_script_url(request),
@@ -1179,7 +1179,7 @@ class OnlyOfficeConfigView(View):
         except PermissionError:
             return JsonResponse({'detail': 'forbidden'}, status=403)
 
-        if not settings.ONLYOFFICE_ENABLED:
+        if not onlyoffice_service.is_enabled():
             return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
         acting_user = request.user if getattr(request.user, 'is_authenticated', False) else disk_file.owner

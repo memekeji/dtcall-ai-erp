@@ -1,11 +1,31 @@
+import json
 import logging
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
+from django.views.decorators.http import require_POST
 from .models import Customer, FollowRecord, Contact
+from .crm.permissions import get_scoped_customer
 from apps.ai.services.business_result import build_business_ai_result
 from apps.ai.utils.analysis_tools import default_customer_analysis_tool
+from .crm.intelligence import IntelligenceQueryError, compile_query_plan, execute_query_plan
 
 logger = logging.getLogger(__name__)
+
+
+@login_required
+@require_POST
+def crm_natural_language_query(request):
+    try:
+        payload = json.loads(request.body or b'{}')
+        if not isinstance(payload, dict):
+            raise IntelligenceQueryError('请求必须是 JSON 对象')
+        plan = compile_query_plan(payload.get('query', ''), limit=payload.get('limit', 50))
+        result = execute_query_plan(request.user, plan)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'code': 400, 'msg': '请求数据不是有效 JSON'}, status=400)
+    except IntelligenceQueryError as exc:
+        return JsonResponse({'code': 400, 'msg': str(exc)}, status=400)
+    return JsonResponse({'code': 0, 'msg': '查询成功', 'data': {'plan': plan, **result}})
 
 
 def _normalize_customer_ai_result(raw_result, scenario, customer, request=None, raw_input=None):
@@ -28,7 +48,7 @@ def ai_customer_classification(request, customer_id):
     """
     try:
         # 获取客户信息
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
 
         # 获取客户的联系人信息
         contacts = Contact.objects.filter(customer=customer)
@@ -96,7 +116,7 @@ def ai_customer_profile(request, customer_id):
     """
     try:
         # 获取客户信息
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
 
         # 获取客户的联系人信息
         contacts = Contact.objects.filter(customer=customer)
@@ -135,7 +155,7 @@ def ai_customer_profile(request, customer_id):
         for record in follow_records:
             follow_record_list.append({
                 'follow_type': record.follow_type,
-                'follow_content': record.follow_content,
+                'follow_content': record.content,
                 'follow_time': record.follow_time.strftime('%Y-%m-%d %H:%M:%S') if record.follow_time else '',
                 'next_follow_time': record.next_follow_time.strftime('%Y-%m-%d %H:%M:%S') if record.next_follow_time else '',
                 'follow_user': record.follow_user.username if record.follow_user else ''

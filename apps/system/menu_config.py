@@ -151,6 +151,14 @@ system_menus = {
         "sort": 16,
         "status": 1
     },
+    1422: {
+        "id": 1422,
+        "title": "薪资管理",
+        "src": "/payroll/",
+        "pid_id": 1107,
+        "sort": 17,
+        "status": 1
+    },
 
 
     1416: {
@@ -158,7 +166,7 @@ system_menus = {
         "title": "招聘仪表盘",
         "src": "/hrbp/dashboard/",
         "pid_id": 1107,
-        "sort": 17,
+        "sort": 18,
         "status": 1
     },
     1417: {
@@ -166,7 +174,7 @@ system_menus = {
         "title": "候选人筛选",
         "src": "/hrbp/screening/",
         "pid_id": 1107,
-        "sort": 18,
+        "sort": 19,
         "status": 1
     },
     1418: {
@@ -174,7 +182,7 @@ system_menus = {
         "title": "面试管理",
         "src": "/hrbp/interviews/",
         "pid_id": 1107,
-        "sort": 19,
+        "sort": 20,
         "status": 1
     },
     1419: {
@@ -182,7 +190,7 @@ system_menus = {
         "title": "在线考核",
         "src": "/hrbp/exams/",
         "pid_id": 1107,
-        "sort": 20,
+        "sort": 21,
         "status": 1
     },
     1420: {
@@ -190,7 +198,7 @@ system_menus = {
         "title": "入职管理",
         "src": "/hrbp/onboarding/",
         "pid_id": 1107,
-        "sort": 21,
+        "sort": 22,
         "status": 1
     },
     1421: {
@@ -198,7 +206,7 @@ system_menus = {
         "title": "流程配置",
         "src": "/hrbp/config/",
         "pid_id": 1107,
-        "sort": 22,
+        "sort": 23,
         "status": 1
     },
 
@@ -1678,7 +1686,14 @@ system_menus = {
         "pid_id": 1400,
         "sort": 4,
         "status": 1
-    }
+    },
+    12530: {"id": 12530, "title": "CRM工作台", "src": "/customer/crm/workbench/", "pid_id": 1187, "sort": 69, "status": 1},
+    12531: {"id": 12531, "title": "销售线索", "src": "/customer/crm/leads/", "pid_id": 1187, "sort": 70, "status": 1},
+    12532: {"id": 12532, "title": "商机管道", "src": "/customer/crm/opportunities/", "pid_id": 1187, "sort": 71, "status": 1},
+    12533: {"id": 12533, "title": "活动与任务", "src": "/customer/crm/activities-tasks/", "pid_id": 1187, "sort": 72, "status": 1},
+    12534: {"id": 12534, "title": "报价管理", "src": "/customer/crm/quotes/", "pid_id": 1187, "sort": 73, "status": 1},
+    12535: {"id": 12535, "title": "销售驾驶舱", "src": "/customer/crm/dashboard/", "pid_id": 1187, "sort": 74, "status": 1},
+    12536: {"id": 12536, "title": "销售预测", "src": "/customer/crm/forecast/", "pid_id": 1187, "sort": 75, "status": 1}
 }
 
 # 菜单树结构

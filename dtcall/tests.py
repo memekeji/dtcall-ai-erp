@@ -1,12 +1,527 @@
 import os
+import shutil
+import subprocess
+import sys
+from importlib import import_module
+from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlparse
 
+import yaml
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase
-from django.urls import NoReverseMatch, reverse
+from django.urls import NoReverseMatch, get_resolver, reverse
+
+from dtcall.celery import app as celery_app
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class InfrastructureContractTests(SimpleTestCase):
+    def read_project_file(self, relative_path):
+        path = BASE_DIR / relative_path
+        self.assertTrue(path.is_file(), f'{relative_path} must exist')
+        return path.read_text(encoding='utf-8')
+
+    def load_yaml(self, relative_path):
+        return yaml.safe_load(self.read_project_file(relative_path))
+
+    def test_ci_runs_django_checks_migration_check_and_tests(self):
+        workflow = self.load_yaml('.github/workflows/ci.yml')
+        commands = '\n'.join(
+            step.get('run', '')
+            for job in workflow['jobs'].values()
+            for step in job.get('steps', [])
+        )
+
+        self.assertIn('python manage.py check', commands)
+        self.assertIn('python manage.py makemigrations --check --dry-run', commands)
+        self.assertIn('python manage.py test dtcall.tests -v 2', commands)
+        self.assertIn('python manage.py test -v 2', commands)
+        self.assertIn('docker compose config --quiet', commands)
+        self.assertIn('docker-entrypoint.sh', commands)
+        self.assertIn('DJANGO_SECRET_KEY', workflow['jobs']['test-and-audit']['env'])
+
+        postgres_job = workflow['jobs']['crm-postgresql-model-tests']
+        self.assertIn('postgres', postgres_job['services'])
+        postgres_commands = '\n'.join(
+            step.get('run', '') for step in postgres_job.get('steps', [])
+        )
+        self.assertIn(
+            'python manage.py test apps.crm.tests.test_models -v 2',
+            postgres_commands,
+        )
+        self.assertEqual(postgres_job['env']['DATABASE_ENGINE'], 'postgresql')
+        self.assertEqual(postgres_job['env']['DATABASE_HOST'], '127.0.0.1')
+
+    def test_dockerignore_excludes_secrets_runtime_data_and_worktree_noise(self):
+        patterns = {
+            line.strip()
+            for line in self.read_project_file('.dockerignore').splitlines()
+            if line.strip() and not line.lstrip().startswith('#')
+        }
+
+        required_patterns = {
+            '.env',
+            '.env.*',
+            '.git',
+            '.gitignore',
+            '*.sqlite3',
+            'media/',
+            'logs/',
+            '.playwright-cli/',
+            '.worktrees/',
+            'worktrees/',
+            '__pycache__/',
+            '*.py[cod]',
+            '.pytest_cache/',
+            '.mypy_cache/',
+        }
+        self.assertTrue(required_patterns.issubset(patterns))
+
+    def test_entrypoint_forwards_commands_and_defaults_to_asgi_without_migrate(self):
+        entrypoint = self.read_project_file('docker-entrypoint.sh')
+
+        self.assertIn('if [ "$#" -gt 0 ]; then', entrypoint)
+        self.assertIn('exec "$@"', entrypoint)
+        self.assertIn('exec daphne', entrypoint)
+        self.assertIn('dtcall.asgi:application', entrypoint)
+        self.assertNotIn('manage.py migrate', entrypoint)
+        self.assertNotIn('||', entrypoint)
+        self.assertLess(entrypoint.index('exec "$@"'), entrypoint.index('exec daphne'))
+
+        shell = shutil.which('sh')
+        if shell is None:
+            self.skipTest('当前 Windows 环境没有 sh，无法执行 entrypoint')
+
+        entrypoint_path = BASE_DIR / 'docker-entrypoint.sh'
+        success = subprocess.run(
+            [shell, str(entrypoint_path), sys.executable, '-c', 'pass'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(success.returncode, 0)
+
+        failure = subprocess.run(
+            [shell, str(entrypoint_path), sys.executable, '-c', 'raise SystemExit(23)'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(failure.returncode, 23)
+
+    def test_runtime_dependencies_are_pinned(self):
+        requirements = self.read_project_file('requirements.txt').splitlines()
+
+        self.assertIn('celery==5.4.0', requirements)
+        self.assertIn('django-celery-beat==2.9.0', requirements)
+        self.assertIn('daphne==4.1.2', requirements)
+
+    def test_celery_application_is_defined_and_exported(self):
+        celery_module = self.read_project_file('dtcall/celery.py')
+        package_init = self.read_project_file('dtcall/__init__.py')
+
+        self.assertIn("Celery('dtcall')", celery_module)
+        self.assertIn("config_from_object('django.conf:settings', namespace='CELERY')", celery_module)
+        self.assertIn('autodiscover_tasks()', celery_module)
+        self.assertIn('from .celery import app as celery_app', package_init)
+        self.assertIn("__all__ = ('celery_app',)", package_init)
+        self.assertIn("'django_celery_beat'", self.read_project_file('dtcall/settings.py'))
+
+    def test_celery_uses_redis_broker_and_result_backend(self):
+        from dtcall import settings as dtcall_settings
+
+        self.assertEqual(
+            dtcall_settings._build_redis_url('redis', '6379', '', 3),
+            'redis://redis:6379/3',
+        )
+        self.assertEqual(
+            dtcall_settings._build_redis_url('redis', '6379', 'p@ss:word', 4),
+            'redis://:p%40ss%3Aword@redis:6379/4',
+        )
+        with patch.object(dtcall_settings, 'REDIS_PASSWORD', 'p@ss:word'):
+            with patch.dict(
+                os.environ,
+                {'CELERY_BROKER_URL': 'redis://redis:6379/3'},
+                clear=False,
+            ):
+                self.assertEqual(
+                    dtcall_settings._celery_redis_url(
+                        'CELERY_BROKER_URL',
+                        3,
+                    ),
+                    'redis://:p%40ss%3Aword@redis:6379/3',
+                )
+
+        broker_url = urlparse(settings.CELERY_BROKER_URL)
+        result_backend = urlparse(settings.CELERY_RESULT_BACKEND)
+        self.assertEqual(broker_url.scheme, 'redis')
+        self.assertEqual(broker_url.path, '/3')
+        self.assertEqual(result_backend.scheme, 'redis')
+        self.assertEqual(result_backend.path, '/4')
+        self.assertEqual(celery_app.conf.broker_url, settings.CELERY_BROKER_URL)
+        self.assertEqual(celery_app.conf.result_backend, settings.CELERY_RESULT_BACKEND)
+
+    def test_redis_url_preserves_scheme_username_query_and_encodes_password(self):
+        from dtcall import settings as dtcall_settings
+
+        self.assertEqual(
+            dtcall_settings._build_redis_url(
+                host='cache.example',
+                port='6380',
+                password='p@ss:word',
+                database=2,
+                scheme='rediss',
+                username='worker',
+                query='ssl_cert_reqs=required&socket_timeout=5',
+            ),
+            'rediss://worker:p%40ss%3Aword@cache.example:6380/2'
+            '?ssl_cert_reqs=required&socket_timeout=5',
+        )
+
+    def test_redis_clients_use_structured_urls_for_cache_channels_and_celery(self):
+        from dtcall import settings as dtcall_settings
+
+        urls = dtcall_settings._redis_service_urls(
+            host='cache.example',
+            port='6380',
+            password='p@ss:word',
+            scheme='rediss',
+            username='worker',
+            query='ssl_cert_reqs=required',
+        )
+        self.assertEqual(
+            urls,
+            {
+                'cache': 'rediss://worker:p%40ss%3Aword@cache.example:6380/1'
+                '?ssl_cert_reqs=required',
+                'channels': 'rediss://worker:p%40ss%3Aword@cache.example:6380/2'
+                '?ssl_cert_reqs=required',
+                'celery': 'rediss://worker:p%40ss%3Aword@cache.example:6380/3'
+                '?ssl_cert_reqs=required',
+                'results': 'rediss://worker:p%40ss%3Aword@cache.example:6380/4'
+                '?ssl_cert_reqs=required',
+            },
+        )
+
+        with patch.object(dtcall_settings, 'REDIS_HOST', ''):
+            with patch.object(
+                dtcall_settings,
+                'REDIS_URL',
+                'rediss://cache-user:p%40ss%3Aword@cache.example:6380/0'
+                '?ssl_cert_reqs=required',
+            ):
+                parsed_urls = dtcall_settings._redis_service_urls()
+
+        self.assertEqual(
+            parsed_urls['celery'],
+            'rediss://cache-user:p%40ss%3Aword@cache.example:6380/3'
+            '?ssl_cert_reqs=required',
+        )
+
+    def test_redis_url_alone_enables_shared_redis_clients(self):
+        from dtcall import settings as dtcall_settings
+
+        self.assertTrue(
+            dtcall_settings._redis_is_configured(
+                host='',
+                url='rediss://cache-user:p%40ss@cache.example:6380/0',
+            )
+        )
+        self.assertFalse(dtcall_settings._redis_is_configured(host='', url=''))
+
+    def test_message_test_urlconf_is_importable_and_routes_messages(self):
+        urlconf = import_module('apps.message.test_urls')
+        self.assertTrue(urlconf.urlpatterns)
+        match = get_resolver(urlconf).resolve('/message/messages/')
+        self.assertEqual(match.url_name, 'message-list')
+
+    def test_compose_has_private_healthy_data_services_and_app_processes(self):
+        compose = self.load_yaml('docker-compose.yml')
+        services = compose['services']
+
+        for service_name in ('db', 'redis'):
+            self.assertNotIn('ports', services[service_name])
+            self.assertIn('healthcheck', services[service_name])
+
+        self.assertEqual(
+            services['redis']['command'],
+            ['sh', '-c', 'exec redis-server --requirepass "$${REDIS_PASSWORD}"'],
+        )
+
+        for service_name in ('migration', 'worker', 'beat'):
+            environment = services[service_name]['environment']
+            self.assertEqual(
+                environment['CELERY_BROKER_URL'],
+                '${CELERY_BROKER_URL:-redis://redis:6379/3}',
+            )
+            self.assertEqual(
+                environment['CELERY_RESULT_BACKEND'],
+                '${CELERY_RESULT_BACKEND:-redis://redis:6379/4}',
+            )
+
+        for service_name in (
+            'migration',
+            'web',
+            'worker',
+            'beat',
+            'ai-orchestrator',
+            'project-risk-refresh',
+        ):
+            self.assertIn(service_name, services)
+
+        self.assertEqual(
+            services['migration']['command'],
+            ['python', 'manage.py', 'migrate', '--noinput'],
+        )
+        self.assertEqual(services['migration']['restart'], 'no')
+
+        migration_dependencies = services['migration']['depends_on']
+        self.assertEqual(
+            migration_dependencies['db']['condition'],
+            'service_healthy',
+        )
+        self.assertNotIn('redis', migration_dependencies)
+
+        for service_name in ('web', 'worker', 'beat'):
+            dependencies = services[service_name]['depends_on']
+            self.assertEqual(dependencies['db']['condition'], 'service_healthy')
+            self.assertEqual(dependencies['redis']['condition'], 'service_healthy')
+
+        for service_name in ('web', 'worker', 'beat'):
+            dependencies = services[service_name]['depends_on']
+            self.assertEqual(
+                dependencies['migration']['condition'],
+                'service_completed_successfully',
+            )
+
+        self.assertEqual(
+            services['worker']['command'],
+            ['celery', '-A', 'dtcall', 'worker', '--loglevel=INFO'],
+        )
+        self.assertEqual(
+            services['beat']['command'],
+            [
+                'celery',
+                '-A',
+                'dtcall',
+                'beat',
+                '--loglevel=INFO',
+                '--scheduler',
+                'django_celery_beat.schedulers:DatabaseScheduler',
+            ],
+        )
+        self.assertEqual(
+            services['ai-orchestrator']['command'],
+            ['python', 'manage.py', 'run_ai_orchestrator'],
+        )
+        self.assertEqual(
+            services['project-risk-refresh']['command'],
+            [
+                'python',
+                'manage.py',
+                'run_project_risk_refresh_scheduler',
+                '--hour',
+                '12',
+                '--minute',
+                '0',
+            ],
+        )
+
+    def test_static_collection_is_one_shot_and_shared_with_web(self):
+        compose = self.load_yaml('docker-compose.yml')
+        services = compose['services']
+
+        self.assertEqual(
+            services['collectstatic']['command'],
+            ['python', 'manage.py', 'collectstatic', '--noinput'],
+        )
+        self.assertEqual(services['collectstatic']['restart'], 'no')
+        self.assertIn('staticfiles:/app/staticfiles', services['collectstatic']['volumes'])
+        self.assertIn('staticfiles:/app/staticfiles', services['web']['volumes'])
+        self.assertEqual(
+            services['collectstatic']['depends_on']['migration']['condition'],
+            'service_completed_successfully',
+        )
+        for service_name in ('web', 'worker', 'beat'):
+            self.assertEqual(
+                services[service_name]['depends_on']['collectstatic']['condition'],
+                'service_completed_successfully',
+            )
+        self.assertIn('staticfiles', compose['volumes'])
+
+    def test_onlyoffice_profile_and_secret_are_optional_when_disabled(self):
+        compose = self.load_yaml('docker-compose.yml')
+        services = compose['services']
+
+        self.assertNotIn('onlyoffice', services)
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_ENABLED'],
+            '${ONLYOFFICE_ENABLED:-false}',
+        )
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_JWT_SECRET'],
+            '${ONLYOFFICE_JWT_SECRET:-}',
+        )
+
+        from dtcall import settings as dtcall_settings
+
+        self.assertEqual(dtcall_settings._resolve_onlyoffice_jwt_secret(False, ''), '')
+        with self.assertRaises(ImproperlyConfigured):
+            dtcall_settings._resolve_onlyoffice_jwt_secret(True, '')
+
+    def test_onlyoffice_override_closes_enabled_web_configuration(self):
+        override = self.load_yaml('docker-compose.onlyoffice.yml')
+        services = override['services']
+
+        self.assertIn('onlyoffice', services)
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_ENABLED'],
+            'true',
+        )
+        self.assertIn(
+            '${ONLYOFFICE_JWT_SECRET:?',
+            services['web']['environment']['ONLYOFFICE_JWT_SECRET'],
+        )
+        self.assertIn(
+            '${ONLYOFFICE_JWT_SECRET:?',
+            services['onlyoffice']['environment']['JWT_SECRET'],
+        )
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_JWT_SECRET'],
+            services['onlyoffice']['environment']['JWT_SECRET'],
+        )
+        self.assertEqual(
+            services['web']['environment']['ONLYOFFICE_SERVER_URL'],
+            '${ONLYOFFICE_SERVER_URL:-http://onlyoffice}',
+        )
+        self.assertEqual(
+            services['onlyoffice']['ports'][0].split(':', 1)[0],
+            '127.0.0.1',
+        )
+        self.assertEqual(
+            services['onlyoffice']['healthcheck']['test'],
+            ['CMD-SHELL', 'curl -fsS http://localhost/healthcheck >/dev/null'],
+        )
+        self.assertEqual(
+            services['web']['depends_on']['onlyoffice']['condition'],
+            'service_healthy',
+        )
+
+    def test_ci_runs_real_docker_smoke_and_docs_define_compose_modes(self):
+        workflow = self.load_yaml('.github/workflows/ci.yml')
+        commands = '\n'.join(
+            step.get('run', '')
+            for job in workflow['jobs'].values()
+            for step in job.get('steps', [])
+        )
+        self.assertIn('scripts/ci/docker_smoke.sh', commands)
+        self.assertIn(
+            'docker compose -f docker-compose.yml '
+            '-f docker-compose.onlyoffice.yml config --quiet',
+            commands,
+        )
+        override_config_step = next(
+            step
+            for step in workflow['jobs']['test-and-audit']['steps']
+            if 'docker-compose.onlyoffice.yml' in step.get('run', '')
+        )
+        self.assertEqual(
+            override_config_step['env']['ONLYOFFICE_JWT_SECRET'],
+            'ci-onlyoffice-jwt-secret',
+        )
+
+        smoke = self.read_project_file('scripts/ci/docker_smoke.sh')
+        self.assertIn('trap cleanup EXIT', smoke)
+        self.assertIn('docker build', smoke)
+        self.assertIn('docker image inspect', smoke)
+        self.assertIn('collectstatic', smoke)
+        self.assertIn('docker compose', smoke)
+        self.assertIn('docker top', smoke)
+        self.assertIn('DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1', smoke)
+        self.assertGreaterEqual(
+            smoke.count('--env SECURE_SSL_REDIRECT=False'),
+            2,
+        )
+        self.assertIn('STATIC_VOLUME', smoke)
+        self.assertIn('docker volume create', smoke)
+        self.assertIn(
+            'source="$STATIC_VOLUME",target=/app/staticfiles',
+            smoke,
+        )
+        self.assertIn("--write-out '%{http_code}'", smoke)
+        self.assertIn('/static/img/favicon.ico', smoke)
+        self.assertIn("http_status", smoke)
+        self.assertGreaterEqual(
+            smoke.count('--env DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY"'),
+            2,
+        )
+        self.assertNotIn('docker compose -p "$PROJECT_NAME" -f "$ROOT_DIR/docker-compose.yml" run', smoke)
+        self.assertIn('DATABASE_ENGINE=postgresql', smoke)
+        self.assertIn('DATABASE_HOST=invalid-db-host', smoke)
+        self.assertIn('DATABASE_CONNECT_TIMEOUT=1', smoke)
+        self.assertIn('python manage.py migrate --noinput', smoke)
+
+        docs = self.read_project_file('docs/deployment/docker-compose.md')
+        self.assertIn('docker compose up -d', docs)
+        self.assertIn(
+            'docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d',
+            docs,
+        )
+        env_example = self.read_project_file('.env.example')
+        self.assertIn(
+            'docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d',
+            env_example,
+        )
+
+    def test_whitenoise_and_celery_timezone_are_configured(self):
+        self.assertIn(
+            'whitenoise.middleware.WhiteNoiseMiddleware',
+            settings.MIDDLEWARE,
+        )
+        self.assertEqual(
+            settings.STORAGES['staticfiles']['BACKEND'],
+            'whitenoise.storage.CompressedManifestStaticFilesStorage',
+        )
+        self.assertEqual(settings.CELERY_TIMEZONE, settings.TIME_ZONE)
+        self.assertEqual(settings.CELERY_TIMEZONE, 'Asia/Shanghai')
+        self.assertFalse(settings.CELERY_ENABLE_UTC)
+
+    def test_dockerfile_uses_non_privileged_writable_app_user(self):
+        dockerfile = self.read_project_file('Dockerfile')
+
+        self.assertIn('useradd', dockerfile)
+        self.assertIn('USER dtcall', dockerfile)
+        self.assertIn('chown -R dtcall:dtcall /app', dockerfile)
+        self.assertIn('mkdir -p /app/media /app/staticfiles', dockerfile)
+
+    def test_migration_failure_blocks_runtime_services(self):
+        services = self.load_yaml('docker-compose.yml')['services']
+
+        self.assertEqual(services['migration']['restart'], 'no')
+        for service_name in ('web', 'worker', 'beat'):
+            self.assertEqual(
+                services[service_name]['depends_on']['migration']['condition'],
+                'service_completed_successfully',
+            )
+
+    def test_dockerfile_installs_postgresql_client(self):
+        dockerfile = self.read_project_file('Dockerfile')
+
+        self.assertIn('postgresql-client', dockerfile)
 
 
 class DatabaseConfigurationTests(SimpleTestCase):
+    def test_missing_secret_key_is_rejected_outside_testing(self):
+        from dtcall import settings as dtcall_settings
+
+        with self.assertRaises(ImproperlyConfigured):
+            dtcall_settings._resolve_secret_key('')
+
     def test_missing_database_environment_uses_dummy_backend(self):
         from dtcall import settings as dtcall_settings
 
@@ -173,6 +688,16 @@ class DatabaseConfigurationTests(SimpleTestCase):
 
 
 class ProjectSmokeTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        get_user_model().objects.create_superuser(
+            username='project_smoke_admin',
+            password='test-pass-123',
+        )
+        from apps.system.database_setup import _clear_state_cache
+
+        _clear_state_cache()
+
     def test_root_redirects_to_login(self):
         response = self.client.get('/')
 

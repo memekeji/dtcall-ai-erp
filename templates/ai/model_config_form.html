@@ -411,6 +411,17 @@
 
                         <div>
                             <div class="layui-form-item">
+                                <label class="layui-form-label">嵌入模型</label>
+                                <div class="layui-input-block">
+                                    {{ form.embedding_model }}
+                                    {% if form.embedding_model.errors %}<div class="layui-form-mid layui-word-aux" style="color:#FF5722;">{{ form.embedding_model.errors|join:" " }}</div>{% endif %}
+                                    <div class="config-help">用于 RAG 文档和问题向量化。留空时知识库索引会明确提示未配置，不会误用聊天模型。</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="layui-form-item">
                                 <label class="layui-form-label">API密钥 <span style="color:#FF5722">*</span></label>
                                 <div class="layui-input-block">
                                     {{ form.api_key }}

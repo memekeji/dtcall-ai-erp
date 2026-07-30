@@ -94,6 +94,17 @@ class SystemBackup(models.Model):
         ('incremental', '增量备份'),
         ('differential', '差异备份'),
     )
+    STATUS_CHOICES = (
+        ('pending', '等待执行'),
+        ('running', '执行中'),
+        ('completed', '已完成'),
+        ('failed', '失败'),
+    )
+    VERIFICATION_CHOICES = (
+        ('pending', '待校验'),
+        ('verified', '校验通过'),
+        ('failed', '校验失败'),
+    )
 
     name = models.CharField(max_length=200, verbose_name='备份名称')
     backup_type = models.CharField(
@@ -102,6 +113,25 @@ class SystemBackup(models.Model):
         verbose_name='备份类型')
     file_path = models.CharField(max_length=500, verbose_name='备份文件路径')
     file_size = models.BigIntegerField(default=0, verbose_name='文件大小')
+    checksum_sha256 = models.CharField(max_length=64, blank=True, verbose_name='SHA-256')
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态'
+    )
+    verification_status = models.CharField(
+        max_length=20, choices=VERIFICATION_CHOICES, default='pending',
+        verbose_name='校验状态',
+    )
+    error_message = models.TextField(blank=True, verbose_name='错误信息')
+    policy = models.ForeignKey(
+        'BackupPolicy', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='backups', verbose_name='备份策略',
+    )
+    scheduled_for = models.DateTimeField(null=True, blank=True, verbose_name='计划执行时间')
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完成时间')
+    verified_at = models.DateTimeField(null=True, blank=True, verbose_name='校验时间')
+    last_drill_at = models.DateTimeField(null=True, blank=True, verbose_name='最近演练时间')
+    drill_status = models.CharField(max_length=20, blank=True, verbose_name='演练状态')
+    drill_message = models.TextField(blank=True, verbose_name='演练结果')
     description = models.TextField(blank=True, verbose_name='备份描述')
     creator = models.ForeignKey(
         User,
@@ -115,6 +145,17 @@ class SystemBackup(models.Model):
         verbose_name_plural = verbose_name
         db_table = 'system_backup'
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['policy', 'scheduled_for'],
+                condition=models.Q(
+                    policy__isnull=False,
+                    scheduled_for__isnull=False,
+                    status__in=['pending', 'running', 'completed'],
+                ),
+                name='system_backup_policy_slot_uniq',
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -1142,6 +1183,7 @@ class ServiceCategory:
     TTS = 'tts'
     OCR = 'ocr'
     AI = 'ai'
+    DOCUMENT = 'document'
 
     CHOICES = (
         (SMS, '短信服务'),
@@ -1149,6 +1191,7 @@ class ServiceCategory:
         (TTS, '文本转语音'),
         (OCR, 'OCR识别'),
         (AI, 'AI智能服务'),
+        (DOCUMENT, '文档协同服务'),
     )
 
     ICONS = {
@@ -1157,6 +1200,7 @@ class ServiceCategory:
         TTS: 'layui-icon-speaker',
         OCR: 'layui-icon-picture',
         AI: 'layui-icon-engine',
+        DOCUMENT: 'layui-icon-file',
     }
 
 
@@ -1172,6 +1216,7 @@ class ServiceProvider:
     OPENAI = 'openai'
     ZHIPU = 'zhipu'
     CUSTOM = 'custom'
+    ONLYOFFICE = 'onlyoffice'
 
     SMS_PROVIDERS = (
         (ALIYUN, '阿里云'),
@@ -1211,6 +1256,10 @@ class ServiceProvider:
         (ZHIPU, '智谱AI'),
     )
 
+    DOCUMENT_PROVIDERS = (
+        (ONLYOFFICE, 'ONLYOFFICE'),
+    )
+
 
 class ServiceConfiguration(models.Model):
     """服务配置"""
@@ -1220,6 +1269,7 @@ class ServiceConfiguration(models.Model):
         (ServiceCategory.TTS, '文本转语音'),
         (ServiceCategory.OCR, 'OCR识别'),
         (ServiceCategory.AI, 'AI智能服务'),
+        (ServiceCategory.DOCUMENT, '文档协同服务'),
     )
 
     STATUS_CHOICES = (
@@ -1305,6 +1355,8 @@ class ServiceConfiguration(models.Model):
             providers = ServiceProvider.OCR_PROVIDERS
         elif self.category == ServiceCategory.AI:
             providers = ServiceProvider.AI_PROVIDERS
+        elif self.category == ServiceCategory.DOCUMENT:
+            providers = ServiceProvider.DOCUMENT_PROVIDERS
         else:
             return provider_value
 
