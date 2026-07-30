@@ -4,6 +4,8 @@ import "context"
 
 type Line struct {
 	ItemID         int64   `json:"item_id"`
+	LocationID     int64   `json:"location_id"`
+	BatchNumber    string  `json:"batch_number"`
 	SystemQuantity float64 `json:"system_quantity"`
 	ActualQuantity float64 `json:"actual_quantity"`
 	Difference     float64 `json:"difference"`

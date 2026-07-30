@@ -6,9 +6,11 @@ import (
 	"strconv"
 )
 
-type Handler struct{ store Store }
+type Handler struct { store Store; actor func(*http.Request) (int64, bool) }
 
-func NewHandler(store Store) Handler { return Handler{store} }
+type Option func(*Handler)
+func WithActor(fn func(*http.Request) (int64, bool)) Option { return func(h *Handler) { h.actor = fn } }
+func NewHandler(store Store, options ...Option) Handler { h := Handler{store: store}; for _, option := range options { option(&h) }; return h }
 func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /inventory/api/check/", h.list)
 	m.HandleFunc("POST /inventory/api/check/", h.create)
@@ -58,7 +60,8 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) complete(w http.ResponseWriter, r *http.Request) {
 	key, ok := id(r)
-	if !ok || h.store.Complete(r.Context(), key, 0) != nil {
+	actor := int64(0); if h.actor != nil { actor, _ = h.actor(r) }
+	if !ok || h.store.Complete(r.Context(), key, actor) != nil {
 		out(w, 1, "盘点单状态不允许完成", nil)
 		return
 	}

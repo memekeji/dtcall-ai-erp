@@ -23,6 +23,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorystockcheck"
 	"dtcall-rewrite/backend/internal/modules/inventorystockin"
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
@@ -55,52 +56,53 @@ type RuntimeConfig interface {
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
-	loginSubmitHandler        http.Handler
-	currentUserHandler        http.Handler
-	logoutHandler             http.Handler
-	positionHandler           *position.Handler
-	roleHandler               *role.Handler
-	departmentHandler         *department.Handler
-	employeeHandler           *employee.Handler
-	enterpriseHandler         *enterprise.Handler
-	menuHandler               *menu.Handler
-	operationLogHandler       *operationlog.Handler
-	personalNoteHandler       *personalnote.Handler
-	personalContactHandler    *personalcontact.Handler
-	personalTaskHandler       *personaltask.Handler
-	personalNoticeHandler     *personalnotice.Handler
-	meetingMinutesHandler     *meetingminutes.Handler
-	personalDashboardHandler  *personaldashboard.Handler
-	messageCoreHandler        *messagecore.Handler
-	taskCoreHandler           *taskcore.Handler
-	projectCoreHandler        *projectcore.Handler
-	customerSourceHandler     *customercore.SourceHandler
-	customerGradeHandler      *customercore.GradeHandler
-	customerIntentHandler     *customercore.IntentHandler
-	customerProfileHandler    *customerprofile.Handler
-	oaScheduleHandler         *oaschedule.Handler
-	inventoryCategoryHandler  *inventorycategory.Handler
-	inventoryItemHandler      *inventoryitem.Handler
-	inventoryLedgerHandler    *inventoryledger.Handler
-	inventoryStockInHandler   *inventorystockin.Handler
-	inventoryStockOutHandler  *inventorystockout.Handler
-	inventoryTransferHandler  *inventorytransfer.Handler
-	diskHandler               *diskcore.Handler
-	productionTaskHandler     *productiontask.Handler
-	inventoryWarehouseHandler *inventorywarehouse.Handler
-	approvalTypeHandler       *approvaltype.Handler
-	approvalFlowHandler       *approvalflow.Handler
-	approvalRequestHandler    *approvalrequest.Handler
-	approvalProcessHandler    *approvalprocess.Handler
-	financeExpenseHandler     *financecore.Handler
-	contractSupplierHandler   *contractcore.Handler
-	inventoryLocationHandler  *inventorylocation.Handler
-	homeHandler               *home.Handler
-	commonHandler             *common.Handler
-	systemConfigHandler       *systemconfig.Handler
-	storageConfigHandler      *storageconfig.Handler
-	workRecordHandler         *workrecord.Handler
-	workReportHandler         *workreport.Handler
+	loginSubmitHandler         http.Handler
+	currentUserHandler         http.Handler
+	logoutHandler              http.Handler
+	positionHandler            *position.Handler
+	roleHandler                *role.Handler
+	departmentHandler          *department.Handler
+	employeeHandler            *employee.Handler
+	enterpriseHandler          *enterprise.Handler
+	menuHandler                *menu.Handler
+	operationLogHandler        *operationlog.Handler
+	personalNoteHandler        *personalnote.Handler
+	personalContactHandler     *personalcontact.Handler
+	personalTaskHandler        *personaltask.Handler
+	personalNoticeHandler      *personalnotice.Handler
+	meetingMinutesHandler      *meetingminutes.Handler
+	personalDashboardHandler   *personaldashboard.Handler
+	messageCoreHandler         *messagecore.Handler
+	taskCoreHandler            *taskcore.Handler
+	projectCoreHandler         *projectcore.Handler
+	customerSourceHandler      *customercore.SourceHandler
+	customerGradeHandler       *customercore.GradeHandler
+	customerIntentHandler      *customercore.IntentHandler
+	customerProfileHandler     *customerprofile.Handler
+	oaScheduleHandler          *oaschedule.Handler
+	inventoryCategoryHandler   *inventorycategory.Handler
+	inventoryItemHandler       *inventoryitem.Handler
+	inventoryLedgerHandler     *inventoryledger.Handler
+	inventoryStockInHandler    *inventorystockin.Handler
+	inventoryStockOutHandler   *inventorystockout.Handler
+	inventoryStockCheckHandler *inventorystockcheck.Handler
+	inventoryTransferHandler   *inventorytransfer.Handler
+	diskHandler                *diskcore.Handler
+	productionTaskHandler      *productiontask.Handler
+	inventoryWarehouseHandler  *inventorywarehouse.Handler
+	approvalTypeHandler        *approvaltype.Handler
+	approvalFlowHandler        *approvalflow.Handler
+	approvalRequestHandler     *approvalrequest.Handler
+	approvalProcessHandler     *approvalprocess.Handler
+	financeExpenseHandler      *financecore.Handler
+	contractSupplierHandler    *contractcore.Handler
+	inventoryLocationHandler   *inventorylocation.Handler
+	homeHandler                *home.Handler
+	commonHandler              *common.Handler
+	systemConfigHandler        *systemconfig.Handler
+	storageConfigHandler       *storageconfig.Handler
+	workRecordHandler          *workrecord.Handler
+	workReportHandler          *workreport.Handler
 }
 
 func WithLoginSubmitHandler(handler http.Handler) RouterOption {
@@ -203,6 +205,9 @@ func WithInventoryStockOutHandler(handler inventorystockout.Handler) RouterOptio
 }
 func WithInventoryTransferHandler(handler inventorytransfer.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryTransferHandler = &handler }
+}
+func WithInventoryStockCheckHandler(handler inventorystockcheck.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryStockCheckHandler = &handler }
 }
 func WithDiskHandler(handler diskcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.diskHandler = &handler }
@@ -372,6 +377,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.inventoryTransferHandler != nil {
 		options.inventoryTransferHandler.Register(mux)
+	}
+	if options.inventoryStockCheckHandler != nil {
+		options.inventoryStockCheckHandler.Register(mux)
 	}
 	if options.diskHandler != nil {
 		options.diskHandler.Register(mux)
