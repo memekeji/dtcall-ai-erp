@@ -6,6 +6,7 @@ from requests.exceptions import ConnectionError
 
 from django.apps import apps as django_apps
 from django.conf import settings
+from django.contrib.auth.models import Permission
 from django.template.loader import get_template
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -1046,6 +1047,15 @@ class CustomerCustomFieldFormViewTests(TestCase):
             password='password123',
             name='客户自定义字段测试员',
         )
+        self.user.user_permissions.set(
+            Permission.objects.filter(
+                codename__in=[
+                    'view_customer_field', 'add_customer_field', 'change_customer_field', 'delete_customer_field',
+                    'view_follow_field', 'add_follow_field', 'change_follow_field', 'delete_follow_field',
+                    'view_order_field', 'add_order_field', 'change_order_field', 'delete_order_field',
+                ]
+            )
+        )
         self.client.force_login(self.user)
 
     def test_customer_field_regular_post_redirects_after_saving(self):
@@ -1361,24 +1371,32 @@ class CustomerCustomFieldFormViewTests(TestCase):
                 self.assertIn('parent.layer.close', content)
 
     def test_custom_field_lists_open_create_and_edit_in_right_popup(self):
-        list_urls = [
-            (reverse('customer:customer_field_list'), 'openCustomerFieldForm(', '添加字段'),
-            (reverse('customer:follow_field_list'), 'onclick="addItem()"', '新增跟进字段'),
-            (reverse('customer:order_field_list'), 'onclick="addItem()"', '新增订单字段'),
+        response = self.client.get(reverse('customer:customer_field_list'))
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('客户字段管理', content)
+        self.assertIn('data-add-tab="customer"', content)
+        self.assertIn('data-add-tab="follow"', content)
+        self.assertIn('data-add-tab="order"', content)
+        self.assertIn('customerFieldTabs', content)
+        self.assertIn('openRightPopup', content)
+        self.assertIn('customerFieldTable', content)
+        self.assertIn('followFieldTable', content)
+        self.assertIn('orderFieldTable', content)
+        self.assertNotIn('<a href="/customer/field/form/" class="layui-btn layui-btn-sm">', content)
+
+    def test_follow_and_order_field_list_routes_redirect_to_unified_field_management(self):
+        route_expectations = [
+            (reverse('customer:follow_field_list'), f"{reverse('customer:customer_field_list')}?tab=follow"),
+            (reverse('customer:order_field_list'), f"{reverse('customer:customer_field_list')}?tab=order"),
         ]
 
-        for url, open_call, button_text in list_urls:
+        for url, expected_location in route_expectations:
             with self.subTest(url=url):
                 response = self.client.get(url)
-                content = response.content.decode()
-
-                self.assertEqual(response.status_code, 200)
-                if url == reverse('customer:customer_field_list'):
-                    self.assertRegex(content, r'<script>\s*function openRightPopup\(')
-                self.assertIn('openRightPopup', content)
-                self.assertIn(open_call, content)
-                self.assertIn(button_text, content)
-                self.assertNotIn('<a href="/customer/field/form/" class="layui-btn layui-btn-sm">', content)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response['Location'], expected_location)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -2401,6 +2419,58 @@ class CustomerSipCallTests(TestCase):
         self.assertEqual(payload['code'], 1)
         self.assertIn('SIP服务器连接失败', payload['msg'])
         self.assertIn('http://192.168.1.200:9078', payload['msg'])
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerOrderUpdateTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-order-update-user',
+            email='customer-order-update@example.com',
+            password='password123',
+            name='订单编辑测试员',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='订单编辑客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.order = CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number='ORD-UPDATE-001',
+            product_name='原始产品',
+            amount='1200.00',
+            order_date='2026-07-02',
+            status='pending',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+    def test_ajax_order_update_preserves_customer_and_returns_success_json(self):
+        response = self.client.post(
+            reverse('customer:customer_order_edit', args=[self.order.id]),
+            {
+                'order_number': self.order.order_number,
+                'product_name': '更新后的产品',
+                'amount': '1288.50',
+                'order_date': '2026-07-03',
+                'status': 'delivered',
+                'description': '更新说明',
+                'remark': '更新备注',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'].split(';', 1)[0], 'application/json')
+        self.assertEqual(response.json()['status'], 'success')
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.customer_id, self.customer.id)
+        self.assertEqual(self.order.product_name, '更新后的产品')
+        self.assertEqual(str(self.order.amount), '1288.50')
+        self.assertEqual(self.order.status, 'delivered')
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

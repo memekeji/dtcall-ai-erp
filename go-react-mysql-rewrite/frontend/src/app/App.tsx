@@ -1,0 +1,49 @@
+import { useEffect, useState } from "react";
+import { AppShell, type AppPage } from "../shared/layout/AppShell";
+import { Dashboard } from "../modules/home/Dashboard";
+import { AdminConsole } from "../modules/admin/AdminConsole";
+import { StorageConsole } from "../modules/storage/StorageConsole";
+import { EnterpriseConsole } from "../modules/enterprise/EnterpriseConsole";
+import { PersonalNotesConsole } from "../modules/personal/PersonalNotesConsole";
+import { PersonalTasksConsole } from "../modules/personal/PersonalTasksConsole";
+import { PersonalContactsConsole } from "../modules/personal/PersonalContactsConsole";
+import { WorkRecordsConsole } from "../modules/personal/WorkRecordsConsole";
+import { WorkReportsConsole } from "../modules/personal/WorkReportsConsole";
+import { PersonalNoticesConsole } from "../modules/personal/PersonalNoticesConsole";
+import { MeetingMinutesConsole } from "../modules/personal/MeetingMinutesConsole";
+import { PersonalDashboardConsole } from "../modules/personal/PersonalDashboardConsole";
+import { WorkCalendarConsole } from "../modules/personal/WorkCalendarConsole";
+import { MessageConsole } from "../modules/message/MessageConsole";
+import { TaskConsole } from "../modules/task/TaskConsole";
+import { CustomerSourcesConsole } from "../modules/customer/CustomerSourcesConsole";
+import { CustomerGradesConsole } from "../modules/customer/CustomerGradesConsole";
+import { CustomerIntentsConsole } from "../modules/customer/CustomerIntentsConsole";
+import { CustomersConsole } from "../modules/customer/CustomersConsole";
+import { OASchedulesConsole } from "../modules/oa/OASchedulesConsole";
+import { InventoryCategoriesConsole } from "../modules/inventory/InventoryCategoriesConsole";
+import { InventoryWarehousesConsole } from "../modules/inventory/InventoryWarehousesConsole";
+import { ApprovalTypesConsole } from "../modules/approval/ApprovalTypesConsole";
+import { ApprovalFlowsConsole } from "../modules/approval/ApprovalFlowsConsole";
+import { ApprovalRequestsConsole } from "../modules/approval/ApprovalRequestsConsole";
+import { ApprovalPendingConsole } from "../modules/approval/ApprovalPendingConsole";
+import { SuppliersConsole } from "../modules/contract/SuppliersConsole";
+import { InventoryLocationsConsole } from "../modules/inventory/InventoryLocationsConsole";
+import { InventoryItemsConsole } from "../modules/inventory/InventoryItemsConsole";
+import { ExpensesConsole } from "../modules/finance/ExpensesConsole";
+
+export function App() {
+  const [page, setPage] = useState<AppPage>(() => (window.location.hash.slice(1) as AppPage) || "home");
+
+  useEffect(() => {
+    const onHashChange = () => setPage((window.location.hash.slice(1) as AppPage) || "home");
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  return (
+    <AppShell page={page} onNavigate={(next) => { window.location.hash = next; }}>
+      {page === "home" ? <Dashboard /> : page === "storage" ? <StorageConsole /> : page === "enterprise" ? <EnterpriseConsole /> : page === "personal-dashboard" ? <PersonalDashboardConsole /> : page === "work-calendar" ? <WorkCalendarConsole /> : page === "messages" ? <MessageConsole /> : page === "tasks" ? <TaskConsole /> : page === "customer-sources" ? <CustomerSourcesConsole /> : page === "customer-grades" ? <CustomerGradesConsole /> : page === "customer-intents" ? <CustomerIntentsConsole /> : page === "customers" ? <CustomersConsole /> : page === "oa-schedules" ? <OASchedulesConsole /> : page === "inventory-categories" ? <InventoryCategoriesConsole /> : page === "inventory-warehouses" ? <InventoryWarehousesConsole /> : page === "inventory-locations" ? <InventoryLocationsConsole /> : page === "inventory-items" ? <InventoryItemsConsole /> : page === "approval-types" ? <ApprovalTypesConsole /> : page === "approval-flows" ? <ApprovalFlowsConsole /> : page === "approval-requests" ? <ApprovalRequestsConsole /> : page === "approval-pending" ? <ApprovalPendingConsole /> : page === "expenses" ? <ExpensesConsole /> : page === "suppliers" ? <SuppliersConsole /> : page === "personal-notes" ? <PersonalNotesConsole /> : page === "personal-tasks" ? <PersonalTasksConsole /> : page === "personal-contacts" ? <PersonalContactsConsole /> : page === "work-records" ? <WorkRecordsConsole /> : page === "work-reports" ? <WorkReportsConsole /> : page === "personal-notices" ? <PersonalNoticesConsole mode="notice" /> : page === "company-news" ? <PersonalNoticesConsole mode="news" /> : page === "meeting-minutes" ? <MeetingMinutesConsole /> : <AdminConsole page={page} />}
+    </AppShell>
+  );
+}
+

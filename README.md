@@ -194,7 +194,6 @@ export DATABASE_PORT=''              # 留空时 PostgreSQL 默认 5432，MySQL 
 export DATABASE_NAME='dtcall'
 export DATABASE_USER='dtcall_user'
 export DATABASE_PASSWORD='<your-database-password>'
-export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'  # 仅 MySQL/MariaDB 使用；不要再额外包单引号
 ```
 
 也可以使用 `DATABASE_URL` 统一配置数据库连接：
@@ -203,8 +202,6 @@ export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'  # 仅 MySQL/MariaDB 使用；�
 export DATABASE_URL='postgresql://dtcall_user:password@127.0.0.1:5432/dtcall'
 # 或
 export DATABASE_URL='mysql://dtcall_user:password@127.0.0.1:3306/dtcall'
-# 如需指定 MySQL SQL_MODE，可额外设置：
-# export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'
 ```
 
 Redis缓存环境变量配置如下：
@@ -252,6 +249,8 @@ python manage.py runserver
 ### 生产部署建议
 
 对于生产环境部署，不建议使用Django自带的开发服务器。建议使用Gunicorn或uWSGI作为WSGI服务器，它们是高性能的Python WSGI服务器，能够更好地处理并发请求。
+
+如果日志里出现 `Watching for file changes with StatReloader`，说明当前进程仍然是 `python manage.py runserver`。这会启用开发态自动重载，并在文件变化、子进程重启、数据库连接重建等场景下造成服务中断，因此不应承载生产流量。
 
 使用Gunicorn部署时，推荐走项目提供的 `docker-entrypoint.sh` 或在自己的进程管理脚本中先执行迁移，再启动服务：
 

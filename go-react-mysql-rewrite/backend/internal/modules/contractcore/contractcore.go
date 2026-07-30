@@ -1,0 +1,75 @@
+package contractcore
+
+import (
+	"context"
+	"net/http"
+)
+
+type Supplier struct {
+	ID                                                                                                                           int64 `json:"id"`
+	Name, Code, ContactPerson, ContactPhone, ContactEmail, Address, TaxNumber, BankAccount, BankName, CreditLevel, BusinessScope string
+	Active                                                                                                                       bool   `json:"is_active"`
+	CreatedAt                                                                                                                    string `json:"created_at"`
+}
+type Input struct {
+	Name, Code, ContactPerson, ContactPhone, ContactEmail, Address, TaxNumber, BankAccount, BankName, CreditLevel, BusinessScope string
+	Active                                                                                                                       bool
+}
+type Store interface {
+	List(context.Context, string) ([]Supplier, int, error)
+	Create(context.Context, Input) (Supplier, error)
+	Update(context.Context, int64, Input) error
+	Delete(context.Context, int64) error
+}
+type Contract struct {
+	ID          int64  `json:"id"`
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	CustomerID  int64  `json:"customer_id"`
+	Customer    string `json:"customer"`
+	CategoryID  int64  `json:"category_id"`
+	Types       int64  `json:"types"`
+	Cost        string `json:"cost"`
+	SignTime    string `json:"sign_time"`
+	StartTime   string `json:"start_time"`
+	EndTime     string `json:"end_time"`
+	TaxIncluded bool   `json:"is_tax"`
+	Tax         string `json:"tax"`
+	Content     string `json:"content"`
+	Remark      string `json:"remark"`
+	CheckStatus int64  `json:"check_status"`
+	CreateTime  string `json:"create_time"`
+}
+type ContractInput struct {
+	Code, Name, Customer, Cost, Content, Remark string
+	CustomerID, CategoryID, Types               int64
+	SignTime, StartTime, EndTime                int64
+	TaxIncluded                                 bool
+	Tax                                         string
+}
+type ContractFilter struct {
+	Search string
+	Status int64
+	Page   int
+	Limit  int
+}
+type ContractStore interface {
+	ListContracts(context.Context, ContractFilter) ([]Contract, int, error)
+	CreateContract(context.Context, ContractInput) (Contract, error)
+	UpdateContract(context.Context, int64, ContractInput) error
+	DeleteContract(context.Context, []int64) error
+}
+type Handler struct {
+	store     Store
+	contracts ContractStore
+}
+
+func NewHandler(s Store) Handler {
+	h := Handler{store: s}
+	if contracts, ok := s.(ContractStore); ok {
+		h.contracts = contracts
+	}
+	return h
+}
+
+var _ http.Handler

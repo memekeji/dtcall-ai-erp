@@ -1,0 +1,329 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"dtcall-rewrite/backend/internal/auth"
+	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvalprocess"
+	"dtcall-rewrite/backend/internal/modules/approvalrequest"
+	"dtcall-rewrite/backend/internal/modules/approvaltype"
+	"dtcall-rewrite/backend/internal/modules/common"
+	"dtcall-rewrite/backend/internal/modules/contractcore"
+	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/customerprofile"
+	"dtcall-rewrite/backend/internal/modules/department"
+	"dtcall-rewrite/backend/internal/modules/employee"
+	"dtcall-rewrite/backend/internal/modules/enterprise"
+	"dtcall-rewrite/backend/internal/modules/financecore"
+	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventoryitem"
+	"dtcall-rewrite/backend/internal/modules/inventoryledger"
+	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
+	"dtcall-rewrite/backend/internal/modules/meetingminutes"
+	"dtcall-rewrite/backend/internal/modules/menu"
+	"dtcall-rewrite/backend/internal/modules/messagecore"
+	"dtcall-rewrite/backend/internal/modules/oaschedule"
+	"dtcall-rewrite/backend/internal/modules/operationlog"
+	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/personaldashboard"
+	"dtcall-rewrite/backend/internal/modules/personalnote"
+	"dtcall-rewrite/backend/internal/modules/personalnotice"
+	"dtcall-rewrite/backend/internal/modules/personaltask"
+	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/projectcore"
+	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/storageconfig"
+	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/taskcore"
+	"dtcall-rewrite/backend/internal/modules/workrecord"
+	"dtcall-rewrite/backend/internal/modules/workreport"
+	"dtcall-rewrite/backend/internal/platform/config"
+	"dtcall-rewrite/backend/internal/platform/db"
+	"dtcall-rewrite/backend/internal/platform/httpserver"
+	_ "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
+)
+
+func main() {
+	cfg := config.LoadFromEnv()
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	mysqlDB, err := db.OpenMySQL("mysql", cfg)
+	if err != nil {
+		logger.Error("failed to initialize mysql handle", "error", err)
+		os.Exit(1)
+	}
+	defer mysqlDB.Close()
+	redisClient := redis.NewClient(&redis.Options{
+		Addr:     cfg.RedisAddr(),
+		Password: cfg.RedisPassword,
+		DB:       cfg.RedisDB,
+	})
+	defer redisClient.Close()
+
+	credentialRepository := auth.NewMySQLCredentialRepositoryFromDB(mysqlDB)
+	authService := auth.NewService(credentialRepository)
+	captchaVerifier := auth.NewMySQLCaptchaVerifierFromDB(mysqlDB)
+	redisStore := auth.NewRedisLoginGuardStore(redisClient)
+	loginGuard := auth.NewRedisLoginGuard(redisStore)
+	sessionIssuer := auth.NewDjangoRedisSessionIssuer(redisStore, cfg.DjangoSecretKey)
+	sessionReader := auth.NewDjangoSessionReader(redisStore, credentialRepository, cfg.DjangoSecretKey)
+	auditLogger := auth.NewMySQLLoginAuditLoggerFromDB(mysqlDB)
+	permissionRepository := auth.NewMySQLPermissionRepositoryFromDB(mysqlDB)
+	dataScopeRepository := auth.NewMySQLDataScopeRepositoryFromDB(mysqlDB)
+	menuPermissions, err := auth.LegacyMenuPermissions()
+	if err != nil {
+		logger.Error("failed to load legacy menu permissions", "error", err)
+		os.Exit(1)
+	}
+	menuRepository := auth.NewMySQLMenuRepositoryFromDB(mysqlDB, menuPermissions)
+	positionHandler := position.NewHandler(
+		position.NewMySQLStore(mysqlDB),
+		position.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+	)
+	roleHandler := role.NewHandler(role.NewMySQLStore(mysqlDB), role.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	departmentHandler := department.NewHandler(department.NewMySQLStore(mysqlDB), department.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	employeeHandler := employee.NewHandler(
+		employee.NewMySQLStore(mysqlDB),
+		employee.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		employee.WithActor(func(ctx context.Context) (int64, bool) {
+			session, ok := auth.SessionFromContext(ctx)
+			return session.AdminID, ok
+		}),
+	)
+	enterpriseHandler := enterprise.NewHandler(enterprise.NewMySQLStore(mysqlDB), enterprise.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	menuHandler := menu.NewHandler(
+		menu.NewMySQLStore(mysqlDB),
+		menu.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		menu.WithActor(func(ctx context.Context) (int64, bool) {
+			session, ok := auth.SessionFromContext(ctx)
+			return session.AdminID, ok
+		}),
+	)
+	operationLogHandler := operationlog.NewHandler(operationlog.NewMySQLStore(mysqlDB), operationlog.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	personalNoteHandler := personalnote.NewHandler(
+		personalnote.NewMySQLStore(mysqlDB),
+		personalnote.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		personalnote.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	personalContactHandler := personalcontact.NewHandler(
+		personalcontact.NewMySQLStore(mysqlDB),
+		personalcontact.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		personalcontact.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	personalTaskHandler := personaltask.NewHandler(
+		personaltask.NewMySQLStore(mysqlDB),
+		personaltask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		personaltask.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	personalNoticeHandler := personalnotice.NewHandler(
+		personalnotice.NewMySQLStore(mysqlDB),
+		personalnotice.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		personalnotice.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	meetingMinutesHandler := meetingminutes.NewHandler(
+		meetingminutes.NewMySQLStore(mysqlDB),
+		meetingminutes.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		meetingminutes.WithPreviewConfig(meetingminutes.PreviewConfig{Enabled: cfg.OnlyOfficeEnabled, PublicPath: cfg.OnlyOfficePublicPath, TokenSecret: cfg.DjangoSecretKey}),
+		meetingminutes.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	personalDashboardHandler := personaldashboard.NewHandler(
+		personaldashboard.NewMySQLStore(mysqlDB),
+		personaldashboard.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	messageCoreHandler := messagecore.NewHandler(
+		messagecore.NewMySQLStore(mysqlDB),
+		messagecore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		messagecore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	taskCoreHandler := taskcore.NewHandler(
+		taskcore.NewMySQLStore(mysqlDB),
+		taskcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		taskcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	projectCoreHandler := projectcore.NewHandler(projectcore.NewMySQLStore(mysqlDB), projectcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}), projectcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	customerSourceHandler := customercore.NewSourceHandler(customercore.NewSourceMySQLStore(mysqlDB))
+	customerGradeHandler := customercore.NewGradeHandler(customercore.NewGradeMySQLStore(mysqlDB))
+	customerIntentHandler := customercore.NewIntentHandler(customercore.NewIntentMySQLStore(mysqlDB))
+	customerProfileHandler := customerprofile.NewHandler(
+		customerprofile.NewMySQLStore(mysqlDB),
+		customerprofile.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	oaScheduleHandler := oaschedule.NewHandler(
+		oaschedule.NewMySQLStore(mysqlDB),
+		oaschedule.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
+	inventoryLedgerHandler := inventoryledger.NewHandler(inventoryledger.NewMySQLStore(mysqlDB))
+	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
+	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
+	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
+	approvalRequestHandler := approvalrequest.NewHandler(
+		approvalrequest.NewMySQLStore(mysqlDB),
+		approvalrequest.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	approvalProcessHandler := approvalprocess.NewHandler(
+		approvalprocess.NewMySQLStore(mysqlDB),
+		approvalprocess.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	financeExpenseHandler := financecore.NewHandler(
+		financecore.NewMySQLStore(mysqlDB),
+		financecore.WithUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	contractSupplierHandler := contractcore.NewHandler(contractcore.NewMySQLStore(mysqlDB))
+	inventoryLocationHandler := inventorylocation.NewHandler(inventorylocation.NewMySQLStore(mysqlDB))
+	workRecordHandler := workrecord.NewHandler(
+		workrecord.NewMySQLStore(mysqlDB),
+		workrecord.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		workrecord.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	workReportHandler := workreport.NewHandler(
+		workreport.NewMySQLStore(mysqlDB),
+		workreport.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		workreport.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
+	commonHandler := common.NewHandler()
+	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
+	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+
+	server := &http.Server{
+		Addr: cfg.HTTPAddr(),
+		Handler: httpserver.NewRouter(cfg, httpserver.WithLoginSubmitHandler(
+			auth.NewLoginSubmitHandler(
+				authService,
+				auth.WithCaptchaVerifier(captchaVerifier),
+				auth.WithLoginGuard(loginGuard),
+				auth.WithLegacySessionIssuer(sessionIssuer),
+				auth.WithLegacySessionCookieSecure(cfg.SessionCookieSecure),
+				auth.WithLoginAuditLogger(auditLogger),
+			),
+		),
+			httpserver.WithCurrentUserHandler(auth.NewCurrentUserHandler(
+				sessionReader,
+				auth.WithCurrentUserPermissions(permissionRepository),
+				auth.WithCurrentUserMenus(menuRepository),
+				auth.WithCurrentUserDataScope(dataScopeRepository),
+			)),
+			httpserver.WithLogoutHandler(auth.NewLogoutHandler(sessionReader, auditLogger, cfg.SessionCookieSecure)),
+			httpserver.WithPositionHandler(positionHandler),
+			httpserver.WithRoleHandler(roleHandler),
+			httpserver.WithDepartmentHandler(departmentHandler),
+			httpserver.WithEmployeeHandler(employeeHandler),
+			httpserver.WithEnterpriseHandler(enterpriseHandler),
+			httpserver.WithMenuHandler(menuHandler),
+			httpserver.WithOperationLogHandler(operationLogHandler),
+			httpserver.WithPersonalNoteHandler(personalNoteHandler),
+			httpserver.WithPersonalContactHandler(personalContactHandler),
+			httpserver.WithPersonalTaskHandler(personalTaskHandler),
+			httpserver.WithPersonalNoticeHandler(personalNoticeHandler),
+			httpserver.WithMeetingMinutesHandler(meetingMinutesHandler),
+			httpserver.WithPersonalDashboardHandler(personalDashboardHandler),
+			httpserver.WithMessageCoreHandler(messageCoreHandler),
+			httpserver.WithTaskCoreHandler(taskCoreHandler),
+			httpserver.WithProjectCoreHandler(projectCoreHandler),
+			httpserver.WithCustomerSourceHandler(customerSourceHandler),
+			httpserver.WithCustomerGradeHandler(customerGradeHandler),
+			httpserver.WithCustomerIntentHandler(customerIntentHandler),
+			httpserver.WithCustomerProfileHandler(customerProfileHandler),
+			httpserver.WithOAScheduleHandler(oaScheduleHandler),
+			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryItemHandler(inventoryItemHandler),
+			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
+			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
+			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
+			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
+			httpserver.WithApprovalRequestHandler(approvalRequestHandler),
+			httpserver.WithApprovalProcessHandler(approvalProcessHandler),
+			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
+			httpserver.WithContractSupplierHandler(contractSupplierHandler),
+			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),
+			httpserver.WithWorkRecordHandler(workRecordHandler),
+			httpserver.WithWorkReportHandler(workReportHandler),
+			httpserver.WithHomeHandler(homeHandler),
+			httpserver.WithCommonHandler(commonHandler),
+			httpserver.WithSystemConfigHandler(systemConfigHandler),
+			httpserver.WithStorageConfigHandler(storageConfigHandler),
+		),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		logger.Info("starting dtcall rewrite backend", "addr", server.Addr)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("server failed", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(ctx); err != nil {
+		logger.Error("server shutdown failed", "error", err)
+		os.Exit(1)
+	}
+	logger.Info("server stopped")
+}

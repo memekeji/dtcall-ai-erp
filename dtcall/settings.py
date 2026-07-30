@@ -16,7 +16,6 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlparse, urlunparse
 
 from django.core.exceptions import ImproperlyConfigured
-from apps.system.database_config_utils import normalize_mysql_init_command
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -122,7 +121,7 @@ SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', not DEBUG)
 # CSRF信任的源列表，可通过 CSRF_TRUSTED_ORIGINS 追加或覆盖生产域名。
 _default_csrf_trusted_origins = [
     'https://www.dtcall.cn',  # 主域名
-    '192.168.1.152',      # 裸域名
+    'http://192.168.1.152',
     'https://erp.dtcall.cn',  # ERP生产域名
     'https://erp.51mimu.com',   # 正式环境
 ]
@@ -470,12 +469,7 @@ def _database_options(engine):
     if connect_timeout:
         options['connect_timeout'] = connect_timeout
     if engine == 'django.db.backends.mysql':
-        options.update({
-            'charset': os.environ.get('MYSQL_CHARSET', 'utf8mb4'),
-            'init_command': normalize_mysql_init_command(
-                os.environ.get('MYSQL_INIT_COMMAND'),
-            ),
-        })
+        options['charset'] = os.environ.get('MYSQL_CHARSET', 'utf8mb4')
     return options
 
 
@@ -502,6 +496,9 @@ def _database_from_url(database_url):
         }
 
     query_options = dict(parse_qsl(parsed.query))
+    # 历史部署曾使用 init_command 写入 sql_mode；部分 MySQL 兼容实例会
+    # 拒绝该值。应用不再控制服务端 sql_mode，始终忽略该遗留参数。
+    query_options.pop('init_command', None)
     config = {
         'ENGINE': engine,
         'NAME': unquote(parsed.path.lstrip('/')),
@@ -514,10 +511,6 @@ def _database_from_url(database_url):
     }
     options = _database_options(engine)
     options.update(query_options)
-    if engine == 'django.db.backends.mysql':
-        options['init_command'] = normalize_mysql_init_command(
-            options.get('init_command') or os.environ.get('MYSQL_INIT_COMMAND'),
-        )
     if options:
         config['OPTIONS'] = options
     return config

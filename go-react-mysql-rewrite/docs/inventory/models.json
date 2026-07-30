@@ -1,0 +1,1676 @@
+[
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIModelConfig",
+    "line": 56
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIWorkflow",
+    "line": 196
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "WorkflowNode",
+    "line": 241
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "WorkflowConnection",
+    "line": 325
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIWorkflowExecution",
+    "line": 370
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIChat",
+    "line": 419
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIChatMessage",
+    "line": 439
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIKnowledgeBase",
+    "line": 470
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIKnowledgeItem",
+    "line": 501
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIKnowledgeVector",
+    "line": 610
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AISalesStrategy",
+    "line": 631
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIIntentRecognition",
+    "line": 661
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIEmotionAnalysis",
+    "line": 708
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIComplianceRule",
+    "line": 740
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIActionTrigger",
+    "line": 777
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AILog",
+    "line": 809
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIIntentRecognitionLog",
+    "line": 846
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIFeedback",
+    "line": 894
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIBatchTest",
+    "line": 949
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIBatchTestVariant",
+    "line": 987
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIBatchTestResult",
+    "line": 1019
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "WorkflowVariable",
+    "line": 1052
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "WorkflowNodeType",
+    "line": 1088
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "NodeExecution",
+    "line": 1123
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "WorkflowDataAccessConfig",
+    "line": 1172
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AITask",
+    "line": 1217
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_enhanced.py",
+    "class_name": "WorkflowPermission",
+    "line": 11
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_enhanced.py",
+    "class_name": "AIWorkflowAuditLog",
+    "line": 44
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_enhanced.py",
+    "class_name": "WorkflowTemplate",
+    "line": 100
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_enhanced.py",
+    "class_name": "WorkflowSchedule",
+    "line": 140
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_enhanced.py",
+    "class_name": "WorkflowVersion",
+    "line": 202
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_enhanced.py",
+    "class_name": "WorkflowWebhook",
+    "line": 234
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_operation.py",
+    "class_name": "AIOperation",
+    "line": 3
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_operation.py",
+    "class_name": "AIOperationChangeSet",
+    "line": 84
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_operation.py",
+    "class_name": "AIOperationConfirmation",
+    "line": 119
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_operation.py",
+    "class_name": "AIOperationRollback",
+    "line": 149
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_workflow_interaction.py",
+    "class_name": "WorkflowInteraction",
+    "line": 12
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_workflow_interaction.py",
+    "class_name": "WorkflowInteractionTemplate",
+    "line": 157
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_workflow_interaction.py",
+    "class_name": "NodeInputForm",
+    "line": 212
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models_workflow_interaction.py",
+    "class_name": "WorkflowCheckpoint",
+    "line": 317
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "Approval",
+    "line": 5
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "ApprovalRecord",
+    "line": 46
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "ApprovalTask",
+    "line": 98
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "ApprovalType",
+    "line": 145
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "ApprovalFlow",
+    "line": 165
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "ApprovalStep",
+    "line": 212
+  },
+  {
+    "module": "approval",
+    "file": "apps/approval/models.py",
+    "class_name": "ApprovalFlowEdge",
+    "line": 358
+  },
+  {
+    "module": "common",
+    "file": "apps/common/models.py",
+    "class_name": "BaseModel",
+    "line": 6
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ContractCategory",
+    "line": 10
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ProductCategory",
+    "line": 65
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ServiceCategory",
+    "line": 90
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "Service",
+    "line": 115
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "Supplier",
+    "line": 148
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "PurchaseCategory",
+    "line": 178
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "PurchaseItem",
+    "line": 203
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ContractCate",
+    "line": 239
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "Contract",
+    "line": 259
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "Product",
+    "line": 367
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ProductCate",
+    "line": 402
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "Services",
+    "line": 425
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "Purchase",
+    "line": 454
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ContractAIReview",
+    "line": 562
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ContractDiffRecord",
+    "line": 607
+  },
+  {
+    "module": "contract",
+    "file": "apps/contract/models.py",
+    "class_name": "ContractLegalConsultRecord",
+    "line": 639
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "SpiderTask",
+    "line": 4
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "Contact",
+    "line": 68
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CallRecord",
+    "line": 120
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "Customer",
+    "line": 176
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerGrade",
+    "line": 388
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerSource",
+    "line": 409
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerField",
+    "line": 430
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerCustomFieldValue",
+    "line": 505
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "FollowRecord",
+    "line": 527
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerOrder",
+    "line": 574
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerContract",
+    "line": 665
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "FollowRecordCustomFieldValue",
+    "line": 730
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerOrderCustomFieldValue",
+    "line": 753
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerInvoice",
+    "line": 776
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "CustomerIntent",
+    "line": 846
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "FollowField",
+    "line": 866
+  },
+  {
+    "module": "customer",
+    "file": "apps/customer/models.py",
+    "class_name": "OrderField",
+    "line": 903
+  },
+  {
+    "module": "department",
+    "file": "apps/department/models.py",
+    "class_name": "Department",
+    "line": 2
+  },
+  {
+    "module": "disk",
+    "file": "apps/disk/models.py",
+    "class_name": "DiskFolder",
+    "line": 7
+  },
+  {
+    "module": "disk",
+    "file": "apps/disk/models.py",
+    "class_name": "DiskFile",
+    "line": 81
+  },
+  {
+    "module": "disk",
+    "file": "apps/disk/models.py",
+    "class_name": "DiskShare",
+    "line": 247
+  },
+  {
+    "module": "disk",
+    "file": "apps/disk/models.py",
+    "class_name": "DiskOperation",
+    "line": 416
+  },
+  {
+    "module": "enterprise",
+    "file": "apps/enterprise/models.py",
+    "class_name": "Enterprise",
+    "line": 5
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "Expense",
+    "line": 95
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "Income",
+    "line": 153
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "InvoiceVerifyRecord",
+    "line": 175
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "Invoice",
+    "line": 200
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "Payment",
+    "line": 287
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "InvoiceRequest",
+    "line": 316
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "TaxRecord",
+    "line": 365
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "FixedAsset",
+    "line": 420
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "CostAllocation",
+    "line": 502
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "FinancialPeriodClose",
+    "line": 546
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "FinancialReport",
+    "line": 587
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "ChartOfAccount",
+    "line": 649
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "LedgerVoucherLine",
+    "line": 713
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "CashFlowPlan",
+    "line": 766
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "FinancialRatio",
+    "line": 828
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "ExpenseAccrual",
+    "line": 881
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "OrderFinanceRecord",
+    "line": 927
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "FinanceAccount",
+    "line": 970
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "FinanceBudget",
+    "line": 1026
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "AccountsReceivable",
+    "line": 1089
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "AccountsPayable",
+    "line": 1134
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "BankTransaction",
+    "line": 1177
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "BankReconciliation",
+    "line": 1240
+  },
+  {
+    "module": "finance",
+    "file": "apps/finance/models.py",
+    "class_name": "LedgerVoucher",
+    "line": 1287
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "JobPosition",
+    "line": 9
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "ResumeSubmission",
+    "line": 93
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "ResumeAnalysisReport",
+    "line": 151
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "InterviewInvitation",
+    "line": 212
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "RecruitmentConfig",
+    "line": 282
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "CandidatePipeline",
+    "line": 314
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "PipelineStageLog",
+    "line": 382
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "OnlineExam",
+    "line": 425
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "ExamQuestion",
+    "line": 477
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "CandidateExam",
+    "line": 532
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "CandidateExamAnswer",
+    "line": 589
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "OnboardingRecord",
+    "line": 621
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "RecruitmentNotification",
+    "line": 671
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "QuestionBankGroup",
+    "line": 734
+  },
+  {
+    "module": "hrbp",
+    "file": "apps/hrbp/models.py",
+    "class_name": "ExamAutoGenerationRule",
+    "line": 790
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "Warehouse",
+    "line": 3
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "WarehouseLocation",
+    "line": 69
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "InventoryCategory",
+    "line": 128
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "InventoryItem",
+    "line": 176
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "Inventory",
+    "line": 285
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockTransaction",
+    "line": 366
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockIn",
+    "line": 467
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockInItem",
+    "line": 557
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockOut",
+    "line": 604
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockOutItem",
+    "line": 694
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockTransfer",
+    "line": 738
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockTransferItem",
+    "line": 814
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockCheck",
+    "line": 868
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "StockCheckItem",
+    "line": 939
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "PurchaseOrder",
+    "line": 1013
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "PurchaseOrderItem",
+    "line": 1113
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "PurchasePriceHistory",
+    "line": 1172
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "SalesOrder",
+    "line": 1212
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "SalesOrderItem",
+    "line": 1328
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "InventoryAlert",
+    "line": 1397
+  },
+  {
+    "module": "inventory",
+    "file": "apps/inventory/models.py",
+    "class_name": "InventoryReport",
+    "line": 1463
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "MessageCategory",
+    "line": 5
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "Message",
+    "line": 41
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "MessageUserRelation",
+    "line": 133
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "NotificationPreference",
+    "line": 167
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "Conversation",
+    "line": 199
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "ConversationMember",
+    "line": 293
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "ConversationMessage",
+    "line": 354
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "ConversationMessageReceipt",
+    "line": 420
+  },
+  {
+    "module": "message",
+    "file": "apps/message/models.py",
+    "class_name": "ConversationTaskLink",
+    "line": 470
+  },
+  {
+    "module": "oa",
+    "file": "apps/oa/models.py",
+    "class_name": "MeetingRecordParticipant",
+    "line": 9
+  },
+  {
+    "module": "oa",
+    "file": "apps/oa/models.py",
+    "class_name": "MeetingRecordAttendee",
+    "line": 27
+  },
+  {
+    "module": "oa",
+    "file": "apps/oa/models.py",
+    "class_name": "MeetingRecordSharedUser",
+    "line": 45
+  },
+  {
+    "module": "oa",
+    "file": "apps/oa/models.py",
+    "class_name": "Approval",
+    "line": 676
+  },
+  {
+    "module": "oa",
+    "file": "apps/oa/models.py",
+    "class_name": "Schedule",
+    "line": 707
+  },
+  {
+    "module": "payroll",
+    "file": "apps/payroll/models.py",
+    "class_name": "PayrollPeriod",
+    "line": 6
+  },
+  {
+    "module": "payroll",
+    "file": "apps/payroll/models.py",
+    "class_name": "Payslip",
+    "line": 61
+  },
+  {
+    "module": "personal",
+    "file": "apps/personal/models.py",
+    "class_name": "WorkRecord",
+    "line": 9
+  },
+  {
+    "module": "personal",
+    "file": "apps/personal/models.py",
+    "class_name": "WorkReport",
+    "line": 59
+  },
+  {
+    "module": "personal",
+    "file": "apps/personal/models.py",
+    "class_name": "PersonalNote",
+    "line": 113
+  },
+  {
+    "module": "personal",
+    "file": "apps/personal/models.py",
+    "class_name": "PersonalTask",
+    "line": 151
+  },
+  {
+    "module": "personal",
+    "file": "apps/personal/models.py",
+    "class_name": "PersonalContact",
+    "line": 214
+  },
+  {
+    "module": "personal",
+    "file": "apps/personal/models.py",
+    "class_name": "MeetingMinutes",
+    "line": 240
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductionProcedure",
+    "line": 34
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProcedureSet",
+    "line": 77
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProcedureSetItem",
+    "line": 117
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProcessRoute",
+    "line": 139
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProcessRouteItem",
+    "line": 207
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "BOM",
+    "line": 244
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "BOMItem",
+    "line": 280
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "Equipment",
+    "line": 318
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductionPlan",
+    "line": 385
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductionTask",
+    "line": 495
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "QualityCheck",
+    "line": 605
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "DataCollection",
+    "line": 659
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "SOP",
+    "line": 706
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "DataSource",
+    "line": 747
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "DataMapping",
+    "line": 829
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "DataCollectionRecord",
+    "line": 897
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductionDataPoint",
+    "line": 944
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "DataCollectionTask",
+    "line": 1005
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductionOrderChange",
+    "line": 1067
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductionLineDayPlan",
+    "line": 1118
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialRequest",
+    "line": 1181
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialRequestItem",
+    "line": 1241
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialIssue",
+    "line": 1287
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialIssueItem",
+    "line": 1346
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialReturn",
+    "line": 1388
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialReturnItem",
+    "line": 1447
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "WorkCompletionReport",
+    "line": 1489
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "WorkCompletionRedFlush",
+    "line": 1550
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ProductReceipt",
+    "line": 1603
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialScrap",
+    "line": 1660
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "MaterialScrapItem",
+    "line": 1719
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "OrderMaterialConfirmation",
+    "line": 1761
+  },
+  {
+    "module": "production",
+    "file": "apps/production/models.py",
+    "class_name": "ResourceConsumption",
+    "line": 1794
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "ProjectStage",
+    "line": 11
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "ProjectCategory",
+    "line": 30
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "WorkType",
+    "line": 50
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "Project",
+    "line": 75
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "ProjectStep",
+    "line": 209
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "Task",
+    "line": 250
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "WorkHour",
+    "line": 355
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "ProjectDocument",
+    "line": 387
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "Comment",
+    "line": 422
+  },
+  {
+    "module": "project",
+    "file": "apps/project/models.py",
+    "class_name": "ProjectRiskAnalysis",
+    "line": 464
+  },
+  {
+    "module": "public",
+    "file": "apps/public/models.py",
+    "class_name": "Region",
+    "line": 2
+  },
+  {
+    "module": "public",
+    "file": "apps/public/models.py",
+    "class_name": "Enterprise",
+    "line": 26
+  },
+  {
+    "module": "spider",
+    "file": "apps/spider/models.py",
+    "class_name": "Company",
+    "line": 10
+  },
+  {
+    "module": "spider",
+    "file": "apps/spider/models.py",
+    "class_name": "TimestampedModel",
+    "line": 44
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "SourceTrackedModel",
+    "line": 6
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "DemandForecastSnapshot",
+    "line": 82
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "DemandForecastResult",
+    "line": 112
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "MaterialPreparationReview",
+    "line": 134
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "OutsourceIssueItem",
+    "line": 243
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "OutsourceIssueStatusLog",
+    "line": 296
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "PRReviewRule",
+    "line": 322
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "PRReviewEvidence",
+    "line": 410
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "PriceReviewDocument",
+    "line": 502
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "PriceReviewComponent",
+    "line": 521
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "PriceReviewConclusion",
+    "line": 541
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "SampleReceipt",
+    "line": 633
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "SamplePickupRecord",
+    "line": 669
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "SupplyChainEventLog",
+    "line": 702
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "SupplyChainSequence",
+    "line": 724
+  },
+  {
+    "module": "supply_chain",
+    "file": "apps/supply_chain/models.py",
+    "class_name": "SupplyChainAIInsight",
+    "line": 742
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "AssetCategory",
+    "line": 15
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "AssetBrand",
+    "line": 40
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "SystemAttachment",
+    "line": 59
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "SystemBackup",
+    "line": 88
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "BackupPolicy",
+    "line": 121
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "SystemTask",
+    "line": 185
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "Asset",
+    "line": 231
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "AssetRepair",
+    "line": 293
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "Vehicle",
+    "line": 350
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "VehicleMaintenance",
+    "line": 397
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "VehicleFee",
+    "line": 438
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "VehicleOil",
+    "line": 480
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "Notice",
+    "line": 513
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "NoticeRead",
+    "line": 562
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "Seal",
+    "line": 581
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "SealApplication",
+    "line": 620
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "DocumentCategory",
+    "line": 668
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "Document",
+    "line": 686
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "DocumentReview",
+    "line": 800
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "DocumentRead",
+    "line": 839
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "NoticeTargetDepartment",
+    "line": 861
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "NoticeTargetUser",
+    "line": 882
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "DocumentTargetDepartment",
+    "line": 903
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "DocumentTargetUser",
+    "line": 924
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "MeetingReservation",
+    "line": 945
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "StorageConfiguration",
+    "line": 1024
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
+    "class_name": "ServiceConfiguration",
+    "line": 1221
+  },
+  {
+    "module": "task",
+    "file": "apps/task/models.py",
+    "class_name": "Task",
+    "line": 4
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/admin.py",
+    "class_name": "AdminSecondaryDepartment",
+    "line": 180
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/admin_log.py",
+    "class_name": "AdminLog",
+    "line": 2
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/department.py",
+    "class_name": "Department",
+    "line": 3
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/employee.py",
+    "class_name": "EmployeeFile",
+    "line": 9
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/employee.py",
+    "class_name": "EmployeeTransfer",
+    "line": 79
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/employee.py",
+    "class_name": "EmployeeDimission",
+    "line": 139
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/employee.py",
+    "class_name": "RewardPunishment",
+    "line": 202
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/employee.py",
+    "class_name": "EmployeeCare",
+    "line": 258
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/employee.py",
+    "class_name": "EmployeeContract",
+    "line": 305
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/menu.py",
+    "class_name": "Menu",
+    "line": 44
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/menu_preference.py",
+    "class_name": "UserMenuPreference",
+    "line": 3
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/permission.py",
+    "class_name": "GroupExtension",
+    "line": 3
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/permission.py",
+    "class_name": "DepartmentGroup",
+    "line": 22
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/position.py",
+    "class_name": "Position",
+    "line": 2
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/system.py",
+    "class_name": "SystemLog",
+    "line": 5
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/system.py",
+    "class_name": "SystemOperationLog",
+    "line": 45
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/system.py",
+    "class_name": "SystemConfiguration",
+    "line": 68
+  },
+  {
+    "module": "user",
+    "file": "apps/user/models/system.py",
+    "class_name": "SystemModule",
+    "line": 87
+  },
+  {
+    "module": "work",
+    "file": "apps/work/models.py",
+    "class_name": "WorkCate",
+    "line": 2
+  }
+]

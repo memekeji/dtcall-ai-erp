@@ -909,7 +909,7 @@ system_menus = {
     },
     1201: {
         "id": 1201,
-        "title": "客户字段",
+        "title": "客户字段管理",
         "src": "/customer/field/list/",
         "pid_id": 1187,
         "sort": 79,
@@ -945,7 +945,7 @@ system_menus = {
         "src": "/customer/follow/field/list/",
         "pid_id": 1187,
         "sort": 83,
-        "status": 1
+        "status": 0
     },
     1206: {
         "id": 1206,
@@ -953,7 +953,7 @@ system_menus = {
         "src": "/customer/order/field/list/",
         "pid_id": 1187,
         "sort": 84,
-        "status": 1
+        "status": 0
     },
     1207: {
         "id": 1207,

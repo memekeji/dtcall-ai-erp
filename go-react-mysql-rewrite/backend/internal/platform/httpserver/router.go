@@ -1,0 +1,392 @@
+package httpserver
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"dtcall-rewrite/backend/internal/modules"
+	"dtcall-rewrite/backend/internal/modules/approvalflow"
+	"dtcall-rewrite/backend/internal/modules/approvalprocess"
+	"dtcall-rewrite/backend/internal/modules/approvalrequest"
+	"dtcall-rewrite/backend/internal/modules/approvaltype"
+	"dtcall-rewrite/backend/internal/modules/common"
+	"dtcall-rewrite/backend/internal/modules/contractcore"
+	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/customerprofile"
+	"dtcall-rewrite/backend/internal/modules/department"
+	"dtcall-rewrite/backend/internal/modules/employee"
+	"dtcall-rewrite/backend/internal/modules/enterprise"
+	"dtcall-rewrite/backend/internal/modules/financecore"
+	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventoryitem"
+	"dtcall-rewrite/backend/internal/modules/inventoryledger"
+	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
+	"dtcall-rewrite/backend/internal/modules/meetingminutes"
+	"dtcall-rewrite/backend/internal/modules/menu"
+	"dtcall-rewrite/backend/internal/modules/messagecore"
+	"dtcall-rewrite/backend/internal/modules/oaschedule"
+	"dtcall-rewrite/backend/internal/modules/operationlog"
+	"dtcall-rewrite/backend/internal/modules/personalcontact"
+	"dtcall-rewrite/backend/internal/modules/personaldashboard"
+	"dtcall-rewrite/backend/internal/modules/personalnote"
+	"dtcall-rewrite/backend/internal/modules/personalnotice"
+	"dtcall-rewrite/backend/internal/modules/personaltask"
+	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/projectcore"
+	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/storageconfig"
+	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/taskcore"
+	"dtcall-rewrite/backend/internal/modules/workrecord"
+	"dtcall-rewrite/backend/internal/modules/workreport"
+)
+
+type RuntimeConfig interface {
+	HTTPAddr() string
+}
+
+type RouterOption func(*routerOptions)
+
+type routerOptions struct {
+	loginSubmitHandler        http.Handler
+	currentUserHandler        http.Handler
+	logoutHandler             http.Handler
+	positionHandler           *position.Handler
+	roleHandler               *role.Handler
+	departmentHandler         *department.Handler
+	employeeHandler           *employee.Handler
+	enterpriseHandler         *enterprise.Handler
+	menuHandler               *menu.Handler
+	operationLogHandler       *operationlog.Handler
+	personalNoteHandler       *personalnote.Handler
+	personalContactHandler    *personalcontact.Handler
+	personalTaskHandler       *personaltask.Handler
+	personalNoticeHandler     *personalnotice.Handler
+	meetingMinutesHandler     *meetingminutes.Handler
+	personalDashboardHandler  *personaldashboard.Handler
+	messageCoreHandler        *messagecore.Handler
+	taskCoreHandler           *taskcore.Handler
+	projectCoreHandler        *projectcore.Handler
+	customerSourceHandler     *customercore.SourceHandler
+	customerGradeHandler      *customercore.GradeHandler
+	customerIntentHandler     *customercore.IntentHandler
+	customerProfileHandler    *customerprofile.Handler
+	oaScheduleHandler         *oaschedule.Handler
+	inventoryCategoryHandler  *inventorycategory.Handler
+	inventoryItemHandler      *inventoryitem.Handler
+	inventoryLedgerHandler    *inventoryledger.Handler
+	inventoryWarehouseHandler *inventorywarehouse.Handler
+	approvalTypeHandler       *approvaltype.Handler
+	approvalFlowHandler       *approvalflow.Handler
+	approvalRequestHandler    *approvalrequest.Handler
+	approvalProcessHandler    *approvalprocess.Handler
+	financeExpenseHandler     *financecore.Handler
+	contractSupplierHandler   *contractcore.Handler
+	inventoryLocationHandler  *inventorylocation.Handler
+	homeHandler               *home.Handler
+	commonHandler             *common.Handler
+	systemConfigHandler       *systemconfig.Handler
+	storageConfigHandler      *storageconfig.Handler
+	workRecordHandler         *workrecord.Handler
+	workReportHandler         *workreport.Handler
+}
+
+func WithLoginSubmitHandler(handler http.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.loginSubmitHandler = handler
+	}
+}
+
+func WithCurrentUserHandler(handler http.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.currentUserHandler = handler
+	}
+}
+
+func WithLogoutHandler(handler http.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.logoutHandler = handler
+	}
+}
+
+func WithPositionHandler(handler position.Handler) RouterOption {
+	return func(options *routerOptions) {
+		options.positionHandler = &handler
+	}
+}
+func WithRoleHandler(handler role.Handler) RouterOption {
+	return func(options *routerOptions) { options.roleHandler = &handler }
+}
+func WithDepartmentHandler(handler department.Handler) RouterOption {
+	return func(options *routerOptions) { options.departmentHandler = &handler }
+}
+func WithEmployeeHandler(handler employee.Handler) RouterOption {
+	return func(options *routerOptions) { options.employeeHandler = &handler }
+}
+func WithEnterpriseHandler(handler enterprise.Handler) RouterOption {
+	return func(options *routerOptions) { options.enterpriseHandler = &handler }
+}
+func WithMenuHandler(handler menu.Handler) RouterOption {
+	return func(options *routerOptions) { options.menuHandler = &handler }
+}
+func WithOperationLogHandler(handler operationlog.Handler) RouterOption {
+	return func(options *routerOptions) { options.operationLogHandler = &handler }
+}
+func WithPersonalNoteHandler(handler personalnote.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalNoteHandler = &handler }
+}
+func WithPersonalContactHandler(handler personalcontact.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalContactHandler = &handler }
+}
+func WithPersonalTaskHandler(handler personaltask.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalTaskHandler = &handler }
+}
+func WithPersonalNoticeHandler(handler personalnotice.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalNoticeHandler = &handler }
+}
+func WithMeetingMinutesHandler(handler meetingminutes.Handler) RouterOption {
+	return func(options *routerOptions) { options.meetingMinutesHandler = &handler }
+}
+func WithPersonalDashboardHandler(handler personaldashboard.Handler) RouterOption {
+	return func(options *routerOptions) { options.personalDashboardHandler = &handler }
+}
+func WithMessageCoreHandler(handler messagecore.Handler) RouterOption {
+	return func(options *routerOptions) { options.messageCoreHandler = &handler }
+}
+func WithTaskCoreHandler(handler taskcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.taskCoreHandler = &handler }
+}
+func WithProjectCoreHandler(handler projectcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.projectCoreHandler = &handler }
+}
+func WithCustomerSourceHandler(handler customercore.SourceHandler) RouterOption {
+	return func(options *routerOptions) { options.customerSourceHandler = &handler }
+}
+func WithCustomerGradeHandler(handler customercore.GradeHandler) RouterOption {
+	return func(options *routerOptions) { options.customerGradeHandler = &handler }
+}
+func WithCustomerIntentHandler(handler customercore.IntentHandler) RouterOption {
+	return func(options *routerOptions) { options.customerIntentHandler = &handler }
+}
+func WithCustomerProfileHandler(handler customerprofile.Handler) RouterOption {
+	return func(options *routerOptions) { options.customerProfileHandler = &handler }
+}
+func WithOAScheduleHandler(handler oaschedule.Handler) RouterOption {
+	return func(options *routerOptions) { options.oaScheduleHandler = &handler }
+}
+func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
+}
+func WithInventoryItemHandler(handler inventoryitem.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryItemHandler = &handler }
+}
+func WithInventoryLedgerHandler(handler inventoryledger.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryLedgerHandler = &handler }
+}
+func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
+}
+func WithApprovalTypeHandler(handler approvaltype.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalTypeHandler = &handler }
+}
+func WithApprovalFlowHandler(handler approvalflow.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalFlowHandler = &handler }
+}
+func WithApprovalRequestHandler(handler approvalrequest.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalRequestHandler = &handler }
+}
+func WithApprovalProcessHandler(handler approvalprocess.Handler) RouterOption {
+	return func(options *routerOptions) { options.approvalProcessHandler = &handler }
+}
+func WithFinanceExpenseHandler(handler financecore.Handler) RouterOption {
+	return func(options *routerOptions) { options.financeExpenseHandler = &handler }
+}
+func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.contractSupplierHandler = &handler }
+}
+func WithInventoryLocationHandler(handler inventorylocation.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryLocationHandler = &handler }
+}
+func WithHomeHandler(handler home.Handler) RouterOption {
+	return func(options *routerOptions) { options.homeHandler = &handler }
+}
+func WithCommonHandler(handler common.Handler) RouterOption {
+	return func(options *routerOptions) { options.commonHandler = &handler }
+}
+func WithSystemConfigHandler(handler systemconfig.Handler) RouterOption {
+	return func(options *routerOptions) { options.systemConfigHandler = &handler }
+}
+func WithStorageConfigHandler(handler storageconfig.Handler) RouterOption {
+	return func(o *routerOptions) { o.storageConfigHandler = &handler }
+}
+func WithWorkRecordHandler(handler workrecord.Handler) RouterOption {
+	return func(options *routerOptions) { options.workRecordHandler = &handler }
+}
+func WithWorkReportHandler(handler workreport.Handler) RouterOption {
+	return func(options *routerOptions) { options.workReportHandler = &handler }
+}
+
+func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
+	options := routerOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"name":     "dtcall-go-react-mysql-rewrite",
+			"status":   "bootstrap",
+			"httpAddr": cfg.HTTPAddr(),
+		})
+	})
+
+	mux.HandleFunc("GET /api/modules", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, modules.Manifest())
+	})
+
+	if options.loginSubmitHandler != nil {
+		mux.Handle("POST /user/login-submit/", options.loginSubmitHandler)
+		mux.Handle("GET /user/login-submit/", options.loginSubmitHandler)
+	}
+	if options.currentUserHandler != nil {
+		mux.Handle("GET /api/auth/current-user", options.currentUserHandler)
+	}
+	if options.logoutHandler != nil {
+		mux.Handle("GET /logout/", options.logoutHandler)
+		mux.Handle("GET /user/logout/", options.logoutHandler)
+	}
+	if options.positionHandler != nil {
+		options.positionHandler.Register(mux)
+	}
+	if options.roleHandler != nil {
+		options.roleHandler.Register(mux)
+	}
+	if options.departmentHandler != nil {
+		options.departmentHandler.Register(mux)
+	}
+	if options.employeeHandler != nil {
+		options.employeeHandler.Register(mux)
+	}
+	if options.enterpriseHandler != nil {
+		options.enterpriseHandler.Register(mux)
+	}
+	if options.menuHandler != nil {
+		options.menuHandler.Register(mux)
+	}
+	if options.operationLogHandler != nil {
+		options.operationLogHandler.Register(mux)
+	}
+	if options.personalNoteHandler != nil {
+		options.personalNoteHandler.Register(mux)
+	}
+	if options.personalContactHandler != nil {
+		options.personalContactHandler.Register(mux)
+	}
+	if options.personalTaskHandler != nil {
+		options.personalTaskHandler.Register(mux)
+	}
+	if options.personalNoticeHandler != nil {
+		options.personalNoticeHandler.Register(mux)
+	}
+	if options.meetingMinutesHandler != nil {
+		options.meetingMinutesHandler.Register(mux)
+	}
+	if options.personalDashboardHandler != nil {
+		options.personalDashboardHandler.Register(mux)
+	}
+	if options.messageCoreHandler != nil {
+		options.messageCoreHandler.Register(mux)
+	}
+	if options.taskCoreHandler != nil {
+		options.taskCoreHandler.Register(mux)
+	}
+	if options.projectCoreHandler != nil {
+		options.projectCoreHandler.Register(mux)
+	}
+	if options.customerSourceHandler != nil {
+		options.customerSourceHandler.Register(mux)
+	}
+	if options.customerGradeHandler != nil {
+		options.customerGradeHandler.Register(mux)
+	}
+	if options.customerIntentHandler != nil {
+		options.customerIntentHandler.Register(mux)
+	}
+	if options.customerProfileHandler != nil {
+		options.customerProfileHandler.Register(mux)
+	}
+	if options.oaScheduleHandler != nil {
+		options.oaScheduleHandler.Register(mux)
+	}
+	if options.inventoryCategoryHandler != nil {
+		options.inventoryCategoryHandler.Register(mux)
+	}
+	if options.inventoryItemHandler != nil {
+		options.inventoryItemHandler.Register(mux)
+	}
+	if options.inventoryLedgerHandler != nil {
+		options.inventoryLedgerHandler.Register(mux)
+	}
+	if options.inventoryWarehouseHandler != nil {
+		options.inventoryWarehouseHandler.Register(mux)
+	}
+	if options.approvalTypeHandler != nil {
+		options.approvalTypeHandler.Register(mux)
+	}
+	if options.approvalFlowHandler != nil {
+		options.approvalFlowHandler.Register(mux)
+	}
+	if options.approvalRequestHandler != nil {
+		options.approvalRequestHandler.Register(mux)
+	}
+	if options.approvalProcessHandler != nil {
+		options.approvalProcessHandler.Register(mux)
+	}
+	if options.financeExpenseHandler != nil {
+		options.financeExpenseHandler.Register(mux)
+	}
+	if options.contractSupplierHandler != nil {
+		options.contractSupplierHandler.Register(mux)
+	}
+	if options.inventoryLocationHandler != nil {
+		options.inventoryLocationHandler.Register(mux)
+	}
+	if options.homeHandler != nil {
+		options.homeHandler.Register(mux)
+	}
+	if options.commonHandler != nil {
+		options.commonHandler.Register(mux)
+	}
+	if options.systemConfigHandler != nil {
+		options.systemConfigHandler.Register(mux)
+	}
+	if options.storageConfigHandler != nil {
+		options.storageConfigHandler.Register(mux)
+	}
+	if options.workRecordHandler != nil {
+		options.workRecordHandler.Register(mux)
+	}
+	if options.workReportHandler != nil {
+		options.workReportHandler.Register(mux)
+	}
+
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}

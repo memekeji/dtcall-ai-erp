@@ -1,0 +1,651 @@
+{% extends "home/base.html" %}
+{% load static %}
+
+{% block content %}
+<style>
+    .field-management-page {
+        padding: 16px 18px 24px;
+    }
+    .field-management-hero {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px;
+        margin-bottom: 16px;
+        padding: 18px 20px;
+        border: 1px solid #e8edf5;
+        border-radius: 8px;
+        background: #fff;
+    }
+    .field-management-hero__eyebrow {
+        margin-bottom: 8px;
+        color: #7a8699;
+        font-size: 12px;
+        line-height: 1;
+    }
+    .field-management-hero__title {
+        margin: 0;
+        color: #1f2d3d;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+    .field-management-hero__desc {
+        margin: 10px 0 0;
+        color: #5f6b7a;
+        font-size: 13px;
+        line-height: 1.7;
+    }
+    .field-management-summary {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+    }
+    .field-summary-card {
+        padding: 16px 18px;
+        border: 1px solid #e8edf5;
+        border-radius: 8px;
+        background: #fff;
+    }
+    .field-summary-card__label {
+        color: #7a8699;
+        font-size: 12px;
+        line-height: 1;
+    }
+    .field-summary-card__value {
+        margin-top: 10px;
+        color: #1f2d3d;
+        font-size: 26px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    .field-summary-card__note {
+        margin-top: 8px;
+        color: #7a8699;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+    .field-management-card {
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    .field-management-card .layui-card-body {
+        padding: 0;
+    }
+    .field-management-tabs {
+        margin: 0;
+    }
+    .field-management-tabs .layui-tab-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 60px;
+        padding: 0 18px;
+        border-bottom: 1px solid #eef2f7;
+        background: #fff;
+    }
+    .field-management-tabs .layui-tab-title li {
+        min-width: 136px;
+        padding: 0 16px;
+        border-radius: 8px 8px 0 0;
+        color: #526071;
+        font-size: 14px;
+        line-height: 60px;
+        text-align: left;
+    }
+    .field-management-tabs .layui-tab-title .layui-this {
+        color: #1f2d3d;
+        background: #f5f8fd;
+    }
+    .field-management-tabs .layui-tab-title .layui-this:after {
+        border-bottom-color: #4b7bec;
+    }
+    .field-tab-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        height: 20px;
+        margin-left: 8px;
+        padding: 0 8px;
+        border-radius: 999px;
+        background: #edf3ff;
+        color: #3b73e8;
+        font-size: 12px;
+        line-height: 20px;
+    }
+    .field-management-tabs .layui-tab-content {
+        padding: 0;
+    }
+    .field-workspace {
+        padding: 18px;
+        background: #f7f9fc;
+    }
+    .field-panel {
+        border: 1px solid #e8edf5;
+        border-radius: 8px;
+        background: #fff;
+    }
+    .field-panel__header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 18px 18px 14px;
+        border-bottom: 1px solid #eef2f7;
+    }
+    .field-panel__title {
+        margin: 0;
+        color: #1f2d3d;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.4;
+    }
+    .field-panel__meta {
+        margin: 6px 0 0;
+        color: #7a8699;
+        font-size: 12px;
+        line-height: 1.6;
+    }
+    .field-panel__actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+    .field-panel__body {
+        padding: 16px 18px 18px;
+    }
+    .field-search-form {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 16px;
+    }
+    .field-search-form .layui-input-inline {
+        width: 280px;
+        margin: 0;
+    }
+    .field-search-form .layui-btn {
+        height: 36px;
+        line-height: 36px;
+    }
+    .field-search-form .layui-input {
+        height: 36px;
+    }
+    .field-table-note {
+        margin-bottom: 14px;
+        color: #7a8699;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+    .field-management-page .layui-table-view {
+        margin: 0;
+        border-radius: 8px;
+    }
+    .field-management-page .layui-table-tool-temp {
+        padding-right: 0;
+    }
+    .field-management-page .layui-btn + .layui-btn {
+        margin-left: 0;
+    }
+    .field-management-page .layui-btn-group .layui-btn {
+        margin-left: -1px;
+    }
+    @media (max-width: 1280px) {
+        .field-management-summary {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    @media (max-width: 768px) {
+        .field-management-page {
+            padding: 12px;
+        }
+        .field-management-hero,
+        .field-panel__header {
+            flex-direction: column;
+        }
+        .field-management-summary {
+            grid-template-columns: 1fr;
+        }
+        .field-search-form .layui-input-inline {
+            width: 100%;
+        }
+        .field-management-tabs .layui-tab-title {
+            overflow-x: auto;
+            overflow-y: hidden;
+            white-space: nowrap;
+        }
+    }
+</style>
+
+<div class="layui-fluid field-management-page">
+    <div class="field-management-hero">
+        <div>
+            <div class="field-management-hero__eyebrow">客户管理 / 字段配置</div>
+            <h2 class="field-management-hero__title">客户字段管理</h2>
+            <p class="field-management-hero__desc">统一维护客户、跟进记录、订单三类自定义字段。旧菜单入口已归并，字段模型、表单弹窗、同步能力保持原有链路。</p>
+        </div>
+    </div>
+
+    <div class="field-management-summary">
+        {% for card in summary_cards %}
+        <div class="field-summary-card">
+            <div class="field-summary-card__label">{{ card.label }}</div>
+            <div class="field-summary-card__value">{{ card.value }}</div>
+            <div class="field-summary-card__note">{{ card.note }}</div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="layui-card field-management-card">
+        <div class="layui-card-body">
+            <div class="layui-tab layui-tab-brief field-management-tabs" lay-filter="customerFieldTabs">
+                <ul class="layui-tab-title">
+                    {% for tab in tabs %}
+                    <li class="{% if tab.key == active_tab %}layui-this{% endif %}" data-tab="{{ tab.key }}">
+                        {{ tab.title }}
+                        <span class="field-tab-count">{{ tab.total }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                <div class="layui-tab-content">
+                    {% for tab in tabs %}
+                    <div class="layui-tab-item {% if tab.key == active_tab %}layui-show{% endif %}">
+                        <div class="field-workspace">
+                            <div class="field-panel">
+                                <div class="field-panel__header">
+                                    <div>
+                                        <h3 class="field-panel__title">{{ tab.title }}</h3>
+                                        <p class="field-panel__meta">共 {{ tab.total }} 个字段，当前启用 {{ tab.active }} 个。</p>
+                                    </div>
+                                    <div class="field-panel__actions">
+                                        {% if tab.can_add %}
+                                        <button type="button" class="layui-btn layui-btn-sm" data-add-tab="{{ tab.key }}">
+                                            <i class="layui-icon layui-icon-add-1"></i>新增字段
+                                        </button>
+                                        {% endif %}
+                                        {% if tab.key == 'follow' or tab.key == 'order' %}
+                                        <button type="button" class="layui-btn layui-btn-primary layui-btn-sm" data-sync-tab="{{ tab.key }}">
+                                            <i class="layui-icon layui-icon-refresh-3"></i>同步字段值
+                                        </button>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                <div class="field-panel__body">
+                                    <form class="layui-form field-search-form" data-search-form="{{ tab.key }}">
+                                        {% csrf_token %}
+                                        <div class="layui-input-inline">
+                                            <input type="text" name="search" placeholder="搜索字段名称或字段标识" autocomplete="off" class="layui-input">
+                                        </div>
+                                        <button type="submit" class="layui-btn layui-btn-sm">
+                                            <i class="layui-icon layui-icon-search"></i>搜索
+                                        </button>
+                                    </form>
+                                    <div class="field-table-note">
+                                        {% if tab.key == 'customer' %}
+                                        支持独立字段、字段关联、计算规则与公式配置。
+                                        {% elif tab.key == 'follow' %}
+                                        用于统一维护跟进记录扩展字段，并支持同步历史跟进记录字段值。
+                                        {% else %}
+                                        用于统一维护订单扩展字段，并支持统计字段与历史订单字段值同步。
+                                        {% endif %}
+                                    </div>
+                                    <table class="layui-hide" id="{{ tab.key }}FieldTable" lay-filter="{{ tab.key }}FieldTable"></table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="text/html" id="customerFieldBar">
+    <div class="layui-btn-group">
+        <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
+        <a class="layui-btn layui-btn-xs" lay-event="toggle">状态</a>
+        <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
+    </div>
+</script>
+
+<script type="text/html" id="standardFieldBar">
+    <div class="layui-btn-group">
+        <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
+        <a class="layui-btn layui-btn-xs" lay-event="toggle">状态</a>
+        <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
+    </div>
+</script>
+
+<script src="{% static 'js/common.js' %}"></script>
+<script>
+layui.use(['table', 'layer', 'jquery', 'element'], function() {
+    var table = layui.table;
+    var layer = layui.layer;
+    var $ = layui.jquery;
+    var element = layui.element;
+    var common = window.DTCallCommon || {};
+    var escapeHtml = common.escapeHtml || function(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    };
+    var openRightPopup = common.openRightPopup || function(layerInstance, title, url, options) {
+        options = options || {};
+        return layerInstance.open({
+            type: 2,
+            title: title,
+            area: [options.width || '80%', options.height || '100%'],
+            content: url,
+            end: options.onClose
+        });
+    };
+
+    var activeTab = '{{ active_tab }}';
+    var tableInitialized = {};
+    var configByTab = {
+        customer: {
+            tableId: 'customerFieldTable',
+            filter: 'customerFieldTable',
+            listUrl: '{% url "customer:customer_field_list_data" %}',
+            addUrl: '{% url "customer:customer_field_form" %}',
+            editUrl: '{% url "customer:customer_field_form_edit" 0 %}',
+            toggleUrl: '{% url "customer:customer_field_toggle" 0 %}',
+            deleteUrl: '{% url "customer:customer_field_delete" 0 %}',
+            addTitle: '新增客户字段',
+            editTitle: '编辑客户字段',
+            toolbar: '#customerFieldBar',
+            noneText: '暂无客户字段',
+            columns: [[
+                {field: 'id', title: 'ID', width: 80},
+                {field: 'name', title: '字段名称', minWidth: 180},
+                {field: 'field_name', title: '字段标识', minWidth: 190},
+                {field: 'field_type_display', title: '字段类型', width: 120, templet: function(d) {
+                    return escapeHtml(d.field_type_display || '');
+                }},
+                {field: 'relation_type_display', title: '关联配置', minWidth: 260, templet: function(d) {
+                    if (!d.relation_enabled) {
+                        return '<span style="color:#98a2b3;">独立字段</span>';
+                    }
+                    var relatedName = escapeHtml(d.related_field_name || '未选择');
+                    var relationType = escapeHtml(d.relation_type_display || '');
+                    if (d.relation_type === 'calculate' && d.calculation_type_display) {
+                        var detail = relationType + ' / ' + escapeHtml(d.calculation_type_display);
+                        if (d.calculation_type === 'formula' && d.formula_expression) {
+                            return '<span class="layui-badge-rim" style="margin-right:6px;">公式</span>' +
+                                detail +
+                                '<div style="margin-top:6px;color:#667085;white-space:normal;line-height:1.6;">' + escapeHtml(d.formula_expression) + '</div>';
+                        }
+                        return '<span class="layui-badge-rim" style="margin-right:6px;">' + relatedName + '</span>' + detail;
+                    }
+                    return '<span class="layui-badge-rim" style="margin-right:6px;">' + relatedName + '</span>' + relationType;
+                }},
+                {field: 'sort', title: '排序', width: 90},
+                {field: 'status', title: '状态', width: 100, templet: function(d) {
+                    return d.status ? '<span class="layui-badge layui-bg-green">启用</span>' : '<span class="layui-badge">禁用</span>';
+                }},
+                {field: 'create_time', title: '创建时间', width: 170},
+                {title: '操作', width: 170, fixed: 'right', align: 'center', toolbar: '#customerFieldBar'}
+            ]]
+        },
+        follow: {
+            tableId: 'followFieldTable',
+            filter: 'followFieldTable',
+            listUrl: '{% url "customer:follow_field_list_data" %}',
+            addUrl: '{% url "customer:follow_field_form" %}',
+            editUrl: '{% url "customer:follow_field_form_edit" 0 %}',
+            toggleUrl: '{% url "customer:follow_field_toggle" 0 %}',
+            deleteUrl: '{% url "customer:follow_field_delete" 0 %}',
+            syncUrl: '{% url "customer:follow_field_sync" %}',
+            addTitle: '新增跟进字段',
+            editTitle: '编辑跟进字段',
+            toolbar: '#standardFieldBar',
+            noneText: '暂无跟进字段',
+            columns: [[
+                {field: 'id', title: 'ID', width: 80},
+                {field: 'name', title: '字段名称', minWidth: 180},
+                {field: 'field_name', title: '字段标识', minWidth: 180},
+                {field: 'field_type', title: '字段类型', width: 140, templet: function(d) {
+                    return escapeHtml(d.get_field_type_display || d.field_type || '');
+                }},
+                {field: 'is_required', title: '必填', width: 100, templet: function(d) {
+                    return d.is_required ? '<span class="layui-badge layui-bg-red">必填</span>' : '<span class="layui-badge layui-bg-gray">可选</span>';
+                }},
+                {field: 'sort_order', title: '排序', width: 90},
+                {field: 'is_active', title: '状态', width: 100, templet: function(d) {
+                    return d.is_active ? '<span class="layui-badge layui-bg-green">启用</span>' : '<span class="layui-badge">禁用</span>';
+                }},
+                {field: 'created_at', title: '创建时间', width: 170},
+                {title: '操作', width: 170, fixed: 'right', align: 'center', toolbar: '#standardFieldBar'}
+            ]]
+        },
+        order: {
+            tableId: 'orderFieldTable',
+            filter: 'orderFieldTable',
+            listUrl: '{% url "customer:order_field_list_data" %}',
+            addUrl: '{% url "customer:order_field_form" %}',
+            editUrl: '{% url "customer:order_field_form_edit" 0 %}',
+            toggleUrl: '{% url "customer:order_field_toggle" 0 %}',
+            deleteUrl: '{% url "customer:order_field_delete" 0 %}',
+            syncUrl: '{% url "customer:order_field_sync" %}',
+            addTitle: '新增订单字段',
+            editTitle: '编辑订单字段',
+            toolbar: '#standardFieldBar',
+            noneText: '暂无订单字段',
+            columns: [[
+                {field: 'id', title: 'ID', width: 80},
+                {field: 'name', title: '字段名称', minWidth: 180},
+                {field: 'field_name', title: '字段标识', minWidth: 180},
+                {field: 'field_type', title: '字段类型', width: 140, templet: function(d) {
+                    return escapeHtml(d.get_field_type_display || d.field_type || '');
+                }},
+                {field: 'is_required', title: '必填', width: 100, templet: function(d) {
+                    return d.is_required ? '<span class="layui-badge layui-bg-red">必填</span>' : '<span class="layui-badge layui-bg-gray">可选</span>';
+                }},
+                {field: 'is_summary', title: '统计字段', width: 110, templet: function(d) {
+                    return d.is_summary ? '<span class="layui-badge layui-bg-blue">统计</span>' : '<span class="layui-badge layui-bg-gray">普通</span>';
+                }},
+                {field: 'sort_order', title: '排序', width: 90},
+                {field: 'is_active', title: '状态', width: 100, templet: function(d) {
+                    return d.is_active ? '<span class="layui-badge layui-bg-green">启用</span>' : '<span class="layui-badge">禁用</span>';
+                }},
+                {title: '操作', width: 170, fixed: 'right', align: 'center', toolbar: '#standardFieldBar'}
+            ]]
+        }
+    };
+
+    function getCsrfToken(tabKey) {
+        var tokenInput = $('[data-search-form="' + tabKey + '"]').find('[name=csrfmiddlewaretoken]');
+        return tokenInput.length ? tokenInput.val() : '';
+    }
+
+    function formatUrl(template, id) {
+        return template.replace('0', String(id));
+    }
+
+    function renderTable(tabKey) {
+        var config = configByTab[tabKey];
+        if (!config) {
+            return;
+        }
+        if (tableInitialized[tabKey]) {
+            setTimeout(function() {
+                table.resize(config.tableId);
+            }, 0);
+            return;
+        }
+        table.render({
+            elem: '#' + config.tableId,
+            id: config.tableId,
+            url: config.listUrl,
+            page: true,
+            limit: 20,
+            limits: [10, 20, 50, 100],
+            cols: config.columns,
+            text: {
+                none: config.noneText
+            },
+            parseData: function(res) {
+                return {
+                    code: res.code,
+                    msg: res.msg,
+                    count: res.count,
+                    data: res.data
+                };
+            }
+        });
+        tableInitialized[tabKey] = true;
+    }
+
+    function updateTabQuery(tabKey) {
+        var currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set('tab', tabKey);
+        window.history.replaceState({}, '', currentUrl.toString());
+    }
+
+    function refreshTable(tabKey, resetPage) {
+        var config = configByTab[tabKey];
+        if (!config) {
+            return;
+        }
+        var options = {};
+        if (resetPage) {
+            options.page = {curr: 1};
+        }
+        table.reload(config.tableId, options);
+    }
+
+    function openFieldPopup(tabKey, title, url) {
+        openRightPopup(layer, title, url, {
+            onClose: function() {
+                refreshTable(tabKey);
+            }
+        });
+    }
+
+    function handleToggle(tabKey, id) {
+        var config = configByTab[tabKey];
+        $.post(formatUrl(config.toggleUrl, id), {
+            csrfmiddlewaretoken: getCsrfToken(tabKey)
+        }, function(res) {
+            if (res.code === 0) {
+                layer.msg(res.msg || '操作成功');
+                refreshTable(tabKey);
+                return;
+            }
+            layer.msg(res.msg || '操作失败');
+        }).fail(function() {
+            layer.msg('网络错误或服务器异常');
+        });
+    }
+
+    function handleDelete(tabKey, id) {
+        var config = configByTab[tabKey];
+        layer.confirm('确定删除该字段吗？', function(index) {
+            $.post(formatUrl(config.deleteUrl, id), {
+                csrfmiddlewaretoken: getCsrfToken(tabKey)
+            }, function(res) {
+                if (res.code === 0 || res.success) {
+                    layer.msg(res.msg || '删除成功');
+                    refreshTable(tabKey, true);
+                    return;
+                }
+                layer.msg(res.msg || res.message || '删除失败');
+            }).fail(function() {
+                layer.msg('网络错误或服务器异常');
+            });
+            layer.close(index);
+        });
+    }
+
+    function handleSync(tabKey) {
+        var config = configByTab[tabKey];
+        if (!config || !config.syncUrl) {
+            return;
+        }
+        layer.confirm('同步会为历史数据补齐当前启用字段，是否继续？', function(index) {
+            $.post(config.syncUrl, {
+                csrfmiddlewaretoken: getCsrfToken(tabKey)
+            }, function(res) {
+                var isSuccess = res.code === 0 || res.status === 'success';
+                if (isSuccess) {
+                    layer.msg(res.msg || res.message || '同步成功');
+                    refreshTable(tabKey);
+                    return;
+                }
+                layer.msg(res.msg || res.message || '同步失败');
+            }).fail(function() {
+                layer.msg('网络错误或服务器异常');
+            });
+            layer.close(index);
+        });
+    }
+
+    function bindSearchForms() {
+        $('[data-search-form]').on('submit', function(event) {
+            event.preventDefault();
+            var tabKey = $(this).data('search-form');
+            var config = configByTab[tabKey];
+            renderTable(tabKey);
+            table.reload(config.tableId, {
+                where: {
+                    search: $(this).find('[name=search]').val()
+                },
+                page: {curr: 1}
+            });
+        });
+    }
+
+    function bindActionButtons() {
+        $('[data-add-tab]').on('click', function() {
+            var tabKey = $(this).data('add-tab');
+            var config = configByTab[tabKey];
+            openFieldPopup(tabKey, config.addTitle, config.addUrl);
+        });
+        $('[data-sync-tab]').on('click', function() {
+            handleSync($(this).data('sync-tab'));
+        });
+    }
+
+    function bindTableTools() {
+        ['customer', 'follow', 'order'].forEach(function(tabKey) {
+            var config = configByTab[tabKey];
+            table.on('tool(' + config.filter + ')', function(obj) {
+                var data = obj.data;
+                if (obj.event === 'edit') {
+                    openFieldPopup(tabKey, config.editTitle, formatUrl(config.editUrl, data.id));
+                    return;
+                }
+                if (obj.event === 'toggle') {
+                    handleToggle(tabKey, data.id);
+                    return;
+                }
+                if (obj.event === 'delete') {
+                    handleDelete(tabKey, data.id);
+                }
+            });
+        });
+    }
+
+    element.on('tab(customerFieldTabs)', function() {
+        var tabKey = $(this).data('tab');
+        activeTab = tabKey;
+        renderTable(tabKey);
+        updateTabQuery(tabKey);
+    });
+
+    bindSearchForms();
+    bindActionButtons();
+    bindTableTools();
+    renderTable(activeTab);
+});
+</script>
+{% endblock %}

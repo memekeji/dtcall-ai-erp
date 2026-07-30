@@ -1,0 +1,80 @@
+import type { ReactNode } from "react";
+import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Users, Workflow } from "lucide-react";
+
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "inventory-balances" | "inventory-transactions" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+
+interface AppShellProps {
+  children: ReactNode;
+  page: AppPage;
+  onNavigate: (page: AppPage) => void;
+}
+
+const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = [
+  { page: "home", label: "运行总览", icon: Gauge },
+  { page: "employee", label: "员工", icon: Users },
+  { page: "department", label: "部门", icon: Building2 },
+  { page: "position", label: "岗位", icon: BriefcaseBusiness },
+  { page: "role", label: "角色与权限", icon: ShieldCheck },
+  { page: "storage", label: "存储配置", icon: Database },
+  { page: "enterprise", label: "企业信息", icon: Factory },
+  { page: "personal-dashboard", label: "我的工作台", icon: Gauge },
+  { page: "work-calendar", label: "工作日历", icon: CalendarDays },
+  { page: "messages", label: "站内消息", icon: Bell },
+  { page: "tasks", label: "任务与工时", icon: ListChecks },
+  { page: "projects", label: "项目管理", icon: BriefcaseBusiness },
+  { page: "contracts", label: "销售合同", icon: FileText },
+  { page: "inventory-balances", label: "库存查询", icon: Boxes },
+  { page: "inventory-transactions", label: "库存流水", icon: Boxes },
+  { page: "customer-sources", label: "客户来源", icon: ContactRound },
+  { page: "customer-grades", label: "客户等级", icon: Tags },
+  { page: "customer-intents", label: "客户意向", icon: Tags },
+  { page: "customers", label: "客户档案", icon: ContactRound },
+  { page: "oa-schedules", label: "工作日程", icon: CalendarDays },
+  { page: "inventory-categories", label: "库存类别", icon: Boxes },
+  { page: "inventory-warehouses", label: "仓库管理", icon: Boxes },
+  { page: "inventory-locations", label: "库位管理", icon: Boxes },
+  { page: "inventory-items", label: "物料管理", icon: Boxes },
+  { page: "approval-types", label: "审批类型", icon: Workflow },
+  { page: "approval-flows", label: "审批流程", icon: Workflow },
+  { page: "approval-requests", label: "我的审批", icon: ClipboardCheck },
+  { page: "approval-pending", label: "待我审批", icon: ClipboardCheck },
+  { page: "expenses", label: "报销申请", icon: FileText },
+  { page: "suppliers", label: "供应商", icon: ContactRound },
+  { page: "personal-notes", label: "个人笔记", icon: NotebookPen },
+  { page: "personal-tasks", label: "个人任务", icon: ClipboardCheck },
+  { page: "personal-contacts", label: "个人通讯录", icon: ContactRound },
+  { page: "work-records", label: "工作记录", icon: Workflow },
+  { page: "work-reports", label: "工作汇报", icon: ClipboardCheck },
+  { page: "personal-notices", label: "公告通知", icon: Bell },
+  { page: "company-news", label: "公司新闻", icon: Newspaper },
+  { page: "meeting-minutes", label: "会议纪要", icon: FileText },
+];
+
+export function AppShell({ children, page, onNavigate }: AppShellProps) {
+  return (
+    <div className="app-shell">
+      <aside className="app-sidebar">
+        <div className="app-brand">
+          <Boxes size={20} aria-hidden="true" />
+          <span>DT 管理台</span>
+        </div>
+        <nav className="app-nav" aria-label="主导航">
+          {navigation.map(({ page: target, label, icon: Icon }) => (
+            <button key={target} type="button" aria-current={page === target ? "page" : undefined} onClick={() => onNavigate(target)} title={label}>
+              <Icon size={16} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <main className="app-main">
+        <header className="app-topbar">
+          <strong>{navigation.find((item) => item.page === page)?.label}</strong>
+          <span className="environment"><BadgeCheck size={15} aria-hidden="true" /> 重构环境</span>
+        </header>
+        <section className="app-content">{children}</section>
+      </main>
+    </div>
+  );
+}
+

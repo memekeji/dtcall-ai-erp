@@ -54,7 +54,6 @@ test_*.py
 tests/
 *.sqlite3
 .playwright-cli/
-
 # Temporary files
 *.tmp
 *.temp
@@ -122,6 +121,7 @@ docs/
 
 # Codex / local temp artifacts
 .agents/
+.playwright-cli/
 runtime/
 .codex-*.png
 output/

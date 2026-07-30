@@ -17,11 +17,12 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.db import models, transaction
 from django.db.models import Prefetch, Q, Count
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
-from django.shortcuts import render, get_object_or_404
-from django.urls import reverse_lazy
+from django.shortcuts import render, get_object_or_404, redirect
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
@@ -3424,7 +3425,7 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
     redirect_field_name = 'next'
     model = CustomerOrder
     template_name = 'customer/order/edit.html'
-    fields = ['customer', 'order_number', 'product_name', 'amount', 'order_date', 'status', 'description', 'remark']
+    fields = ['product_name', 'amount', 'order_date', 'status', 'description', 'remark']
     context_object_name = 'order'
     success_url = reverse_lazy('customer:customer_order_list')
     
@@ -3439,40 +3440,50 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
             context['custom_field_values'][custom_value.field_id] = custom_value.value
         return context
     
-    def post(self, request, *args, **kwargs):
-        # 获取订单对象
-        self.object = self.get_object()
-        
-        # 使用父类的post方法处理常规字段
-        response = super().post(request, *args, **kwargs)
-        
-        # 处理自定义字段值
-        from apps.customer.models import OrderField
+    def form_valid(self, form):
+        with transaction.atomic():
+            self.object = form.save()
+            self._replace_custom_field_values()
+
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'status': 'success',
+                'message': '订单已保存',
+                'data': {'id': self.object.id},
+            })
+        return HttpResponseRedirect(self.get_success_url())
+
+    def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            errors = [
+                message
+                for messages in form.errors.values()
+                for message in messages
+            ]
+            return JsonResponse({
+                'status': 'error',
+                'message': errors[0] if errors else '订单信息校验失败',
+                'errors': form.errors,
+            }, status=400)
+        return super().form_invalid(form)
+
+    def _replace_custom_field_values(self):
         order_fields = OrderField.objects.filter(is_active=True)
-        
-        # 删除现有的自定义字段值
         self.object.custom_fields.all().delete()
-        
-        # 添加新的自定义字段值
         for field in order_fields:
             field_key = f'custom_field_{field.id}'
-            if field_key in request.POST:
-                # 对于复选框类型，值可能是列表
+            if field_key in self.request.POST:
                 if field.field_type == 'checkbox':
-                    values = request.POST.getlist(field_key)
+                    values = self.request.POST.getlist(field_key)
                     value = ','.join(values)
                 else:
-                    value = request.POST.get(field_key)
-                
+                    value = self.request.POST.get(field_key)
                 if value:
-                    # 保存自定义字段值
                     CustomerOrderCustomFieldValue.objects.create(
                         order=self.object,
                         field=field,
                         value=value
                     )
-        
-        return response
 
 class CustomerOrderDeleteView(LoginRequiredMixin, DeleteView):
     """删除客户订单视图"""
@@ -5602,7 +5613,14 @@ class SpiderTaskStopView(LoginRequiredMixin, View):
 @login_required
 def customer_field_page(request):
     """客户字段页面"""
-    return render(request, 'customer/customer_field_list.html')
+    return redirect('customer:customer_field_list')
+
+
+customer_field_page.permission_required = (
+    'user.view_customer_field',
+    'user.view_follow_field',
+    'user.view_order_field',
+)
 
 
 @login_required
@@ -6808,14 +6826,106 @@ def customer_intent_batch_update_sort(request):
         return JsonResponse({'code': 1, 'msg': f'批量排序更新失败: {str(e)}'})
 
 
+CUSTOMER_FIELD_TAB_DEFINITIONS = (
+    {
+        'key': 'customer',
+        'title': '客户字段',
+        'view_perm': 'user.view_customer_field',
+        'add_perm': 'user.add_customer_field',
+    },
+    {
+        'key': 'follow',
+        'title': '跟进字段',
+        'view_perm': 'user.view_follow_field',
+        'add_perm': 'user.add_follow_field',
+    },
+    {
+        'key': 'order',
+        'title': '订单字段',
+        'view_perm': 'user.view_order_field',
+        'add_perm': 'user.add_order_field',
+    },
+)
+
+
+def _get_customer_field_management_tab_key(requested_tab, visible_tabs):
+    visible_keys = [tab['key'] for tab in visible_tabs]
+    if requested_tab in visible_keys:
+        return requested_tab
+    return visible_keys[0] if visible_keys else 'customer'
+
+
+def _build_customer_field_management_context(request, requested_tab='customer'):
+    tab_counts = {
+        'customer': {
+            'total': CustomerField.objects.filter(delete_time=0).count(),
+            'active': CustomerField.objects.filter(delete_time=0, status=1).count(),
+        },
+        'follow': {
+            'total': FollowField.objects.count(),
+            'active': FollowField.objects.filter(is_active=True).count(),
+        },
+        'order': {
+            'total': OrderField.objects.count(),
+            'active': OrderField.objects.filter(is_active=True).count(),
+        },
+    }
+    order_summary_count = OrderField.objects.filter(is_summary=True).count()
+
+    tabs = []
+    for definition in CUSTOMER_FIELD_TAB_DEFINITIONS:
+        if request.user.is_superuser or request.user.has_perm(definition['view_perm']):
+            tab_context = definition.copy()
+            tab_context.update(tab_counts[definition['key']])
+            tab_context['can_add'] = request.user.is_superuser or request.user.has_perm(definition['add_perm'])
+            tabs.append(tab_context)
+
+    if not tabs:
+        raise PermissionDenied('您没有权限访问客户字段管理')
+
+    active_tab = _get_customer_field_management_tab_key(requested_tab, tabs)
+
+    return {
+        'page_title': '客户字段管理',
+        'tabs': tabs,
+        'active_tab': active_tab,
+        'summary_cards': [
+            {
+                'label': '客户字段',
+                'value': tab_counts['customer']['total'],
+                'note': f"启用 {tab_counts['customer']['active']}",
+            },
+            {
+                'label': '跟进字段',
+                'value': tab_counts['follow']['total'],
+                'note': f"启用 {tab_counts['follow']['active']}",
+            },
+            {
+                'label': '订单字段',
+                'value': tab_counts['order']['total'],
+                'note': f"启用 {tab_counts['order']['active']}",
+            },
+            {
+                'label': '统计字段',
+                'value': order_summary_count,
+                'note': '订单字段汇总项',
+            },
+        ],
+    }
+
+
 @login_required
 def customer_field_list(request):
-    return generic_list_view(
-        request,
-        CustomerField,
-        'customer/customer_field_list.html',
-        search_fields=['name', 'field_name']
-    )
+    requested_tab = request.GET.get('tab', 'customer')
+    context = _build_customer_field_management_context(request, requested_tab=requested_tab)
+    return render(request, 'customer/customer_field_management.html', context)
+
+
+customer_field_list.permission_required = (
+    'user.view_customer_field',
+    'user.view_follow_field',
+    'user.view_order_field',
+)
 
 
 @login_required
@@ -6908,16 +7018,7 @@ def customer_field_delete(request, pk):
 
 @login_required
 def follow_field_list(request):
-    return generic_list_view(
-        request,
-        FollowField,
-        'customer/follow_field_list.html',
-        search_fields=['name', 'field_name'],
-        list_url=reverse_lazy('customer:follow_field_list_data'),
-        add_url=reverse_lazy('customer:follow_field_form'),
-        edit_url='/customer/follow/field/form/{id}/',
-        delete_url='/customer/follow/field/delete/{id}/',
-    )
+    return redirect(f"{reverse('customer:customer_field_list')}?tab=follow")
 
 
 @login_required
@@ -6934,16 +7035,7 @@ def follow_field_form(request, pk=None):
 
 @login_required
 def order_field_list(request):
-    return generic_list_view(
-        request,
-        OrderField,
-        'customer/order_field_list.html',
-        search_fields=['name', 'field_name'],
-        list_url=reverse_lazy('customer:order_field_list_data'),
-        add_url=reverse_lazy('customer:order_field_form'),
-        edit_url='/customer/order/field/form/{id}/',
-        delete_url='/customer/order/field/delete/{id}/',
-    )
+    return redirect(f"{reverse('customer:customer_field_list')}?tab=order")
 
 
 @login_required
