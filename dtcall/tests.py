@@ -271,6 +271,40 @@ class InfrastructureContractTests(SimpleTestCase):
         )
         self.assertFalse(dtcall_settings._redis_is_configured(host='', url=''))
 
+    @patch('socket.create_connection')
+    def test_redis_healthcheck_detects_available_endpoint(self, mock_create_connection):
+        from dtcall import settings as dtcall_settings
+
+        mock_socket = mock_create_connection.return_value.__enter__.return_value
+        self.assertIsNotNone(mock_socket)
+        self.assertTrue(
+            dtcall_settings._redis_is_available(
+                host='127.0.0.1',
+                port='6379',
+                url='',
+                timeout=0.1,
+            )
+        )
+
+    @patch('socket.create_connection', side_effect=OSError('connection refused'))
+    def test_redis_healthcheck_returns_false_when_endpoint_is_unreachable(self, _mock_create_connection):
+        from dtcall import settings as dtcall_settings
+
+        self.assertFalse(
+            dtcall_settings._redis_is_available(
+                host='127.0.0.1',
+                port='6379',
+                url='',
+                timeout=0.1,
+            )
+        )
+
+    def test_session_engine_defaults_to_database_backend(self):
+        self.assertEqual(
+            settings.SESSION_ENGINE,
+            'django.contrib.sessions.backends.db',
+        )
+
     def test_message_test_urlconf_is_importable_and_routes_messages(self):
         urlconf = import_module('apps.message.test_urls')
         self.assertTrue(urlconf.urlpatterns)
