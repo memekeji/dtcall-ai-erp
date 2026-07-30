@@ -20,4 +20,5 @@ type Filter struct {
 type Store interface {
 	List(context.Context, Filter) ([]Alert, error)
 	Handle(context.Context, int64, int, int64) error
+	Scan(context.Context) (int, error)
 }

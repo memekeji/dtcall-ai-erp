@@ -43,6 +43,14 @@ func (s MySQLStore) Handle(ctx context.Context, id int64, status int, actor int6
 	_, e := s.db.ExecContext(ctx, "UPDATE inventory_alert SET status=?,handler_id=?,handle_time=? WHERE id=? AND status=1", status, nilID(actor), time.Now(), id)
 	return e
 }
+func (s MySQLStore) Scan(ctx context.Context) (int, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO inventory_alert(item_id,warehouse_id,alert_type,current_quantity,threshold_value,message,status) SELECT v.item_id,v.warehouse_id,CASE WHEN v.quantity<=i.min_stock THEN 'low_stock' ELSE 'reorder' END,v.quantity,CASE WHEN v.quantity<=i.min_stock THEN i.min_stock ELSE i.reorder_point END,CONCAT(i.name,' 库存低于预警阈值'),1 FROM inventory_inventory v JOIN inventory_item i ON i.id=v.item_id WHERE (i.min_stock>0 AND v.available_quantity<=i.min_stock) OR (i.reorder_point>0 AND v.available_quantity<=i.reorder_point) AND NOT EXISTS (SELECT 1 FROM inventory_alert a WHERE a.item_id=v.item_id AND a.warehouse_id=v.warehouse_id AND a.status=1 AND a.alert_type IN ('low_stock','reorder'))`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := result.RowsAffected()
+	return int(n), nil
+}
 func nilID(v int64) any {
 	if v == 0 {
 		return nil

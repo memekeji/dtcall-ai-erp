@@ -12,6 +12,15 @@ func NewHandler(store Store) Handler { return Handler{store} }
 func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /inventory/api/alert/", h.list)
 	m.HandleFunc("POST /inventory/api/alert/{id}/handle/", h.handle)
+	m.HandleFunc("POST /inventory/api/alert/scan/run/", h.scan)
+}
+func (h Handler) scan(w http.ResponseWriter, r *http.Request) {
+	created, err := h.store.Scan(r.Context())
+	if err != nil {
+		out(w, 1, "库存预警扫描失败", nil)
+		return
+	}
+	out(w, 0, "扫描完成", map[string]int{"created": created})
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	status, _ := strconv.Atoi(r.URL.Query().Get("status"))
