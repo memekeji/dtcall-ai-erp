@@ -85,7 +85,9 @@
             body[data-bi-shell] .dashboard-heading {
                 padding: 18px;
                 border: 1px solid var(--bi-border);
-                background: rgba(10, 24, 29, 0.94);
+                border-radius: 20px;
+                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(243, 248, 255, 0.96));
+                box-shadow: 0 18px 38px rgba(148, 163, 184, 0.16);
             }
             body[data-bi-shell] .dashboard-title-copy h2,
             body[data-bi-shell] .dashboard-section-title h3,
@@ -100,18 +102,21 @@
             body[data-bi-shell] .dashboard-nav {
                 padding: 4px;
                 border: 1px solid var(--bi-border);
-                background: #08161b;
+                border-radius: 999px;
+                background: rgba(247, 250, 255, 0.98);
             }
             body[data-bi-shell] .dashboard-tab {
                 padding: 8px 12px;
                 border-bottom: 0;
                 color: var(--bi-muted);
+                border-radius: 999px;
             }
             body[data-bi-shell] .dashboard-tab:hover,
             body[data-bi-shell] .dashboard-tab.is-active {
-                color: #061416;
+                color: #ffffff;
                 border-bottom-color: transparent;
-                background: var(--bi-cyan);
+                background: linear-gradient(135deg, #20a6b9, #337cf4);
+                box-shadow: 0 10px 18px rgba(59, 130, 246, 0.18);
             }
             .dashboard-panel[hidden] {
                 display: none !important;
@@ -173,8 +178,8 @@
             body[data-bi-shell] .system-stat-card,
             body[data-bi-shell] .card-gradient {
                 border-color: var(--bi-border);
-                background: linear-gradient(145deg, rgba(17, 37, 44, 0.98), rgba(10, 23, 28, 0.98));
-                box-shadow: none;
+                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(244, 248, 255, 0.96));
+                box-shadow: 0 14px 34px rgba(148, 163, 184, 0.14);
             }
             body[data-bi-shell] .system-stat-label,
             body[data-bi-shell] .system-stat-note,
@@ -192,6 +197,19 @@
             body[data-bi-shell] table tr {
                 border-color: var(--bi-border) !important;
                 background: transparent !important;
+            }
+            body[data-bi-shell] .bg-gray-800,
+            body[data-bi-shell] .bg-gray-800\/50,
+            body[data-bi-shell] .hover\:bg-gray-800\/30:hover {
+                background: rgba(238, 244, 251, 0.92) !important;
+            }
+            body[data-bi-shell] .border-gray-800,
+            body[data-bi-shell] .border-gray-800\/50 {
+                border-color: rgba(148, 163, 184, 0.18) !important;
+            }
+            body[data-bi-shell] .hover\:text-white:hover,
+            body[data-bi-shell] .text-gray-400.hover\:text-white:hover {
+                color: var(--bi-text) !important;
             }
             .system-stat-card:hover {
                 transform: translateY(-2px);
@@ -310,6 +328,34 @@
             .transaction-action:hover {
                 background: rgba(22, 119, 255, 0.12);
                 border-color: rgba(22, 119, 255, 0.5);
+            }
+            .dashboard-segment {
+                border: 1px solid rgba(191, 219, 254, 0.9);
+                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 255, 0.98));
+                color: #5f7085;
+            }
+            .dashboard-segment.is-active {
+                border-color: rgba(59, 130, 246, 0.18);
+                background: rgba(59, 130, 246, 0.12);
+                color: #2563eb;
+            }
+            .dashboard-panel-menu {
+                color: #7b8ba1;
+            }
+            .dashboard-panel-menu:hover {
+                color: #0f172a;
+            }
+            .dashboard-footer {
+                border-top: 1px solid rgba(148, 163, 184, 0.18);
+                background: rgba(249, 251, 255, 0.88);
+                backdrop-filter: blur(12px);
+            }
+            .dashboard-footer a,
+            .dashboard-footer div {
+                color: #64748b !important;
+            }
+            .dashboard-footer a:hover {
+                color: #2563eb !important;
             }
             @media (max-width: 980px) {
                 .dashboard-heading {
@@ -481,11 +527,11 @@
                 <div class="flex justify-between items-center mb-6">
                     <h3 class="font-semibold text-lg">销售业绩趋势</h3>
                     <div class="flex space-x-2">
-                        <button class="px-3 py-1 text-xs bg-primary/20 text-primary rounded-full">月度</button>
+                        <button class="dashboard-segment is-active px-3 py-1 text-xs rounded-full">月度</button>
                         <button
-                            class="px-3 py-1 text-xs bg-gray-800 text-gray-400 hover:text-white rounded-full transition-colors">季度</button>
+                            class="dashboard-segment px-3 py-1 text-xs rounded-full transition-colors">季度</button>
                         <button
-                            class="px-3 py-1 text-xs bg-gray-800 text-gray-400 hover:text-white rounded-full transition-colors">年度</button>
+                            class="dashboard-segment px-3 py-1 text-xs rounded-full transition-colors">年度</button>
                     </div>
                 </div>
                 <div class="h-[300px]">
@@ -497,7 +543,7 @@
             <div class="card-gradient rounded-xl p-6 shadow-card">
                 <div class="flex justify-between items-center mb-6">
                     <h3 class="font-semibold text-lg">客户来源分布</h3>
-                    <button class="text-gray-400 hover:text-white">
+                    <button class="dashboard-panel-menu">
                         <i class="fa fa-ellipsis-v"></i>
                     </button>
                 </div>
@@ -628,7 +674,7 @@
     </main>
 
     <!-- 页脚 -->
-    <footer class="dashboard-footer bg-gray-800/50 backdrop-blur-md border-t border-gray-800 mt-12 py-6">
+    <footer class="dashboard-footer mt-12 py-6">
         <div class="dashboard-shell">
             <div class="flex flex-col md:flex-row justify-between items-center">
                 <div class="text-gray-400 text-sm">
@@ -750,19 +796,19 @@
                 legend: {
                     position: 'top',
                     labels: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                         usePointStyle: true,
                         boxWidth: 6,
                         padding: 20
                     }
                 },
                 tooltip: {
-                    backgroundColor: 'rgba(17, 24, 39, 0.8)',
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                    borderColor: 'rgba(148, 163, 184, 0.22)',
                     borderWidth: 1,
                     padding: 12,
-                    titleColor: '#fff',
-                    bodyColor: '#E5E7EB',
+                    titleColor: '#0f172a',
+                    bodyColor: '#334155',
                     bodyFont: {
                         size: 13
                     },
@@ -785,17 +831,17 @@
                         drawBorder: false
                     },
                     ticks: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                         padding: 10
                     }
                 },
                 y: {
                     grid: {
-                        color: 'rgba(255, 255, 255, 0.05)',
+                        color: 'rgba(148, 163, 184, 0.18)',
                         drawBorder: false
                     },
                     ticks: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                         padding: 10,
                         callback: function (value) {
                             if (value >= 10000) {
@@ -848,7 +894,7 @@
                 legend: {
                     position: 'bottom',
                         labels: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                             usePointStyle: true,
                                 boxWidth: 6,
                                     padding: 15,
@@ -872,10 +918,12 @@
                     }
                 },
                 tooltip: {
-                    backgroundColor: 'rgba(17, 24, 39, 0.8)',
-                        borderColor: 'rgba(255, 255, 255, 0.1)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                        borderColor: 'rgba(148, 163, 184, 0.22)',
                             borderWidth: 1,
                                 padding: 12,
+                                    titleColor: '#0f172a',
+                                    bodyColor: '#334155',
                                     callbacks: {
                         label: function(context) {
                             const label = context.label || '';
