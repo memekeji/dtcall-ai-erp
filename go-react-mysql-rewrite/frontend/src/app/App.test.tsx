@@ -49,6 +49,7 @@ describe("App", () => {
     ["#work-calendar", "工作日历"],
     ["#messages", "站内消息"],
     ["#tasks", "任务管理"],
+    ["#production-tasks", "生产工单"],
     ["#projects", "项目管理"],
     ["#contracts", "销售合同"],
     ["#inventory-balances", "库存查询"],
