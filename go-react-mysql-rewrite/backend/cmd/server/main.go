@@ -48,6 +48,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/productionplan"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
@@ -234,6 +235,7 @@ func main() {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
 	}), productiontask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	productionPlanHandler := productionplan.NewHandler(productionplan.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
@@ -333,6 +335,7 @@ func main() {
 			httpserver.WithInventorySalesHandler(salesHandler),
 			httpserver.WithDiskHandler(diskHandler),
 			httpserver.WithProductionTaskHandler(productionTaskHandler),
+			httpserver.WithProductionPlanHandler(productionPlanHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
