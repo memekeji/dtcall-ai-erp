@@ -110,6 +110,10 @@ urlpatterns = [
     path('import/progress/', views.import_progress, name='import_progress'),
 
     # 客户字段管理路由
+    path(
+        'field-management/',
+        views.customer_field_management,
+        name='customer_field_management'),
     path('field/', views.customer_field_page, name='customer_field_page'),
     path('field/list/', views.customer_field_list, name='customer_field_list'),
     path(

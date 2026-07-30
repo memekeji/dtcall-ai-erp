@@ -425,6 +425,25 @@ class MenuPermissionMappingTests(TestCase):
             with self.subTest(src=src):
                 self.assertEqual(get_permission_from_src(src), expected)
 
+    def test_customer_field_management_uses_any_field_view_permission(self):
+        self.assertEqual(
+            get_permission_from_src('/customer/field-management/'),
+            (
+                'view_customer_field',
+                'view_customer_source',
+                'view_customer_grade',
+                'view_customer_intent',
+                'view_follow_field',
+                'view_order_field',
+            ),
+        )
+
+    def test_customer_field_menus_are_consolidated(self):
+        self.assertEqual(system_menus[1201]['title'], '客户字段管理')
+        self.assertEqual(system_menus[1201]['src'], '/customer/field-management/')
+        for menu_id in (1202, 1203, 1204, 1205, 1206):
+            self.assertNotIn(menu_id, system_menus)
+
     def test_root_permissions_exist_in_permission_config(self):
         permission_codes = set(get_all_permission_codenames())
         self.assertIn('view_product', permission_codes)

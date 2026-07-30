@@ -552,18 +552,15 @@ class DatabaseConfigurationTests(SimpleTestCase):
             'django.db.backends.dummy',
         )
 
-    def test_mysql_database_options_normalize_bare_init_command(self):
+    def test_mysql_database_options_ignore_legacy_init_command(self):
         from dtcall import settings as dtcall_settings
 
         with patch.dict(os.environ, {'MYSQL_INIT_COMMAND': "'STRICT_TRANS_TABLES'"}):
             options = dtcall_settings._database_options('django.db.backends.mysql')
 
-        self.assertEqual(
-            options['init_command'],
-            "SET sql_mode='STRICT_TRANS_TABLES'",
-        )
+        self.assertNotIn('init_command', options)
 
-    def test_mysql_database_options_preserve_full_init_command(self):
+    def test_mysql_database_options_ignore_full_legacy_init_command(self):
         from dtcall import settings as dtcall_settings
 
         with patch.dict(
@@ -572,10 +569,7 @@ class DatabaseConfigurationTests(SimpleTestCase):
         ):
             options = dtcall_settings._database_options('django.db.backends.mysql')
 
-        self.assertEqual(
-            options['init_command'],
-            "SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ZERO_DATE'",
-        )
+        self.assertNotIn('init_command', options)
 
     def test_mysql_database_options_normalize_double_quoted_set_sql_mode(self):
         from dtcall import settings as dtcall_settings
@@ -594,24 +588,18 @@ class DatabaseConfigurationTests(SimpleTestCase):
         with patch.dict(os.environ, {'MYSQL_INIT_COMMAND': "''STRICT_TRANS_TABLES'';"}):
             options = dtcall_settings._database_options('django.db.backends.mysql')
 
-        self.assertEqual(
-            options['init_command'],
-            "SET sql_mode='STRICT_TRANS_TABLES'",
-        )
+        self.assertNotIn('init_command', options)
 
-    def test_database_url_normalizes_mysql_init_command_query_param(self):
+    def test_database_url_ignores_mysql_init_command_query_param(self):
         from dtcall import settings as dtcall_settings
 
         config = dtcall_settings._database_from_url(
             "mysql://root:secret@127.0.0.1:3306/dtcall?init_command=%27STRICT_TRANS_TABLES%27"
         )
 
-        self.assertEqual(
-            config['OPTIONS']['init_command'],
-            "SET sql_mode='STRICT_TRANS_TABLES'",
-        )
+        self.assertNotIn('init_command', config['OPTIONS'])
 
-    def test_database_setup_build_config_normalizes_mysql_init_command(self):
+    def test_database_setup_build_config_ignores_mysql_init_command(self):
         from apps.system.database_setup import build_database_config
 
         config = build_database_config({
@@ -624,10 +612,7 @@ class DatabaseConfigurationTests(SimpleTestCase):
             'MYSQL_INIT_COMMAND': 'STRICT_TRANS_TABLES',
         })
 
-        self.assertEqual(
-            config['OPTIONS']['init_command'],
-            "SET sql_mode='STRICT_TRANS_TABLES'",
-        )
+        self.assertNotIn('init_command', config['OPTIONS'])
 
     def test_runserver_auto_starts_project_risk_scheduler_subprocess(self):
         from dtcall import startup_tasks

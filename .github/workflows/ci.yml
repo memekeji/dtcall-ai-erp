@@ -26,7 +26,6 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
-
     - name: Validate Docker Compose configuration
       env:
         POSTGRES_PASSWORD: ci-postgres-password
@@ -79,12 +78,6 @@ jobs:
     - name: Run full Django test suite
       run: python manage.py test -v 2
         
-    - name: Swagger API Validation
-      run: |
-        # 假设存在 swagger 校验脚本
-        echo "Validating APIs against Swagger definitions..."
-        # python scripts/validate_swagger.py
-
   crm-postgresql-model-tests:
     runs-on: ubuntu-latest
     env:
