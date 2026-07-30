@@ -40,4 +40,8 @@ func TestHandlerSupportsProductionPlanLifecycle(t *testing.T) {
 	if s.transitioned != "review" {
 		t.Fatal(s.transitioned)
 	}
+	m.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/production/api/plan/8/cancel/", nil))
+	if s.transitioned != "cancel" {
+		t.Fatal(s.transitioned)
+	}
 }

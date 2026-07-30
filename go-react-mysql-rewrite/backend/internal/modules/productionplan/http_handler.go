@@ -16,6 +16,9 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /production/api/plan/{id}/review/", h.transition("review"))
 	m.HandleFunc("POST /production/api/plan/{id}/start/", h.transition("start"))
 	m.HandleFunc("POST /production/api/plan/{id}/complete/", h.transition("complete"))
+	m.HandleFunc("POST /production/api/plan/{id}/cancel/", h.transition("cancel"))
+	m.HandleFunc("POST /production/api/plan/{id}/suspend/", h.transition("suspend"))
+	m.HandleFunc("POST /production/api/plan/{id}/resume/", h.transition("resume"))
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.List(r.Context(), Filter{})

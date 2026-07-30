@@ -47,7 +47,7 @@ func (s MySQLStore) Create(ctx context.Context, v Input) (int64, error) {
 	return id, nil
 }
 func (s MySQLStore) Transition(ctx context.Context, id int64, a string) error {
-	target, allowed := map[string]struct{ to, from int }{"review": {2, 1}, "start": {3, 2}, "complete": {4, 3}}[a]
+	target, allowed := map[string]struct{ to, from int }{"review": {2, 1}, "start": {3, 2}, "complete": {4, 3}, "cancel": {5, 1}, "suspend": {6, 3}, "resume": {3, 6}}[a]
 	if !allowed {
 		return ErrInvalidStatus
 	}
