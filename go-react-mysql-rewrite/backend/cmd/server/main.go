@@ -30,6 +30,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorypurchase"
+	"dtcall-rewrite/backend/internal/modules/inventorysales"
 	"dtcall-rewrite/backend/internal/modules/inventorystockcheck"
 	"dtcall-rewrite/backend/internal/modules/inventorystockin"
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
@@ -222,6 +223,7 @@ func main() {
 		return s.AdminID, ok
 	}))
 	purchaseHandler := inventorypurchase.NewHandler(inventorypurchase.NewMySQLStore(mysqlDB))
+	salesHandler := inventorysales.NewHandler(inventorysales.NewMySQLStore(mysqlDB))
 	diskHandler := diskcore.NewHandler(diskcore.NewMySQLStore(mysqlDB), diskcore.WithCurrentUser(func(r *http.Request) (int64, bool) {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
@@ -325,6 +327,7 @@ func main() {
 			httpserver.WithInventoryTransferHandler(transferHandler),
 			httpserver.WithInventoryStockCheckHandler(stockCheckHandler),
 			httpserver.WithInventoryPurchaseHandler(purchaseHandler),
+			httpserver.WithInventorySalesHandler(salesHandler),
 			httpserver.WithDiskHandler(diskHandler),
 			httpserver.WithProductionTaskHandler(productionTaskHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
