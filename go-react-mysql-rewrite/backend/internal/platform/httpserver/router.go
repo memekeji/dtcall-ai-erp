@@ -25,6 +25,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorystockin"
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
+	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
@@ -83,6 +84,7 @@ type routerOptions struct {
 	inventoryLedgerHandler    *inventoryledger.Handler
 	inventoryStockInHandler   *inventorystockin.Handler
 	inventoryStockOutHandler  *inventorystockout.Handler
+	inventoryTransferHandler  *inventorytransfer.Handler
 	diskHandler               *diskcore.Handler
 	productionTaskHandler     *productiontask.Handler
 	inventoryWarehouseHandler *inventorywarehouse.Handler
@@ -198,6 +200,9 @@ func WithInventoryStockInHandler(handler inventorystockin.Handler) RouterOption 
 }
 func WithInventoryStockOutHandler(handler inventorystockout.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryStockOutHandler = &handler }
+}
+func WithInventoryTransferHandler(handler inventorytransfer.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryTransferHandler = &handler }
 }
 func WithDiskHandler(handler diskcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.diskHandler = &handler }
@@ -364,6 +369,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.inventoryStockOutHandler != nil {
 		options.inventoryStockOutHandler.Register(mux)
+	}
+	if options.inventoryTransferHandler != nil {
+		options.inventoryTransferHandler.Register(mux)
 	}
 	if options.diskHandler != nil {
 		options.diskHandler.Register(mux)
