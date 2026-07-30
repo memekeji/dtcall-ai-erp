@@ -22,6 +22,12 @@ func (s *fakeStore) ListTransactions(_ context.Context, filter TransactionFilter
 	s.transactionFilter = filter
 	return []Transaction{{ID: 5, TransactionType: "stock_in", TransactionCode: "IN-001", ItemCode: "AL-01", ItemName: "铝板", Quantity: 12, BeforeQuantity: 0, AfterQuantity: 12}}, nil
 }
+func (s *fakeStore) ReportSummary(context.Context, BalanceFilter) (ReportSummary, error) {
+	return ReportSummary{TotalItems: 1, TotalQuantity: 12, TotalValue: 240}, nil
+}
+func (s *fakeStore) ReportTransactions(context.Context, TransactionFilter) (TransactionReport, error) {
+	return TransactionReport{TotalIn: 12, Transactions: []Transaction{}}, nil
+}
 
 func TestHandlerListsBalancesAndTransactions(t *testing.T) {
 	store := &fakeStore{}
@@ -38,5 +44,17 @@ func TestHandlerListsBalancesAndTransactions(t *testing.T) {
 	mux.ServeHTTP(transaction, httptest.NewRequest(http.MethodGet, "/inventory/api/transaction/?transaction_type=stock_in&item_code=AL&start_date=2026-07-01&end_date=2026-07-31", nil))
 	if transaction.Code != http.StatusOK || !strings.Contains(transaction.Body.String(), `"transaction_code":"IN-001"`) || store.transactionFilter.Type != "stock_in" || store.transactionFilter.StartDate != "2026-07-01" || store.transactionFilter.EndDate != "2026-07-31" {
 		t.Fatal(transaction.Code, transaction.Body.String(), store.transactionFilter)
+	}
+}
+
+func TestHandlerServesLegacyInventoryReports(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	for _, path := range []string{"/inventory/api/report/summary/?warehouse_id=2", "/inventory/api/report/transaction/?transaction_type=stock_in"} {
+		r := httptest.NewRecorder()
+		mux.ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, nil))
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"code":0`) {
+			t.Fatal(path, r.Code, r.Body.String())
+		}
 	}
 }

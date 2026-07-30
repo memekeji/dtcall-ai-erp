@@ -28,6 +28,23 @@ type BalanceSummary struct {
 	TotalQuantity float64 `json:"total_quantity"`
 	TotalValue    float64 `json:"total_value"`
 }
+type SummaryRow struct {
+	Name     string  `json:"name"`
+	Quantity float64 `json:"quantity"`
+	Value    float64 `json:"value"`
+}
+type ReportSummary struct {
+	TotalItems    int          `json:"total_items"`
+	TotalQuantity float64      `json:"total_quantity"`
+	TotalValue    float64      `json:"total_value"`
+	ByCategory    []SummaryRow `json:"by_category"`
+	ByWarehouse   []SummaryRow `json:"by_warehouse"`
+}
+type TransactionReport struct {
+	TotalIn      float64       `json:"total_in"`
+	TotalOut     float64       `json:"total_out"`
+	Transactions []Transaction `json:"transactions"`
+}
 
 type Transaction struct {
 	ID                     int64   `json:"id"`
@@ -61,6 +78,8 @@ type TransactionFilter struct {
 type Store interface {
 	ListBalances(context.Context, BalanceFilter) ([]Balance, BalanceSummary, error)
 	ListTransactions(context.Context, TransactionFilter) ([]Transaction, error)
+	ReportSummary(context.Context, BalanceFilter) (ReportSummary, error)
+	ReportTransactions(context.Context, TransactionFilter) (TransactionReport, error)
 }
 
 func balanceStatusDisplay(status string) string {
