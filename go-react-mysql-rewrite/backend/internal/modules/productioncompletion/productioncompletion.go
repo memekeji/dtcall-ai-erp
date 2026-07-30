@@ -15,8 +15,22 @@ type Report struct {
 	Status            int     `json:"status"`
 }
 type Input = Report
+type RedFlush struct {
+	ID                 int64   `json:"id"`
+	Code               string  `json:"code"`
+	CompletionReportID int64   `json:"completion_report_id"`
+	RedFlushDate       string  `json:"red_flush_date"`
+	RedFlushReason     string  `json:"red_flush_reason"`
+	RedFlushQuantity   float64 `json:"red_flush_quantity"`
+	Status             int     `json:"status"`
+}
+type RedFlushInput = RedFlush
 type Store interface {
 	List(context.Context) ([]Report, error)
 	Create(context.Context, Input) (int64, error)
 	Approve(context.Context, int64) error
+	ListRedFlush(context.Context) ([]RedFlush, error)
+	CreateRedFlush(context.Context, RedFlushInput) (int64, error)
+	ApproveRedFlush(context.Context, int64) error
+	ExecuteRedFlush(context.Context, int64) error
 }
