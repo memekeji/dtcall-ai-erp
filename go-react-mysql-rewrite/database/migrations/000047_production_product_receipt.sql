@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS production_product_receipt (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code VARCHAR(50) NOT NULL,
+  completion_report_id BIGINT UNSIGNED NULL,
+  production_plan_id BIGINT UNSIGNED NOT NULL,
+  receipt_date DATE NOT NULL,
+  receipt_quantity DECIMAL(10,2) NOT NULL,
+  storage_location VARCHAR(100) NOT NULL DEFAULT '',
+  created_by BIGINT UNSIGNED NULL,
+  approved_by BIGINT UNSIGNED NULL,
+  status TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  remarks TEXT NOT NULL,
+  create_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  update_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_product_receipt_code (code),
+  KEY idx_product_receipt_status_time (status, create_time),
+  KEY idx_product_receipt_plan (production_plan_id),
+  CONSTRAINT fk_product_receipt_completion FOREIGN KEY (completion_report_id) REFERENCES production_work_completion_report(id) ON DELETE SET NULL,
+  CONSTRAINT fk_product_receipt_plan FOREIGN KEY (production_plan_id) REFERENCES production_plan(id) ON DELETE CASCADE,
+  CONSTRAINT fk_product_receipt_created_by FOREIGN KEY (created_by) REFERENCES mimu_admin(id) ON DELETE SET NULL,
+  CONSTRAINT fk_product_receipt_approved_by FOREIGN KEY (approved_by) REFERENCES mimu_admin(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
