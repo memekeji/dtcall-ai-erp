@@ -48,6 +48,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
 	"dtcall-rewrite/backend/internal/modules/productionplan"
 	"dtcall-rewrite/backend/internal/modules/productionprocedure"
@@ -239,6 +240,7 @@ func main() {
 	}), productiontask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	productionPlanHandler := productionplan.NewHandler(productionplan.NewMySQLStore(mysqlDB))
 	productionEquipmentHandler := productionequipment.NewHandler(productionequipment.NewMySQLStore(mysqlDB))
+	productionBOMHandler := productionbom.NewHandler(productionbom.NewMySQLStore(mysqlDB))
 	productionProcedureHandler := productionprocedure.NewHandler(productionprocedure.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
@@ -341,6 +343,7 @@ func main() {
 			httpserver.WithProductionTaskHandler(productionTaskHandler),
 			httpserver.WithProductionPlanHandler(productionPlanHandler),
 			httpserver.WithProductionEquipmentHandler(productionEquipmentHandler),
+			httpserver.WithProductionBOMHandler(productionBOMHandler),
 			httpserver.WithProductionProcedureHandler(productionProcedureHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
