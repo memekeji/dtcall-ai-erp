@@ -25,6 +25,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
@@ -204,6 +205,7 @@ func main() {
 		}),
 	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryAlertHandler := inventoryalert.NewHandler(inventoryalert.NewMySQLStore(mysqlDB))
 	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
 	inventoryLedgerHandler := inventoryledger.NewHandler(inventoryledger.NewMySQLStore(mysqlDB))
 	stockInHandler := inventorystockin.NewHandler(inventorystockin.NewMySQLStore(mysqlDB), inventorystockin.WithActor(func(r *http.Request) (int64, bool) {
@@ -320,6 +322,7 @@ func main() {
 			httpserver.WithCustomerProfileHandler(customerProfileHandler),
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
 			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
 			httpserver.WithInventoryStockInHandler(stockInHandler),

@@ -19,6 +19,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
@@ -83,6 +84,7 @@ type routerOptions struct {
 	customerProfileHandler     *customerprofile.Handler
 	oaScheduleHandler          *oaschedule.Handler
 	inventoryCategoryHandler   *inventorycategory.Handler
+	inventoryAlertHandler      *inventoryalert.Handler
 	inventoryItemHandler       *inventoryitem.Handler
 	inventoryLedgerHandler     *inventoryledger.Handler
 	inventoryStockInHandler    *inventorystockin.Handler
@@ -194,6 +196,9 @@ func WithOAScheduleHandler(handler oaschedule.Handler) RouterOption {
 }
 func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
+}
+func WithInventoryAlertHandler(handler inventoryalert.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryAlertHandler = &handler }
 }
 func WithInventoryItemHandler(handler inventoryitem.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryItemHandler = &handler }
@@ -372,6 +377,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.inventoryCategoryHandler != nil {
 		options.inventoryCategoryHandler.Register(mux)
+	}
+	if options.inventoryAlertHandler != nil {
+		options.inventoryAlertHandler.Register(mux)
 	}
 	if options.inventoryItemHandler != nil {
 		options.inventoryItemHandler.Register(mux)
