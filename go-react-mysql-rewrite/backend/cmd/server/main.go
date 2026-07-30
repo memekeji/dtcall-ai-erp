@@ -30,6 +30,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
 	"dtcall-rewrite/backend/internal/modules/inventorystockin"
+	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
@@ -205,6 +206,10 @@ func main() {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
 	}))
+	stockOutHandler := inventorystockout.NewHandler(inventorystockout.NewMySQLStore(mysqlDB), inventorystockout.WithActor(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
 	diskHandler := diskcore.NewHandler(diskcore.NewMySQLStore(mysqlDB), diskcore.WithCurrentUser(func(r *http.Request) (int64, bool) {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
@@ -304,6 +309,7 @@ func main() {
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
 			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
 			httpserver.WithInventoryStockInHandler(stockInHandler),
+			httpserver.WithInventoryStockOutHandler(stockOutHandler),
 			httpserver.WithDiskHandler(diskHandler),
 			httpserver.WithProductionTaskHandler(productionTaskHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),

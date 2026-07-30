@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Users, Workflow } from "lucide-react";
+import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "inventory-balances" | "inventory-transactions" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -25,6 +25,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "contracts", label: "销售合同", icon: FileText },
   { page: "inventory-balances", label: "库存查询", icon: Boxes },
   { page: "inventory-transactions", label: "库存流水", icon: Boxes },
+  { page: "inventory-stockouts", label: "出库管理", icon: Truck },
   { page: "customer-sources", label: "客户来源", icon: ContactRound },
   { page: "customer-grades", label: "客户等级", icon: Tags },
   { page: "customer-intents", label: "客户意向", icon: Tags },

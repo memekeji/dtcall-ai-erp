@@ -1,0 +1,40 @@
+CREATE TABLE IF NOT EXISTS inventory_stock_out (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code VARCHAR(50) NOT NULL,
+  stock_out_type VARCHAR(20) NOT NULL,
+  warehouse_id BIGINT UNSIGNED NOT NULL,
+  customer_id BIGINT UNSIGNED NULL,
+  sales_order_id BIGINT UNSIGNED NULL,
+  production_task_id BIGINT UNSIGNED NULL,
+  total_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
+  total_quantity DECIMAL(12,4) NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 1,
+  checker_id BIGINT UNSIGNED NULL,
+  check_time DATETIME(6) NULL,
+  stocker_id BIGINT UNSIGNED NULL,
+  stock_time DATETIME(6) NULL,
+  remark TEXT NOT NULL,
+  create_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  update_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id), UNIQUE KEY uk_stock_out_code (code), KEY idx_stock_out_status (status),
+  CONSTRAINT fk_stock_out_warehouse FOREIGN KEY (warehouse_id) REFERENCES inventory_warehouse(id) ON DELETE CASCADE,
+  CONSTRAINT fk_stock_out_customer FOREIGN KEY (customer_id) REFERENCES mimu_customer(id) ON DELETE SET NULL,
+  CONSTRAINT fk_stock_out_checker FOREIGN KEY (checker_id) REFERENCES mimu_admin(id) ON DELETE SET NULL,
+  CONSTRAINT fk_stock_out_stocker FOREIGN KEY (stocker_id) REFERENCES mimu_admin(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS inventory_stock_out_item (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  stock_out_id BIGINT UNSIGNED NOT NULL,
+  item_id BIGINT UNSIGNED NOT NULL,
+  location_id BIGINT UNSIGNED NULL,
+  batch_number VARCHAR(50) NOT NULL DEFAULT '',
+  quantity DECIMAL(12,4) NOT NULL,
+  unit_cost DECIMAL(12,4) NOT NULL DEFAULT 0,
+  amount DECIMAL(15,2) NOT NULL DEFAULT 0,
+  remark TEXT NOT NULL,
+  PRIMARY KEY (id), KEY idx_stock_out_item_order (stock_out_id),
+  CONSTRAINT fk_stock_out_item_order FOREIGN KEY (stock_out_id) REFERENCES inventory_stock_out(id) ON DELETE CASCADE,
+  CONSTRAINT fk_stock_out_item_item FOREIGN KEY (item_id) REFERENCES inventory_item(id) ON DELETE CASCADE,
+  CONSTRAINT fk_stock_out_item_location FOREIGN KEY (location_id) REFERENCES inventory_warehouse_location(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
