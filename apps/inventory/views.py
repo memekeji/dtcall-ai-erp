@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
 from django.db import transaction
@@ -10,7 +12,7 @@ from apps.user.models import Admin
 from .models import (
     Warehouse, WarehouseLocation, InventoryCategory, InventoryItem,
     Inventory, StockTransaction, StockIn, StockInItem, StockOut, StockOutItem,
-    StockTransfer, StockCheck, PurchaseOrder, SalesOrder,
+    StockTransfer, StockTransferItem, StockCheck, PurchaseOrder, SalesOrder,
     InventoryAlert
 )
 from .forms import (
@@ -695,7 +697,7 @@ class StockInView(InventoryMixin):
                         batch_number=item.batch_number,
                         quantity=item.quantity,
                         unit_cost=item.unit_cost,
-                        amount=item.amount,
+                        total_cost=item.amount,
                         before_quantity=before_quantity,
                         after_quantity=inventory.quantity,
                         reference_type='StockIn',
@@ -878,7 +880,7 @@ class StockOutView(InventoryMixin):
                         batch_number=item.batch_number,
                         quantity=-item.quantity,
                         unit_cost=item.unit_cost,
-                        amount=-item.amount,
+                        total_cost=-item.amount,
                         before_quantity=before_quantity,
                         after_quantity=inventory.quantity,
                         reference_type='StockOut',
@@ -929,6 +931,157 @@ class StockTransferView(InventoryMixin):
 
         return JsonResponse({'code': 0, 'msg': 'success',
                             'data': data, 'count': len(data)})
+
+    def get(self, request, pk):
+        transfer = get_object_or_404(
+            StockTransfer.objects.select_related(
+                'from_warehouse', 'to_warehouse', 'requester'),
+            pk=pk,
+        )
+        return JsonResponse({
+            'code': 0,
+            'msg': 'success',
+            'data': {
+                'id': transfer.id,
+                'code': transfer.code,
+                'from_warehouse_id': transfer.from_warehouse_id,
+                'to_warehouse_id': transfer.to_warehouse_id,
+                'requester_id': transfer.requester_id,
+                'total_quantity': str(transfer.total_quantity),
+                'total_amount': str(transfer.total_amount),
+                'status': transfer.status,
+                'remark': transfer.remark,
+                'items': [{
+                    'id': item.id,
+                    'item_id': item.item_id,
+                    'item_code': item.item.code,
+                    'item_name': item.item.name,
+                    'from_location_id': item.from_location_id,
+                    'to_location_id': item.to_location_id,
+                    'batch_number': item.batch_number,
+                    'quantity': str(item.quantity),
+                    'unit_cost': str(item.unit_cost),
+                    'amount': str(item.amount),
+                } for item in transfer.items.select_related('item')],
+            },
+        })
+
+    @transaction.atomic
+    def create(self, request):
+        try:
+            data = json.loads(request.body or '{}')
+            items_data = data.pop('items', [])
+            if not items_data:
+                return JsonResponse({'code': 1, 'msg': '调拨单至少需要一条明细'})
+            from_warehouse_id = data.get('from_warehouse_id')
+            to_warehouse_id = data.get('to_warehouse_id')
+            if not from_warehouse_id or not to_warehouse_id:
+                return JsonResponse({'code': 1, 'msg': '请选择调出和调入仓库'})
+            if str(from_warehouse_id) == str(to_warehouse_id):
+                return JsonResponse({'code': 1, 'msg': '调出仓库和调入仓库不能相同'})
+
+            requester = getattr(request, 'user', None)
+            if not getattr(requester, 'is_authenticated', False):
+                requester = None
+            transfer = StockTransfer.objects.create(
+                code=data.get('code') or generate_code('TR'),
+                from_warehouse_id=from_warehouse_id,
+                to_warehouse_id=to_warehouse_id,
+                requester=requester,
+                remark=data.get('remark', ''),
+            )
+            total_quantity = Decimal('0')
+            total_amount = Decimal('0')
+            for item_data in items_data:
+                quantity = Decimal(str(item_data.get('quantity') or '0'))
+                if quantity <= 0:
+                    raise ValueError('调拨数量必须大于 0')
+                unit_cost = Decimal(str(item_data.get('unit_cost') or '0'))
+                amount = quantity * unit_cost
+                StockTransferItem.objects.create(
+                    stock_transfer=transfer,
+                    item_id=item_data['item_id'],
+                    from_location_id=item_data.get('from_location_id') or None,
+                    to_location_id=item_data.get('to_location_id') or None,
+                    batch_number=item_data.get('batch_number', ''),
+                    quantity=quantity,
+                    unit_cost=unit_cost,
+                    amount=amount,
+                    remark=item_data.get('remark', ''),
+                )
+                total_quantity += quantity
+                total_amount += amount
+            transfer.total_quantity = total_quantity
+            transfer.total_amount = total_amount
+            transfer.save(update_fields=['total_quantity', 'total_amount'])
+            return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': transfer.id}})
+        except (KeyError, ValueError, TypeError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def check(self, request, pk):
+        transfer = get_object_or_404(StockTransfer.objects.select_for_update(), pk=pk)
+        if transfer.status != 1:
+            return JsonResponse({'code': 1, 'msg': '只有待审核调拨单可以审核'})
+        transfer.status = 2
+        transfer.checker = request.user if request.user.is_authenticated else None
+        transfer.check_time = timezone.now()
+        transfer.save(update_fields=['status', 'checker', 'check_time'])
+        return JsonResponse({'code': 0, 'msg': '审核成功'})
+
+    @transaction.atomic
+    def execute(self, request, pk):
+        transfer = get_object_or_404(StockTransfer.objects.select_for_update(), pk=pk)
+        if transfer.status != 2:
+            return JsonResponse({'code': 1, 'msg': '只有已审核调拨单可以执行'})
+        operator = request.user if request.user.is_authenticated else None
+        items = transfer.items.select_related('item', 'from_location', 'to_location').select_for_update()
+        for item in items:
+            source = Inventory.objects.select_for_update().get(
+                item=item.item,
+                warehouse=transfer.from_warehouse,
+                location=item.from_location,
+                batch_number=item.batch_number or '',
+            )
+            if source.available_quantity < item.quantity:
+                raise ValueError(f'物料 {item.item.code} 可用库存不足')
+            before_source = source.quantity
+            source.quantity -= item.quantity
+            source.last_movement_date = timezone.now()
+            source.save()
+            target, _ = Inventory.objects.select_for_update().get_or_create(
+                item=item.item,
+                warehouse=transfer.to_warehouse,
+                location=item.to_location,
+                batch_number=item.batch_number or '',
+                defaults={'quantity': 0, 'unit_cost': item.unit_cost},
+            )
+            before_target = target.quantity
+            target.quantity += item.quantity
+            target.unit_cost = item.unit_cost
+            target.last_movement_date = timezone.now()
+            target.save()
+            for warehouse, location, quantity, before, after in (
+                (transfer.from_warehouse, item.from_location, -item.quantity, before_source, source.quantity),
+                (transfer.to_warehouse, item.to_location, item.quantity, before_target, target.quantity),
+            ):
+                StockTransaction.objects.create(
+                    transaction_type='transfer', transaction_code=transfer.code,
+                    item=item.item, warehouse=warehouse, location=location,
+                    batch_number=item.batch_number, quantity=quantity,
+                    unit_cost=item.unit_cost, total_cost=quantity * item.unit_cost,
+                    before_quantity=before, after_quantity=after,
+                    reference_type='StockTransfer', reference_id=transfer.id,
+                    reference_code=transfer.code, operator=operator,
+                )
+            item.transferred_quantity = item.quantity
+            item.save(update_fields=['transferred_quantity'])
+        transfer.status = 4
+        transfer.executor = operator
+        transfer.execute_time = timezone.now()
+        transfer.complete_time = timezone.now()
+        transfer.save(update_fields=['status', 'executor', 'execute_time', 'complete_time'])
+        return JsonResponse({'code': 0, 'msg': '调拨执行成功'})
 
 
 class StockCheckView(InventoryMixin):
