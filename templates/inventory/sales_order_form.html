@@ -174,7 +174,7 @@
             var form = layui.form;
             var layer = layui.layer;
             
-            var id = getQueryParam('id');
+            var id = getRecordId();
             var items = [];
             
             var today = new Date().toISOString().split('T')[0];
@@ -193,6 +193,11 @@
                 if(r != null) return unescape(r[2]);
                 return null;
             }
+
+            function getRecordId() {
+                var match = window.location.pathname.match(/\/inventory\/sales\/(\d+)\/$/);
+                return match ? match[1] : getQueryParam('id');
+            }
             
             function initForm(){
                 $('#code').val('SO' + new Date().getTime());
@@ -201,7 +206,7 @@
                 form.render();
             }
             
-            function loadCustomers(){
+            function loadCustomers(selectedId){
                 $.ajax({
                     url: '/api/customer/',
                     type: 'GET',
@@ -212,13 +217,14 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#customer_id').html(html);
+                            if(selectedId){ $('#customer_id').val(selectedId); }
                             form.render('select');
                         }
                     }
                 });
             }
             
-            function loadWarehouses(){
+            function loadWarehouses(selectedId){
                 $.ajax({
                     url: '/api/inventory/warehouse/',
                     type: 'GET',
@@ -229,6 +235,7 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#warehouse_id').html(html);
+                            if(selectedId){ $('#warehouse_id').val(selectedId); }
                             form.render('select');
                         }
                     }
@@ -258,8 +265,8 @@
                             items = data.items || [];
                             renderItems();
                             
-                            loadCustomers();
-                            loadWarehouses();
+                            loadCustomers(data.customer_id);
+                            loadWarehouses(data.warehouse_id);
                             form.render();
                         }
                     }
@@ -364,6 +371,7 @@
                 submitData.items = items.map(function(item){
                     return {
                         item_id: item.item_id,
+                        batch_number: item.batch_number || '',
                         quantity: item.quantity,
                         unit_price: item.unit_price,
                         amount: item.amount,

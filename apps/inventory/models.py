@@ -567,6 +567,13 @@ class StockInItem(models.Model):
         InventoryItem,
         on_delete=models.CASCADE,
         verbose_name='物料')
+    purchase_order_item = models.ForeignKey(
+        'PurchaseOrderItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_in_items',
+        verbose_name='采购订单明细')
     location = models.ForeignKey(
         WarehouseLocation,
         on_delete=models.SET_NULL,
@@ -704,6 +711,13 @@ class StockOutItem(models.Model):
         InventoryItem,
         on_delete=models.CASCADE,
         verbose_name='物料')
+    sales_order_item = models.ForeignKey(
+        'SalesOrderItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_out_items',
+        verbose_name='销售订单明细')
     location = models.ForeignKey(
         WarehouseLocation,
         on_delete=models.SET_NULL,
@@ -874,6 +888,7 @@ class StockCheck(models.Model):
         (2, '盘点中'),
         (3, '已完成'),
         (4, '已取消'),
+        (5, '待审批'),
     )
 
     CHECK_TYPE_CHOICES = (

@@ -79,9 +79,8 @@
                     {title: '操作', width: 180, templet: function(d){
                         var html = '<button class="layui-btn layui-btn-xs" lay-event="view">查看</button>';
                         if(d.status == 1){
-                            html += '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="check">审核</button>';
+                            html += '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="check">审核并生成入库单</button>';
                         }
-                        html += '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="cancel">取消</button>';
                         return html;
                     }}
                 ]]
@@ -116,10 +115,16 @@
                     openForm(obj.data.id);
                 } else if(obj.event === 'check'){
                     layer.confirm('确定要审核该采购订单吗？', function(index){
-                        layer.msg('审核功能开发中');
+                        $.post('/api/inventory/purchase/' + obj.data.id + '/check/', function(res){
+                            if(res.code === 0){
+                                layer.msg(res.msg, {icon: 1});
+                                table.reload('purchaseTable');
+                                layer.close(index);
+                            } else {
+                                layer.msg(res.msg, {icon: 2});
+                            }
+                        });
                     });
-                } else if(obj.event === 'cancel'){
-                    layer.msg('取消功能开发中');
                 }
             });
         });

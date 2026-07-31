@@ -112,8 +112,9 @@
             var form = layui.form;
             var layer = layui.layer;
             
-            var id = getQueryParam('id');
+            var id = getRecordId();
             var items = [];
+            var locations = [];
             
             if(id){
                 $('#cardTitle').text('盘点单详情');
@@ -128,6 +129,11 @@
                 if(r != null) return unescape(r[2]);
                 return null;
             }
+
+            function getRecordId() {
+                var match = window.location.pathname.match(/\/inventory\/check\/(\d+)\/$/);
+                return match ? match[1] : getQueryParam('id');
+            }
             
             function initForm(){
                 $('#code').val('CK' + new Date().getTime());
@@ -136,7 +142,7 @@
                 form.render();
             }
             
-            function loadWarehouses(){
+            function loadWarehouses(selectedId){
                 $.ajax({
                     url: '/api/inventory/warehouse/',
                     type: 'GET',
@@ -147,13 +153,14 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#warehouse_id').html(html);
+                            if(selectedId){ $('#warehouse_id').val(selectedId); }
                             form.render('select');
                         }
                     }
                 });
             }
             
-            function loadCategories(){
+            function loadCategories(selectedId){
                 $.ajax({
                     url: '/api/inventory/category/',
                     type: 'GET',
@@ -164,7 +171,26 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#category_id').html(html);
+                            if(selectedId){ $('#category_id').val(selectedId); }
                             form.render('select');
+                        }
+                    }
+                });
+            }
+
+            function loadLocations(warehouseId){
+                locations = [];
+                if(!warehouseId){
+                    renderItems();
+                    return;
+                }
+                $.ajax({
+                    url: '/api/inventory/location/?warehouse_id=' + warehouseId,
+                    type: 'GET',
+                    success: function(res){
+                        if(res.code === 0){
+                            locations = res.data;
+                            renderItems();
                         }
                     }
                 });
@@ -186,9 +212,11 @@
                             
                             items = data.items || [];
                             renderItems();
+                            $('#checkForm button[type="submit"]').hide();
                             
-                            loadWarehouses();
-                            loadCategories();
+                            loadWarehouses(data.warehouse_id);
+                            loadCategories(data.category_id);
+                            loadLocations(data.warehouse_id);
                             form.render();
                         }
                     }
@@ -230,13 +258,22 @@
                     }
                 });
             });
+
+            $('#warehouse_id').on('change', function(){
+                loadLocations($(this).val());
+            });
             
             function renderItems(){
                 var html = '';
                 items.forEach(function(item, index){
                     html += '<tr>';
                     html += '<td>' + item.item_code + ' ' + item.item_name + '</td>';
-                    html += '<td><input type="text" class="layui-input" value="' + (item.location_name || '') + '" data-index="' + index + '" data-field="location_name"></td>';
+                    html += '<td><select class="layui-input" data-index="' + index + '" data-field="location_id"><option value="">无库位</option>';
+                    locations.forEach(function(location){
+                        var selected = String(item.location_id || '') === String(location.id) ? ' selected' : '';
+                        html += '<option value="' + location.id + '"' + selected + '>' + location.full_path + '</option>';
+                    });
+                    html += '</select></td>';
                     html += '<td><input type="text" class="layui-input" value="' + (item.batch_number || '') + '" data-index="' + index + '" data-field="batch_number"></td>';
                     html += '<td>' + item.system_quantity + '</td>';
                     html += '<td><input type="number" class="layui-input" value="' + item.actual_quantity + '" data-index="' + index + '" data-field="actual_quantity"></td>';
@@ -253,10 +290,13 @@
                 renderItems();
             };
             
-            $('#itemsBody').on('change', 'input', function(){
+            $('#itemsBody').on('change', 'input, select', function(){
                 var index = $(this).data('index');
                 var field = $(this).data('field');
-                var value = parseFloat($(this).val()) || 0;
+                var value = $(this).val();
+                if(field === 'actual_quantity'){
+                    value = parseFloat(value) || 0;
+                }
                 
                 items[index][field] = value;
                 items[index].difference = items[index].actual_quantity - items[index].system_quantity;

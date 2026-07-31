@@ -12,7 +12,7 @@ from apps.user.models import Admin
 from .models import (
     Warehouse, WarehouseLocation, InventoryCategory, InventoryItem,
     Inventory, StockTransaction, StockIn, StockInItem, StockOut, StockOutItem,
-    StockTransfer, StockTransferItem, StockCheck, PurchaseOrder, PurchaseOrderItem,
+    StockTransfer, StockTransferItem, StockCheck, StockCheckItem, PurchaseOrder, PurchaseOrderItem,
     SalesOrder, SalesOrderItem,
     InventoryAlert
 )
@@ -41,6 +41,15 @@ def generate_code(prefix):
     now = timezone.now()
     code = f"{prefix}{now.strftime('%Y%m%d%H%M%S')}"
     return code
+
+
+def get_request_admin(request):
+    """Return the authenticated inventory operator when present."""
+    user = getattr(request, 'user', None)
+    if isinstance(user, Admin) and user.pk:
+        return user
+    admin_id = request.session.get('admin_id') if hasattr(request, 'session') else None
+    return Admin.objects.filter(pk=admin_id).first() if admin_id else None
 
 
 class InventoryMixin:
@@ -537,7 +546,7 @@ class StockTransactionView(InventoryMixin):
 class StockInView(InventoryMixin):
     def list(self, request):
         queryset = StockIn.objects.select_related(
-            'warehouse', 'supplier', 'creator').all()
+            'warehouse', 'supplier').all()
 
         status = request.GET.get('status')
         stock_in_type = request.GET.get('stock_in_type')
@@ -647,7 +656,7 @@ class StockInView(InventoryMixin):
                 return JsonResponse({'code': 1, 'msg': '只有待审核状态才能审核'})
 
             stock_in.status = 2
-            stock_in.checker_id = request.session.get('admin_id', 1)
+            stock_in.checker = get_request_admin(request)
             stock_in.check_time = timezone.now()
             stock_in.save()
 
@@ -659,61 +668,69 @@ class StockInView(InventoryMixin):
     @transaction.atomic
     def stock_in(self, request, pk):
         try:
-            stock_in = get_object_or_404(StockIn, pk=pk)
+            stock_in = get_object_or_404(StockIn.objects.select_for_update(), pk=pk)
             if stock_in.status != 2:
                 return JsonResponse({'code': 1, 'msg': '只有已审核状态才能入库'})
 
-            admin_id = request.session.get('admin_id', 1)
-            admin = Admin.objects.get(pk=admin_id)
+            admin = get_request_admin(request)
+            items = list(StockInItem.objects.filter(stock_in=stock_in).select_for_update().select_related(
+                'item', 'location', 'purchase_order_item'))
+            purchase_lines = {}
+            for item in items:
+                if item.purchase_order_item_id:
+                    order_item = PurchaseOrderItem.objects.select_for_update().get(pk=item.purchase_order_item_id)
+                    if stock_in.purchase_order_id and order_item.purchase_order_id != stock_in.purchase_order_id:
+                        raise ValueError('入库明细与采购订单不匹配')
+                    if order_item.received_quantity + item.quantity > order_item.quantity:
+                        raise ValueError(f'采购订单物料 {item.item.code} 的收货数量超过订单数量')
+                    purchase_lines[order_item.id] = order_item
 
-            with transaction.atomic():
-                items = StockInItem.objects.filter(
-                    stock_in=stock_in).select_for_update().select_related(
-                    'item', 'location')
+            for item in items:
+                inventory, _ = Inventory.objects.select_for_update().get_or_create(
+                    item=item.item,
+                    warehouse=stock_in.warehouse,
+                    location=item.location,
+                    batch_number=item.batch_number or '',
+                    defaults={'quantity': 0, 'unit_cost': item.unit_cost},
+                )
+                before_quantity = inventory.quantity
+                inventory.quantity += item.quantity
+                inventory.unit_cost = item.unit_cost
+                inventory.last_movement_date = timezone.now()
+                inventory.save()
+                StockTransaction.objects.create(
+                    transaction_type='stock_in', transaction_code=stock_in.code,
+                    item=item.item, warehouse=stock_in.warehouse, location=item.location,
+                    batch_number=item.batch_number, quantity=item.quantity,
+                    unit_cost=item.unit_cost, total_cost=item.amount,
+                    before_quantity=before_quantity, after_quantity=inventory.quantity,
+                    reference_type='StockIn', reference_id=stock_in.id,
+                    reference_code=stock_in.code, operator=admin,
+                )
+                if item.purchase_order_item_id:
+                    order_item = purchase_lines[item.purchase_order_item_id]
+                    order_item.received_quantity += item.quantity
+                    order_item.actual_date = timezone.now().date()
+                    order_item.save(update_fields=['received_quantity', 'actual_date'])
 
-                for item in items:
-                    inventory, created = Inventory.objects.get_or_create(
-                        item=item.item,
-                        warehouse=stock_in.warehouse,
-                        location=item.location,
-                        batch_number=item.batch_number or '',
-                        defaults={
-                            'quantity': 0,
-                            'unit_cost': item.unit_cost
-                        }
-                    )
+            for order_id in {line.purchase_order_id for line in purchase_lines.values()}:
+                order = PurchaseOrder.objects.select_for_update().get(pk=order_id)
+                order_lines = list(order.items.select_for_update())
+                order.received_quantity = sum((line.received_quantity for line in order_lines), Decimal('0'))
+                order.received_amount = sum(
+                    (line.received_quantity * line.unit_price for line in order_lines), Decimal('0'))
+                order.actual_date = timezone.now().date()
+                order.status = 4 if all(line.received_quantity >= line.quantity for line in order_lines) else 3
+                order.save(update_fields=['received_quantity', 'received_amount', 'actual_date', 'status'])
 
-                    before_quantity = inventory.quantity
-                    inventory.quantity += item.quantity
-                    inventory.unit_cost = item.unit_cost
-                    inventory.last_movement_date = timezone.now()
-                    inventory.save()
-
-                    StockTransaction.objects.create(
-                        transaction_type='stock_in',
-                        transaction_code=stock_in.code,
-                        item=item.item,
-                        warehouse=stock_in.warehouse,
-                        location=item.location,
-                        batch_number=item.batch_number,
-                        quantity=item.quantity,
-                        unit_cost=item.unit_cost,
-                        total_cost=item.amount,
-                        before_quantity=before_quantity,
-                        after_quantity=inventory.quantity,
-                        reference_type='StockIn',
-                        reference_id=stock_in.id,
-                        reference_code=stock_in.code,
-                        operator=admin
-                    )
-
-                stock_in.status = 3
-                stock_in.stocker = admin
-                stock_in.stock_time = timezone.now()
-                stock_in.save()
+            stock_in.status = 3
+            stock_in.stocker = admin
+            stock_in.stock_time = timezone.now()
+            stock_in.save(update_fields=['status', 'stocker', 'stock_time'])
 
             return JsonResponse({'code': 0, 'msg': '入库成功'})
         except Exception as e:
+            transaction.set_rollback(True)
             logger.error(f"入库操作失败: {e}")
             return JsonResponse({'code': 1, 'msg': str(e)})
 
@@ -721,7 +738,7 @@ class StockInView(InventoryMixin):
 class StockOutView(InventoryMixin):
     def list(self, request):
         queryset = StockOut.objects.select_related(
-            'warehouse', 'customer', 'creator').all()
+            'warehouse', 'customer').all()
 
         status = request.GET.get('status')
         stock_out_type = request.GET.get('stock_out_type')
@@ -831,7 +848,7 @@ class StockOutView(InventoryMixin):
                 return JsonResponse({'code': 1, 'msg': '只有待审核状态才能审核'})
 
             stock_out.status = 2
-            stock_out.checker_id = request.session.get('admin_id', 1)
+            stock_out.checker = get_request_admin(request)
             stock_out.check_time = timezone.now()
             stock_out.save()
 
@@ -843,62 +860,86 @@ class StockOutView(InventoryMixin):
     @transaction.atomic
     def stock_out(self, request, pk):
         try:
-            stock_out = get_object_or_404(StockOut, pk=pk)
+            stock_out = get_object_or_404(StockOut.objects.select_for_update(), pk=pk)
             if stock_out.status != 2:
                 return JsonResponse({'code': 1, 'msg': '只有已审核状态才能出库'})
 
-            admin_id = request.session.get('admin_id', 1)
-            admin = Admin.objects.get(pk=admin_id)
+            admin = get_request_admin(request)
+            items = list(StockOutItem.objects.filter(stock_out=stock_out).select_for_update().select_related(
+                'item', 'location', 'sales_order_item'))
+            sales_lines = {}
+            for item in items:
+                if stock_out.stock_out_type == 'sale' and not item.batch_number:
+                    raise ValueError(f'销售出库物料 {item.item.code} 必须指定批次')
+                if item.sales_order_item_id:
+                    order_item = SalesOrderItem.objects.select_for_update().get(pk=item.sales_order_item_id)
+                    if stock_out.sales_order_id and order_item.sales_order_id != stock_out.sales_order_id:
+                        raise ValueError('出库明细与销售订单不匹配')
+                    if order_item.batch_number != item.batch_number:
+                        raise ValueError(f'销售订单物料 {item.item.code} 的出库批次不一致')
+                    if order_item.shipped_quantity + item.quantity > order_item.quantity:
+                        raise ValueError(f'销售订单物料 {item.item.code} 的发货数量超过订单数量')
+                    sales_lines[order_item.id] = order_item
 
-            with transaction.atomic():
-                items = StockOutItem.objects.filter(
-                    stock_out=stock_out).select_for_update().select_related(
-                    'item', 'location')
+            total_cost = Decimal('0')
+            for item in items:
+                inventory = Inventory.objects.select_for_update().get(
+                    item=item.item,
+                    warehouse=stock_out.warehouse,
+                    location=item.location,
+                    batch_number=item.batch_number or '',
+                )
+                if inventory.available_quantity < item.quantity:
+                    raise ValueError(f'物料 {item.item.code} 的指定批次库存不足')
+                before_quantity = inventory.quantity
+                inventory.quantity -= item.quantity
+                inventory.last_movement_date = timezone.now()
+                inventory.save()
+                item.unit_cost = inventory.unit_cost
+                item.amount = item.quantity * inventory.unit_cost
+                item.save(update_fields=['unit_cost', 'amount'])
+                total_cost += item.amount
+                StockTransaction.objects.create(
+                    transaction_type='stock_out', transaction_code=stock_out.code,
+                    item=item.item, warehouse=stock_out.warehouse, location=item.location,
+                    batch_number=item.batch_number, quantity=-item.quantity,
+                    unit_cost=inventory.unit_cost, total_cost=-item.amount,
+                    before_quantity=before_quantity, after_quantity=inventory.quantity,
+                    reference_type='StockOut', reference_id=stock_out.id,
+                    reference_code=stock_out.code, operator=admin,
+                )
+                if item.sales_order_item_id:
+                    order_item = sales_lines[item.sales_order_item_id]
+                    order_item.shipped_quantity += item.quantity
+                    order_item.unit_cost = inventory.unit_cost
+                    order_item.cost_amount += item.amount
+                    order_item.actual_date = timezone.now().date()
+                    order_item.save(update_fields=['shipped_quantity', 'unit_cost', 'cost_amount', 'actual_date'])
 
-                for item in items:
-                    inventory = Inventory.objects.select_for_update().get(
-                        item=item.item,
-                        warehouse=stock_out.warehouse,
-                        location=item.location,
-                        batch_number=item.batch_number or ''
-                    )
+            for order_id in {line.sales_order_id for line in sales_lines.values()}:
+                order = SalesOrder.objects.select_for_update().get(pk=order_id)
+                order_lines = list(order.items.select_for_update())
+                order.shipped_quantity = sum((line.shipped_quantity for line in order_lines), Decimal('0'))
+                order.shipped_amount = sum(
+                    (line.amount * line.shipped_quantity / line.quantity for line in order_lines if line.quantity),
+                    Decimal('0'),
+                )
+                order.actual_date = timezone.now().date()
+                order.status = 4 if all(line.shipped_quantity >= line.quantity for line in order_lines) else 3
+                order.save(update_fields=['shipped_quantity', 'shipped_amount', 'actual_date', 'status'])
 
-                    if inventory.quantity < item.quantity:
-                        return JsonResponse(
-                            {'code': 1, 'msg': f'物料{item.item.code}库存不足'})
-
-                    before_quantity = inventory.quantity
-                    inventory.quantity -= item.quantity
-                    inventory.last_movement_date = timezone.now()
-                    inventory.save()
-
-                    StockTransaction.objects.create(
-                        transaction_type='stock_out',
-                        transaction_code=stock_out.code,
-                        item=item.item,
-                        warehouse=stock_out.warehouse,
-                        location=item.location,
-                        batch_number=item.batch_number,
-                        quantity=-item.quantity,
-                        unit_cost=item.unit_cost,
-                        total_cost=-item.amount,
-                        before_quantity=before_quantity,
-                        after_quantity=inventory.quantity,
-                        reference_type='StockOut',
-                        reference_id=stock_out.id,
-                        reference_code=stock_out.code,
-                        operator=admin
-                    )
-
-                stock_out.status = 3
-                stock_out.stocker = admin
-                stock_out.stock_time = timezone.now()
-                stock_out.save()
+            stock_out.status = 3
+            stock_out.total_amount = total_cost
+            stock_out.stocker = admin
+            stock_out.stock_time = timezone.now()
+            stock_out.save(update_fields=['status', 'total_amount', 'stocker', 'stock_time'])
 
             return JsonResponse({'code': 0, 'msg': '出库成功'})
         except Inventory.DoesNotExist:
-            return JsonResponse({'code': 1, 'msg': '库存记录不存在'})
+            transaction.set_rollback(True)
+            return JsonResponse({'code': 1, 'msg': '指定批次的库存记录不存在'})
         except Exception as e:
+            transaction.set_rollback(True)
             logger.error(f"出库操作失败: {e}")
             return JsonResponse({'code': 1, 'msg': str(e)})
 
@@ -1091,9 +1132,12 @@ class StockCheckView(InventoryMixin):
             'warehouse', 'checker').all()
 
         status = request.GET.get('status')
+        check_type = request.GET.get('check_type')
 
         if status:
             queryset = queryset.filter(status=status)
+        if check_type:
+            queryset = queryset.filter(check_type=check_type)
 
         data = [{
             'id': sc.id,
@@ -1116,6 +1160,157 @@ class StockCheckView(InventoryMixin):
 
         return JsonResponse({'code': 0, 'msg': 'success',
                             'data': data, 'count': len(data)})
+
+    def get(self, request, pk):
+        stock_check = get_object_or_404(
+            StockCheck.objects.select_related('warehouse', 'category', 'checker'), pk=pk)
+        return JsonResponse({
+            'code': 0,
+            'msg': 'success',
+            'data': {
+                'id': stock_check.id,
+                'code': stock_check.code,
+                'check_type': stock_check.check_type,
+                'warehouse_id': stock_check.warehouse_id,
+                'category_id': stock_check.category_id,
+                'total_items': stock_check.total_items,
+                'checked_items': stock_check.checked_items,
+                'status': stock_check.status,
+                'remark': stock_check.remark,
+                'items': [{
+                    'id': item.id,
+                    'item_id': item.item_id,
+                    'item_code': item.item.code,
+                    'item_name': item.item.name,
+                    'location_id': item.location_id,
+                    'location_name': item.location.name if item.location else '',
+                    'batch_number': item.batch_number,
+                    'system_quantity': float(item.system_quantity),
+                    'actual_quantity': float(item.actual_quantity),
+                    'difference': float(item.difference),
+                    'unit_cost': float(item.unit_cost),
+                    'difference_amount': float(item.difference_amount),
+                    'status': item.status,
+                } for item in stock_check.items.select_related('item', 'location')],
+            },
+        })
+
+    @transaction.atomic
+    def create(self, request):
+        try:
+            data = json.loads(request.body or '{}')
+            items_data = data.get('items') or []
+            if not items_data:
+                raise ValueError('盘点单至少需要一条明细')
+            warehouse_id = data.get('warehouse_id')
+            if not warehouse_id:
+                raise ValueError('请选择盘点仓库')
+            stock_check = StockCheck.objects.create(
+                code=data.get('code') or generate_code('CK'),
+                check_type=data.get('check_type') or 'partial',
+                warehouse_id=warehouse_id,
+                category_id=data.get('category_id') or None,
+                status=2,
+                checker=get_request_admin(request),
+                check_time=timezone.now(),
+                remark=data.get('remark', ''),
+            )
+            profit_amount = Decimal('0')
+            loss_amount = Decimal('0')
+            for item_data in items_data:
+                if not item_data.get('item_id'):
+                    raise ValueError('盘点明细缺少物料')
+                if item_data.get('actual_quantity') in (None, ''):
+                    raise ValueError('请填写实盘数量')
+                actual_quantity = Decimal(str(item_data['actual_quantity']))
+                if actual_quantity < 0:
+                    raise ValueError('实盘数量不能小于 0')
+                location_id = item_data.get('location_id') or None
+                batch_number = item_data.get('batch_number') or ''
+                inventory = Inventory.objects.filter(
+                    item_id=item_data['item_id'], warehouse_id=warehouse_id,
+                    location_id=location_id, batch_number=batch_number,
+                ).first()
+                system_quantity = inventory.quantity if inventory else Decimal('0')
+                item_cost = Decimal(str(item_data.get('unit_cost') or (inventory.unit_cost if inventory else '0')))
+                difference = actual_quantity - system_quantity
+                difference_amount = difference * item_cost
+                item_status = 4 if difference > 0 else 5 if difference < 0 else 2
+                StockCheckItem.objects.create(
+                    stock_check=stock_check, item_id=item_data['item_id'],
+                    location_id=location_id, batch_number=batch_number,
+                    system_quantity=system_quantity, actual_quantity=actual_quantity,
+                    difference=difference, unit_cost=item_cost,
+                    difference_amount=difference_amount, status=item_status,
+                    checker=get_request_admin(request), check_time=timezone.now(),
+                    remark=item_data.get('remark', ''),
+                )
+                if difference_amount > 0:
+                    profit_amount += difference_amount
+                elif difference_amount < 0:
+                    loss_amount += -difference_amount
+            stock_check.total_items = len(items_data)
+            stock_check.checked_items = len(items_data)
+            stock_check.profit_amount = profit_amount
+            stock_check.loss_amount = loss_amount
+            stock_check.save(update_fields=['total_items', 'checked_items', 'profit_amount', 'loss_amount'])
+            return JsonResponse({'code': 0, 'msg': '盘点已录入，等待提交审批', 'data': {'id': stock_check.id}})
+        except Exception as exc:
+            transaction.set_rollback(True)
+            logger.error(f"创建盘点单失败: {exc}")
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def submit(self, request, pk):
+        stock_check = get_object_or_404(StockCheck.objects.select_for_update(), pk=pk)
+        if stock_check.status != 2:
+            return JsonResponse({'code': 1, 'msg': '只有盘点中的单据可以提交审批'})
+        if not stock_check.total_items or stock_check.checked_items != stock_check.total_items:
+            return JsonResponse({'code': 1, 'msg': '请完成全部盘点明细后再提交审批'})
+        stock_check.status = 5
+        stock_check.save(update_fields=['status'])
+        return JsonResponse({'code': 0, 'msg': '已提交审批，库存尚未调整'})
+
+    @transaction.atomic
+    def approve(self, request, pk):
+        try:
+            stock_check = get_object_or_404(StockCheck.objects.select_for_update(), pk=pk)
+            if stock_check.status != 5:
+                return JsonResponse({'code': 1, 'msg': '只有待审批盘点单可以审批调整'})
+            operator = get_request_admin(request)
+            for item in stock_check.items.select_for_update().select_related('item', 'location'):
+                if not item.difference:
+                    continue
+                inventory, _ = Inventory.objects.select_for_update().get_or_create(
+                    item=item.item, warehouse=stock_check.warehouse, location=item.location,
+                    batch_number=item.batch_number or '',
+                    defaults={'quantity': 0, 'unit_cost': item.unit_cost},
+                )
+                before_quantity = inventory.quantity
+                after_quantity = before_quantity + item.difference
+                if after_quantity < 0:
+                    raise ValueError(f'物料 {item.item.code} 审批调整后库存不能小于 0')
+                inventory.quantity = after_quantity
+                inventory.last_movement_date = timezone.now()
+                inventory.save()
+                StockTransaction.objects.create(
+                    transaction_type='check', transaction_code=stock_check.code,
+                    item=item.item, warehouse=stock_check.warehouse, location=item.location,
+                    batch_number=item.batch_number, quantity=item.difference,
+                    unit_cost=item.unit_cost, total_cost=item.difference_amount,
+                    before_quantity=before_quantity, after_quantity=after_quantity,
+                    reference_type='StockCheck', reference_id=stock_check.id,
+                    reference_code=stock_check.code, operator=operator,
+                    remark='盘点审批差异调整',
+                )
+            stock_check.status = 3
+            stock_check.complete_time = timezone.now()
+            stock_check.save(update_fields=['status', 'complete_time'])
+            return JsonResponse({'code': 0, 'msg': '审批成功，库存已按盘点差异调整'})
+        except Exception as exc:
+            transaction.set_rollback(True)
+            logger.error(f"审批盘点单失败: {exc}")
+            return JsonResponse({'code': 1, 'msg': str(exc)})
 
 
 class PurchaseOrderView(InventoryMixin):
@@ -1152,6 +1347,44 @@ class PurchaseOrderView(InventoryMixin):
         return JsonResponse({'code': 0, 'msg': 'success',
                             'data': data, 'count': len(data)})
 
+    def get(self, request, pk):
+        order = get_object_or_404(
+            PurchaseOrder.objects.select_related('supplier', 'warehouse', 'creator'), pk=pk)
+        return JsonResponse({
+            'code': 0,
+            'msg': 'success',
+            'data': {
+                'id': order.id,
+                'code': order.code,
+                'order_type': order.order_type,
+                'supplier_id': order.supplier_id,
+                'warehouse_id': order.warehouse_id,
+                'order_date': order.order_date.isoformat(),
+                'expected_date': order.expected_date.isoformat() if order.expected_date else '',
+                'total_quantity': float(order.total_quantity),
+                'total_amount': float(order.total_amount),
+                'received_quantity': float(order.received_quantity),
+                'received_amount': float(order.received_amount),
+                'status': order.status,
+                'contact_person': order.contact_person,
+                'contact_phone': order.contact_phone,
+                'delivery_address': order.delivery_address,
+                'payment_terms': order.payment_terms,
+                'remark': order.remark,
+                'items': [{
+                    'id': item.id,
+                    'item_id': item.item_id,
+                    'item_code': item.item.code,
+                    'item_name': item.item.name,
+                    'quantity': float(item.quantity),
+                    'unit_price': float(item.unit_price),
+                    'amount': float(item.amount),
+                    'received_quantity': float(item.received_quantity),
+                    'expected_date': item.expected_date.isoformat() if item.expected_date else '',
+                } for item in order.items.select_related('item')],
+            },
+        })
+
     @transaction.atomic
     def create(self, request):
         try:
@@ -1166,7 +1399,7 @@ class PurchaseOrderView(InventoryMixin):
                 warehouse_id=data.get('warehouse_id') or None,
                 order_date=data.get('order_date') or timezone.now().date(),
                 expected_date=data.get('expected_date') or None,
-                creator=request.user if request.user.is_authenticated else None,
+                creator=get_request_admin(request),
                 contact_person=data.get('contact_person', ''),
                 contact_phone=data.get('contact_phone', ''),
                 delivery_address=data.get('delivery_address', ''),
@@ -1205,21 +1438,25 @@ class PurchaseOrderView(InventoryMixin):
             return JsonResponse({'code': 1, 'msg': '只有待审核采购订单可以审核'})
         if not order.warehouse_id:
             return JsonResponse({'code': 1, 'msg': '采购订单未指定收货仓库'})
+        if StockIn.objects.filter(purchase_order=order).exists():
+            return JsonResponse({'code': 1, 'msg': '采购订单已生成入库单'})
+        order_items = list(order.items.select_related('item'))
         stock_in = StockIn.objects.create(
             code=generate_code(f'IN{order.id}'), stock_in_type='purchase',
             warehouse=order.warehouse, supplier=order.supplier,
             purchase_order=order, total_quantity=order.total_quantity,
             total_amount=order.total_amount, remark=f'由采购订单 {order.code} 自动生成',
         )
-        for item in order.items.select_related('item'):
+        for item in order_items:
             batch_number = f'{order.code}-{item.id}'
             StockInItem.objects.create(
                 stock_in=stock_in, item=item.item, batch_number=batch_number,
                 quantity=item.quantity, unit_cost=item.unit_cost or item.unit_price,
-                amount=item.amount, remark=f'采购订单明细 {item.id}',
+                amount=item.amount, purchase_order_item=item,
+                remark=f'采购订单明细 {item.id}',
             )
         order.status = 3
-        order.checker = request.user if request.user.is_authenticated else None
+        order.checker = get_request_admin(request)
         order.check_time = timezone.now()
         order.save(update_fields=['status', 'checker', 'check_time'])
         return JsonResponse({'code': 0, 'msg': '审核成功，已生成待审核入库单', 'data': {'stock_in_id': stock_in.id}})
@@ -1259,6 +1496,47 @@ class SalesOrderView(InventoryMixin):
         return JsonResponse({'code': 0, 'msg': 'success',
                             'data': data, 'count': len(data)})
 
+    def get(self, request, pk):
+        order = get_object_or_404(
+            SalesOrder.objects.select_related('customer', 'warehouse', 'creator'), pk=pk)
+        return JsonResponse({
+            'code': 0,
+            'msg': 'success',
+            'data': {
+                'id': order.id,
+                'code': order.code,
+                'order_type': order.order_type,
+                'customer_id': order.customer_id,
+                'warehouse_id': order.warehouse_id,
+                'order_date': order.order_date.isoformat(),
+                'expected_date': order.expected_date.isoformat() if order.expected_date else '',
+                'total_quantity': float(order.total_quantity),
+                'total_amount': float(order.total_amount),
+                'shipped_quantity': float(order.shipped_quantity),
+                'shipped_amount': float(order.shipped_amount),
+                'discount_amount': float(order.discount_amount),
+                'status': order.status,
+                'contact_person': order.contact_person,
+                'contact_phone': order.contact_phone,
+                'shipping_address': order.shipping_address,
+                'payment_terms': order.payment_terms,
+                'remark': order.remark,
+                'items': [{
+                    'id': item.id,
+                    'item_id': item.item_id,
+                    'item_code': item.item.code,
+                    'item_name': item.item.name,
+                    'batch_number': item.batch_number,
+                    'quantity': float(item.quantity),
+                    'unit_price': float(item.unit_price),
+                    'amount': float(item.amount),
+                    'discount_rate': float(item.discount_rate),
+                    'shipped_quantity': float(item.shipped_quantity),
+                    'expected_date': item.expected_date.isoformat() if item.expected_date else '',
+                } for item in order.items.select_related('item')],
+            },
+        })
+
     @transaction.atomic
     def create(self, request):
         try:
@@ -1273,7 +1551,7 @@ class SalesOrderView(InventoryMixin):
                 contract_id=data.get('contract_id') or None,
                 order_date=data.get('order_date') or timezone.now().date(),
                 expected_date=data.get('expected_date') or None,
-                creator=request.user if request.user.is_authenticated else None,
+                creator=get_request_admin(request),
                 contact_person=data.get('contact_person', ''), contact_phone=data.get('contact_phone', ''),
                 shipping_address=data.get('shipping_address', ''), payment_terms=data.get('payment_terms', ''),
                 discount_amount=data.get('discount_amount') or 0, tax_amount=data.get('tax_amount') or 0,
@@ -1311,23 +1589,28 @@ class SalesOrderView(InventoryMixin):
             return JsonResponse({'code': 1, 'msg': '只有待审核销售订单可以审核'})
         if not order.warehouse_id:
             return JsonResponse({'code': 1, 'msg': '销售订单未指定发货仓库'})
+        if StockOut.objects.filter(sales_order=order).exists():
+            return JsonResponse({'code': 1, 'msg': '销售订单已生成出库单'})
+        order_items = list(order.items.select_related('item'))
+        for item in order_items:
+            if not item.batch_number:
+                return JsonResponse({'code': 1, 'msg': f'物料 {item.item.code} 未指定出库批次'})
         stock_out = StockOut.objects.create(
             code=generate_code(f'OUT{order.id}'), stock_out_type='sale', warehouse=order.warehouse,
             customer=order.customer, sales_order=order, total_quantity=order.total_quantity,
             total_amount=order.total_amount, remark=f'由销售订单 {order.code} 自动生成',
         )
-        for item in order.items.select_related('item'):
+        for item in order_items:
             batch_number = item.batch_number
-            if not batch_number:
-                return JsonResponse({'code': 1, 'msg': f'物料 {item.item.code} 未指定出库批次'})
             StockOutItem.objects.create(
                 stock_out=stock_out, item=item.item, batch_number=batch_number,
                 quantity=item.quantity, unit_cost=item.unit_cost,
                 amount=item.cost_amount or (item.quantity * item.unit_cost),
+                sales_order_item=item,
                 remark=f'销售订单明细 {item.id}',
             )
         order.status = 2
-        order.checker = request.user if request.user.is_authenticated else None
+        order.checker = get_request_admin(request)
         order.check_time = timezone.now()
         order.save(update_fields=['status', 'checker', 'check_time'])
         return JsonResponse({'code': 0, 'msg': '审核成功，已生成待审核出库单', 'data': {'stock_out_id': stock_out.id}})
