@@ -2,7 +2,7 @@
 
 ## Django Sources
 
-- No active Django model classes detected in inventory.
+- `TimestampedModel`: `apps/marketing/models.py:10`
 
 ## MySQL Target Tables
 

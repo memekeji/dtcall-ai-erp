@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS production_order_change (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code VARCHAR(50) NOT NULL,
+  production_plan_id BIGINT UNSIGNED NOT NULL,
+  change_type VARCHAR(50) NOT NULL,
+  change_reason TEXT NOT NULL,
+  old_value JSON NOT NULL,
+  new_value JSON NOT NULL,
+  status TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  created_by BIGINT UNSIGNED NULL,
+  approved_by BIGINT UNSIGNED NULL,
+  create_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  approved_time DATETIME(6) NULL,
+  executed_time DATETIME(6) NULL,
+  update_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_production_order_change_code (code),
+  KEY idx_production_order_change_plan (production_plan_id),
+  KEY idx_production_order_change_status_time (status, create_time),
+  CONSTRAINT fk_production_order_change_plan FOREIGN KEY (production_plan_id) REFERENCES production_plan(id) ON DELETE CASCADE,
+  CONSTRAINT fk_production_order_change_created_by FOREIGN KEY (created_by) REFERENCES mimu_admin(id) ON DELETE SET NULL,
+  CONSTRAINT fk_production_order_change_approved_by FOREIGN KEY (approved_by) REFERENCES mimu_admin(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

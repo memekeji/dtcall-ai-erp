@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
@@ -112,6 +113,28 @@ func TestRouterMountsPersonalContactHandler(t *testing.T) {
 		t.Fatalf("expected personal contact route to be mounted, got %d", response.Code)
 	}
 }
+
+func TestRouterMountsInventoryStockOutHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithInventoryStockOutHandler(inventorystockout.NewHandler(stockOutStore{})))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/inventory/api/stockout/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected stock-out route to be mounted, got %d", response.Code)
+	}
+}
+
+type stockOutStore struct{}
+
+func (stockOutStore) List(context.Context, inventorystockout.ListFilter) ([]inventorystockout.Order, error) {
+	return []inventorystockout.Order{}, nil
+}
+func (stockOutStore) Get(context.Context, int64) (inventorystockout.Order, error) {
+	return inventorystockout.Order{}, nil
+}
+func (stockOutStore) Create(context.Context, inventorystockout.Input) (int64, error) { return 0, nil }
+func (stockOutStore) Update(context.Context, int64, inventorystockout.Input) error   { return nil }
+func (stockOutStore) Check(context.Context, int64, int64) error                      { return nil }
+func (stockOutStore) Stock(context.Context, int64, int64) error                      { return nil }
 
 type contactStore struct{}
 

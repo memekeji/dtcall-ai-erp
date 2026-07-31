@@ -25,11 +25,17 @@ import (
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
+	"dtcall-rewrite/backend/internal/modules/inventorypurchase"
+	"dtcall-rewrite/backend/internal/modules/inventorysales"
+	"dtcall-rewrite/backend/internal/modules/inventorystockcheck"
 	"dtcall-rewrite/backend/internal/modules/inventorystockin"
+	"dtcall-rewrite/backend/internal/modules/inventorystockout"
+	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
@@ -42,6 +48,19 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/personaltask"
 	"dtcall-rewrite/backend/internal/modules/position"
+	"dtcall-rewrite/backend/internal/modules/productionbom"
+	"dtcall-rewrite/backend/internal/modules/productioncompletion"
+	"dtcall-rewrite/backend/internal/modules/productiondayplan"
+	"dtcall-rewrite/backend/internal/modules/productionequipment"
+	"dtcall-rewrite/backend/internal/modules/productionmaterialflow"
+	"dtcall-rewrite/backend/internal/modules/productionmaterialrequest"
+	"dtcall-rewrite/backend/internal/modules/productionorderchange"
+	"dtcall-rewrite/backend/internal/modules/productionplan"
+	"dtcall-rewrite/backend/internal/modules/productionprocedure"
+	"dtcall-rewrite/backend/internal/modules/productionquality"
+	"dtcall-rewrite/backend/internal/modules/productionreceipt"
+	"dtcall-rewrite/backend/internal/modules/productionroute"
+	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
@@ -199,12 +218,27 @@ func main() {
 		}),
 	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryAlertHandler := inventoryalert.NewHandler(inventoryalert.NewMySQLStore(mysqlDB))
 	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
 	inventoryLedgerHandler := inventoryledger.NewHandler(inventoryledger.NewMySQLStore(mysqlDB))
 	stockInHandler := inventorystockin.NewHandler(inventorystockin.NewMySQLStore(mysqlDB), inventorystockin.WithActor(func(r *http.Request) (int64, bool) {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
 	}))
+	stockOutHandler := inventorystockout.NewHandler(inventorystockout.NewMySQLStore(mysqlDB), inventorystockout.WithActor(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	transferHandler := inventorytransfer.NewHandler(inventorytransfer.NewMySQLStore(mysqlDB), inventorytransfer.WithActor(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	stockCheckHandler := inventorystockcheck.NewHandler(inventorystockcheck.NewMySQLStore(mysqlDB), inventorystockcheck.WithActor(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	purchaseHandler := inventorypurchase.NewHandler(inventorypurchase.NewMySQLStore(mysqlDB))
+	salesHandler := inventorysales.NewHandler(inventorysales.NewMySQLStore(mysqlDB))
 	diskHandler := diskcore.NewHandler(diskcore.NewMySQLStore(mysqlDB), diskcore.WithCurrentUser(func(r *http.Request) (int64, bool) {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
@@ -213,6 +247,22 @@ func main() {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
 	}), productiontask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	productionPlanHandler := productionplan.NewHandler(productionplan.NewMySQLStore(mysqlDB))
+	productionEquipmentHandler := productionequipment.NewHandler(productionequipment.NewMySQLStore(mysqlDB))
+	productionMaterialFlowHandler := productionmaterialflow.NewHandler(productionmaterialflow.NewMySQLStore(mysqlDB))
+	productionBOMHandler := productionbom.NewHandler(productionbom.NewMySQLStore(mysqlDB))
+	productionCompletionHandler := productioncompletion.NewHandler(productioncompletion.NewMySQLStore(mysqlDB))
+	productionDayPlanHandler := productiondayplan.NewHandler(productiondayplan.NewMySQLStore(mysqlDB), productiondayplan.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), productiondayplan.WithCurrentUser(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
+	productionMaterialRequestHandler := productionmaterialrequest.NewHandler(productionmaterialrequest.NewMySQLStore(mysqlDB))
+	productionOrderChangeHandler := productionorderchange.NewHandler(productionorderchange.NewMySQLStore(mysqlDB))
+	productionProcedureHandler := productionprocedure.NewHandler(productionprocedure.NewMySQLStore(mysqlDB))
+	productionQualityHandler := productionquality.NewHandler(productionquality.NewMySQLStore(mysqlDB))
+	productionReceiptHandler := productionreceipt.NewHandler(productionreceipt.NewMySQLStore(mysqlDB))
+	productionRouteHandler := productionroute.NewHandler(productionroute.NewMySQLStore(mysqlDB))
+	productionStatisticsHandler := productionstatistics.NewHandler(productionstatistics.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
@@ -301,11 +351,30 @@ func main() {
 			httpserver.WithCustomerProfileHandler(customerProfileHandler),
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
 			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
 			httpserver.WithInventoryStockInHandler(stockInHandler),
+			httpserver.WithInventoryStockOutHandler(stockOutHandler),
+			httpserver.WithInventoryTransferHandler(transferHandler),
+			httpserver.WithInventoryStockCheckHandler(stockCheckHandler),
+			httpserver.WithInventoryPurchaseHandler(purchaseHandler),
+			httpserver.WithInventorySalesHandler(salesHandler),
 			httpserver.WithDiskHandler(diskHandler),
 			httpserver.WithProductionTaskHandler(productionTaskHandler),
+			httpserver.WithProductionPlanHandler(productionPlanHandler),
+			httpserver.WithProductionEquipmentHandler(productionEquipmentHandler),
+			httpserver.WithProductionBOMHandler(productionBOMHandler),
+			httpserver.WithProductionCompletionHandler(productionCompletionHandler),
+			httpserver.WithProductionDayPlanHandler(productionDayPlanHandler),
+			httpserver.WithProductionMaterialRequestHandler(productionMaterialRequestHandler),
+			httpserver.WithProductionOrderChangeHandler(productionOrderChangeHandler),
+			httpserver.WithProductionProcedureHandler(productionProcedureHandler),
+			httpserver.WithProductionQualityHandler(productionQualityHandler),
+			httpserver.WithProductionReceiptHandler(productionReceiptHandler),
+			httpserver.WithProductionRouteHandler(productionRouteHandler),
+			httpserver.WithProductionStatisticsHandler(productionStatisticsHandler),
+			httpserver.WithProductionMaterialFlowHandler(productionMaterialFlowHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),

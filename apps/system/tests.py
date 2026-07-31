@@ -350,6 +350,32 @@ class UpdateCenterPermissionTests(TestCase):
     @patch('apps.system.version_service.check_for_updates')
     @patch('apps.system.version_service.get_current_commit')
     @patch('apps.system.version_service.get_current_version')
+    def test_system_version_skips_update_check_for_anonymous_user(
+        self,
+        mock_get_current_version,
+        mock_get_current_commit,
+        mock_check_for_updates,
+        mock_cache,
+    ):
+        request = RequestFactory().get('/')
+        request.user = SimpleNamespace(
+            is_authenticated=False,
+            is_superuser=False,
+            has_perm=Mock(return_value=False),
+        )
+        mock_cache.get.return_value = None
+        mock_get_current_version.return_value = '1.0.0'
+        mock_get_current_commit.return_value = 'abc1234'
+
+        context = system_version(request)
+
+        self.assertEqual(context['APP_UPDATE_INFO'], {'update_available': False})
+        mock_check_for_updates.assert_not_called()
+
+    @patch('apps.system.context_processors.cache')
+    @patch('apps.system.version_service.check_for_updates')
+    @patch('apps.system.version_service.get_current_commit')
+    @patch('apps.system.version_service.get_current_version')
     def test_system_version_marks_config_admin_as_update_admin(
         self,
         mock_get_current_version,

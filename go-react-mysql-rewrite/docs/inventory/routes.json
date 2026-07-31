@@ -376,142 +376,157 @@
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 344,
+    "line": 342,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 349,
-    "declaration": "path('intent/recognize/', views.AIIntentRecognizeAPIView.as_view(), name='intent_recognize'),"
-  },
-  {
-    "file": "apps/ai/urls.py",
-    "line": 350,
-    "declaration": "path('chat/stream/', views.AIChatStreamView.as_view(), name='chat_stream'),"
-  },
-  {
-    "file": "apps/ai/urls.py",
-    "line": 351,
-    "declaration": "path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),"
+    "line": 346,
+    "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
     "line": 352,
-    "declaration": "path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),"
-  },
-  {
-    "file": "apps/ai/urls.py",
-    "line": 353,
-    "declaration": "path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),"
-  },
-  {
-    "file": "apps/ai/urls.py",
-    "line": 356,
     "declaration": "path("
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 357,
+    "declaration": "path('intent/recognize/', views.AIIntentRecognizeAPIView.as_view(), name='intent_recognize'),"
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 358,
+    "declaration": "path('chat/stream/', views.AIChatStreamView.as_view(), name='chat_stream'),"
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 359,
+    "declaration": "path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),"
   },
   {
     "file": "apps/ai/urls.py",
     "line": 360,
+    "declaration": "path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),"
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 361,
+    "declaration": "path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),"
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 362,
+    "declaration": "path('voice/tts/', views.DigitalHumanTTSAPIView.as_view(), name='voice_tts'),"
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 365,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 364,
+    "line": 369,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 368,
+    "line": 373,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/ai/urls.py",
+    "line": 377,
     "declaration": "path('workflow/nodes/<str:node_type>/input-schema/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 370,
+    "line": 379,
     "declaration": "path('workflow/nodes/<str:node_type>/output-schema/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 372,
+    "line": 381,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 378,
+    "line": 387,
     "declaration": "path('knowledge-base/list/api/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 381,
+    "line": 390,
     "declaration": "path('model-config/list/api/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 384,
+    "line": 393,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 388,
+    "line": 397,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 394,
+    "line": 403,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 398,
+    "line": 407,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 402,
+    "line": 411,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 406,
+    "line": 415,
     "declaration": "path('workflow/interaction/<uuid:interaction_id>/cancel/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 408,
+    "line": 417,
     "declaration": "path("
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 412,
+    "line": 421,
     "declaration": "path('workflow/interaction/<uuid:interaction_id>/schema/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 414,
+    "line": 423,
     "declaration": "path('workflow/interaction/template/list/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 417,
+    "line": 426,
     "declaration": "path('workflow/interaction/template/create/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 420,
+    "line": 429,
     "declaration": "path('workflow/execution/<uuid:execution_id>/checkpoint/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 422,
+    "line": 431,
     "declaration": "path('workflow/checkpoint/<uuid:checkpoint_id>/restore/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 424,
+    "line": 433,
     "declaration": "path('workflow/interaction/notifications/',"
   },
   {
     "file": "apps/ai/urls.py",
-    "line": 427,
+    "line": 436,
     "declaration": "path("
   },
   {
@@ -947,277 +962,382 @@
   {
     "file": "apps/contract/urls.py",
     "line": 251,
-    "declaration": "path("
+    "declaration": "path('sales/approval/action/', views.SalesContractApprovalActionView.as_view(), name='contract_sales_approval_action'),"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 257,
-    "declaration": "path('purchase/', views.PurchaseView.as_view(), name='contract_purchase'),"
+    "line": 252,
+    "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
     "line": 258,
+    "declaration": "path('purchase/', views.PurchaseView.as_view(), name='contract_purchase'),"
+  },
+  {
+    "file": "apps/contract/urls.py",
+    "line": 259,
+    "declaration": "path('purchase/approval/action/', views.PurchaseContractApprovalActionView.as_view(), name='contract_purchase_approval_action'),"
+  },
+  {
+    "file": "apps/contract/urls.py",
+    "line": 260,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 262,
+    "line": 264,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 266,
+    "line": 268,
     "declaration": "path('purchase/view/<int:id>/',"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 271,
+    "line": 273,
     "declaration": "path('archive/', ArchiveListView.as_view(), name='contract_archive'),"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 272,
+    "line": 274,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 276,
+    "line": 278,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 283,
+    "line": 285,
     "declaration": "path('terminate/', StopListView.as_view(), name='contract_terminate'),"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 284,
+    "line": 286,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 288,
+    "line": 290,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 295,
+    "line": 297,
     "declaration": "path('cancel/', VoidListView.as_view(), name='contract_cancel'),"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 296,
+    "line": 298,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 300,
+    "line": 302,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 307,
+    "line": 309,
     "declaration": "path('create/', ContractAddView.as_view(), name='contract_create'),"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 308,
+    "line": 310,
     "declaration": "path('sales/add/', ContractAddView.as_view(), name='contract_sales_add'),"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 311,
+    "line": 313,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 315,
+    "line": 317,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 319,
+    "line": 321,
     "declaration": "path('sales/update/<int:id>/',"
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 322,
+    "line": 324,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 326,
+    "line": 328,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 333,
+    "line": 335,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 337,
+    "line": 339,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 341,
+    "line": 343,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 345,
+    "line": 347,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 351,
+    "line": 353,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 356,
+    "line": 358,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 361,
+    "line": 363,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 365,
+    "line": 367,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 372,
+    "line": 374,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 376,
+    "line": 378,
     "declaration": "path("
-  },
-  {
-    "file": "apps/contract/urls.py",
-    "line": 380,
-    "declaration": "path('stoplist/', StopListView.as_view(), name='contract_stop_list'),"
-  },
-  {
-    "file": "apps/contract/urls.py",
-    "line": 381,
-    "declaration": "path('voidlist/', VoidListView.as_view(), name='contract_void_list'),"
   },
   {
     "file": "apps/contract/urls.py",
     "line": 382,
+    "declaration": "path('stoplist/', StopListView.as_view(), name='contract_stop_list'),"
+  },
+  {
+    "file": "apps/contract/urls.py",
+    "line": 383,
+    "declaration": "path('voidlist/', VoidListView.as_view(), name='contract_void_list'),"
+  },
+  {
+    "file": "apps/contract/urls.py",
+    "line": 384,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 386,
+    "line": 388,
     "declaration": "path("
   },
   {
     "file": "apps/contract/urls.py",
-    "line": 390,
+    "line": 392,
     "declaration": "path('del/', ContractDeleteView.as_view(), name='contract_delete'),"
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 7,
-    "declaration": "path('', views.CustomerListView.as_view(), name='customer_list'),"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 8,
-    "declaration": "path("
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 12,
-    "declaration": "path("
-  },
-  {
-    "file": "apps/customer/urls.py",
     "line": 16,
-    "declaration": "path("
+    "declaration": "path('crm/leads/', crm_views.crm_lead_list, name='crm_lead_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 17,
+    "declaration": "path('crm/leads/data/', crm_views.crm_lead_list_data, name='crm_lead_list_data'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 18,
+    "declaration": "path('crm/leads/create/', crm_views.crm_lead_create, name='crm_lead_create'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 19,
+    "declaration": "path('crm/leads/<int:pk>/', crm_views.crm_lead_detail, name='crm_lead_detail'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 20,
-    "declaration": "path('create/', views.CustomerCreateView.as_view(), name='customer_create'),"
+    "declaration": "path('crm/leads/<int:pk>/edit/', crm_views.crm_lead_edit, name='crm_lead_edit'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 21,
+    "declaration": "path('crm/leads/<int:pk>/convert/', crm_views.crm_lead_convert, name='crm_lead_convert'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 22,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 25,
-    "declaration": "path("
+    "line": 27,
+    "declaration": "path('crm/leads/actions/assign/', crm_views.crm_lead_assign, name='crm_lead_assign'),"
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 29,
+    "line": 28,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
     "line": 33,
-    "declaration": "path("
+    "declaration": "path('crm/workbench/', crm_views.crm_workbench, name='crm_workbench'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 34,
+    "declaration": "path('crm/customer-success/', crm_views.crm_customer_success, name='crm_customer_success'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 35,
+    "declaration": "path('crm/campaigns/', crm_views.crm_campaign_list, name='crm_campaign_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 36,
+    "declaration": "path('crm/campaigns/create/', crm_views.crm_campaign_create, name='crm_campaign_create'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 37,
-    "declaration": "path("
+    "declaration": "path('crm/campaigns/<int:pk>/audience/', crm_views.crm_campaign_build_audience, name='crm_campaign_build_audience'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 38,
+    "declaration": "path('crm/campaigns/<int:pk>/queue/', crm_views.crm_campaign_queue_delivery, name='crm_campaign_queue_delivery'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 39,
+    "declaration": "path('crm/customers/<int:pk>/merge/', crm_views.crm_customer_merge, name='crm_customer_merge'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 40,
+    "declaration": "path('crm/customers/export/', crm_views.crm_customer_export, name='crm_customer_export'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 41,
-    "declaration": "path("
+    "declaration": "path('crm/dashboard/', crm_views.crm_dashboard, name='crm_dashboard'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 42,
+    "declaration": "path('crm/forecast/', crm_views.crm_forecast, name='crm_forecast'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 43,
+    "declaration": "path('crm/opportunities/', crm_views.crm_opportunity_list, name='crm_opportunity_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 44,
+    "declaration": "path('crm/opportunities/data/', crm_views.crm_opportunity_list_data, name='crm_opportunity_list_data'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 45,
-    "declaration": "path("
+    "declaration": "path('crm/opportunities/<int:pk>/', crm_views.crm_opportunity_detail, name='crm_opportunity_detail'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 46,
+    "declaration": "path('crm/opportunities/<int:pk>/stage/', crm_views.crm_opportunity_stage_move, name='crm_opportunity_stage_move'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 47,
+    "declaration": "path('crm/activities-tasks/', crm_views.crm_activity_task_center, name='crm_activity_task_center'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 48,
+    "declaration": "path('crm/activities/', crm_views.crm_activity_create, name='crm_activity_create'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 49,
-    "declaration": "path("
+    "declaration": "path('crm/tasks/', crm_views.crm_task_create, name='crm_task_create'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 50,
+    "declaration": "path('crm/tasks/<int:pk>/complete/', crm_views.crm_task_complete, name='crm_task_complete'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 51,
+    "declaration": "path('crm/quotes/', crm_views.crm_quote_list, name='crm_quote_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 52,
+    "declaration": "path('crm/quotes/create/', crm_views.crm_quote_create, name='crm_quote_create'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 53,
-    "declaration": "path('process/import/', views.process_import, name='process_import'),"
+    "declaration": "path('crm/quotes/<int:pk>/', crm_views.crm_quote_detail, name='crm_quote_detail'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 54,
-    "declaration": "path('import/progress/', views.import_progress, name='import_progress'),"
+    "declaration": "path('crm/quotes/<int:pk>/lines/', crm_views.crm_quote_add_line, name='crm_quote_add_line'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 55,
+    "declaration": "path('crm/quotes/<int:pk>/submit/', crm_views.crm_quote_submit, name='crm_quote_submit'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 56,
+    "declaration": "path('crm/quotes/<int:pk>/approve/', crm_views.crm_quote_approve, name='crm_quote_approve'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 57,
-    "declaration": "path('field/', views.customer_field_page, name='customer_field_page'),"
+    "declaration": "path('crm/quotes/<int:pk>/reject/', crm_views.crm_quote_reject, name='crm_quote_reject'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 58,
-    "declaration": "path('field/list/', views.customer_field_list, name='customer_field_list'),"
+    "declaration": "path('crm/quotes/<int:pk>/revise/', crm_views.crm_quote_revise, name='crm_quote_revise'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 59,
-    "declaration": "path("
+    "declaration": "path('crm/quotes/<int:pk>/accept/', crm_views.crm_quote_accept, name='crm_quote_accept'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 60,
+    "declaration": "path('crm/quotes/<int:pk>/convert/', crm_views.crm_quote_convert, name='crm_quote_convert'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 63,
-    "declaration": "path('field/form/', views.customer_field_form, name='customer_field_form'),"
+    "declaration": "path('', views.CustomerListView.as_view(), name='customer_list'),"
   },
   {
     "file": "apps/customer/urls.py",
@@ -1236,38 +1356,43 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 78,
+    "line": 76,
+    "declaration": "path('create/', views.CustomerCreateView.as_view(), name='customer_create'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 77,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 82,
+    "line": 81,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 86,
+    "line": 85,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 90,
+    "line": 89,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 94,
+    "line": 93,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 98,
+    "line": 97,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 104,
-    "declaration": "path('grade/list/', views.customer_grade_list, name='customer_grade_list'),"
+    "line": 101,
+    "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
@@ -1277,22 +1402,37 @@
   {
     "file": "apps/customer/urls.py",
     "line": 109,
-    "declaration": "path('grade/form/', views.customer_grade_form, name='customer_grade_form'),"
+    "declaration": "path('process/import/', views.process_import, name='process_import'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 110,
+    "declaration": "path('import/progress/', views.import_progress, name='import_progress'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 113,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 114,
-    "declaration": "path("
+    "line": 117,
+    "declaration": "path('field/', views.customer_field_page, name='customer_field_page'),"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 118,
+    "declaration": "path('field/list/', views.customer_field_list, name='customer_field_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 119,
     "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 123,
+    "declaration": "path('field/form/', views.customer_field_form, name='customer_field_form'),"
   },
   {
     "file": "apps/customer/urls.py",
@@ -1311,62 +1451,62 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 136,
+    "line": 138,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 140,
+    "line": 142,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 144,
+    "line": 146,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 148,
-    "declaration": "path('intent/update-sort/<int:pk>/',"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 151,
-    "declaration": "path('intent/batch-update-sort/',"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 156,
+    "line": 150,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 160,
+    "line": 154,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 158,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
     "line": 164,
+    "declaration": "path('grade/list/', views.customer_grade_list, name='customer_grade_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 165,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 168,
+    "line": 169,
+    "declaration": "path('grade/form/', views.customer_grade_form, name='customer_grade_form'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 170,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 172,
+    "line": 174,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 176,
-    "declaration": "path("
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 180,
+    "line": 178,
     "declaration": "path("
   },
   {
@@ -1376,18 +1516,13 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 190,
-    "declaration": "path('order/field/list/', views.order_field_list, name='order_field_list'),"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 191,
+    "line": 188,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 195,
-    "declaration": "path('order/field/form/', views.order_field_form, name='order_field_form'),"
+    "line": 192,
+    "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
@@ -1407,22 +1542,17 @@
   {
     "file": "apps/customer/urls.py",
     "line": 208,
-    "declaration": "path('order/field/sync/', views.order_field_sync, name='order_field_sync'),"
+    "declaration": "path('intent/update-sort/<int:pk>/',"
   },
   {
     "file": "apps/customer/urls.py",
     "line": 211,
-    "declaration": "path("
+    "declaration": "path('intent/batch-update-sort/',"
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 215,
+    "line": 216,
     "declaration": "path("
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 219,
-    "declaration": "path('public/ai-robot/', views.AIRobotView.as_view(), name='ai_robot'),"
   },
   {
     "file": "apps/customer/urls.py",
@@ -1461,13 +1591,18 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 248,
+    "line": 250,
+    "declaration": "path('order/field/list/', views.order_field_list, name='order_field_list'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 251,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 252,
-    "declaration": "path("
+    "line": 255,
+    "declaration": "path('order/field/form/', views.order_field_form, name='order_field_form'),"
   },
   {
     "file": "apps/customer/urls.py",
@@ -1476,38 +1611,43 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 262,
+    "line": 260,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 266,
+    "line": 264,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 270,
+    "line": 268,
+    "declaration": "path('order/field/sync/', views.order_field_sync, name='order_field_sync'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 271,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 274,
+    "line": 275,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 278,
+    "line": 279,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 282,
+    "line": 283,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 286,
-    "declaration": "path('spider_task/batch/delete/',"
+    "line": 287,
+    "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
@@ -1521,32 +1661,32 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 301,
+    "line": 299,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 305,
+    "line": 303,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 309,
+    "line": 307,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 313,
+    "line": 311,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 317,
+    "line": 315,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 321,
+    "line": 319,
     "declaration": "path("
   },
   {
@@ -1561,12 +1701,17 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 335,
+    "line": 333,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 339,
+    "line": 337,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 341,
     "declaration": "path("
   },
   {
@@ -1577,52 +1722,47 @@
   {
     "file": "apps/customer/urls.py",
     "line": 349,
+    "declaration": "path('spider_task/batch/delete/',"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 354,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 353,
+    "line": 358,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 357,
+    "line": 364,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 363,
+    "line": 368,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 367,
+    "line": 372,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 371,
-    "declaration": "path('contract/generate_number/',"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 374,
-    "declaration": "path('contract/list/<int:customer_id>/',"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 379,
+    "line": 376,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 383,
+    "line": 380,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 387,
-    "declaration": "path('sip/call/', views.sip_call, name='sip_call'),"
+    "line": 384,
+    "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
@@ -1631,27 +1771,27 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 394,
-    "declaration": "path('ai/classify/<int:customer_id>/',"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 397,
+    "line": 392,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 403,
-    "declaration": "path('select/', views.CustomerSelectView.as_view(), name='customer_select'),"
-  },
-  {
-    "file": "apps/customer/urls.py",
-    "line": 406,
+    "line": 398,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 410,
+    "line": 402,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 408,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 412,
     "declaration": "path("
   },
   {
@@ -1661,27 +1801,107 @@
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 422,
+    "line": 420,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 428,
+    "line": 426,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 430,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
     "line": 434,
+    "declaration": "path('contract/generate_number/',"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 437,
+    "declaration": "path('contract/list/<int:customer_id>/',"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 442,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 440,
+    "line": 446,
     "declaration": "path("
   },
   {
     "file": "apps/customer/urls.py",
-    "line": 448,
+    "line": 450,
+    "declaration": "path('sip/call/', views.sip_call, name='sip_call'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 451,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 457,
+    "declaration": "path('ai/classify/<int:customer_id>/',"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 460,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 464,
+    "declaration": "path('ai/crm-query/', ai_views.crm_natural_language_query, name='crm_natural_language_query'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 467,
+    "declaration": "path('select/', views.CustomerSelectView.as_view(), name='customer_select'),"
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 470,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 474,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 480,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 486,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 492,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 498,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 504,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/customer/urls.py",
+    "line": 512,
     "declaration": "path('employee_list/', views.get_employee_list, name='employee_list'),"
   },
   {
@@ -2965,6 +3185,41 @@
     "declaration": "path('api/report/transaction/',"
   },
   {
+    "file": "apps/marketing/urls.py",
+    "line": 9,
+    "declaration": "path(\"\", views.MarketingWorkbenchView.as_view(), name=\"dashboard\"),"
+  },
+  {
+    "file": "apps/marketing/urls.py",
+    "line": 10,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/marketing/urls.py",
+    "line": 15,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/marketing/urls.py",
+    "line": 20,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/marketing/urls.py",
+    "line": 25,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/marketing/urls.py",
+    "line": 30,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/marketing/urls.py",
+    "line": 35,
+    "declaration": "path("
+  },
+  {
     "file": "apps/message/urls.py",
     "line": 24,
     "declaration": "path("
@@ -3241,122 +3496,127 @@
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 40,
-    "declaration": "path('note/', views.note_list, name='note_list'),"
+    "line": 38,
+    "declaration": "path('report/<int:pk>/ai-summary/', views.work_report_ai_summary, name='work_report_ai_summary'),"
   },
   {
     "file": "apps/personal/urls.py",
     "line": 41,
-    "declaration": "path('note/add/', views.note_form, name='note_add'),"
+    "declaration": "path('note/', views.note_list, name='note_list'),"
   },
   {
     "file": "apps/personal/urls.py",
     "line": 42,
-    "declaration": "path('note/<int:pk>/edit/', views.note_form, name='note_edit'),"
+    "declaration": "path('note/add/', views.note_form, name='note_add'),"
   },
   {
     "file": "apps/personal/urls.py",
     "line": 43,
+    "declaration": "path('note/<int:pk>/edit/', views.note_form, name='note_edit'),"
+  },
+  {
+    "file": "apps/personal/urls.py",
+    "line": 44,
     "declaration": "path('note/<int:pk>/delete/', views.note_delete, name='note_delete'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 46,
+    "line": 47,
     "declaration": "path('task/', views.task_list, name='task_list'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 47,
+    "line": 48,
     "declaration": "path('task/add/', views.task_form, name='task_add'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 48,
+    "line": 49,
     "declaration": "path('task/<int:pk>/edit/', views.task_form, name='task_edit'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 49,
+    "line": 50,
     "declaration": "path('task/<int:pk>/delete/', views.task_delete, name='task_delete'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 50,
+    "line": 51,
     "declaration": "path("
-  },
-  {
-    "file": "apps/personal/urls.py",
-    "line": 56,
-    "declaration": "path('contact/', views.contact_list, name='contact_list'),"
   },
   {
     "file": "apps/personal/urls.py",
     "line": 57,
-    "declaration": "path('contact/add/', views.contact_form, name='contact_add'),"
+    "declaration": "path('contact/', views.contact_list, name='contact_list'),"
   },
   {
     "file": "apps/personal/urls.py",
     "line": 58,
-    "declaration": "path('contact/<int:pk>/edit/', views.contact_form, name='contact_edit'),"
+    "declaration": "path('contact/add/', views.contact_form, name='contact_add'),"
   },
   {
     "file": "apps/personal/urls.py",
     "line": 59,
+    "declaration": "path('contact/<int:pk>/edit/', views.contact_form, name='contact_edit'),"
+  },
+  {
+    "file": "apps/personal/urls.py",
+    "line": 60,
     "declaration": "path("
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 65,
+    "line": 66,
     "declaration": "path('notice/', views.notice_list, name='notice_list'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 68,
+    "line": 69,
     "declaration": "path('news/', views.news_list, name='news_list'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 71,
+    "line": 72,
     "declaration": "path('minutes/', views.minutes_list, name='minutes_list'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 72,
+    "line": 73,
     "declaration": "path('minutes/add/', views.minutes_form, name='minutes_add'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 73,
+    "line": 74,
     "declaration": "path('minutes/<int:pk>/edit/', views.minutes_form, name='minutes_edit'),"
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 74,
+    "line": 75,
     "declaration": "path("
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 78,
+    "line": 79,
     "declaration": "path("
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 82,
+    "line": 83,
     "declaration": "path("
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 86,
+    "line": 87,
     "declaration": "path("
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 90,
+    "line": 91,
     "declaration": "path("
   },
   {
     "file": "apps/personal/urls.py",
-    "line": 94,
+    "line": 95,
     "declaration": "path("
   },
   {
@@ -4445,6 +4705,51 @@
     "declaration": "path("
   },
   {
+    "file": "apps/spider/urls.py",
+    "line": 15,
+    "declaration": "path("
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 20,
+    "declaration": "path(\"\", views.TaskListView.as_view(), name=\"task_list\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 21,
+    "declaration": "path(\"data/\", views.TaskListDataView.as_view(), name=\"task_list_data\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 22,
+    "declaration": "path(\"create/\", views.TaskCreateView.as_view(), name=\"task_create\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 23,
+    "declaration": "path(\"preview/\", views.TaskPreviewView.as_view(), name=\"task_preview\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 24,
+    "declaration": "path(\"<int:pk>/\", views.TaskDetailView.as_view(), name=\"task_detail\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 25,
+    "declaration": "path(\"<int:pk>/status/\", views.TaskStatusView.as_view(), name=\"task_status\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 26,
+    "declaration": "path(\"<int:pk>/cancel/\", views.TaskCancelView.as_view(), name=\"task_cancel\"),"
+  },
+  {
+    "file": "apps/spider/urls.py",
+    "line": 27,
+    "declaration": "path(\"<int:pk>/retry/\", views.TaskRetryView.as_view(), name=\"task_retry\"),"
+  },
+  {
     "file": "apps/supply_chain/urls.py",
     "line": 9,
     "declaration": "path('', views.dashboard, name='dashboard'),"
@@ -5096,1687 +5401,1697 @@
   },
   {
     "file": "dtcall/urls.py",
-    "line": 49,
+    "line": 48,
+    "declaration": "path('marketing/', include('apps.marketing.urls', namespace='marketing')),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 50,
+    "declaration": "path('spider/', include('apps.spider.urls', namespace='spider')),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 52,
     "declaration": "path('finance/', include('apps.finance.urls', namespace='finance')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 51,
+    "line": 54,
     "declaration": "path('payroll/', include('apps.payroll.urls', namespace='payroll')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 53,
+    "line": 56,
     "declaration": "path('adm/finance/', include('apps.finance.urls', namespace='adm_finance')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 55,
+    "line": 58,
     "declaration": "path('production/', include('apps.production.urls', namespace='production')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 57,
+    "line": 60,
     "declaration": "path('system/', include('apps.system.urls')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 59,
+    "line": 62,
     "declaration": "path('personal/', include('apps.personal.urls', namespace='personal')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 60,
+    "line": 63,
     "declaration": "path('position/', include('apps.position.urls')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 62,
+    "line": 65,
     "declaration": "path('system/department/', include('apps.department.urls')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 64,
+    "line": 67,
     "declaration": "path('contract/', include('apps.contract.urls', namespace='contract')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 66,
+    "line": 69,
     "declaration": "path('project/', include('apps.project.urls', namespace='project')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 68,
+    "line": 71,
     "declaration": "path('task/', include('apps.task.urls', namespace='task')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 69,
+    "line": 72,
     "declaration": "path('project/task/', include('apps.task.urls', namespace='project_task')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 72,
+    "line": 75,
     "declaration": "path('approval/', include('apps.approval.urls', namespace='approval')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 75,
+    "line": 78,
     "declaration": "path('message/', include('apps.message.urls', namespace='message')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 78,
+    "line": 81,
     "declaration": "path('logout/', admin_views.logout_view, name='logout'),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 81,
+    "line": 84,
     "declaration": "path('ai/', include('apps.ai.urls', namespace='ai')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 83,
+    "line": 86,
     "declaration": "path('inventory/', include('apps.inventory.urls', namespace='inventory')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 85,
+    "line": 88,
     "declaration": "path('common/', include('apps.common.urls', namespace='web_common')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 87,
+    "line": 90,
     "declaration": "path('hrbp/', include('apps.hrbp.urls', namespace='hrbp')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 88,
+    "line": 91,
     "declaration": "path('supply-chain/', include('apps.supply_chain.urls', namespace='supply_chain')),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 91,
+    "line": 94,
     "declaration": "path('dashboard/', RedirectView.as_view(url='/home/dashboard/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 92,
+    "line": 95,
     "declaration": "path('dashboard/finance/', RedirectView.as_view(url='/home/dashboard/finance/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 93,
+    "line": 96,
     "declaration": "path('dashboard/business/', RedirectView.as_view(url='/home/dashboard/business/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 94,
+    "line": 97,
     "declaration": "path('dashboard/production/', RedirectView.as_view(url='/home/dashboard/production/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 96,
+    "line": 99,
     "declaration": "path('system/permission/role/', RedirectView.as_view(url='/system/permission/roles/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 98,
+    "line": 101,
     "declaration": "path('system/permission/roles/', RedirectView.as_view(url='/user/group/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 100,
+    "line": 103,
     "declaration": "re_path(r'^system/permission/departments/(?P<department_id>\\d+)/roles/$', RedirectView.as_view(url='/user/department/%(department_id)s/roles/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 103,
+    "line": 106,
     "declaration": "path('basedata/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 104,
+    "line": 107,
     "declaration": "path('adm/basic/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 105,
+    "line": 108,
     "declaration": "path('basedata/contract/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 106,
+    "line": 109,
     "declaration": "path('basedata/customer/', RedirectView.as_view(url='/customer/source/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 107,
+    "line": 110,
     "declaration": "path('basedata/finance/', RedirectView.as_view(url='/finance/expense/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 108,
+    "line": 111,
     "declaration": "path('basedata/project/', RedirectView.as_view(url='/project/stage/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 109,
+    "line": 112,
     "declaration": "path('basedata/hr/', RedirectView.as_view(url='/user/employee/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 112,
+    "line": 115,
     "declaration": "path('hr/', RedirectView.as_view(url='/user/employee/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 115,
+    "line": 118,
     "declaration": "path('oa/assets/register/', RedirectView.as_view(url='/system/admin_office/asset/create/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 116,
+    "line": 119,
     "declaration": "path('oa/assets/repair/', RedirectView.as_view(url='/system/admin_office/asset_repair/create/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 117,
+    "line": 120,
     "declaration": "path('oa/assets/borrow/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 118,
+    "line": 121,
     "declaration": "path('oa/assets/return/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 119,
+    "line": 122,
     "declaration": "path('oa/assets/scrap/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 120,
+    "line": 123,
     "declaration": "path('oa/vehicle/info/', RedirectView.as_view(url='/system/admin_office/vehicle/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 121,
+    "line": 124,
     "declaration": "path('oa/vehicle/apply/', RedirectView.as_view(url='/system/admin_office/vehicle/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 122,
+    "line": 125,
     "declaration": "path('oa/vehicle/maintain/', RedirectView.as_view(url='/system/admin_office/vehicle_maintenance/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 123,
+    "line": 126,
     "declaration": "path('oa/vehicle/dispatch/', RedirectView.as_view(url='/system/admin_office/vehicle/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 125,
+    "line": 128,
     "declaration": "path('oa/vehicle/fee/', RedirectView.as_view(url='/system/admin_office/vehicle_fee/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 126,
+    "line": 129,
     "declaration": "path('oa/vehicle/oil/', RedirectView.as_view(url='/system/admin_office/vehicle_oil/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 128,
+    "line": 131,
     "declaration": "path('oa/vehicle/', RedirectView.as_view(url='/system/admin_office/vehicle/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 130,
+    "line": 133,
     "declaration": "path('oa/meeting/', RedirectView.as_view(url='/oa/meeting/list/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 132,
+    "line": 135,
     "declaration": "path('oa/document/', RedirectView.as_view(url='/system/admin_office/document/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 133,
+    "line": 136,
     "declaration": "path('oa/document/category/', RedirectView.as_view(url='/system/admin_office/document_category/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 134,
+    "line": 137,
     "declaration": "path('oa/meeting/info/', RedirectView.as_view(url='/system/admin_office/meeting_room/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 135,
+    "line": 138,
     "declaration": "path('oa/seal/info/', RedirectView.as_view(url='/system/admin_office/seal/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 136,
+    "line": 139,
     "declaration": "path('oa/seal/manage/', RedirectView.as_view(url='/system/admin_office/seal/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 137,
+    "line": 140,
     "declaration": "path('oa/seal/apply/', RedirectView.as_view(url='/system/admin_office/seal_application/create/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 138,
+    "line": 141,
     "declaration": "path('oa/seal/record/', RedirectView.as_view(url='/system/admin_office/seal_application/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 139,
+    "line": 142,
     "declaration": "path('oa/document/info/', RedirectView.as_view(url='/system/admin_office/document/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 140,
+    "line": 143,
     "declaration": "path('oa/document/draft/', RedirectView.as_view(url='/system/admin_office/document/create/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 141,
+    "line": 144,
     "declaration": "path('oa/document/check/', RedirectView.as_view(url='/system/admin_office/document/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 142,
+    "line": 145,
     "declaration": "path('oa/document/publish/', RedirectView.as_view(url='/system/admin_office/document/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 143,
+    "line": 146,
     "declaration": "path('oa/document/view/', RedirectView.as_view(url='/system/admin_office/document/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 146,
+    "line": 149,
     "declaration": "path('adm/log/', RedirectView.as_view(url='/system/log/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 147,
+    "line": 150,
     "declaration": "path('adm/config/', RedirectView.as_view(url='/system/config/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 150,
+    "line": 153,
     "declaration": "path('adm/basedata/hr/care/', RedirectView.as_view(url='/basedata/hr/care/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 153,
+    "line": 156,
     "declaration": "path('adm/rewardpunish/', RedirectView.as_view(url='/user/reward-punishment/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 156,
+    "line": 159,
     "declaration": "path('adm/care/', RedirectView.as_view(url='/user/employee-care/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 159,
+    "line": 162,
     "declaration": "path('adm/basedata/admin/assetcategory/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 160,
+    "line": 163,
     "declaration": "path('adm/basedata/admin/assetbrand/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 161,
+    "line": 164,
     "declaration": "path('adm/basedata/admin/assetunit/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 162,
+    "line": 165,
     "declaration": "path('adm/basedata/admin/carfee/', RedirectView.as_view(url='/system/admin_office/vehicle_fee/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 163,
+    "line": 166,
     "declaration": "path('adm/basedata/admin/notice/', RedirectView.as_view(url='/system/admin_office/notice/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 166,
+    "line": 169,
     "declaration": "path('system/notice/', RedirectView.as_view(url='/system/admin_office/notice/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 167,
+    "line": 170,
     "declaration": "path('system/assetcategory/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 168,
+    "line": 171,
     "declaration": "path('system/assetbrand/', RedirectView.as_view(url='/system/admin_office/asset/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 172,
-    "declaration": "path('basedata/contract/category/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 173,
-    "declaration": "path('basedata/contract/productcategory/', RedirectView.as_view(url='/contract/productcategory/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 174,
-    "declaration": "path('basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
     "line": 175,
-    "declaration": "path('basedata/contract/service/', RedirectView.as_view(url='/contract/service/', permanent=True)),"
+    "declaration": "path('basedata/contract/category/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
     "line": 176,
-    "declaration": "path('basedata/contract/supplier/', RedirectView.as_view(url='/contract/supplier/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 177,
-    "declaration": "path('basedata/contract/purchasecategory/', RedirectView.as_view(url='/contract/purchasecategory/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 178,
-    "declaration": "path('basedata/contract/purchase/', RedirectView.as_view(url='/contract/purchaseitem/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 181,
-    "declaration": "path('basedata/project/stage/', RedirectView.as_view(url='/project/stage/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 182,
-    "declaration": "path('basedata/project/category/', RedirectView.as_view(url='/project/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 183,
-    "declaration": "path('basedata/project/worktype/', RedirectView.as_view(url='/project/worktype/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 184,
-    "declaration": "path('adm/basedata/project/stage/', RedirectView.as_view(url='/project/stage/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 185,
-    "declaration": "path('adm/basedata/project/category/', RedirectView.as_view(url='/project/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 186,
-    "declaration": "path('adm/basedata/project/worktype/', RedirectView.as_view(url='/project/worktype/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 189,
-    "declaration": "path('adm/task/datalist/', RedirectView.as_view(url='/task/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 192,
-    "declaration": "path('personal/log/', RedirectView.as_view(url='/system/log/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 193,
-    "declaration": "path('personal/info/', RedirectView.as_view(url='/personal/workcalendar/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 194,
-    "declaration": "path('personal/setting/', RedirectView.as_view(url='/personal/workcalendar/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 195,
-    "declaration": "path('personal/message/', RedirectView.as_view(url='/message/conversations/page/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 196,
-    "declaration": "path('personal/contacts/', RedirectView.as_view(url='/personal/contact/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 200,
-    "declaration": "path('finance/expense/', RedirectView.as_view(url='/reimbursement/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 202,
-    "declaration": "path('reimbursement/', include('apps.finance.urls', namespace='reimbursement')),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 203,
-    "declaration": "path('finance/ai_expense_review/', RedirectView.as_view(url='/ai/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 205,
-    "declaration": "path('finance/receive_invoice/', RedirectView.as_view(url='/finance/receiveinvoice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 206,
-    "declaration": "path('finance/receivable/', RedirectView.as_view(url='/finance/paymentreceive/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 207,
-    "declaration": "path('finance/payable/', RedirectView.as_view(url='/finance/payment/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 209,
-    "declaration": "path('adm/finance/statistics/reimbursement/', RedirectView.as_view(url='/finance/statistics/reimbursement/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 210,
-    "declaration": "path('adm/finance/statistics/invoice/', RedirectView.as_view(url='/finance/statistics/invoice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 211,
-    "declaration": "path('adm/finance/statistics/receiveinvoice/', RedirectView.as_view(url='/finance/statistics/receiveinvoice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 212,
-    "declaration": "path('adm/finance/statistics/paymentreceive/', RedirectView.as_view(url='/finance/statistics/paymentreceive/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 213,
-    "declaration": "path('adm/finance/statistics/payment/', RedirectView.as_view(url='/finance/statistics/payment/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 216,
-    "declaration": "path('customer/list/', RedirectView.as_view(url='/customer/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 217,
-    "declaration": "path('customer/order/', RedirectView.as_view(url='/customer/orders/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 218,
-    "declaration": "path('customer/discard/', RedirectView.as_view(url='/customer/abandoned/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 219,
-    "declaration": "path('customer/ai_classification/', RedirectView.as_view(url='/customer/public/ai-robot/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 220,
-    "declaration": "path('customer/ai_profile/', RedirectView.as_view(url='/customer/public/ai-robot/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 221,
-    "declaration": "path('adm/customer/opportunity/', RedirectView.as_view(url='/customer/public/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 222,
-    "declaration": "path('adm/customer/callrecord/', RedirectView.as_view(url='/customer/callrecord/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 223,
-    "declaration": "path('adm/customer/followup/', RedirectView.as_view(url='/customer/followup/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 224,
-    "declaration": "path('adm/basedata/customer/field/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 225,
-    "declaration": "path('adm/basedata/customer/grade/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 226,
-    "declaration": "path('adm/basedata/customer/source/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 227,
-    "declaration": "path('adm/basedata/customer/intent/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 228,
-    "declaration": "path('adm/basedata/customer/follow/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 236,
-    "declaration": "path('basedata/public/enterprise/datalist/', RedirectView.as_view(url='/basedata/public/enterprise/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 237,
-    "declaration": "path('basedata/hr/duty/datalist/', RedirectView.as_view(url='/basedata/hr/duty/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 238,
-    "declaration": "path('basedata/hr/level/datalist/', RedirectView.as_view(url='/basedata/hr/level/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 239,
-    "declaration": "path('basedata/hr/care/datalist/', RedirectView.as_view(url='/basedata/hr/care/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 240,
-    "declaration": "path('basedata/hr/reward/datalist/', RedirectView.as_view(url='/basedata/hr/reward/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 243,
-    "declaration": "path('finance/invoice/datalist/', RedirectView.as_view(url='/finance/invoice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 244,
-    "declaration": "path('finance/receiveinvoice/datalist/', RedirectView.as_view(url='/finance/receiveinvoice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 245,
-    "declaration": "path('finance/reimbursement/datalist/', RedirectView.as_view(url='/finance/reimbursement/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 253,
-    "declaration": "path('production/baseinfo/datalist/', RedirectView.as_view(url='/production/baseinfo/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 254,
-    "declaration": "path('production/procedure/datalist/', RedirectView.as_view(url='/production/procedure/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 255,
-    "declaration": "path('production/procedureset/datalist/', RedirectView.as_view(url='/production/procedureset/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 256,
-    "declaration": "path('production/bom/datalist/', RedirectView.as_view(url='/production/bom/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 257,
-    "declaration": "path('production/equipment/datalist/', RedirectView.as_view(url='/production/equipment/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 260,
-    "declaration": "path('oa/approval/list/', RedirectView.as_view(url='/approval/pending/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 263,
-    "declaration": "path('adm/project/category/datalist/', RedirectView.as_view(url='/project/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 266,
-    "declaration": "path('contract/list/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 267,
-    "declaration": "path('contract/template/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 268,
-    "declaration": "path('contract/audit/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 269,
-    "declaration": "path('contract/execution/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 270,
-    "declaration": "path('adm/contract/sales/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 271,
-    "declaration": "path('adm/contract/sales/add/', RedirectView.as_view(url='/contract/sales/add/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 272,
-    "declaration": "path('adm/contract/sales/view/<int:id>/', RedirectView.as_view(url='/contract/sales/view/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 274,
-    "declaration": "path('adm/contract/create/', RedirectView.as_view(url='/contract/sales/add/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 275,
-    "declaration": "path('adm/contract/sales/update/<int:id>/', RedirectView.as_view(url='/contract/sales/update/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 277,
-    "declaration": "path('adm/contract/purchase/', RedirectView.as_view(url='/contract/purchase/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 278,
-    "declaration": "path('adm/contract/terminate/', RedirectView.as_view(url='/contract/terminate/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 279,
-    "declaration": "path('adm/contract/cancel/', RedirectView.as_view(url='/contract/cancel/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 282,
-    "declaration": "path('adm/basedata/customer/order/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 285,
-    "declaration": "path('customer/datalist/', RedirectView.as_view(url='/customer/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 286,
-    "declaration": "path('customer/contact/datalist/', RedirectView.as_view(url='/customer/contact/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 287,
-    "declaration": "path('customer/address/datalist/', RedirectView.as_view(url='/customer/address/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 288,
-    "declaration": "path('customer/visit/datalist/', RedirectView.as_view(url='/customer/visit/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 291,
-    "declaration": "path('project/task/datalist/', RedirectView.as_view(url='/project/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 292,
-    "declaration": "path('oa/meeting/datalist/', RedirectView.as_view(url='/oa/meeting/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 293,
-    "declaration": "path('adm/basedata/contract/productcategory/', RedirectView.as_view(url='/contract/productcategory/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 294,
-    "declaration": "path('adm/basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 295,
-    "declaration": "path('adm/basedata/contract/service/', RedirectView.as_view(url='/contract/service/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 296,
-    "declaration": "path('adm/basedata/contract/supplier/', RedirectView.as_view(url='/contract/supplier/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 297,
-    "declaration": "path('adm/basedata/contract/purchase/', RedirectView.as_view(url='/contract/purchaseitem/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 298,
-    "declaration": "path('adm/basedata/contract/purchasecategory/', RedirectView.as_view(url='/contract/purchasecategory/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 304,
-    "declaration": "path('project/task/', RedirectView.as_view(url='/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 305,
-    "declaration": "path('project/time/', RedirectView.as_view(url='/task/workhour/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 306,
-    "declaration": "path('project/ai_risk_prediction/', RedirectView.as_view(url='/project/ai/risk-prediction/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 307,
-    "declaration": "path('project/ai_progress_analysis/', RedirectView.as_view(url='/project/ai/risk-prediction/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 309,
-    "declaration": "path('adm/production/procedure/', RedirectView.as_view(url='/production/procedure/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 310,
-    "declaration": "path('adm/production/bom/', RedirectView.as_view(url='/production/bom/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 311,
-    "declaration": "path('adm/production/equipment/', RedirectView.as_view(url='/production/equipment/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 312,
-    "declaration": "path('adm/production/procedureset/', RedirectView.as_view(url='/production/procedureset/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 313,
-    "declaration": "path('adm/production/staff/', RedirectView.as_view(url='/production/staff/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 314,
-    "declaration": "path('adm/production/technology/', RedirectView.as_view(url='/production/technology/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 315,
-    "declaration": "path('adm/production/task/execution/', RedirectView.as_view(url='/production/task/execution/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 316,
-    "declaration": "path('adm/production/quality/', RedirectView.as_view(url='/production/quality/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 317,
-    "declaration": "path('adm/production/monitor/', RedirectView.as_view(url='/production/equipment/monitor/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 319,
-    "declaration": "path('production/monitor/', RedirectView.as_view(url='/production/equipment/monitor/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 321,
-    "declaration": "path('basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 324,
-    "declaration": "re_path(r'^adm/disk/$', RedirectView.as_view(url='/disk/', permanent=True, query_string=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 325,
-    "declaration": "re_path(r'^adm/disk/(?P<path>.*)$', RedirectView.as_view(url='/disk/%(path)s', permanent=True, query_string=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 327,
-    "declaration": "path('ai/config/models/', RedirectView.as_view(url='/ai/model-config/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 328,
-    "declaration": "re_path(r'^ai/config/models/(?P<pk>\\d+)/validate/$', RedirectView.as_view(url='/ai/model-config/validate/%(pk)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 329,
-    "declaration": "path('ai/workflow/', RedirectView.as_view(url='/ai/workflow/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 332,
-    "declaration": "path('adm/contract/sales/datalist/', RedirectView.as_view(url='/contract/sales/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 333,
-    "declaration": "path('adm/contract/purchase/datalist/', RedirectView.as_view(url='/contract/purchase/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 334,
-    "declaration": "path('adm/contract/terminate/datalist/', RedirectView.as_view(url='/contract/terminate/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 335,
-    "declaration": "path('adm/contract/cancel/datalist/', RedirectView.as_view(url='/contract/cancel/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 338,
-    "declaration": "path('adm/project/', RedirectView.as_view(url='/project/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 339,
-    "declaration": "path('adm/project/datalist/', RedirectView.as_view(url='/project/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 340,
-    "declaration": "path('adm/project/category/datalist/', RedirectView.as_view(url='/project/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 341,
-    "declaration": "path('adm/project/task/', RedirectView.as_view(url='/project/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 342,
-    "declaration": "path('adm/project/task/datalist/', RedirectView.as_view(url='/project/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 343,
-    "declaration": "path('adm/project/detail/<int:project_id>/', RedirectView.as_view(url='/project/detail/%(project_id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 344,
-    "declaration": "path('adm/project/edit/<int:project_id>/', RedirectView.as_view(url='/project/edit/%(project_id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 345,
-    "declaration": "path('adm/project/delete/<int:project_id>/', project_views.ProjectDeleteView.as_view(), name='adm_project_delete'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 346,
-    "declaration": "path('adm/project/add/', RedirectView.as_view(url='/project/add/', permanent=True, query_string=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 347,
-    "declaration": "path('adm/project/document/', project_views.ProjectDocumentListView.as_view(), name='adm_project_document'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 348,
-    "declaration": "path('adm/project/document/datalist/', project_views.ProjectDocumentListView.as_view(), name='adm_project_document_datalist'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 349,
-    "declaration": "path('adm/project/document/add/', project_views.ProjectDocumentAddView.as_view(), name='adm_project_document_add'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 350,
-    "declaration": "path('adm/project/document/upload/', project_views.ProjectDocumentUploadView.as_view(), name='adm_project_document_upload'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 351,
-    "declaration": "path('adm/project/document/edit/<int:doc_id>/', project_views.ProjectDocumentEditView.as_view(), name='adm_project_document_edit'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 352,
-    "declaration": "path('adm/project/document/delete/<int:doc_id>/', project_views.ProjectDocumentDeleteView.as_view(), name='adm_project_document_delete'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 353,
-    "declaration": "path('adm/project/document/detail/<int:doc_id>/', project_views.ProjectDocumentDetailView.as_view(), name='adm_project_document_detail'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 357,
-    "declaration": "path('adm/task/add/', RedirectView.as_view(url='/task/add/', permanent=True, query_string=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 358,
-    "declaration": "path('adm/task/edit/<int:task_id>/', RedirectView.as_view(url='/task/edit/%(task_id)s/', permanent=True, query_string=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 359,
-    "declaration": "path('adm/task/detail/<int:task_id>/', RedirectView.as_view(url='/task/detail/%(task_id)s/', permanent=True, query_string=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 362,
-    "declaration": "path('adm/production/', RedirectView.as_view(url='/production/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 363,
-    "declaration": "path('adm/production/baseinfo/', RedirectView.as_view(url='/production/baseinfo/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 364,
-    "declaration": "path('adm/production/baseinfo/datalist/', RedirectView.as_view(url='/production/baseinfo/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 365,
-    "declaration": "path('adm/production/procedure/datalist/', RedirectView.as_view(url='/production/procedure/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 366,
-    "declaration": "path('adm/production/procedureset/datalist/', RedirectView.as_view(url='/production/procedureset/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 367,
-    "declaration": "path('adm/production/bom/datalist/', RedirectView.as_view(url='/production/bom/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 368,
-    "declaration": "path('adm/production/equipment/datalist/', RedirectView.as_view(url='/production/equipment/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 369,
-    "declaration": "path('adm/production/technology/datalist/', RedirectView.as_view(url='/production/technology/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 370,
-    "declaration": "path('adm/production/staff/datalist/', RedirectView.as_view(url='/production/staff/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 371,
-    "declaration": "path('adm/production/task/', RedirectView.as_view(url='/production/task/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 372,
-    "declaration": "path('adm/production/task/plan/', RedirectView.as_view(url='/production/task/plan/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 373,
-    "declaration": "path('adm/production/task/execution/', RedirectView.as_view(url='/production/task/execution/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 374,
-    "declaration": "path('adm/production/quality/datalist/', RedirectView.as_view(url='/production/quality/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 377,
-    "declaration": "path('adm/meeting/room/', RedirectView.as_view(url='/system/admin_office/meeting_room/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 378,
-    "declaration": "path('adm/meeting/room/add/', RedirectView.as_view(url='/system/admin_office/meeting_room/create/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 379,
-    "declaration": "path('adm/meeting/room/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_room/update/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 380,
-    "declaration": "path('adm/meeting/room/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_room/delete/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 381,
-    "declaration": "path('adm/meeting/reservation/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 382,
-    "declaration": "path('adm/meeting/reservation/add/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/create/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 383,
-    "declaration": "path('adm/meeting/reservation/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/update/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 384,
-    "declaration": "path('adm/meeting/reservation/view/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/update/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 385,
-    "declaration": "path('adm/meeting/reservation/approve/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/approve/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 386,
-    "declaration": "path('adm/meeting/reservation/reject/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/reject/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 387,
-    "declaration": "path('adm/meeting/reservation/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/delete/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 389,
-    "declaration": "path('adm/meeting/', RedirectView.as_view(url='/oa/meeting/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 390,
-    "declaration": "path('adm/meeting/datalist/', RedirectView.as_view(url='/oa/meeting/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 392,
-    "declaration": "path('adm/employee_management/', RedirectView.as_view(url='/user/employee/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 393,
-    "declaration": "path('adm/department/', RedirectView.as_view(url='/user/department/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 394,
-    "declaration": "path('adm/position/', RedirectView.as_view(url='/position/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 396,
-    "declaration": "path('adm/seal/', RedirectView.as_view(url='/system/admin_office/seal/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 397,
-    "declaration": "path('adm/seal/add/', RedirectView.as_view(url='/system/admin_office/seal/create/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 398,
-    "declaration": "path('adm/seal/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal/update/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 399,
-    "declaration": "path('adm/seal/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal/delete/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 400,
-    "declaration": "path('adm/seal/application/', RedirectView.as_view(url='/system/admin_office/seal_application/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 401,
-    "declaration": "path('adm/seal/application/add/', RedirectView.as_view(url='/system/admin_office/seal_application/create/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 402,
-    "declaration": "path('adm/seal/application/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal_application/update/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 403,
-    "declaration": "path('adm/seal/application/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal_application/delete/%(id)s/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 406,
-    "declaration": "path('adm/basedata/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 407,
-    "declaration": "path('adm/basedata/project/', RedirectView.as_view(url='/basedata/project/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 408,
-    "declaration": "path('adm/basedata/project/datalist/', RedirectView.as_view(url='/basedata/project/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 409,
-    "declaration": "path('adm/basedata/project/category/', RedirectView.as_view(url='/basedata/project/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 410,
-    "declaration": "path('adm/basedata/project/category/datalist/', RedirectView.as_view(url='/basedata/project/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 413,
-    "declaration": "path('adm/customer/', RedirectView.as_view(url='/customer/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 414,
-    "declaration": "path('adm/customer/spider_task/', RedirectView.as_view(url='/customer/spider_task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 415,
-    "declaration": "path('adm/customer/spider_task/data/', RedirectView.as_view(url='/customer/spider_task/data/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 416,
-    "declaration": "path('adm/customer/spider_task/create/', RedirectView.as_view(url='/customer/spider_task/create/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 417,
-    "declaration": "path('adm/customer/spider_task/<int:pk>/edit/', RedirectView.as_view(url='/customer/spider_task/%(pk)s/edit/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 418,
-    "declaration": "path('adm/customer/spider_task/<int:pk>/delete/', RedirectView.as_view(url='/customer/spider_task/%(pk)s/delete/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 419,
-    "declaration": "path('adm/customer/spider_task/<int:pk>/action/', RedirectView.as_view(url='/customer/spider_task/%(pk)s/action/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 420,
-    "declaration": "path('adm/customer/list/', RedirectView.as_view(url='/customer/public/list/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 421,
-    "declaration": "path('adm/customer/contact/datalist/', RedirectView.as_view(url='/customer/contact/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 422,
-    "declaration": "path('adm/customer/address/datalist/', RedirectView.as_view(url='/customer/address/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 423,
-    "declaration": "path('adm/customer/visit/datalist/', RedirectView.as_view(url='/customer/visit/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 426,
-    "declaration": "path('adm/contract/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 427,
-    "declaration": "path('adm/contract/archive/', RedirectView.as_view(url='/contract/archive/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 430,
-    "declaration": "path('adm/finance/', RedirectView.as_view(url='/finance/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 431,
-    "declaration": "path('adm/finance/invoice/', RedirectView.as_view(url='/finance/invoice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 432,
-    "declaration": "path('adm/finance/reimbursement/', RedirectView.as_view(url='/finance/reimbursement/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 433,
-    "declaration": "path('adm/finance/payment/', RedirectView.as_view(url='/finance/payment/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 434,
-    "declaration": "path('adm/finance/paymentreceive/', RedirectView.as_view(url='/finance/paymentreceive/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 435,
-    "declaration": "path('adm/finance/reimbursement/datalist/', RedirectView.as_view(url='/finance/reimbursement/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 436,
-    "declaration": "path('adm/finance/payment/datalist/', RedirectView.as_view(url='/finance/payment/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 437,
-    "declaration": "path('adm/finance/paymentreceive/datalist/', RedirectView.as_view(url='/finance/paymentreceive/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 438,
-    "declaration": "path('adm/finance/receiveinvoice/datalist/', RedirectView.as_view(url='/finance/receiveinvoice/datalist/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 441,
-    "declaration": "path('api/', include('apps.contract.api_urls')),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 442,
-    "declaration": "path('api/project/', include('apps.project.api_urls')),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 444,
-    "declaration": "path('api/common/', include('apps.common.urls')),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 446,
-    "declaration": "path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 447,
-    "declaration": "path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 448,
-    "declaration": "path('api/token/verify/', TokenVerifyView.as_view(), name='token_verify'),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 453,
-    "declaration": "path('adm/production/process/', RedirectView.as_view(url='/production/process/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 454,
-    "declaration": "path('adm/production/task/plan/', RedirectView.as_view(url='/production/task/plan/', permanent=False)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 459,
-    "declaration": "# path('project/task/', RedirectView.as_view(url='/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 462,
-    "declaration": "# path('project/time/', RedirectView.as_view(url='/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 465,
-    "declaration": "# path('project/ai_progress_analysis/', RedirectView.as_view(url='/project/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 466,
-    "declaration": "# path('project/ai_risk_prediction/', RedirectView.as_view(url='/project/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 469,
-    "declaration": "path('adm/production/quality/', RedirectView.as_view(url='/production/quality/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 470,
-    "declaration": "path('adm/production/equipment/', RedirectView.as_view(url='/production/equipment/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 472,
-    "declaration": "path('adm/production/sop/', RedirectView.as_view(url='/production/sop/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 473,
-    "declaration": "path('adm/production/product/', RedirectView.as_view(url='/basedata/contract/product/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 474,
-    "declaration": "path('adm/production/technology/', RedirectView.as_view(url='/production/technology/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 477,
-    "declaration": "path('adm/oa/', RedirectView.as_view(url='/oa/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 478,
-    "declaration": "path('adm/oa/approval/', RedirectView.as_view(url='/oa/approval/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 479,
-    "declaration": "path('adm/oa/notice/', RedirectView.as_view(url='/oa/notice/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 482,
-    "declaration": "path('adm/finance/budget/', RedirectView.as_view(url='/finance/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 483,
-    "declaration": "path('adm/finance/report/', RedirectView.as_view(url='/finance/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 486,
-    "declaration": "path('adm/customer/contact/', RedirectView.as_view(url='/customer/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 487,
-    "declaration": "path('adm/customer/followup/', RedirectView.as_view(url='/customer/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 490,
-    "declaration": "path('adm/cloud/', RedirectView.as_view(url='/cloud/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 491,
-    "declaration": "path('adm/cloud/file/', RedirectView.as_view(url='/cloud/file/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 494,
-    "declaration": "path('adm/ai/', RedirectView.as_view(url='/ai/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 495,
-    "declaration": "path('adm/ai/chat/', RedirectView.as_view(url='/ai/chat/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 501,
-    "declaration": "path('basedata/datalist/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 502,
-    "declaration": "path('basedata/detail/', RedirectView.as_view(url='/basedata/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 505,
-    "declaration": "path('project/detail/', RedirectView.as_view(url='/project/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 506,
-    "declaration": "path('project/task/list/', RedirectView.as_view(url='/project/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 507,
-    "declaration": "path('project/task/detail/', RedirectView.as_view(url='/project/task/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 508,
-    "declaration": "path('project/document/list/', RedirectView.as_view(url='/project/document/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 509,
-    "declaration": "path('project/document/detail/', RedirectView.as_view(url='/project/document/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 512,
-    "declaration": "path('production/datalist/', RedirectView.as_view(url='/production/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 513,
-    "declaration": "path('production/detail/', RedirectView.as_view(url='/production/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 514,
-    "declaration": "path('production/procedure/detail/', RedirectView.as_view(url='/production/procedure/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 517,
-    "declaration": "path('customer/list/', RedirectView.as_view(url='/customer/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 520,
-    "declaration": "path('basedata/contract/category/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
-  },
-  {
-    "file": "dtcall/urls.py",
-    "line": 521,
     "declaration": "path('basedata/contract/productcategory/', RedirectView.as_view(url='/contract/productcategory/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 522,
+    "line": 177,
     "declaration": "path('basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 523,
+    "line": 178,
     "declaration": "path('basedata/contract/service/', RedirectView.as_view(url='/contract/service/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 524,
+    "line": 179,
     "declaration": "path('basedata/contract/supplier/', RedirectView.as_view(url='/contract/supplier/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 525,
+    "line": 180,
     "declaration": "path('basedata/contract/purchasecategory/', RedirectView.as_view(url='/contract/purchasecategory/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 526,
+    "line": 181,
     "declaration": "path('basedata/contract/purchase/', RedirectView.as_view(url='/contract/purchaseitem/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
+    "line": 184,
+    "declaration": "path('basedata/project/stage/', RedirectView.as_view(url='/project/stage/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 185,
+    "declaration": "path('basedata/project/category/', RedirectView.as_view(url='/project/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 186,
+    "declaration": "path('basedata/project/worktype/', RedirectView.as_view(url='/project/worktype/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 187,
+    "declaration": "path('adm/basedata/project/stage/', RedirectView.as_view(url='/project/stage/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 188,
+    "declaration": "path('adm/basedata/project/category/', RedirectView.as_view(url='/project/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 189,
+    "declaration": "path('adm/basedata/project/worktype/', RedirectView.as_view(url='/project/worktype/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 192,
+    "declaration": "path('adm/task/datalist/', RedirectView.as_view(url='/task/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 195,
+    "declaration": "path('personal/log/', RedirectView.as_view(url='/system/log/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 196,
+    "declaration": "path('personal/info/', RedirectView.as_view(url='/personal/workcalendar/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 197,
+    "declaration": "path('personal/setting/', RedirectView.as_view(url='/personal/workcalendar/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 198,
+    "declaration": "path('personal/message/', RedirectView.as_view(url='/message/conversations/page/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 199,
+    "declaration": "path('personal/contacts/', RedirectView.as_view(url='/personal/contact/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 203,
+    "declaration": "path('finance/expense/', RedirectView.as_view(url='/reimbursement/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 205,
+    "declaration": "path('reimbursement/', include('apps.finance.urls', namespace='reimbursement')),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 206,
+    "declaration": "path('finance/ai_expense_review/', RedirectView.as_view(url='/ai/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 208,
+    "declaration": "path('finance/receive_invoice/', RedirectView.as_view(url='/finance/receiveinvoice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 209,
+    "declaration": "path('finance/receivable/', RedirectView.as_view(url='/finance/paymentreceive/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 210,
+    "declaration": "path('finance/payable/', RedirectView.as_view(url='/finance/payment/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 212,
+    "declaration": "path('adm/finance/statistics/reimbursement/', RedirectView.as_view(url='/finance/statistics/reimbursement/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 213,
+    "declaration": "path('adm/finance/statistics/invoice/', RedirectView.as_view(url='/finance/statistics/invoice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 214,
+    "declaration": "path('adm/finance/statistics/receiveinvoice/', RedirectView.as_view(url='/finance/statistics/receiveinvoice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 215,
+    "declaration": "path('adm/finance/statistics/paymentreceive/', RedirectView.as_view(url='/finance/statistics/paymentreceive/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 216,
+    "declaration": "path('adm/finance/statistics/payment/', RedirectView.as_view(url='/finance/statistics/payment/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 219,
+    "declaration": "path('customer/list/', RedirectView.as_view(url='/customer/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 220,
+    "declaration": "path('customer/order/', RedirectView.as_view(url='/customer/orders/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 221,
+    "declaration": "path('customer/discard/', RedirectView.as_view(url='/customer/abandoned/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 222,
+    "declaration": "path('customer/ai_classification/', RedirectView.as_view(url='/customer/public/ai-robot/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 223,
+    "declaration": "path('customer/ai_profile/', RedirectView.as_view(url='/customer/public/ai-robot/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 224,
+    "declaration": "path('adm/customer/opportunity/', RedirectView.as_view(url='/customer/public/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 225,
+    "declaration": "path('adm/customer/callrecord/', RedirectView.as_view(url='/customer/callrecord/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 226,
+    "declaration": "path('adm/customer/followup/', RedirectView.as_view(url='/customer/followup/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 227,
+    "declaration": "path('adm/basedata/customer/field/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 228,
+    "declaration": "path('adm/basedata/customer/grade/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 229,
+    "declaration": "path('adm/basedata/customer/source/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 230,
+    "declaration": "path('adm/basedata/customer/intent/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 231,
+    "declaration": "path('adm/basedata/customer/follow/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 239,
+    "declaration": "path('basedata/public/enterprise/datalist/', RedirectView.as_view(url='/basedata/public/enterprise/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 240,
+    "declaration": "path('basedata/hr/duty/datalist/', RedirectView.as_view(url='/basedata/hr/duty/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 241,
+    "declaration": "path('basedata/hr/level/datalist/', RedirectView.as_view(url='/basedata/hr/level/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 242,
+    "declaration": "path('basedata/hr/care/datalist/', RedirectView.as_view(url='/basedata/hr/care/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 243,
+    "declaration": "path('basedata/hr/reward/datalist/', RedirectView.as_view(url='/basedata/hr/reward/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 246,
+    "declaration": "path('finance/invoice/datalist/', RedirectView.as_view(url='/finance/invoice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 247,
+    "declaration": "path('finance/receiveinvoice/datalist/', RedirectView.as_view(url='/finance/receiveinvoice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 248,
+    "declaration": "path('finance/reimbursement/datalist/', RedirectView.as_view(url='/finance/reimbursement/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 256,
+    "declaration": "path('production/baseinfo/datalist/', RedirectView.as_view(url='/production/baseinfo/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 257,
+    "declaration": "path('production/procedure/datalist/', RedirectView.as_view(url='/production/procedure/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 258,
+    "declaration": "path('production/procedureset/datalist/', RedirectView.as_view(url='/production/procedureset/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 259,
+    "declaration": "path('production/bom/datalist/', RedirectView.as_view(url='/production/bom/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 260,
+    "declaration": "path('production/equipment/datalist/', RedirectView.as_view(url='/production/equipment/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 263,
+    "declaration": "path('oa/approval/list/', RedirectView.as_view(url='/approval/pending/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 266,
+    "declaration": "path('adm/project/category/datalist/', RedirectView.as_view(url='/project/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 269,
+    "declaration": "path('contract/list/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 270,
+    "declaration": "path('contract/template/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 271,
+    "declaration": "path('contract/audit/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 272,
+    "declaration": "path('contract/execution/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 273,
+    "declaration": "path('adm/contract/sales/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 274,
+    "declaration": "path('adm/contract/sales/add/', RedirectView.as_view(url='/contract/sales/add/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 275,
+    "declaration": "path('adm/contract/sales/view/<int:id>/', RedirectView.as_view(url='/contract/sales/view/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 277,
+    "declaration": "path('adm/contract/create/', RedirectView.as_view(url='/contract/sales/add/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 278,
+    "declaration": "path('adm/contract/sales/update/<int:id>/', RedirectView.as_view(url='/contract/sales/update/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 280,
+    "declaration": "path('adm/contract/purchase/', RedirectView.as_view(url='/contract/purchase/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 281,
+    "declaration": "path('adm/contract/terminate/', RedirectView.as_view(url='/contract/terminate/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 282,
+    "declaration": "path('adm/contract/cancel/', RedirectView.as_view(url='/contract/cancel/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 285,
+    "declaration": "path('adm/basedata/customer/order/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 288,
+    "declaration": "path('customer/datalist/', RedirectView.as_view(url='/customer/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 289,
+    "declaration": "path('customer/contact/datalist/', RedirectView.as_view(url='/customer/contact/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 290,
+    "declaration": "path('customer/address/datalist/', RedirectView.as_view(url='/customer/address/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 291,
+    "declaration": "path('customer/visit/datalist/', RedirectView.as_view(url='/customer/visit/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 294,
+    "declaration": "path('project/task/datalist/', RedirectView.as_view(url='/project/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 295,
+    "declaration": "path('oa/meeting/datalist/', RedirectView.as_view(url='/oa/meeting/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 296,
+    "declaration": "path('adm/basedata/contract/productcategory/', RedirectView.as_view(url='/contract/productcategory/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 297,
+    "declaration": "path('adm/basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 298,
+    "declaration": "path('adm/basedata/contract/service/', RedirectView.as_view(url='/contract/service/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 299,
+    "declaration": "path('adm/basedata/contract/supplier/', RedirectView.as_view(url='/contract/supplier/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 300,
+    "declaration": "path('adm/basedata/contract/purchase/', RedirectView.as_view(url='/contract/purchaseitem/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 301,
+    "declaration": "path('adm/basedata/contract/purchasecategory/', RedirectView.as_view(url='/contract/purchasecategory/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 307,
+    "declaration": "path('project/task/', RedirectView.as_view(url='/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 308,
+    "declaration": "path('project/time/', RedirectView.as_view(url='/task/workhour/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 309,
+    "declaration": "path('project/ai_risk_prediction/', RedirectView.as_view(url='/project/ai/risk-prediction/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 310,
+    "declaration": "path('project/ai_progress_analysis/', RedirectView.as_view(url='/project/ai/risk-prediction/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 312,
+    "declaration": "path('adm/production/procedure/', RedirectView.as_view(url='/production/procedure/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 313,
+    "declaration": "path('adm/production/bom/', RedirectView.as_view(url='/production/bom/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 314,
+    "declaration": "path('adm/production/equipment/', RedirectView.as_view(url='/production/equipment/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 315,
+    "declaration": "path('adm/production/procedureset/', RedirectView.as_view(url='/production/procedureset/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 316,
+    "declaration": "path('adm/production/staff/', RedirectView.as_view(url='/production/staff/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 317,
+    "declaration": "path('adm/production/technology/', RedirectView.as_view(url='/production/technology/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 318,
+    "declaration": "path('adm/production/task/execution/', RedirectView.as_view(url='/production/task/execution/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 319,
+    "declaration": "path('adm/production/quality/', RedirectView.as_view(url='/production/quality/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 320,
+    "declaration": "path('adm/production/monitor/', RedirectView.as_view(url='/production/equipment/monitor/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 322,
+    "declaration": "path('production/monitor/', RedirectView.as_view(url='/production/equipment/monitor/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 324,
+    "declaration": "path('basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 327,
+    "declaration": "re_path(r'^adm/disk/$', RedirectView.as_view(url='/disk/', permanent=True, query_string=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 328,
+    "declaration": "re_path(r'^adm/disk/(?P<path>.*)$', RedirectView.as_view(url='/disk/%(path)s', permanent=True, query_string=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 330,
+    "declaration": "path('ai/config/models/', RedirectView.as_view(url='/ai/model-config/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 331,
+    "declaration": "re_path(r'^ai/config/models/(?P<pk>\\d+)/validate/$', RedirectView.as_view(url='/ai/model-config/validate/%(pk)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 332,
+    "declaration": "path('ai/workflow/', RedirectView.as_view(url='/ai/workflow/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 335,
+    "declaration": "path('adm/contract/sales/datalist/', RedirectView.as_view(url='/contract/sales/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 336,
+    "declaration": "path('adm/contract/purchase/datalist/', RedirectView.as_view(url='/contract/purchase/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 337,
+    "declaration": "path('adm/contract/terminate/datalist/', RedirectView.as_view(url='/contract/terminate/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 338,
+    "declaration": "path('adm/contract/cancel/datalist/', RedirectView.as_view(url='/contract/cancel/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 341,
+    "declaration": "path('adm/project/', RedirectView.as_view(url='/project/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 342,
+    "declaration": "path('adm/project/datalist/', RedirectView.as_view(url='/project/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 343,
+    "declaration": "path('adm/project/category/datalist/', RedirectView.as_view(url='/project/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 344,
+    "declaration": "path('adm/project/task/', RedirectView.as_view(url='/project/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 345,
+    "declaration": "path('adm/project/task/datalist/', RedirectView.as_view(url='/project/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 346,
+    "declaration": "path('adm/project/detail/<int:project_id>/', RedirectView.as_view(url='/project/detail/%(project_id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 347,
+    "declaration": "path('adm/project/edit/<int:project_id>/', RedirectView.as_view(url='/project/edit/%(project_id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 348,
+    "declaration": "path('adm/project/delete/<int:project_id>/', project_views.ProjectDeleteView.as_view(), name='adm_project_delete'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 349,
+    "declaration": "path('adm/project/add/', RedirectView.as_view(url='/project/add/', permanent=True, query_string=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 350,
+    "declaration": "path('adm/project/document/', project_views.ProjectDocumentListView.as_view(), name='adm_project_document'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 351,
+    "declaration": "path('adm/project/document/datalist/', project_views.ProjectDocumentListView.as_view(), name='adm_project_document_datalist'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 352,
+    "declaration": "path('adm/project/document/add/', project_views.ProjectDocumentAddView.as_view(), name='adm_project_document_add'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 353,
+    "declaration": "path('adm/project/document/upload/', project_views.ProjectDocumentUploadView.as_view(), name='adm_project_document_upload'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 354,
+    "declaration": "path('adm/project/document/edit/<int:doc_id>/', project_views.ProjectDocumentEditView.as_view(), name='adm_project_document_edit'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 355,
+    "declaration": "path('adm/project/document/delete/<int:doc_id>/', project_views.ProjectDocumentDeleteView.as_view(), name='adm_project_document_delete'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 356,
+    "declaration": "path('adm/project/document/detail/<int:doc_id>/', project_views.ProjectDocumentDetailView.as_view(), name='adm_project_document_detail'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 360,
+    "declaration": "path('adm/task/add/', RedirectView.as_view(url='/task/add/', permanent=True, query_string=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 361,
+    "declaration": "path('adm/task/edit/<int:task_id>/', RedirectView.as_view(url='/task/edit/%(task_id)s/', permanent=True, query_string=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 362,
+    "declaration": "path('adm/task/detail/<int:task_id>/', RedirectView.as_view(url='/task/detail/%(task_id)s/', permanent=True, query_string=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 365,
+    "declaration": "path('adm/production/', RedirectView.as_view(url='/production/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 366,
+    "declaration": "path('adm/production/baseinfo/', RedirectView.as_view(url='/production/baseinfo/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 367,
+    "declaration": "path('adm/production/baseinfo/datalist/', RedirectView.as_view(url='/production/baseinfo/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 368,
+    "declaration": "path('adm/production/procedure/datalist/', RedirectView.as_view(url='/production/procedure/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 369,
+    "declaration": "path('adm/production/procedureset/datalist/', RedirectView.as_view(url='/production/procedureset/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 370,
+    "declaration": "path('adm/production/bom/datalist/', RedirectView.as_view(url='/production/bom/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 371,
+    "declaration": "path('adm/production/equipment/datalist/', RedirectView.as_view(url='/production/equipment/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 372,
+    "declaration": "path('adm/production/technology/datalist/', RedirectView.as_view(url='/production/technology/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 373,
+    "declaration": "path('adm/production/staff/datalist/', RedirectView.as_view(url='/production/staff/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 374,
+    "declaration": "path('adm/production/task/', RedirectView.as_view(url='/production/task/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 375,
+    "declaration": "path('adm/production/task/plan/', RedirectView.as_view(url='/production/task/plan/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 376,
+    "declaration": "path('adm/production/task/execution/', RedirectView.as_view(url='/production/task/execution/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 377,
+    "declaration": "path('adm/production/quality/datalist/', RedirectView.as_view(url='/production/quality/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 380,
+    "declaration": "path('adm/meeting/room/', RedirectView.as_view(url='/system/admin_office/meeting_room/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 381,
+    "declaration": "path('adm/meeting/room/add/', RedirectView.as_view(url='/system/admin_office/meeting_room/create/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 382,
+    "declaration": "path('adm/meeting/room/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_room/update/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 383,
+    "declaration": "path('adm/meeting/room/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_room/delete/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 384,
+    "declaration": "path('adm/meeting/reservation/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 385,
+    "declaration": "path('adm/meeting/reservation/add/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/create/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 386,
+    "declaration": "path('adm/meeting/reservation/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/update/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 387,
+    "declaration": "path('adm/meeting/reservation/view/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/update/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 388,
+    "declaration": "path('adm/meeting/reservation/approve/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/approve/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 389,
+    "declaration": "path('adm/meeting/reservation/reject/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/reject/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 390,
+    "declaration": "path('adm/meeting/reservation/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/meeting_reservation/delete/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 392,
+    "declaration": "path('adm/meeting/', RedirectView.as_view(url='/oa/meeting/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 393,
+    "declaration": "path('adm/meeting/datalist/', RedirectView.as_view(url='/oa/meeting/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 395,
+    "declaration": "path('adm/employee_management/', RedirectView.as_view(url='/user/employee/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 396,
+    "declaration": "path('adm/department/', RedirectView.as_view(url='/user/department/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 397,
+    "declaration": "path('adm/position/', RedirectView.as_view(url='/position/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 399,
+    "declaration": "path('adm/seal/', RedirectView.as_view(url='/system/admin_office/seal/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 400,
+    "declaration": "path('adm/seal/add/', RedirectView.as_view(url='/system/admin_office/seal/create/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 401,
+    "declaration": "path('adm/seal/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal/update/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 402,
+    "declaration": "path('adm/seal/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal/delete/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 403,
+    "declaration": "path('adm/seal/application/', RedirectView.as_view(url='/system/admin_office/seal_application/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 404,
+    "declaration": "path('adm/seal/application/add/', RedirectView.as_view(url='/system/admin_office/seal_application/create/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 405,
+    "declaration": "path('adm/seal/application/edit/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal_application/update/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 406,
+    "declaration": "path('adm/seal/application/delete/<int:id>/', RedirectView.as_view(url='/system/admin_office/seal_application/delete/%(id)s/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 409,
+    "declaration": "path('adm/basedata/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 410,
+    "declaration": "path('adm/basedata/project/', RedirectView.as_view(url='/basedata/project/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 411,
+    "declaration": "path('adm/basedata/project/datalist/', RedirectView.as_view(url='/basedata/project/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 412,
+    "declaration": "path('adm/basedata/project/category/', RedirectView.as_view(url='/basedata/project/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 413,
+    "declaration": "path('adm/basedata/project/category/datalist/', RedirectView.as_view(url='/basedata/project/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 416,
+    "declaration": "path('adm/customer/', RedirectView.as_view(url='/customer/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 417,
+    "declaration": "path('adm/customer/spider_task/', RedirectView.as_view(url='/customer/spider_task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 418,
+    "declaration": "path('adm/customer/spider_task/data/', RedirectView.as_view(url='/customer/spider_task/data/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 419,
+    "declaration": "path('adm/customer/spider_task/create/', RedirectView.as_view(url='/customer/spider_task/create/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 420,
+    "declaration": "path('adm/customer/spider_task/<int:pk>/edit/', RedirectView.as_view(url='/customer/spider_task/%(pk)s/edit/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 421,
+    "declaration": "path('adm/customer/spider_task/<int:pk>/delete/', RedirectView.as_view(url='/customer/spider_task/%(pk)s/delete/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 422,
+    "declaration": "path('adm/customer/spider_task/<int:pk>/action/', RedirectView.as_view(url='/customer/spider_task/%(pk)s/action/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 423,
+    "declaration": "path('adm/customer/list/', RedirectView.as_view(url='/customer/public/list/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 424,
+    "declaration": "path('adm/customer/contact/datalist/', RedirectView.as_view(url='/customer/contact/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 425,
+    "declaration": "path('adm/customer/address/datalist/', RedirectView.as_view(url='/customer/address/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 426,
+    "declaration": "path('adm/customer/visit/datalist/', RedirectView.as_view(url='/customer/visit/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 429,
+    "declaration": "path('adm/contract/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 430,
+    "declaration": "path('adm/contract/archive/', RedirectView.as_view(url='/contract/archive/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 433,
+    "declaration": "path('adm/finance/', RedirectView.as_view(url='/finance/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 434,
+    "declaration": "path('adm/finance/invoice/', RedirectView.as_view(url='/finance/invoice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 435,
+    "declaration": "path('adm/finance/reimbursement/', RedirectView.as_view(url='/finance/reimbursement/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 436,
+    "declaration": "path('adm/finance/payment/', RedirectView.as_view(url='/finance/payment/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 437,
+    "declaration": "path('adm/finance/paymentreceive/', RedirectView.as_view(url='/finance/paymentreceive/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 438,
+    "declaration": "path('adm/finance/reimbursement/datalist/', RedirectView.as_view(url='/finance/reimbursement/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 439,
+    "declaration": "path('adm/finance/payment/datalist/', RedirectView.as_view(url='/finance/payment/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 440,
+    "declaration": "path('adm/finance/paymentreceive/datalist/', RedirectView.as_view(url='/finance/paymentreceive/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 441,
+    "declaration": "path('adm/finance/receiveinvoice/datalist/', RedirectView.as_view(url='/finance/receiveinvoice/datalist/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 444,
+    "declaration": "path('api/', include('apps.contract.api_urls')),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 445,
+    "declaration": "path('api/project/', include('apps.project.api_urls')),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 447,
+    "declaration": "path('api/common/', include('apps.common.urls')),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 449,
+    "declaration": "path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 450,
+    "declaration": "path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 451,
+    "declaration": "path('api/token/verify/', TokenVerifyView.as_view(), name='token_verify'),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 456,
+    "declaration": "path('adm/production/process/', RedirectView.as_view(url='/production/process/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 457,
+    "declaration": "path('adm/production/task/plan/', RedirectView.as_view(url='/production/task/plan/', permanent=False)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 462,
+    "declaration": "# path('project/task/', RedirectView.as_view(url='/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 465,
+    "declaration": "# path('project/time/', RedirectView.as_view(url='/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 468,
+    "declaration": "# path('project/ai_progress_analysis/', RedirectView.as_view(url='/project/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 469,
+    "declaration": "# path('project/ai_risk_prediction/', RedirectView.as_view(url='/project/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 472,
+    "declaration": "path('adm/production/quality/', RedirectView.as_view(url='/production/quality/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 473,
+    "declaration": "path('adm/production/equipment/', RedirectView.as_view(url='/production/equipment/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 475,
+    "declaration": "path('adm/production/sop/', RedirectView.as_view(url='/production/sop/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 476,
+    "declaration": "path('adm/production/product/', RedirectView.as_view(url='/basedata/contract/product/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 477,
+    "declaration": "path('adm/production/technology/', RedirectView.as_view(url='/production/technology/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 480,
+    "declaration": "path('adm/oa/', RedirectView.as_view(url='/oa/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 481,
+    "declaration": "path('adm/oa/approval/', RedirectView.as_view(url='/oa/approval/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 482,
+    "declaration": "path('adm/oa/notice/', RedirectView.as_view(url='/oa/notice/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 485,
+    "declaration": "path('adm/finance/budget/', RedirectView.as_view(url='/finance/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 486,
+    "declaration": "path('adm/finance/report/', RedirectView.as_view(url='/finance/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 489,
+    "declaration": "path('adm/customer/contact/', RedirectView.as_view(url='/customer/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 490,
+    "declaration": "path('adm/customer/followup/', RedirectView.as_view(url='/customer/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 493,
+    "declaration": "path('adm/cloud/', RedirectView.as_view(url='/cloud/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 494,
+    "declaration": "path('adm/cloud/file/', RedirectView.as_view(url='/cloud/file/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 497,
+    "declaration": "path('adm/ai/', RedirectView.as_view(url='/ai/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 498,
+    "declaration": "path('adm/ai/chat/', RedirectView.as_view(url='/ai/chat/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 504,
+    "declaration": "path('basedata/datalist/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 505,
+    "declaration": "path('basedata/detail/', RedirectView.as_view(url='/basedata/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 508,
+    "declaration": "path('project/detail/', RedirectView.as_view(url='/project/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 509,
+    "declaration": "path('project/task/list/', RedirectView.as_view(url='/project/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 510,
+    "declaration": "path('project/task/detail/', RedirectView.as_view(url='/project/task/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 511,
+    "declaration": "path('project/document/list/', RedirectView.as_view(url='/project/document/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 512,
+    "declaration": "path('project/document/detail/', RedirectView.as_view(url='/project/document/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 515,
+    "declaration": "path('production/datalist/', RedirectView.as_view(url='/production/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 516,
+    "declaration": "path('production/detail/', RedirectView.as_view(url='/production/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 517,
+    "declaration": "path('production/procedure/detail/', RedirectView.as_view(url='/production/procedure/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 520,
+    "declaration": "path('customer/list/', RedirectView.as_view(url='/customer/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 523,
+    "declaration": "path('basedata/contract/category/', RedirectView.as_view(url='/contract/category/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 524,
+    "declaration": "path('basedata/contract/productcategory/', RedirectView.as_view(url='/contract/productcategory/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 525,
+    "declaration": "path('basedata/contract/product/', RedirectView.as_view(url='/contract/product/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 526,
+    "declaration": "path('basedata/contract/service/', RedirectView.as_view(url='/contract/service/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 527,
+    "declaration": "path('basedata/contract/supplier/', RedirectView.as_view(url='/contract/supplier/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 528,
+    "declaration": "path('basedata/contract/purchasecategory/', RedirectView.as_view(url='/contract/purchasecategory/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
     "line": 529,
+    "declaration": "path('basedata/contract/purchase/', RedirectView.as_view(url='/contract/purchaseitem/', permanent=True)),"
+  },
+  {
+    "file": "dtcall/urls.py",
+    "line": 532,
     "declaration": "path('contract/datalist/', RedirectView.as_view(url='/contract/sales/datalist/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 530,
+    "line": 533,
     "declaration": "path('contract/detail/', RedirectView.as_view(url='/contract/sales/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 531,
+    "line": 534,
     "declaration": "path('contract/archive/detail/', RedirectView.as_view(url='/contract/archive/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 534,
+    "line": 537,
     "declaration": "path('finance/detail/', RedirectView.as_view(url='/finance/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 535,
+    "line": 538,
     "declaration": "path('finance/invoice/detail/', RedirectView.as_view(url='/finance/invoice/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 536,
+    "line": 539,
     "declaration": "path('finance/payment/detail/', RedirectView.as_view(url='/finance/payment/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 539,
+    "line": 542,
     "declaration": "path('oa/datalist/', RedirectView.as_view(url='/oa/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 540,
+    "line": 543,
     "declaration": "path('oa/detail/', RedirectView.as_view(url='/oa/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 541,
+    "line": 544,
     "declaration": "path('oa/approval/detail/', RedirectView.as_view(url='/oa/approval/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 542,
+    "line": 545,
     "declaration": "path('oa/meeting/detail/', RedirectView.as_view(url='/oa/meeting/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 547,
+    "line": 550,
     "declaration": "# path('<path:app>/detail/<path:pk>/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 548,
+    "line": 551,
     "declaration": "# path('<path:app>/info/<path:pk>/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 549,
+    "line": 552,
     "declaration": "# path('<path:app>/edit/<path:pk>/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 550,
+    "line": 553,
     "declaration": "# path('<path:app>/add/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 551,
+    "line": 554,
     "declaration": "# path('<path:app>/delete/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 554,
+    "line": 557,
     "declaration": "# path('<path:app>/save/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 555,
+    "line": 558,
     "declaration": "# path('<path:app>/update/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 556,
+    "line": 559,
     "declaration": "# path('<path:app>/submit/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 557,
+    "line": 560,
     "declaration": "# path('<path:app>/cancel/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 560,
+    "line": 563,
     "declaration": "# path('<path:module>/<path:submodule>/list/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 561,
+    "line": 564,
     "declaration": "# path('<path:module>/<path:submodule>/data/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 562,
+    "line": 565,
     "declaration": "# path('<path:module>/<path:submodule>/manage/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 563,
+    "line": 566,
     "declaration": "# path('<path:module>/<path:submodule>/setting/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 566,
+    "line": 569,
     "declaration": "# path('adm/<path:app>/detail/<path:pk>/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 567,
+    "line": 570,
     "declaration": "# path('adm/<path:app>/info/<path:pk>/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 568,
+    "line": 571,
     "declaration": "# path('adm/<path:app>/edit/<path:pk>/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 569,
+    "line": 572,
     "declaration": "# path('adm/<path:app>/add/', RedirectView.as_view(url='/', permanent=True)),"
   },
   {
     "file": "dtcall/urls.py",
-    "line": 570,
+    "line": 573,
     "declaration": "# path('adm/<path:app>/delete/', RedirectView.as_view(url='/', permanent=True)),"
   }
 ]

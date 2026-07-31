@@ -54,6 +54,50 @@ func (s MySQLStore) ListTransactions(ctx context.Context, filter TransactionFilt
 	return items, rows.Err()
 }
 
+func (s MySQLStore) ReportSummary(ctx context.Context, filter BalanceFilter) (ReportSummary, error) {
+	items, total, err := s.ListBalances(ctx, filter)
+	if err != nil {
+		return ReportSummary{}, err
+	}
+	out := ReportSummary{TotalItems: len(items), TotalQuantity: total.TotalQuantity, TotalValue: total.TotalValue, ByCategory: []SummaryRow{}, ByWarehouse: []SummaryRow{}}
+	category, warehouse := map[string]*SummaryRow{}, map[string]*SummaryRow{}
+	for _, item := range items {
+		if category[item.CategoryName] == nil {
+			category[item.CategoryName] = &SummaryRow{Name: item.CategoryName}
+		}
+		category[item.CategoryName].Quantity += item.Quantity
+		category[item.CategoryName].Value += item.TotalCost
+		if warehouse[item.WarehouseName] == nil {
+			warehouse[item.WarehouseName] = &SummaryRow{Name: item.WarehouseName}
+		}
+		warehouse[item.WarehouseName].Quantity += item.Quantity
+		warehouse[item.WarehouseName].Value += item.TotalCost
+	}
+	for _, value := range category {
+		out.ByCategory = append(out.ByCategory, *value)
+	}
+	for _, value := range warehouse {
+		out.ByWarehouse = append(out.ByWarehouse, *value)
+	}
+	return out, nil
+}
+func (s MySQLStore) ReportTransactions(ctx context.Context, filter TransactionFilter) (TransactionReport, error) {
+	items, err := s.ListTransactions(ctx, filter)
+	if err != nil {
+		return TransactionReport{}, err
+	}
+	out := TransactionReport{Transactions: items}
+	for _, item := range items {
+		if item.TransactionType == "stock_in" {
+			out.TotalIn += item.Quantity
+		}
+		if item.TransactionType == "stock_out" {
+			out.TotalOut += item.Quantity
+		}
+	}
+	return out, nil
+}
+
 func balanceWhere(filter BalanceFilter) (string, []any) {
 	clauses, args := []string{}, []any{}
 	add := func(condition string, value any) { clauses, args = append(clauses, condition), append(args, value) }

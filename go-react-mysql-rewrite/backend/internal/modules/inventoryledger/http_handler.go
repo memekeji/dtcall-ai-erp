@@ -13,6 +13,24 @@ func NewHandler(store Store) Handler { return Handler{store: store} }
 func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /inventory/api/", h.listBalances)
 	mux.HandleFunc("GET /inventory/api/transaction/", h.listTransactions)
+	mux.HandleFunc("GET /inventory/api/report/summary/", h.reportSummary)
+	mux.HandleFunc("GET /inventory/api/report/transaction/", h.reportTransactions)
+}
+func (h Handler) reportSummary(w http.ResponseWriter, r *http.Request) {
+	data, err := h.store.ReportSummary(r.Context(), BalanceFilter{WarehouseID: idQuery(r, "warehouse_id"), CategoryID: idQuery(r, "category_id")})
+	if err != nil {
+		write(w, map[string]any{"code": 1, "msg": "库存汇总报表生成失败", "data": nil})
+		return
+	}
+	write(w, map[string]any{"code": 0, "msg": "success", "data": data})
+}
+func (h Handler) reportTransactions(w http.ResponseWriter, r *http.Request) {
+	data, err := h.store.ReportTransactions(r.Context(), TransactionFilter{Type: r.URL.Query().Get("transaction_type"), StartDate: r.URL.Query().Get("start_date"), EndDate: r.URL.Query().Get("end_date")})
+	if err != nil {
+		write(w, map[string]any{"code": 1, "msg": "库存流水报表生成失败", "data": nil})
+		return
+	}
+	write(w, map[string]any{"code": 0, "msg": "success", "data": data})
 }
 
 func (h Handler) listBalances(w http.ResponseWriter, r *http.Request) {

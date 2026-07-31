@@ -9,151 +9,169 @@
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIWorkflow",
-    "line": 196
+    "line": 203
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "WorkflowNode",
-    "line": 241
+    "line": 248
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "WorkflowConnection",
-    "line": 325
+    "line": 332
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIWorkflowExecution",
-    "line": 370
+    "line": 377
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIChat",
-    "line": 419
+    "line": 435
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIChatMessage",
-    "line": 439
+    "line": 455
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIKnowledgeBase",
-    "line": 470
+    "line": 486
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIKnowledgeItem",
-    "line": 501
+    "line": 534
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIKnowledgeVector",
-    "line": 610
+    "line": 647
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIKnowledgeDocumentVersion",
+    "line": 668
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIKnowledgeChunk",
+    "line": 698
+  },
+  {
+    "module": "ai",
+    "file": "apps/ai/models.py",
+    "class_name": "AIKnowledgeIndexJob",
+    "line": 724
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AISalesStrategy",
-    "line": 631
+    "line": 759
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIIntentRecognition",
-    "line": 661
+    "line": 789
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIEmotionAnalysis",
-    "line": 708
+    "line": 836
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIComplianceRule",
-    "line": 740
+    "line": 868
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIActionTrigger",
-    "line": 777
+    "line": 905
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AILog",
-    "line": 809
+    "line": 937
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIIntentRecognitionLog",
-    "line": 846
+    "line": 974
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIFeedback",
-    "line": 894
+    "line": 1022
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIBatchTest",
-    "line": 949
+    "line": 1077
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIBatchTestVariant",
-    "line": 987
+    "line": 1115
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AIBatchTestResult",
-    "line": 1019
+    "line": 1147
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "WorkflowVariable",
-    "line": 1052
+    "line": 1180
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "WorkflowNodeType",
-    "line": 1088
+    "line": 1216
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "NodeExecution",
-    "line": 1123
+    "line": 1251
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "WorkflowDataAccessConfig",
-    "line": 1172
+    "line": 1300
   },
   {
     "module": "ai",
     "file": "apps/ai/models.py",
     "class_name": "AITask",
-    "line": 1217
+    "line": 1345
   },
   {
     "module": "ai",
@@ -243,43 +261,43 @@
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "Approval",
-    "line": 5
+    "line": 6
   },
   {
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "ApprovalRecord",
-    "line": 46
+    "line": 59
   },
   {
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "ApprovalTask",
-    "line": 98
+    "line": 111
   },
   {
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "ApprovalType",
-    "line": 145
+    "line": 158
   },
   {
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "ApprovalFlow",
-    "line": 165
+    "line": 178
   },
   {
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "ApprovalStep",
-    "line": 212
+    "line": 234
   },
   {
     "module": "approval",
     "file": "apps/approval/models.py",
     "class_name": "ApprovalFlowEdge",
-    "line": 358
+    "line": 380
   },
   {
     "module": "common",
@@ -345,145 +363,169 @@
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "Product",
-    "line": 367
+    "line": 370
   },
   {
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "ProductCate",
-    "line": 402
+    "line": 405
   },
   {
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "Services",
-    "line": 425
+    "line": 428
   },
   {
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "Purchase",
-    "line": 454
+    "line": 457
   },
   {
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "ContractAIReview",
-    "line": 562
+    "line": 568
   },
   {
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "ContractDiffRecord",
-    "line": 607
+    "line": 613
   },
   {
     "module": "contract",
     "file": "apps/contract/models.py",
     "class_name": "ContractLegalConsultRecord",
-    "line": 639
+    "line": 645
+  },
+  {
+    "module": "crm",
+    "file": "apps/crm/models.py",
+    "class_name": "CRMAppendOnlyModel",
+    "line": 275
+  },
+  {
+    "module": "crm",
+    "file": "apps/crm/models.py",
+    "class_name": "CRMFrozenFieldsModel",
+    "line": 290
+  },
+  {
+    "module": "crm",
+    "file": "apps/crm/models.py",
+    "class_name": "CRMSoftDeleteModel",
+    "line": 311
+  },
+  {
+    "module": "crm",
+    "file": "apps/crm/models.py",
+    "class_name": "CRMModelVersion",
+    "line": 1865
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "SpiderTask",
-    "line": 4
+    "line": 7
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "Contact",
-    "line": 68
+    "line": 71
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CallRecord",
-    "line": 120
+    "line": 164
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "Customer",
-    "line": 176
+    "line": 220
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerGrade",
-    "line": 388
+    "line": 432
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerSource",
-    "line": 409
+    "line": 453
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerField",
-    "line": 430
+    "line": 474
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerCustomFieldValue",
-    "line": 505
+    "line": 549
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "FollowRecord",
-    "line": 527
+    "line": 571
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerOrder",
-    "line": 574
+    "line": 618
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerContract",
-    "line": 665
+    "line": 709
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "FollowRecordCustomFieldValue",
-    "line": 730
+    "line": 774
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerOrderCustomFieldValue",
-    "line": 753
+    "line": 797
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerInvoice",
-    "line": 776
+    "line": 820
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "CustomerIntent",
-    "line": 846
+    "line": 890
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "FollowField",
-    "line": 866
+    "line": 910
   },
   {
     "module": "customer",
     "file": "apps/customer/models.py",
     "class_name": "OrderField",
-    "line": 903
+    "line": 947
   },
   {
     "module": "department",
@@ -531,139 +573,139 @@
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "Income",
-    "line": 153
+    "line": 157
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "InvoiceVerifyRecord",
-    "line": 175
+    "line": 179
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "Invoice",
-    "line": 200
+    "line": 204
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "Payment",
-    "line": 287
+    "line": 291
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "InvoiceRequest",
-    "line": 316
+    "line": 320
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "TaxRecord",
-    "line": 365
+    "line": 369
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "FixedAsset",
-    "line": 420
+    "line": 424
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "CostAllocation",
-    "line": 502
+    "line": 506
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "FinancialPeriodClose",
-    "line": 546
+    "line": 550
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "FinancialReport",
-    "line": 587
+    "line": 591
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "ChartOfAccount",
-    "line": 649
+    "line": 653
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "LedgerVoucherLine",
-    "line": 713
+    "line": 717
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "CashFlowPlan",
-    "line": 766
+    "line": 770
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "FinancialRatio",
-    "line": 828
+    "line": 832
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "ExpenseAccrual",
-    "line": 881
+    "line": 885
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "OrderFinanceRecord",
-    "line": 927
+    "line": 931
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "FinanceAccount",
-    "line": 970
+    "line": 974
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "FinanceBudget",
-    "line": 1026
+    "line": 1030
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "AccountsReceivable",
-    "line": 1089
+    "line": 1093
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "AccountsPayable",
-    "line": 1134
+    "line": 1138
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "BankTransaction",
-    "line": 1177
+    "line": 1181
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "BankReconciliation",
-    "line": 1240
+    "line": 1244
   },
   {
     "module": "finance",
     "file": "apps/finance/models.py",
     "class_name": "LedgerVoucher",
-    "line": 1287
+    "line": 1291
   },
   {
     "module": "hrbp",
@@ -882,6 +924,12 @@
     "line": 1463
   },
   {
+    "module": "marketing",
+    "file": "apps/marketing/models.py",
+    "class_name": "TimestampedModel",
+    "line": 10
+  },
+  {
     "module": "message",
     "file": "apps/message/models.py",
     "class_name": "MessageCategory",
@@ -993,25 +1041,25 @@
     "module": "personal",
     "file": "apps/personal/models.py",
     "class_name": "PersonalNote",
-    "line": 113
+    "line": 132
   },
   {
     "module": "personal",
     "file": "apps/personal/models.py",
     "class_name": "PersonalTask",
-    "line": 151
+    "line": 170
   },
   {
     "module": "personal",
     "file": "apps/personal/models.py",
     "class_name": "PersonalContact",
-    "line": 214
+    "line": 233
   },
   {
     "module": "personal",
     "file": "apps/personal/models.py",
     "class_name": "MeetingMinutes",
-    "line": 240
+    "line": 259
   },
   {
     "module": "production",
@@ -1287,13 +1335,13 @@
     "module": "spider",
     "file": "apps/spider/models.py",
     "class_name": "Company",
-    "line": 10
+    "line": 20
   },
   {
     "module": "spider",
     "file": "apps/spider/models.py",
     "class_name": "TimestampedModel",
-    "line": 44
+    "line": 54
   },
   {
     "module": "supply_chain",
@@ -1419,139 +1467,139 @@
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "BackupPolicy",
-    "line": 121
+    "line": 162
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "SystemTask",
-    "line": 185
+    "line": 226
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "Asset",
-    "line": 231
+    "line": 272
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "AssetRepair",
-    "line": 293
+    "line": 334
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "Vehicle",
-    "line": 350
+    "line": 391
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "VehicleMaintenance",
-    "line": 397
-  },
-  {
-    "module": "system",
-    "file": "apps/system/models.py",
-    "class_name": "VehicleFee",
     "line": 438
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
+    "class_name": "VehicleFee",
+    "line": 479
+  },
+  {
+    "module": "system",
+    "file": "apps/system/models.py",
     "class_name": "VehicleOil",
-    "line": 480
+    "line": 521
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "Notice",
-    "line": 513
+    "line": 554
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "NoticeRead",
-    "line": 562
+    "line": 603
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "Seal",
-    "line": 581
+    "line": 622
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "SealApplication",
-    "line": 620
+    "line": 661
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "DocumentCategory",
-    "line": 668
+    "line": 709
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "Document",
-    "line": 686
+    "line": 727
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "DocumentReview",
-    "line": 800
+    "line": 841
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "DocumentRead",
-    "line": 839
+    "line": 880
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "NoticeTargetDepartment",
-    "line": 861
+    "line": 902
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "NoticeTargetUser",
-    "line": 882
+    "line": 923
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "DocumentTargetDepartment",
-    "line": 903
+    "line": 944
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "DocumentTargetUser",
-    "line": 924
+    "line": 965
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "MeetingReservation",
-    "line": 945
+    "line": 986
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "StorageConfiguration",
-    "line": 1024
+    "line": 1065
   },
   {
     "module": "system",
     "file": "apps/system/models.py",
     "class_name": "ServiceConfiguration",
-    "line": 1221
+    "line": 1262
   },
   {
     "module": "task",
@@ -1617,7 +1665,7 @@
     "module": "user",
     "file": "apps/user/models/menu.py",
     "class_name": "Menu",
-    "line": 44
+    "line": 39
   },
   {
     "module": "user",

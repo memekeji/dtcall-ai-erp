@@ -2,23 +2,23 @@
 
 ## Django Sources
 
-- `SpiderTask`: `apps/customer/models.py:4`
-- `Contact`: `apps/customer/models.py:68`
-- `CallRecord`: `apps/customer/models.py:120`
-- `Customer`: `apps/customer/models.py:176`
-- `CustomerGrade`: `apps/customer/models.py:388`
-- `CustomerSource`: `apps/customer/models.py:409`
-- `CustomerField`: `apps/customer/models.py:430`
-- `CustomerCustomFieldValue`: `apps/customer/models.py:505`
-- `FollowRecord`: `apps/customer/models.py:527`
-- `CustomerOrder`: `apps/customer/models.py:574`
-- `CustomerContract`: `apps/customer/models.py:665`
-- `FollowRecordCustomFieldValue`: `apps/customer/models.py:730`
-- `CustomerOrderCustomFieldValue`: `apps/customer/models.py:753`
-- `CustomerInvoice`: `apps/customer/models.py:776`
-- `CustomerIntent`: `apps/customer/models.py:846`
-- `FollowField`: `apps/customer/models.py:866`
-- `OrderField`: `apps/customer/models.py:903`
+- `SpiderTask`: `apps/customer/models.py:7`
+- `Contact`: `apps/customer/models.py:71`
+- `CallRecord`: `apps/customer/models.py:164`
+- `Customer`: `apps/customer/models.py:220`
+- `CustomerGrade`: `apps/customer/models.py:432`
+- `CustomerSource`: `apps/customer/models.py:453`
+- `CustomerField`: `apps/customer/models.py:474`
+- `CustomerCustomFieldValue`: `apps/customer/models.py:549`
+- `FollowRecord`: `apps/customer/models.py:571`
+- `CustomerOrder`: `apps/customer/models.py:618`
+- `CustomerContract`: `apps/customer/models.py:709`
+- `FollowRecordCustomFieldValue`: `apps/customer/models.py:774`
+- `CustomerOrderCustomFieldValue`: `apps/customer/models.py:797`
+- `CustomerInvoice`: `apps/customer/models.py:820`
+- `CustomerIntent`: `apps/customer/models.py:890`
+- `FollowField`: `apps/customer/models.py:910`
+- `OrderField`: `apps/customer/models.py:947`
 
 ## MySQL Target Tables
 

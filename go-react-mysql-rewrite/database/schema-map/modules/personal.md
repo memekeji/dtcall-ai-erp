@@ -4,10 +4,10 @@
 
 - `WorkRecord`: `apps/personal/models.py:9`
 - `WorkReport`: `apps/personal/models.py:59`
-- `PersonalNote`: `apps/personal/models.py:113`
-- `PersonalTask`: `apps/personal/models.py:151`
-- `PersonalContact`: `apps/personal/models.py:214`
-- `MeetingMinutes`: `apps/personal/models.py:240`
+- `PersonalNote`: `apps/personal/models.py:132`
+- `PersonalTask`: `apps/personal/models.py:170`
+- `PersonalContact`: `apps/personal/models.py:233`
+- `MeetingMinutes`: `apps/personal/models.py:259`
 
 ## MySQL Target Tables
 

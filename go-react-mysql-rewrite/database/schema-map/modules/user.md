@@ -11,7 +11,7 @@
 - `RewardPunishment`: `apps/user/models/employee.py:202`
 - `EmployeeCare`: `apps/user/models/employee.py:258`
 - `EmployeeContract`: `apps/user/models/employee.py:305`
-- `Menu`: `apps/user/models/menu.py:44`
+- `Menu`: `apps/user/models/menu.py:39`
 - `UserMenuPreference`: `apps/user/models/menu_preference.py:3`
 - `GroupExtension`: `apps/user/models/permission.py:3`
 - `DepartmentGroup`: `apps/user/models/permission.py:22`

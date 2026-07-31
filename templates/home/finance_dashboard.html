@@ -19,7 +19,7 @@
 </section>
 <section class="bi-panel"><h2 class="bi-panel-title">应收账款 TOP 5</h2><div class="bi-table-wrap"><table class="bi-table"><thead><tr><th>客户</th><th>未回款金额</th></tr></thead><tbody>{% for item in accounts_receivable %}<tr><td>{{ item.customer_name }}</td><td>¥{{ item.amount|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="2">暂无应收账款</td></tr>{% endfor %}</tbody></table></div></section>
 </main><script>document.addEventListener('DOMContentLoaded',function(){
-const grid={color:'rgba(143,167,173,.12)'},ticks={color:'#8fa7ad'};
+const grid={color:'rgba(148,163,184,.18)'},ticks={color:'#64748b'};
 new Chart(document.getElementById('incomeExpenseChart').getContext('2d'),{type:'line',data:{labels:{{ income_expense_trend.labels|safe }},datasets:[{label:'收入',data:{{ income_expense_trend.income|safe }},borderColor:'#53c889',backgroundColor:'rgba(83,200,137,.12)',fill:true,tension:.32},{label:'支出',data:{{ income_expense_trend.expense|safe }},borderColor:'#ee7168',backgroundColor:'rgba(238,113,104,.08)',fill:true,tension:.32}]},options:{responsive:true,maintainAspectRatio:false,scales:{x:{grid,ticks},y:{grid,ticks}}}});
 new Chart(document.getElementById('profitChart').getContext('2d'),{type:'bar',data:{labels:{{ profit_trend.labels|safe }},datasets:[{label:'净现金流',data:{{ profit_trend.net_profit|safe }},backgroundColor:'#35c5c8'}]},options:{responsive:true,maintainAspectRatio:false,scales:{x:{grid,ticks},y:{grid,ticks}}}});
 new Chart(document.getElementById('revenueCategoryChart').getContext('2d'),{type:'doughnut',data:{labels:{{ revenue_category.labels|safe }},datasets:[{data:{{ revenue_category.data|safe }},backgroundColor:['#35c5c8','#e8b95b','#53c889','#6ca6db']}]},options:{responsive:true,maintainAspectRatio:false}});

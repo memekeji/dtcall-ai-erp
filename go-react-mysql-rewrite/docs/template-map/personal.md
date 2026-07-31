@@ -20,6 +20,7 @@
 | `personal/record/form.html` | pending | pending | |
 | `personal/record/list.html` | pending | pending | |
 | `personal/report/delete.html` | pending | pending | |
+| `personal/report/detail.html` | pending | pending | |
 | `personal/report/form.html` | pending | pending | |
 | `personal/report/list.html` | pending | pending | |
 | `personal/task/delete.html` | pending | pending | |

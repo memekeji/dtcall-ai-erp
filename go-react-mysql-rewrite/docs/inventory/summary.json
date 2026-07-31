@@ -11,7 +11,6 @@
     "disk",
     "enterprise",
     "finance",
-    "finance_new",
     "home",
     "hrbp",
     "inventory",
@@ -31,14 +30,14 @@
     "user",
     "work"
   ],
-  "module_count": 30,
-  "template_count": 504,
-  "model_source_file_count": 35,
-  "model_class_count": 279,
-  "route_file_count": 25,
-  "route_declaration_count": 1356,
-  "migration_file_count": 97,
-  "test_file_count": 26,
-  "management_command_count": 35,
-  "middleware_file_count": 8
+  "module_count": 29,
+  "template_count": 523,
+  "model_source_file_count": 37,
+  "model_class_count": 287,
+  "route_file_count": 27,
+  "route_declaration_count": 1419,
+  "migration_file_count": 124,
+  "test_file_count": 69,
+  "management_command_count": 50,
+  "middleware_file_count": 9
 }

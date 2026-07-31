@@ -1,0 +1,138 @@
+import { expect, test } from 'playwright/test'
+
+test('管理员可看到清晰的官网运营控制台登录入口', async ({ page }) => {
+  await page.goto('/admin')
+
+  await expect(page.getByRole('heading', { name: '官网运营控制台' })).toBeVisible()
+  await expect(page.getByText('内容发布、线索跟进与站点治理', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('账号')).toBeVisible()
+  await expect(page.getByLabel('密码')).toBeVisible()
+  await expect(page.getByRole('button', { name: '进入工作台' })).toBeVisible()
+})
+
+test('运营驾驶舱按真实内容状态提供待办与治理入口', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    const data = adminFixture(pathname)
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data }) })
+  })
+
+  await page.goto('/admin')
+
+  if (test.info().project.name === 'mobile') {
+    await expect(page.getByRole('button', { name: '经营总览' })).toBeVisible()
+  } else {
+    await expect(page.getByText('总览', { exact: true })).toBeVisible()
+    await expect(page.getByText('内容管理', { exact: true })).toBeVisible()
+    await expect(page.getByText('获客增长', { exact: true })).toBeVisible()
+    await expect(page.getByText('系统设置', { exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('heading', { name: '官网经营总览' })).toBeVisible()
+  await expect(page.getByText('已发布内容', { exact: true })).toBeVisible()
+  await expect(page.getByText('草稿待发布', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('官网运营指标').getByText('待跟进线索', { exact: true })).toBeVisible()
+  await expect(page.getByText('SEO 健康度', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '待处理事项' })).toBeVisible()
+  await expect(page.getByText('产品页：缺少描述', { exact: true })).toBeVisible()
+
+  if (test.info().project.name === 'mobile') {
+    const dashboardHeading = page.getByRole('heading', { name: '官网经营总览' })
+    const bounds = await dashboardHeading.boundingBox()
+    expect(bounds?.y).toBeLessThan(360)
+  }
+})
+
+test('内容运营人员可筛选并新增新闻内容', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(new URL(route.request().url()).pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '新闻动态' }).click()
+
+  await expect(page.getByRole('heading', { name: '新闻动态' })).toBeVisible()
+  await expect(page.getByRole('searchbox', { name: '搜索内容' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '按状态筛选' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '新增内容' })).toBeVisible()
+  await expect(page.locator('.editor-card .status-chip.success')).toHaveText('已发布')
+})
+
+test('咨询申请以官网表单来源和跟进动作为中心', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(new URL(route.request().url()).pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '咨询申请' }).click()
+
+  const firstApplication = page.locator('.lead-application-card').first()
+  await expect(page.getByRole('heading', { name: '官网咨询申请' })).toBeVisible()
+  await expect(firstApplication.getByText('官网表单申请', { exact: true })).toBeVisible()
+  await expect(firstApplication.getByText('来源页面', { exact: true })).toBeVisible()
+  await expect(firstApplication.getByText('/contact', { exact: true })).toBeVisible()
+  await expect(firstApplication.getByRole('button', { name: '新增跟进' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '新增内容' })).toHaveCount(0)
+})
+
+test('SEO 体检可在线检查并显示最新检测结果', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  let completeAudit: (() => void) | undefined
+  await page.route('**/api/admin/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname.endsWith('/seo/audit/run')) {
+      await new Promise<void>((resolve) => { completeAudit = resolve })
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: '在线检测完成', data: [{ path: '/contact', message: '缺少页面描述', level: 'high' }] }) })
+      return
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'SEO 体检' }).click()
+  await page.getByRole('button', { name: '立即在线检测' }).click()
+  await expect(page.getByRole('button', { name: '正在检测...' })).toBeDisabled()
+  completeAudit?.()
+
+  await expect(page.getByText('/contact：缺少页面描述', { exact: true })).toBeVisible()
+  await expect(page.getByText(/最近在线检测：/)).toBeVisible()
+})
+
+test('版本发布可上传并关联可下载的更新包', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname.endsWith('/releases/upload')) {
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: { packageUrl: 'https://www.dtcall.cn/downloads/releases/dtcall-1.2.3.zip', packageName: 'dtcall-1.2.3.zip', checksum: 'a'.repeat(64), checksumType: 'sha256', packageSize: 2048, manifestUrl: 'https://www.dtcall.cn/api/public/updates/latest?channel=stable&platform=linux-docker-x64&releaseVersion=1.2.3' } }) })
+      return
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '版本发布' }).click()
+  await page.getByLabel('选择更新包').setInputFiles({ name: 'dtcall-1.2.3.zip', mimeType: 'application/zip', buffer: Buffer.from('release package') })
+  await page.getByRole('button', { name: '上传并关联' }).click()
+
+  await expect(page.getByText('已生成 SHA-256 校验码', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('更新包地址')).toHaveValue('https://www.dtcall.cn/downloads/releases/dtcall-1.2.3.zip')
+  await expect(page.getByLabel('更新包地址')).toHaveAttribute('readonly', '')
+  await expect(page.locator('input[value="2048"]')).toBeVisible()
+})
+
+function adminFixture(pathname: string): unknown {
+  if (pathname.endsWith('/dashboard')) return { pageCount: 2, productCount: 1, solutionCount: 1, caseCount: 0, newsCount: 1, releaseCount: 1, leadCount: 2, seoScore: 82 }
+  if (pathname.endsWith('/site')) return { name: 'DT', subtitle: '', slogan: '', description: '', logo: 'DT', domain: '', phone: '', email: '', address: '', icp: '', seo: {} }
+  if (pathname.endsWith('/pages')) return [{ id: 1, title: '首页', slug: 'home', summary: '', path: '/', status: 'published', updatedAt: '2026-07-29', seo: { title: '首页', description: '首页描述', canonical: '/' }, blocks: [] }, { id: 2, title: '产品页', slug: 'product', summary: '', path: '/product', status: 'draft', updatedAt: '2026-07-29', seo: { title: '产品', description: '', canonical: '' }, blocks: [] }]
+  if (pathname.endsWith('/products')) return [{ id: 3, title: 'CRM', slug: 'crm', summary: '', icon: '', tags: [], highlights: [], detail: '', status: 'published', order: 1, updatedAt: '2026-07-29', seo: { title: 'CRM', description: '产品描述', canonical: '/product' } }]
+  if (pathname.endsWith('/solutions')) return [{ id: 4, title: '销售解决方案', slug: 'sales', summary: '', category: '销售', cover: '', tags: [], body: '', status: 'draft', order: 1, updatedAt: '2026-07-29', seo: {} }]
+  if (pathname.endsWith('/news')) return [{ id: 5, title: '产品动态', slug: 'news', summary: '', category: '动态', cover: '', tags: [], body: '', status: 'published', order: 1, updatedAt: '2026-07-29', seo: {} }]
+  if (pathname.endsWith('/leads')) return [{ id: 1, name: '王经理', company: '示例公司', phone: '13800000000', email: 'wang@example.com', demandType: '申请试用', message: '希望预约产品演示', status: 'new', sourcePath: '/contact', createdAt: '2026-07-29 10:00', followups: [] }, { id: 2, name: '李经理', company: '客户公司', phone: '13900000000', message: '询价', status: 'closed', sourcePath: '/product', createdAt: '2026-07-28 10:00' }]
+  if (pathname.endsWith('/seo/audit')) return [{ path: '产品页', message: '缺少描述', level: 'warning' }]
+  if (pathname.endsWith('/resources')) return { resources: [], faqs: [] }
+  if (pathname.endsWith('/releases')) return [{ id: 6, version: '1.2.3', title: 'DT 企业管理系统 1.2.3 稳定版', summary: '版本说明', packageUrl: '', checksum: '', checksumType: 'sha256', target: 'Linux Docker', channel: 'stable', platform: 'linux-docker-x64', build: '20260729.1', packageSize: 0, status: 'draft', publishedAt: '2026-07-29', updatedAt: '2026-07-29', highlights: [] }]
+  if (pathname.endsWith('/logs')) return [{ id: 1, user: '管理员', action: '发布新闻', targetType: 'news', targetId: 5, ip: '127.0.0.1', createdAt: '2026-07-29 12:00' }]
+  return []
+}

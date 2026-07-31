@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 import os
+import socket
 import sys
 from importlib.util import find_spec
 from pathlib import Path
@@ -59,6 +60,16 @@ def _env_int(name, default=0):
         return int(value)
     except ValueError as exc:
         raise ImproperlyConfigured(f'{name} must be an integer') from exc
+
+
+def _env_float(name, default=0.0):
+    value = os.environ.get(name)
+    if value is None or value.strip() == '':
+        return default
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f'{name} must be a float') from exc
 
 
 def _env_list(name, default=None):
@@ -276,12 +287,50 @@ REDIS_URL = os.environ.get('REDIS_URL', '').strip()
 REDIS_SCHEME = os.environ.get('REDIS_SCHEME', 'redis').strip() or 'redis'
 REDIS_USERNAME = os.environ.get('REDIS_USERNAME', '').strip()
 REDIS_QUERY = os.environ.get('REDIS_QUERY', '').strip()
+REDIS_CONNECT_TIMEOUT = _env_float('REDIS_CONNECT_TIMEOUT', 0.5)
+REDIS_SOCKET_TIMEOUT = _env_float('REDIS_SOCKET_TIMEOUT', 0.5)
+REDIS_HEALTHCHECK_TIMEOUT = _env_float('REDIS_HEALTHCHECK_TIMEOUT', 0.3)
+REDIS_IGNORE_EXCEPTIONS = _env_bool('REDIS_IGNORE_EXCEPTIONS', True)
 
 
 def _redis_is_configured(host=None, url=None):
     configured_host = REDIS_HOST if host is None else host
     configured_url = REDIS_URL if url is None else url
     return bool((configured_host or '').strip() or (configured_url or '').strip())
+
+
+def _redis_connection_target(host=None, port=None, url=None):
+    configured_url = REDIS_URL if url is None else url
+    parsed = urlparse(configured_url) if configured_url else None
+    if parsed and parsed.scheme in ('redis', 'rediss'):
+        target_host = parsed.hostname or ''
+        target_port = parsed.port or int(port or REDIS_PORT or '6379')
+        return target_host, int(target_port)
+    target_host = REDIS_HOST if host is None else host
+    target_port = REDIS_PORT if port is None else port
+    return (target_host or '').strip(), int(str(target_port or '6379'))
+
+
+def _redis_is_available(host=None, port=None, url=None, timeout=None):
+    if not _redis_is_configured(host=host, url=url):
+        return False
+
+    target_host, target_port = _redis_connection_target(
+        host=host,
+        port=port,
+        url=url,
+    )
+    if not target_host:
+        return False
+
+    timeout_seconds = (
+        REDIS_HEALTHCHECK_TIMEOUT if timeout is None else float(timeout)
+    )
+    try:
+        with socket.create_connection((target_host, target_port), timeout_seconds):
+            return True
+    except OSError:
+        return False
 
 
 def _build_redis_url(
@@ -385,7 +434,9 @@ def _celery_redis_url(name, database):
 CELERY_BROKER_URL = _celery_redis_url('CELERY_BROKER_URL', 3)
 CELERY_RESULT_BACKEND = _celery_redis_url('CELERY_RESULT_BACKEND', 4)
 
-if _redis_is_configured():
+REDIS_RUNTIME_AVAILABLE = _redis_is_available()
+
+if REDIS_RUNTIME_AVAILABLE:
     try:
         import channels_redis  # noqa: F401
         CHANNEL_LAYERS = {
@@ -409,7 +460,7 @@ else:
         },
     }
 
-if _redis_is_configured():
+if REDIS_RUNTIME_AVAILABLE:
     CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
@@ -417,9 +468,12 @@ if _redis_is_configured():
             "TIMEOUT": 300,
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "SOCKET_CONNECT_TIMEOUT": REDIS_CONNECT_TIMEOUT,
+                "SOCKET_TIMEOUT": REDIS_SOCKET_TIMEOUT,
+                "IGNORE_EXCEPTIONS": REDIS_IGNORE_EXCEPTIONS,
                 "CONNECTION_POOL_KWARGS": {
                     "max_connections": 50,
-                    "retry_on_timeout": True,
+                    "retry_on_timeout": False,
                 },
             },
         }
@@ -583,7 +637,10 @@ LOGIN_REDIRECT_URL = '/home/main/'  # 登录成功后重定向到主框架页面
 LOGOUT_REDIRECT_URL = None  # 完全禁用Django默认登出重定向
 
 # 会话配置
-SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+SESSION_ENGINE = (
+    os.environ.get('SESSION_ENGINE', 'django.contrib.sessions.backends.db').strip()
+    or 'django.contrib.sessions.backends.db'
+)
 SESSION_CACHE_ALIAS = "default"
 SESSION_COOKIE_AGE = 7200  # 会话过期时间，单位秒（2小时）
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False  # 浏览器关闭时不过期，配合SESSION_COOKIE_AGE使用

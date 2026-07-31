@@ -2,8 +2,8 @@
 
 ## Django Sources
 
-- `Company`: `apps/spider/models.py:10`
-- `TimestampedModel`: `apps/spider/models.py:44`
+- `Company`: `apps/spider/models.py:20`
+- `TimestampedModel`: `apps/spider/models.py:54`
 
 ## MySQL Target Tables
 

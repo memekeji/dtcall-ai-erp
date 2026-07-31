@@ -32,4 +32,20 @@ describe("ProductionTasksConsole", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/production/task/execution/edit/4/", expect.objectContaining({ method: "POST" })));
   });
+
+  it("offers completion and suspension actions for an active task", async () => {
+    const item = { id: 4, name: "车架焊接", code: "TASK-202607-001", status: 2, status_display: "进行中", quantity: "120.00", completed_quantity: "40.00", completion_rate: 33.33 };
+    const fetchMock = vi.fn(async (path: string) => ({ ok: true, json: async () => path.includes("datalist") ? { code: 0, count: 1, data: [item] } : { code: 0, msg: "操作成功", data: null } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProductionTasksConsole />);
+
+    expect(await screen.findByRole("button", { name: "完成任务" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "完成任务" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/production/task/execution/complete/4/", expect.objectContaining({ method: "POST" })));
+
+    fireEvent.click(screen.getByRole("button", { name: "挂起任务" }));
+    fireEvent.change(await screen.findByLabelText("挂起原因"), { target: { value: "设备检修" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认挂起" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/production/task/execution/suspend/4/", expect.objectContaining({ method: "POST" })));
+  });
 });

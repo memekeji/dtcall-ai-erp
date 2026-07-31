@@ -11,13 +11,13 @@
 - `PurchaseItem`: `apps/contract/models.py:203`
 - `ContractCate`: `apps/contract/models.py:239`
 - `Contract`: `apps/contract/models.py:259`
-- `Product`: `apps/contract/models.py:367`
-- `ProductCate`: `apps/contract/models.py:402`
-- `Services`: `apps/contract/models.py:425`
-- `Purchase`: `apps/contract/models.py:454`
-- `ContractAIReview`: `apps/contract/models.py:562`
-- `ContractDiffRecord`: `apps/contract/models.py:607`
-- `ContractLegalConsultRecord`: `apps/contract/models.py:639`
+- `Product`: `apps/contract/models.py:370`
+- `ProductCate`: `apps/contract/models.py:405`
+- `Services`: `apps/contract/models.py:428`
+- `Purchase`: `apps/contract/models.py:457`
+- `ContractAIReview`: `apps/contract/models.py:568`
+- `ContractDiffRecord`: `apps/contract/models.py:613`
+- `ContractLegalConsultRecord`: `apps/contract/models.py:645`
 
 ## MySQL Target Tables
 

@@ -17,7 +17,7 @@ from django.conf import settings
 logger = logging.getLogger("django")
 
 BASE_DIR = Path(settings.BASE_DIR)
-DEFAULT_UPDATE_CENTER = os.environ.get("DTCALL_UPDATE_CENTER_BASE_URL", "https://www.dtcall.cn")
+DEFAULT_UPDATE_CENTER = "https://www.dtcall.cn"
 DEFAULT_UPDATE_CHANNEL = os.environ.get("DTCALL_UPDATE_CHANNEL", "stable")
 DEFAULT_UPDATE_PLATFORM = os.environ.get("DTCALL_UPDATE_PLATFORM", "linux-docker-x64")
 DEFAULT_DEPLOY_ROOT = Path(os.environ.get("DTCALL_DEPLOY_ROOT", "/opt/dtcall"))

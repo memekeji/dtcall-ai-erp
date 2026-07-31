@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Users, Workflow } from "lucide-react";
+import { ArrowLeftRight, BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, CircleAlert, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "inventory-balances" | "inventory-transactions" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -23,8 +23,29 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "tasks", label: "任务与工时", icon: ListChecks },
   { page: "projects", label: "项目管理", icon: BriefcaseBusiness },
   { page: "contracts", label: "销售合同", icon: FileText },
+  { page: "production-plans", label: "生产计划", icon: Factory },
+  { page: "production-tasks", label: "生产工单", icon: ClipboardCheck },
+  { page: "production-procedures", label: "生产工序", icon: Factory },
+  { page: "production-equipment", label: "生产设备", icon: Factory },
+  { page: "production-boms", label: "BOM 管理", icon: Boxes },
+  { page: "production-process-routes", label: "工艺路线", icon: Workflow },
+  { page: "production-quality", label: "质量检验", icon: ClipboardCheck },
+  { page: "production-completion", label: "完工申报", icon: ClipboardCheck },
+  { page: "production-product-receipts", label: "成品入库", icon: Boxes },
+  { page: "production-statistics", label: "生产统计", icon: Gauge },
+  { page: "production-line-day-plans", label: "生产线日计划", icon: CalendarDays },
+  { page: "production-material-requests", label: "领料申请", icon: ClipboardCheck },
+  { page: "production-order-changes", label: "生产订单变更", icon: ArrowLeftRight },
+  { page: "production-material-issue", label: "生产领料", icon: Truck },
+  { page: "production-material-return", label: "生产退料", icon: ArrowLeftRight },
+  { page: "production-material-scrap", label: "生产报废", icon: CircleAlert },
   { page: "inventory-balances", label: "库存查询", icon: Boxes },
   { page: "inventory-transactions", label: "库存流水", icon: Boxes },
+  { page: "inventory-stockouts", label: "出库管理", icon: Truck },
+  { page: "inventory-transfers", label: "库存调拨", icon: ArrowLeftRight },
+  { page: "inventory-stockchecks", label: "库存盘点", icon: ClipboardCheck },
+  { page: "inventory-sales", label: "销售订单", icon: Truck },
+  { page: "inventory-alerts", label: "库存预警", icon: CircleAlert },
   { page: "customer-sources", label: "客户来源", icon: ContactRound },
   { page: "customer-grades", label: "客户等级", icon: Tags },
   { page: "customer-intents", label: "客户意向", icon: Tags },

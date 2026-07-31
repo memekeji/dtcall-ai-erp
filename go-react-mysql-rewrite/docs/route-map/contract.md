@@ -60,39 +60,41 @@
 | `apps/contract/urls.py:239` | `path(` | pending | |
 | `apps/contract/urls.py:245` | `path(` | pending | |
 | `apps/contract/urls.py:250` | `path('sales/', ContractView.as_view(), name='contract_sales'),` | pending | |
-| `apps/contract/urls.py:251` | `path(` | pending | |
-| `apps/contract/urls.py:257` | `path('purchase/', views.PurchaseView.as_view(), name='contract_purchase'),` | pending | |
-| `apps/contract/urls.py:258` | `path(` | pending | |
-| `apps/contract/urls.py:262` | `path(` | pending | |
-| `apps/contract/urls.py:266` | `path('purchase/view/<int:id>/',` | pending | |
-| `apps/contract/urls.py:271` | `path('archive/', ArchiveListView.as_view(), name='contract_archive'),` | pending | |
-| `apps/contract/urls.py:272` | `path(` | pending | |
-| `apps/contract/urls.py:276` | `path(` | pending | |
-| `apps/contract/urls.py:283` | `path('terminate/', StopListView.as_view(), name='contract_terminate'),` | pending | |
-| `apps/contract/urls.py:284` | `path(` | pending | |
-| `apps/contract/urls.py:288` | `path(` | pending | |
-| `apps/contract/urls.py:295` | `path('cancel/', VoidListView.as_view(), name='contract_cancel'),` | pending | |
-| `apps/contract/urls.py:296` | `path(` | pending | |
-| `apps/contract/urls.py:300` | `path(` | pending | |
-| `apps/contract/urls.py:307` | `path('create/', ContractAddView.as_view(), name='contract_create'),` | pending | |
-| `apps/contract/urls.py:308` | `path('sales/add/', ContractAddView.as_view(), name='contract_sales_add'),` | pending | |
-| `apps/contract/urls.py:311` | `path(` | pending | |
-| `apps/contract/urls.py:315` | `path(` | pending | |
-| `apps/contract/urls.py:319` | `path('sales/update/<int:id>/',` | pending | |
-| `apps/contract/urls.py:322` | `path(` | pending | |
-| `apps/contract/urls.py:326` | `path(` | pending | |
-| `apps/contract/urls.py:333` | `path(` | pending | |
-| `apps/contract/urls.py:337` | `path(` | pending | |
-| `apps/contract/urls.py:341` | `path(` | pending | |
-| `apps/contract/urls.py:345` | `path(` | pending | |
-| `apps/contract/urls.py:351` | `path(` | pending | |
-| `apps/contract/urls.py:356` | `path(` | pending | |
-| `apps/contract/urls.py:361` | `path(` | pending | |
-| `apps/contract/urls.py:365` | `path(` | pending | |
-| `apps/contract/urls.py:372` | `path(` | pending | |
-| `apps/contract/urls.py:376` | `path(` | pending | |
-| `apps/contract/urls.py:380` | `path('stoplist/', StopListView.as_view(), name='contract_stop_list'),` | pending | |
-| `apps/contract/urls.py:381` | `path('voidlist/', VoidListView.as_view(), name='contract_void_list'),` | pending | |
-| `apps/contract/urls.py:382` | `path(` | pending | |
-| `apps/contract/urls.py:386` | `path(` | pending | |
-| `apps/contract/urls.py:390` | `path('del/', ContractDeleteView.as_view(), name='contract_delete'),` | pending | |
+| `apps/contract/urls.py:251` | `path('sales/approval/action/', views.SalesContractApprovalActionView.as_view(), name='contract_sales_approval_action'),` | pending | |
+| `apps/contract/urls.py:252` | `path(` | pending | |
+| `apps/contract/urls.py:258` | `path('purchase/', views.PurchaseView.as_view(), name='contract_purchase'),` | pending | |
+| `apps/contract/urls.py:259` | `path('purchase/approval/action/', views.PurchaseContractApprovalActionView.as_view(), name='contract_purchase_approval_action'),` | pending | |
+| `apps/contract/urls.py:260` | `path(` | pending | |
+| `apps/contract/urls.py:264` | `path(` | pending | |
+| `apps/contract/urls.py:268` | `path('purchase/view/<int:id>/',` | pending | |
+| `apps/contract/urls.py:273` | `path('archive/', ArchiveListView.as_view(), name='contract_archive'),` | pending | |
+| `apps/contract/urls.py:274` | `path(` | pending | |
+| `apps/contract/urls.py:278` | `path(` | pending | |
+| `apps/contract/urls.py:285` | `path('terminate/', StopListView.as_view(), name='contract_terminate'),` | pending | |
+| `apps/contract/urls.py:286` | `path(` | pending | |
+| `apps/contract/urls.py:290` | `path(` | pending | |
+| `apps/contract/urls.py:297` | `path('cancel/', VoidListView.as_view(), name='contract_cancel'),` | pending | |
+| `apps/contract/urls.py:298` | `path(` | pending | |
+| `apps/contract/urls.py:302` | `path(` | pending | |
+| `apps/contract/urls.py:309` | `path('create/', ContractAddView.as_view(), name='contract_create'),` | pending | |
+| `apps/contract/urls.py:310` | `path('sales/add/', ContractAddView.as_view(), name='contract_sales_add'),` | pending | |
+| `apps/contract/urls.py:313` | `path(` | pending | |
+| `apps/contract/urls.py:317` | `path(` | pending | |
+| `apps/contract/urls.py:321` | `path('sales/update/<int:id>/',` | pending | |
+| `apps/contract/urls.py:324` | `path(` | pending | |
+| `apps/contract/urls.py:328` | `path(` | pending | |
+| `apps/contract/urls.py:335` | `path(` | pending | |
+| `apps/contract/urls.py:339` | `path(` | pending | |
+| `apps/contract/urls.py:343` | `path(` | pending | |
+| `apps/contract/urls.py:347` | `path(` | pending | |
+| `apps/contract/urls.py:353` | `path(` | pending | |
+| `apps/contract/urls.py:358` | `path(` | pending | |
+| `apps/contract/urls.py:363` | `path(` | pending | |
+| `apps/contract/urls.py:367` | `path(` | pending | |
+| `apps/contract/urls.py:374` | `path(` | pending | |
+| `apps/contract/urls.py:378` | `path(` | pending | |
+| `apps/contract/urls.py:382` | `path('stoplist/', StopListView.as_view(), name='contract_stop_list'),` | pending | |
+| `apps/contract/urls.py:383` | `path('voidlist/', VoidListView.as_view(), name='contract_void_list'),` | pending | |
+| `apps/contract/urls.py:384` | `path(` | pending | |
+| `apps/contract/urls.py:388` | `path(` | pending | |
+| `apps/contract/urls.py:392` | `path('del/', ContractDeleteView.as_view(), name='contract_delete'),` | pending | |

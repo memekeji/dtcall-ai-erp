@@ -544,20 +544,25 @@ def system_version(request):
     from apps.system.update_permissions import can_view_update_center, can_manage_update_center
     ver = get_current_version()
     commit = get_current_commit()
-    # Check cache first to avoid hitting git on every request
-    from django.core.cache import cache
-    cache_key = 'system_version_check'
-    update_info = cache.get(cache_key)
-    if update_info is None:
-        try:
-            update_info = check_for_updates()
-            cache.set(cache_key, update_info, 1800)  # 30 min cache
-        except Exception:
-            update_info = {'update_available': False}
+    can_view_update = can_view_update_center(request.user)
+    can_manage_update = can_manage_update_center(request.user)
+
+    update_info = {'update_available': False}
+    if getattr(request.user, 'is_authenticated', False) and can_view_update:
+        # Check cache first to avoid hitting git and update center on every request.
+        from django.core.cache import cache
+        cache_key = 'system_version_check'
+        update_info = cache.get(cache_key)
+        if update_info is None:
+            try:
+                update_info = check_for_updates()
+                cache.set(cache_key, update_info, 1800)  # 30 min cache
+            except Exception:
+                update_info = {'update_available': False}
     return {
         'APP_VERSION': ver,
         'APP_COMMIT': commit,
         'APP_UPDATE_INFO': update_info,
-        'APP_UPDATE_ADMIN_VISIBLE': can_view_update_center(request.user),
-        'APP_UPDATE_ADMIN_MANAGEABLE': can_manage_update_center(request.user),
+        'APP_UPDATE_ADMIN_VISIBLE': can_view_update,
+        'APP_UPDATE_ADMIN_MANAGEABLE': can_manage_update,
     }
