@@ -104,6 +104,19 @@ class CRMOpportunityWorkflowViewTests(TestCase):
         self.assertEqual(metrics['open_opportunities']['count'], 1)
         self.assertEqual(metrics['overdue_tasks']['count'], 1)
         self.assertIn('url', metrics['risk_opportunities'])
+        self.assertEqual(len(response.context['dashboard_metrics']), 4)
+
+    def test_dashboard_route_redirects_to_merged_workbench(self):
+        response = self.client.get(reverse('customer:crm_dashboard'), {
+            'start_date': '2026-07-01',
+            'end_date': '2026-07-31',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response['Location'],
+            reverse('customer:crm_workbench') + '?start_date=2026-07-01&end_date=2026-07-31',
+        )
 
     def test_pipeline_data_filters_and_returns_kanban_stage_payload(self):
         another_pipeline = SalesPipeline.objects.create(code='renewal-sales', name='续约流程')

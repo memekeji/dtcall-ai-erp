@@ -7,7 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.http import Http404, HttpResponse, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -534,9 +534,46 @@ def _record_activity_audit(*, actor, action, object_id, after_data):
     )
 
 
+def _build_crm_dashboard_context(user, filters):
+    leads = lead_scope(user)
+    opportunities = opportunity_scope(user)
+    if filters.get('start_date'):
+        opportunities = opportunities.filter(created_at__date__gte=filters['start_date'])
+        leads = leads.filter(created_at__date__gte=filters['start_date'])
+    if filters.get('end_date'):
+        opportunities = opportunities.filter(created_at__date__lte=filters['end_date'])
+        leads = leads.filter(created_at__date__lte=filters['end_date'])
+
+    summary = pipeline_summary(opportunity_queryset=opportunities)
+    funnel = sales_funnel(lead_queryset=leads, opportunity_queryset=opportunities)
+    drilldown = reverse('customer:crm_opportunity_list')
+    return {
+        'dashboard_metrics': [
+            {'label': '开放管道金额', 'value': f"{summary['open_amount']:,.2f}", 'url': drilldown},
+            {'label': '加权预测金额', 'value': f"{summary['weighted_amount']:,.2f}", 'url': drilldown},
+            {'label': '商机总数', 'value': funnel['opportunities']['total'], 'url': drilldown},
+            {
+                'label': '赢单率',
+                'value': f"{funnel['opportunities']['win_rate']:.2f}%",
+                'url': drilldown + '?stage_type=won',
+            },
+        ],
+        'funnel': funnel,
+        'forecast_categories': summary['forecast_categories'],
+        'stage_durations': stage_duration_report(
+            history_queryset=OpportunityStageHistory.objects.filter(opportunity__in=opportunities)
+        ),
+        'filters': filters,
+    }
+
+
 @login_required
 @require_GET
 def crm_workbench(request):
+    try:
+        filters = _crm_date_filters(request)
+    except ValueError as exc:
+        return _json_error(str(exc))
     opportunities = opportunity_scope(request.user).select_related('stage')
     open_opportunities = opportunities.filter(stage__stage_type=OpportunityStage.StageType.OPEN)
     now = timezone.now()
@@ -578,6 +615,7 @@ def crm_workbench(request):
             opportunity_id__in=opportunities.values_list('id', flat=True)
         ).select_related('customer', 'opportunity', 'owner')[:10],
     }
+    context.update(_build_crm_dashboard_context(request.user, filters))
     return render(request, 'customer/crm/workbench.html', context)
 
 
@@ -1174,36 +1212,11 @@ def _crm_date_filters(request):
 @login_required
 @require_GET
 def crm_dashboard(request):
-    try:
-        filters = _crm_date_filters(request)
-    except ValueError as exc:
-        return _json_error(str(exc))
-    leads = lead_scope(request.user)
-    opportunities = opportunity_scope(request.user)
-    if filters.get('start_date'):
-        opportunities = opportunities.filter(created_at__date__gte=filters['start_date'])
-        leads = leads.filter(created_at__date__gte=filters['start_date'])
-    if filters.get('end_date'):
-        opportunities = opportunities.filter(created_at__date__lte=filters['end_date'])
-        leads = leads.filter(created_at__date__lte=filters['end_date'])
-    summary = pipeline_summary(opportunity_queryset=opportunities)
-    funnel = sales_funnel(lead_queryset=leads, opportunity_queryset=opportunities)
-    drilldown = reverse('customer:crm_opportunity_list')
-    metrics = [
-        {'label': '开放管道金额', 'value': f"{summary['open_amount']:,.2f}", 'url': drilldown},
-        {'label': '加权预测金额', 'value': f"{summary['weighted_amount']:,.2f}", 'url': drilldown},
-        {'label': '商机总数', 'value': funnel['opportunities']['total'], 'url': drilldown},
-        {'label': '赢单率', 'value': f"{funnel['opportunities']['win_rate']:.2f}%", 'url': drilldown + '?stage_type=won'},
-    ]
-    return render(request, 'customer/crm/dashboard.html', {
-        'metrics': metrics,
-        'funnel': funnel,
-        'forecast_categories': summary['forecast_categories'],
-        'stage_durations': stage_duration_report(
-            history_queryset=OpportunityStageHistory.objects.filter(opportunity__in=opportunities)
-        ),
-        'filters': filters,
-    })
+    query = request.GET.urlencode()
+    target = reverse('customer:crm_workbench')
+    if query:
+        target = f'{target}?{query}'
+    return redirect(target)
 
 
 @login_required
