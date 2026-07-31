@@ -15,21 +15,35 @@
             align-items: flex-start;
             flex-wrap: wrap;
         }
+        .workspace-head-copy {
+            flex: 1 1 320px;
+        }
         .workspace-head-copy p {
             margin: 6px 0 0;
             color: #64748b;
         }
         .workspace-actions {
             display: flex;
-            gap: 8px;
+            gap: 12px;
             align-items: center;
-            flex-wrap: wrap;
+            justify-content: flex-end;
+            flex: 0 0 auto;
+            margin-left: auto;
         }
         .workspace-filters {
             display: flex;
             gap: 8px;
             align-items: center;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
+        }
+        .workspace-filters .layui-input {
+            width: 180px;
+            min-width: 180px;
+        }
+        .workspace-actions .layui-btn {
+            height: 38px;
+            line-height: 38px;
+            padding: 0 16px;
         }
         .dashboard-metrics {
             margin-top: 14px;
@@ -54,6 +68,25 @@
             .dashboard-grid {
                 grid-template-columns: 1fr;
             }
+            .workspace-actions {
+                width: 100%;
+                justify-content: flex-start;
+                flex-wrap: wrap;
+                margin-left: 0;
+            }
+            .workspace-filters {
+                flex-wrap: wrap;
+            }
+        }
+        @media (max-width: 640px) {
+            .workspace-filters {
+                width: 100%;
+            }
+            .workspace-filters .layui-input {
+                flex: 1 1 160px;
+                width: auto;
+                min-width: 0;
+            }
         }
     </style>
 </head>
@@ -68,9 +101,9 @@
             <form class="workspace-filters" method="get">
                 <input class="layui-input" type="date" name="start_date" value="{{ filters.start_date|date:'Y-m-d' }}">
                 <input class="layui-input" type="date" name="end_date" value="{{ filters.end_date|date:'Y-m-d' }}">
-                <button class="layui-btn layui-btn-normal layui-btn-sm" type="submit">应用</button>
+                <button class="layui-btn layui-btn-normal" type="submit">应用</button>
             </form>
-            <a class="layui-btn layui-btn-sm" href="{% url 'customer:crm_opportunity_list' %}">商机管道</a>
+            <a class="layui-btn" href="{% url 'customer:crm_opportunity_list' %}">商机管道</a>
         </div>
     </header>
     <section class="metrics">{% for key, metric in workbench_metrics.items %}<a class="metric" href="{{ metric.url }}"><span>{{ metric.label }}</span><strong>{% if metric.amount %}{{ metric.amount }}{% else %}{{ metric.count }}{% endif %}</strong><small>{% if metric.amount %}{{ metric.count }} 项{% endif %}</small></a>{% endfor %}</section>
