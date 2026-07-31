@@ -85,4 +85,3 @@ class CRMCampaignTests(TestCase):
         self.assertEqual(CRMEvent.objects.filter(
             event_type='marketing_campaign.delivery_requested'
         ).count(), 2)
-

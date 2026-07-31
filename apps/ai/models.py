@@ -1421,3 +1421,9 @@ from .models_operation import (  # noqa: E402,F401
     AIOperationConfirmation,
     AIOperationRollback,
 )
+from .models_workflow_interaction import (  # noqa: E402,F401
+    NodeInputForm,
+    WorkflowCheckpoint,
+    WorkflowInteraction,
+    WorkflowInteractionTemplate,
+)

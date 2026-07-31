@@ -2562,6 +2562,12 @@
             if (window.speechSynthesis) {
                 window.speechSynthesis.cancel();
             }
+            clearDigitalHumanAudioPlayback();
+            setDigitalHumanViseme('');
+            setDigitalHumanSpeech('已停止播报，需要时我可以继续说明。', false);
+        }
+
+        function clearDigitalHumanAudioPlayback() {
             if (window.digitalHumanAudio) {
                 window.digitalHumanAudio.pause();
                 window.digitalHumanAudio = null;
@@ -2574,8 +2580,11 @@
                 clearInterval(window.digitalHumanVisemeTimer);
                 window.digitalHumanVisemeTimer = null;
             }
-            setDigitalHumanViseme('');
-            setDigitalHumanSpeech('已停止播报，需要时我可以继续说明。', false);
+        }
+
+        function getDigitalHumanCsrfToken() {
+            const token = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/);
+            return token ? decodeURIComponent(token[1]) : '';
         }
 
         function normalizeDigitalHumanSpeechText(text) {
@@ -2627,6 +2636,13 @@
 
             const token = (window.digitalHumanSpeechToken || 0) + 1;
             window.digitalHumanSpeechToken = token;
+            if (window.speechSynthesis) {
+                window.speechSynthesis.cancel();
+            }
+            clearDigitalHumanAudioPlayback();
+
+            const serverPlaybackStarted = await speakDigitalHumanWithServer(spokenContent, chunks, token);
+            if (serverPlaybackStarted || window.digitalHumanSpeechToken !== token) return;
 
             if (!digitalHumanBrowserVoicesLoaded) {
                 await preloadDigitalHumanBrowserVoices();
@@ -2638,6 +2654,56 @@
                 speakDigitalHumanWithBrowser(chunks, spokenContent, token, retryVoices);
             } else {
                 setDigitalHumanSpeech('未检测到可用语音，请检查系统语音组件。', false);
+            }
+        }
+
+        async function speakDigitalHumanWithServer(spokenContent, chunks, token) {
+            let audioErrorHandled = false;
+            try {
+                const response = await fetch('/ai/voice/tts/', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getDigitalHumanCsrfToken()
+                    },
+                    body: JSON.stringify({text: spokenContent, voice_style: 'natural'})
+                });
+                if (!response.ok || window.digitalHumanSpeechToken !== token) return false;
+
+                const audioBlob = await response.blob();
+                if (!audioBlob.size || window.digitalHumanSpeechToken !== token) return false;
+
+                const audioUrl = URL.createObjectURL(audioBlob);
+                const audio = new Audio(audioUrl);
+                window.digitalHumanAudio = audio;
+                window.digitalHumanAudioUrl = audioUrl;
+                audio.onplay = function() {
+                    if (window.digitalHumanSpeechToken !== token) return;
+                    setDigitalHumanSpeech(spokenContent, true);
+                    window.digitalHumanVisemeTimer = setInterval(function() {
+                        setDigitalHumanViseme(Math.random() > 0.5 ? 'viseme-wide' : 'viseme-narrow');
+                    }, 180);
+                };
+                audio.onended = function() {
+                    if (window.digitalHumanSpeechToken !== token) return;
+                    clearDigitalHumanAudioPlayback();
+                    setDigitalHumanViseme('');
+                    setDigitalHumanSpeech('我在这里，随时可以协助处理业务。', false);
+                };
+                audio.onerror = function() {
+                    if (window.digitalHumanSpeechToken !== token) return;
+                    audioErrorHandled = true;
+                    clearDigitalHumanAudioPlayback();
+                    setDigitalHumanViseme('');
+                    speakDigitalHumanWithBrowser(chunks, spokenContent, token, false);
+                };
+                await audio.play();
+                return true;
+            } catch (error) {
+                if (audioErrorHandled) return true;
+                clearDigitalHumanAudioPlayback();
+                return false;
             }
         }
 

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -194,6 +194,23 @@ class ProductionDashboardMetricTests(TestCase):
         self.assertIsNone(metrics["rework_rate"])
 
 
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "dashboard-presentation-tests",
+        }
+    },
+    SESSION_ENGINE="django.contrib.sessions.backends.db",
+    STORAGES={
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    },
+)
 class DashboardPresentationTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(

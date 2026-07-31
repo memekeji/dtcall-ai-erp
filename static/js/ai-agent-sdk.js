@@ -14,6 +14,7 @@ class AIAgentSDK {
         this.voiceMediaRecorder = null;
         this.voiceAudioChunks = [];
         this.voiceRecordingStream = null;
+        this.browserVoiceFallbackStarted = false;
         this.init();
     }
 
@@ -231,13 +232,21 @@ class AIAgentSDK {
                 }
             };
             recognition.onerror = (event) => {
-                const message = event && event.error === 'not-allowed'
+                const errorCode = event && event.error;
+                if (this.shouldFallbackToServerVoiceInput(errorCode)) {
+                    this.fallbackToServerVoiceInput();
+                    return;
+                }
+                const message = errorCode === 'not-allowed' || errorCode === 'service-not-allowed'
                     ? '无法访问麦克风，请允许浏览器麦克风权限'
-                    : '语音识别失败，请重试或检查麦克风';
+                    : errorCode === 'audio-capture'
+                        ? '未检测到可用麦克风，请检查设备连接'
+                        : '语音识别失败，请重试或检查麦克风';
                 this.showLayerMessage(message, 0);
                 this.resetVoiceButton();
             };
             recognition.onend = () => {
+                if (this.browserVoiceFallbackStarted) return;
                 const command = (this.voiceFinalText || this.voiceInterimText || '').trim();
                 this.resetVoiceButton();
                 if (command) {
@@ -258,6 +267,27 @@ class AIAgentSDK {
         }
     }
 
+    shouldFallbackToServerVoiceInput(errorCode) {
+        return [
+            'network',
+            'service-not-allowed',
+            'aborted',
+            'no-speech',
+        ].includes(String(errorCode || ''))
+            && navigator.mediaDevices
+            && typeof navigator.mediaDevices.getUserMedia === 'function'
+            && window.MediaRecorder;
+    }
+
+    fallbackToServerVoiceInput() {
+        if (this.browserVoiceFallbackStarted) return;
+        this.browserVoiceFallbackStarted = true;
+        this.voiceFinalText = '';
+        this.voiceInterimText = '';
+        this.showLayerMessage('浏览器语音服务不可用，已切换服务端录音识别，请继续说话', 16);
+        this.startServerVoiceInput(this.activeVoiceButton);
+    }
+
     startVoiceInput(button) {
         if (!this.voiceRecognition) {
             this.showLayerMessage('当前浏览器不支持语音输入', 0);
@@ -275,6 +305,7 @@ class AIAgentSDK {
 
         this.activeVoiceButton = button || null;
         this.voiceBusy = true;
+        this.browserVoiceFallbackStarted = false;
         this.voiceFinalText = '';
         this.voiceInterimText = '';
         this.updateVoiceButtonState('停止识别', true);
@@ -289,6 +320,10 @@ class AIAgentSDK {
 
     stopVoiceInput() {
         if (!this.voiceRecognition || !this.voiceBusy) return;
+        if (this.voiceMediaRecorder) {
+            this.stopServerVoiceInput();
+            return;
+        }
         if (this.voiceRecognition.type === 'server-media-recorder') {
             this.stopServerVoiceInput();
             return;
@@ -303,6 +338,7 @@ class AIAgentSDK {
     async startServerVoiceInput(button) {
         this.activeVoiceButton = button || null;
         this.voiceBusy = true;
+        this.voiceInputMode = 'server';
         this.voiceAudioChunks = [];
         this.updateVoiceButtonState('停止录音', true);
         this.showLayerMessage('正在录音，再次点击语音按钮结束识别', 16);

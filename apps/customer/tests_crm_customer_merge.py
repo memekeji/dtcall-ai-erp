@@ -135,4 +135,3 @@ class CRMCustomerMergeTests(TestCase):
         self.assertEqual(first.id, second.id)
         self.assertEqual(CustomerMergeRecord.objects.count(), 1)
         self.assertEqual(CRMEvent.objects.filter(event_type='customer.merged').count(), 1)
-

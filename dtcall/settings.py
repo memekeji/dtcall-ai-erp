@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 import os
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlparse, urlunparse
 
@@ -164,6 +165,10 @@ ONLYOFFICE_DOCUMENT_TITLE_MAX_LENGTH = _env_int('ONLYOFFICE_DOCUMENT_TITLE_MAX_L
 
 # Application definition
 AUTH_USER_MODEL = 'user.Admin'
+CELERY_BEAT_AVAILABLE = (
+    find_spec('celery') is not None
+    and find_spec('django_celery_beat') is not None
+)
 
 INSTALLED_APPS = [
     'django.contrib.auth',
@@ -172,7 +177,6 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'channels',
-    'django_celery_beat',
     'captcha',
     'rest_framework',
     'rest_framework_simplejwt',
@@ -206,6 +210,9 @@ INSTALLED_APPS = [
     'apps.hrbp',
     'apps.supply_chain.apps.SupplyChainConfig',
 ]
+
+if CELERY_BEAT_AVAILABLE:
+    INSTALLED_APPS.insert(INSTALLED_APPS.index('captcha'), 'django_celery_beat')
 
 # 验证码配置
 CAPTCHA_CHALLENGE_FUNCT = 'dtcall.utils.captcha_challenge'  # 使用加法验证码

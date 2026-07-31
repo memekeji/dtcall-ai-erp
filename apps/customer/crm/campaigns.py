@@ -127,4 +127,3 @@ def queue_campaign_delivery(*, campaign, actor=None):
                 source='crm.marketing',
             )
     return queued
-

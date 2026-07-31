@@ -205,4 +205,3 @@ def merge_customers(*, primary_customer, merged_customer, actor=None, field_deci
             source='crm.customer_merge',
         )
     return record
-

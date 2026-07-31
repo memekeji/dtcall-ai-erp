@@ -102,4 +102,3 @@ def export_customers_csv(*, user, purpose, reveal_sensitive=False, request_id=''
         request_id=str(request_id or '')[:100],
     )
     return output.getvalue(), audit
-

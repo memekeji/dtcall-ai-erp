@@ -76,4 +76,3 @@ class CRMSecureExportTests(TestCase):
         self.assertIn('91310000123456789X', content)
         self.assertFalse(audit.masked)
         self.assertEqual(audit.sensitivity, 'sensitive')
-

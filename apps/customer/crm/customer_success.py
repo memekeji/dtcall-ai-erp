@@ -181,4 +181,3 @@ def generate_renewal_plans(*, as_of=None, horizon_days=120, lead_days=45, actor=
             )
             created_plans.append(plan)
     return created_plans
-
