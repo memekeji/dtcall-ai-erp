@@ -210,6 +210,15 @@ def _get_accessible_quick_menu_map(request):
     }
 
 
+@login_required
+def menu_navigation(request):
+    """Return the current user's sidebar markup after a menu configuration change."""
+    top_menus, _ = _get_menus_for_user(request)
+    return render(request, 'home/_sidebar_menu.html', {
+        'database_menus': top_menus,
+    })
+
+
 def _parse_json_request(request):
     try:
         return json.loads(request.body.decode('utf-8') or '{}')

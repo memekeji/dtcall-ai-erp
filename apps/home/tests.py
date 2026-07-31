@@ -227,6 +227,20 @@ class UserQuickMenuViewTests(TestCase):
         ]
         self.assertEqual(parent_queries, [])
 
+    def test_menu_navigation_returns_the_latest_menu_order_fragment(self):
+        user = self.create_user(username='menu_navigation_user', is_superuser=True)
+        first = self.create_menu('菜单导航一', '/menu-navigation-first/', sort=9002)
+        second = self.create_menu('菜单导航二', '/menu-navigation-second/', sort=9001)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse('home:menu_navigation'))
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn(f'data-menu-id="{first.id}"', content)
+        self.assertIn(f'data-menu-id="{second.id}"', content)
+        self.assertLess(content.index('菜单导航二'), content.index('菜单导航一'))
+
     def test_tab_context_menu_dismisses_on_embedded_page_focus_and_escape(self):
         source_path = os.path.join(
             settings.BASE_DIR,

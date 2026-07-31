@@ -3,9 +3,11 @@ from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import include, path
+from django.urls import reverse
 
 from apps.system.middleware.database_setup_middleware import DatabaseSetupMiddleware
 from apps.system.database_setup import build_database_config, test_database_config
@@ -16,6 +18,12 @@ from apps.system.context_processors import system_version, get_permission_from_s
 from apps.system.update_center_service import perform_online_update
 from apps.system.views.service_config_views import ServiceConfigFormView
 from apps.user.config.permission_nodes import PERMISSION_NODES, get_all_permission_codenames
+from apps.user.models import Menu, SystemModule
+from apps.user.models.menu import (
+    MENU_CACHE_VERSION_KEY,
+    MODULE_CACHE_VERSION_KEY,
+    suspend_menu_cache_invalidation,
+)
 
 urlpatterns = [
     path(
@@ -569,6 +577,104 @@ class MenuPermissionMappingTests(TestCase):
         self.assertNotIn('supplier', contract_children)
         self.assertNotIn('purchase_category', contract_children)
         self.assertNotIn('purchase_item', contract_children)
+
+
+class MenuOrderAPIViewTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser(
+            username='menu_order_admin',
+            password='test-pass-123',
+            email='menu-order@example.com',
+        )
+        self.module = SystemModule.objects.create(
+            name='菜单排序测试模块',
+            code='menu-order-test-module',
+            is_active=True,
+        )
+        self.client.force_login(self.user)
+
+    def create_menu(self, title, sort, parent=None):
+        return Menu.objects.create(
+            title=title,
+            src='/' + title + '/',
+            sort=sort,
+            pid=parent,
+            module=self.module,
+        )
+
+    def test_reorders_only_the_requested_sibling_group(self):
+        parent = self.create_menu('排序父菜单', 1)
+        first = self.create_menu('排序子菜单一', 1, parent)
+        second = self.create_menu('排序子菜单二', 2, parent)
+        unaffected_parent = self.create_menu('另一父菜单', 2)
+        unaffected_child = self.create_menu('另一子菜单', 1, unaffected_parent)
+        cache.set(MENU_CACHE_VERSION_KEY, 40, None)
+
+        response = self.client.post(
+            reverse('system:menu:menu_order'),
+            data={
+                'menu_ids[]': [str(second.id), str(first.id)],
+                'pid': str(parent.id),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'success')
+        self.assertEqual(response.json()['data']['menu_cache_version'], 41)
+        self.assertEqual(cache.get(MENU_CACHE_VERSION_KEY), 41)
+        self.assertEqual(
+            list(Menu.objects.filter(pid=parent).order_by('sort').values_list('id', flat=True)),
+            [second.id, first.id],
+        )
+        unaffected_child.refresh_from_db()
+        self.assertEqual(unaffected_child.sort, 1)
+
+    def test_rejects_a_partial_sibling_group_without_changing_sort(self):
+        parent = self.create_menu('排序父菜单', 1)
+        first = self.create_menu('排序子菜单一', 1, parent)
+        second = self.create_menu('排序子菜单二', 2, parent)
+
+        response = self.client.post(
+            reverse('system:menu:menu_order'),
+            data={'menu_ids[]': [str(second.id)], 'pid': str(parent.id)},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['status'], 'error')
+        self.assertEqual(
+            list(Menu.objects.filter(pid=parent).order_by('sort').values_list('id', flat=True)),
+            [first.id, second.id],
+        )
+
+    def test_menu_list_keeps_dragging_scoped_to_a_parent_group(self):
+        self.create_menu('顶级菜单', 1)
+        response = self.client.get(reverse('system:menu:menu_list'))
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn('data-parent-id=""', content)
+        self.assertIn('function getSiblingRows(parentId)', content)
+        self.assertIn('window.parent.postMessage({ type: \'menu_structure_updated\' }', content)
+
+    def test_menu_cache_invalidation_can_be_coalesced_for_bulk_updates(self):
+        cache.set(MENU_CACHE_VERSION_KEY, 70, None)
+
+        with suspend_menu_cache_invalidation():
+            self.create_menu('批量更新菜单', 1)
+
+        self.assertEqual(cache.get(MENU_CACHE_VERSION_KEY), 70)
+
+    def test_config_import_invalidates_each_menu_cache_once(self):
+        from apps.system.menu_sync import sync_menus_from_config
+
+        cache.set(MENU_CACHE_VERSION_KEY, 80, None)
+        cache.set(MODULE_CACHE_VERSION_KEY, 80, None)
+
+        result = sync_menus_from_config(delete_extra=True)
+
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(cache.get(MENU_CACHE_VERSION_KEY), 81)
+        self.assertEqual(cache.get(MODULE_CACHE_VERSION_KEY), 81)
 
 
 class UpdateCenterServiceTests(TestCase):
