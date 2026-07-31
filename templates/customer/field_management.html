@@ -4,10 +4,6 @@
 
 {% block content %}
 <div class="layui-fluid field-management-page">
-    <div class="field-management-header">
-        <h2>客户字段管理</h2>
-    </div>
-
     <div class="field-management-surface">
         {% if tabs %}
         <div class="layui-tab field-management-tabs" lay-filter="fieldManagementTabs">
@@ -43,21 +39,6 @@
         min-width: 0;
         padding: 18px 20px 20px;
         box-sizing: border-box;
-    }
-
-    .field-management-header {
-        display: flex;
-        align-items: center;
-        min-height: 40px;
-        margin-bottom: 14px;
-    }
-
-    .field-management-header h2 {
-        margin: 0;
-        color: #1f2937;
-        font-size: 18px;
-        font-weight: 600;
-        line-height: 1.4;
     }
 
     .field-management-surface {
@@ -139,10 +120,6 @@
     @media (max-width: 768px) {
         .field-management-page {
             padding: 12px;
-        }
-
-        .field-management-header {
-            margin-bottom: 10px;
         }
 
         .field-management-tabs .layui-tab-title {
