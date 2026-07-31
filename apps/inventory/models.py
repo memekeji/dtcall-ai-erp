@@ -1338,6 +1338,10 @@ class SalesOrderItem(models.Model):
         InventoryItem,
         on_delete=models.CASCADE,
         verbose_name='物料')
+    batch_number = models.CharField(
+        max_length=50,
+        blank=True,
+        verbose_name='指定出库批次')
     quantity = models.DecimalField(
         max_digits=12,
         decimal_places=4,

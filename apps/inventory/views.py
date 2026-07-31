@@ -12,7 +12,8 @@ from apps.user.models import Admin
 from .models import (
     Warehouse, WarehouseLocation, InventoryCategory, InventoryItem,
     Inventory, StockTransaction, StockIn, StockInItem, StockOut, StockOutItem,
-    StockTransfer, StockTransferItem, StockCheck, PurchaseOrder, SalesOrder,
+    StockTransfer, StockTransferItem, StockCheck, PurchaseOrder, PurchaseOrderItem,
+    SalesOrder, SalesOrderItem,
     InventoryAlert
 )
 from .forms import (
@@ -1151,6 +1152,78 @@ class PurchaseOrderView(InventoryMixin):
         return JsonResponse({'code': 0, 'msg': 'success',
                             'data': data, 'count': len(data)})
 
+    @transaction.atomic
+    def create(self, request):
+        try:
+            data = json.loads(request.body or '{}')
+            items_data = data.pop('items', [])
+            if not items_data:
+                return JsonResponse({'code': 1, 'msg': '采购订单至少需要一条明细'})
+            order = PurchaseOrder.objects.create(
+                code=data.get('code') or generate_code('PO'),
+                order_type=data.get('order_type', 'standard'),
+                supplier_id=data['supplier_id'],
+                warehouse_id=data.get('warehouse_id') or None,
+                order_date=data.get('order_date') or timezone.now().date(),
+                expected_date=data.get('expected_date') or None,
+                creator=request.user if request.user.is_authenticated else None,
+                contact_person=data.get('contact_person', ''),
+                contact_phone=data.get('contact_phone', ''),
+                delivery_address=data.get('delivery_address', ''),
+                payment_terms=data.get('payment_terms', ''),
+                remark=data.get('remark', ''),
+            )
+            total_quantity = Decimal('0')
+            total_amount = Decimal('0')
+            for item_data in items_data:
+                quantity = Decimal(str(item_data.get('quantity') or '0'))
+                unit_price = Decimal(str(item_data.get('unit_price') or '0'))
+                if quantity <= 0:
+                    raise ValueError('采购数量必须大于 0')
+                amount = quantity * unit_price
+                PurchaseOrderItem.objects.create(
+                    purchase_order=order, item_id=item_data['item_id'],
+                    quantity=quantity, unit_price=unit_price, amount=amount,
+                    unit_cost=unit_price, tax_rate=item_data.get('tax_rate') or 0,
+                    tax_amount=item_data.get('tax_amount') or 0,
+                    expected_date=item_data.get('expected_date') or None,
+                    remark=item_data.get('remark', ''),
+                )
+                total_quantity += quantity
+                total_amount += amount
+            order.total_quantity = total_quantity
+            order.total_amount = total_amount
+            order.save(update_fields=['total_quantity', 'total_amount'])
+            return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': order.id}})
+        except (KeyError, ValueError, TypeError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def check(self, request, pk):
+        order = get_object_or_404(PurchaseOrder.objects.select_for_update(), pk=pk)
+        if order.status != 1:
+            return JsonResponse({'code': 1, 'msg': '只有待审核采购订单可以审核'})
+        if not order.warehouse_id:
+            return JsonResponse({'code': 1, 'msg': '采购订单未指定收货仓库'})
+        stock_in = StockIn.objects.create(
+            code=generate_code(f'IN{order.id}'), stock_in_type='purchase',
+            warehouse=order.warehouse, supplier=order.supplier,
+            purchase_order=order, total_quantity=order.total_quantity,
+            total_amount=order.total_amount, remark=f'由采购订单 {order.code} 自动生成',
+        )
+        for item in order.items.select_related('item'):
+            batch_number = f'{order.code}-{item.id}'
+            StockInItem.objects.create(
+                stock_in=stock_in, item=item.item, batch_number=batch_number,
+                quantity=item.quantity, unit_cost=item.unit_cost or item.unit_price,
+                amount=item.amount, remark=f'采购订单明细 {item.id}',
+            )
+        order.status = 3
+        order.checker = request.user if request.user.is_authenticated else None
+        order.check_time = timezone.now()
+        order.save(update_fields=['status', 'checker', 'check_time'])
+        return JsonResponse({'code': 0, 'msg': '审核成功，已生成待审核入库单', 'data': {'stock_in_id': stock_in.id}})
+
 
 class SalesOrderView(InventoryMixin):
     def list(self, request):
@@ -1185,6 +1258,79 @@ class SalesOrderView(InventoryMixin):
 
         return JsonResponse({'code': 0, 'msg': 'success',
                             'data': data, 'count': len(data)})
+
+    @transaction.atomic
+    def create(self, request):
+        try:
+            data = json.loads(request.body or '{}')
+            items_data = data.pop('items', [])
+            if not items_data:
+                return JsonResponse({'code': 1, 'msg': '销售订单至少需要一条明细'})
+            order = SalesOrder.objects.create(
+                code=data.get('code') or generate_code('SO'),
+                order_type=data.get('order_type', 'standard'),
+                customer_id=data['customer_id'], warehouse_id=data.get('warehouse_id') or None,
+                contract_id=data.get('contract_id') or None,
+                order_date=data.get('order_date') or timezone.now().date(),
+                expected_date=data.get('expected_date') or None,
+                creator=request.user if request.user.is_authenticated else None,
+                contact_person=data.get('contact_person', ''), contact_phone=data.get('contact_phone', ''),
+                shipping_address=data.get('shipping_address', ''), payment_terms=data.get('payment_terms', ''),
+                discount_amount=data.get('discount_amount') or 0, tax_amount=data.get('tax_amount') or 0,
+                remark=data.get('remark', ''),
+            )
+            total_quantity = Decimal('0')
+            total_amount = Decimal('0')
+            for item_data in items_data:
+                quantity = Decimal(str(item_data.get('quantity') or '0'))
+                unit_price = Decimal(str(item_data.get('unit_price') or '0'))
+                if quantity <= 0:
+                    raise ValueError('销售数量必须大于 0')
+                amount = quantity * unit_price
+                SalesOrderItem.objects.create(
+                    sales_order=order, item_id=item_data['item_id'], quantity=quantity,
+                    batch_number=item_data.get('batch_number', ''), unit_price=unit_price,
+                    amount=amount, unit_cost=item_data.get('unit_cost') or 0,
+                    tax_rate=item_data.get('tax_rate') or 0, tax_amount=item_data.get('tax_amount') or 0,
+                    discount_rate=item_data.get('discount_rate') or 0,
+                    expected_date=item_data.get('expected_date') or None, remark=item_data.get('remark', ''),
+                )
+                total_quantity += quantity
+                total_amount += amount
+            order.total_quantity = total_quantity
+            order.total_amount = total_amount
+            order.save(update_fields=['total_quantity', 'total_amount'])
+            return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': order.id}})
+        except (KeyError, ValueError, TypeError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def check(self, request, pk):
+        order = get_object_or_404(SalesOrder.objects.select_for_update(), pk=pk)
+        if order.status != 1:
+            return JsonResponse({'code': 1, 'msg': '只有待审核销售订单可以审核'})
+        if not order.warehouse_id:
+            return JsonResponse({'code': 1, 'msg': '销售订单未指定发货仓库'})
+        stock_out = StockOut.objects.create(
+            code=generate_code(f'OUT{order.id}'), stock_out_type='sale', warehouse=order.warehouse,
+            customer=order.customer, sales_order=order, total_quantity=order.total_quantity,
+            total_amount=order.total_amount, remark=f'由销售订单 {order.code} 自动生成',
+        )
+        for item in order.items.select_related('item'):
+            batch_number = item.batch_number
+            if not batch_number:
+                return JsonResponse({'code': 1, 'msg': f'物料 {item.item.code} 未指定出库批次'})
+            StockOutItem.objects.create(
+                stock_out=stock_out, item=item.item, batch_number=batch_number,
+                quantity=item.quantity, unit_cost=item.unit_cost,
+                amount=item.cost_amount or (item.quantity * item.unit_cost),
+                remark=f'销售订单明细 {item.id}',
+            )
+        order.status = 2
+        order.checker = request.user if request.user.is_authenticated else None
+        order.check_time = timezone.now()
+        order.save(update_fields=['status', 'checker', 'check_time'])
+        return JsonResponse({'code': 0, 'msg': '审核成功，已生成待审核出库单', 'data': {'stock_out_id': stock_out.id}})
 
 
 class InventoryAlertView(InventoryMixin):

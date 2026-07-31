@@ -151,6 +151,9 @@ urlpatterns = [
     path('api/purchase/<int:pk>/',
          views.PurchaseOrderView.as_view({'get': 'list'}),
          name='api_purchase_detail'),
+    path('api/purchase/<int:pk>/check/',
+         views.PurchaseOrderView.as_view({'post': 'check'}),
+         name='api_purchase_check'),
 
     path('sales/', views.sales_order_list, name='sales_order_list'),
     path('sales/add/', views.sales_order_form, name='sales_order_add'),
@@ -162,6 +165,9 @@ urlpatterns = [
     path('api/sales/<int:pk>/',
          views.SalesOrderView.as_view({'get': 'list'}),
          name='api_sales_detail'),
+    path('api/sales/<int:pk>/check/',
+         views.SalesOrderView.as_view({'post': 'check'}),
+         name='api_sales_check'),
 
     path('alert/', views.alert_list, name='alert_list'),
     path('api/alert/',
