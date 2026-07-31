@@ -1484,6 +1484,8 @@ system_menus = {
     1723: {"id": 1723, "title": "销售订单", "src": "/inventory/sales/", "pid_id": 1710, "sort": 13, "status": 1},
     1724: {"id": 1724, "title": "库存预警", "src": "/inventory/alert/", "pid_id": 1710, "sort": 14, "status": 1},
     1725: {"id": 1725, "title": "库存报表", "src": "/inventory/report/summary/", "pid_id": 1710, "sort": 15, "status": 1},
+    1726: {"id": 1726, "title": "批次成本调整", "src": "/inventory/cost-adjustment/", "pid_id": 1710, "sort": 16, "status": 1},
+    1727: {"id": 1727, "title": "库存会计配置", "src": "/inventory/accounting-profile/", "pid_id": 1710, "sort": 17, "status": 1},
     1271: {
         "id": 1271,
         "title": "AI智能中心",

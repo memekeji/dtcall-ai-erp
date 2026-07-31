@@ -1290,6 +1290,8 @@ PERMISSION_NODES = {
             'sales_order': {'name': '销售订单', 'permissions': [{'codename': 'view_sales_order', 'name': '菜单查看'}, {'codename': 'add_sales_order', 'name': '新建销售单'}, {'codename': 'approve_sales_order', 'name': '审核销售单'}]},
             'inventory_alert': {'name': '库存预警', 'permissions': [{'codename': 'view_inventory_alert', 'name': '菜单查看'}, {'codename': 'change_inventory_alert', 'name': '处理预警'}]},
             'inventory_report': {'name': '库存报表', 'permissions': [{'codename': 'view_inventory_report', 'name': '菜单查看'}, {'codename': 'export_inventory_report', 'name': '导出报表'}]},
+            'inventory_cost_adjustment': {'name': '批次成本调整', 'permissions': [{'codename': 'view_inventory_cost_adjustment', 'name': '菜单查看'}, {'codename': 'add_inventory_cost_adjustment', 'name': '新建成本调整单'}, {'codename': 'approve_inventory_cost_adjustment', 'name': '审批成本调整单'}]},
+            'inventory_accounting_profile': {'name': '库存会计配置', 'permissions': [{'codename': 'view_inventory_accounting_profile', 'name': '菜单查看'}, {'codename': 'change_inventory_accounting_profile', 'name': '编辑会计配置'}]},
         },
     },
 

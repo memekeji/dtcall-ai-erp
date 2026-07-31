@@ -1,8 +1,13 @@
 import json
+from datetime import timedelta
 
 from django.test import RequestFactory, TestCase
+from django.utils import timezone
 
 from apps.inventory.models import (
+    InventoryCostAdjustment,
+    InventoryAccountingProfile,
+    InventoryAlert,
     Inventory,
     InventoryCategory,
     InventoryItem,
@@ -16,7 +21,11 @@ from apps.inventory.models import (
     Warehouse,
 )
 from apps.inventory.views import (
+    InventoryAlertView,
+    InventoryCostAdjustmentView,
     PurchaseOrderView,
+    PurchaseReturnView,
+    SalesReturnView,
     SalesOrderView,
     StockCheckView,
     StockInView,
@@ -25,6 +34,7 @@ from apps.inventory.views import (
 )
 from apps.contract.models import Supplier
 from apps.customer.models import Customer
+from apps.finance.models import ChartOfAccount, LedgerVoucher
 from apps.user.models import Admin
 
 
@@ -216,3 +226,190 @@ class InventoryOrderAndCheckWorkflowTests(TestCase):
         transaction_record = StockTransaction.objects.get(
             transaction_type='check', reference_id=stock_check.id)
         self.assertEqual(transaction_record.quantity, -3)
+
+    def test_purchase_order_supports_multiple_partial_receipts(self):
+        created = self.response_data(PurchaseOrderView().create(self.request('/inventory/api/purchase/', {
+            'supplier_id': self.supplier.id,
+            'warehouse_id': self.warehouse.id,
+            'items': [{'item_id': self.item.id, 'quantity': '10', 'unit_price': '12'}],
+        })))
+        order = PurchaseOrder.objects.get(pk=created['data']['id'])
+        order_item = order.items.get()
+
+        first_receipt = self.response_data(PurchaseOrderView().check(self.request('/inventory/api/purchase/check/', {
+            'items': [{'purchase_order_item_id': order_item.id, 'quantity': '4', 'batch_number': 'PO-PART-1'}],
+        }), order.id))
+        stock_in = StockIn.objects.get(pk=first_receipt['data']['stock_in_id'])
+        self.assertEqual(self.response_data(StockInView().check(self.request('/inventory/api/stockin/check/'), stock_in.id))['code'], 0)
+        self.assertEqual(self.response_data(StockInView().stock_in(self.request('/inventory/api/stockin/stock/'), stock_in.id))['code'], 0)
+
+        order.refresh_from_db()
+        order_item.refresh_from_db()
+        self.assertEqual(order.status, 3)
+        self.assertEqual(order_item.received_quantity, 4)
+
+        second_receipt = self.response_data(PurchaseOrderView().check(self.request('/inventory/api/purchase/check/', {
+            'items': [{'purchase_order_item_id': order_item.id, 'quantity': '6', 'batch_number': 'PO-PART-2'}],
+        }), order.id))
+        second_stock_in = StockIn.objects.get(pk=second_receipt['data']['stock_in_id'])
+        self.assertEqual(self.response_data(StockInView().check(self.request('/inventory/api/stockin/check/'), second_stock_in.id))['code'], 0)
+        self.assertEqual(self.response_data(StockInView().stock_in(self.request('/inventory/api/stockin/stock/'), second_stock_in.id))['code'], 0)
+
+        order.refresh_from_db()
+        order_item.refresh_from_db()
+        self.assertEqual(order.status, 4)
+        self.assertEqual(order_item.received_quantity, 10)
+
+    def test_sales_order_reserves_stock_and_cancel_releases_it(self):
+        inventory = Inventory.objects.create(
+            item=self.item, warehouse=self.warehouse, batch_number='RESERVE-BATCH', quantity=6, unit_cost=10,
+        )
+        created = self.response_data(SalesOrderView().create(self.request('/inventory/api/sales/', {
+            'customer_id': self.customer.id,
+            'warehouse_id': self.warehouse.id,
+            'items': [{'item_id': self.item.id, 'batch_number': 'RESERVE-BATCH', 'quantity': '4', 'unit_price': '20'}],
+        })))
+        order = SalesOrder.objects.get(pk=created['data']['id'])
+
+        checked = self.response_data(SalesOrderView().check(self.request('/inventory/api/sales/check/'), order.id))
+        stock_out = StockOut.objects.get(pk=checked['data']['stock_out_id'])
+        inventory.refresh_from_db()
+        self.assertEqual(inventory.locked_quantity, 4)
+        self.assertEqual(inventory.available_quantity, 2)
+
+        cancelled = self.response_data(StockOutView().cancel(self.request('/inventory/api/stockout/cancel/'), stock_out.id))
+        self.assertEqual(cancelled['code'], 0)
+        inventory.refresh_from_db()
+        stock_out.refresh_from_db()
+        self.assertEqual(inventory.locked_quantity, 0)
+        self.assertEqual(stock_out.status, 4)
+
+    def test_unexecuted_stock_in_can_be_cancelled_without_changing_inventory(self):
+        stock_in = StockIn.objects.create(
+            code='IN-CANCEL-001', stock_in_type='other', warehouse=self.warehouse,
+        )
+        cancelled = self.response_data(StockInView().cancel(
+            self.request('/inventory/api/stockin/cancel/'), stock_in.id))
+        self.assertEqual(cancelled['code'], 0)
+        stock_in.refresh_from_db()
+        self.assertEqual(stock_in.status, 4)
+        self.assertFalse(Inventory.objects.filter(warehouse=self.warehouse).exists())
+
+    def test_configured_accounts_create_balanced_draft_vouchers(self):
+        inventory_account = ChartOfAccount.objects.create(
+            code='1405', name='库存商品', account_type='asset')
+        clearing_account = ChartOfAccount.objects.create(
+            code='2202', name='应付暂估', account_type='liability', balance_direction='credit')
+        cost_account = ChartOfAccount.objects.create(
+            code='6401', name='主营业务成本', account_type='cost')
+        variance_account = ChartOfAccount.objects.create(
+            code='1406', name='存货成本差异', account_type='asset')
+        InventoryAccountingProfile.objects.create(
+            inventory_account=inventory_account,
+            purchase_clearing_account=clearing_account,
+            cost_of_sales_account=cost_account,
+            cost_variance_account=variance_account,
+        )
+        stock_in = StockIn.objects.create(
+            code='IN-ACCOUNTING-001', stock_in_type='purchase', warehouse=self.warehouse, status=2,
+            total_quantity=2, total_amount=24,
+        )
+        stock_in.items.create(
+            item=self.item, batch_number='ACCOUNTING-BATCH', quantity=2, unit_cost=12, amount=24)
+        self.assertEqual(self.response_data(StockInView().stock_in(
+            self.request('/inventory/api/stockin/stock/'), stock_in.id))['code'], 0)
+        receipt_voucher = LedgerVoucher.objects.get(
+            source_type='inventory_purchase_receipt', source_id=stock_in.id)
+        self.assertEqual(receipt_voucher.debit_amount, 24)
+        self.assertEqual(receipt_voucher.credit_amount, 24)
+        self.assertEqual(receipt_voucher.lines.count(), 2)
+
+        stock_out = StockOut.objects.create(
+            code='OUT-ACCOUNTING-001', stock_out_type='sale', warehouse=self.warehouse, status=2,
+            total_quantity=1,
+        )
+        stock_out.items.create(
+            item=self.item, batch_number='ACCOUNTING-BATCH', quantity=1, unit_cost=12, amount=12)
+        self.assertEqual(self.response_data(StockOutView().stock_out(
+            self.request('/inventory/api/stockout/stock/'), stock_out.id))['code'], 0)
+        shipment_voucher = LedgerVoucher.objects.get(
+            source_type='inventory_sales_shipment', source_id=stock_out.id)
+        self.assertEqual(shipment_voucher.debit_amount, 12)
+        self.assertEqual(shipment_voucher.credit_amount, 12)
+        self.assertEqual(shipment_voucher.lines.count(), 2)
+
+    def test_purchase_and_sales_returns_reverse_quantities(self):
+        purchase = self.response_data(PurchaseOrderView().create(self.request('/inventory/api/purchase/', {
+            'supplier_id': self.supplier.id,
+            'warehouse_id': self.warehouse.id,
+            'items': [{'item_id': self.item.id, 'quantity': '5', 'unit_price': '12'}],
+        })))
+        purchase_order = PurchaseOrder.objects.get(pk=purchase['data']['id'])
+        receipt = self.response_data(PurchaseOrderView().check(self.request('/inventory/api/purchase/check/'), purchase_order.id))
+        stock_in = StockIn.objects.get(pk=receipt['data']['stock_in_id'])
+        self.response_data(StockInView().check(self.request('/inventory/api/stockin/check/'), stock_in.id))
+        self.response_data(StockInView().stock_in(self.request('/inventory/api/stockin/stock/'), stock_in.id))
+
+        purchase_return = self.response_data(PurchaseReturnView().create(self.request('/inventory/api/purchase/return/', {
+            'stock_in_id': stock_in.id,
+            'items': [{'stock_in_item_id': stock_in.items.get().id, 'quantity': '2'}],
+        })))
+        return_out = StockOut.objects.get(pk=purchase_return['data']['stock_out_id'])
+        self.response_data(StockOutView().check(self.request('/inventory/api/stockout/check/'), return_out.id))
+        self.response_data(StockOutView().stock_out(self.request('/inventory/api/stockout/stock/'), return_out.id))
+        purchase_order.refresh_from_db()
+        self.assertEqual(purchase_order.received_quantity, 3)
+
+        sales = self.response_data(SalesOrderView().create(self.request('/inventory/api/sales/', {
+            'customer_id': self.customer.id,
+            'warehouse_id': self.warehouse.id,
+            'items': [{'item_id': self.item.id, 'batch_number': stock_in.items.get().batch_number, 'quantity': '2', 'unit_price': '20'}],
+        })))
+        sales_order = SalesOrder.objects.get(pk=sales['data']['id'])
+        shipment = self.response_data(SalesOrderView().check(self.request('/inventory/api/sales/check/'), sales_order.id))
+        sales_out = StockOut.objects.get(pk=shipment['data']['stock_out_id'])
+        self.response_data(StockOutView().check(self.request('/inventory/api/stockout/check/'), sales_out.id))
+        self.response_data(StockOutView().stock_out(self.request('/inventory/api/stockout/stock/'), sales_out.id))
+
+        sales_return = self.response_data(SalesReturnView().create(self.request('/inventory/api/sales/return/', {
+            'stock_out_id': sales_out.id,
+            'items': [{'stock_out_item_id': sales_out.items.get().id, 'quantity': '1'}],
+        })))
+        return_in = StockIn.objects.get(pk=sales_return['data']['stock_in_id'])
+        self.response_data(StockInView().check(self.request('/inventory/api/stockin/check/'), return_in.id))
+        self.response_data(StockInView().stock_in(self.request('/inventory/api/stockin/stock/'), return_in.id))
+        sales_order.refresh_from_db()
+        self.assertEqual(sales_order.shipped_quantity, 1)
+
+    def test_cost_adjustment_requires_approval_and_expiry_scan_creates_alert(self):
+        inventory = Inventory.objects.create(
+            item=self.item, warehouse=self.warehouse, batch_number='COST-BATCH', quantity=4,
+            unit_cost=10, expiry_date=timezone.now().date() + timedelta(days=5),
+        )
+        created = self.response_data(InventoryCostAdjustmentView().create(self.request('/inventory/api/cost-adjustment/', {
+            'inventory_id': inventory.id,
+            'new_unit_cost': '13',
+            'remark': '供应商结算价调整',
+        })))
+        adjustment = InventoryCostAdjustment.objects.get(pk=created['data']['id'])
+        self.assertEqual(adjustment.status, 'pending')
+        inventory.refresh_from_db()
+        self.assertEqual(inventory.unit_cost, 10)
+
+        self.assertEqual(self.response_data(InventoryCostAdjustmentView().approve(
+            self.request('/inventory/api/cost-adjustment/approve/'), adjustment.id))['code'], 0)
+        inventory.refresh_from_db()
+        self.assertEqual(inventory.unit_cost, 13)
+        self.assertTrue(StockTransaction.objects.filter(reference_type='InventoryCostAdjustment', reference_id=adjustment.id).exists())
+
+        scanned = self.response_data(InventoryAlertView().refresh_expiring(
+            self.request('/inventory/api/alert/refresh-expiring/', {'days': 30})))
+        self.assertEqual(scanned['code'], 0)
+        alert = InventoryAlert.objects.get(
+            item=self.item, warehouse=self.warehouse, alert_type='expiring')
+        self.assertEqual(alert.batch_number, 'COST-BATCH')
+        handled = self.response_data(InventoryAlertView().handle(
+            self.request('/inventory/api/alert/handle/', {'remark': '已安排优先出库'}), alert.id))
+        self.assertEqual(handled['code'], 0)
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, 2)

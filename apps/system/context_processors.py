@@ -227,6 +227,8 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/inventory/sales/': 'view_sales_order',
     '/inventory/alert/': 'view_inventory_alert',
     '/inventory/report/summary/': 'view_inventory_report',
+    '/inventory/cost-adjustment/': 'view_inventory_cost_adjustment',
+    '/inventory/accounting-profile/': 'view_inventory_accounting_profile',
     '/ai/': 'view_ai_task',
     '/ai/robot/': 'view_ai_robot',
     '/ai/model/': 'view_model_config',
