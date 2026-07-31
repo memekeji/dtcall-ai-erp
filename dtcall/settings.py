@@ -269,9 +269,10 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'django.template.context_processors.csrf',
-            'apps.system.context_processors.get_menus',
-            'django.template.context_processors.static',
-            'apps.system.context_processors.system_config',
+                'apps.system.context_processors.get_menus',
+                'django.template.context_processors.static',
+                'apps.system.context_processors.system_config',
+                'apps.system.context_processors.embedded_page',
                 'apps.system.context_processors.system_version',
             ],
             'libraries': {

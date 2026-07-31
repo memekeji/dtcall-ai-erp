@@ -191,6 +191,27 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/setup/database/')
 
+    @patch('apps.system.middleware.database_setup_middleware.has_initial_admin')
+    @patch('apps.system.middleware.database_setup_middleware.get_database_state')
+    def test_middleware_uses_lightweight_database_readiness_check(
+        self,
+        mock_get_database_state,
+        mock_has_initial_admin,
+    ):
+        from apps.system.database_setup import DatabaseState
+
+        mock_get_database_state.return_value = DatabaseState(
+            can_connect=True,
+            has_tables=True,
+        )
+        mock_has_initial_admin.return_value = True
+        middleware = DatabaseSetupMiddleware(lambda request: HttpResponse('ok'))
+
+        response = middleware(RequestFactory().get('/home/main/'))
+
+        self.assertEqual(response.status_code, 200)
+        mock_get_database_state.assert_called_once_with(verify_schema=False)
+
     @patch('apps.system.views.database_setup_views.run_base_migrations')
     @patch('apps.system.views.database_setup_views.apply_database_config')
     @patch('apps.system.views.database_setup_views.save_database_environment')
@@ -397,6 +418,33 @@ class UpdateCenterPermissionTests(TestCase):
         context = system_version(request)
 
         self.assertTrue(context['APP_UPDATE_ADMIN_VISIBLE'])
+
+    @patch('apps.system.version_service.check_for_updates')
+    @patch('apps.system.version_service.get_current_commit')
+    @patch('apps.system.version_service.get_current_version')
+    def test_system_version_does_not_perform_remote_update_check_during_page_render(
+        self,
+        mock_get_current_version,
+        mock_get_current_commit,
+        mock_check_for_updates,
+    ):
+        from django.core.cache import cache
+
+        cache.delete('system_version_check')
+        request = RequestFactory().get('/')
+        request.user = SimpleNamespace(
+            is_authenticated=True,
+            is_superuser=True,
+            has_perm=Mock(return_value=True),
+        )
+        mock_get_current_version.return_value = '1.0.0'
+        mock_get_current_commit.return_value = 'abc1234'
+
+        context = system_version(request)
+
+        self.assertTrue(context['APP_UPDATE_ADMIN_VISIBLE'])
+        self.assertEqual(context['APP_UPDATE_INFO'], {'update_available': False})
+        mock_check_for_updates.assert_not_called()
 
     @patch('apps.system.context_processors.cache')
     @patch('apps.system.version_service.check_for_updates')

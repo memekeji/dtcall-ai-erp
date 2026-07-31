@@ -416,6 +416,9 @@ def get_permission_from_src(src):
 
 def get_menus(request):
     """获取当前用户可访问的菜单列表"""
+    if request.GET.get('embedded') == '1':
+        return {'menus': []}
+
     user = request.user
 
     if not user.is_authenticated:
@@ -539,26 +542,29 @@ def get_menus(request):
 # Version context processor - exposes current system version to all templates
 # ---------------------------------------------------------------------------
 
+def embedded_page(request):
+    return {'is_embedded': request.GET.get('embedded') == '1'}
+
 def system_version(request):
-    from apps.system.version_service import get_current_version, get_current_commit, check_for_updates
+    from apps.system.version_service import get_current_version, get_current_commit
     from apps.system.update_permissions import can_view_update_center, can_manage_update_center
-    ver = get_current_version()
-    commit = get_current_commit()
+    identity = cache.get('system_version_identity')
+    if identity is None:
+        identity = {
+            'version': get_current_version(),
+            'commit': get_current_commit(),
+        }
+        cache.set('system_version_identity', identity, 600)
+
+    ver = identity['version']
+    commit = identity['commit']
     can_view_update = can_view_update_center(request.user)
     can_manage_update = can_manage_update_center(request.user)
 
     update_info = {'update_available': False}
     if getattr(request.user, 'is_authenticated', False) and can_view_update:
-        # Check cache first to avoid hitting git and update center on every request.
-        from django.core.cache import cache
-        cache_key = 'system_version_check'
-        update_info = cache.get(cache_key)
-        if update_info is None:
-            try:
-                update_info = check_for_updates()
-                cache.set(cache_key, update_info, 1800)  # 30 min cache
-            except Exception:
-                update_info = {'update_available': False}
+        # 更新中心仅在用户显式检查更新时访问，不能阻塞任意业务页面渲染。
+        update_info = cache.get('system_version_check') or update_info
     return {
         'APP_VERSION': ver,
         'APP_COMMIT': commit,

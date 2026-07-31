@@ -2653,7 +2653,17 @@ class CustomerAutoCreateOptionTests(TestCase):
         self.assertEqual(Project.objects.filter(customer=customer, auto_generated=True).count(), 1)
 
 
-@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+@override_settings(
+    MIDDLEWARE=TEST_MIDDLEWARE,
+    STORAGES={
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    },
+)
 class CustomerFieldManagementViewTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
@@ -2684,12 +2694,12 @@ class CustomerFieldManagementViewTests(TestCase):
             self.assertIn(f'data-tab-id="{tab_id}"', content)
             self.assertIn(title, content)
             self.assertIn(
-                f'data-url="{reverse(url_name)}?_field_management_embedded=1"',
+                f'data-url="{reverse(url_name)}?_field_management_embedded=1&amp;embedded=1"',
                 content,
             )
         self.assertIn('data-tab-id="order-field"', content)
         self.assertIn(
-            'src="/customer/order/field/list/?_field_management_embedded=1"',
+            'src="/customer/order/field/list/?_field_management_embedded=1&amp;embedded=1"',
             content,
         )
 

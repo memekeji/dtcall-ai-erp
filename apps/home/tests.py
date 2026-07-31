@@ -6,7 +6,14 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.db import connection
+from django.test import (
+    RequestFactory,
+    SimpleTestCase,
+    TestCase,
+    override_settings,
+)
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -14,6 +21,16 @@ from apps.home.views import quick_menus
 from apps.user.models import Menu, SystemModule
 
 
+@override_settings(
+    STORAGES={
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    },
+)
 class UserQuickMenuViewTests(TestCase):
     def setUp(self):
         self.user_model = get_user_model()
@@ -181,9 +198,34 @@ class UserQuickMenuViewTests(TestCase):
         self.assertIn('grid-column: 3;', content)
         self.assertIn('id="quickMenuManageBtn"', content)
         self.assertIn(
-            '/static/js/home.js?v=20260729-tab-menu-dismiss',
+            '/static/js/home.js?v=20260731-performance',
             content,
         )
+
+    def test_menu_tree_does_not_load_parent_menus_one_by_one(self):
+        from apps.home.views import _get_menus_for_user
+
+        user = self.create_user(username='menu_query_user', is_superuser=True)
+        parent = self.create_menu('客户管理', 'javascript:;', sort=1)
+        Menu.objects.create(
+            title='客户列表',
+            src='/customer/list/',
+            sort=2,
+            module=self.module,
+            pid=parent,
+        )
+        request = RequestFactory().get(reverse('home:main'))
+        request.user = user
+
+        with CaptureQueriesContext(connection) as queries:
+            _get_menus_for_user(request)
+
+        parent_queries = [
+            query['sql'] for query in queries.captured_queries
+            if 'FROM "system_menu"' in query['sql']
+            and 'WHERE "system_menu"."id" =' in query['sql']
+        ]
+        self.assertEqual(parent_queries, [])
 
     def test_tab_context_menu_dismisses_on_embedded_page_focus_and_escape(self):
         source_path = os.path.join(
@@ -199,6 +241,18 @@ class UserQuickMenuViewTests(TestCase):
         self.assertIn("window.addEventListener('blur'", source)
         self.assertIn("document.activeElement.tagName === 'IFRAME'", source)
         self.assertIn("e.key === 'Escape'", source)
+
+    def test_workbench_iframe_urls_mark_embedded_pages(self):
+        source_path = os.path.join(
+            settings.BASE_DIR,
+            'static',
+            'js',
+            'home.js',
+        )
+        with open(source_path, encoding='utf-8') as source_file:
+            source = source_file.read()
+
+        self.assertIn("parsed.searchParams.set('embedded', '1');", source)
 
     def test_quick_menu_list_allows_horizontal_scroll(self):
         user = self.create_user(username='scroll_user', is_superuser=True)

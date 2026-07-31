@@ -5642,7 +5642,10 @@ def customer_field_management(request):
         {
             'id': tab_id,
             'title': title,
-            'url': f"{reverse(url_name)}?{_FIELD_MANAGEMENT_EMBEDDED_PARAM}=1",
+            'url': (
+                f"{reverse(url_name)}?{_FIELD_MANAGEMENT_EMBEDDED_PARAM}=1"
+                '&embedded=1'
+            ),
         }
         for tab_id, title, permission, url_name in tab_definitions
         if is_superuser or request.user.has_perm(f'user.{permission}')

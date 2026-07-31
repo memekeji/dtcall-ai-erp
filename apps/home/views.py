@@ -74,7 +74,7 @@ def _build_menu_tree(
             attach_children(child)
 
     if is_superuser:
-        top_menus = [menu for menu in available_menus if menu.pid is None]
+        top_menus = [menu for menu in available_menus if menu.pid_id is None]
         for menu in top_menus:
             attach_children(menu)
         return top_menus, available_menus
@@ -83,6 +83,9 @@ def _build_menu_tree(
         """检查是否有权限，支持view_*和add_*等权限"""
         if not codename:
             return False
+
+        if isinstance(codename, (list, tuple, set)):
+            return any(_check_permission(item) for item in codename)
 
         full_perm = f'user.{codename}' if not codename.startswith(
             'user.') else codename
@@ -156,7 +159,7 @@ def _build_menu_tree(
     filtered_menus = [
         menu for menu in available_menus if menu.id in authorized_menu_ids]
 
-    top_menus = [menu for menu in filtered_menus if menu.pid is None]
+    top_menus = [menu for menu in filtered_menus if menu.pid_id is None]
     for menu in top_menus:
         def attach_filtered_children(node):
             children = [item for item in filtered_menus if item.pid_id == node.id]

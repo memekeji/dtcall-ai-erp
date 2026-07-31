@@ -1734,7 +1734,7 @@
 <body data-update-manageable="{% if APP_UPDATE_ADMIN_MANAGEABLE %}true{% else %}false{% endif %}">
     <script>
         // 检测是否在iframe中并添加相应类
-        const isInIframe = window !== window.top;
+        const isInIframe = {{ is_embedded|yesno:'true,false' }} || window !== window.top;
         if (isInIframe) {
             document.body.classList.add('iframe-body');
         }
@@ -1761,10 +1761,12 @@
 
     <script src="{% static 'layui/layui.js' %}"></script>
     <script src="{% static 'js/common.js' %}"></script>
-    <script src="{% static 'js/home.js' %}?v=20260729-tab-menu-dismiss"></script>
+    {% if not is_embedded %}
+    <script src="{% static 'js/home.js' %}?v=20260731-performance"></script>
+    {% endif %}
 
     {% block content %}
-    {% if isInIframe %}
+    {% if is_embedded %}
     <!-- iframe内容区域 -->
     <div class="iframe-content">
         {% if messages %}
@@ -1951,6 +1953,7 @@
         </div>
     </div>
     {% endif %}
+    {% if not is_embedded %}
     <div class="message-reminder-toast" id="messageReminderToast" onclick="openMessageCenter()">
         <i class="layui-icon layui-icon-notice"></i>
         <div>
@@ -1958,8 +1961,10 @@
             <span id="messageReminderText">点击查看并处理消息</span>
         </div>
     </div>
+    {% endif %}
     {% endblock %}
 
+    {% if not is_embedded %}
     <!-- 数字人功能 -->
     <div class="digital-human-container ready" id="digitalHumanContainer">
         <button type="button" class="digital-human-toggle" id="digitalHumanToggle" title="打开AI助手" aria-label="打开AI助手">
@@ -2934,8 +2939,10 @@
         });
     </script>
     <script src="{% static 'js/ai-agent-sdk.js' %}"></script>
+    {% endif %}
     {% block extra_js %}{% endblock %}
 
+    {% if not is_embedded %}
     <script src="{% static 'js/update.js' %}"></script>
 
     <!-- 更新日记弹窗 -->
@@ -2959,6 +2966,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </body>
 </html>
 
