@@ -493,6 +493,14 @@ class MenuPermissionMappingTests(TestCase):
             '/supply-chain/pr-review/': 'view_supply_chain_pr_review',
             '/supply-chain/price-review/': 'view_supply_chain_price_review',
             '/supply-chain/sample/': 'view_supply_chain_sample',
+            '/inventory/': 'view_inventory_dashboard',
+            '/inventory/warehouse/': 'view_warehouse',
+            '/inventory/stockin/': 'view_stock_in',
+            '/inventory/stockout/': 'view_stock_out',
+            '/inventory/transfer/': 'view_stock_transfer',
+            '/inventory/check/': 'view_stock_check',
+            '/inventory/purchase/': 'view_purchase_order',
+            '/inventory/sales/': 'view_sales_order',
         }
 
         for src, expected in cases.items():
@@ -526,6 +534,16 @@ class MenuPermissionMappingTests(TestCase):
         self.assertIn('view_production', permission_codes)
         self.assertIn('view_supply_chain_dashboard', permission_codes)
         self.assertIn('view_supply_chain_forecast', permission_codes)
+        self.assertIn('view_inventory_dashboard', permission_codes)
+        self.assertIn('approve_stock_transfer', permission_codes)
+        self.assertIn('approve_stock_check', permission_codes)
+
+    def test_inventory_menus_are_available_under_a_dedicated_module(self):
+        self.assertEqual(system_menus[1710]['title'], '进销存管理')
+        self.assertEqual(system_menus[1710]['pid_id'], 0)
+        self.assertEqual(system_menus[1711]['src'], '/inventory/')
+        self.assertEqual(system_menus[1718]['src'], '/inventory/stockin/')
+        self.assertEqual(system_menus[1725]['src'], '/inventory/report/summary/')
 
     def test_contract_basedata_menus_are_split_to_top_level_basedata(self):
         self.assertEqual(system_menus[1690]['title'], '产品与采购')

@@ -22,6 +22,7 @@ MODULE_CODE_MAP = {
     '项目管理': 'project',
     '生产管理': 'production',
     '供应链管理': 'supply_chain',
+    '进销存管理': 'inventory',
     'AI智能中心': 'ai',
     '企业网盘': 'disk',
 }
@@ -39,6 +40,7 @@ MODULE_ICON_MAP = {
     'project': 'layui-icon-component',
     'production': 'layui-icon-engine',
     'supply_chain': 'layui-icon-chart-screen',
+    'inventory': 'layui-icon-cart',
     'ai': 'layui-icon-light',
     'disk': 'layui-icon-file',
 }
