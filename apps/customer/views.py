@@ -5609,10 +5609,21 @@ class SpiderTaskStopView(LoginRequiredMixin, View):
 
 
 # 客户字段管理视图
+_FIELD_MANAGEMENT_EMBEDDED_PARAM = '_field_management_embedded'
+
+
+def _field_management_url(tab_id):
+    return f"{reverse('customer:customer_field_management')}?tab={tab_id}"
+
+
+def _is_embedded_field_management_request(request):
+    return request.GET.get(_FIELD_MANAGEMENT_EMBEDDED_PARAM) == '1'
+
+
 @login_required
 def customer_field_page(request):
     """客户字段页面"""
-    return render(request, 'customer/customer_field_list.html')
+    return redirect(_field_management_url('customer-field'))
 
 
 @login_required
@@ -5631,7 +5642,7 @@ def customer_field_management(request):
         {
             'id': tab_id,
             'title': title,
-            'url': reverse(url_name),
+            'url': f"{reverse(url_name)}?{_FIELD_MANAGEMENT_EMBEDDED_PARAM}=1",
         }
         for tab_id, title, permission, url_name in tab_definitions
         if is_superuser or request.user.has_perm(f'user.{permission}')
@@ -6567,6 +6578,8 @@ from apps.common.views_utils import generic_list_view, generic_form_view
 
 @login_required
 def customer_source_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-source'))
     return generic_list_view(
         request,
         CustomerSource,
@@ -6652,6 +6665,8 @@ def customer_source_delete(request, pk):
 
 @login_required
 def customer_grade_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-grade'))
     return generic_list_view(
         request,
         CustomerGrade,
@@ -6737,6 +6752,8 @@ def customer_grade_delete(request, pk):
 
 @login_required
 def customer_intent_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-intent'))
     return generic_list_view(
         request,
         CustomerIntent,
@@ -6854,6 +6871,8 @@ def customer_intent_batch_update_sort(request):
 
 @login_required
 def customer_field_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-field'))
     return generic_list_view(
         request,
         CustomerField,
@@ -6952,6 +6971,8 @@ def customer_field_delete(request, pk):
 
 @login_required
 def follow_field_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('follow-field'))
     return generic_list_view(
         request,
         FollowField,
@@ -6978,6 +6999,8 @@ def follow_field_form(request, pk=None):
 
 @login_required
 def order_field_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('order-field'))
     return generic_list_view(
         request,
         OrderField,

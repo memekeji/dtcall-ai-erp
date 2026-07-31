@@ -910,50 +910,10 @@ system_menus = {
     1201: {
         "id": 1201,
         "title": "客户字段管理",
-        "src": "/customer/field/list/",
+        "src": "/customer/field-management/",
         "pid_id": 1187,
         "sort": 79,
         "status": 1
-    },
-    1202: {
-        "id": 1202,
-        "title": "客户来源",
-        "src": "/customer/source/list/",
-        "pid_id": 1187,
-        "sort": 80,
-        "status": 1
-    },
-    1203: {
-        "id": 1203,
-        "title": "客户等级",
-        "src": "/customer/grade/list/",
-        "pid_id": 1187,
-        "sort": 81,
-        "status": 1
-    },
-    1204: {
-        "id": 1204,
-        "title": "客户意向",
-        "src": "/customer/intent/list/",
-        "pid_id": 1187,
-        "sort": 82,
-        "status": 1
-    },
-    1205: {
-        "id": 1205,
-        "title": "跟进字段",
-        "src": "/customer/follow/field/list/",
-        "pid_id": 1187,
-        "sort": 83,
-        "status": 0
-    },
-    1206: {
-        "id": 1206,
-        "title": "订单字段",
-        "src": "/customer/order/field/list/",
-        "pid_id": 1187,
-        "sort": 84,
-        "status": 0
     },
     1207: {
         "id": 1207,
