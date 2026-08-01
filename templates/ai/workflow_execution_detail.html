@@ -43,6 +43,9 @@
         {% if task_row.can_cancel %}<button class="layui-btn layui-btn-danger" type="button" onclick="taskAction('cancel')"><i class="layui-icon layui-icon-close"></i> 取消任务</button>{% endif %}
     </div>
 </main>
+{% endblock %}
+
+{% block script %}
 <script>
 layui.use(['layer'], function(){
     var layer=layui.layer;
