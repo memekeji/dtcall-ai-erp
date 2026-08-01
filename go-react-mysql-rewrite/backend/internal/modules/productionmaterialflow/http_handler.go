@@ -82,7 +82,7 @@ func parse(r *http.Request, kind DocumentType) (Input, bool) {
 		return Input{}, false
 	}
 	value.DocumentType, value.Code, value.DocumentDate, value.Reason, value.Description = kind, strings.TrimSpace(value.Code), strings.TrimSpace(value.DocumentDate), strings.TrimSpace(value.Reason), strings.TrimSpace(value.Description)
-	if value.ProductionPlanID <= 0 || value.WarehouseID < 0 || len(value.Items) == 0 || (kind != Issue && value.Reason == "") {
+	if value.ProductionPlanID <= 0 || value.MaterialRequestID < 0 || value.WarehouseID < 0 || len(value.Items) == 0 || (kind != Issue && value.Reason == "") {
 		return Input{}, false
 	}
 	if value.DocumentDate != "" {
@@ -98,7 +98,32 @@ func parse(r *http.Request, kind DocumentType) (Input, bool) {
 		}
 		item.Amount = item.Quantity * item.UnitCost
 	}
+	if kind != Issue && (value.MaterialRequestID != 0 || anyRequestItemLink(value.Items)) {
+		return Input{}, false
+	}
+	if value.MaterialRequestID == 0 && anyRequestItemLink(value.Items) {
+		return Input{}, false
+	}
+	if value.MaterialRequestID > 0 && !allRequestItemsLinked(value.Items) {
+		return Input{}, false
+	}
 	return value, true
+}
+func anyRequestItemLink(items []Item) bool {
+	for _, item := range items {
+		if item.MaterialRequestItemID > 0 {
+			return true
+		}
+	}
+	return false
+}
+func allRequestItemsLinked(items []Item) bool {
+	for _, item := range items {
+		if item.MaterialRequestItemID <= 0 {
+			return false
+		}
+	}
+	return true
 }
 func routeID(r *http.Request) (int64, bool) {
 	value, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

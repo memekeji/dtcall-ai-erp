@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowLeftRight, BadgeCheck, Bell, Boxes, BriefcaseBusiness, Building2, CalendarDays, CircleAlert, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-confirmations" | "production-data" | "production-monitoring" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-scheduling" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-confirmations" | "production-data" | "production-data-pipeline" | "production-monitoring" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -33,11 +33,13 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "production-completion", label: "完工申报", icon: ClipboardCheck },
   { page: "production-product-receipts", label: "成品入库", icon: Boxes },
   { page: "production-statistics", label: "生产统计", icon: Gauge },
+  { page: "production-scheduling", label: "资源排程与交期预测", icon: CalendarDays },
   { page: "production-line-day-plans", label: "生产线日计划", icon: CalendarDays },
   { page: "production-material-requests", label: "领料申请", icon: ClipboardCheck },
   { page: "production-order-changes", label: "生产订单变更", icon: ArrowLeftRight },
   { page: "production-material-confirmations", label: "材料确认与资源消耗", icon: ClipboardCheck },
   { page: "production-data", label: "生产数据与 SOP", icon: Database },
+  { page: "production-data-pipeline", label: "生产数据管道", icon: Database },
   { page: "production-monitoring", label: "设备监控与告警", icon: CircleAlert },
   { page: "production-material-issue", label: "生产领料", icon: Truck },
   { page: "production-material-return", label: "生产退料", icon: ArrowLeftRight },

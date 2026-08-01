@@ -11,16 +11,17 @@ const (
 )
 
 type Item struct {
-	ID            int64   `json:"id"`
-	ItemID        int64   `json:"item_id"`
-	ItemCode      string  `json:"item_code"`
-	ItemName      string  `json:"item_name"`
-	Specification string  `json:"specification"`
-	Unit          string  `json:"unit"`
-	Quantity      float64 `json:"quantity"`
-	UnitCost      float64 `json:"unit_cost"`
-	Amount        float64 `json:"amount"`
-	Remark        string  `json:"remark"`
+	ID                    int64   `json:"id"`
+	ItemID                int64   `json:"item_id"`
+	MaterialRequestItemID int64   `json:"material_request_item_id"`
+	ItemCode              string  `json:"item_code"`
+	ItemName              string  `json:"item_name"`
+	Specification         string  `json:"specification"`
+	Unit                  string  `json:"unit"`
+	Quantity              float64 `json:"quantity"`
+	UnitCost              float64 `json:"unit_cost"`
+	Amount                float64 `json:"amount"`
+	Remark                string  `json:"remark"`
 }
 
 type Document struct {
@@ -30,6 +31,7 @@ type Document struct {
 	ProductionPlanID   int64        `json:"production_plan_id"`
 	ProductionPlanName string       `json:"production_plan_name"`
 	MaterialIssueID    int64        `json:"material_issue_id"`
+	MaterialRequestID  int64        `json:"material_request_id"`
 	WarehouseID        int64        `json:"warehouse_id"`
 	WarehouseName      string       `json:"warehouse_name"`
 	DocumentDate       string       `json:"document_date"`
@@ -43,15 +45,16 @@ type Document struct {
 }
 
 type Input struct {
-	Code             string `json:"code"`
-	ProductionPlanID int64  `json:"production_plan_id"`
-	MaterialIssueID  int64  `json:"material_issue_id"`
-	WarehouseID      int64  `json:"warehouse_id"`
-	DocumentDate     string `json:"document_date"`
-	Reason           string `json:"reason"`
-	Description      string `json:"description"`
-	Items            []Item `json:"items"`
-	DocumentType     DocumentType
+	Code              string `json:"code"`
+	ProductionPlanID  int64  `json:"production_plan_id"`
+	MaterialIssueID   int64  `json:"material_issue_id"`
+	MaterialRequestID int64  `json:"material_request_id"`
+	WarehouseID       int64  `json:"warehouse_id"`
+	DocumentDate      string `json:"document_date"`
+	Reason            string `json:"reason"`
+	Description       string `json:"description"`
+	Items             []Item `json:"items"`
+	DocumentType      DocumentType
 }
 
 type Store interface {

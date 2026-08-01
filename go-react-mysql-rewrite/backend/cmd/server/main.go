@@ -52,6 +52,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
 	"dtcall-rewrite/backend/internal/modules/productiondata"
+	"dtcall-rewrite/backend/internal/modules/productiondatapipeline"
 	"dtcall-rewrite/backend/internal/modules/productiondayplan"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialconfirmation"
@@ -63,6 +64,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionquality"
 	"dtcall-rewrite/backend/internal/modules/productionreceipt"
 	"dtcall-rewrite/backend/internal/modules/productionroute"
+	"dtcall-rewrite/backend/internal/modules/productionscheduling"
 	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
@@ -261,6 +263,7 @@ func main() {
 		return s.AdminID, ok
 	}))
 	productionDataHandler := productiondata.NewHandler(productiondata.NewMySQLStore(mysqlDB))
+	productionDataPipelineHandler := productiondatapipeline.NewHandler(productiondatapipeline.NewMySQLStore(mysqlDB))
 	productionMaterialRequestHandler := productionmaterialrequest.NewHandler(productionmaterialrequest.NewMySQLStore(mysqlDB))
 	productionOrderChangeHandler := productionorderchange.NewHandler(productionorderchange.NewMySQLStore(mysqlDB))
 	legacyProductionHandler := legacyproduction.NewHandler()
@@ -269,6 +272,7 @@ func main() {
 	productionReceiptHandler := productionreceipt.NewHandler(productionreceipt.NewMySQLStore(mysqlDB))
 	productionRouteHandler := productionroute.NewHandler(productionroute.NewMySQLStore(mysqlDB))
 	productionStatisticsHandler := productionstatistics.NewHandler(productionstatistics.NewMySQLStore(mysqlDB))
+	productionSchedulingHandler := productionscheduling.NewHandler(productionscheduling.NewMySQLStore(mysqlDB))
 	inventoryWarehouseHandler := inventorywarehouse.NewHandler(inventorywarehouse.NewMySQLStore(mysqlDB))
 	approvalTypeHandler := approvaltype.NewHandler(approvaltype.NewMySQLStore(mysqlDB))
 	approvalFlowHandler := approvalflow.NewHandler(approvalflow.NewMySQLStore(mysqlDB))
@@ -374,6 +378,7 @@ func main() {
 			httpserver.WithProductionCompletionHandler(productionCompletionHandler),
 			httpserver.WithProductionDayPlanHandler(productionDayPlanHandler),
 			httpserver.WithProductionDataHandler(productionDataHandler),
+			httpserver.WithProductionDataPipelineHandler(productionDataPipelineHandler),
 			httpserver.WithProductionMaterialRequestHandler(productionMaterialRequestHandler),
 			httpserver.WithProductionOrderChangeHandler(productionOrderChangeHandler),
 			httpserver.WithLegacyProductionHandler(legacyProductionHandler),
@@ -382,6 +387,7 @@ func main() {
 			httpserver.WithProductionReceiptHandler(productionReceiptHandler),
 			httpserver.WithProductionRouteHandler(productionRouteHandler),
 			httpserver.WithProductionStatisticsHandler(productionStatisticsHandler),
+			httpserver.WithProductionSchedulingHandler(productionSchedulingHandler),
 			httpserver.WithProductionMaterialFlowHandler(productionMaterialFlowHandler),
 			httpserver.WithProductionMaterialConfirmationHandler(productionMaterialConfirmationHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),

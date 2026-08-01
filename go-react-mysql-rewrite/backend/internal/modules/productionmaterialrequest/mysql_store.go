@@ -27,9 +27,30 @@ func (s MySQLStore) List(ctx context.Context) ([]Request, error) {
 			return nil, err
 		}
 		value.StatusDisplay = statusDisplay(value.Status)
+		value.Items, err = s.listItems(ctx, value.ID)
+		if err != nil {
+			return nil, err
+		}
 		values = append(values, value)
 	}
 	return values, rows.Err()
+}
+
+func (s MySQLStore) listItems(ctx context.Context, requestID int64) ([]Item, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,item_id,COALESCE(bom_item_id,0),material_name,material_code,specification,unit,request_quantity,issued_quantity,unit_cost,amount,remark FROM production_material_request_item WHERE material_request_id=? ORDER BY id", requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Item{}
+	for rows.Next() {
+		var item Item
+		if err = rows.Scan(&item.ID, &item.ItemID, &item.BOMItemID, &item.MaterialName, &item.MaterialCode, &item.Specification, &item.Unit, &item.RequestQuantity, &item.IssuedQuantity, &item.UnitCost, &item.Amount, &item.Remark); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (s MySQLStore) Create(ctx context.Context, input Input) (int64, error) {

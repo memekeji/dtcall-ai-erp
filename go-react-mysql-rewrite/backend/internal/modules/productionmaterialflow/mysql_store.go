@@ -9,8 +9,10 @@ import (
 )
 
 var (
-	ErrInvalidStatus     = errors.New("invalid material document status")
-	ErrInsufficientStock = errors.New("insufficient inventory")
+	ErrInvalidStatus           = errors.New("invalid material document status")
+	ErrInsufficientStock       = errors.New("insufficient inventory")
+	ErrInvalidRequestLink      = errors.New("invalid material request link")
+	ErrRequestQuantityExceeded = errors.New("material request available quantity exceeded")
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -41,7 +43,14 @@ func (s MySQLStore) List(ctx context.Context, kind DocumentType) ([]Document, er
 	if c.reasonColumn != "" {
 		reason = "d." + c.reasonColumn
 	}
-	query := fmt.Sprintf("SELECT d.id,d.code,d.production_plan_id,COALESCE(p.name,''),COALESCE(d.material_issue_id,0),COALESCE(d.warehouse_id,0),COALESCE(w.name,''),DATE_FORMAT(d.%s,'%%Y-%%m-%%d'),d.status,d.total_quantity,d.total_amount,%s,d.description FROM %s d JOIN production_plan p ON p.id=d.production_plan_id LEFT JOIN inventory_warehouse w ON w.id=d.warehouse_id ORDER BY d.create_time DESC,d.id DESC", c.dateColumn, reason, c.table)
+	materialIssue := "0"
+	materialRequest := "0"
+	if kind != Issue {
+		materialIssue = "COALESCE(d.material_issue_id,0)"
+	} else {
+		materialRequest = "COALESCE(d.material_request_id,0)"
+	}
+	query := fmt.Sprintf("SELECT d.id,d.code,d.production_plan_id,COALESCE(p.name,''),%s,%s,COALESCE(d.warehouse_id,0),COALESCE(w.name,''),DATE_FORMAT(d.%s,'%%Y-%%m-%%d'),d.status,d.total_quantity,d.total_amount,%s,d.description FROM %s d JOIN production_plan p ON p.id=d.production_plan_id LEFT JOIN inventory_warehouse w ON w.id=d.warehouse_id ORDER BY d.create_time DESC,d.id DESC", materialIssue, materialRequest, c.dateColumn, reason, c.table)
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -50,7 +59,7 @@ func (s MySQLStore) List(ctx context.Context, kind DocumentType) ([]Document, er
 	result := []Document{}
 	for rows.Next() {
 		var x Document
-		if err = rows.Scan(&x.ID, &x.Code, &x.ProductionPlanID, &x.ProductionPlanName, &x.MaterialIssueID, &x.WarehouseID, &x.WarehouseName, &x.DocumentDate, &x.Status, &x.TotalQuantity, &x.TotalAmount, &x.Reason, &x.Description); err != nil {
+		if err = rows.Scan(&x.ID, &x.Code, &x.ProductionPlanID, &x.ProductionPlanName, &x.MaterialIssueID, &x.MaterialRequestID, &x.WarehouseID, &x.WarehouseName, &x.DocumentDate, &x.Status, &x.TotalQuantity, &x.TotalAmount, &x.Reason, &x.Description); err != nil {
 			return nil, err
 		}
 		x.DocumentType = kind
@@ -101,6 +110,11 @@ func (s MySQLStore) save(ctx context.Context, tx *sql.Tx, id int64, input Input)
 		totalQuantity += resolved.Quantity
 		totalAmount += resolved.Amount
 	}
+	if input.DocumentType == Issue {
+		if err := validateRequestLink(ctx, tx, input.ProductionPlanID, input.MaterialRequestID, items); err != nil {
+			return id, err
+		}
+	}
 	code := input.Code
 	if code == "" {
 		code = c.prefix + time.Now().Format("20060102150405.000")
@@ -112,7 +126,7 @@ func (s MySQLStore) save(ctx context.Context, tx *sql.Tx, id int64, input Input)
 	if id == 0 {
 		var result sql.Result
 		if c.reasonColumn == "" {
-			result, err = tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s(code,production_plan_id,warehouse_id,%s,status,total_quantity,total_amount,description,create_time,update_time) VALUES(?,?,?,?,1,?,?,?,NOW(6),NOW(6))", c.table, c.dateColumn), code, input.ProductionPlanID, nilID(input.WarehouseID), date, totalQuantity, totalAmount, input.Description)
+			result, err = tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s(code,material_request_id,production_plan_id,warehouse_id,%s,status,total_quantity,total_amount,description,create_time,update_time) VALUES(?,?,?,?,?,1,?,?,?,NOW(6),NOW(6))", c.table, c.dateColumn), code, nilID(input.MaterialRequestID), input.ProductionPlanID, nilID(input.WarehouseID), date, totalQuantity, totalAmount, input.Description)
 		} else {
 			result, err = tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s(code,material_issue_id,production_plan_id,warehouse_id,%s,status,total_quantity,total_amount,%s,description,create_time,update_time) VALUES(?,?,?,?,?,1,?,?,?,?,NOW(6),NOW(6))", c.table, c.dateColumn, c.reasonColumn), code, nilID(input.MaterialIssueID), input.ProductionPlanID, nilID(input.WarehouseID), date, totalQuantity, totalAmount, input.Reason, input.Description)
 		}
@@ -126,7 +140,7 @@ func (s MySQLStore) save(ctx context.Context, tx *sql.Tx, id int64, input Input)
 	} else {
 		var result sql.Result
 		if c.reasonColumn == "" {
-			result, err = tx.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET code=?,production_plan_id=?,warehouse_id=?,%s=?,total_quantity=?,total_amount=?,description=?,update_time=NOW(6) WHERE id=? AND status=1", c.table, c.dateColumn), code, input.ProductionPlanID, nilID(input.WarehouseID), date, totalQuantity, totalAmount, input.Description, id)
+			result, err = tx.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET code=?,material_request_id=?,production_plan_id=?,warehouse_id=?,%s=?,total_quantity=?,total_amount=?,description=?,update_time=NOW(6) WHERE id=? AND status=1", c.table, c.dateColumn), code, nilID(input.MaterialRequestID), input.ProductionPlanID, nilID(input.WarehouseID), date, totalQuantity, totalAmount, input.Description, id)
 		} else {
 			result, err = tx.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET code=?,material_issue_id=?,production_plan_id=?,warehouse_id=?,%s=?,total_quantity=?,total_amount=?,%s=?,description=?,update_time=NOW(6) WHERE id=? AND status=1", c.table, c.dateColumn, c.reasonColumn), code, nilID(input.MaterialIssueID), input.ProductionPlanID, nilID(input.WarehouseID), date, totalQuantity, totalAmount, input.Reason, input.Description, id)
 		}
@@ -141,11 +155,55 @@ func (s MySQLStore) save(ctx context.Context, tx *sql.Tx, id int64, input Input)
 		}
 	}
 	for _, line := range items {
-		if _, err = tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s(document_id,item_id,material_name,material_code,specification,unit,quantity,unit_cost,amount,remark) VALUES(?,?,?,?,?,?,?,?,?,?)", c.itemTable), id, line.ItemID, line.ItemName, line.ItemCode, line.Specification, line.Unit, line.Quantity, line.UnitCost, line.Amount, line.Remark); err != nil {
+		query, values := fmt.Sprintf("INSERT INTO %s(document_id,item_id,material_name,material_code,specification,unit,quantity,unit_cost,amount,remark) VALUES(?,?,?,?,?,?,?,?,?,?)", c.itemTable), []any{id, line.ItemID, line.ItemName, line.ItemCode, line.Specification, line.Unit, line.Quantity, line.UnitCost, line.Amount, line.Remark}
+		if input.DocumentType == Issue {
+			query, values = fmt.Sprintf("INSERT INTO %s(document_id,item_id,material_request_item_id,material_name,material_code,specification,unit,quantity,unit_cost,amount,remark) VALUES(?,?,?,?,?,?,?,?,?,?,?)", c.itemTable), []any{id, line.ItemID, nilID(line.MaterialRequestItemID), line.ItemName, line.ItemCode, line.Specification, line.Unit, line.Quantity, line.UnitCost, line.Amount, line.Remark}
+		}
+		if _, err = tx.ExecContext(ctx, query, values...); err != nil {
 			return id, err
 		}
 	}
 	return id, nil
+}
+
+func validateRequestLink(ctx context.Context, tx *sql.Tx, planID, requestID int64, items []Item) error {
+	if requestID == 0 {
+		if anyRequestItemLink(items) {
+			return ErrInvalidRequestLink
+		}
+		return nil
+	}
+	var requestPlanID int64
+	var status int
+	if err := tx.QueryRowContext(ctx, "SELECT production_plan_id,status FROM production_material_request WHERE id=? FOR UPDATE", requestID).Scan(&requestPlanID, &status); err != nil {
+		return err
+	}
+	if requestPlanID != planID || status != 2 || !allRequestItemsLinked(items) {
+		return ErrInvalidRequestLink
+	}
+	quantities := map[int64]float64{}
+	for _, item := range items {
+		quantities[item.MaterialRequestItemID] += item.Quantity
+	}
+	for requestItemID, quantity := range quantities {
+		var linkedRequestID, itemID int64
+		var requested, issued float64
+		if err := tx.QueryRowContext(ctx, "SELECT material_request_id,item_id,request_quantity,issued_quantity FROM production_material_request_item WHERE id=? FOR UPDATE", requestItemID).Scan(&linkedRequestID, &itemID, &requested, &issued); err != nil {
+			return err
+		}
+		if linkedRequestID != requestID {
+			return ErrInvalidRequestLink
+		}
+		if issued+quantity > requested {
+			return ErrRequestQuantityExceeded
+		}
+		for _, item := range items {
+			if item.MaterialRequestItemID == requestItemID && item.ItemID != itemID {
+				return ErrInvalidRequestLink
+			}
+		}
+	}
+	return nil
 }
 
 func resolveItem(ctx context.Context, tx *sql.Tx, line Item) (Item, error) {
@@ -192,7 +250,17 @@ func (s MySQLStore) executeKind(ctx context.Context, actor, id int64, kind Docum
 	var code string
 	var warehouse sql.NullInt64
 	var status int
-	if err = tx.QueryRowContext(ctx, "SELECT code,warehouse_id,status FROM "+c.table+" WHERE id=? FOR UPDATE", id).Scan(&code, &warehouse, &status); err != nil {
+	requestID := int64(0)
+	headerQuery := "SELECT code,warehouse_id,status FROM " + c.table + " WHERE id=? FOR UPDATE"
+	if kind == Issue {
+		headerQuery = "SELECT code,warehouse_id,status,COALESCE(material_request_id,0) FROM " + c.table + " WHERE id=? FOR UPDATE"
+	}
+	if kind == Issue {
+		err = tx.QueryRowContext(ctx, headerQuery, id).Scan(&code, &warehouse, &status, &requestID)
+	} else {
+		err = tx.QueryRowContext(ctx, headerQuery, id).Scan(&code, &warehouse, &status)
+	}
+	if err != nil {
 		return err
 	}
 	if status != 2 {
@@ -204,29 +272,72 @@ func (s MySQLStore) executeKind(ctx context.Context, actor, id int64, kind Docum
 			return err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT item_id,quantity,unit_cost,amount FROM "+c.itemTable+" WHERE document_id=?", id)
+	lineQuery := "SELECT item_id,quantity,unit_cost,amount,0 FROM " + c.itemTable + " WHERE document_id=?"
+	if kind == Issue {
+		lineQuery = "SELECT item_id,quantity,unit_cost,amount,COALESCE(material_request_item_id,0) FROM " + c.itemTable + " WHERE document_id=?"
+	}
+	rows, err := tx.QueryContext(ctx, lineQuery, id)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	type executionLine struct {
+		itemID, requestItemID int64
+		qty, cost, amount     float64
+	}
+	lines := []executionLine{}
 	for rows.Next() {
-		var itemID int64
-		var qty, cost, amount float64
-		if err = rows.Scan(&itemID, &qty, &cost, &amount); err != nil {
+		var line executionLine
+		if err = rows.Scan(&line.itemID, &line.qty, &line.cost, &line.amount, &line.requestItemID); err != nil {
 			return err
 		}
+		lines = append(lines, line)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	if kind == Issue && requestID > 0 {
+		linked := make([]Item, len(lines))
+		for index, line := range lines {
+			linked[index] = Item{ItemID: line.itemID, MaterialRequestItemID: line.requestItemID, Quantity: line.qty}
+		}
+		var planID int64
+		if err = tx.QueryRowContext(ctx, "SELECT production_plan_id FROM production_material_issue WHERE id=?", id).Scan(&planID); err != nil {
+			return err
+		}
+		if err = validateRequestLink(ctx, tx, planID, requestID, linked); err != nil {
+			return err
+		}
+	}
+	for _, line := range lines {
 		if kind == Return {
-			if err = s.stockIn(ctx, tx, code, id, actor, warehouse.Int64, itemID, qty, cost, amount, c.reference); err != nil {
+			if err = s.stockIn(ctx, tx, code, id, actor, warehouse.Int64, line.itemID, line.qty, line.cost, line.amount, c.reference); err != nil {
 				return err
 			}
 		} else {
-			if err = s.stockOut(ctx, tx, code, id, actor, warehouse.Int64, itemID, qty, cost, c.reference); err != nil {
+			if err = s.stockOut(ctx, tx, code, id, actor, warehouse.Int64, line.itemID, line.qty, line.cost, c.reference); err != nil {
 				return err
 			}
 		}
 	}
-	if err = rows.Err(); err != nil {
-		return err
+	if kind == Issue && requestID > 0 {
+		for _, line := range lines {
+			if _, err = tx.ExecContext(ctx, "UPDATE production_material_request_item SET issued_quantity=issued_quantity+? WHERE id=?", line.qty, line.requestItemID); err != nil {
+				return err
+			}
+		}
+		var remaining int
+		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM production_material_request_item WHERE material_request_id=? AND issued_quantity < request_quantity", requestID).Scan(&remaining); err != nil {
+			return err
+		}
+		if remaining == 0 {
+			if _, err = tx.ExecContext(ctx, "UPDATE production_material_request SET status=3,update_time=NOW(6) WHERE id=? AND status=2", requestID); err != nil {
+				return err
+			}
+		}
 	}
 	result, err := tx.ExecContext(ctx, "UPDATE "+c.table+" SET status=3,executed_by=?,executed_time=NOW(6),warehouse_id=?,update_time=NOW(6) WHERE id=? AND status=2", nilID(actor), warehouse.Int64, id)
 	if err != nil {

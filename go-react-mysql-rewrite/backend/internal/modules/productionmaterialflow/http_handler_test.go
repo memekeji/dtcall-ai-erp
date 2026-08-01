@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -48,4 +49,32 @@ func TestHandlerCreatesIssueAndExecutesLifecycle(t *testing.T) {
 	if recorder.Code != http.StatusOK || store.action != "execute" {
 		t.Fatal(recorder.Code, recorder.Body.String(), store.action)
 	}
+}
+
+func TestHandlerKeepsMaterialRequestLinkOnIssue(t *testing.T) {
+	store := &handlerTestStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+
+	body := `{"production_plan_id":8,"material_request_id":11,"warehouse_id":2,"items":[{"item_id":3,"material_request_item_id":15,"quantity":2,"unit_cost":12.5}]}`
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/production/api/material-issue/", strings.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatal(recorder.Code, recorder.Body.String())
+	}
+	if actual := linkedID(store.created, "MaterialRequestID"); actual != 11 {
+		t.Fatalf("material request link = %d, want 11", actual)
+	}
+	if actual := linkedID(store.created.Items[0], "MaterialRequestItemID"); actual != 15 {
+		t.Fatalf("material request item link = %d, want 15", actual)
+	}
+}
+
+func linkedID(value any, field string) int64 {
+	valueOf := reflect.ValueOf(value)
+	linked := valueOf.FieldByName(field)
+	if !linked.IsValid() || linked.Kind() != reflect.Int64 {
+		return 0
+	}
+	return linked.Int()
 }

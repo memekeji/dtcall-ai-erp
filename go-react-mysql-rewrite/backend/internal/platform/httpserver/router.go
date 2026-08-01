@@ -46,6 +46,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
 	"dtcall-rewrite/backend/internal/modules/productiondata"
+	"dtcall-rewrite/backend/internal/modules/productiondatapipeline"
 	"dtcall-rewrite/backend/internal/modules/productiondayplan"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialconfirmation"
@@ -57,6 +58,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionquality"
 	"dtcall-rewrite/backend/internal/modules/productionreceipt"
 	"dtcall-rewrite/backend/internal/modules/productionroute"
+	"dtcall-rewrite/backend/internal/modules/productionscheduling"
 	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
@@ -117,11 +119,13 @@ type routerOptions struct {
 	productionCompletionHandler           *productioncompletion.Handler
 	productionDayPlanHandler              *productiondayplan.Handler
 	productionDataHandler                 *productiondata.Handler
+	productionDataPipelineHandler         *productiondatapipeline.Handler
 	productionProcedureHandler            *productionprocedure.Handler
 	productionQualityHandler              *productionquality.Handler
 	productionReceiptHandler              *productionreceipt.Handler
 	productionRouteHandler                *productionroute.Handler
 	productionStatisticsHandler           *productionstatistics.Handler
+	productionSchedulingHandler           *productionscheduling.Handler
 	productionMaterialFlowHandler         *productionmaterialflow.Handler
 	productionMaterialConfirmationHandler *productionmaterialconfirmation.Handler
 	productionMaterialRequestHandler      *productionmaterialrequest.Handler
@@ -280,6 +284,9 @@ func WithProductionDayPlanHandler(handler productiondayplan.Handler) RouterOptio
 func WithProductionDataHandler(handler productiondata.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionDataHandler = &handler }
 }
+func WithProductionDataPipelineHandler(handler productiondatapipeline.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionDataPipelineHandler = &handler }
+}
 func WithProductionProcedureHandler(handler productionprocedure.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionProcedureHandler = &handler }
 }
@@ -294,6 +301,9 @@ func WithProductionRouteHandler(handler productionroute.Handler) RouterOption {
 }
 func WithProductionStatisticsHandler(handler productionstatistics.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionStatisticsHandler = &handler }
+}
+func WithProductionSchedulingHandler(handler productionscheduling.Handler) RouterOption {
+	return func(options *routerOptions) { options.productionSchedulingHandler = &handler }
 }
 func WithProductionMaterialFlowHandler(handler productionmaterialflow.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionMaterialFlowHandler = &handler }
@@ -509,6 +519,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	if options.productionDataHandler != nil {
 		options.productionDataHandler.Register(mux)
 	}
+	if options.productionDataPipelineHandler != nil {
+		options.productionDataPipelineHandler.Register(mux)
+	}
 	if options.productionProcedureHandler != nil {
 		options.productionProcedureHandler.Register(mux)
 	}
@@ -523,6 +536,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.productionStatisticsHandler != nil {
 		options.productionStatisticsHandler.Register(mux)
+	}
+	if options.productionSchedulingHandler != nil {
+		options.productionSchedulingHandler.Register(mux)
 	}
 	if options.productionMaterialFlowHandler != nil {
 		options.productionMaterialFlowHandler.Register(mux)
