@@ -50,6 +50,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/position"
 	"dtcall-rewrite/backend/internal/modules/productionbom"
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
+	"dtcall-rewrite/backend/internal/modules/productiondata"
 	"dtcall-rewrite/backend/internal/modules/productiondayplan"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialconfirmation"
@@ -258,6 +259,7 @@ func main() {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
 	}))
+	productionDataHandler := productiondata.NewHandler(productiondata.NewMySQLStore(mysqlDB))
 	productionMaterialRequestHandler := productionmaterialrequest.NewHandler(productionmaterialrequest.NewMySQLStore(mysqlDB))
 	productionOrderChangeHandler := productionorderchange.NewHandler(productionorderchange.NewMySQLStore(mysqlDB))
 	productionProcedureHandler := productionprocedure.NewHandler(productionprocedure.NewMySQLStore(mysqlDB))
@@ -369,6 +371,7 @@ func main() {
 			httpserver.WithProductionBOMHandler(productionBOMHandler),
 			httpserver.WithProductionCompletionHandler(productionCompletionHandler),
 			httpserver.WithProductionDayPlanHandler(productionDayPlanHandler),
+			httpserver.WithProductionDataHandler(productionDataHandler),
 			httpserver.WithProductionMaterialRequestHandler(productionMaterialRequestHandler),
 			httpserver.WithProductionOrderChangeHandler(productionOrderChangeHandler),
 			httpserver.WithProductionProcedureHandler(productionProcedureHandler),
