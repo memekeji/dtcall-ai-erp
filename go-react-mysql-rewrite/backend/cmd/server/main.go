@@ -18,6 +18,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
 	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/crminteraction"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/diskcore"
@@ -215,6 +216,13 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	crmInteractionHandler := crminteraction.NewHandler(
+		crminteraction.NewMySQLStore(mysqlDB),
+		crminteraction.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	oaScheduleHandler := oaschedule.NewHandler(
 		oaschedule.NewMySQLStore(mysqlDB),
 		oaschedule.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -359,6 +367,7 @@ func main() {
 			httpserver.WithCustomerGradeHandler(customerGradeHandler),
 			httpserver.WithCustomerIntentHandler(customerIntentHandler),
 			httpserver.WithCustomerProfileHandler(customerProfileHandler),
+			httpserver.WithCRMInteractionHandler(crmInteractionHandler),
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),

@@ -12,6 +12,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
 	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/crminteraction"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/diskcore"
@@ -100,6 +101,7 @@ type routerOptions struct {
 	customerGradeHandler                  *customercore.GradeHandler
 	customerIntentHandler                 *customercore.IntentHandler
 	customerProfileHandler                *customerprofile.Handler
+	crmInteractionHandler                 *crminteraction.Handler
 	oaScheduleHandler                     *oaschedule.Handler
 	inventoryCategoryHandler              *inventorycategory.Handler
 	inventoryAlertHandler                 *inventoryalert.Handler
@@ -226,6 +228,9 @@ func WithCustomerIntentHandler(handler customercore.IntentHandler) RouterOption 
 }
 func WithCustomerProfileHandler(handler customerprofile.Handler) RouterOption {
 	return func(options *routerOptions) { options.customerProfileHandler = &handler }
+}
+func WithCRMInteractionHandler(handler crminteraction.Handler) RouterOption {
+	return func(options *routerOptions) { options.crmInteractionHandler = &handler }
 }
 func WithOAScheduleHandler(handler oaschedule.Handler) RouterOption {
 	return func(options *routerOptions) { options.oaScheduleHandler = &handler }
@@ -461,6 +466,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.customerProfileHandler != nil {
 		options.customerProfileHandler.Register(mux)
+	}
+	if options.crmInteractionHandler != nil {
+		options.crmInteractionHandler.Register(mux)
 	}
 	if options.oaScheduleHandler != nil {
 		options.oaScheduleHandler.Register(mux)
