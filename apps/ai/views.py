@@ -875,10 +875,10 @@ class AIChatDetailView(
                 data['recognition_meta'] = payload.get('recognition_meta')
             if isinstance(payload.get('mcp_context'), dict):
                 data['mcp_context'] = payload.get('mcp_context')
-            if isinstance(payload.get('citations'), list):
-                data['citations'] = payload.get('citations')
             if isinstance(payload.get('components'), list):
                 data['components'] = payload.get('components')
+            if isinstance(payload.get('citations'), list):
+                data['citations'] = payload.get('citations')
         return data
 
     def _hydrate_pending_operation_payload(self, message, payload):
@@ -2296,9 +2296,9 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'model_name': payload.get('model_name'),
                 'recognition_meta': payload.get('recognition_meta'),
                 'mcp_context': payload.get('mcp_context'),
+                'components': payload.get('components') or [],
                 'citations': payload.get('citations') or [],
                 'grounded': payload.get('grounded'),
-                'components': payload.get('components') or [],
             }
             update_fields = ['runtime_payload']
             if payload.get('ai_message') and getattr(ai_message, 'content', None) != payload.get('ai_message'):

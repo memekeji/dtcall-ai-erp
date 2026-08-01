@@ -3,9 +3,11 @@ from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import include, path
+from django.urls import reverse
 
 from apps.system.middleware.database_setup_middleware import DatabaseSetupMiddleware
 from apps.system.database_setup import build_database_config, test_database_config
@@ -16,6 +18,12 @@ from apps.system.context_processors import system_version, get_permission_from_s
 from apps.system.update_center_service import perform_online_update
 from apps.system.views.service_config_views import ServiceConfigFormView
 from apps.user.config.permission_nodes import PERMISSION_NODES, get_all_permission_codenames
+from apps.user.models import Menu, SystemModule
+from apps.user.models.menu import (
+    MENU_CACHE_VERSION_KEY,
+    MODULE_CACHE_VERSION_KEY,
+    suspend_menu_cache_invalidation,
+)
 
 urlpatterns = [
     path(
@@ -191,6 +199,27 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/setup/database/')
 
+    @patch('apps.system.middleware.database_setup_middleware.has_initial_admin')
+    @patch('apps.system.middleware.database_setup_middleware.get_database_state')
+    def test_middleware_uses_lightweight_database_readiness_check(
+        self,
+        mock_get_database_state,
+        mock_has_initial_admin,
+    ):
+        from apps.system.database_setup import DatabaseState
+
+        mock_get_database_state.return_value = DatabaseState(
+            can_connect=True,
+            has_tables=True,
+        )
+        mock_has_initial_admin.return_value = True
+        middleware = DatabaseSetupMiddleware(lambda request: HttpResponse('ok'))
+
+        response = middleware(RequestFactory().get('/home/main/'))
+
+        self.assertEqual(response.status_code, 200)
+        mock_get_database_state.assert_called_once_with(verify_schema=False)
+
     @patch('apps.system.views.database_setup_views.run_base_migrations')
     @patch('apps.system.views.database_setup_views.apply_database_config')
     @patch('apps.system.views.database_setup_views.save_database_environment')
@@ -314,7 +343,6 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
         self.assertFalse(missing_column_state.is_schema_complete)
         self.assertTrue(missing_table_state.needs_setup)
         self.assertTrue(missing_column_state.needs_setup)
-
     @patch('apps.system.database_setup.get_database_state')
     @patch('apps.system.database_setup.call_command')
     def test_migrations_do_not_depend_on_process_console(
@@ -399,6 +427,33 @@ class UpdateCenterPermissionTests(TestCase):
 
         self.assertTrue(context['APP_UPDATE_ADMIN_VISIBLE'])
 
+    @patch('apps.system.version_service.check_for_updates')
+    @patch('apps.system.version_service.get_current_commit')
+    @patch('apps.system.version_service.get_current_version')
+    def test_system_version_does_not_perform_remote_update_check_during_page_render(
+        self,
+        mock_get_current_version,
+        mock_get_current_commit,
+        mock_check_for_updates,
+    ):
+        from django.core.cache import cache
+
+        cache.delete('system_version_check')
+        request = RequestFactory().get('/')
+        request.user = SimpleNamespace(
+            is_authenticated=True,
+            is_superuser=True,
+            has_perm=Mock(return_value=True),
+        )
+        mock_get_current_version.return_value = '1.0.0'
+        mock_get_current_commit.return_value = 'abc1234'
+
+        context = system_version(request)
+
+        self.assertTrue(context['APP_UPDATE_ADMIN_VISIBLE'])
+        self.assertEqual(context['APP_UPDATE_INFO'], {'update_available': False})
+        mock_check_for_updates.assert_not_called()
+
     @patch('apps.system.context_processors.cache')
     @patch('apps.system.version_service.check_for_updates')
     @patch('apps.system.version_service.get_current_commit')
@@ -446,6 +501,14 @@ class MenuPermissionMappingTests(TestCase):
             '/supply-chain/pr-review/': 'view_supply_chain_pr_review',
             '/supply-chain/price-review/': 'view_supply_chain_price_review',
             '/supply-chain/sample/': 'view_supply_chain_sample',
+            '/inventory/': 'view_inventory_dashboard',
+            '/inventory/warehouse/': 'view_warehouse',
+            '/inventory/stockin/': 'view_stock_in',
+            '/inventory/stockout/': 'view_stock_out',
+            '/inventory/transfer/': 'view_stock_transfer',
+            '/inventory/check/': 'view_stock_check',
+            '/inventory/purchase/': 'view_purchase_order',
+            '/inventory/sales/': 'view_sales_order',
         }
 
         for src, expected in cases.items():
@@ -479,6 +542,16 @@ class MenuPermissionMappingTests(TestCase):
         self.assertIn('view_production', permission_codes)
         self.assertIn('view_supply_chain_dashboard', permission_codes)
         self.assertIn('view_supply_chain_forecast', permission_codes)
+        self.assertIn('view_inventory_dashboard', permission_codes)
+        self.assertIn('approve_stock_transfer', permission_codes)
+        self.assertIn('approve_stock_check', permission_codes)
+
+    def test_inventory_menus_are_available_under_a_dedicated_module(self):
+        self.assertEqual(system_menus[1710]['title'], '进销存管理')
+        self.assertEqual(system_menus[1710]['pid_id'], 0)
+        self.assertEqual(system_menus[1711]['src'], '/inventory/')
+        self.assertEqual(system_menus[1718]['src'], '/inventory/stockin/')
+        self.assertEqual(system_menus[1725]['src'], '/inventory/report/summary/')
 
     def test_contract_basedata_menus_are_split_to_top_level_basedata(self):
         self.assertEqual(system_menus[1690]['title'], '产品与采购')
@@ -504,6 +577,104 @@ class MenuPermissionMappingTests(TestCase):
         self.assertNotIn('supplier', contract_children)
         self.assertNotIn('purchase_category', contract_children)
         self.assertNotIn('purchase_item', contract_children)
+
+
+class MenuOrderAPIViewTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser(
+            username='menu_order_admin',
+            password='test-pass-123',
+            email='menu-order@example.com',
+        )
+        self.module = SystemModule.objects.create(
+            name='菜单排序测试模块',
+            code='menu-order-test-module',
+            is_active=True,
+        )
+        self.client.force_login(self.user)
+
+    def create_menu(self, title, sort, parent=None):
+        return Menu.objects.create(
+            title=title,
+            src='/' + title + '/',
+            sort=sort,
+            pid=parent,
+            module=self.module,
+        )
+
+    def test_reorders_only_the_requested_sibling_group(self):
+        parent = self.create_menu('排序父菜单', 1)
+        first = self.create_menu('排序子菜单一', 1, parent)
+        second = self.create_menu('排序子菜单二', 2, parent)
+        unaffected_parent = self.create_menu('另一父菜单', 2)
+        unaffected_child = self.create_menu('另一子菜单', 1, unaffected_parent)
+        cache.set(MENU_CACHE_VERSION_KEY, 40, None)
+
+        response = self.client.post(
+            reverse('system:menu:menu_order'),
+            data={
+                'menu_ids[]': [str(second.id), str(first.id)],
+                'pid': str(parent.id),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'success')
+        self.assertEqual(response.json()['data']['menu_cache_version'], 41)
+        self.assertEqual(cache.get(MENU_CACHE_VERSION_KEY), 41)
+        self.assertEqual(
+            list(Menu.objects.filter(pid=parent).order_by('sort').values_list('id', flat=True)),
+            [second.id, first.id],
+        )
+        unaffected_child.refresh_from_db()
+        self.assertEqual(unaffected_child.sort, 1)
+
+    def test_rejects_a_partial_sibling_group_without_changing_sort(self):
+        parent = self.create_menu('排序父菜单', 1)
+        first = self.create_menu('排序子菜单一', 1, parent)
+        second = self.create_menu('排序子菜单二', 2, parent)
+
+        response = self.client.post(
+            reverse('system:menu:menu_order'),
+            data={'menu_ids[]': [str(second.id)], 'pid': str(parent.id)},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['status'], 'error')
+        self.assertEqual(
+            list(Menu.objects.filter(pid=parent).order_by('sort').values_list('id', flat=True)),
+            [first.id, second.id],
+        )
+
+    def test_menu_list_keeps_dragging_scoped_to_a_parent_group(self):
+        self.create_menu('顶级菜单', 1)
+        response = self.client.get(reverse('system:menu:menu_list'))
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn('data-parent-id=""', content)
+        self.assertIn('function getSiblingRows(parentId)', content)
+        self.assertIn('window.parent.postMessage({ type: \'menu_structure_updated\' }', content)
+
+    def test_menu_cache_invalidation_can_be_coalesced_for_bulk_updates(self):
+        cache.set(MENU_CACHE_VERSION_KEY, 70, None)
+
+        with suspend_menu_cache_invalidation():
+            self.create_menu('批量更新菜单', 1)
+
+        self.assertEqual(cache.get(MENU_CACHE_VERSION_KEY), 70)
+
+    def test_config_import_invalidates_each_menu_cache_once(self):
+        from apps.system.menu_sync import sync_menus_from_config
+
+        cache.set(MENU_CACHE_VERSION_KEY, 80, None)
+        cache.set(MODULE_CACHE_VERSION_KEY, 80, None)
+
+        result = sync_menus_from_config(delete_extra=True)
+
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(cache.get(MENU_CACHE_VERSION_KEY), 81)
+        self.assertEqual(cache.get(MODULE_CACHE_VERSION_KEY), 81)
 
 
 class UpdateCenterServiceTests(TestCase):

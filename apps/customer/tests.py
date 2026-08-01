@@ -1372,31 +1372,30 @@ class CustomerCustomFieldFormViewTests(TestCase):
 
     def test_custom_field_lists_open_create_and_edit_in_right_popup(self):
         response = self.client.get(reverse('customer:customer_field_list'))
-        content = response.content.decode()
+        self.assertRedirects(
+            response,
+            f"{reverse('customer:customer_field_management')}?tab=customer-field",
+            fetch_redirect_response=False,
+        )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('客户字段管理', content)
-        self.assertIn('data-add-tab="customer"', content)
-        self.assertIn('data-add-tab="follow"', content)
-        self.assertIn('data-add-tab="order"', content)
-        self.assertIn('customerFieldTabs', content)
-        self.assertIn('openRightPopup', content)
-        self.assertIn('customerFieldTable', content)
-        self.assertIn('followFieldTable', content)
-        self.assertIn('orderFieldTable', content)
-        self.assertNotIn('<a href="/customer/field/form/" class="layui-btn layui-btn-sm">', content)
-
-    def test_follow_and_order_field_list_routes_redirect_to_unified_field_management(self):
+    def test_legacy_field_list_routes_redirect_to_matching_unified_tab(self):
         route_expectations = [
-            (reverse('customer:follow_field_list'), f"{reverse('customer:customer_field_list')}?tab=follow"),
-            (reverse('customer:order_field_list'), f"{reverse('customer:customer_field_list')}?tab=order"),
+            (reverse('customer:customer_field_list'), 'customer-field'),
+            (reverse('customer:customer_source_list'), 'customer-source'),
+            (reverse('customer:customer_grade_list'), 'customer-grade'),
+            (reverse('customer:customer_intent_list'), 'customer-intent'),
+            (reverse('customer:follow_field_list'), 'follow-field'),
+            (reverse('customer:order_field_list'), 'order-field'),
         ]
 
-        for url, expected_location in route_expectations:
+        for url, tab_id in route_expectations:
             with self.subTest(url=url):
                 response = self.client.get(url)
-                self.assertEqual(response.status_code, 302)
-                self.assertEqual(response['Location'], expected_location)
+                self.assertRedirects(
+                    response,
+                    f"{reverse('customer:customer_field_management')}?tab={tab_id}",
+                    fetch_redirect_response=False,
+                )
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -2654,7 +2653,17 @@ class CustomerAutoCreateOptionTests(TestCase):
         self.assertEqual(Project.objects.filter(customer=customer, auto_generated=True).count(), 1)
 
 
-@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+@override_settings(
+    MIDDLEWARE=TEST_MIDDLEWARE,
+    STORAGES={
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    },
+)
 class CustomerFieldManagementViewTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
@@ -2684,11 +2693,17 @@ class CustomerFieldManagementViewTests(TestCase):
                 ('order-field', '订单字段', 'customer:order_field_list')):
             self.assertIn(f'data-tab-id="{tab_id}"', content)
             self.assertIn(title, content)
-            self.assertIn(f'data-url="{reverse(url_name)}"', content)
+            self.assertIn(
+                f'data-url="{reverse(url_name)}?_field_management_embedded=1&amp;embedded=1"',
+                content,
+            )
         self.assertIn('data-tab-id="order-field"', content)
-        self.assertIn('src="/customer/order/field/list/"', content)
+        self.assertIn(
+            'src="/customer/order/field/list/?_field_management_embedded=1&amp;embedded=1"',
+            content,
+        )
 
-    def test_original_field_pages_remain_available(self):
+    def test_embedded_field_pages_remain_available(self):
         for url_name in (
                 'customer:customer_field_list',
                 'customer:customer_source_list',
@@ -2698,6 +2713,9 @@ class CustomerFieldManagementViewTests(TestCase):
                 'customer:order_field_list'):
             with self.subTest(url_name=url_name):
                 self.assertEqual(
-                    self.client.get(reverse(url_name)).status_code,
+                    self.client.get(
+                        reverse(url_name),
+                        {'_field_management_embedded': '1'},
+                    ).status_code,
                     200,
                 )

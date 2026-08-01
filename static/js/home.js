@@ -57,16 +57,18 @@ document.addEventListener('DOMContentLoaded', function() {
 
         try {
             const parsed = new URL(url, window.location.origin);
+            parsed.searchParams.set('embedded', '1');
             if (shouldForceRefreshTab(parsed.pathname + parsed.search + parsed.hash)) {
                 parsed.searchParams.set('_ts', Date.now().toString());
             }
             return parsed.pathname + parsed.search + parsed.hash;
         } catch (error) {
-            if (!shouldForceRefreshTab(url)) {
-                return url;
-            }
             const separator = String(url).indexOf('?') >= 0 ? '&' : '?';
-            return `${url}${separator}_ts=${Date.now()}`;
+            const embeddedUrl = `${url}${separator}embedded=1`;
+            if (!shouldForceRefreshTab(url)) {
+                return embeddedUrl;
+            }
+            return `${embeddedUrl}&_ts=${Date.now()}`;
         }
     }
 

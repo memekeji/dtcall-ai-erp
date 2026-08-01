@@ -53,7 +53,6 @@ def _build_scheduler_command():
         sleep_step,
     ]
 
-
 def _should_skip_acquisition_worker_auto_start():
     if not env_bool('AUTO_START_ACQUISITION_WORKER', True):
         return True

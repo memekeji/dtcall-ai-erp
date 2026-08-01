@@ -212,6 +212,23 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/supply-chain/pr-review/': 'view_supply_chain_pr_review',
     '/supply-chain/price-review/': 'view_supply_chain_price_review',
     '/supply-chain/sample/': 'view_supply_chain_sample',
+    '/inventory/': 'view_inventory_dashboard',
+    '/inventory/warehouse/': 'view_warehouse',
+    '/inventory/location/': 'view_warehouse_location',
+    '/inventory/category/': 'view_inventory_category',
+    '/inventory/item/': 'view_inventory_item',
+    '/inventory/inventory/': 'view_inventory',
+    '/inventory/transaction/': 'view_stock_transaction',
+    '/inventory/stockin/': 'view_stock_in',
+    '/inventory/stockout/': 'view_stock_out',
+    '/inventory/transfer/': 'view_stock_transfer',
+    '/inventory/check/': 'view_stock_check',
+    '/inventory/purchase/': 'view_purchase_order',
+    '/inventory/sales/': 'view_sales_order',
+    '/inventory/alert/': 'view_inventory_alert',
+    '/inventory/report/summary/': 'view_inventory_report',
+    '/inventory/cost-adjustment/': 'view_inventory_cost_adjustment',
+    '/inventory/accounting-profile/': 'view_inventory_accounting_profile',
     '/ai/': 'view_ai_task',
     '/ai/robot/': 'view_ai_robot',
     '/ai/model/': 'view_model_config',
@@ -416,6 +433,9 @@ def get_permission_from_src(src):
 
 def get_menus(request):
     """获取当前用户可访问的菜单列表"""
+    if request.GET.get('embedded') == '1':
+        return {'menus': []}
+
     user = request.user
 
     if not user.is_authenticated:
@@ -539,26 +559,29 @@ def get_menus(request):
 # Version context processor - exposes current system version to all templates
 # ---------------------------------------------------------------------------
 
+def embedded_page(request):
+    return {'is_embedded': request.GET.get('embedded') == '1'}
+
 def system_version(request):
-    from apps.system.version_service import get_current_version, get_current_commit, check_for_updates
+    from apps.system.version_service import get_current_version, get_current_commit
     from apps.system.update_permissions import can_view_update_center, can_manage_update_center
-    ver = get_current_version()
-    commit = get_current_commit()
+    identity = cache.get('system_version_identity')
+    if identity is None:
+        identity = {
+            'version': get_current_version(),
+            'commit': get_current_commit(),
+        }
+        cache.set('system_version_identity', identity, 600)
+
+    ver = identity['version']
+    commit = identity['commit']
     can_view_update = can_view_update_center(request.user)
     can_manage_update = can_manage_update_center(request.user)
 
     update_info = {'update_available': False}
     if getattr(request.user, 'is_authenticated', False) and can_view_update:
-        # Check cache first to avoid hitting git and update center on every request.
-        from django.core.cache import cache
-        cache_key = 'system_version_check'
-        update_info = cache.get(cache_key)
-        if update_info is None:
-            try:
-                update_info = check_for_updates()
-                cache.set(cache_key, update_info, 1800)  # 30 min cache
-            except Exception:
-                update_info = {'update_available': False}
+        # 更新中心仅在用户显式检查更新时访问，不能阻塞任意业务页面渲染。
+        update_info = cache.get('system_version_check') or update_info
     return {
         'APP_VERSION': ver,
         'APP_COMMIT': commit,

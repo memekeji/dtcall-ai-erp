@@ -365,6 +365,97 @@ class Inventory(models.Model):
         super().save(*args, **kwargs)
 
 
+class InventoryCostAdjustment(models.Model):
+    """按库存批次审批后生效的成本调整单。"""
+    STATUS_CHOICES = (
+        ('pending', '待审批'),
+        ('approved', '已审批'),
+        ('cancelled', '已取消'),
+    )
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='成本调整单号')
+    inventory = models.ForeignKey(
+        Inventory,
+        on_delete=models.PROTECT,
+        related_name='cost_adjustments',
+        verbose_name='库存批次',
+    )
+    before_unit_cost = models.DecimalField(
+        max_digits=12, decimal_places=4, verbose_name='调整前单位成本')
+    new_unit_cost = models.DecimalField(
+        max_digits=12, decimal_places=4, verbose_name='调整后单位成本')
+    quantity = models.DecimalField(
+        max_digits=12, decimal_places=4, default=0, verbose_name='调整时库存数量')
+    adjustment_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, default=0, verbose_name='成本调整金额')
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    creator = models.ForeignKey(
+        Admin,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='created_inventory_cost_adjustments',
+        verbose_name='制单人',
+    )
+    approver = models.ForeignKey(
+        Admin,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_inventory_cost_adjustments',
+        verbose_name='审批人',
+    )
+    approve_time = models.DateTimeField(null=True, blank=True, verbose_name='审批时间')
+    remark = models.TextField(blank=True, verbose_name='调整说明')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_cost_adjustment'
+        verbose_name = '库存成本调整单'
+        verbose_name_plural = verbose_name
+        ordering = ['-create_time']
+
+    def __str__(self):
+        return self.code
+
+
+class InventoryAccountingProfile(models.Model):
+    """库存业务生成总账草稿凭证时使用的科目映射。"""
+    inventory_account = models.ForeignKey(
+        'finance.ChartOfAccount', on_delete=models.PROTECT,
+        related_name='inventory_asset_profiles', null=True, blank=True,
+        verbose_name='存货科目')
+    purchase_clearing_account = models.ForeignKey(
+        'finance.ChartOfAccount', on_delete=models.PROTECT,
+        related_name='inventory_purchase_clearing_profiles', null=True, blank=True,
+        verbose_name='采购暂估科目')
+    cost_of_sales_account = models.ForeignKey(
+        'finance.ChartOfAccount', on_delete=models.PROTECT,
+        related_name='inventory_cost_profiles', null=True, blank=True,
+        verbose_name='主营业务成本科目')
+    cost_variance_account = models.ForeignKey(
+        'finance.ChartOfAccount', on_delete=models.PROTECT,
+        related_name='inventory_variance_profiles', null=True, blank=True,
+        verbose_name='存货成本差异科目')
+    is_active = models.BooleanField(default=True, verbose_name='启用自动凭证')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_accounting_profile'
+        verbose_name = '库存会计配置'
+        verbose_name_plural = verbose_name
+
+    def is_complete(self):
+        return all([
+            self.inventory_account_id,
+            self.purchase_clearing_account_id,
+            self.cost_of_sales_account_id,
+            self.cost_variance_account_id,
+        ])
+
+
 class StockTransaction(models.Model):
     """库存交易/变动记录"""
     TRANSACTION_TYPES = (
@@ -504,6 +595,14 @@ class StockIn(models.Model):
         null=True,
         blank=True,
         verbose_name='采购订单')
+    return_stock_out = models.ForeignKey(
+        'StockOut',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='return_stock_ins',
+        verbose_name='来源出库单',
+    )
     production_plan = models.ForeignKey(
         'production.ProductionPlan',
         on_delete=models.SET_NULL,
@@ -567,6 +666,21 @@ class StockInItem(models.Model):
         InventoryItem,
         on_delete=models.CASCADE,
         verbose_name='物料')
+    purchase_order_item = models.ForeignKey(
+        'PurchaseOrderItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_in_items',
+        verbose_name='采购订单明细')
+    return_stock_out_item = models.ForeignKey(
+        'StockOutItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='return_stock_in_items',
+        verbose_name='来源出库明细',
+    )
     location = models.ForeignKey(
         WarehouseLocation,
         on_delete=models.SET_NULL,
@@ -614,6 +728,7 @@ class StockOut(models.Model):
 
     OUT_TYPE_CHOICES = (
         ('sale', '销售出库'),
+        ('purchase_return', '采购退货出库'),
         ('production', '生产领料'),
         ('transfer', '调拨出库'),
         ('scrap', '报废出库'),
@@ -641,6 +756,14 @@ class StockOut(models.Model):
         null=True,
         blank=True,
         verbose_name='销售订单')
+    return_stock_in = models.ForeignKey(
+        StockIn,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='return_stock_outs',
+        verbose_name='来源入库单',
+    )
     production_task = models.ForeignKey(
         'production.ProductionTask',
         on_delete=models.SET_NULL,
@@ -704,6 +827,21 @@ class StockOutItem(models.Model):
         InventoryItem,
         on_delete=models.CASCADE,
         verbose_name='物料')
+    sales_order_item = models.ForeignKey(
+        'SalesOrderItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_out_items',
+        verbose_name='销售订单明细')
+    return_stock_in_item = models.ForeignKey(
+        StockInItem,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='return_stock_out_items',
+        verbose_name='来源入库明细',
+    )
     location = models.ForeignKey(
         WarehouseLocation,
         on_delete=models.SET_NULL,
@@ -874,6 +1012,7 @@ class StockCheck(models.Model):
         (2, '盘点中'),
         (3, '已完成'),
         (4, '已取消'),
+        (5, '待审批'),
     )
 
     CHECK_TYPE_CHOICES = (
@@ -1338,6 +1477,10 @@ class SalesOrderItem(models.Model):
         InventoryItem,
         on_delete=models.CASCADE,
         verbose_name='物料')
+    batch_number = models.CharField(
+        max_length=50,
+        blank=True,
+        verbose_name='指定出库批次')
     quantity = models.DecimalField(
         max_digits=12,
         decimal_places=4,
@@ -1422,6 +1565,8 @@ class InventoryAlert(models.Model):
         on_delete=models.CASCADE,
         related_name='alerts',
         verbose_name='仓库')
+    batch_number = models.CharField(max_length=50, blank=True, verbose_name='批次号')
+    expiry_date = models.DateField(null=True, blank=True, verbose_name='到期日期')
     alert_type = models.CharField(
         max_length=20,
         choices=ALERT_TYPE_CHOICES,

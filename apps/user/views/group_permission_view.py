@@ -414,7 +414,7 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
         '客户订单': 'customer_order',
         '跟进记录': 'follow_record',
         '拨号记录': 'call_record',
-        '客户字段管理': 'customer_field_management',
+        '客户字段管理': 'customer_field',
         '客户字段': 'customer_field',
         '客户来源': 'customer_source',
         '客户等级': 'customer_grade',

@@ -151,7 +151,7 @@ def test_database_config(config):
             wrapper.close()
 
 
-def get_database_state(force=False):
+def get_database_state(force=False, verify_schema=True):
     if not has_explicit_database_config():
         return DatabaseState(
             can_connect=False,
@@ -172,7 +172,13 @@ def get_database_state(force=False):
         connection = connections[DEFAULT_DB_ALIAS]
         connection.ensure_connection()
         tables = connection.introspection.table_names()
-        missing_tables, missing_columns = _schema_gaps(connection, tables)
+        if verify_schema:
+            missing_tables, missing_columns = _schema_gaps(connection, tables)
+        else:
+            user_table = get_user_model()._meta.db_table.lower()
+            existing_tables = {table_name.lower() for table_name in tables}
+            missing_tables = () if user_table in existing_tables else (user_table,)
+            missing_columns = {}
         state = DatabaseState(
             can_connect=True,
             has_tables=bool(tables),

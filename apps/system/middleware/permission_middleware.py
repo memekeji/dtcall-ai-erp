@@ -5,6 +5,8 @@
 from django.http import HttpResponseForbidden, HttpResponseRedirect, JsonResponse, HttpResponse
 from django.urls import resolve
 from django.contrib.auth import logout
+from django.core.cache import cache
+from apps.user.models.menu import MENU_CACHE_VERSION_KEY
 import logging
 
 logger = logging.getLogger('django')
@@ -123,7 +125,8 @@ class PermissionMiddleware:
                     )
                 return self._check_permission(request, perm_codename)
 
-            cache_key = f'menu_path_{path}'
+            menu_cache_version = cache.get(MENU_CACHE_VERSION_KEY, 1)
+            cache_key = f'menu_path_v{menu_cache_version}_{path}'
             menu = None
 
             try:

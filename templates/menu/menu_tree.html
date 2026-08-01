@@ -1,10 +1,10 @@
 {% for menu in menus %}
-<tr class="menu-item menu-level-{{ level }} submenu-item draggable-row" data-id="{{ menu.id }}" data-parent-id="{{ parent_id }}">
+<tr class="menu-item menu-level-{{ level }} submenu-item draggable-row" data-id="{{ menu.id }}" data-parent-id="{{ parent_id }}" data-level="{{ level }}">
     <td>
         {% for i in "1"|ljust:level %}
         <span style="margin-right: 8px;">├─</span>
         {% endfor %}
-        <i class="layui-icon layui-icon-rank" style="margin-right: 10px; cursor: move;"></i>
+        <i class="layui-icon layui-icon-rank drag-handle" title="拖动排序" aria-label="拖动排序"></i>
         {% if menu.submenus.all %}
         <i class="layui-icon toggle-icon" data-id="{{ menu.id }}"></i>
         {% else %}

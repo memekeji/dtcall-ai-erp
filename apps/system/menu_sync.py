@@ -5,6 +5,11 @@ from django.db import OperationalError, ProgrammingError, transaction
 
 from apps.system.menu_config import system_menus
 from apps.user.models import Menu, SystemModule
+from apps.user.models.menu import (
+    clear_menu_cache_data,
+    clear_module_access_cache_data,
+    suspend_menu_cache_invalidation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +27,7 @@ MODULE_CODE_MAP = {
     '项目管理': 'project',
     '生产管理': 'production',
     '供应链管理': 'supply_chain',
+    '进销存管理': 'inventory',
     'AI智能中心': 'ai',
     '企业网盘': 'disk',
 }
@@ -39,6 +45,7 @@ MODULE_ICON_MAP = {
     'project': 'layui-icon-component',
     'production': 'layui-icon-engine',
     'supply_chain': 'layui-icon-chart-screen',
+    'inventory': 'layui-icon-cart',
     'ai': 'layui-icon-light',
     'disk': 'layui-icon-file',
 }
@@ -75,7 +82,7 @@ def build_module_defaults(menu_data):
 
 
 def sync_menus_from_config(delete_extra=True, disabled_extra=True):
-    with transaction.atomic():
+    with transaction.atomic(), suspend_menu_cache_invalidation():
         sorted_menus = sorted(system_menus.items(), key=lambda item: item[0])
         menu_data_by_id = {menu_data['id']: menu_data for _, menu_data in sorted_menus}
         top_menu_data = sorted(
@@ -164,6 +171,9 @@ def sync_menus_from_config(delete_extra=True, disabled_extra=True):
                 })
 
         cache.delete('user_menus')
+
+    clear_menu_cache_data()
+    clear_module_access_cache_data()
 
     return {
         'deleted': deleted_count,

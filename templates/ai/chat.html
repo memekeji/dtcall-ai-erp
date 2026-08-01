@@ -663,7 +663,7 @@ layui.use(['layer', 'jquery'], function() {
         }
     }
 
-    function renderMessage(role, content, createdAt, task, options, recognitionMeta, citations, components) {
+    function renderMessage(role, content, createdAt, task, options, recognitionMeta, components, citations) {
         var isUser = role === 'user';
         var align = isUser ? 'right' : 'left';
         var bg = isUser ? '#e6f4ff' : '#fff';
@@ -673,10 +673,10 @@ layui.use(['layer', 'jquery'], function() {
         var displayContent = isUser ? escapeHtml(content) : escapeHtml(content).replace(/\n/g, '<br>');
         var recognitionHtml = !isUser ? renderRecognitionMeta(recognitionMeta) : '';
         var taskHtml = !isUser && task && task.type === 'business_handoff' ? renderTaskCard(task, options || task.options || []) : '';
-        var citationHtml = !isUser ? renderCitations(citations) : '';
         var componentsHtml = !isUser ? renderResultComponents(components) : '';
         var maxWidth = isUser ? '80%' : '96%';
         var messageWidth = isUser ? 'auto' : '96%';
+        var citationHtml = !isUser ? renderCitations(citations) : '';
 
         return '' +
             '<div style="margin-bottom:12px;text-align:' + align + ';">' +
@@ -1321,7 +1321,7 @@ layui.use(['layer', 'jquery'], function() {
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
-                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.citations, m.components);
+                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.components, m.citations);
                 });
                 $('#chatMessages').html(html);
                 bindRenderedTaskCards();

@@ -1734,7 +1734,7 @@
 <body data-update-manageable="{% if APP_UPDATE_ADMIN_MANAGEABLE %}true{% else %}false{% endif %}">
     <script>
         // 检测是否在iframe中并添加相应类
-        const isInIframe = window !== window.top;
+        const isInIframe = {{ is_embedded|yesno:'true,false' }} || window !== window.top;
         if (isInIframe) {
             document.body.classList.add('iframe-body');
         }
@@ -1761,10 +1761,12 @@
 
     <script src="{% static 'layui/layui.js' %}"></script>
     <script src="{% static 'js/common.js' %}"></script>
-    <script src="{% static 'js/home.js' %}?v=20260729-tab-menu-dismiss"></script>
+    {% if not is_embedded %}
+    <script src="{% static 'js/home.js' %}?v=20260731-performance"></script>
+    {% endif %}
 
     {% block content %}
-    {% if isInIframe %}
+    {% if is_embedded %}
     <!-- iframe内容区域 -->
     <div class="iframe-content">
         {% if messages %}
@@ -1834,58 +1836,7 @@
                 <span class="message-reminder-dot" id="messageMenuBadge">0</span>
             </div>
             <ul class="layui-nav layui-nav-tree" lay-filter="main-menu" lay-accordion>
-                {% for menu in database_menus %}
-                <li class="layui-nav-item">
-                    <a href="{% if menu.submenus_list %}javascript:;{% else %}{{ menu.src }}{% endif %}" data-menu-id="{{ menu.id }}" data-menu-url="{{ menu.src }}" title="{{ menu.title }}"{% if menu.src == '/message/conversations/page/' or menu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
-                        <img src="" data-src="{% static 'img/icon/'|add:menu.title|add:'.png' %}" class="menu-icon lazy-icon" alt="">
-                        <span class="menu-text">{{ menu.title }}</span>
-                        {% if menu.src == '/message/conversations/page/' or menu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
-                    </a>
-                    {% if menu.submenus_list %}
-                    <dl class="layui-nav-child">
-                        {% for submenu in menu.submenus_list|dictsort:'sort' %}
-                        {% if submenu.submenus_list %}
-                        <dd class="layui-nav-item">
-                            <a href="{% if submenu.submenus_list %}javascript:;{% else %}{{ submenu.src }}{% endif %}" data-menu-id="{{ submenu.id }}" data-menu-url="{{ submenu.src }}" title="{{ submenu.title }}"{% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
-                                <img src="" data-src="{% static 'img/icon/'|add:submenu.title|add:'.png' %}" class="menu-icon lazy-icon" alt="">
-                                <span class="menu-text">{{ submenu.title }}</span>
-                                {% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
-                            </a>
-                            <dl class="layui-nav-child">
-                                {% for thirdmenu in submenu.submenus_list|dictsort:'sort' %}
-                                <dd class="{% if thirdmenu.submenus_list %}layui-nav-item{% endif %}">
-                                    <a href="{% if thirdmenu.submenus_list %}javascript:;{% else %}{{ thirdmenu.src }}{% endif %}" data-menu-id="{{ thirdmenu.id }}" data-menu-url="{{ thirdmenu.src }}" title="{{ thirdmenu.title }}"{% if thirdmenu.src == '/message/conversations/page/' or thirdmenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
-                                        <img src="" data-src="{% static 'img/icon/'|add:thirdmenu.title|add:'.png' %}" class="menu-icon lazy-icon" alt="">
-                                        <span class="menu-text">{{ thirdmenu.title }}</span>
-                                        {% if thirdmenu.src == '/message/conversations/page/' or thirdmenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
-                                    </a>
-                                    {% if thirdmenu.submenus_list %}
-                                    <dl class="layui-nav-child">
-                                        {% for fourthmenu in thirdmenu.submenus_list|dictsort:'sort' %}
-                                        <dd><a href="{{ fourthmenu.src }}" data-menu-id="{{ fourthmenu.id }}" data-menu-url="{{ fourthmenu.src }}" title="{{ fourthmenu.title }}"{% if fourthmenu.src == '/message/conversations/page/' or fourthmenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
-                                            <img src="" data-src="{% static 'img/icon/'|add:fourthmenu.title|add:'.png' %}" class="menu-icon lazy-icon" alt="">
-                                            <span class="menu-text">{{ fourthmenu.title }}</span>
-                                            {% if fourthmenu.src == '/message/conversations/page/' or fourthmenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
-                                        </a></dd>
-                                        {% endfor %}
-                                    </dl>
-                                    {% endif %}
-                                </dd>
-                                {% endfor %}
-                            </dl>
-                        </dd>
-                        {% else %}
-                        <dd><a href="{% if submenu.submenus_list %}javascript:;{% else %}{{ submenu.src }}{% endif %}" data-menu-url="{{ submenu.src }}" title="{{ submenu.title }}"{% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
-                            <img src="" data-src="{% static 'img/icon/'|add:submenu.title|add:'.png' %}" class="menu-icon lazy-icon" alt="">
-                            <span class="menu-text">{{ submenu.title }}</span>
-                            {% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
-                        </a></dd>
-                        {% endif %}
-                        {% endfor %}
-                    </dl>
-                    {% endif %}
-                </li>
-                {% endfor %}
+                {% include 'home/_sidebar_menu.html' with database_menus=database_menus %}
             </ul>
             <!-- 版本信息 & 在线更新 -->
             <div class="sidebar-version-footer" id="sidebarVersionFooter">
@@ -1951,6 +1902,7 @@
         </div>
     </div>
     {% endif %}
+    {% if not is_embedded %}
     <div class="message-reminder-toast" id="messageReminderToast" onclick="openMessageCenter()">
         <i class="layui-icon layui-icon-notice"></i>
         <div>
@@ -1958,8 +1910,10 @@
             <span id="messageReminderText">点击查看并处理消息</span>
         </div>
     </div>
+    {% endif %}
     {% endblock %}
 
+    {% if not is_embedded %}
     <!-- 数字人功能 -->
     <div class="digital-human-container ready" id="digitalHumanContainer">
         <button type="button" class="digital-human-toggle" id="digitalHumanToggle" title="打开AI助手" aria-label="打开AI助手">
@@ -2245,6 +2199,32 @@
                     this.src = defaultIconUrl;
                 };
                 img.src = candidates[0] || defaultIconUrl;
+            });
+        }
+
+        function refreshMenuNavigation() {
+            const menuNavigation = document.querySelector('.layui-nav-tree[lay-filter="main-menu"]');
+            if (!menuNavigation) return;
+            fetch('/home/menu-navigation/', {
+                credentials: 'same-origin',
+                headers: {'X-Requested-With': 'XMLHttpRequest'}
+            })
+            .then(function(response) {
+                if (!response.ok) {
+                    throw new Error('菜单导航刷新失败');
+                }
+                return response.text();
+            })
+            .then(function(markup) {
+                menuNavigation.innerHTML = markup;
+                loadMenuIcons();
+                updateMessageMenuBadges(lastRenderedUnreadCount, lastRenderedUnreadCount > 99 ? '99+' : String(lastRenderedUnreadCount));
+                if (window.layui && layui.element) {
+                    layui.element.render('nav', 'main-menu');
+                }
+            })
+            .catch(function(error) {
+                console.error('刷新菜单导航失败:', error);
             });
         }
 
@@ -2776,9 +2756,14 @@
             setInterval(loadUnreadCount, 60000);
 
             window.addEventListener('message', function(event) {
-                if (!event.data || event.data.type !== 'message_state_changed') {
+                if (event.origin !== window.location.origin || !event.data) {
                     return;
                 }
+                if (event.data.type === 'menu_structure_updated') {
+                    refreshMenuNavigation();
+                    return;
+                }
+                if (event.data.type !== 'message_state_changed') return;
                 if (typeof event.data.unread_count === 'number') {
                     renderUnreadCount(event.data.unread_count);
                 } else {
@@ -2934,8 +2919,10 @@
         });
     </script>
     <script src="{% static 'js/ai-agent-sdk.js' %}"></script>
+    {% endif %}
     {% block extra_js %}{% endblock %}
 
+    {% if not is_embedded %}
     <script src="{% static 'js/update.js' %}"></script>
 
     <!-- 更新日记弹窗 -->
@@ -2959,6 +2946,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </body>
 </html>
 

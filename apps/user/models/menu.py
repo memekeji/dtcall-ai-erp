@@ -2,6 +2,8 @@ from django.db import models
 from django.core.cache import cache
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 
 logger = logging.getLogger(__name__)
@@ -9,6 +11,25 @@ logger = logging.getLogger(__name__)
 MENU_CACHE_KEY_PREFIX = 'menu_cache_'
 MENU_CACHE_VERSION_KEY = 'menu_cache_version'
 MODULE_CACHE_VERSION_KEY = 'module_access_cache_version'
+_menu_cache_invalidation_suspended = ContextVar(
+    'menu_cache_invalidation_suspended', default=False)
+
+
+@contextmanager
+def suspend_menu_cache_invalidation():
+    """Coalesce menu cache invalidations while a bulk transaction is running."""
+    token = _menu_cache_invalidation_suspended.set(True)
+    try:
+        yield
+    finally:
+        _menu_cache_invalidation_suspended.reset(token)
+
+
+def _bump_cache_version(cache_key):
+    current_version = cache.get(cache_key, 1)
+    next_version = int(current_version) + 1
+    cache.set(cache_key, next_version, None)
+    return next_version
 
 
 def get_menu_cache_key(menu_id=None, tree=False):
@@ -22,20 +43,30 @@ def get_menu_cache_key(menu_id=None, tree=False):
 
 
 def clear_menu_cache_data(menu_id=None):
-    """清除菜单相关缓存（不清除会话缓存）"""
+    """使全部菜单与路径权限缓存立即失效，并返回新的缓存版本。"""
     try:
-        try:
-            cache.incr(MENU_CACHE_VERSION_KEY)
-        except ValueError:
-            cache.set(MENU_CACHE_VERSION_KEY, 2, None)
+        next_version = _bump_cache_version(MENU_CACHE_VERSION_KEY)
+        cache_keys = [
+            get_menu_cache_key(),
+            get_menu_cache_key(tree=True),
+        ]
         if menu_id is not None:
-            specific_key = get_menu_cache_key(menu_id)
-            cache.delete(specific_key)
-            cache.delete(get_menu_cache_key(tree=True))
-            cache.delete(get_menu_cache_key())
-        logger.debug('菜单缓存版本已更新')
+            cache_keys.append(get_menu_cache_key(menu_id))
+        cache.delete_many(cache_keys)
+        logger.debug('菜单缓存版本已更新为 %s', next_version)
+        return next_version
     except Exception as e:
         logger.error(f'清除菜单缓存失败：{e}')
+        return None
+
+
+def clear_module_access_cache_data():
+    """Invalidate cached module access checks after module configuration changes."""
+    try:
+        return _bump_cache_version(MODULE_CACHE_VERSION_KEY)
+    except Exception as error:
+        logger.error('清除模块访问缓存失败：%s', error)
+        return None
 
 
 class Menu(models.Model):
@@ -80,6 +111,8 @@ class Menu(models.Model):
 @receiver(post_delete, sender=Menu)
 def clear_menu_cache_on_change(sender, **kwargs):
     """菜单保存或删除时清除菜单缓存（不清除会话缓存）"""
+    if _menu_cache_invalidation_suspended.get():
+        return
     clear_menu_cache_data()
 
 
@@ -87,18 +120,16 @@ def clear_menu_cache_on_change(sender, **kwargs):
 @receiver(post_save, sender='user.SystemModule')
 def clear_menu_cache_on_module_save(sender, instance, created, **kwargs):
     """系统模块保存时清除菜单缓存"""
+    if _menu_cache_invalidation_suspended.get():
+        return
     clear_menu_cache_data()
-    try:
-        cache.incr(MODULE_CACHE_VERSION_KEY)
-    except ValueError:
-        cache.set(MODULE_CACHE_VERSION_KEY, 2, None)
+    clear_module_access_cache_data()
 
 
 @receiver(post_delete, sender='user.SystemModule')
 def clear_menu_cache_on_module_delete(sender, **kwargs):
     """系统模块删除时清除菜单缓存"""
+    if _menu_cache_invalidation_suspended.get():
+        return
     clear_menu_cache_data()
-    try:
-        cache.incr(MODULE_CACHE_VERSION_KEY)
-    except ValueError:
-        cache.set(MODULE_CACHE_VERSION_KEY, 2, None)
+    clear_module_access_cache_data()
