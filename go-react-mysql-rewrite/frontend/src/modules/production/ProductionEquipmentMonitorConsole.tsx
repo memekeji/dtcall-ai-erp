@@ -1,0 +1,18 @@
+import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { api, type LegacyResponse } from "../../shared/api/client";
+
+type DataPoint = { metric_name: string; metric_value: string; metric_unit: string; timestamp?: string };
+type Equipment = { id: number; code: string; name: string; status: number };
+type Monitor = { equipment: Equipment; monitoring_status: string; latest_data?: DataPoint; alerts: Alert[] };
+type Alert = { id: string; equipment_id: number; equipment_name?: string; name: string; message: string; severity: string; timestamp?: string; acknowledged: boolean };
+
+export function ProductionEquipmentMonitorConsole() {
+  const [monitors, setMonitors] = useState<Monitor[]>([]); const [alerts, setAlerts] = useState<Alert[]>([]); const [error, setError] = useState(""); const [loading, setLoading] = useState(false);
+  const load = async () => { setLoading(true); try { const [monitorResponse, alertResponse] = await Promise.all([api<LegacyResponse<Monitor[]>>("/production/api/monitor/realtime/"), api<LegacyResponse<Alert[]>>("/production/api/alert/")]); if (monitorResponse.code !== 0 || alertResponse.code !== 0) throw new Error(); setMonitors(monitorResponse.data ?? []); setAlerts(alertResponse.data ?? []); setError(""); } catch { setError("设备监控数据加载失败"); } finally { setLoading(false); } };
+  useEffect(() => { void load(); }, []);
+  const acknowledge = async (alert: Alert) => { try { const response = await api<LegacyResponse<unknown>>(`/production/api/alert/acknowledge/${encodeURIComponent(alert.id)}/`, { method: "POST" }); if (response.code !== 0) throw new Error(); setAlerts((items) => items.map((item) => item.id === alert.id ? { ...item, acknowledged: true } : item)); } catch { setError("告警确认失败"); } };
+  return <div className="resource-page"><div className="resource-heading"><div><p className="eyebrow">实时生产监控</p><h1 className="page-title">设备监控与告警</h1></div><button className="secondary-command" onClick={() => void load()} disabled={loading}><RefreshCw size={16} />刷新</button></div>{error ? <div className="error-state" role="alert">{error}</div> : null}<section className="data-frame"><div className="resource-heading"><h2>设备实时状态</h2></div><table><thead><tr><th>设备编号</th><th>设备名称</th><th>运行状态</th><th>最新指标</th><th>活跃告警</th></tr></thead><tbody>{monitors.length ? monitors.map((item) => <tr key={item.equipment.id}><td><strong>{item.equipment.code}</strong></td><td>{item.equipment.name}</td><td>{item.monitoring_status === "active" ? "监控中" : "未监控"}</td><td>{item.latest_data ? `${item.latest_data.metric_name}: ${item.latest_data.metric_value} ${item.latest_data.metric_unit}` : "暂无数据"}</td><td>{item.alerts.filter((alert) => !alert.acknowledged).length}</td></tr>) : <Empty columns={5} text="暂无设备监控数据" />}</tbody></table></section><section className="data-frame"><div className="resource-heading"><h2>设备告警</h2></div><table><thead><tr><th>告警名称</th><th>设备</th><th>级别</th><th>内容</th><th>时间</th><th>状态</th></tr></thead><tbody>{alerts.length ? alerts.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.equipment_name || item.equipment_id}</td><td>{severity(item.severity)}</td><td>{item.message}</td><td>{item.timestamp || "-"}</td><td>{item.acknowledged ? "已确认" : <button className="secondary-command" onClick={() => void acknowledge(item)}>确认告警</button>}</td></tr>) : <Empty columns={6} text="暂无设备告警" />}</tbody></table></section></div>;
+}
+function Empty({ columns, text }: { columns: number; text: string }) { return <tr><td className="empty-cell" colSpan={columns}>{text}</td></tr>; }
+function severity(value: string) { return ({ high: "高", medium: "中", low: "低" } as Record<string, string>)[value] || value; }
