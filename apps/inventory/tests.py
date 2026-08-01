@@ -25,6 +25,7 @@ from apps.inventory.forms import WarehouseForm
 from apps.inventory.views import (
     InventoryAlertView,
     InventoryCostAdjustmentView,
+    InventoryView,
     PurchaseOrderView,
     PurchaseReturnView,
     SalesReturnView,
@@ -61,6 +62,24 @@ class WarehouseFormTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertIn('/user/login/', response.url)
+
+    def test_inventory_api_returns_layui_table_payload(self):
+        user = Admin.objects.create_user(
+            username='inventory-list-user', password='test-pass-123',
+        )
+        warehouse = Warehouse.objects.create(name='库存查询仓', code='WH-LIST')
+        item = InventoryItem.objects.create(name='库存查询物料', code='ITEM-LIST')
+        Inventory.objects.create(item=item, warehouse=warehouse, quantity=3, unit_cost=2)
+        request = RequestFactory().get('/inventory/api/inventory/')
+        request.user = user
+
+        response = InventoryView.as_view({'get': 'list'})(request)
+        payload = json.loads(response.content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(payload['count'], 1)
+        self.assertEqual(payload['data'][0]['item_code'], 'ITEM-LIST')
 
 
 class StockTransferWorkflowTests(TestCase):
