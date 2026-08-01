@@ -12,6 +12,9 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /finance/expense/add/", h.save)
 	m.HandleFunc("POST /finance/expense/edit/{id}/", h.save)
 	m.HandleFunc("POST /finance/expense/del/{id}/", h.del)
+	if h.documents != nil {
+		h.registerDocuments(m)
+	}
 }
 func (h Handler) uid(r *http.Request) (int64, bool) {
 	if h.u == nil {

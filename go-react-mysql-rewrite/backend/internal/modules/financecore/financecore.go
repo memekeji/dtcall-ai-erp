@@ -23,13 +23,17 @@ type Store interface {
 }
 type User func(*http.Request) (int64, bool)
 type Handler struct {
-	s Store
-	u User
+	s         Store
+	u         User
+	documents DocumentStore
 }
 
 func WithUser(u User) func(*Handler) { return func(h *Handler) { h.u = u } }
 func NewHandler(s Store, o ...func(*Handler)) Handler {
 	h := Handler{s: s}
+	if documents, ok := s.(DocumentStore); ok {
+		h.documents = documents
+	}
 	for _, x := range o {
 		x(&h)
 	}
