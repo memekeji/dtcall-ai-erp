@@ -133,7 +133,14 @@
             loadSummary();
             
             $('#exportBtn').click(function(){
-                layer.msg('导出功能开发中');
+                var rows = table.cache.transactionTable || [];
+                inventoryExportCsv('库存变动明细.csv',
+                    ['变动类型', '单据编号', '物料编码', '物料名称', '仓库', '变动数量', '变动前', '变动后', '操作人', '操作时间'],
+                    rows.map(function(item){
+                        return [item.transaction_type_display, item.transaction_code, item.item_code,
+                            item.item_name, item.warehouse_name, item.quantity, item.before_quantity,
+                            item.after_quantity, item.operator_name, item.create_time];
+                    }));
             });
         });
     </script>

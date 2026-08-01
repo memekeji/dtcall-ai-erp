@@ -122,7 +122,15 @@
             });
             
             $('#exportBtn').click(function(){
-                layer.msg('导出功能开发中');
+                var rows = table.cache.inventoryTable || [];
+                inventoryExportCsv('库存列表.csv',
+                    ['物料编码', '物料名称', '分类', '仓库', '库位', '批次号', '库存数量', '锁定数量', '可用数量', '单位成本', '总成本', '状态', '过期日期'],
+                    rows.map(function(item){
+                        return [item.item_code, item.item_name, item.category_name, item.warehouse_name,
+                            item.location_name, item.batch_number, item.quantity, item.locked_quantity,
+                            item.available_quantity, item.unit_cost, item.total_cost, item.status_display,
+                            item.expiry_date];
+                    }));
             });
         });
     </script>

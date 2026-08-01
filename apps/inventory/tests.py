@@ -142,6 +142,30 @@ class StockTransferWorkflowTests(TestCase):
         self.assertEqual(transfer.status, 4)
         self.assertEqual(StockTransaction.objects.filter(reference_id=transfer.id).count(), 2)
 
+    def test_pending_transfer_can_be_cancelled_without_moving_inventory(self):
+        created = json.loads(StockTransferView().create(self.request({
+            'from_warehouse_id': self.source_warehouse.id,
+            'to_warehouse_id': self.target_warehouse.id,
+            'items': [{
+                'item_id': self.item.id,
+                'batch_number': 'BATCH-001',
+                'quantity': '4',
+                'unit_cost': '12',
+            }],
+        })).content)
+        transfer = StockTransfer.objects.get(pk=created['data']['id'])
+
+        cancelled = json.loads(
+            StockTransferView().cancel(self.request(), transfer.id).content)
+
+        transfer.refresh_from_db()
+        self.assertEqual(cancelled['code'], 0)
+        self.assertEqual(transfer.status, 5)
+        self.assertEqual(
+            Inventory.objects.get(item=self.item, warehouse=self.source_warehouse).quantity,
+            10,
+        )
+
 
 class InventoryOrderAndCheckWorkflowTests(TestCase):
     def setUp(self):

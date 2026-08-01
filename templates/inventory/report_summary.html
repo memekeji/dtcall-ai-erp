@@ -188,7 +188,15 @@
             }
             
             $('#exportBtn').click(function(){
-                layer.msg('导出功能开发中');
+                var rows = [];
+                $('#warehouseTable tbody tr').each(function(){
+                    rows.push(['仓库', $(this).children().map(function(){ return $(this).text(); }).get()]);
+                });
+                $('#categoryTable tbody tr').each(function(){
+                    rows.push(['分类', $(this).children().map(function(){ return $(this).text(); }).get()]);
+                });
+                inventoryExportCsv('库存汇总报表.csv', ['维度', '名称', '库存数量', '库存价值'],
+                    rows.map(function(row){ return [row[0]].concat(row[1]); }));
             });
 
             $('#valuationBtn').click(function(){

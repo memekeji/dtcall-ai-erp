@@ -129,6 +129,9 @@ urlpatterns = [
     path('api/transfer/<int:pk>/execute/',
          views.StockTransferView.as_view({'post': 'execute'}),
          name='api_transfer_execute'),
+    path('api/transfer/<int:pk>/cancel/',
+         views.StockTransferView.as_view({'post': 'cancel'}),
+         name='api_transfer_cancel'),
 
     path('check/', views.check_list, name='check_list'),
     path('check/add/', views.check_form, name='check_add'),

@@ -1312,6 +1312,15 @@ class StockTransferView(InventoryMixin):
         transfer.save(update_fields=['status', 'executor', 'execute_time', 'complete_time'])
         return JsonResponse({'code': 0, 'msg': '调拨执行成功'})
 
+    @transaction.atomic
+    def cancel(self, request, pk):
+        transfer = get_object_or_404(StockTransfer.objects.select_for_update(), pk=pk)
+        if transfer.status not in (1, 2):
+            return JsonResponse({'code': 1, 'msg': '只有待审核或已审核调拨单可以取消'})
+        transfer.status = 5
+        transfer.save(update_fields=['status'])
+        return JsonResponse({'code': 0, 'msg': '调拨单已取消'})
+
 
 class StockCheckView(InventoryMixin):
     def list(self, request):

@@ -136,7 +136,15 @@
                         layer.close(index);
                     });
                 } else if(obj.event === 'cancel'){
-                    layer.msg('取消功能开发中');
+                    layer.confirm('取消后该调拨单不可继续审核或执行，是否继续？', function(index){
+                        $.post('/inventory/api/transfer/' + obj.data.id + '/cancel/', function(res){
+                            layer.msg(res.msg);
+                            if(res.code === 0){
+                                table.reload('transferTable');
+                            }
+                        });
+                        layer.close(index);
+                    });
                 }
             });
         });
