@@ -31,6 +31,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
+	"dtcall-rewrite/backend/internal/modules/legacyproduction"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
@@ -125,6 +126,7 @@ type routerOptions struct {
 	productionMaterialConfirmationHandler *productionmaterialconfirmation.Handler
 	productionMaterialRequestHandler      *productionmaterialrequest.Handler
 	productionOrderChangeHandler          *productionorderchange.Handler
+	legacyProductionHandler               *legacyproduction.Handler
 	inventoryWarehouseHandler             *inventorywarehouse.Handler
 	approvalTypeHandler                   *approvaltype.Handler
 	approvalFlowHandler                   *approvalflow.Handler
@@ -304,6 +306,9 @@ func WithProductionMaterialRequestHandler(handler productionmaterialrequest.Hand
 }
 func WithProductionOrderChangeHandler(handler productionorderchange.Handler) RouterOption {
 	return func(options *routerOptions) { options.productionOrderChangeHandler = &handler }
+}
+func WithLegacyProductionHandler(handler legacyproduction.Handler) RouterOption {
+	return func(options *routerOptions) { options.legacyProductionHandler = &handler }
 }
 func WithInventoryWarehouseHandler(handler inventorywarehouse.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryWarehouseHandler = &handler }
@@ -530,6 +535,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.productionOrderChangeHandler != nil {
 		options.productionOrderChangeHandler.Register(mux)
+	}
+	if options.legacyProductionHandler != nil {
+		options.legacyProductionHandler.Register(mux)
 	}
 	if options.inventoryWarehouseHandler != nil {
 		options.inventoryWarehouseHandler.Register(mux)

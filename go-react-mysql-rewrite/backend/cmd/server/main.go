@@ -37,6 +37,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
+	"dtcall-rewrite/backend/internal/modules/legacyproduction"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
@@ -262,6 +263,7 @@ func main() {
 	productionDataHandler := productiondata.NewHandler(productiondata.NewMySQLStore(mysqlDB))
 	productionMaterialRequestHandler := productionmaterialrequest.NewHandler(productionmaterialrequest.NewMySQLStore(mysqlDB))
 	productionOrderChangeHandler := productionorderchange.NewHandler(productionorderchange.NewMySQLStore(mysqlDB))
+	legacyProductionHandler := legacyproduction.NewHandler()
 	productionProcedureHandler := productionprocedure.NewHandler(productionprocedure.NewMySQLStore(mysqlDB))
 	productionQualityHandler := productionquality.NewHandler(productionquality.NewMySQLStore(mysqlDB))
 	productionReceiptHandler := productionreceipt.NewHandler(productionreceipt.NewMySQLStore(mysqlDB))
@@ -374,6 +376,7 @@ func main() {
 			httpserver.WithProductionDataHandler(productionDataHandler),
 			httpserver.WithProductionMaterialRequestHandler(productionMaterialRequestHandler),
 			httpserver.WithProductionOrderChangeHandler(productionOrderChangeHandler),
+			httpserver.WithLegacyProductionHandler(legacyProductionHandler),
 			httpserver.WithProductionProcedureHandler(productionProcedureHandler),
 			httpserver.WithProductionQualityHandler(productionQualityHandler),
 			httpserver.WithProductionReceiptHandler(productionReceiptHandler),
