@@ -52,6 +52,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productioncompletion"
 	"dtcall-rewrite/backend/internal/modules/productiondayplan"
 	"dtcall-rewrite/backend/internal/modules/productionequipment"
+	"dtcall-rewrite/backend/internal/modules/productionmaterialconfirmation"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialflow"
 	"dtcall-rewrite/backend/internal/modules/productionmaterialrequest"
 	"dtcall-rewrite/backend/internal/modules/productionorderchange"
@@ -250,6 +251,7 @@ func main() {
 	productionPlanHandler := productionplan.NewHandler(productionplan.NewMySQLStore(mysqlDB))
 	productionEquipmentHandler := productionequipment.NewHandler(productionequipment.NewMySQLStore(mysqlDB))
 	productionMaterialFlowHandler := productionmaterialflow.NewHandler(productionmaterialflow.NewMySQLStore(mysqlDB))
+	productionMaterialConfirmationHandler := productionmaterialconfirmation.NewHandler(productionmaterialconfirmation.NewMySQLStore(mysqlDB))
 	productionBOMHandler := productionbom.NewHandler(productionbom.NewMySQLStore(mysqlDB))
 	productionCompletionHandler := productioncompletion.NewHandler(productioncompletion.NewMySQLStore(mysqlDB))
 	productionDayPlanHandler := productiondayplan.NewHandler(productiondayplan.NewMySQLStore(mysqlDB), productiondayplan.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), productiondayplan.WithCurrentUser(func(r *http.Request) (int64, bool) {
@@ -375,6 +377,7 @@ func main() {
 			httpserver.WithProductionRouteHandler(productionRouteHandler),
 			httpserver.WithProductionStatisticsHandler(productionStatisticsHandler),
 			httpserver.WithProductionMaterialFlowHandler(productionMaterialFlowHandler),
+			httpserver.WithProductionMaterialConfirmationHandler(productionMaterialConfirmationHandler),
 			httpserver.WithInventoryWarehouseHandler(inventoryWarehouseHandler),
 			httpserver.WithApprovalTypeHandler(approvalTypeHandler),
 			httpserver.WithApprovalFlowHandler(approvalFlowHandler),
