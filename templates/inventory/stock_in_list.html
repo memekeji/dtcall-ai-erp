@@ -58,6 +58,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -67,7 +68,7 @@
             
             table.render({
                 elem: '#stockInTable',
-                url: '/api/inventory/stockin/',
+                url: '/inventory/api/stockin/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -135,7 +136,7 @@
                 } else if(obj.event === 'check'){
                     layer.confirm('确定要审核该入库单吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/stockin/' + obj.data.id + '/check/',
+                            url: '/inventory/api/stockin/' + obj.data.id + '/check/',
                             type: 'POST',
                             success: function(res){
                                 if(res.code === 0){
@@ -150,7 +151,7 @@
                 } else if(obj.event === 'stock'){
                     layer.confirm('确定要执行入库吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/stockin/' + obj.data.id + '/stock/',
+                            url: '/inventory/api/stockin/' + obj.data.id + '/stock/',
                             type: 'POST',
                             success: function(res){
                                 if(res.code === 0){
@@ -164,14 +165,14 @@
                     });
                 } else if(obj.event === 'cancel'){
                     layer.confirm('取消后不可恢复，确定继续吗？', function(index){
-                        $.post('/api/inventory/stockin/' + obj.data.id + '/cancel/', function(res){
+                        $.post('/inventory/api/stockin/' + obj.data.id + '/cancel/', function(res){
                             layer.msg(res.msg);
                             if(res.code === 0){ table.reload('stockInTable'); }
                         });
                         layer.close(index);
                     });
                 } else if(obj.event === 'return'){
-                    $.get('/api/inventory/stockin/' + obj.data.id + '/', function(res){
+                    $.get('/inventory/api/stockin/' + obj.data.id + '/', function(res){
                         if(res.code !== 0){ layer.msg(res.msg); return; }
                         var fields = '';
                         res.data.items.forEach(function(item){
@@ -181,7 +182,7 @@
                             var items = [];
                             $('.return-quantity').each(function(){ if(parseFloat(this.value) > 0){ items.push({stock_in_item_id: $(this).data('id'), quantity: this.value}); } });
                             if(!items.length){ layer.msg('请填写退货数量'); return; }
-                            $.ajax({url: '/api/inventory/purchase/return/', type: 'POST', contentType: 'application/json', data: JSON.stringify({stock_in_id: obj.data.id, items: items, remark: $('#returnRemark').val()}), success: function(result){ layer.msg(result.msg); if(result.code === 0){ layer.close(index); table.reload('stockInTable'); } }});
+                            $.ajax({url: '/inventory/api/purchase/return/', type: 'POST', contentType: 'application/json', data: JSON.stringify({stock_in_id: obj.data.id, items: items, remark: $('#returnRemark').val()}), success: function(result){ layer.msg(result.msg); if(result.code === 0){ layer.close(index); table.reload('stockInTable'); } }});
                         }});
                     });
                 }

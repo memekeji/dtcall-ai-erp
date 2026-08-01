@@ -24,11 +24,12 @@
         </div>
     </div>
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
             var form = layui.form, layer = layui.layer;
-            $.get('/api/inventory/accounting-profile/', function(res){
+            $.get('/inventory/api/accounting-profile/', function(res){
                 if(res.code !== 0){ layer.msg(res.msg); return; }
                 var options = '<option value="">请选择会计科目</option>';
                 res.data.accounts.forEach(function(account){ options += '<option value="' + account.id + '">' + account.code + ' ' + account.name + '</option>'; });
@@ -43,7 +44,7 @@
             });
             form.on('submit(save)', function(data){
                 data.field.is_active = $('input[name="is_active"]').prop('checked');
-                $.ajax({url: '/api/inventory/accounting-profile/', type: 'POST', contentType: 'application/json', data: JSON.stringify(data.field), success: function(res){ layer.msg(res.msg); }});
+                $.ajax({url: '/inventory/api/accounting-profile/', type: 'POST', contentType: 'application/json', data: JSON.stringify(data.field), success: function(res){ layer.msg(res.msg); }});
                 return false;
             });
         });

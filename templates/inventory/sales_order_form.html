@@ -168,6 +168,7 @@
     </div>
     
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
@@ -226,7 +227,7 @@
             
             function loadWarehouses(selectedId){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -244,7 +245,7 @@
             
             function loadData(id){
                 $.ajax({
-                    url: '/api/inventory/sales/' + id + '/',
+                    url: '/inventory/api/sales/' + id + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -381,7 +382,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/sales/',
+                    url: '/inventory/api/sales/',
                     type: 'POST',
                     contentType: 'application/json',
                     data: JSON.stringify(submitData),
@@ -390,7 +391,7 @@
                             layer.msg('保存成功', {icon: 1});
                             var index = parent.layer.getFrameIndex(window.name);
                             parent.layer.close(index);
-                            parent.table.reload('salesTable');
+                            parent.layui.table.reload('salesTable');
                         } else {
                             layer.msg(res.msg, {icon: 2});
                         }

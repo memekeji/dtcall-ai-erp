@@ -55,6 +55,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -64,7 +65,7 @@
             
             table.render({
                 elem: '#alertTable',
-                url: '/api/inventory/alert/',
+                url: '/inventory/api/alert/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -111,7 +112,7 @@
 
             $('#refreshExpiryBtn').click(function(){
                 layer.prompt({title: '扫描未来多少天内到期的批次', value: 30}, function(value, index){
-                    $.ajax({url: '/api/inventory/alert/refresh-expiring/', type: 'POST', contentType: 'application/json', data: JSON.stringify({days: value}), success: function(res){
+                    $.ajax({url: '/inventory/api/alert/refresh-expiring/', type: 'POST', contentType: 'application/json', data: JSON.stringify({days: value}), success: function(res){
                         layer.msg(res.msg);
                         if(res.code === 0){ table.reload('alertTable'); layer.close(index); }
                     }});
@@ -135,7 +136,7 @@
                 } else if(obj.event === 'handle'){
                     layer.prompt({title: '请输入处理备注'}, function(value, index){
                         $.ajax({
-                            url: '/api/inventory/alert/' + obj.data.id + '/handle/',
+                            url: '/inventory/api/alert/' + obj.data.id + '/handle/',
                             type: 'POST',
                             contentType: 'application/json',
                             data: JSON.stringify({remark: value}),

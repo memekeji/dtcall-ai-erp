@@ -1,6 +1,7 @@
 import json
 from datetime import timedelta
 
+from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
@@ -20,6 +21,7 @@ from apps.inventory.models import (
     StockTransfer,
     Warehouse,
 )
+from apps.inventory.forms import WarehouseForm
 from apps.inventory.views import (
     InventoryAlertView,
     InventoryCostAdjustmentView,
@@ -31,11 +33,34 @@ from apps.inventory.views import (
     StockInView,
     StockOutView,
     StockTransferView,
+    WarehouseView,
 )
 from apps.contract.models import Supplier
 from apps.customer.models import Customer
 from apps.finance.models import ChartOfAccount, LedgerVoucher
 from apps.user.models import Admin
+
+
+class WarehouseFormTests(TestCase):
+    def test_warehouse_capacity_uses_model_default_when_omitted(self):
+        form = WarehouseForm(data={
+            'name': '默认容量仓库',
+            'code': 'WH-DEFAULT-CAPACITY',
+            'warehouse_type': 'main',
+            'status': 1,
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        warehouse = form.save()
+        self.assertEqual(warehouse.capacity, 0)
+
+    def test_warehouse_api_requires_login(self):
+        request = RequestFactory().get('/inventory/api/warehouse/')
+        request.user = AnonymousUser()
+        response = WarehouseView.as_view({'get': 'list'})(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/user/login/', response.url)
 
 
 class StockTransferWorkflowTests(TestCase):

@@ -106,6 +106,7 @@
     </div>
     
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
@@ -144,7 +145,7 @@
             
             function loadWarehouses(selectedId){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -162,7 +163,7 @@
             
             function loadCategories(selectedId){
                 $.ajax({
-                    url: '/api/inventory/category/',
+                    url: '/inventory/api/category/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -185,7 +186,7 @@
                     return;
                 }
                 $.ajax({
-                    url: '/api/inventory/location/?warehouse_id=' + warehouseId,
+                    url: '/inventory/api/location/?warehouse_id=' + warehouseId,
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -198,7 +199,7 @@
             
             function loadData(id){
                 $.ajax({
-                    url: '/api/inventory/check/' + id + '/',
+                    url: '/inventory/api/check/' + id + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -321,7 +322,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/check/',
+                    url: '/inventory/api/check/',
                     type: 'POST',
                     contentType: 'application/json',
                     data: JSON.stringify(submitData),
@@ -330,7 +331,7 @@
                             layer.msg('保存成功', {icon: 1});
                             var index = parent.layer.getFrameIndex(window.name);
                             parent.layer.close(index);
-                            parent.table.reload('checkTable');
+                            parent.layui.table.reload('checkTable');
                         } else {
                             layer.msg(res.msg, {icon: 2});
                         }

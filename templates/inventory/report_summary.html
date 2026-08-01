@@ -94,6 +94,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['layer', 'form'], function(){
@@ -106,7 +107,7 @@
             
             function loadWarehouses(){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -123,7 +124,7 @@
             
             function loadCategories(){
                 $.ajax({
-                    url: '/api/inventory/category/',
+                    url: '/inventory/api/category/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -152,7 +153,7 @@
                 }
                 
                 $.ajax({
-                    url: '/api/inventory/report/summary/',
+                    url: '/inventory/api/report/summary/',
                     type: 'GET',
                     data: params,
                     success: function(res){
@@ -191,7 +192,7 @@
             });
 
             $('#valuationBtn').click(function(){
-                $.get('/api/inventory/report/valuation/', {warehouse_id: $('#searchWarehouse').val()}, function(res){
+                $.get('/inventory/api/report/valuation/', {warehouse_id: $('#searchWarehouse').val()}, function(res){
                     if(res.code !== 0){ layer.msg(res.msg); return; }
                     var rows = '';
                     res.data.batches.forEach(function(item){

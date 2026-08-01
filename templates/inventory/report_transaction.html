@@ -61,6 +61,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -74,7 +75,7 @@
             
             table.render({
                 elem: '#transactionTable',
-                url: '/api/inventory/report/transaction/',
+                url: '/inventory/api/report/transaction/',
                 page: true,
                 where: {
                     start_date: $('#startDate').val(),
@@ -111,7 +112,7 @@
             
             function loadSummary(){
                 $.ajax({
-                    url: '/api/inventory/report/transaction/',
+                    url: '/inventory/api/report/transaction/',
                     type: 'GET',
                     data: {
                         start_date: $('#startDate').val(),

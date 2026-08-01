@@ -21,6 +21,7 @@
         </div>
     </div>
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer'], function(){
@@ -28,7 +29,7 @@
             var layer = layui.layer;
             table.render({
                 elem: '#adjustmentTable',
-                url: '/api/inventory/cost-adjustment/',
+                url: '/inventory/api/cost-adjustment/',
                 page: true,
                 cols: [[
                     {field: 'code', title: '调整单号', width: 190},
@@ -49,7 +50,7 @@
             });
 
             $('#addBtn').click(function(){
-                $.get('/api/inventory/inventory/', function(res){
+                $.get('/inventory/api/inventory/', function(res){
                     if(res.code !== 0){ layer.msg(res.msg); return; }
                     var options = '<option value="">请选择库存批次</option>';
                     res.data.forEach(function(item){
@@ -63,7 +64,7 @@
                         var inventoryId = $('#inventoryId').val();
                         var newUnitCost = $('#newUnitCost').val();
                         if(!inventoryId || newUnitCost === ''){ layer.msg('请选择库存批次并填写调整后成本'); return; }
-                        $.ajax({url: '/api/inventory/cost-adjustment/', type: 'POST', contentType: 'application/json', data: JSON.stringify({inventory_id: inventoryId, new_unit_cost: newUnitCost, remark: $('#adjustmentRemark').val()}), success: function(result){
+                        $.ajax({url: '/inventory/api/cost-adjustment/', type: 'POST', contentType: 'application/json', data: JSON.stringify({inventory_id: inventoryId, new_unit_cost: newUnitCost, remark: $('#adjustmentRemark').val()}), success: function(result){
                             layer.msg(result.msg);
                             if(result.code === 0){ layer.close(index); table.reload('adjustmentTable'); }
                         }});
@@ -74,7 +75,7 @@
             table.on('tool(adjustmentTable)', function(obj){
                 if(obj.event === 'approve'){
                     layer.confirm('审批后将按当前库存数量调整该批次成本，确定继续吗？', function(index){
-                        $.post('/api/inventory/cost-adjustment/' + obj.data.id + '/approve/', function(res){
+                        $.post('/inventory/api/cost-adjustment/' + obj.data.id + '/approve/', function(res){
                             layer.msg(res.msg);
                             if(res.code === 0){ table.reload('adjustmentTable'); }
                         });

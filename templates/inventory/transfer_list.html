@@ -46,6 +46,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -55,7 +56,7 @@
             
             table.render({
                 elem: '#transferTable',
-                url: '/api/inventory/transfer/',
+                url: '/inventory/api/transfer/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},

@@ -47,6 +47,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -59,7 +60,7 @@
             
             table.render({
                 elem: '#inventoryTable',
-                url: '/api/inventory/',
+                url: '/inventory/api/',
                 page: true,
                 where: itemId ? {item_id: itemId} : {},
                 cols: [[
@@ -94,7 +95,7 @@
             
             function loadWarehouses(){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){

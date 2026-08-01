@@ -8,6 +8,10 @@ from .models import (
 
 
 class WarehouseForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['capacity'].required = False
+
     class Meta:
         model = Warehouse
         fields = [

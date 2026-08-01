@@ -54,6 +54,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -63,7 +64,7 @@
             
             table.render({
                 elem: '#checkTable',
-                url: '/api/inventory/check/',
+                url: '/inventory/api/check/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -124,14 +125,14 @@
                     openForm(obj.data.id);
                 } else if(obj.event === 'submit'){
                     layer.confirm('提交审批后库存不会立即变动，确定提交吗？', function(index){
-                        $.post('/api/inventory/check/' + obj.data.id + '/submit/', function(res){
+                        $.post('/inventory/api/check/' + obj.data.id + '/submit/', function(res){
                             layer.msg(res.msg, {icon: res.code === 0 ? 1 : 2});
                             if(res.code === 0){ table.reload('checkTable'); layer.close(index); }
                         });
                     });
                 } else if(obj.event === 'approve'){
                     layer.confirm('确认审批并按盘点差异调整库存吗？', function(index){
-                        $.post('/api/inventory/check/' + obj.data.id + '/approve/', function(res){
+                        $.post('/inventory/api/check/' + obj.data.id + '/approve/', function(res){
                             layer.msg(res.msg, {icon: res.code === 0 ? 1 : 2});
                             if(res.code === 0){ table.reload('checkTable'); layer.close(index); }
                         });

@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
@@ -132,7 +133,7 @@ class InventoryMixin:
                 return JsonResponse({'code': 405, 'msg': '请求方法不支持'}, status=405)
             handler = getattr(cls(), action)
             return handler(request, *args, **kwargs)
-        return view
+        return login_required(view)
 
     def get_queryset(self, model, request):
         queryset = model.objects.all()

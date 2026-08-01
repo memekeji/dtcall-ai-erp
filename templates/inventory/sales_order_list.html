@@ -48,6 +48,7 @@
     </div>
 
     <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -57,7 +58,7 @@
             
             table.render({
                 elem: '#salesTable',
-                url: '/api/inventory/sales/',
+                url: '/inventory/api/sales/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -114,7 +115,7 @@
                 if(obj.event === 'view'){
                     openForm(obj.data.id);
                 } else if(obj.event === 'ship'){
-                    $.get('/api/inventory/sales/' + obj.data.id + '/', function(res){
+                    $.get('/inventory/api/sales/' + obj.data.id + '/', function(res){
                         if(res.code !== 0){ layer.msg(res.msg); return; }
                         var fields = '';
                         res.data.items.forEach(function(item){
@@ -128,7 +129,7 @@
                             var items = [];
                             $('.shipment-quantity').each(function(){ if(parseFloat(this.value) > 0){ items.push({sales_order_item_id: $(this).data('id'), quantity: this.value, batch_number: $(this).data('batch')}); } });
                             if(!items.length){ layer.msg('请填写本次发货数量'); return; }
-                            $.ajax({url: '/api/inventory/sales/' + obj.data.id + '/check/', type: 'POST', contentType: 'application/json', data: JSON.stringify({items: items}), success: function(result){ layer.msg(result.msg); if(result.code === 0){ layer.close(index); table.reload('salesTable'); } }});
+                            $.ajax({url: '/inventory/api/sales/' + obj.data.id + '/check/', type: 'POST', contentType: 'application/json', data: JSON.stringify({items: items}), success: function(result){ layer.msg(result.msg); if(result.code === 0){ layer.close(index); table.reload('salesTable'); } }});
                         }});
                     });
                 }
