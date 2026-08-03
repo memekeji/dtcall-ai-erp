@@ -168,6 +168,9 @@ func (s MySQLStore) CheckOutsource(ctx context.Context, id int64, items []Outsou
 	return s.GetOutsource(ctx, id)
 }
 func (s MySQLStore) UpdateOutsourceStatus(ctx context.Context, id int64, action, message string, actor int64) (OutsourceOrder, error) {
+	if alias, ok := map[string]string{"mark_issued": "issue", "notify_pickup": "notify", "close_order": "close"}[action]; ok {
+		action = alias
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return OutsourceOrder{}, err
