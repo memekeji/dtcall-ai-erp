@@ -77,13 +77,22 @@ type Handler struct {
 	currentUser func(*http.Request) (int64, bool)
 }
 
-func NewHandler(s Store) Handler {
+type Option func(*Handler)
+
+func WithCurrentUser(currentUser func(*http.Request) (int64, bool)) Option {
+	return func(handler *Handler) { handler.currentUser = currentUser }
+}
+
+func NewHandler(s Store, options ...Option) Handler {
 	h := Handler{store: s}
 	if contracts, ok := s.(ContractStore); ok {
 		h.contracts = contracts
 	}
 	if lifecycle, ok := s.(ContractLifecycleStore); ok {
 		h.lifecycle = lifecycle
+	}
+	for _, option := range options {
+		option(&h)
 	}
 	return h
 }

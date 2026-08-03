@@ -17,8 +17,9 @@ import (
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
-	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/crmcommercial"
 	"dtcall-rewrite/backend/internal/modules/crminteraction"
+	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/diskcore"
@@ -305,7 +306,14 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
-	contractSupplierHandler := contractcore.NewHandler(contractcore.NewMySQLStore(mysqlDB))
+	contractSupplierHandler := contractcore.NewHandler(
+		contractcore.NewMySQLStore(mysqlDB),
+		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	crmCommercialHandler := crmcommercial.NewHandler(crmcommercial.NewMySQLStore(mysqlDB))
 	inventoryLocationHandler := inventorylocation.NewHandler(inventorylocation.NewMySQLStore(mysqlDB))
 	workRecordHandler := workrecord.NewHandler(
 		workrecord.NewMySQLStore(mysqlDB),
@@ -406,6 +414,7 @@ func main() {
 			httpserver.WithApprovalProcessHandler(approvalProcessHandler),
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
+			httpserver.WithCRMCommercialHandler(crmCommercialHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),
 			httpserver.WithWorkRecordHandler(workRecordHandler),
 			httpserver.WithWorkReportHandler(workReportHandler),

@@ -11,8 +11,9 @@ import (
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
-	"dtcall-rewrite/backend/internal/modules/customercore"
+	"dtcall-rewrite/backend/internal/modules/crmcommercial"
 	"dtcall-rewrite/backend/internal/modules/crminteraction"
+	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
 	"dtcall-rewrite/backend/internal/modules/diskcore"
@@ -140,6 +141,7 @@ type routerOptions struct {
 	approvalProcessHandler                *approvalprocess.Handler
 	financeExpenseHandler                 *financecore.Handler
 	contractSupplierHandler               *contractcore.Handler
+	crmCommercialHandler                  *crmcommercial.Handler
 	inventoryLocationHandler              *inventorylocation.Handler
 	homeHandler                           *home.Handler
 	commonHandler                         *common.Handler
@@ -345,6 +347,9 @@ func WithFinanceExpenseHandler(handler financecore.Handler) RouterOption {
 }
 func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.contractSupplierHandler = &handler }
+}
+func WithCRMCommercialHandler(handler crmcommercial.Handler) RouterOption {
+	return func(options *routerOptions) { options.crmCommercialHandler = &handler }
 }
 func WithInventoryLocationHandler(handler inventorylocation.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryLocationHandler = &handler }
@@ -583,6 +588,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.contractSupplierHandler != nil {
 		options.contractSupplierHandler.Register(mux)
+	}
+	if options.crmCommercialHandler != nil {
+		options.crmCommercialHandler.Register(mux)
 	}
 	if options.inventoryLocationHandler != nil {
 		options.inventoryLocationHandler.Register(mux)
