@@ -73,6 +73,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productiontask"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/spidercore"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
@@ -321,6 +322,10 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}))
+	spiderHandler := spidercore.NewHandler(spidercore.NewMySQLStore(mysqlDB), spidercore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	contractSupplierHandler := contractcore.NewHandler(
 		contractcore.NewMySQLStore(mysqlDB),
 		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -431,6 +436,7 @@ func main() {
 			httpserver.WithPayrollHandler(payrollHandler),
 			httpserver.WithSupplyForecastHandler(supplyForecastHandler),
 			httpserver.WithMarketingHandler(marketingHandler),
+			httpserver.WithSpiderHandler(spiderHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithCRMCommercialHandler(crmCommercialHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),

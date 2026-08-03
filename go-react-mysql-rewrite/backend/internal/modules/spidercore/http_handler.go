@@ -1,0 +1,102 @@
+package spidercore
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+)
+
+type Handler struct {
+	store       Store
+	currentUser func(*http.Request) (int64, bool)
+}
+type Option func(*Handler)
+
+func WithCurrentUser(fn func(*http.Request) (int64, bool)) Option {
+	return func(h *Handler) { h.currentUser = fn }
+}
+func NewHandler(store Store, options ...Option) Handler {
+	h := Handler{store: store}
+	for _, option := range options {
+		option(&h)
+	}
+	return h
+}
+
+func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /spider/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/#spider", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("GET /spider/api/tasks/", h.list)
+	mux.HandleFunc("POST /spider/api/tasks/", h.create)
+	mux.HandleFunc("GET /spider/api/tasks/{id}/", h.detail)
+	mux.HandleFunc("POST /spider/api/tasks/{id}/action/", h.action)
+}
+func (h Handler) list(w http.ResponseWriter, r *http.Request) {
+	items, err := h.store.List(r.Context())
+	if err != nil {
+		reply(w, 1, "获取采集任务失败", []Task{})
+		return
+	}
+	reply(w, 0, "", items)
+}
+func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		reply(w, 1, "任务参数错误", nil)
+		return
+	}
+	item, err := h.store.Get(r.Context(), id)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "", item)
+}
+func (h Handler) create(w http.ResponseWriter, r *http.Request) {
+	var input TaskInput
+	if json.NewDecoder(r.Body).Decode(&input) != nil || ValidTaskInput(input) != nil {
+		reply(w, 1, "采集任务参数无效", nil)
+		return
+	}
+	item, err := h.store.Create(r.Context(), input, h.actor(r))
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "采集任务已创建", item)
+}
+func (h Handler) action(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	var body struct {
+		Action string `json:"action"`
+	}
+	if !ok || json.NewDecoder(r.Body).Decode(&body) != nil || body.Action == "" {
+		reply(w, 1, "任务操作参数无效", nil)
+		return
+	}
+	item, err := h.store.Action(r.Context(), id, body.Action, h.actor(r))
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "采集任务状态已更新", item)
+}
+func (h Handler) actor(r *http.Request) int64 {
+	if h.currentUser == nil {
+		return 0
+	}
+	id, ok := h.currentUser(r)
+	if !ok {
+		return 0
+	}
+	return id
+}
+func pathID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+func reply(w http.ResponseWriter, code int, message string, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "msg": message, "data": data})
+}
