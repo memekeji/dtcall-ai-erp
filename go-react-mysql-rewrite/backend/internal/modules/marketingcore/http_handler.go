@@ -24,6 +24,9 @@ func NewHandler(store Store, options ...Option) Handler {
 	return h
 }
 func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /marketing/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/#marketing", http.StatusTemporaryRedirect)
+	})
 	mux.HandleFunc("GET /marketing/api/dashboard/", h.dashboard)
 	mux.HandleFunc("GET /marketing/api/credentials/", h.credentials)
 	mux.HandleFunc("POST /marketing/api/credentials/", h.createCredential)

@@ -53,3 +53,15 @@ func TestPayrollLegacyRoutes(t *testing.T) {
 		t.Fatal(store.paid)
 	}
 }
+
+func TestPayrollLegacyPagesRedirectToReactWorkspace(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	for _, path := range []string{"/payroll/", "/payroll/periods/", "/payroll/payslips/"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#payroll" {
+			t.Fatalf("%s: unexpected redirect: %d %q", path, response.Code, response.Header().Get("Location"))
+		}
+	}
+}

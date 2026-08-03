@@ -8,6 +8,12 @@ import (
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
+	redirectPage := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/#payroll", http.StatusTemporaryRedirect)
+	}
+	mux.HandleFunc("GET /payroll/", redirectPage)
+	mux.HandleFunc("GET /payroll/periods/", redirectPage)
+	mux.HandleFunc("GET /payroll/payslips/", redirectPage)
 	mux.HandleFunc("GET /payroll/periods/data/", h.periods)
 	mux.HandleFunc("POST /payroll/periods/", h.periodRoutes)
 	mux.HandleFunc("GET /payroll/payslips/data/", h.payslips)

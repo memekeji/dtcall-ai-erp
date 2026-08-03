@@ -57,3 +57,13 @@ func TestHandlerServesCredentialCampaignAndActionEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestHandlerRedirectsLegacyMarketingPage(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/marketing/", nil))
+	if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#marketing" {
+		t.Fatalf("unexpected redirect: %d %q", response.Code, response.Header().Get("Location"))
+	}
+}
