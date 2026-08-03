@@ -90,7 +90,7 @@ func (s MySQLStore) CopySOP(ctx context.Context, id int64) (int64, error) {
 	}
 	v.Code = fmt.Sprintf("%s-%d", base, count+1)
 	v.Name += "-副本"
-	result, err := tx.ExecContext(ctx, `INSERT INTO production_sop(name,code,procedure_id,version,content,safety_requirements,quality_standards,tools_required,file_path,status,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))`, v.Name, v.Code, v.ProcedureID, v.Version, v.Content, v.SafetyRequirements, v.QualityStandards, v.ToolsRequired, v.FilePath, false)
+	result, err := tx.ExecContext(ctx, `INSERT INTO production_sop(name,code,procedure_id,version,content,safety_requirements,quality_standards,tools_required,file_path,status,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))`, v.Name, v.Code, v.ProcedureID, v.Version, v.Content, v.SafetyRequirements, v.QualityStandards, v.ToolsRequired, v.FilePath, true)
 	if err != nil {
 		_ = tx.Rollback()
 		return 0, err

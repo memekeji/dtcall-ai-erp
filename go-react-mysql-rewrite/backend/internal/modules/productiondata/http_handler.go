@@ -121,12 +121,23 @@ func parseCollection(r *http.Request) (CollectionInput, bool) {
 		return v, false
 	}
 	if v.CollectTime != "" {
-		if _, err := time.Parse(time.RFC3339, v.CollectTime); err != nil {
+		normalized, ok := normalizeCollectTime(v.CollectTime)
+		if !ok {
 			return v, false
 		}
+		v.CollectTime = normalized
 	}
 	v.IsNormal = (v.StandardMin == nil || v.ParameterValue >= *v.StandardMin) && (v.StandardMax == nil || v.ParameterValue <= *v.StandardMax)
 	return v, true
+}
+func normalizeCollectTime(value string) (string, bool) {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
+		parsed, err := time.ParseInLocation(layout, value, time.Local)
+		if err == nil {
+			return parsed.Format("2006-01-02 15:04:05"), true
+		}
+	}
+	return "", false
 }
 func parseSOP(r *http.Request) (SOPInput, bool) {
 	var v SOPInput

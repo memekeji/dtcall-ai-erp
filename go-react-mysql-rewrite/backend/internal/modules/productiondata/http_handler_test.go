@@ -61,6 +61,18 @@ func TestHandlerRejectsCollectionWithoutTask(t *testing.T) {
 	}
 }
 
+func TestHandlerAcceptsDatetimeLocalCollectionTime(t *testing.T) {
+	store := &handlerTestStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	body := `{"task_id":7,"equipment_id":8,"parameter_name":"温度","parameter_value":88.5,"unit":"℃","collect_time":"2026-08-03T13:10"}`
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/production/api/data/", strings.NewReader(body)))
+	if recorder.Code != http.StatusOK || store.collection.CollectTime != "2026-08-03 13:10:00" {
+		t.Fatal(recorder.Code, recorder.Body.String(), store.collection.CollectTime)
+	}
+}
+
 func TestHandlerCopiesSOP(t *testing.T) {
 	store := &handlerTestStore{}
 	mux := http.NewServeMux()
