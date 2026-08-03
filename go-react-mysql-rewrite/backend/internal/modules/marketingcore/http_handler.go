@@ -1,0 +1,146 @@
+package marketingcore
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+type Handler struct {
+	store       Store
+	currentUser func(*http.Request) (int64, bool)
+}
+type Option func(*Handler)
+
+func WithCurrentUser(fn func(*http.Request) (int64, bool)) Option {
+	return func(h *Handler) { h.currentUser = fn }
+}
+func NewHandler(store Store, options ...Option) Handler {
+	h := Handler{store: store}
+	for _, option := range options {
+		option(&h)
+	}
+	return h
+}
+func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /marketing/api/dashboard/", h.dashboard)
+	mux.HandleFunc("GET /marketing/api/credentials/", h.credentials)
+	mux.HandleFunc("POST /marketing/api/credentials/", h.createCredential)
+	mux.HandleFunc("POST /marketing/api/credentials/{id}/validate/", h.validateCredential)
+	mux.HandleFunc("POST /marketing/api/credentials/{id}/test-send/", h.testSend)
+	mux.HandleFunc("GET /marketing/api/campaigns/", h.campaigns)
+	mux.HandleFunc("POST /marketing/api/campaigns/", h.createCampaign)
+	mux.HandleFunc("POST /marketing/api/campaigns/{id}/action/", h.action)
+}
+func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	data, err := h.store.Dashboard(r.Context())
+	if err != nil {
+		reply(w, 1, "获取营销工作台失败", nil)
+		return
+	}
+	reply(w, 0, "", data)
+}
+func (h Handler) credentials(w http.ResponseWriter, r *http.Request) {
+	data, err := h.store.ListCredentials(r.Context())
+	if err != nil {
+		reply(w, 1, "获取渠道凭证失败", []Credential{})
+		return
+	}
+	reply(w, 0, "", data)
+}
+func (h Handler) createCredential(w http.ResponseWriter, r *http.Request) {
+	var input CredentialInput
+	if json.NewDecoder(r.Body).Decode(&input) != nil || !ValidCredentialInput(input) {
+		reply(w, 1, "渠道配置无效", nil)
+		return
+	}
+	data, err := h.store.CreateCredential(r.Context(), input, h.actor(r))
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "渠道配置已加密保存", data)
+}
+func (h Handler) validateCredential(w http.ResponseWriter, r *http.Request) {
+	id, ok := idFrom(r)
+	if !ok {
+		reply(w, 1, "渠道配置不存在", nil)
+		return
+	}
+	data, err := h.store.ValidateCredential(r.Context(), id)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "渠道验证完成", data)
+}
+func (h Handler) testSend(w http.ResponseWriter, r *http.Request) {
+	id, ok := idFrom(r)
+	var input TestSendInput
+	if !ok || json.NewDecoder(r.Body).Decode(&input) != nil || strings.TrimSpace(input.Recipient) == "" {
+		reply(w, 1, "测试发送参数无效", nil)
+		return
+	}
+	data, messageID, err := h.store.TestSend(r.Context(), id, input)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "真实测试发送已被服务商接受", map[string]any{"credential": data, "provider_message_id": messageID})
+}
+func (h Handler) campaigns(w http.ResponseWriter, r *http.Request) {
+	data, err := h.store.ListCampaigns(r.Context())
+	if err != nil {
+		reply(w, 1, "获取营销活动失败", []Campaign{})
+		return
+	}
+	reply(w, 0, "", data)
+}
+func (h Handler) createCampaign(w http.ResponseWriter, r *http.Request) {
+	var input CampaignInput
+	if json.NewDecoder(r.Body).Decode(&input) != nil || !ValidCampaignInput(input) {
+		reply(w, 1, "活动配置无效", nil)
+		return
+	}
+	data, err := h.store.CreateCampaign(r.Context(), input, h.actor(r))
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "活动已创建", data)
+}
+func (h Handler) action(w http.ResponseWriter, r *http.Request) {
+	id, ok := idFrom(r)
+	var body struct {
+		Action string `json:"action"`
+	}
+	if !ok || json.NewDecoder(r.Body).Decode(&body) != nil {
+		reply(w, 1, "活动操作无效", nil)
+		return
+	}
+	data, err := h.store.Action(r.Context(), id, strings.TrimSpace(body.Action), h.actor(r))
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "活动状态已更新", data)
+}
+func (h Handler) actor(r *http.Request) int64 {
+	if h.currentUser == nil {
+		return 0
+	}
+	id, ok := h.currentUser(r)
+	if !ok || id < 1 {
+		return 0
+	}
+	return id
+}
+func idFrom(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+func reply(w http.ResponseWriter, code int, msg string, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "msg": msg, "data": data})
+}
