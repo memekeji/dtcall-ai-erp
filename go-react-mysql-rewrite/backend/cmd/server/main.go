@@ -45,6 +45,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/messagecore"
 	"dtcall-rewrite/backend/internal/modules/oaschedule"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
+	"dtcall-rewrite/backend/internal/modules/payrollcore"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnote"
@@ -306,6 +307,10 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	payrollHandler := payrollcore.NewHandler(payrollcore.NewMySQLStore(mysqlDB), payrollcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	contractSupplierHandler := contractcore.NewHandler(
 		contractcore.NewMySQLStore(mysqlDB),
 		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -413,6 +418,7 @@ func main() {
 			httpserver.WithApprovalRequestHandler(approvalRequestHandler),
 			httpserver.WithApprovalProcessHandler(approvalProcessHandler),
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
+			httpserver.WithPayrollHandler(payrollHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithCRMCommercialHandler(crmCommercialHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),
