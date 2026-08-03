@@ -73,6 +73,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
+	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
@@ -311,6 +312,10 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}))
+	supplyForecastHandler := supplyforecast.NewHandler(supplyforecast.NewMySQLStore(mysqlDB), supplyforecast.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	contractSupplierHandler := contractcore.NewHandler(
 		contractcore.NewMySQLStore(mysqlDB),
 		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -419,6 +424,7 @@ func main() {
 			httpserver.WithApprovalProcessHandler(approvalProcessHandler),
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
 			httpserver.WithPayrollHandler(payrollHandler),
+			httpserver.WithSupplyForecastHandler(supplyForecastHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithCRMCommercialHandler(crmCommercialHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),

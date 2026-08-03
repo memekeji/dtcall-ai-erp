@@ -63,6 +63,7 @@ describe("App", () => {
 	["#crm-interactions", "客户互动记录"],
 	["#crm-commercial", "商机与报价"],
 	["#payroll", "薪酬管理"],
+	["#supply-forecast", "需求预测与备料评审"],
     ["#oa-schedules", "工作日程"],
     ["#inventory-categories", "库存类别"],
     ["#inventory-warehouses", "仓库管理"],
