@@ -31,7 +31,7 @@ func (s MySQLStore) ListContracts(ctx context.Context, filter ContractFilter) ([
 	items := []Contract{}
 	for rows.Next() {
 		var item Contract
-		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.CustomerID, &item.Customer, &item.CategoryID, &item.Types, &item.Cost, &item.SignTime, &item.StartTime, &item.EndTime, &item.TaxIncluded, &item.Tax, &item.Content, &item.Remark, &item.CheckStatus, &item.CreateTime); err != nil {
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.CustomerID, &item.Customer, &item.CategoryID, &item.Types, &item.Cost, &item.SignTime, &item.StartTime, &item.EndTime, &item.TaxIncluded, &item.Tax, &item.Content, &item.Remark, &item.CheckStatus, &item.ArchiveTime, &item.StopTime, &item.VoidTime, &item.CreateTime); err != nil {
 			return nil, 0, err
 		}
 		items = append(items, item)
@@ -63,6 +63,25 @@ func (s MySQLStore) DeleteContract(ctx context.Context, ids []int64) error {
 	return contractAffected(result, err)
 }
 
+func (s MySQLStore) TransitionContract(ctx context.Context, action ContractAction) error {
+	var query string
+	var args []any
+	switch action.Kind {
+	case "archive":
+		query, args = "UPDATE mimu_contract SET archive_time=UNIX_TIMESTAMP(),archive_uid=?,update_time=NOW(6) WHERE id=? AND delete_time=0", []any{action.ActorID, action.ID}
+	case "unarchive":
+		query, args = "UPDATE mimu_contract SET archive_time=0,archive_uid=0,update_time=NOW(6) WHERE id=? AND delete_time=0", []any{action.ID}
+	case "terminate":
+		query, args = "UPDATE mimu_contract SET stop_time=UNIX_TIMESTAMP(),stop_uid=?,stop_remark=?,update_time=NOW(6) WHERE id=? AND delete_time=0 AND stop_time=0", []any{action.ActorID, action.Remark, action.ID}
+	case "cancel":
+		query, args = "UPDATE mimu_contract SET void_time=UNIX_TIMESTAMP(),void_uid=?,void_remark=?,update_time=NOW(6) WHERE id=? AND delete_time=0 AND void_time=0", []any{action.ActorID, action.Remark, action.ID}
+	default:
+		return ErrNotFound
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
+	return contractAffected(result, err)
+}
+
 func contractAffected(result sql.Result, err error) error {
 	if err != nil {
 		return err
@@ -74,6 +93,7 @@ func contractAffected(result sql.Result, err error) error {
 	return nil
 }
 
-const contractSelect = "SELECT id,code,name,customer_id,customer,cate_id,types,CAST(cost AS CHAR),CASE WHEN sign_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(sign_time),'%Y-%m-%d') ELSE '' END,CASE WHEN start_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(start_time),'%Y-%m-%d') ELSE '' END,CASE WHEN end_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(end_time),'%Y-%m-%d') ELSE '' END,is_tax,CAST(tax AS CHAR),content,remark,check_status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') FROM mimu_contract"
+const contractSelect = "SELECT id,code,name,customer_id,customer,cate_id,types,CAST(cost AS CHAR),CASE WHEN sign_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(sign_time),'%Y-%m-%d') ELSE '' END,CASE WHEN start_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(start_time),'%Y-%m-%d') ELSE '' END,CASE WHEN end_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(end_time),'%Y-%m-%d') ELSE '' END,is_tax,CAST(tax AS CHAR),content,remark,check_status,archive_time,stop_time,void_time,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') FROM mimu_contract"
 
 var _ ContractStore = MySQLStore{}
+var _ ContractLifecycleStore = MySQLStore{}

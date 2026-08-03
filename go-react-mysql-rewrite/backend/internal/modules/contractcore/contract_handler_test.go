@@ -15,6 +15,12 @@ type fakeContractStore struct {
 	filter             ContractFilter
 	created, updated   ContractInput
 	updatedID, deleted int64
+	action             ContractAction
+}
+
+func (s *fakeContractStore) TransitionContract(_ context.Context, action ContractAction) error {
+	s.action = action
+	return nil
 }
 
 func (s *fakeContractStore) ListContracts(_ context.Context, filter ContractFilter) ([]Contract, int, error) {
@@ -79,5 +85,26 @@ func TestContractRoutesRequireCoreFields(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/contract/sales/add/", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "请填写合同必填信息") {
 		t.Fatalf("unexpected validation: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestContractRoutesChangeLifecycleState(t *testing.T) {
+	store := &fakeContractStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/contract/terminate/action/", strings.NewReader(`{"id":4,"remark":"客户取消项目"}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || store.action.ID != 4 || store.action.Kind != "terminate" || store.action.Remark != "客户取消项目" || !strings.Contains(response.Body.String(), "终止成功") {
+		t.Fatalf("unexpected lifecycle response: %d %s %#v", response.Code, response.Body.String(), store.action)
+	}
+
+	response = httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/contract/archive/unarchive/", strings.NewReader(`{"id":4}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(response, request)
+	if store.action.Kind != "unarchive" || !strings.Contains(response.Body.String(), "取消归档成功") {
+		t.Fatalf("unexpected unarchive response: %s %#v", response.Body.String(), store.action)
 	}
 }

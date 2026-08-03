@@ -15,6 +15,9 @@ func (h Handler) Register(m *http.ServeMux) {
 	if h.contracts != nil {
 		h.registerContracts(m)
 	}
+	if h.lifecycle != nil {
+		h.registerLifecycle(m)
+	}
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	x, n, e := h.store.List(r.Context(), strings.TrimSpace(r.URL.Query().Get("search")))

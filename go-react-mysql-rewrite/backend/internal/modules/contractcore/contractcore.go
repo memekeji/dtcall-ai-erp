@@ -38,6 +38,9 @@ type Contract struct {
 	Content     string `json:"content"`
 	Remark      string `json:"remark"`
 	CheckStatus int64  `json:"check_status"`
+	ArchiveTime int64  `json:"archive_time"`
+	StopTime    int64  `json:"stop_time"`
+	VoidTime    int64  `json:"void_time"`
 	CreateTime  string `json:"create_time"`
 }
 type ContractInput struct {
@@ -59,15 +62,28 @@ type ContractStore interface {
 	UpdateContract(context.Context, int64, ContractInput) error
 	DeleteContract(context.Context, []int64) error
 }
+type ContractAction struct {
+	ID, ActorID int64
+	Kind        string
+	Remark      string
+}
+type ContractLifecycleStore interface {
+	TransitionContract(context.Context, ContractAction) error
+}
 type Handler struct {
-	store     Store
-	contracts ContractStore
+	store       Store
+	contracts   ContractStore
+	lifecycle   ContractLifecycleStore
+	currentUser func(*http.Request) (int64, bool)
 }
 
 func NewHandler(s Store) Handler {
 	h := Handler{store: s}
 	if contracts, ok := s.(ContractStore); ok {
 		h.contracts = contracts
+	}
+	if lifecycle, ok := s.(ContractLifecycleStore); ok {
+		h.lifecycle = lifecycle
 	}
 	return h
 }
