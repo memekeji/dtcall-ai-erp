@@ -40,6 +40,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/legacyproduction"
+	"dtcall-rewrite/backend/internal/modules/marketingcore"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
@@ -316,6 +317,10 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}))
+	marketingHandler := marketingcore.NewHandler(marketingcore.NewMySQLStore(mysqlDB), marketingcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	contractSupplierHandler := contractcore.NewHandler(
 		contractcore.NewMySQLStore(mysqlDB),
 		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -425,6 +430,7 @@ func main() {
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
 			httpserver.WithPayrollHandler(payrollHandler),
 			httpserver.WithSupplyForecastHandler(supplyForecastHandler),
+			httpserver.WithMarketingHandler(marketingHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithCRMCommercialHandler(crmCommercialHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),

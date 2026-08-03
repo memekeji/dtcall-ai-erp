@@ -34,6 +34,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
 	"dtcall-rewrite/backend/internal/modules/legacyproduction"
+	"dtcall-rewrite/backend/internal/modules/marketingcore"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
@@ -144,6 +145,7 @@ type routerOptions struct {
 	financeExpenseHandler                 *financecore.Handler
 	payrollHandler                        *payrollcore.Handler
 	supplyForecastHandler                 *supplyforecast.Handler
+	marketingHandler                      *marketingcore.Handler
 	contractSupplierHandler               *contractcore.Handler
 	crmCommercialHandler                  *crmcommercial.Handler
 	inventoryLocationHandler              *inventorylocation.Handler
@@ -354,6 +356,9 @@ func WithPayrollHandler(handler payrollcore.Handler) RouterOption {
 }
 func WithSupplyForecastHandler(handler supplyforecast.Handler) RouterOption {
 	return func(options *routerOptions) { options.supplyForecastHandler = &handler }
+}
+func WithMarketingHandler(handler marketingcore.Handler) RouterOption {
+	return func(options *routerOptions) { options.marketingHandler = &handler }
 }
 func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.contractSupplierHandler = &handler }
@@ -601,6 +606,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.supplyForecastHandler != nil {
 		options.supplyForecastHandler.Register(mux)
+	}
+	if options.marketingHandler != nil {
+		options.marketingHandler.Register(mux)
 	}
 	if options.contractSupplierHandler != nil {
 		options.contractSupplierHandler.Register(mux)
