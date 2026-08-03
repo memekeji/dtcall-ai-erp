@@ -130,7 +130,7 @@ func (s MySQLStore) History(ctx context.Context, equipmentID int64, filter Histo
 		args = append(args, filter.EndTime)
 	}
 	args = append(args, filter.Limit)
-	rows, err := s.db.QueryContext(ctx, "SELECT metric_name,metric_value,metric_unit,DATE_FORMAT(timestamp,'%Y-%m-%dT%H:%i:%s'),quality FROM production_equipment_data_point"+where+" ORDER BY timestamp DESC LIMIT ?", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT metric_name,metric_value,metric_unit,DATE_FORMAT(timestamp,'%Y-%m-%dT%H:%i:%s'),quality FROM production_data_point"+where+" ORDER BY timestamp DESC LIMIT ?", args...)
 	if err != nil {
 		return nil, err
 	}
