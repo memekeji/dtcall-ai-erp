@@ -1,0 +1,239 @@
+package hrbp
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+type Handler struct {
+	store       Store
+	notifier    Notifier
+	aiService   AIService
+	currentUser func(*http.Request) (int64, bool)
+}
+type Option func(*Handler)
+
+func WithNotifier(notifier Notifier) Option  { return func(h *Handler) { h.notifier = notifier } }
+func WithAIService(service AIService) Option { return func(h *Handler) { h.aiService = service } }
+func WithCurrentUser(fn func(*http.Request) (int64, bool)) Option {
+	return func(h *Handler) { h.currentUser = fn }
+}
+func NewHandler(store Store, options ...Option) Handler {
+	h := Handler{store: store}
+	for _, option := range options {
+		option(&h)
+	}
+	return h
+}
+
+func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /hrbp/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/#hrbp", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("GET /hrbp/api/dashboard/", h.dashboard)
+	mux.HandleFunc("GET /hrbp/api/positions/", h.positions)
+	mux.HandleFunc("POST /hrbp/api/positions/", h.createPosition)
+	mux.HandleFunc("GET /hrbp/api/pipelines/", h.pipelines)
+	mux.HandleFunc("POST /hrbp/api/candidates/", h.createCandidate)
+	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/review/", h.review)
+	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/advance/", h.advance)
+	mux.HandleFunc("GET /hrbp/api/interviews/", h.interviews)
+	mux.HandleFunc("POST /hrbp/api/interviews/", h.createInterview)
+	mux.HandleFunc("POST /hrbp/api/interviews/{id}/notify/", h.notifyInterview)
+	mux.HandleFunc("POST /hrbp/api/resumes/{id}/analyze/", h.analyzeResume)
+	mux.HandleFunc("GET /hrbp/api/exams/", h.exams)
+	mux.HandleFunc("POST /hrbp/api/exams/", h.createExam)
+	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", h.assignExam)
+	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/review/", h.reviewExam)
+	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/ai-grade/", h.gradeExam)
+	mux.HandleFunc("GET /hrbp/api/onboarding/", h.onboarding)
+	mux.HandleFunc("POST /hrbp/api/onboarding/", h.saveOnboarding)
+}
+func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.Dashboard(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) positions(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListPositions(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) createPosition(w http.ResponseWriter, r *http.Request) {
+	var input PositionInput
+	if decode(r, &input) != nil || !ValidPositionInput(input) {
+		fail(w, "岗位信息无效")
+		return
+	}
+	value, err := h.store.CreatePosition(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) pipelines(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListPipelines(r.Context(), strings.TrimSpace(r.URL.Query().Get("stage")))
+	reply(w, value, err)
+}
+func (h Handler) createCandidate(w http.ResponseWriter, r *http.Request) {
+	var input CandidateInput
+	if decode(r, &input) != nil || !ValidCandidateInput(input) {
+		fail(w, "候选人简历信息无效")
+		return
+	}
+	value, err := h.store.CreateCandidate(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) review(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action  string `json:"action"`
+		Comment string `json:"comment"`
+	}
+	if decode(r, &body) != nil {
+		fail(w, "审批参数无效")
+		return
+	}
+	value, err := h.store.ReviewPipeline(r.Context(), id(r), strings.TrimSpace(body.Action), body.Comment, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) advance(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		TargetStage string `json:"target_stage"`
+	}
+	if decode(r, &body) != nil || body.TargetStage == "" {
+		fail(w, "推进阶段无效")
+		return
+	}
+	value, err := h.store.AdvancePipeline(r.Context(), id(r), body.TargetStage, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) interviews(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListInterviews(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) createInterview(w http.ResponseWriter, r *http.Request) {
+	var input InterviewInput
+	if decode(r, &input) != nil || !ValidInterviewInput(input) {
+		fail(w, "面试通知信息无效")
+		return
+	}
+	value, err := h.store.CreateInterview(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) notifyInterview(w http.ResponseWriter, r *http.Request) {
+	if h.notifier == nil {
+		fail(w, "通知发送服务未配置，未发送任何消息")
+		return
+	}
+	interview, err := h.store.MarkInterviewSent(r.Context(), id(r), "")
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	externalID, err := h.notifier.Send(r.Context(), Notification{InterviewID: interview.ID, PipelineID: interview.PipelineID, Recipient: interview.ContactInfo, Channel: interview.NotificationType, Subject: "面试邀请", Body: interview.Message})
+	if err != nil {
+		fail(w, err.Error())
+		return
+	}
+	value, err := h.store.MarkInterviewSent(r.Context(), interview.ID, externalID)
+	reply(w, value, err)
+}
+func (h Handler) analyzeResume(w http.ResponseWriter, r *http.Request) {
+	if h.aiService == nil {
+		fail(w, "AI服务未配置，未生成简历分析结果")
+		return
+	}
+	value, err := h.aiService.AnalyzeResume(r.Context(), id(r))
+	reply(w, value, err)
+}
+func (h Handler) exams(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListExams(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) createExam(w http.ResponseWriter, r *http.Request) {
+	var input ExamInput
+	if decode(r, &input) != nil || !ValidExamInput(input) {
+		fail(w, "在线考核信息无效")
+		return
+	}
+	value, err := h.store.CreateExam(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) assignExam(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PipelineID int64 `json:"pipeline_id"`
+	}
+	if decode(r, &body) != nil || body.PipelineID < 1 {
+		fail(w, "候选人流程无效")
+		return
+	}
+	value, err := h.store.AssignExam(r.Context(), id(r), body.PipelineID, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) reviewExam(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action     string `json:"action"`
+		HRScore    string `json:"hr_score"`
+		HRFeedback string `json:"hr_feedback"`
+	}
+	if decode(r, &body) != nil || (body.Action != "pass" && body.Action != "fail" && body.Action != "adjust") {
+		fail(w, "考核审批参数无效")
+		return
+	}
+	value, err := h.store.ReviewCandidateExam(r.Context(), id(r), body.Action, body.HRScore, body.HRFeedback, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) gradeExam(w http.ResponseWriter, r *http.Request) {
+	if h.aiService == nil {
+		fail(w, "AI服务未配置，未生成考核评分")
+		return
+	}
+	value, err := h.aiService.GradeCandidateExam(r.Context(), id(r))
+	reply(w, value, err)
+}
+func (h Handler) onboarding(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListOnboarding(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) saveOnboarding(w http.ResponseWriter, r *http.Request) {
+	var input OnboardingInput
+	if decode(r, &input) != nil || input.PipelineID < 1 {
+		fail(w, "入职信息无效")
+		return
+	}
+	value, err := h.store.SaveOnboarding(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) actor(r *http.Request) int64 {
+	if h.currentUser == nil {
+		return 0
+	}
+	id, ok := h.currentUser(r)
+	if !ok || id < 1 {
+		return 0
+	}
+	return id
+}
+func decode(r *http.Request, v any) error { return json.NewDecoder(r.Body).Decode(v) }
+func id(r *http.Request) int64 {
+	value, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || value < 1 {
+		return 0
+	}
+	return value
+}
+func reply(w http.ResponseWriter, value any, err error) {
+	if err != nil {
+		fail(w, err.Error())
+		return
+	}
+	output(w, map[string]any{"code": 0, "data": value})
+}
+func fail(w http.ResponseWriter, message string) {
+	if message == "" {
+		message = errors.New("操作失败").Error()
+	}
+	output(w, map[string]any{"code": 1, "msg": message})
+}
+func output(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(value)
+}
