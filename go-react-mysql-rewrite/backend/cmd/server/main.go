@@ -27,6 +27,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/hrbp"
 	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
@@ -326,6 +327,10 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}))
+	hrbpHandler := hrbp.NewHandler(hrbp.NewMySQLStore(mysqlDB), hrbp.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	contractSupplierHandler := contractcore.NewHandler(
 		contractcore.NewMySQLStore(mysqlDB),
 		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
@@ -437,6 +442,7 @@ func main() {
 			httpserver.WithSupplyForecastHandler(supplyForecastHandler),
 			httpserver.WithMarketingHandler(marketingHandler),
 			httpserver.WithSpiderHandler(spiderHandler),
+			httpserver.WithHRBPHandler(hrbpHandler),
 			httpserver.WithContractSupplierHandler(contractSupplierHandler),
 			httpserver.WithCRMCommercialHandler(crmCommercialHandler),
 			httpserver.WithInventoryLocationHandler(inventoryLocationHandler),

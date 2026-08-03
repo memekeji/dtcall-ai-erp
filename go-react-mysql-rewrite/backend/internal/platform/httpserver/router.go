@@ -21,6 +21,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/enterprise"
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
+	"dtcall-rewrite/backend/internal/modules/hrbp"
 	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
@@ -148,6 +149,7 @@ type routerOptions struct {
 	supplyForecastHandler                 *supplyforecast.Handler
 	marketingHandler                      *marketingcore.Handler
 	spiderHandler                         *spidercore.Handler
+	hrbpHandler                           *hrbp.Handler
 	contractSupplierHandler               *contractcore.Handler
 	crmCommercialHandler                  *crmcommercial.Handler
 	inventoryLocationHandler              *inventorylocation.Handler
@@ -364,6 +366,9 @@ func WithMarketingHandler(handler marketingcore.Handler) RouterOption {
 }
 func WithSpiderHandler(handler spidercore.Handler) RouterOption {
 	return func(options *routerOptions) { options.spiderHandler = &handler }
+}
+func WithHRBPHandler(handler hrbp.Handler) RouterOption {
+	return func(options *routerOptions) { options.hrbpHandler = &handler }
 }
 func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.contractSupplierHandler = &handler }
@@ -617,6 +622,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.spiderHandler != nil {
 		options.spiderHandler.Register(mux)
+	}
+	if options.hrbpHandler != nil {
+		options.hrbpHandler.Register(mux)
 	}
 	if options.contractSupplierHandler != nil {
 		options.contractSupplierHandler.Register(mux)
