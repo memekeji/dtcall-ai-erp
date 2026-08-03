@@ -76,6 +76,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/spidercore"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
+	"dtcall-rewrite/backend/internal/modules/supplychaincore"
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
@@ -319,6 +320,10 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}))
+	supplyChainHandler := supplychaincore.NewHandler(supplychaincore.NewMySQLStore(mysqlDB), supplychaincore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	marketingHandler := marketingcore.NewHandler(marketingcore.NewMySQLStore(mysqlDB), marketingcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
@@ -440,6 +445,7 @@ func main() {
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
 			httpserver.WithPayrollHandler(payrollHandler),
 			httpserver.WithSupplyForecastHandler(supplyForecastHandler),
+			httpserver.WithSupplyChainHandler(supplyChainHandler),
 			httpserver.WithMarketingHandler(marketingHandler),
 			httpserver.WithSpiderHandler(spiderHandler),
 			httpserver.WithHRBPHandler(hrbpHandler),

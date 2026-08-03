@@ -70,6 +70,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/spidercore"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
+	"dtcall-rewrite/backend/internal/modules/supplychaincore"
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
@@ -147,6 +148,7 @@ type routerOptions struct {
 	financeExpenseHandler                 *financecore.Handler
 	payrollHandler                        *payrollcore.Handler
 	supplyForecastHandler                 *supplyforecast.Handler
+	supplyChainHandler                    *supplychaincore.Handler
 	marketingHandler                      *marketingcore.Handler
 	spiderHandler                         *spidercore.Handler
 	hrbpHandler                           *hrbp.Handler
@@ -360,6 +362,9 @@ func WithPayrollHandler(handler payrollcore.Handler) RouterOption {
 }
 func WithSupplyForecastHandler(handler supplyforecast.Handler) RouterOption {
 	return func(options *routerOptions) { options.supplyForecastHandler = &handler }
+}
+func WithSupplyChainHandler(handler supplychaincore.Handler) RouterOption {
+	return func(options *routerOptions) { options.supplyChainHandler = &handler }
 }
 func WithMarketingHandler(handler marketingcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.marketingHandler = &handler }
@@ -616,6 +621,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.supplyForecastHandler != nil {
 		options.supplyForecastHandler.Register(mux)
+	}
+	if options.supplyChainHandler != nil {
+		options.supplyChainHandler.Register(mux)
 	}
 	if options.marketingHandler != nil {
 		options.marketingHandler.Register(mux)
