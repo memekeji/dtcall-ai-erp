@@ -1511,10 +1511,15 @@ def update_execute_api(request):
 def update_import_package_api(request):
     """Import an offline ZIP package from a local path or uploaded file for update."""
     import json as _json
-    from apps.system.version_service import perform_offline_import, save_uploaded_package
 
     zip_path = None
     uploaded_from = None
+
+    try:
+        from apps.system.version_service import perform_offline_import, save_uploaded_package
+    except Exception as e:
+        logger.exception('offline update service import failed')
+        return JsonResponse({'success': False, 'error': f'离线更新服务未正确加载，请重启服务后重试: {e}'}, status=500)
 
     upload_file = request.FILES.get('package')
     if upload_file is not None:
