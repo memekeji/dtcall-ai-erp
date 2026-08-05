@@ -454,6 +454,13 @@ function token() {
   return localStorage.getItem('dt-site-admin-token') || ''
 }
 
+function expireAdminSession(message: string) {
+  localStorage.removeItem('dt-site-admin-token')
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('dt-site-admin-auth-expired', { detail: message }))
+  }
+}
+
 async function requestData<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -473,14 +480,23 @@ async function requestData<T>(path: string, init: RequestInit = {}): Promise<T> 
 
 async function readApiResponse<T>(response: Response): Promise<ApiResponse<T>> {
   const text = await response.text()
+  let payload: ApiResponse<T>
   try {
-    return JSON.parse(text) as ApiResponse<T>
+    payload = JSON.parse(text) as ApiResponse<T>
   } catch {
     if (response.status === 401 || response.status === 403) {
-      throw new Error('登录状态已失效或当前账号没有权限，请重新登录后重试。')
+      const message = response.status === 401 ? '登录状态已失效，请重新登录后重试。' : '当前账号没有权限执行此操作。'
+      if (response.status === 401) expireAdminSession(message)
+      throw new Error(message)
     }
     throw new Error(`服务返回了非 JSON 响应（HTTP ${response.status}），请检查官网服务和反向代理配置。`)
   }
+  if (response.status === 401 || payload.code === 401) {
+    const message = payload.message || '登录状态已失效，请重新登录后重试。'
+    expireAdminSession(message)
+    throw new Error(message)
+  }
+  return payload
 }
 
 function emptySEO(): SEO {

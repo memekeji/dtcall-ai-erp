@@ -73,6 +73,17 @@ export function AdminApp() {
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
+    const handleAuthExpired = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail || '登录状态已失效，请重新登录。'
+      setData(initialData)
+      setLogged(false)
+      setNotice(message)
+    }
+    window.addEventListener('dt-site-admin-auth-expired', handleAuthExpired)
+    return () => window.removeEventListener('dt-site-admin-auth-expired', handleAuthExpired)
+  }, [])
+
+  useEffect(() => {
     if (!logged) return
     void loadAll()
   }, [logged])

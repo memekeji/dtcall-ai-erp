@@ -122,6 +122,24 @@ test('版本发布可上传并关联可下载的更新包', async ({ page }) => 
   await expect(page.locator('input[value="2048"]')).toBeVisible()
 })
 
+test('管理会话失效后自动返回登录页', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'expired-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    await route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 401, message: '请先登录管理后台', data: null })
+    })
+  })
+
+  await page.goto('/admin')
+
+  await expect(page.getByRole('heading', { name: '官网运营控制台' })).toBeVisible()
+  await expect(page.getByLabel('账号')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveText('请先登录管理后台')
+  await expect(page.evaluate(() => localStorage.getItem('dt-site-admin-token'))).resolves.toBeNull()
+})
+
 function adminFixture(pathname: string): unknown {
   if (pathname.endsWith('/dashboard')) return { pageCount: 2, productCount: 1, solutionCount: 1, caseCount: 0, newsCount: 1, releaseCount: 1, leadCount: 2, seoScore: 82 }
   if (pathname.endsWith('/site')) return { name: 'DT', subtitle: '', slogan: '', description: '', logo: 'DT', domain: '', phone: '', email: '', address: '', icp: '', seo: {} }
