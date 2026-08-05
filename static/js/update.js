@@ -75,12 +75,7 @@
       method: 'GET',
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
       credentials: 'same-origin',
-    }).then(function (r) {
-      return r.json().then(function (data) {
-        if (!r.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + r.status));
-        return data;
-      });
-    });
+    }).then(readApiResponse);
   }
 
   function apiPost(url, body) {
@@ -93,17 +88,30 @@
       },
       credentials: 'same-origin',
       body: body ? JSON.stringify(body) : '{}',
-    }).then(function (r) {
-      return r.json().then(function (data) {
-        if (!r.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + r.status));
-        return data;
-      });
-    });
+    }).then(readApiResponse);
   }
 
   function getCsrfToken() {
     var match = document.cookie.match(/csrftoken=([^;]+)/);
-    return match ? match[1] : '';
+    if (match) return decodeURIComponent(match[1]);
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') || '' : '';
+  }
+
+  function readApiResponse(response) {
+    return response.text().then(function (text) {
+      var data;
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch (error) {
+        if (response.status === 401 || response.status === 403) {
+          throw new Error('登录状态已失效、CSRF 校验失败或当前账号没有更新权限，请刷新页面后重新登录。');
+        }
+        throw new Error('更新服务返回了非 JSON 响应（HTTP ' + response.status + '），请检查更新服务和反向代理配置。');
+      }
+      if (!response.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + response.status));
+      return data;
+    });
   }
 
   function injectOfflineImportButton() {
@@ -364,12 +372,7 @@
       },
       credentials: 'same-origin',
       body: formData,
-    }).then(function (r) {
-      return r.json().then(function (data) {
-        if (!r.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + r.status));
-        return data;
-      });
-    }).then(function (res) {
+    }).then(readApiResponse).then(function (res) {
       if (!res.success) throw new Error(res.error || '离线导入失败');
       updateProgress('离线升级完成，准备刷新...', 100);
       finishWithSuccess('离线升级成功，系统将在 3 秒后刷新。');

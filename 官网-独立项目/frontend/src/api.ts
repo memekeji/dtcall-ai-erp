@@ -463,12 +463,24 @@ async function requestData<T>(path: string, init: RequestInit = {}): Promise<T> 
       ...(token() ? { Authorization: `Bearer ${token()}` } : {})
     }
   })
-  const payload = (await response.json()) as ApiResponse<T>
+  const payload = await readApiResponse<T>(response)
   const successCode = payload.code === 0 || payload.code === 200 || (payload.code >= 200 && payload.code < 300)
   if (!response.ok || !successCode) {
     throw new Error(payload.message || '请求失败')
   }
   return payload.data
+}
+
+async function readApiResponse<T>(response: Response): Promise<ApiResponse<T>> {
+  const text = await response.text()
+  try {
+    return JSON.parse(text) as ApiResponse<T>
+  } catch {
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('登录状态已失效或当前账号没有权限，请重新登录后重试。')
+    }
+    throw new Error(`服务返回了非 JSON 响应（HTTP ${response.status}），请检查官网服务和反向代理配置。`)
+  }
 }
 
 function emptySEO(): SEO {
@@ -939,7 +951,7 @@ export const api = {
       form.set('channel', channel)
       form.set('platform', platform)
       const response = await fetch('/api/admin/releases/upload', { method: 'POST', headers: token() ? { Authorization: `Bearer ${token()}` } : {}, body: form })
-      const payload = (await response.json()) as ApiResponse<ReleasePackageUpload>
+      const payload = await readApiResponse<ReleasePackageUpload>(response)
       const successCode = payload.code === 0 || payload.code === 200 || (payload.code >= 200 && payload.code < 300)
       if (!response.ok || !successCode) throw new Error(payload.message || '上传更新包失败')
       return payload.data
