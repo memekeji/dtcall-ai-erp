@@ -141,7 +141,10 @@ def build_package(args: argparse.Namespace) -> Path:
         with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(stage.rglob('*')):
                 if path.is_file():
-                    archive.write(path, path.relative_to(stage).as_posix())
+                    archive_name = path.relative_to(stage).as_posix()
+                    archive.write(path, archive_name)
+                    mode = 0o100755 if archive_name.startswith('scripts/') else 0o100644
+                    archive.getinfo(archive_name).external_attr = mode << 16
 
     print(output)
     print(f'sha256={sha256(output)}')
