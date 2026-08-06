@@ -77,6 +77,14 @@ class DepartmentFormTests(TestCase):
         self.assertIn('id="departmentSubmitBtn"', body)
         self.assertIn('type="button"', body)
 
+    def test_department_form_scopes_status_validation_to_the_form(self):
+        response = self.client.get(reverse('department_add'))
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode('utf-8')
+        self.assertIn("var statusValue = $form.find('select[name=\"status\"]').val();", body)
+        self.assertNotIn("var statusValue = $('select[name=\"status\"]').val();", body)
+
     def test_department_list_uses_single_screen_workspace_layout(self):
         response = self.client.get(reverse('department_list'))
 
