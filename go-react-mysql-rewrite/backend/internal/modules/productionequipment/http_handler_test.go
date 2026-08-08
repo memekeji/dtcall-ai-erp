@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type testStore struct {
@@ -101,5 +102,49 @@ func TestHandlerKeepsPythonMonitoringPayloadNamesAlongsideLegacyData(t *testing.
 		if recorder.Code != http.StatusOK || !strings.Contains(body, `"data":`) || !strings.Contains(body, `"`+field+`":`) {
 			t.Fatalf("%s must include legacy data and Python %s payloads: %d %s", path, field, recorder.Code, body)
 		}
+	}
+}
+
+type streamRecorder struct {
+	*httptest.ResponseRecorder
+	flushed chan struct{}
+}
+
+func (r *streamRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	select {
+	case r.flushed <- struct{}{}:
+	default:
+	}
+}
+
+func TestHandlerStreamsEquipmentAndAlertChanges(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mux := http.NewServeMux()
+	NewHandler(&testStore{}, WithMonitorStreamInterval(time.Hour)).Register(mux)
+	recorder := &streamRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() {
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/production/api/monitor/stream/", nil).WithContext(ctx))
+		close(done)
+	}()
+	select {
+	case <-recorder.flushed:
+	case <-time.After(time.Second):
+		t.Fatal("monitor stream did not flush its initial snapshot")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("monitor stream did not stop after client cancellation")
+	}
+	body := recorder.Body.String()
+	if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("unexpected stream content type: %q", contentType)
+	}
+	if !strings.Contains(body, "event: equipment_update") || !strings.Contains(body, "EQ-WELD-01") || !strings.Contains(body, "event: alert_notification") || !strings.Contains(body, "1_offline") {
+		t.Fatalf("stream must publish source-compatible equipment and alert events: %s", body)
 	}
 }

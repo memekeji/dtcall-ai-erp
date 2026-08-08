@@ -2,23 +2,33 @@ package productionequipment
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Handler struct {
 	store       Store
 	currentUser func(*http.Request) (int64, bool)
+	streamEvery time.Duration
 }
 type HandlerOption func(*Handler)
 
 func WithCurrentUser(currentUser func(*http.Request) (int64, bool)) HandlerOption {
 	return func(handler *Handler) { handler.currentUser = currentUser }
 }
+func WithMonitorStreamInterval(interval time.Duration) HandlerOption {
+	return func(handler *Handler) {
+		if interval > 0 {
+			handler.streamEvery = interval
+		}
+	}
+}
 
 func NewHandler(s Store, opts ...HandlerOption) Handler {
-	handler := Handler{store: s}
+	handler := Handler{store: s, streamEvery: 5 * time.Second}
 	for _, option := range opts {
 		option(&handler)
 	}
@@ -30,6 +40,7 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("PUT /production/api/equipment/{id}/", h.update)
 	m.HandleFunc("DELETE /production/api/equipment/{id}/", h.delete)
 	m.HandleFunc("GET /production/api/monitor/realtime/", h.monitor)
+	m.HandleFunc("GET /production/api/monitor/stream/", h.stream)
 	m.HandleFunc("GET /production/api/monitor/status/{id}/", h.status)
 	m.HandleFunc("GET /production/api/monitor/data/{id}/", h.history)
 	m.HandleFunc("GET /production/api/monitor/oee/{id}/", h.oee)
@@ -37,6 +48,109 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /production/api/monitor/progress/{id}/", h.progress)
 	m.HandleFunc("GET /production/api/alert/", h.alerts)
 	m.HandleFunc("POST /production/api/alert/acknowledge/{id}/", h.acknowledge)
+}
+func (h Handler) stream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "当前响应不支持实时流", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	state := monitorStreamState{equipment: map[int64]string{}, alerts: map[string]string{}}
+	for {
+		changed, err := h.streamSnapshot(w, &state, r)
+		if err != nil {
+			return
+		}
+		if !changed {
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+		}
+		flusher.Flush()
+		if state.initialized {
+			break
+		}
+	}
+	ticker := time.NewTicker(h.streamEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			changed, err := h.streamSnapshot(w, &state, r)
+			if err != nil {
+				return
+			}
+			if !changed {
+				if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+					return
+				}
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+type monitorStreamState struct {
+	equipment   map[int64]string
+	alerts      map[string]string
+	initialized bool
+}
+
+func (h Handler) streamSnapshot(w http.ResponseWriter, state *monitorStreamState, r *http.Request) (bool, error) {
+	items, err := h.store.Monitor(r.Context())
+	if err != nil {
+		return false, writeSSE(w, "monitor_error", map[string]string{"message": "获取实时监控失败"})
+	}
+	changed := false
+	for _, item := range items {
+		payload := map[string]any{"equipment_id": item.Equipment.ID, "data": item, "timestamp": time.Now().Format(time.RFC3339)}
+		signature, err := json.Marshal(item)
+		if err != nil {
+			return false, err
+		}
+		if state.equipment[item.Equipment.ID] == string(signature) {
+			continue
+		}
+		if err := writeSSE(w, "equipment_update", payload); err != nil {
+			return false, err
+		}
+		state.equipment[item.Equipment.ID] = string(signature)
+		changed = true
+	}
+	alerts, err := h.store.Alerts(r.Context(), AlertFilter{})
+	if err != nil {
+		return false, writeSSE(w, "monitor_error", map[string]string{"message": "获取告警失败"})
+	}
+	for _, alert := range alerts {
+		signature, err := json.Marshal(alert)
+		if err != nil {
+			return false, err
+		}
+		if state.alerts[alert.ID] == string(signature) {
+			continue
+		}
+		if err := writeSSE(w, "alert_notification", alert); err != nil {
+			return false, err
+		}
+		state.alerts[alert.ID] = string(signature)
+		changed = true
+	}
+	state.initialized = true
+	return changed, nil
+}
+
+func writeSSE(w http.ResponseWriter, event string, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+	return err
 }
 func (h Handler) monitor(w http.ResponseWriter, r *http.Request) {
 	values, err := h.store.Monitor(r.Context())

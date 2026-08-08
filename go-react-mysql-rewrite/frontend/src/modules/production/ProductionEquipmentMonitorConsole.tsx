@@ -12,6 +12,13 @@ export function ProductionEquipmentMonitorConsole() {
   const [monitors, setMonitors] = useState<Monitor[]>([]); const [alerts, setAlerts] = useState<Alert[]>([]); const [error, setError] = useState(""); const [loading, setLoading] = useState(false); const [status, setStatus] = useState("all");
   const load = async () => { setLoading(true); try { const [monitorResponse, alertResponse] = await Promise.all([api<LegacyResponse<Monitor[]>>("/production/api/monitor/realtime/"), api<LegacyResponse<Alert[]>>("/production/api/alert/")]); if (monitorResponse.code !== 0 || alertResponse.code !== 0) throw new Error(); setMonitors(monitorResponse.data ?? []); setAlerts(alertResponse.data ?? []); setError(""); } catch { setError("设备监控数据加载失败"); } finally { setLoading(false); } };
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+	if (typeof EventSource === "undefined") return;
+    const stream = new EventSource("/production/api/monitor/stream/");
+    stream.addEventListener("equipment_update", (event) => { try { const payload = JSON.parse((event as MessageEvent).data) as { data?: Monitor }; const item = payload.data; if (!item) return; setMonitors((items) => upsert(items, item, (value) => value.equipment.id)); } catch {} });
+    stream.addEventListener("alert_notification", (event) => { try { const alert = JSON.parse((event as MessageEvent).data) as Alert; if (!alert.id) return; setAlerts((items) => upsert(items, alert, (value) => value.id)); setMonitors((items) => items.map((item) => item.equipment.id !== alert.equipment_id ? item : { ...item, alerts: upsert(item.alerts, alert, (value) => value.id) })); } catch {} });
+    return () => stream.close();
+  }, []);
   const acknowledge = async (alert: Alert) => { try { const response = await api<LegacyResponse<unknown>>(`/production/api/alert/acknowledge/${encodeURIComponent(alert.id)}/`, { method: "POST" }); if (response.code !== 0) throw new Error(); const update = (item: Alert) => item.id === alert.id ? { ...item, acknowledged: true } : item; setAlerts((items) => items.map(update)); setMonitors((items) => items.map((item) => ({ ...item, alerts: item.alerts.map(update) }))); } catch { setError("告警确认失败"); } };
   const displayed = useMemo(() => status === "all" ? monitors : monitors.filter((item) => String(item.equipment.status) === status), [monitors, status]);
   const active = alerts.filter((item) => !item.acknowledged); const bySeverity = (value: string) => alerts.filter((item) => item.severity === value).length;
@@ -23,3 +30,4 @@ function severity(value: string) { return ({ high: "高", medium: "中", low: "�
 function statusName(value: number) { return ({ 1: "正常", 2: "维修中", 3: "停用", 4: "报废" } as Record<number, string>)[value] || "未知"; }
 function detail(department?: string, owner?: string) { return department || owner ? `${department || "-"} / ${owner || "-"}` : "-"; }
 function metric(value?: DataPoint) { if (!value) return "暂无数据"; const name = value.metric_name || value.parameter_name || "-"; const metricValue = value.metric_value ?? value.parameter_value; const unit = value.metric_unit || value.unit || ""; return `${name}: ${metricValue ?? "-"}${unit ? ` ${unit}` : ""}`; }
+function upsert<T>(items: T[], value: T, key: (item: T) => string | number) { const index = items.findIndex((item) => key(item) === key(value)); return index < 0 ? [...items, value] : items.map((item, itemIndex) => itemIndex === index ? value : item); }
