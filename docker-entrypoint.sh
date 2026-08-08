@@ -8,7 +8,7 @@ fi
 exec gunicorn dtcall.asgi:application \
   --bind "${APP_HOST:-0.0.0.0}:${APP_PORT:-8000}" \
   --worker-class uvicorn.workers.UvicornWorker \
-  --workers "${GUNICORN_WORKERS:-2}" \
+  --workers "${GUNICORN_WORKERS:-4}" \
   --timeout "${GUNICORN_TIMEOUT:-120}" \
   --graceful-timeout "${GUNICORN_GRACEFUL_TIMEOUT:-30}" \
   --max-requests "${GUNICORN_MAX_REQUESTS:-2000}" \

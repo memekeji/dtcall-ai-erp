@@ -91,7 +91,7 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('exec "$@"', entrypoint)
         self.assertIn('exec gunicorn', entrypoint)
         self.assertIn('uvicorn.workers.UvicornWorker', entrypoint)
-        self.assertIn('GUNICORN_WORKERS:-2', entrypoint)
+        self.assertIn('GUNICORN_WORKERS:-4', entrypoint)
         self.assertIn('dtcall.asgi:application', entrypoint)
         self.assertNotIn('manage.py migrate', entrypoint)
         self.assertNotIn('||', entrypoint)
