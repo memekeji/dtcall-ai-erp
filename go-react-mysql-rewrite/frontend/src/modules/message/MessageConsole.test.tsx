@@ -37,4 +37,27 @@ describe("MessageConsole", () => {
     fireEvent.change(screen.getByLabelText("阅读状态"), { target: { value: "false" } });
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => String(path).includes("search=%E9%87%87%E8%B4%AD") && String(path).includes("category_type=approval") && String(path).includes("is_read=false"))).toBe(true));
   });
+
+  it("loads a conversation, marks it read and sends a collaboration message", async () => {
+    const fetchMock = vi.fn((path: string, options?: RequestInit) => {
+      if (path === "/message/conversations/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: [{ id: 7, conversation_type: "direct", name: "采购沟通", member_count: 2, unread_count: 1 }] }) });
+      if (path === "/message/conversations/7/messages/") {
+        if (options?.method === "POST") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: { id: 11, conversation: 7, content: "今天发货", message_type: "text", sender: { id: 9, name: "我" } } }) });
+        return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: [{ id: 10, conversation: 7, content: "请确认交期", message_type: "text", sender: { id: 2, name: "采购员" } }] }) });
+      }
+      if (path === "/message/conversations/7/read/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: { read_count: 1 } }) });
+      if (path.startsWith("/message/unread-count/")) return Promise.resolve({ ok: true, json: async () => ({ unread_count: 0 }) });
+      return Promise.resolve({ ok: true, json: async () => ({ count: 0, results: [] }) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MessageConsole />);
+    const conversationButton = await screen.findByRole("button", { name: "采购沟通 (1)" });
+    fireEvent.click(conversationButton);
+    expect(await screen.findByText("请确认交期")).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/message/conversations/7/read/", expect.objectContaining({ method: "POST" })));
+    fireEvent.change(screen.getByLabelText("会话消息"), { target: { value: "今天发货" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送会话消息" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/message/conversations/7/messages/", expect.objectContaining({ method: "POST" })));
+    expect(screen.getByText("今天发货")).toBeInTheDocument();
+  });
 });

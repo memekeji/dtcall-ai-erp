@@ -245,6 +245,19 @@ func (messageStore) List(context.Context, int64, messagecore.Filter) ([]messagec
 }
 func (messageStore) MarkRead(context.Context, int64, int64) error    { return nil }
 func (messageStore) UnreadCount(context.Context, int64) (int, error) { return 0, nil }
+func (messageStore) ListConversations(context.Context, int64) ([]messagecore.Conversation, error) {
+	return []messagecore.Conversation{}, nil
+}
+func (messageStore) CreateConversation(context.Context, int64, messagecore.ConversationInput) (messagecore.Conversation, error) {
+	return messagecore.Conversation{}, nil
+}
+func (messageStore) ListConversationMessages(context.Context, int64, int64) ([]messagecore.ConversationMessage, error) {
+	return []messagecore.ConversationMessage{}, nil
+}
+func (messageStore) SendConversationMessage(context.Context, int64, int64, messagecore.ConversationMessageInput) (messagecore.ConversationMessage, error) {
+	return messagecore.ConversationMessage{}, nil
+}
+func (messageStore) MarkConversationRead(context.Context, int64, int64) (int, error) { return 0, nil }
 
 type taskStore struct{}
 

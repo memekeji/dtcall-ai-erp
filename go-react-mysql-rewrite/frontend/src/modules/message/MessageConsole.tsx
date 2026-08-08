@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bell, Check, CircleAlert, MailOpen, RefreshCw, Search, Star } from "lucide-react";
-import { api } from "../../shared/api/client";
+import { api, type LegacyResponse } from "../../shared/api/client";
 
 type Category = { id: number; name: string; code: string; type: string; icon: string };
 type Sender = { id: number; username: string; name: string; avatar: string };
@@ -17,6 +17,8 @@ type Message = {
   action_url: string;
 };
 type ListResponse = { count: number; results: Message[] };
+type Conversation = { id: number; conversation_type: "direct" | "group"; name: string; member_count: number; unread_count: number; last_message_at?: string };
+type ConversationMessage = { id: number; conversation: number; content: string; message_type: string; sender: Sender | null; created_at?: string };
 type ReadFilter = "" | "true" | "false";
 
 const categoryTypes = [["announcement", "公告通知"], ["approval", "审批通知"], ["task", "任务通知"], ["system", "系统通知"], ["comment", "评论回复"]] as const;
@@ -32,6 +34,13 @@ export function MessageConsole() {
   const [starred, setStarred] = useState<ReadFilter>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationID, setActiveConversationID] = useState<number | null>(null);
+  const [conversationMessages, setConversationMessages] = useState<ConversationMessage[]>([]);
+  const [conversationContent, setConversationContent] = useState("");
+  const [conversationType, setConversationType] = useState<"direct" | "group">("direct");
+  const [conversationName, setConversationName] = useState("");
+  const [memberIDs, setMemberIDs] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -43,13 +52,15 @@ export function MessageConsole() {
     if (starred) params.set("is_starred", starred);
     try {
       const query = params.size ? `?${params}` : "";
-      const [list, unread] = await Promise.all([
+      const [list, unread, conversationResponse] = await Promise.all([
         api<ListResponse>(`/message/messages/${query}`),
         api<{ unread_count: number }>("/message/unread-count/"),
+        api<LegacyResponse<Conversation[]>>("/message/conversations/"),
       ]);
       setItems(list.results ?? []);
       setCount(list.count ?? 0);
       setUnreadCount(unread.unread_count ?? 0);
+	  if (conversationResponse.code === 0) setConversations(conversationResponse.data ?? []);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "消息数据加载失败");
     } finally {
@@ -58,6 +69,20 @@ export function MessageConsole() {
   }, [categoryType, readState, search, starred]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!activeConversationID) return;
+    const loadConversation = async () => {
+      try {
+        const response = await api<LegacyResponse<ConversationMessage[]>>(`/message/conversations/${activeConversationID}/messages/`);
+        if (response.code !== 0) throw new Error("会话消息加载失败");
+        setConversationMessages(response.data ?? []);
+        await api<LegacyResponse<{ read_count: number }>>(`/message/conversations/${activeConversationID}/read/`, { method: "POST" });
+        setConversations((current) => current.map((item) => item.id === activeConversationID ? { ...item, unread_count: 0 } : item));
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "会话消息加载失败"); }
+    };
+    void loadConversation();
+  }, [activeConversationID]);
 
   async function markRead(item: Message) {
     if (item.is_read) return;
@@ -68,6 +93,26 @@ export function MessageConsole() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "消息标记失败");
     }
+  }
+
+  async function createConversation() {
+    const members = memberIDs.split(",").map((value) => Number(value.trim())).filter((value) => Number.isInteger(value) && value > 0);
+    if (!members.length || (conversationType === "group" && !conversationName.trim())) { setError("请填写会话成员，群聊还需填写名称"); return; }
+    try {
+      const response = await api<LegacyResponse<Conversation>>("/message/conversations/", { method: "POST", body: JSON.stringify({ conversation_type: conversationType, name: conversationName.trim(), member_ids: members }) });
+      if (response.code !== 0 || !response.data) throw new Error("创建会话失败");
+      setConversations((current) => upsert(current, response.data!, (item) => item.id));
+      setActiveConversationID(response.data.id); setConversationName(""); setMemberIDs("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "创建会话失败"); }
+  }
+
+  async function sendConversationMessage() {
+    if (!activeConversationID || !conversationContent.trim()) return;
+    try {
+      const response = await api<LegacyResponse<ConversationMessage>>(`/message/conversations/${activeConversationID}/messages/`, { method: "POST", body: JSON.stringify({ content: conversationContent.trim(), message_type: "text" }) });
+      if (response.code !== 0 || !response.data) throw new Error("发送消息失败");
+      setConversationMessages((current) => upsert(current, response.data!, (item) => item.id)); setConversationContent("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "发送消息失败"); }
   }
 
   return <div className="resource-page">
@@ -93,7 +138,9 @@ export function MessageConsole() {
         <td className="table-actions">{item.is_read ? <Check size={17} aria-label="已读" /> : <button type="button" className="table-icon" title="标为已读" onClick={() => void markRead(item)}><MailOpen size={16} aria-hidden="true" /></button>}</td>
       </tr>) : <tr><td className="empty-cell" colSpan={7}>{loading ? "正在加载..." : "暂无消息"}</td></tr>}
     </tbody></table></div>
+	<section className="data-frame"><div className="resource-heading"><h2>沟通会话</h2></div><div className="tool-row"><label className="status-select"><span className="sr-only">会话类型</span><select aria-label="会话类型" value={conversationType} onChange={(event) => setConversationType(event.target.value as "direct" | "group")}><option value="direct">单聊</option><option value="group">群聊</option></select></label>{conversationType === "group" ? <input aria-label="群聊名称" value={conversationName} onChange={(event) => setConversationName(event.target.value)} placeholder="群聊名称" /> : null}<input aria-label="会话成员 ID" value={memberIDs} onChange={(event) => setMemberIDs(event.target.value)} placeholder="成员 ID，以逗号分隔" /><button type="button" className="secondary-command" onClick={() => void createConversation()}>创建会话</button></div><div className="detail-editor"><div>{conversations.length ? conversations.map((item) => <button type="button" key={item.id} className="secondary-command" onClick={() => setActiveConversationID(item.id)}>{item.name || (item.conversation_type === "direct" ? "单聊" : "未命名群聊")}{item.unread_count ? ` (${item.unread_count})` : ""}</button>) : <span className="empty-state">暂无沟通会话</span>}</div>{activeConversationID ? <div><div className="resource-heading"><h3>{conversations.find((item) => item.id === activeConversationID)?.name || "会话消息"}</h3></div><div className="message-thread">{conversationMessages.length ? conversationMessages.map((item) => <p key={item.id}><strong>{item.sender?.name || item.sender?.username || "系统"}</strong> {item.content}<small>{formatDate(item.created_at || "")}</small></p>) : <p className="empty-state">暂无会话消息</p>}</div><div className="tool-row"><input aria-label="会话消息" value={conversationContent} onChange={(event) => setConversationContent(event.target.value)} placeholder="输入消息" /><button type="button" className="primary-command" onClick={() => void sendConversationMessage()}>发送会话消息</button></div></div> : null}</div></section>
   </div>;
 }
 
 function formatDate(value: string) { return value ? value.replace("T", " ").slice(0, 16) : "-"; }
+function upsert<T>(items: T[], value: T, key: (item: T) => number) { const index = items.findIndex((item) => key(item) === key(value)); return index < 0 ? [...items, value] : items.map((item, itemIndex) => itemIndex === index ? value : item); }

@@ -2,6 +2,7 @@ package messagecore
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 )
 
@@ -54,10 +55,54 @@ type Filter struct {
 	IsStarred    *bool
 }
 
+type Conversation struct {
+	ID               int64  `json:"id"`
+	ConversationType string `json:"conversation_type"`
+	Name             string `json:"name"`
+	DirectKey        string `json:"direct_key,omitempty"`
+	OwnerID          int64  `json:"owner_id,omitempty"`
+	LastMessageID    int64  `json:"last_message_id,omitempty"`
+	LastMessageAt    string `json:"last_message_at,omitempty"`
+	CreatedAt        string `json:"created_at"`
+	MemberCount      int    `json:"member_count"`
+	UnreadCount      int    `json:"unread_count"`
+}
+
+type ConversationInput struct {
+	ConversationType string  `json:"conversation_type"`
+	Name             string  `json:"name"`
+	MemberIDs        []int64 `json:"member_ids"`
+}
+
+type ConversationMessage struct {
+	ID             int64           `json:"id"`
+	ConversationID int64           `json:"conversation"`
+	Sender         *Sender         `json:"sender"`
+	MessageType    string          `json:"message_type"`
+	Content        string          `json:"content"`
+	Metadata       json.RawMessage `json:"metadata"`
+	ReplyTo        int64           `json:"reply_to,omitempty"`
+	IsDeleted      bool            `json:"is_deleted"`
+	CreatedAt      string          `json:"created_at"`
+	UpdatedAt      string          `json:"updated_at"`
+}
+
+type ConversationMessageInput struct {
+	Content     string          `json:"content"`
+	MessageType string          `json:"message_type"`
+	Metadata    json.RawMessage `json:"metadata"`
+	ReplyTo     int64           `json:"reply_to"`
+}
+
 type Store interface {
 	List(context.Context, int64, Filter) ([]Message, int, error)
 	MarkRead(context.Context, int64, int64) error
 	UnreadCount(context.Context, int64) (int, error)
+	ListConversations(context.Context, int64) ([]Conversation, error)
+	CreateConversation(context.Context, int64, ConversationInput) (Conversation, error)
+	ListConversationMessages(context.Context, int64, int64) ([]ConversationMessage, error)
+	SendConversationMessage(context.Context, int64, int64, ConversationMessageInput) (ConversationMessage, error)
+	MarkConversationRead(context.Context, int64, int64) (int, error)
 }
 
 type Authorizer interface {
