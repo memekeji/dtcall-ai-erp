@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { Bot, BookOpen, Brain, FileSearch, MessageSquare, Play, Plus, RefreshCw, ShieldCheck, Workflow } from "lucide-react";
+import { Bot, BookOpen, Brain, CheckCircle2, FileSearch, MessageSquare, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Workflow } from "lucide-react";
 import { api, type LegacyResponse } from "../../shared/api/client";
 
 type Model = { id: number; name: string; api_base: string; model_names: string[]; embedding_model: string; is_default: boolean; is_active: boolean };
 type Flow = { id: string; name: string; description: string; status: string; is_public: boolean; nodes?: Node[] };
 type Node = { id: string; name: string; node_type: string };
 type Execution = { id: string; status: string };
+type WorkflowInteraction = { id: string; type: string; title: string; description?: string; status: string; priority?: string; result?: Record<string, unknown> };
+type WorkflowCheckpoint = { id: string; type: string; name: string; description?: string; created_at?: string };
 type KnowledgeBase = { id: number; name: string; description: string; status: string; visibility: string; item_count: number };
 type KnowledgeSearchResult = { item: { id: number; title: string; content: string }; score: number; highlights: string[] };
 type Chat = { id: number; session_id: string; title: string; updated_at: string };
@@ -81,10 +83,42 @@ export function AIConsole() {
 
 function Models({ rows }: { rows: Model[] }) { return <Table columns={["名称", "接口地址", "模型", "嵌入模型", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong>{row.is_default ? <span className="status-tag">默认</span> : null}</td><td>{row.api_base}</td><td>{row.model_names.join(", ") || "-"}</td><td>{row.embedding_model || "-"}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={5} show={!rows.length} label="模型配置" /></Table>; }
 function Workflows({ rows }: { rows: Flow[] }) {
-  const [selected, setSelected] = useState<Flow | null>(null); const [executions, setExecutions] = useState<Execution[]>([]);
-  const view = async (row: Flow) => { setSelected(row); const [detail, history] = await Promise.all([api<LegacyResponse<Flow>>(`/ai/api/workflows/${row.id}/`), api<LegacyResponse<Execution[]>>(`/ai/api/workflows/${row.id}/executions/`)]); if (!detail.code) setSelected(detail.data); if (!history.code) setExecutions(history.data); };
+  const [selected, setSelected] = useState<Flow | null>(null);
+  const [executions, setExecutions] = useState<Execution[]>([]);
+  const [interactions, setInteractions] = useState<WorkflowInteraction[]>([]);
+  const [pendingInteractions, setPendingInteractions] = useState<WorkflowInteraction[]>([]);
+  const [checkpoints, setCheckpoints] = useState<WorkflowCheckpoint[]>([]);
+  const [activityError, setActivityError] = useState("");
+  const [notification, setNotification] = useState("");
+  const executionID = executions[0]?.id;
+  const listData = <T,>(data: T[] | { items?: T[] } | undefined): T[] => Array.isArray(data) ? data : data?.items ?? [];
+  const loadActivity = async (id: string) => {
+    try {
+      const [all, pending, points] = await Promise.all([
+        api<LegacyResponse<WorkflowInteraction[] | { items?: WorkflowInteraction[] }>>(`/ai/workflow/interaction/list/?execution_id=${id}`),
+        api<LegacyResponse<WorkflowInteraction[] | { items?: WorkflowInteraction[] }>>(`/ai/workflow/interaction/pending/?execution_id=${id}`),
+        api<LegacyResponse<WorkflowCheckpoint[]>>(`/ai/workflow/execution/${id}/checkpoint/`),
+      ]);
+      if (all.code || pending.code || points.code) throw new Error(all.msg || pending.msg || points.msg || "工作流活动加载失败");
+      setInteractions(listData(all.data)); setPendingInteractions(listData(pending.data)); setCheckpoints(points.data ?? []); setActivityError("");
+    } catch (cause) { setActivityError(cause instanceof Error ? cause.message : "工作流活动加载失败"); }
+  };
+  const view = async (row: Flow) => {
+    setSelected(row); setActivityError("");
+    const [detail, history] = await Promise.all([api<LegacyResponse<Flow>>(`/ai/api/workflows/${row.id}/`), api<LegacyResponse<Execution[]>>(`/ai/api/workflows/${row.id}/executions/`)]);
+    if (!detail.code) setSelected(detail.data);
+    if (!history.code) { setExecutions(history.data ?? []); if (history.data?.[0]?.id) await loadActivity(history.data[0].id); }
+  };
   const run = async () => { if (!selected) return; await api(`/ai/api/workflows/${selected.id}/executions/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); await view(selected); };
-  return <section className="section-block"><Table columns={["名称", "描述", "状态", "操作"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.description || "-"}</td><td>{statusLabel(row.status)}</td><td><button className="text-command" type="button" onClick={() => void view(row)}><Workflow size={15} />设计</button></td></tr>)}<Empty cols={4} show={!rows.length} label="工作流" /></Table>{selected ? <div className="detail-panel"><header><h2>{selected.name}</h2><button className="primary-command" type="button" onClick={() => void run()}><Play size={15} />创建执行</button></header><p>节点 {selected.nodes?.length ?? 0} 个，执行记录 {executions.length} 条</p><ul className="plain-list">{selected.nodes?.map((node) => <li key={node.id}>{node.name} <span>{node.node_type}</span></li>)}</ul></div> : null}</section>;
+  const complete = async (item: WorkflowInteraction) => { if (!executionID) return; await api(`/ai/workflow/interaction/${item.id}/complete/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input_data: {}, result: {}, comment: "" }) }); await loadActivity(executionID); };
+  const restore = async (point: WorkflowCheckpoint) => { await api(`/ai/workflow/checkpoint/${point.id}/restore/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); setNotification(`已恢复检查点：${point.name}`); };
+  useEffect(() => {
+    if (!selected || !executionID || typeof EventSource === "undefined") return;
+    const source = new EventSource("/ai/workflow/interaction/notifications/");
+    source.onmessage = (event) => { try { const payload = JSON.parse(event.data) as { type?: string; count?: number }; if (payload.type === "new_interaction") setNotification(`待处理交互 ${payload.count ?? 0} 条`); } catch { /* ignore malformed SSE events */ } };
+    return () => source.close();
+  }, [selected, executionID]);
+  return <section className="section-block"><Table columns={["名称", "描述", "状态", "操作"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.description || "-"}</td><td>{statusLabel(row.status)}</td><td><button className="text-command" type="button" onClick={() => void view(row)}><Workflow size={15} />设计</button></td></tr>)}<Empty cols={4} show={!rows.length} label="工作流" /></Table>{selected ? <div className="detail-panel"><header><h2>{selected.name}</h2><button className="primary-command" type="button" onClick={() => void run()}><Play size={15} />创建执行</button></header><p>节点 {selected.nodes?.length ?? 0} 个，执行记录 {executions.length} 条</p><ul className="plain-list">{selected.nodes?.map((node) => <li key={node.id}>{node.name} <span>{node.node_type}</span></li>)}</ul><section className="section-block"><header><h3>交互与检查点</h3>{notification ? <span role="status">{notification}</span> : null}</header>{activityError ? <div className="error-state" role="alert">{activityError}</div> : null}<div className="split-data-grid"><div><h4>工作流交互</h4><ul className="plain-list">{interactions.length ? interactions.map((item) => <li key={item.id}><strong>{item.title}</strong><span>{statusLabel(item.status)} · {item.priority || "normal"}</span>{item.status === "pending" ? <button className="text-command" type="button" aria-label={`完成 ${item.title}`} onClick={() => void complete(item)}><CheckCircle2 size={15} />完成</button> : null}</li>) : <li>暂无交互</li>}</ul><small>待处理 {pendingInteractions.length} 条</small></div><div><h4>执行检查点</h4><ul className="plain-list">{checkpoints.length ? checkpoints.map((point) => <li key={point.id}><strong>{point.name}</strong><span>{point.type} · {point.created_at || "-"}</span><button className="text-command" type="button" aria-label={`恢复 ${point.name}`} onClick={() => void restore(point)}><RotateCcw size={15} />恢复</button></li>) : <li>暂无检查点</li>}</ul></div></div></section></div> : null}</section>;
 }
 function Knowledge({ rows }: { rows: KnowledgeBase[] }) { const [query,setQuery]=useState("");const [results,setResults]=useState<KnowledgeSearchResult[]>([]);const [error,setError]=useState("");const search=async()=>{try{const response=await api<LegacyResponse<KnowledgeSearchResult[]>>("/ai/knowledge/search/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});if(response.code)throw new Error();setResults(response.data);setError("")}catch{setError("知识检索失败")}};return <><section className="section-block"><div className="command-cluster"><input aria-label="知识检索" value={query} onChange={(event)=>setQuery(event.target.value)} placeholder="检索已发布知识"/><button type="button" className="secondary-command" onClick={()=>void search()}><FileSearch size={16}/>检索</button></div>{error?<div className="error-state" role="alert">{error}</div>:null}{results.length?<ul className="plain-list">{results.map((result)=><li key={result.item.id}><strong>{result.item.title}</strong><span>{result.highlights[0]||result.item.content}</span></li>)}</ul>:null}</section><Table columns={["名称", "描述", "条目", "可见范围", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.description || "-"}</td><td>{row.item_count}</td><td>{row.visibility}</td><td>{statusLabel(row.status)}</td></tr>)}<Empty cols={5} show={!rows.length} label="知识库" /></Table></>; }
 function Chats({ rows }: { rows: Chat[] }) { return <Table columns={["标题", "会话标识", "更新时间"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.title || "未命名会话"}</strong></td><td>{row.session_id}</td><td>{row.updated_at || "-"}</td></tr>)}<Empty cols={3} show={!rows.length} label="会话" /></Table>; }
