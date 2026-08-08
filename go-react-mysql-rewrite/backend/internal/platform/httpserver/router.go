@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"dtcall-rewrite/backend/internal/modules"
+	"dtcall-rewrite/backend/internal/modules/aicore"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
 	"dtcall-rewrite/backend/internal/modules/approvalprocess"
 	"dtcall-rewrite/backend/internal/modules/approvalrequest"
@@ -104,6 +105,7 @@ type routerOptions struct {
 	messageCoreHandler                    *messagecore.Handler
 	taskCoreHandler                       *taskcore.Handler
 	projectCoreHandler                    *projectcore.Handler
+	aiCoreHandler                         *aicore.Handler
 	customerSourceHandler                 *customercore.SourceHandler
 	customerGradeHandler                  *customercore.GradeHandler
 	customerIntentHandler                 *customercore.IntentHandler
@@ -230,6 +232,9 @@ func WithTaskCoreHandler(handler taskcore.Handler) RouterOption {
 }
 func WithProjectCoreHandler(handler projectcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.projectCoreHandler = &handler }
+}
+func WithAICoreHandler(handler aicore.Handler) RouterOption {
+	return func(options *routerOptions) { options.aiCoreHandler = &handler }
 }
 func WithCustomerSourceHandler(handler customercore.SourceHandler) RouterOption {
 	return func(options *routerOptions) { options.customerSourceHandler = &handler }
@@ -489,6 +494,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.projectCoreHandler != nil {
 		options.projectCoreHandler.Register(mux)
+	}
+	if options.aiCoreHandler != nil {
+		options.aiCoreHandler.Register(mux)
 	}
 	if options.customerSourceHandler != nil {
 		options.customerSourceHandler.Register(mux)

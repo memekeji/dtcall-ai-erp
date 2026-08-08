@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dtcall-rewrite/backend/internal/auth"
+	"dtcall-rewrite/backend/internal/modules/aicore"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
 	"dtcall-rewrite/backend/internal/modules/approvalprocess"
 	"dtcall-rewrite/backend/internal/modules/approvalrequest"
@@ -213,6 +214,10 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}), projectcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	aiCoreHandler := aicore.NewHandler(aicore.NewMySQLStore(mysqlDB), aicore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+		session, ok := auth.SessionFromContext(request.Context())
+		return session.AdminID, ok
+	}))
 	customerSourceHandler := customercore.NewSourceHandler(customercore.NewSourceMySQLStore(mysqlDB))
 	customerGradeHandler := customercore.NewGradeHandler(customercore.NewGradeMySQLStore(mysqlDB))
 	customerIntentHandler := customercore.NewIntentHandler(customercore.NewIntentMySQLStore(mysqlDB))
@@ -401,6 +406,7 @@ func main() {
 			httpserver.WithMessageCoreHandler(messageCoreHandler),
 			httpserver.WithTaskCoreHandler(taskCoreHandler),
 			httpserver.WithProjectCoreHandler(projectCoreHandler),
+			httpserver.WithAICoreHandler(aiCoreHandler),
 			httpserver.WithCustomerSourceHandler(customerSourceHandler),
 			httpserver.WithCustomerGradeHandler(customerGradeHandler),
 			httpserver.WithCustomerIntentHandler(customerIntentHandler),
