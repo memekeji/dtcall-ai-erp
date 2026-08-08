@@ -25,6 +25,27 @@ func (s *fakeStore) Action(_ context.Context, id int64, action string, _ int64) 
 	}
 	return s.task, nil
 }
+func (s *fakeStore) ListProfiles(context.Context) ([]EnterpriseProfile, error) {
+	return []EnterpriseProfile{{ID: 9, Name: "华东制造"}}, nil
+}
+func (s *fakeStore) CreateProfile(_ context.Context, input EnterpriseProfileInput) (EnterpriseProfile, error) {
+	return EnterpriseProfile{ID: 9, Name: input.Name}, nil
+}
+func (s *fakeStore) ListDocuments(context.Context) ([]SourceDocument, error) {
+	return []SourceDocument{}, nil
+}
+func (s *fakeStore) CreateDocument(_ context.Context, input SourceDocumentInput) (SourceDocument, error) {
+	return SourceDocument{ID: 3, SourceKey: input.SourceKey, SourceURL: input.SourceURL}, nil
+}
+func (s *fakeStore) Resolve(_ context.Context, input ResolutionInput, _ int64) (ResolutionResult, error) {
+	return ResolutionResult{Status: ResolutionMatched, Profile: &EnterpriseProfile{ID: 9, Name: input.Name}}, nil
+}
+func (s *fakeStore) ListReviews(context.Context) ([]ResolutionReview, error) {
+	return []ResolutionReview{}, nil
+}
+func (s *fakeStore) ReviewAction(_ context.Context, id int64, input ReviewActionInput, _ int64) (ResolutionReview, error) {
+	return ResolutionReview{ID: id, Status: input.Action}, nil
+}
 
 func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 	mux := http.NewServeMux()
@@ -33,6 +54,13 @@ func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 		{http.MethodGet, "/spider/api/tasks/", ""},
 		{http.MethodPost, "/spider/api/tasks/", `{"name":"华东企业","target_description":"华东地区制造企业","target_count":50}`},
 		{http.MethodPost, "/spider/api/tasks/1/action/", `{"action":"queue"}`},
+		{http.MethodGet, "/spider/api/profiles/", ""},
+		{http.MethodPost, "/spider/api/profiles/", `{"name":"华东制造"}`},
+		{http.MethodGet, "/spider/api/documents/", ""},
+		{http.MethodPost, "/spider/api/documents/", `{"source_key":"registry","source_url":"https://example.com/company"}`},
+		{http.MethodPost, "/spider/api/resolve/", `{"name":"华东制造"}`},
+		{http.MethodGet, "/spider/api/reviews/", ""},
+		{http.MethodPost, "/spider/api/reviews/1/action/", `{"action":"approve"}`},
 		{http.MethodGet, "/spider/", ""},
 	} {
 		recorder := httptest.NewRecorder()

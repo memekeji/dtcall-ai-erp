@@ -2,9 +2,12 @@ package spidercore
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -41,11 +44,99 @@ type TaskInput struct {
 	Priority          int64          `json:"priority"`
 }
 
+const (
+	ResolutionMatched     = "matched"
+	ResolutionNeedsReview = "review"
+	ResolutionNew         = "new"
+)
+
+type EnterpriseProfile struct {
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	NormalizedName    string  `json:"normalized_name,omitempty"`
+	UnifiedCreditCode string  `json:"unified_credit_code,omitempty"`
+	LegalPerson       string  `json:"legal_person,omitempty"`
+	RegisteredAddress string  `json:"registered_address,omitempty"`
+	Website           string  `json:"website,omitempty"`
+	FilingDomain      string  `json:"filing_domain,omitempty"`
+	Completeness      float64 `json:"completeness"`
+	Confidence        float64 `json:"confidence"`
+	MarketingEligible bool    `json:"marketing_eligible"`
+	UpdatedAt         string  `json:"updated_at,omitempty"`
+}
+type EnterpriseProfileInput struct {
+	Name              string `json:"name"`
+	UnifiedCreditCode string `json:"unified_credit_code"`
+	LegalPerson       string `json:"legal_person"`
+	RegisteredAddress string `json:"registered_address"`
+	Website           string `json:"website"`
+	FilingDomain      string `json:"filing_domain"`
+	MarketingEligible bool   `json:"marketing_eligible"`
+}
+type SourceDocument struct {
+	ID              int64  `json:"id"`
+	SourceKey       string `json:"source_key"`
+	SourceURL       string `json:"source_url"`
+	SourceRecordKey string `json:"source_record_key,omitempty"`
+	IdentityHash    string `json:"identity_hash"`
+	ContentHash     string `json:"content_hash"`
+	Status          string `json:"status"`
+	ContentText     string `json:"content_text,omitempty"`
+	ObservedAt      string `json:"observed_at,omitempty"`
+	CreatedAt       string `json:"created_at,omitempty"`
+}
+type SourceDocumentInput struct {
+	SourceKey       string `json:"source_key"`
+	SourceURL       string `json:"source_url"`
+	SourceRecordKey string `json:"source_record_key"`
+	ContentText     string `json:"content_text"`
+	ContentHash     string `json:"content_hash"`
+}
+type ResolutionInput struct {
+	Name              string `json:"name"`
+	UnifiedCreditCode string `json:"unified_credit_code"`
+	LegalPerson       string `json:"legal_person"`
+	RegisteredAddress string `json:"registered_address"`
+	FilingDomain      string `json:"filing_domain"`
+	SourceDocumentID  int64  `json:"source_document_id"`
+}
+type ResolutionResult struct {
+	Status       string             `json:"status"`
+	Profile      *EnterpriseProfile `json:"profile,omitempty"`
+	Score        float64            `json:"score"`
+	Reason       string             `json:"reason"`
+	HardConflict bool               `json:"hard_conflict"`
+	ReviewID     int64              `json:"review_id,omitempty"`
+}
+type ResolutionReview struct {
+	ID                 int64           `json:"id"`
+	Status             string          `json:"status"`
+	Reason             string          `json:"reason"`
+	Score              float64         `json:"score"`
+	HardConflict       bool            `json:"hard_conflict"`
+	CandidateProfileID int64           `json:"candidate_profile_id,omitempty"`
+	ResolvedProfileID  int64           `json:"resolved_profile_id,omitempty"`
+	Identity           ResolutionInput `json:"identity"`
+	CreatedAt          string          `json:"created_at,omitempty"`
+	ResolvedAt         string          `json:"resolved_at,omitempty"`
+}
+type ReviewActionInput struct {
+	Action    string `json:"action"`
+	ProfileID int64  `json:"profile_id"`
+}
+
 type Store interface {
 	List(context.Context) ([]Task, error)
 	Get(context.Context, int64) (Task, error)
 	Create(context.Context, TaskInput, int64) (Task, error)
 	Action(context.Context, int64, string, int64) (Task, error)
+	ListProfiles(context.Context) ([]EnterpriseProfile, error)
+	CreateProfile(context.Context, EnterpriseProfileInput) (EnterpriseProfile, error)
+	ListDocuments(context.Context) ([]SourceDocument, error)
+	CreateDocument(context.Context, SourceDocumentInput) (SourceDocument, error)
+	Resolve(context.Context, ResolutionInput, int64) (ResolutionResult, error)
+	ListReviews(context.Context) ([]ResolutionReview, error)
+	ReviewAction(context.Context, int64, ReviewActionInput, int64) (ResolutionReview, error)
 }
 
 var transitions = map[string]map[string]bool{
@@ -93,4 +184,117 @@ func actionTarget(status, action string) (string, error) {
 		return "", fmt.Errorf("不允许从%s转换为%s", status, action)
 	}
 	return action, nil
+}
+
+func normalizeIdentityText(value string) string {
+	var out strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(value)) {
+		if unicode.IsSpace(r) || strings.ContainsRune("-_.,()[]{}", r) || r == '—' || r == '·' || r == '，' || r == '。' || r == '（' || r == '）' || r == '【' || r == '】' {
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+func NormalizeCompanyName(value string) string { return normalizeIdentityText(value) }
+func NormalizeText(value string) string        { return normalizeIdentityText(value) }
+func NormalizeCreditCode(value string) string {
+	var out strings.Builder
+	for _, r := range strings.ToUpper(value) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+func NormalizeDomain(value string) string {
+	rendered := strings.TrimSpace(value)
+	if rendered == "" {
+		return ""
+	}
+	if !strings.Contains(rendered, "://") {
+		rendered = "//" + rendered
+	}
+	parsed, err := url.Parse(rendered)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(parsed.Hostname(), ".")), "www.")
+}
+func profileScore(profile EnterpriseProfile, identity ResolutionInput) float64 {
+	score := 0.0
+	if name := NormalizeCompanyName(identity.Name); name != "" && name == NormalizeCompanyName(profile.Name) {
+		score += .5
+	}
+	if address := NormalizeText(identity.RegisteredAddress); address != "" && address == NormalizeText(profile.RegisteredAddress) {
+		score += .3
+	}
+	if legal := NormalizeText(identity.LegalPerson); legal != "" && legal == NormalizeText(profile.LegalPerson) {
+		score += .2
+	}
+	if domain := NormalizeDomain(identity.FilingDomain); domain != "" && domain == NormalizeDomain(profile.FilingDomain) {
+		score += .1
+		if score > 1 {
+			score = 1
+		}
+	}
+	return score
+}
+
+func ResolveEnterprise(profiles []EnterpriseProfile, identity ResolutionInput) ResolutionResult {
+	code := NormalizeCreditCode(identity.UnifiedCreditCode)
+	for i := range profiles {
+		if code != "" && code == NormalizeCreditCode(profiles[i].UnifiedCreditCode) {
+			return ResolutionResult{Status: ResolutionMatched, Profile: &profiles[i], Score: 1, Reason: "credit_code_exact"}
+		}
+	}
+	var best *EnterpriseProfile
+	bestScore := 0.0
+	for i := range profiles {
+		score := profileScore(profiles[i], identity)
+		if score > bestScore {
+			bestScore, best = score, &profiles[i]
+		}
+		if score > 0 && code != "" && NormalizeCreditCode(profiles[i].UnifiedCreditCode) != "" && NormalizeCreditCode(profiles[i].UnifiedCreditCode) != code {
+			return ResolutionResult{Status: ResolutionNeedsReview, Score: score, Reason: "credit_code_conflict", HardConflict: true}
+		}
+	}
+	if best != nil && bestScore >= .85 {
+		return ResolutionResult{Status: ResolutionMatched, Profile: best, Score: bestScore, Reason: "identity_score_threshold"}
+	}
+	if bestScore > 0 {
+		return ResolutionResult{Status: ResolutionNeedsReview, Score: bestScore, Reason: "score_below_threshold"}
+	}
+	return ResolutionResult{Status: ResolutionNew, Reason: "no_existing_identity"}
+}
+func BuildDocumentIdentity(sourceKey, sourceURL, sourceRecordKey, contentHash string) string {
+	parsed, _ := url.Parse(strings.TrimSpace(sourceURL))
+	if parsed != nil {
+		parsed.Fragment = ""
+		parsed.Scheme = strings.ToLower(parsed.Scheme)
+		parsed.Host = strings.ToLower(parsed.Host)
+		sourceURL = parsed.String()
+	}
+	identity := "url:" + sourceURL
+	if key := strings.ToLower(strings.TrimSpace(sourceRecordKey)); key != "" {
+		identity = "record:" + key
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(sourceKey)) + "\x1f" + identity + "\x1f" + strings.ToLower(strings.TrimSpace(contentHash))))
+	return fmt.Sprintf("%x", sum[:])
+}
+func ValidProfileInput(input EnterpriseProfileInput) error {
+	if strings.TrimSpace(input.Name) == "" {
+		return errors.New("企业名称不能为空")
+	}
+	return nil
+}
+func ValidDocumentInput(input SourceDocumentInput) error {
+	if strings.TrimSpace(input.SourceKey) == "" || strings.TrimSpace(input.SourceURL) == "" {
+		return errors.New("来源标识和来源链接不能为空")
+	}
+	parsed, err := url.Parse(input.SourceURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return errors.New("来源链接必须使用http或https协议")
+	}
+	return nil
 }

@@ -25,3 +25,25 @@ func TestValidTaskInputRequiresTarget(t *testing.T) {
 		t.Fatal("expected invalid empty task input")
 	}
 }
+
+func TestResolveEnterprisePrefersExactCreditCode(t *testing.T) {
+	result := ResolveEnterprise([]EnterpriseProfile{{ID: 7, Name: "华东制造有限公司", UnifiedCreditCode: "91310000 ABCD"}}, ResolutionInput{Name: "华东制造", UnifiedCreditCode: "91310000-abcd"})
+	if result.Status != ResolutionMatched || result.Profile == nil || result.Profile.ID != 7 || result.Score != 1 {
+		t.Fatalf("expected exact credit-code match, got %#v", result)
+	}
+}
+
+func TestResolveEnterpriseRequiresReviewForConflictingCreditCode(t *testing.T) {
+	result := ResolveEnterprise([]EnterpriseProfile{{ID: 7, Name: "华东制造有限公司", UnifiedCreditCode: "91310000AAAA", RegisteredAddress: "上海市浦东新区", LegalPerson: "张三"}}, ResolutionInput{Name: "华东制造有限公司", UnifiedCreditCode: "91310000BBBB", RegisteredAddress: "上海市浦东新区", LegalPerson: "张三"})
+	if result.Status != ResolutionNeedsReview || !result.HardConflict || result.Reason != "credit_code_conflict" {
+		t.Fatalf("expected hard conflict review, got %#v", result)
+	}
+}
+
+func TestSourceDocumentIdentityIsStableAcrossURLFragments(t *testing.T) {
+	first := BuildDocumentIdentity("registry", "HTTPS://Example.com/company?a=1#section", "", "content")
+	second := BuildDocumentIdentity("REGISTRY", "https://example.com/company?a=1#other", "", "content")
+	if first != second {
+		t.Fatalf("document identity must ignore source URL fragment: %q != %q", first, second)
+	}
+}
