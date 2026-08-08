@@ -13,9 +13,139 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /message/unread-count/", h.unreadCount)
 	h.handle(mux, "GET /message/conversations/", h.listConversations)
 	h.handle(mux, "POST /message/conversations/", h.createConversation)
+	// Without a trailing slash these fixed paths do not conflict with the
+	// wildcard conversation message routes in Go's ServeMux.
+	h.handle(mux, "POST /message/conversations/direct", h.createDirectConversation)
+	h.handle(mux, "POST /message/conversations/groups", h.createGroupConversation)
 	h.handle(mux, "GET /message/conversations/{id}/messages/", h.listConversationMessages)
 	h.handle(mux, "POST /message/conversations/{id}/messages/", h.sendConversationMessage)
 	h.handle(mux, "POST /message/conversations/{id}/read/", h.markConversationRead)
+	h.handle(mux, "POST /message/conversations/{id}/members/", h.addConversationMembers)
+	h.handle(mux, "DELETE /message/conversations/{id}/members/{user_id}/", h.removeConversationMember)
+	h.handle(mux, "POST /message/conversations/{id}/pin/", h.pinConversation)
+	h.handle(mux, "GET /message/conversations/{id}/messages/{message_id}/receipts/", h.conversationReceipts)
+}
+
+func (h Handler) conversationStore(writer http.ResponseWriter) (ConversationStore, bool) {
+	store, ok := h.store.(ConversationStore)
+	if !ok {
+		conversationOut(writer, 1, "会话协作功能不可用", nil)
+	}
+	return store, ok
+}
+
+func (h Handler) addConversationMembers(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	conversationID, valid := conversationID(request)
+	if !ok {
+		conversationOut(writer, 401, "登录已过期", nil)
+		return
+	}
+	if !valid {
+		conversationOut(writer, 1, "会话不存在", nil)
+		return
+	}
+	store, ok := h.conversationStore(writer)
+	if !ok {
+		return
+	}
+	var payload struct {
+		UserIDs []int64 `json:"user_ids"`
+	}
+	if json.NewDecoder(request.Body).Decode(&payload) != nil || len(payload.UserIDs) == 0 {
+		conversationOut(writer, 1, "成员参数错误", nil)
+		return
+	}
+	members, err := store.AddConversationMembers(request.Context(), userID, conversationID, payload.UserIDs)
+	if err != nil {
+		conversationOut(writer, 1, "添加成员失败", nil)
+		return
+	}
+	conversationOut(writer, 0, "success", members)
+}
+
+func (h Handler) removeConversationMember(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	conversationID, valid := conversationID(request)
+	memberID, memberErr := strconv.ParseInt(request.PathValue("user_id"), 10, 64)
+	if !ok {
+		conversationOut(writer, 401, "登录已过期", nil)
+		return
+	}
+	if !valid || memberErr != nil || memberID < 1 {
+		conversationOut(writer, 1, "成员不存在", nil)
+		return
+	}
+	store, ok := h.conversationStore(writer)
+	if !ok {
+		return
+	}
+	if err := store.RemoveConversationMember(request.Context(), userID, conversationID, memberID); err != nil {
+		conversationOut(writer, 1, "移除成员失败", nil)
+		return
+	}
+	conversationOut(writer, 0, "success", map[string]any{"removed": memberID})
+}
+
+func (h Handler) pinConversation(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	conversationID, valid := conversationID(request)
+	if !ok {
+		conversationOut(writer, 401, "登录已过期", nil)
+		return
+	}
+	if !valid {
+		conversationOut(writer, 1, "会话不存在", nil)
+		return
+	}
+	store, ok := h.conversationStore(writer)
+	if !ok {
+		return
+	}
+	pinned := true
+	var payload struct {
+		IsPinned *bool `json:"is_pinned"`
+	}
+	if request.Body != nil && request.ContentLength != 0 && json.NewDecoder(request.Body).Decode(&payload) == nil && payload.IsPinned != nil {
+		pinned = *payload.IsPinned
+	}
+	if err := store.SetConversationPinned(request.Context(), userID, conversationID, pinned); err != nil {
+		conversationOut(writer, 1, "会话置顶失败", nil)
+		return
+	}
+	conversationOut(writer, 0, "success", map[string]any{"conversation_id": conversationID, "is_pinned": pinned})
+}
+
+func (h Handler) conversationReceipts(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	conversationID, valid := conversationID(request)
+	messageID, messageErr := strconv.ParseInt(request.PathValue("message_id"), 10, 64)
+	if !ok {
+		conversationOut(writer, 401, "登录已过期", nil)
+		return
+	}
+	if !valid || messageErr != nil || messageID < 1 {
+		conversationOut(writer, 1, "消息不存在", nil)
+		return
+	}
+	store, ok := h.conversationStore(writer)
+	if !ok {
+		return
+	}
+	receipts, err := store.ListConversationReceipts(request.Context(), userID, conversationID, messageID)
+	if err != nil {
+		conversationOut(writer, 1, "消息回执加载失败", nil)
+		return
+	}
+	read, unread := 0, 0
+	for _, receipt := range receipts {
+		if receipt.Status == "read" {
+			read++
+		} else {
+			unread++
+		}
+	}
+	conversationOut(writer, 0, "success", map[string]any{"message_id": messageID, "read_count": read, "unread_count": unread, "receipts": receipts})
 }
 
 func (h Handler) listConversations(writer http.ResponseWriter, request *http.Request) {
@@ -29,10 +159,28 @@ func (h Handler) listConversations(writer http.ResponseWriter, request *http.Req
 		conversationOut(writer, 1, "会话加载失败", []Conversation{})
 		return
 	}
+	if conversationType := strings.TrimSpace(request.URL.Query().Get("conversation_type")); conversationType != "" {
+		filtered := make([]Conversation, 0, len(items))
+		for _, item := range items {
+			if item.ConversationType == conversationType {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
 	conversationOut(writer, 0, "success", items)
 }
 
 func (h Handler) createConversation(writer http.ResponseWriter, request *http.Request) {
+	aliasPath := strings.Trim(strings.TrimPrefix(request.URL.Path, "/message/conversations/"), "/")
+	if aliasPath == "direct" {
+		h.createDirectConversation(writer, request)
+		return
+	}
+	if aliasPath == "groups" {
+		h.createGroupConversation(writer, request)
+		return
+	}
 	userID, ok := h.userID(request)
 	if !ok {
 		conversationOut(writer, 401, "登录已过期", nil)
@@ -46,6 +194,48 @@ func (h Handler) createConversation(writer http.ResponseWriter, request *http.Re
 	input.ConversationType, input.Name = strings.TrimSpace(input.ConversationType), strings.TrimSpace(input.Name)
 	if (input.ConversationType != "direct" && input.ConversationType != "group") || len(input.MemberIDs) == 0 || (input.ConversationType == "group" && input.Name == "") {
 		conversationOut(writer, 1, "会话参数错误", nil)
+		return
+	}
+	item, err := h.store.CreateConversation(request.Context(), userID, input)
+	if err != nil {
+		conversationOut(writer, 1, "创建会话失败", nil)
+		return
+	}
+	conversationOut(writer, 0, "创建成功", item)
+}
+
+func (h Handler) createDirectConversation(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		UserID int64 `json:"user_id"`
+	}
+	if json.NewDecoder(request.Body).Decode(&input) != nil || input.UserID < 1 {
+		conversationOut(writer, 1, "单聊参数错误", nil)
+		return
+	}
+	request.Body = http.NoBody
+	h.createConversationWithInput(writer, request, ConversationInput{ConversationType: "direct", MemberIDs: []int64{input.UserID}})
+}
+
+func (h Handler) createGroupConversation(writer http.ResponseWriter, request *http.Request) {
+	var input ConversationInput
+	if json.NewDecoder(request.Body).Decode(&input) != nil {
+		conversationOut(writer, 1, "群聊参数错误", nil)
+		return
+	}
+	input.ConversationType = "group"
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
+		conversationOut(writer, 1, "群名称不能为空", nil)
+		return
+	}
+	request.Body = http.NoBody
+	h.createConversationWithInput(writer, request, input)
+}
+
+func (h Handler) createConversationWithInput(writer http.ResponseWriter, request *http.Request, input ConversationInput) {
+	userID, ok := h.userID(request)
+	if !ok {
+		conversationOut(writer, 401, "登录已过期", nil)
 		return
 	}
 	item, err := h.store.CreateConversation(request.Context(), userID, input)

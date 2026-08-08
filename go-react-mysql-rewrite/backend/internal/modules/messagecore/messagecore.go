@@ -56,16 +56,41 @@ type Filter struct {
 }
 
 type Conversation struct {
-	ID               int64  `json:"id"`
-	ConversationType string `json:"conversation_type"`
-	Name             string `json:"name"`
-	DirectKey        string `json:"direct_key,omitempty"`
-	OwnerID          int64  `json:"owner_id,omitempty"`
-	LastMessageID    int64  `json:"last_message_id,omitempty"`
-	LastMessageAt    string `json:"last_message_at,omitempty"`
-	CreatedAt        string `json:"created_at"`
-	MemberCount      int    `json:"member_count"`
-	UnreadCount      int    `json:"unread_count"`
+	ID               int64                `json:"id"`
+	ConversationType string               `json:"conversation_type"`
+	Name             string               `json:"name"`
+	DirectKey        string               `json:"direct_key,omitempty"`
+	OwnerID          int64                `json:"owner_id,omitempty"`
+	LastMessageID    int64                `json:"last_message_id,omitempty"`
+	LastMessageAt    string               `json:"last_message_at,omitempty"`
+	CreatedAt        string               `json:"created_at"`
+	MemberCount      int                  `json:"member_count"`
+	UnreadCount      int                  `json:"unread_count"`
+	IsPinned         bool                 `json:"is_pinned"`
+	Members          []ConversationMember `json:"members,omitempty"`
+}
+
+type ConversationMember struct {
+	UserID   int64  `json:"user_id"`
+	Role     string `json:"role"`
+	IsPinned bool   `json:"is_pinned"`
+	JoinedAt string `json:"joined_at,omitempty"`
+}
+
+type ConversationReceipt struct {
+	UserID      int64  `json:"user_id"`
+	Status      string `json:"status"`
+	DeliveredAt string `json:"delivered_at,omitempty"`
+	ReadAt      string `json:"read_at,omitempty"`
+}
+
+// ConversationStore contains optional collaboration operations. Keeping this
+// separate preserves compatibility with existing Store implementations.
+type ConversationStore interface {
+	AddConversationMembers(context.Context, int64, int64, []int64) ([]ConversationMember, error)
+	RemoveConversationMember(context.Context, int64, int64, int64) error
+	SetConversationPinned(context.Context, int64, int64, bool) error
+	ListConversationReceipts(context.Context, int64, int64, int64) ([]ConversationReceipt, error)
 }
 
 type ConversationInput struct {

@@ -20,6 +20,10 @@ type fakeStore struct {
 	sentConversationID   int64
 	sentContent          string
 	conversationReadID   int64
+	pinnedConversationID int64
+	pinned               bool
+	addedMemberIDs       []int64
+	removedMemberID      int64
 }
 
 func (s *fakeStore) List(_ context.Context, userID int64, filter Filter) ([]Message, int, error) {
@@ -51,6 +55,22 @@ func (s *fakeStore) SendConversationMessage(_ context.Context, _ int64, conversa
 func (s *fakeStore) MarkConversationRead(_ context.Context, _ int64, conversationID int64) (int, error) {
 	s.conversationReadID = conversationID
 	return 2, nil
+}
+
+func (s *fakeStore) AddConversationMembers(_ context.Context, _ int64, _ int64, userIDs []int64) ([]ConversationMember, error) {
+	s.addedMemberIDs = userIDs
+	return []ConversationMember{{UserID: userIDs[0], Role: "member"}}, nil
+}
+func (s *fakeStore) RemoveConversationMember(_ context.Context, _ int64, _ int64, userID int64) error {
+	s.removedMemberID = userID
+	return nil
+}
+func (s *fakeStore) SetConversationPinned(_ context.Context, _ int64, conversationID int64, pinned bool) error {
+	s.pinnedConversationID, s.pinned = conversationID, pinned
+	return nil
+}
+func (s *fakeStore) ListConversationReceipts(_ context.Context, _ int64, _ int64, _ int64) ([]ConversationReceipt, error) {
+	return []ConversationReceipt{{UserID: 2, Status: "read"}}, nil
 }
 
 func TestCurrentUserCanListMessagesFilterAndMarkRead(t *testing.T) {
@@ -104,5 +124,43 @@ func TestConversationAPIsCreateSendAndMarkReadForCurrentMember(t *testing.T) {
 	}
 	if store.conversationInput.ConversationType != "direct" || len(store.conversationInput.MemberIDs) != 1 || store.sentConversationID != 7 || store.sentContent != "今天发货" || store.conversationReadID != 7 {
 		t.Fatalf("conversation actions were not passed to store: %#v, conversation=%d content=%q read=%d", store.conversationInput, store.sentConversationID, store.sentContent, store.conversationReadID)
+	}
+}
+
+func TestConversationMemberPinAndReceiptAPIs(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	requests := []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/message/conversations/7/members/", strings.NewReader(`{"user_ids":[21]}`)),
+		httptest.NewRequest(http.MethodDelete, "/message/conversations/7/members/21/", nil),
+		httptest.NewRequest(http.MethodPost, "/message/conversations/7/pin/", strings.NewReader(`{"is_pinned":true}`)),
+		httptest.NewRequest(http.MethodGet, "/message/conversations/7/messages/10/receipts/", nil),
+	}
+	for _, request := range requests {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
+			t.Fatalf("conversation collaboration API failed: %s %d %s", request.URL.Path, recorder.Code, recorder.Body.String())
+		}
+	}
+	if len(store.addedMemberIDs) != 1 || store.addedMemberIDs[0] != 21 || store.removedMemberID != 21 || store.pinnedConversationID != 7 || !store.pinned {
+		t.Fatalf("unexpected member operation: added=%v removed=%d pinned=%d/%v", store.addedMemberIDs, store.removedMemberID, store.pinnedConversationID, store.pinned)
+	}
+}
+
+func TestConversationCreationCompatibilityAliases(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	for path, body := range map[string]string{
+		"/message/conversations/direct/": `{"user_id":2}`,
+		"/message/conversations/groups/": `{"name":"项目群","member_ids":[2,3]}`,
+	} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
+			t.Fatalf("alias failed: %s %d %s", path, recorder.Code, recorder.Body.String())
+		}
 	}
 }
