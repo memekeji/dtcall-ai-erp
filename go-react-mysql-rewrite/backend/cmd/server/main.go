@@ -273,7 +273,10 @@ func main() {
 		return s.AdminID, ok
 	}), productiontask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	productionPlanHandler := productionplan.NewHandler(productionplan.NewMySQLStore(mysqlDB))
-	productionEquipmentHandler := productionequipment.NewHandler(productionequipment.NewMySQLStore(mysqlDB))
+	productionEquipmentHandler := productionequipment.NewHandler(productionequipment.NewMySQLStore(mysqlDB), productionequipment.WithCurrentUser(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
 	productionMaterialFlowHandler := productionmaterialflow.NewHandler(productionmaterialflow.NewMySQLStore(mysqlDB))
 	productionMaterialConfirmationHandler := productionmaterialconfirmation.NewHandler(productionmaterialconfirmation.NewMySQLStore(mysqlDB))
 	productionBOMHandler := productionbom.NewHandler(productionbom.NewMySQLStore(mysqlDB))
