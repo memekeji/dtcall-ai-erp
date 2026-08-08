@@ -125,6 +125,9 @@ def get_request_admin(request):
 
 
 class InventoryMixin:
+    default_page_size = 20
+    max_page_size = 100
+
     @classmethod
     def as_view(cls, actions):
         def view(request, *args, **kwargs):
@@ -139,10 +142,32 @@ class InventoryMixin:
         queryset = model.objects.all()
         return queryset
 
+    def paginate_queryset(self, request, queryset):
+        """Paginate Layui table requests while preserving selector API compatibility."""
+        if 'page' not in request.GET:
+            return queryset, queryset.count()
+
+        def get_positive_int(value, default, maximum=None):
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                return default
+            if value < 1:
+                return default
+            return min(value, maximum) if maximum else value
+
+        page = get_positive_int(request.GET.get('page'), 1)
+        limit = get_positive_int(
+            request.GET.get('limit'), self.default_page_size, self.max_page_size)
+        total = queryset.count()
+        offset = (page - 1) * limit
+        return queryset[offset:offset + limit], total
+
 
 class WarehouseView(InventoryMixin):
     def list(self, request):
-        warehouses = Warehouse.objects.all().order_by('code')
+        warehouses = Warehouse.objects.select_related('manager').order_by('code')
+        warehouses, total = self.paginate_queryset(request, warehouses)
         data = [{
             'id': w.id,
             'name': w.name,
@@ -159,7 +184,7 @@ class WarehouseView(InventoryMixin):
             'create_time': w.create_time.strftime('%Y-%m-%d %H:%M:%S'),
         } for w in warehouses]
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': total})
 
     def get(self, request, pk=None):
         if pk:
@@ -237,9 +262,11 @@ class WarehouseLocationView(InventoryMixin):
         warehouse_id = request.GET.get('warehouse_id')
         if warehouse_id:
             locations = WarehouseLocation.objects.filter(
-                warehouse_id=warehouse_id).order_by('code')
+                warehouse_id=warehouse_id).select_related('warehouse', 'parent').order_by('code')
         else:
-            locations = WarehouseLocation.objects.all().order_by('code')
+            locations = WarehouseLocation.objects.select_related(
+                'warehouse', 'parent').order_by('code')
+        locations, total = self.paginate_queryset(request, locations)
         data = [{
             'id': loc.id,
             'warehouse_id': loc.warehouse_id,
@@ -256,7 +283,7 @@ class WarehouseLocationView(InventoryMixin):
             'full_path': loc.full_path,
         } for loc in locations]
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': total})
 
     def get(self, request, pk=None):
         if pk:
@@ -325,7 +352,8 @@ class WarehouseLocationView(InventoryMixin):
 
 class InventoryCategoryView(InventoryMixin):
     def list(self, request):
-        categories = InventoryCategory.objects.all().order_by('code')
+        categories = InventoryCategory.objects.select_related('parent').order_by('code')
+        categories, total = self.paginate_queryset(request, categories)
         data = [{
             'id': c.id,
             'name': c.name,
@@ -339,7 +367,7 @@ class InventoryCategoryView(InventoryMixin):
             'sort': c.sort,
         } for c in categories]
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': total})
 
     def get(self, request, pk=None):
         if pk:
@@ -407,7 +435,17 @@ class InventoryCategoryView(InventoryMixin):
 
 class InventoryItemView(InventoryMixin):
     def list(self, request):
-        items = InventoryItem.objects.all().order_by('code')
+        items = InventoryItem.objects.select_related('category').order_by('code')
+        code = request.GET.get('code')
+        name = request.GET.get('name')
+        category_id = request.GET.get('category_id')
+        if code:
+            items = items.filter(code__icontains=code)
+        if name:
+            items = items.filter(name__icontains=name)
+        if category_id:
+            items = items.filter(category_id=category_id)
+        items, total = self.paginate_queryset(request, items)
         data = [{
             'id': item.id,
             'name': item.name,
@@ -431,7 +469,7 @@ class InventoryItemView(InventoryMixin):
             'description': item.description,
         } for item in items]
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': total})
 
     def get(self, request, pk=None):
         if pk:
@@ -511,7 +549,7 @@ class InventoryItemView(InventoryMixin):
 class InventoryView(InventoryMixin):
     def list(self, request):
         queryset = Inventory.objects.select_related(
-            'item', 'warehouse', 'location').all()
+            'item__category', 'warehouse', 'location').all()
 
         item_code = request.GET.get('item_code')
         item_name = request.GET.get('item_name')
@@ -537,6 +575,7 @@ class InventoryView(InventoryMixin):
             total_quantity=Sum('quantity'),
             total_value=Sum('total_cost')
         )
+        queryset, count = self.paginate_queryset(request, queryset)
 
         data = [{
             'id': inv.id,
@@ -564,7 +603,7 @@ class InventoryView(InventoryMixin):
             'code': 0,
             'msg': 'success',
             'data': data,
-            'count': len(data),
+            'count': count,
             'total': {
                 'total_quantity': str(total['total_quantity'] or 0),
                 'total_value': str(total['total_value'] or 0),
@@ -591,6 +630,8 @@ class StockTransactionView(InventoryMixin):
         if end_date:
             queryset = queryset.filter(create_time__lte=end_date)
 
+        queryset, count = self.paginate_queryset(request, queryset)
+
         data = [{
             'id': t.id,
             'transaction_type': t.transaction_type,
@@ -612,13 +653,13 @@ class StockTransactionView(InventoryMixin):
         } for t in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
 
 class StockInView(InventoryMixin):
     def list(self, request):
         queryset = StockIn.objects.select_related(
-            'warehouse', 'supplier').all()
+            'warehouse', 'supplier', 'checker', 'stocker').all()
 
         status = request.GET.get('status')
         stock_in_type = request.GET.get('stock_in_type')
@@ -627,6 +668,8 @@ class StockInView(InventoryMixin):
             queryset = queryset.filter(status=status)
         if stock_in_type:
             queryset = queryset.filter(stock_in_type=stock_in_type)
+
+        queryset, count = self.paginate_queryset(request, queryset)
 
         data = [{
             'id': si.id,
@@ -649,7 +692,7 @@ class StockInView(InventoryMixin):
         } for si in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     def get(self, request, pk=None):
         if pk:
@@ -858,7 +901,7 @@ class StockInView(InventoryMixin):
 class StockOutView(InventoryMixin):
     def list(self, request):
         queryset = StockOut.objects.select_related(
-            'warehouse', 'customer').all()
+            'warehouse', 'customer', 'checker', 'stocker').all()
 
         status = request.GET.get('status')
         stock_out_type = request.GET.get('stock_out_type')
@@ -867,6 +910,8 @@ class StockOutView(InventoryMixin):
             queryset = queryset.filter(status=status)
         if stock_out_type:
             queryset = queryset.filter(stock_out_type=stock_out_type)
+
+        queryset, count = self.paginate_queryset(request, queryset)
 
         data = [{
             'id': so.id,
@@ -889,7 +934,7 @@ class StockOutView(InventoryMixin):
         } for so in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     def get(self, request, pk=None):
         if pk:
@@ -1134,12 +1179,14 @@ class StockOutView(InventoryMixin):
 class StockTransferView(InventoryMixin):
     def list(self, request):
         queryset = StockTransfer.objects.select_related(
-            'from_warehouse', 'to_warehouse', 'requester').all()
+            'from_warehouse', 'to_warehouse', 'requester', 'checker', 'executor').all()
 
         status = request.GET.get('status')
 
         if status:
             queryset = queryset.filter(status=status)
+
+        queryset, count = self.paginate_queryset(request, queryset)
 
         data = [{
             'id': st.id,
@@ -1159,7 +1206,7 @@ class StockTransferView(InventoryMixin):
         } for st in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     def get(self, request, pk):
         transfer = get_object_or_404(
@@ -1335,6 +1382,8 @@ class StockCheckView(InventoryMixin):
         if check_type:
             queryset = queryset.filter(check_type=check_type)
 
+        queryset, count = self.paginate_queryset(request, queryset)
+
         data = [{
             'id': sc.id,
             'code': sc.code,
@@ -1355,7 +1404,7 @@ class StockCheckView(InventoryMixin):
         } for sc in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     def get(self, request, pk):
         stock_check = get_object_or_404(
@@ -1519,6 +1568,8 @@ class PurchaseOrderView(InventoryMixin):
         if status:
             queryset = queryset.filter(status=status)
 
+        queryset, count = self.paginate_queryset(request, queryset)
+
         data = [{
             'id': po.id,
             'code': po.code,
@@ -1541,7 +1592,7 @@ class PurchaseOrderView(InventoryMixin):
         } for po in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     def get(self, request, pk):
         order = get_object_or_404(
@@ -1698,6 +1749,8 @@ class SalesOrderView(InventoryMixin):
         if status:
             queryset = queryset.filter(status=status)
 
+        queryset, count = self.paginate_queryset(request, queryset)
+
         data = [{
             'id': so.id,
             'code': so.code,
@@ -1720,7 +1773,7 @@ class SalesOrderView(InventoryMixin):
         } for so in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     def get(self, request, pk):
         order = get_object_or_404(
@@ -1997,7 +2050,8 @@ class InventoryCostAdjustmentView(InventoryMixin):
     def list(self, request):
         queryset = InventoryCostAdjustment.objects.select_related(
             'inventory__item', 'inventory__warehouse', 'creator', 'approver')
-        return JsonResponse({'code': 0, 'msg': 'success', 'data': [{
+        queryset, count = self.paginate_queryset(request, queryset)
+        return JsonResponse({'code': 0, 'msg': 'success', 'count': count, 'data': [{
             'id': adjustment.id,
             'code': adjustment.code,
             'inventory_id': adjustment.inventory_id,
@@ -2139,6 +2193,8 @@ class InventoryAlertView(InventoryMixin):
         if status:
             queryset = queryset.filter(status=status)
 
+        queryset, count = self.paginate_queryset(request, queryset)
+
         data = [{
             'id': alert.id,
             'item_id': alert.item_id,
@@ -2161,7 +2217,7 @@ class InventoryAlertView(InventoryMixin):
         } for alert in queryset]
 
         return JsonResponse({'code': 0, 'msg': 'success',
-                            'data': data, 'count': len(data)})
+                            'data': data, 'count': count})
 
     @transaction.atomic
     def handle(self, request, pk):
@@ -2290,6 +2346,8 @@ class InventoryReportView(InventoryMixin):
             if transaction_type:
                 queryset = queryset.filter(transaction_type=transaction_type)
 
+            queryset = queryset.order_by('-create_time')
+
             summary = queryset.aggregate(
                 total_in=Sum(
                     'quantity', filter=Q(
@@ -2297,24 +2355,40 @@ class InventoryReportView(InventoryMixin):
                     'quantity', filter=Q(
                         transaction_type='stock_out')), )
 
-            data = {
-                'summary': {
-                    'total_in': str(summary['total_in'] or 0),
-                    'total_out': str(summary['total_out'] or 0),
-                },
-                'transactions': [{
+            summary_data = {
+                'total_in': str(summary['total_in'] or 0),
+                'total_out': str(summary['total_out'] or 0),
+            }
+
+            def serialize_transaction(t):
+                return {
                     'id': t.id,
                     'transaction_type': t.transaction_type,
                     'transaction_type_display': t.get_transaction_type_display(),
+                    'transaction_code': t.transaction_code,
                     'item_code': t.item.code,
                     'item_name': t.item.name,
                     'warehouse_name': t.warehouse.name,
                     'quantity': str(t.quantity),
+                    'before_quantity': str(t.before_quantity),
+                    'after_quantity': str(t.after_quantity),
+                    'operator_name': t.operator.name if t.operator else '',
                     'create_time': t.create_time.strftime('%Y-%m-%d %H:%M:%S'),
-                } for t in queryset[:100]]
-            }
+                }
 
-            return JsonResponse({'code': 0, 'msg': 'success', 'data': data})
+            if 'page' in request.GET:
+                page_queryset, count = self.paginate_queryset(request, queryset)
+                return JsonResponse({
+                    'code': 0,
+                    'msg': 'success',
+                    'count': count,
+                    'data': [serialize_transaction(t) for t in page_queryset],
+                })
+
+            return JsonResponse({'code': 0, 'msg': 'success', 'data': {
+                'summary': summary_data,
+                'transactions': [serialize_transaction(t) for t in queryset[:100]],
+            }})
         except Exception as e:
             logger.error(f"生成库存变动报表失败: {e}")
             return JsonResponse({'code': 1, 'msg': str(e)})

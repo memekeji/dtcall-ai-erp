@@ -46,7 +46,7 @@
                         return d.status === 'pending' ? '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="approve">审批</button>' : '';
                     }}
                 ]],
-                parseData: function(res){ return {code: res.code, msg: res.msg, count: res.data.length, data: res.data}; }
+                parseData: function(res){ return {code: res.code, msg: res.msg, count: res.count || 0, data: res.data || []}; }
             });
 
             $('#addBtn').click(function(){

@@ -3,6 +3,8 @@ from datetime import timedelta
 
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from django.utils import timezone
 
 from apps.inventory.models import (
@@ -25,6 +27,7 @@ from apps.inventory.forms import WarehouseForm
 from apps.inventory.views import (
     InventoryAlertView,
     InventoryCostAdjustmentView,
+    InventoryReportView,
     InventoryView,
     PurchaseOrderView,
     PurchaseReturnView,
@@ -80,6 +83,85 @@ class WarehouseFormTests(TestCase):
         self.assertEqual(payload['code'], 0)
         self.assertEqual(payload['count'], 1)
         self.assertEqual(payload['data'][0]['item_code'], 'ITEM-LIST')
+
+
+class InventoryListPerformanceTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='inventory-pagination-user', password='test-pass-123',
+        )
+        self.factory = RequestFactory()
+        self.warehouse = Warehouse.objects.create(name='分页测试仓', code='WH-PAGE')
+        self.category = InventoryCategory.objects.create(name='分页分类', code='CAT-PAGE')
+        self.item = InventoryItem.objects.create(
+            name='分页物料', code='ITEM-PAGE', category=self.category, unit='个',
+        )
+        Inventory.objects.bulk_create([
+            Inventory(
+                item=self.item,
+                warehouse=self.warehouse,
+                batch_number=f'BATCH-{index:03d}',
+                quantity=3,
+                unit_cost=2,
+                total_cost=6,
+            )
+            for index in range(25)
+        ])
+
+    def get_inventory_list(self, query_string=''):
+        request = self.factory.get(f'/inventory/api/inventory/{query_string}')
+        request.user = self.user
+        response = InventoryView.as_view({'get': 'list'})(request)
+        return json.loads(response.content)
+
+    def test_inventory_list_returns_requested_page_and_full_filtered_totals(self):
+        payload = self.get_inventory_list('?page=2&limit=10')
+
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(payload['count'], 25)
+        self.assertEqual(len(payload['data']), 10)
+        self.assertEqual(payload['total']['total_quantity'], '75')
+        self.assertEqual(payload['total']['total_value'], '150')
+
+    def test_inventory_list_uses_safe_defaults_for_invalid_pagination(self):
+        payload = self.get_inventory_list('?page=invalid&limit=invalid')
+
+        self.assertEqual(payload['count'], 25)
+        self.assertEqual(len(payload['data']), 20)
+
+    def test_inventory_list_reads_category_without_per_row_queries(self):
+        request = self.factory.get('/inventory/api/inventory/?page=1&limit=20')
+        request.user = self.user
+
+        with CaptureQueriesContext(connection) as queries:
+            response = InventoryView.as_view({'get': 'list'})(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(queries), 3)
+
+    def test_transaction_report_returns_layui_page_for_table_requests(self):
+        StockTransaction.objects.create(
+            transaction_type='stock_in',
+            transaction_code='TXN-PAGE-001',
+            item=self.item,
+            warehouse=self.warehouse,
+            quantity=3,
+            unit_cost=2,
+            total_cost=6,
+            before_quantity=0,
+            after_quantity=3,
+            operator=self.user,
+        )
+        request = self.factory.get('/inventory/api/report/transaction/?page=1&limit=10')
+        request.user = self.user
+
+        response = InventoryReportView().transaction(request)
+        payload = json.loads(response.content)
+
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(payload['count'], 1)
+        self.assertEqual(payload['data'][0]['transaction_code'], 'TXN-PAGE-001')
+        self.assertEqual(payload['data'][0]['operator_name'], self.user.name)
 
 
 class StockTransferWorkflowTests(TestCase):
