@@ -35,6 +35,7 @@ from apps.user.models import SystemLog, SystemConfiguration
 from apps.common.cache_service import SystemCache
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
+from apps.common.views_utils import get_pagination_params
 from apps.system.config_service import config_service
 from apps.crm.models import Quote, SalesActivity, SalesTask
 from apps.customer.access import visible_customer_queryset
@@ -934,7 +935,11 @@ class CustomerListDataView(LoginRequiredMixin, View):
             
             # 添加预取操作
             queryset = queryset.prefetch_related(
-                'contacts',
+                Prefetch(
+                    'contacts',
+                    queryset=Contact.objects.order_by('-is_primary', 'id'),
+                    to_attr='list_contacts',
+                ),
                 Prefetch('custom_fields',
                     queryset=CustomerCustomFieldValue.objects.select_related('field'),
                     to_attr='custom_field_values'
@@ -946,7 +951,7 @@ class CustomerListDataView(LoginRequiredMixin, View):
             )
 
             # 处理分页
-            page = int(request.GET.get('page', 1))
+            page, _ = get_pagination_params(request)
             limit = CommonService.get_page_size(request, 20)
             start = (page - 1) * limit
             end = start + limit
@@ -971,16 +976,19 @@ class CustomerListDataView(LoginRequiredMixin, View):
                 SystemCache.set_dict('customer_intents', intents_map)
             
             # 构建用户ID到姓名的映射
-            user_ids = list(queryset.values_list('belong_uid', flat=True).distinct())
+            paginated_queryset = list(paginated_queryset)
+            user_ids = {
+                item.belong_uid for item in paginated_queryset
+                if item.belong_uid and item.belong_uid > 0
+            }
             users_map = {u.id: u.name for u in Admin.objects.filter(id__in=user_ids)}
             
             # 格式化数据
             items = []
             for item in paginated_queryset:
                 # 获取主要联系人信息
-                primary_contact = item.contacts.filter(is_primary=True).first()
-                if not primary_contact:
-                    primary_contact = item.contacts.first()
+                contacts = getattr(item, 'list_contacts', [])
+                primary_contact = contacts[0] if contacts else None
                 
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 phone = primary_contact.phone if primary_contact else ''

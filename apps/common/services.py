@@ -1121,13 +1121,17 @@ class CommonService:
         Returns:
             int: 分页大小
         """
+        from apps.common.views_utils import normalize_page_size
         from apps.system.config_service import config_service
 
-        page_size_param = request.GET.get('limit')
-        if page_size_param and page_size_param.isdigit():
-            return int(page_size_param)
-
-        return config_service.get_int_config('default_page_size', default)
+        configured_size = normalize_page_size(
+            config_service.get_int_config('default_page_size', default),
+            default,
+        )
+        return normalize_page_size(
+            request.GET.get('limit'),
+            configured_size,
+        )
 
     @staticmethod
     def get_paginated_data(queryset, request, page_size=None, context=None):
@@ -1143,16 +1147,17 @@ class CommonService:
             dict: 包含分页对象和上下文数据的字典
         """
         from django.core.paginator import Paginator
+        from apps.common.views_utils import normalize_page_size
         from apps.system.config_service import config_service
 
         # 如果page_size为None，从系统配置读取
         if page_size is None:
             page_size = config_service.get_int_config('default_page_size', 20)
+        page_size = normalize_page_size(page_size)
 
         # 处理page_size参数
         page_size_param = request.GET.get('page_size')
-        if page_size_param and page_size_param.isdigit():
-            page_size = int(page_size_param)
+        page_size = normalize_page_size(page_size_param, page_size)
 
         paginator = Paginator(queryset, page_size)
         page_number = request.GET.get('page')

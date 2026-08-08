@@ -8,7 +8,9 @@ from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.template.loader import get_template
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
@@ -902,6 +904,48 @@ class CustomerKanbanDataViewTests(TestCase):
         self.assertEqual(payload['count'], 1)
         self.assertEqual(payload['data'][0]['name'], '未分类客户')
         self.assertEqual(payload['data'][0]['customer_intent'], '未分类')
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerListPerformanceTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-list-performance-user',
+            email='customer-list-performance@example.com',
+            password='password123',
+            name='客户列表性能测试员',
+        )
+        self.client.force_login(self.user)
+        customers = Customer.objects.bulk_create([
+            Customer(
+                name=f'性能客户 {index}',
+                belong_uid=self.user.id,
+                admin_id=self.user.id,
+                delete_time=0,
+            )
+            for index in range(20)
+        ])
+        Contact.objects.bulk_create([
+            Contact(
+                customer=customer,
+                contact_person=f'联系人 {index}',
+                phone=f'1380000{index:04d}',
+                is_primary=True,
+            )
+            for index, customer in enumerate(customers)
+        ])
+
+    def test_customer_list_uses_prefetched_contacts(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('customer:customer_list_data'),
+                {'page': 1, 'limit': 20},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 20)
+        self.assertEqual(response.json()['data'][0]['contact_name'], '联系人 19')
+        self.assertLessEqual(len(queries), 18)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
