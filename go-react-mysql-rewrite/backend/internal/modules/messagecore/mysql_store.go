@@ -604,15 +604,42 @@ func (s MySQLStore) ShareContent(ctx context.Context, userID int64, module, sear
 func (s MySQLStore) CardAction(ctx context.Context, userID int64, input CardActionInput) (map[string]any, error) {
 	_ = ctx
 	_ = userID
-	if input.Action != "view" {
-		return map[string]any{"success": false, "message": "该操作暂不支持"}, nil
+	result := cardActionResult(input)
+	if result["success"] == false {
+		return result, nil
 	}
+	return result, nil
+}
+
+func cardActionResult(input CardActionInput) map[string]any {
 	urlMap := map[string]string{"project": "/project/detail/%d/", "customer": "/customer/detail/%d/", "contract": "/customer/orders/%d/detail/", "approval": "/approval/%d/", "task": "/task/detail/%d/", "file": "/disk/file/preview/%d/", "disk": "/disk/file/preview/%d/", "production": "/production/task/plan/detail/%d/", "finance": "/finance/expense/view/%d/"}
 	pattern, ok := urlMap[input.Module]
 	if !ok {
-		return map[string]any{"success": false, "message": "不支持的模块"}, nil
+		return map[string]any{"success": false, "message": "不支持的模块"}
 	}
-	return map[string]any{"success": true, "url": fmt.Sprintf(pattern, input.ItemID)}, nil
+	result := map[string]any{"success": true, "url": fmt.Sprintf(pattern, input.ItemID)}
+	switch input.Action {
+	case "preview":
+		if input.Module != "file" && input.Module != "disk" {
+			return map[string]any{"success": false, "message": "该模块不支持预览"}
+		}
+		result["action"] = "preview"
+	case "download":
+		if input.Module == "file" || input.Module == "disk" {
+			result["action"] = "download"
+			result["url"] = fmt.Sprintf("/disk/file/download/%d/", input.ItemID)
+		} else if input.Module == "contract" {
+			result["action"] = "download"
+		} else {
+			return map[string]any{"success": false, "message": "该模块不支持下载"}
+		}
+	case "view", "approve", "claim", "comment", "sign", "update", "approve_finance", "follow", "contact", "complete":
+		// These actions return the canonical detail URL. Module-specific stores
+		// may perform the mutation before this response is consumed.
+	default:
+		return map[string]any{"success": false, "message": "不支持的操作"}
+	}
+	return result
 }
 
 var _ MessageExtensionStore = MySQLStore{}

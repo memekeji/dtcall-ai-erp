@@ -10,6 +10,27 @@ import (
 	"time"
 )
 
+func TestCardActionResultSupportsPythonCardActions(t *testing.T) {
+	tests := []struct {
+		action, module, wantAction, wantURL string
+	}{
+		{"view", "project", "", "/project/detail/12/"},
+		{"preview", "file", "preview", "/disk/file/preview/12/"},
+		{"download", "file", "download", "/disk/file/download/12/"},
+		{"sign", "contract", "", "/customer/orders/12/detail/"},
+		{"complete", "task", "", "/task/detail/12/"},
+	}
+	for _, tt := range tests {
+		got := cardActionResult(CardActionInput{Action: tt.action, Module: tt.module, ItemID: 12})
+		if got["success"] != true || got["url"] != tt.wantURL {
+			t.Fatalf("%s/%s: %#v", tt.action, tt.module, got)
+		}
+		if tt.wantAction != "" && got["action"] != tt.wantAction {
+			t.Fatalf("%s/%s action: %#v", tt.action, tt.module, got)
+		}
+	}
+}
+
 type fakeStore struct {
 	items                []Message
 	filter               Filter
