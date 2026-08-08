@@ -184,6 +184,70 @@ type OperationConfirmationInput struct {
 	Action    string         `json:"action"`
 	Payload   map[string]any `json:"payload"`
 }
+type IntentRule struct {
+	ID                  int64    `json:"id"`
+	IntentType          string   `json:"intent_type"`
+	Keywords            []string `json:"keywords"`
+	Examples            []string `json:"examples"`
+	Description         string   `json:"description"`
+	ConfidenceThreshold float64  `json:"confidence_threshold"`
+	IsActive            bool     `json:"is_active"`
+	TrainingCount       int      `json:"training_count"`
+	AccuracyRate        float64  `json:"accuracy_rate"`
+}
+type IntentRuleInput struct {
+	IntentType          string   `json:"intent_type"`
+	Keywords            []string `json:"keywords"`
+	Examples            []string `json:"examples"`
+	Description         string   `json:"description"`
+	ConfidenceThreshold float64  `json:"confidence_threshold"`
+	IsActive            *bool    `json:"is_active"`
+}
+type EmotionRule struct {
+	ID          int64    `json:"id"`
+	EmotionType string   `json:"emotion_type"`
+	Keywords    []string `json:"keywords"`
+	Description string   `json:"description"`
+	IsActive    bool     `json:"is_active"`
+}
+type EmotionRuleInput struct {
+	EmotionType string   `json:"emotion_type"`
+	Keywords    []string `json:"keywords"`
+	Description string   `json:"description"`
+	IsActive    *bool    `json:"is_active"`
+}
+type ComplianceRule struct {
+	ID          int64  `json:"id"`
+	RuleType    string `json:"rule_type"`
+	Content     string `json:"content"`
+	Description string `json:"description"`
+	Severity    int    `json:"severity"`
+	Action      string `json:"action"`
+	IsActive    bool   `json:"is_active"`
+}
+type ComplianceRuleInput struct {
+	RuleType    string `json:"rule_type"`
+	Content     string `json:"content"`
+	Description string `json:"description"`
+	Severity    int    `json:"severity"`
+	Action      string `json:"action"`
+	IsActive    *bool  `json:"is_active"`
+}
+type ComplianceMatch struct {
+	RuleID   int64  `json:"rule_id"`
+	RuleType string `json:"rule_type"`
+	Action   string `json:"action"`
+	Severity int    `json:"severity"`
+	Content  string `json:"content"`
+}
+type RecognitionResult struct {
+	Intent            string            `json:"intent"`
+	Confidence        float64           `json:"confidence"`
+	MatchedKeywords   []string          `json:"matched_keywords"`
+	Emotion           string            `json:"emotion"`
+	EmotionConfidence float64           `json:"emotion_confidence"`
+	Compliance        []ComplianceMatch `json:"compliance"`
+}
 
 type Store interface {
 	ListModelConfigs(context.Context) ([]ModelConfig, error)
@@ -212,6 +276,18 @@ type Store interface {
 	ListOperationConfirmations(context.Context, int64) ([]OperationConfirmation, error)
 	CreateOperationConfirmation(context.Context, OperationConfirmationInput, int64) (OperationConfirmation, error)
 	ActionOperationConfirmation(context.Context, int64, string, int64) (OperationConfirmation, error)
+	ListIntentRules(context.Context) ([]IntentRule, error)
+	CreateIntentRule(context.Context, IntentRuleInput) (IntentRule, error)
+	UpdateIntentRule(context.Context, int64, IntentRuleInput) (IntentRule, error)
+	DeleteIntentRule(context.Context, int64) error
+	ListEmotionRules(context.Context) ([]EmotionRule, error)
+	CreateEmotionRule(context.Context, EmotionRuleInput) (EmotionRule, error)
+	UpdateEmotionRule(context.Context, int64, EmotionRuleInput) (EmotionRule, error)
+	DeleteEmotionRule(context.Context, int64) error
+	ListComplianceRules(context.Context) ([]ComplianceRule, error)
+	CreateComplianceRule(context.Context, ComplianceRuleInput) (ComplianceRule, error)
+	UpdateComplianceRule(context.Context, int64, ComplianceRuleInput) (ComplianceRule, error)
+	DeleteComplianceRule(context.Context, int64) error
 }
 
 var validNodeTypes = map[string]bool{"ai_model": true, "ai_generation": true, "ai_classification": true, "ai_extraction": true, "knowledge_retrieval": true, "intent_recognition": true, "sentiment_analysis": true, "data_input": true, "data_output": true, "condition": true, "switch": true, "loop": true, "parallel": true, "webhook": true, "api_call": true, "http_request": true, "code_execution": true, "tool_call": true, "database_query": true, "notification": true, "start": true, "end": true}
@@ -258,6 +334,24 @@ func ValidMessage(in ChatMessageInput) error {
 func ValidOperationConfirmation(in OperationConfirmationInput) error {
 	if strings.TrimSpace(in.Intent) == "" || strings.TrimSpace(in.Action) == "" {
 		return stderrors.New("操作意图和操作类型不能为空")
+	}
+	return nil
+}
+func ValidIntentRule(in IntentRuleInput) error {
+	if strings.TrimSpace(in.IntentType) == "" {
+		return stderrors.New("意图类型不能为空")
+	}
+	return nil
+}
+func ValidEmotionRule(in EmotionRuleInput) error {
+	if strings.TrimSpace(in.EmotionType) == "" {
+		return stderrors.New("情绪类型不能为空")
+	}
+	return nil
+}
+func ValidComplianceRule(in ComplianceRuleInput) error {
+	if strings.TrimSpace(in.RuleType) == "" || strings.TrimSpace(in.Content) == "" || (in.Action != "" && in.Action != "block" && in.Action != "warn" && in.Action != "log") || in.Severity < 0 || in.Severity > 5 {
+		return stderrors.New("合规规则参数无效")
 	}
 	return nil
 }

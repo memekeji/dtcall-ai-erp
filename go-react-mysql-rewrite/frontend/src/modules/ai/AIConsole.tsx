@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, BookOpen, MessageSquare, Play, Plus, RefreshCw, Workflow } from "lucide-react";
+import { Bot, BookOpen, Brain, MessageSquare, Play, Plus, RefreshCw, ShieldCheck, Workflow } from "lucide-react";
 import { api, type LegacyResponse } from "../../shared/api/client";
 
 type Model = { id: number; name: string; api_base: string; model_names: string[]; embedding_model: string; is_default: boolean; is_active: boolean };
@@ -9,10 +9,13 @@ type Execution = { id: string; status: string };
 type KnowledgeBase = { id: number; name: string; description: string; status: string; visibility: string; item_count: number };
 type Chat = { id: number; session_id: string; title: string; updated_at: string };
 type Operation = { id: number; intent: string; action: string; payload: Record<string, unknown>; status: string };
-type Tab = "models" | "workflows" | "knowledge" | "chats" | "operations";
+type IntentRule = { id: number; intent_type: string; keywords: string[]; confidence_threshold: number; is_active: boolean };
+type EmotionRule = { id: number; emotion_type: string; keywords: string[]; description: string; is_active: boolean };
+type ComplianceRule = { id: number; rule_type: string; content: string; severity: number; action: string; is_active: boolean };
+type Tab = "models" | "workflows" | "knowledge" | "chats" | "operations" | "intents" | "emotions" | "compliance";
 type CreatableTab = Exclude<Tab, "operations">;
 
-const titles: Record<Tab, string> = { models: "模型配置", workflows: "工作流", knowledge: "知识库", chats: "AI会话", operations: "操作确认" };
+const titles: Record<Tab, string> = { models: "模型配置", workflows: "工作流", knowledge: "知识库", chats: "AI会话", operations: "操作确认", intents: "意图规则", emotions: "情绪规则", compliance: "合规规则" };
 
 export function AIConsole() {
   const [tab, setTab] = useState<Tab>("models");
@@ -21,19 +24,25 @@ export function AIConsole() {
   const [bases, setBases] = useState<KnowledgeBase[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [intents, setIntents] = useState<IntentRule[]>([]);
+  const [emotions, setEmotions] = useState<EmotionRule[]>([]);
+  const [compliance, setCompliance] = useState<ComplianceRule[]>([]);
   const [error, setError] = useState("");
   const [createTab, setCreateTab] = useState<CreatableTab | null>(null);
 
   const load = async () => {
     try {
-      const path: Record<Tab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", operations: "/ai/api/operations/" };
-      const response = await api<LegacyResponse<Model[] | Flow[] | KnowledgeBase[] | Chat[] | Operation[]>>(path[tab]);
+      const path: Record<Tab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", operations: "/ai/api/operations/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/" };
+      const response = await api<LegacyResponse<Model[] | Flow[] | KnowledgeBase[] | Chat[] | Operation[] | IntentRule[] | EmotionRule[] | ComplianceRule[]>>(path[tab]);
       if (response.code) throw new Error(response.msg);
       if (tab === "models") setModels(response.data as Model[]);
       if (tab === "workflows") setFlows(response.data as Flow[]);
       if (tab === "knowledge") setBases(response.data as KnowledgeBase[]);
       if (tab === "chats") setChats(response.data as Chat[]);
       if (tab === "operations") setOperations(response.data as Operation[]);
+      if (tab === "intents") setIntents(response.data as IntentRule[]);
+      if (tab === "emotions") setEmotions(response.data as EmotionRule[]);
+      if (tab === "compliance") setCompliance(response.data as ComplianceRule[]);
       setError("");
     } catch { setError("AI 工作台加载失败"); }
   };
@@ -42,12 +51,15 @@ export function AIConsole() {
   return <div className="resource-page">
     <div className="resource-heading"><div><p className="eyebrow">AI 中心</p><h1 className="page-title">智能工作台</h1></div><div className="command-cluster"><button className="secondary-command" type="button" aria-label="刷新" onClick={() => void load()}><RefreshCw size={16} /></button>{tab !== "operations" ? <button className="primary-command" type="button" onClick={() => setCreateTab(tab)}><Plus size={16} />新建{titles[tab]}</button> : null}</div></div>
     {error ? <div className="error-state" role="alert">{error}</div> : null}
-    <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
+    <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations", "intents", "emotions", "compliance"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
     {tab === "models" ? <Models rows={models} /> : null}
     {tab === "workflows" ? <Workflows rows={flows} /> : null}
     {tab === "knowledge" ? <Knowledge rows={bases} /> : null}
     {tab === "chats" ? <Chats rows={chats} /> : null}
     {tab === "operations" ? <Operations rows={operations} refresh={load} /> : null}
+    {tab === "intents" ? <Intents rows={intents} /> : null}
+    {tab === "emotions" ? <Emotions rows={emotions} /> : null}
+    {tab === "compliance" ? <Compliance rows={compliance} /> : null}
     {createTab ? <Create tab={createTab} close={() => setCreateTab(null)} saved={load} error={setError} /> : null}
   </div>;
 }
@@ -62,8 +74,11 @@ function Workflows({ rows }: { rows: Flow[] }) {
 function Knowledge({ rows }: { rows: KnowledgeBase[] }) { return <Table columns={["名称", "描述", "条目", "可见范围", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.description || "-"}</td><td>{row.item_count}</td><td>{row.visibility}</td><td>{statusLabel(row.status)}</td></tr>)}<Empty cols={5} show={!rows.length} label="知识库" /></Table>; }
 function Chats({ rows }: { rows: Chat[] }) { return <Table columns={["标题", "会话标识", "更新时间"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.title || "未命名会话"}</strong></td><td>{row.session_id}</td><td>{row.updated_at || "-"}</td></tr>)}<Empty cols={3} show={!rows.length} label="会话" /></Table>; }
 function Operations({ rows, refresh }: { rows: Operation[]; refresh: () => Promise<void> }) { const action = async (id: number, value: "confirm" | "cancel") => { await api(`/ai/api/operations/${id}/action/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: value }) }); await refresh(); }; return <Table columns={["意图", "操作", "参数", "状态", "处理"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.intent}</strong></td><td>{row.action}</td><td className="truncate-cell">{JSON.stringify(row.payload)}</td><td>{statusLabel(row.status)}</td><td>{row.status === "pending" ? <span className="command-cluster"><button type="button" className="text-command" onClick={() => void action(row.id, "confirm")}>确认</button><button type="button" className="text-command" onClick={() => void action(row.id, "cancel")}>取消</button></span> : "-"}</td></tr>)}<Empty cols={5} show={!rows.length} label="待确认操作" /></Table>; }
-function Create({ tab, close, saved, error }: { tab: CreatableTab; close: () => void; saved: () => Promise<void>; error: (value: string) => void }) { const [name, setName] = useState(""); const [detail, setDetail] = useState(""); const save = async () => { try { const paths: Record<CreatableTab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/" }; const body = tab === "models" ? { name, api_base: detail, model_names: [], is_active: true } : tab === "workflows" ? { name, description: detail, status: "draft" } : tab === "knowledge" ? { name, description: detail, status: "draft", visibility: "private" } : { title: name, session_id: detail }; const response = await api<LegacyResponse<unknown>>(paths[tab], { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (response.code) throw new Error(); await saved(); close(); } catch { error("创建失败，请检查必填内容"); } }; return <section className="form-dialog" role="dialog" aria-modal="true" aria-label={`新建${titles[tab]}`}><header><h2>新建{titles[tab]}</h2></header><div className="form-grid"><label className="form-field"><span>名称</span><input aria-label="名称" value={name} onChange={(event) => setName(event.target.value)} /></label><label className="form-field"><span>{tab === "models" ? "接口地址" : tab === "chats" ? "会话标识" : "描述"}</span><input aria-label="详情" value={detail} onChange={(event) => setDetail(event.target.value)} /></label></div><footer><button className="secondary-command" type="button" onClick={close}>取消</button><button className="primary-command" type="button" onClick={() => void save()}><Plus size={16} />创建</button></footer></section>; }
+function Intents({ rows }: { rows: IntentRule[] }) { return <Table columns={["意图", "关键词", "阈值", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.intent_type}</strong></td><td>{row.keywords.join("、") || "-"}</td><td>{row.confidence_threshold}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="意图规则" /></Table>; }
+function Emotions({ rows }: { rows: EmotionRule[] }) { return <Table columns={["情绪", "关键词", "描述", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.emotion_type}</strong></td><td>{row.keywords.join("、") || "-"}</td><td>{row.description || "-"}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="情绪规则" /></Table>; }
+function Compliance({ rows }: { rows: ComplianceRule[] }) { return <Table columns={["类型", "规则内容", "等级", "动作", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.rule_type}</strong></td><td>{row.content}</td><td>{row.severity}</td><td>{row.action}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={5} show={!rows.length} label="合规规则" /></Table>; }
+function Create({ tab, close, saved, error }: { tab: CreatableTab; close: () => void; saved: () => Promise<void>; error: (value: string) => void }) { const [name, setName] = useState(""); const [detail, setDetail] = useState(""); const save = async () => { try { const paths: Record<CreatableTab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/" }; const body = tab === "models" ? { name, api_base: detail, model_names: [], is_active: true } : tab === "workflows" ? { name, description: detail, status: "draft" } : tab === "knowledge" ? { name, description: detail, status: "draft", visibility: "private" } : tab === "chats" ? { title: name, session_id: detail } : tab === "intents" ? { intent_type: name, keywords: detail ? detail.split(/[，,]/) : [], is_active: true } : tab === "emotions" ? { emotion_type: name, keywords: detail ? detail.split(/[，,]/) : [], is_active: true } : { rule_type: name, content: detail, severity: 1, action: "block", is_active: true }; const response = await api<LegacyResponse<unknown>>(paths[tab], { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (response.code) throw new Error(); await saved(); close(); } catch { error("创建失败，请检查必填内容"); } }; return <section className="form-dialog" role="dialog" aria-modal="true" aria-label={`新建${titles[tab]}`}><header><h2>新建{titles[tab]}</h2></header><div className="form-grid"><label className="form-field"><span>{tab === "intents" ? "意图类型" : tab === "emotions" ? "情绪类型" : tab === "compliance" ? "规则类型" : "名称"}</span><input aria-label="名称" value={name} onChange={(event) => setName(event.target.value)} /></label><label className="form-field"><span>{tab === "models" ? "接口地址" : tab === "chats" ? "会话标识" : tab === "intents" || tab === "emotions" ? "关键词（逗号分隔）" : tab === "compliance" ? "规则内容" : "描述"}</span><input aria-label="详情" value={detail} onChange={(event) => setDetail(event.target.value)} /></label></div><footer><button className="secondary-command" type="button" onClick={close}>取消</button><button className="primary-command" type="button" onClick={() => void save()}><Plus size={16} />创建</button></footer></section>; }
 function Table({ columns, children }: { columns: string[]; children: React.ReactNode }) { return <section className="section-block"><div className="data-frame"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{children}</tbody></table></div></section>; }
 function Empty({ cols, show, label }: { cols: number; show: boolean; label: string }) { return show ? <tr><td colSpan={cols} className="empty-cell">暂无{label}</td></tr> : null; }
 function statusLabel(value: string) { return ({ draft: "草稿", published: "已发布", pending: "待确认", running: "运行中", completed: "已完成", confirmed: "已确认", cancelled: "已取消" } as Record<string, string>)[value] ?? value; }
-function tabIcon(value: Tab) { return value === "models" ? <Bot size={15} /> : value === "workflows" ? <Workflow size={15} /> : value === "knowledge" ? <BookOpen size={15} /> : value === "operations" ? <Play size={15} /> : <MessageSquare size={15} />; }
+function tabIcon(value: Tab) { return value === "models" ? <Bot size={15} /> : value === "workflows" ? <Workflow size={15} /> : value === "knowledge" ? <BookOpen size={15} /> : value === "operations" ? <Play size={15} /> : value === "intents" || value === "emotions" ? <Brain size={15} /> : value === "compliance" ? <ShieldCheck size={15} /> : <MessageSquare size={15} />; }

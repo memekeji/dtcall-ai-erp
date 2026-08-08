@@ -53,6 +53,20 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ai/api/operations/", h.operationConfirmations)
 	mux.HandleFunc("POST /ai/api/operations/", h.createOperationConfirmation)
 	mux.HandleFunc("POST /ai/api/operations/{id}/action/", h.actionOperationConfirmation)
+	mux.HandleFunc("GET /ai/api/intents/", h.intentRules)
+	mux.HandleFunc("POST /ai/api/intents/", h.createIntentRule)
+	mux.HandleFunc("PUT /ai/api/intents/{id}/", h.updateIntentRule)
+	mux.HandleFunc("DELETE /ai/api/intents/{id}/", h.deleteIntentRule)
+	mux.HandleFunc("GET /ai/api/emotions/", h.emotionRules)
+	mux.HandleFunc("POST /ai/api/emotions/", h.createEmotionRule)
+	mux.HandleFunc("PUT /ai/api/emotions/{id}/", h.updateEmotionRule)
+	mux.HandleFunc("DELETE /ai/api/emotions/{id}/", h.deleteEmotionRule)
+	mux.HandleFunc("GET /ai/api/compliance-rules/", h.complianceRules)
+	mux.HandleFunc("POST /ai/api/compliance-rules/", h.createComplianceRule)
+	mux.HandleFunc("PUT /ai/api/compliance-rules/{id}/", h.updateComplianceRule)
+	mux.HandleFunc("DELETE /ai/api/compliance-rules/{id}/", h.deleteComplianceRule)
+	mux.HandleFunc("POST /ai/intent/recognize/", h.recognizeIntent)
+	mux.HandleFunc("POST /ai/chat/stream/", h.chatStream)
 }
 func (h Handler) modelConfigs(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.ListModelConfigs(r.Context())
@@ -252,6 +266,178 @@ func (h Handler) actionOperationConfirmation(w http.ResponseWriter, r *http.Requ
 	}
 	v, e := h.store.ActionOperationConfirmation(r.Context(), id, body.Action, h.actor(r))
 	reply(w, e, "更新操作确认失败", v)
+}
+func (h Handler) intentRules(w http.ResponseWriter, r *http.Request) {
+	v, e := h.store.ListIntentRules(r.Context())
+	reply(w, e, "获取意图规则失败", v)
+}
+func (h Handler) createIntentRule(w http.ResponseWriter, r *http.Request) {
+	var in IntentRuleInput
+	if !decode(w, r, &in) || ValidIntentRule(in) != nil {
+		reply(w, reqError("意图规则参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.CreateIntentRule(r.Context(), in)
+	reply(w, e, "创建意图规则失败", v)
+}
+func (h Handler) updateIntentRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	var in IntentRuleInput
+	if !ok || !decode(w, r, &in) || ValidIntentRule(in) != nil {
+		reply(w, reqError("意图规则参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.UpdateIntentRule(r.Context(), id, in)
+	reply(w, e, "更新意图规则失败", v)
+}
+func (h Handler) deleteIntentRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	if !ok {
+		reply(w, reqError("参数无效"), "", nil)
+		return
+	}
+	reply(w, h.store.DeleteIntentRule(r.Context(), id), "删除意图规则失败", map[string]bool{"deleted": true})
+}
+func (h Handler) emotionRules(w http.ResponseWriter, r *http.Request) {
+	v, e := h.store.ListEmotionRules(r.Context())
+	reply(w, e, "获取情绪规则失败", v)
+}
+func (h Handler) createEmotionRule(w http.ResponseWriter, r *http.Request) {
+	var in EmotionRuleInput
+	if !decode(w, r, &in) || ValidEmotionRule(in) != nil {
+		reply(w, reqError("情绪规则参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.CreateEmotionRule(r.Context(), in)
+	reply(w, e, "创建情绪规则失败", v)
+}
+func (h Handler) updateEmotionRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	var in EmotionRuleInput
+	if !ok || !decode(w, r, &in) || ValidEmotionRule(in) != nil {
+		reply(w, reqError("情绪规则参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.UpdateEmotionRule(r.Context(), id, in)
+	reply(w, e, "更新情绪规则失败", v)
+}
+func (h Handler) deleteEmotionRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	if !ok {
+		reply(w, reqError("参数无效"), "", nil)
+		return
+	}
+	reply(w, h.store.DeleteEmotionRule(r.Context(), id), "删除情绪规则失败", map[string]bool{"deleted": true})
+}
+func (h Handler) complianceRules(w http.ResponseWriter, r *http.Request) {
+	v, e := h.store.ListComplianceRules(r.Context())
+	reply(w, e, "获取合规规则失败", v)
+}
+func (h Handler) createComplianceRule(w http.ResponseWriter, r *http.Request) {
+	var in ComplianceRuleInput
+	if !decode(w, r, &in) || ValidComplianceRule(in) != nil {
+		reply(w, reqError("合规规则参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.CreateComplianceRule(r.Context(), in)
+	reply(w, e, "创建合规规则失败", v)
+}
+func (h Handler) updateComplianceRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	var in ComplianceRuleInput
+	if !ok || !decode(w, r, &in) || ValidComplianceRule(in) != nil {
+		reply(w, reqError("合规规则参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.UpdateComplianceRule(r.Context(), id, in)
+	reply(w, e, "更新合规规则失败", v)
+}
+func (h Handler) deleteComplianceRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	if !ok {
+		reply(w, reqError("参数无效"), "", nil)
+		return
+	}
+	reply(w, h.store.DeleteComplianceRule(r.Context(), id), "删除合规规则失败", map[string]bool{"deleted": true})
+}
+func (h Handler) recognizeIntent(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text    string `json:"text"`
+		Content string `json:"content"`
+	}
+	if !decode(w, r, &body) {
+		reply(w, reqError("识别文本参数无效"), "", nil)
+		return
+	}
+	if body.Text == "" {
+		body.Text = body.Content
+	}
+	if strings.TrimSpace(body.Text) == "" {
+		reply(w, reqError("识别文本不能为空"), "", nil)
+		return
+	}
+	intents, e := h.store.ListIntentRules(r.Context())
+	if e != nil {
+		reply(w, e, "获取意图规则失败", nil)
+		return
+	}
+	emotions, e := h.store.ListEmotionRules(r.Context())
+	if e != nil {
+		reply(w, e, "获取情绪规则失败", nil)
+		return
+	}
+	rules, e := h.store.ListComplianceRules(r.Context())
+	if e != nil {
+		reply(w, e, "获取合规规则失败", nil)
+		return
+	}
+	reply(w, nil, "", Recognize(body.Text, intents, emotions, rules))
+}
+func (h Handler) chatStream(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Message string `json:"message"`
+		Content string `json:"content"`
+	}
+	if !decode(w, r, &body) {
+		http.Error(w, "聊天参数无效", http.StatusBadRequest)
+		return
+	}
+	if body.Message == "" {
+		body.Message = body.Content
+	}
+	if strings.TrimSpace(body.Message) == "" {
+		http.Error(w, "聊天内容不能为空", http.StatusBadRequest)
+		return
+	}
+	intents, _ := h.store.ListIntentRules(r.Context())
+	emotions, _ := h.store.ListEmotionRules(r.Context())
+	rules, _ := h.store.ListComplianceRules(r.Context())
+	recognized := Recognize(body.Message, intents, emotions, rules)
+	text := "已收到：" + body.Message
+	if blocks(recognized.Compliance) {
+		text = "内容因合规规则被拦截"
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "不支持流式响应", http.StatusInternalServerError)
+		return
+	}
+	chunk, _ := json.Marshal(map[string]any{"delta": text, "intent": recognized.Intent, "emotion": recognized.Emotion, "compliance": recognized.Compliance})
+	_, _ = w.Write([]byte("event: message\ndata: " + string(chunk) + "\n\n"))
+	flusher.Flush()
+	_, _ = w.Write([]byte("event: done\ndata: [DONE]\n\n"))
+	flusher.Flush()
+}
+func blocks(items []ComplianceMatch) bool {
+	for _, item := range items {
+		if item.Action == "block" {
+			return true
+		}
+	}
+	return false
 }
 func (h Handler) actor(r *http.Request) int64 {
 	if h.currentUser != nil {
