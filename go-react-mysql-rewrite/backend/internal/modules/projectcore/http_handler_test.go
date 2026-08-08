@@ -149,6 +149,16 @@ func TestProjectRequiresUserAndMandatoryFields(t *testing.T) {
 	}
 }
 
+func TestProjectDocumentUploadRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/project/document/upload/", strings.NewReader("bad")))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "上传数据错误") {
+		t.Fatalf("unexpected upload response: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func validProjectForm() url.Values {
 	return url.Values{"name": {"华东交付"}, "code": {"PRJ20260729001"}, "description": {"实施与验收"}, "category_id": {"3"}, "customer_id": {"11"}, "manager_id": {"9"}, "department_id": {"2"}, "start_date": {"2026-07-01"}, "end_date": {"2026-08-31"}, "budget": {"120000.00"}, "actual_cost": {"34000.00"}, "priority": {"3"}, "status": {"2"}, "progress": {"45"}, "participant_ids": {"9,12"}}
 }

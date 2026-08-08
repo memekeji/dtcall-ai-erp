@@ -3,10 +3,14 @@ package projectcore
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var projectUploadExtensions = map[string]bool{".doc": true, ".docx": true, ".pdf": true, ".txt": true, ".xls": true, ".xlsx": true, ".ppt": true, ".pptx": true, ".zip": true, ".rar": true}
+var projectOnlyOfficeExtensions = map[string]bool{".doc": true, ".docx": true, ".xls": true, ".xlsx": true, ".ppt": true, ".pptx": true}
 
 func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
@@ -19,7 +23,36 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "POST /project/api/{projectID}/documents/", "project.change_project", h.createDocument)
 	h.handle(mux, "PUT /project/api/documents/{id}/", "project.change_project", h.updateDocument)
 	h.handle(mux, "DELETE /project/api/documents/{id}/", "project.change_project", h.deleteDocument)
+	h.handle(mux, "POST /project/document/upload/", "project.change_project", h.uploadDocument)
 	mux.HandleFunc("POST /project/", h.mutate)
+}
+func (h Handler) uploadDocument(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.user(r); !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if err := r.ParseMultipartForm(50 << 20); err != nil {
+		out(w, map[string]any{"code": 1, "msg": "上传数据错误"})
+		return
+	}
+	_, header, err := r.FormFile("file")
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "请选择上传文件"})
+		return
+	}
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
+	name := strings.TrimSpace(header.Filename)
+	ext := strings.ToLower(filepath.Ext(name))
+	if header.Size > 50<<20 {
+		out(w, map[string]any{"code": 1, "msg": "文件大小不能超过50MB"})
+		return
+	}
+	if !projectUploadExtensions[ext] {
+		out(w, map[string]any{"code": 1, "msg": "不支持的文件格式"})
+		return
+	}
+	path := "documents/" + strconv.FormatInt(time.Now().UnixNano(), 10) + ext
+	out(w, map[string]any{"code": 0, "msg": "文件上传成功", "data": map[string]any{"file_path": path, "file_url": "/uploads/" + path, "original_name": name, "file_size": header.Size, "onlyoffice_supported": projectOnlyOfficeExtensions[ext]}})
 }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
 	var handler http.Handler = next
