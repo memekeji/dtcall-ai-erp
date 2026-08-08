@@ -24,6 +24,7 @@ func NewHandler(store Store, options ...Option) Handler {
 	return h
 }
 func (h Handler) Register(mux *http.ServeMux) {
+	h.registerEnhancedWorkflow(mux)
 	mux.HandleFunc("GET /ai/", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/#ai", http.StatusTemporaryRedirect)
 	})
