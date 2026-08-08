@@ -361,6 +361,9 @@ func (s MySQLStore) GetDocument(ctx context.Context, userID, id int64) (ProjectD
 	}
 	return item, nil
 }
+func (s MySQLStore) GetDocumentByID(ctx context.Context, id int64) (ProjectDocument, error) {
+	return scanDocument(s.db.QueryRowContext(ctx, documentSelect+" WHERE id=? AND delete_time IS NULL", id))
+}
 func (s MySQLStore) CreateDocument(ctx context.Context, userID, projectID int64, input DocumentInput) (ProjectDocument, error) {
 	if !validDocument(input) {
 		return ProjectDocument{}, sql.ErrNoRows

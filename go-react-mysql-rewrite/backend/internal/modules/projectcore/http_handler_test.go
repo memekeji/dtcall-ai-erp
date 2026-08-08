@@ -69,6 +69,9 @@ func (s *fakeStore) DeleteDocument(context.Context, int64, int64) error { return
 func (s *fakeStore) GetDocument(context.Context, int64, int64) (ProjectDocument, error) {
 	return ProjectDocument{ID: 5, Title: "方案", FilePath: "documents/plan.docx"}, nil
 }
+func (s *fakeStore) GetDocumentByID(context.Context, int64) (ProjectDocument, error) {
+	return ProjectDocument{ID: 5, Title: "方案", FilePath: "documents/plan.docx"}, nil
+}
 
 func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
 	store := &fakeStore{}
@@ -228,6 +231,21 @@ func TestProjectOnlyOfficeFileRequiresSignedToken(t *testing.T) {
 	mux.ServeHTTP(file, httptest.NewRequest(http.MethodGet, u.RequestURI(), nil))
 	if file.Code != http.StatusOK || file.Body.String() != "doc" {
 		t.Fatalf("file response: %d %s", file.Code, file.Body.String())
+	}
+}
+
+func TestProjectOnlyOfficeFileAllowsSignedTokenWithoutSession(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "documents"), 0755)
+	_ = os.WriteFile(filepath.Join(root, "documents", "plan.docx"), []byte("doc"), 0600)
+	h := NewHandler(&fakeStore{}, WithMediaRoot(root), WithOnlyOfficeConfig(OnlyOfficeConfig{Enabled: true, TokenSecret: "secret"}))
+	token := h.signToken("doc-5")
+	mux := http.NewServeMux()
+	h.Register(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/file/?token="+url.QueryEscape(token), nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "doc" {
+		t.Fatalf("token file: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

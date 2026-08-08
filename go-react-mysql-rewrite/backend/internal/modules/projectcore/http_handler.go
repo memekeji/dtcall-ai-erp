@@ -270,8 +270,7 @@ func (h Handler) onlyOfficeFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(strings.TrimPrefix(p[0], "doc-"), 10, 64)
-	userID, _ := h.user(r)
-	doc, err := h.store.GetDocument(r.Context(), userID, id)
+	doc, err := h.store.GetDocumentByID(r.Context(), id)
 	if err != nil {
 		http.NotFound(w, r)
 		return
