@@ -25,7 +25,8 @@ func NewHandler(store Store, options ...Option) Handler {
 }
 func (h Handler) Register(mux *http.ServeMux) {
 	h.registerEnhancedWorkflow(mux)
-	mux.HandleFunc("GET /ai/", func(w http.ResponseWriter, r *http.Request) {
+	h.registerWorkflowInteractions(mux)
+	mux.HandleFunc("GET /ai", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/#ai", http.StatusTemporaryRedirect)
 	})
 	mux.HandleFunc("GET /ai/api/model-configs/", h.modelConfigs)

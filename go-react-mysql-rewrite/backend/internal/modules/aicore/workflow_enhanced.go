@@ -8,17 +8,82 @@ import (
 )
 
 func (h Handler) registerEnhancedWorkflow(mux *http.ServeMux) {
-	mux.HandleFunc("POST /ai/workflow/{id}/enhanced-execute/", h.enhancedExecute)
-	mux.HandleFunc("GET /ai/workflow/{id}/input-fields/", h.inputFields)
-	mux.HandleFunc("POST /ai/workflow/{id}/debug/", h.debugWorkflow)
-	mux.HandleFunc("GET /ai/workflow/{id}/debug/", h.debugStatus)
-	mux.HandleFunc("GET /ai/workflow/{id}/monitor/", h.workflowMonitor)
-	mux.HandleFunc("POST /ai/workflow/{id}/monitor/", h.workflowAlertThreshold)
-	mux.HandleFunc("GET /ai/workflow/{id}/permissions/", h.workflowPermissions)
-	mux.HandleFunc("POST /ai/workflow/{id}/permissions/", h.grantWorkflowPermission)
-	mux.HandleFunc("DELETE /ai/workflow/{id}/permissions/", h.revokeWorkflowPermission)
-	mux.HandleFunc("GET /ai/workflow/{id}/performance/", h.workflowPerformance)
-	mux.HandleFunc("GET /ai/workflow/{id}/execution-history/", h.workflowHistory)
+	mux.HandleFunc("/ai/workflow/", h.workflowRouter)
+}
+
+func (h Handler) workflowRouter(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/ai/workflow/")
+	switch {
+	case strings.HasPrefix(path, "interaction/"):
+		h.workflowInteractionRouter(w, r)
+		return
+	case strings.HasPrefix(path, "execution/"):
+		h.workflowExecutionRouter(w, r)
+		return
+	case strings.HasPrefix(path, "checkpoint/"):
+		h.workflowCheckpointRouter(w, r)
+		return
+	}
+	parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
+	if len(parts) != 2 {
+		http.NotFound(w, r)
+		return
+	}
+	r.SetPathValue("id", parts[0])
+	switch parts[1] {
+	case "enhanced-execute":
+		if r.Method == http.MethodPost {
+			h.enhancedExecute(w, r)
+			return
+		}
+	case "input-fields":
+		if r.Method == http.MethodGet {
+			h.inputFields(w, r)
+			return
+		}
+	case "debug":
+		if r.Method == http.MethodPost {
+			h.debugWorkflow(w, r)
+			return
+		}
+		if r.Method == http.MethodGet {
+			h.debugStatus(w, r)
+			return
+		}
+	case "monitor":
+		if r.Method == http.MethodGet {
+			h.workflowMonitor(w, r)
+			return
+		}
+		if r.Method == http.MethodPost {
+			h.workflowAlertThreshold(w, r)
+			return
+		}
+	case "permissions":
+		if r.Method == http.MethodGet {
+			h.workflowPermissions(w, r)
+			return
+		}
+		if r.Method == http.MethodPost {
+			h.grantWorkflowPermission(w, r)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			h.revokeWorkflowPermission(w, r)
+			return
+		}
+	case "performance":
+		if r.Method == http.MethodGet {
+			h.workflowPerformance(w, r)
+			return
+		}
+	case "execution-history":
+		if r.Method == http.MethodGet {
+			h.workflowHistory(w, r)
+			return
+		}
+	}
+	http.NotFound(w, r)
 }
 func (h Handler) enhancedExecute(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

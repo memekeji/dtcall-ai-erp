@@ -26,6 +26,12 @@ func nullableID(id int64) any {
 	}
 	return nil
 }
+func nullableString(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
+}
 func uuid() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
@@ -674,3 +680,238 @@ func (s MySQLStore) ActionOperationConfirmation(ctx context.Context, id int64, a
 }
 
 var _ Store = MySQLStore{}
+
+func interactionFromRow(scan func(...any) error) (WorkflowInteraction, error) {
+	var v WorkflowInteraction
+	var inputSchema, inputData, result []byte
+	var requester, handler sql.NullInt64
+	var nodeExecution sql.NullString
+	if err := scan(&v.ID, &v.WorkflowExecutionID, &nodeExecution, &v.InteractionType, &v.Title, &v.Description, &v.Status, &v.Priority, &inputSchema, &inputData, &result, &v.Comment, &requester, &handler, &v.Timeout, &v.CreatedAt, &v.RespondedAt, &v.IsExpired); err != nil {
+		return v, err
+	}
+	_ = json.Unmarshal(inputSchema, &v.InputSchema)
+	_ = json.Unmarshal(inputData, &v.InputData)
+	_ = json.Unmarshal(result, &v.Result)
+	if v.InputSchema == nil {
+		v.InputSchema = map[string]any{}
+	}
+	if v.InputData == nil {
+		v.InputData = map[string]any{}
+	}
+	if v.Result == nil {
+		v.Result = map[string]any{}
+	}
+	if requester.Valid {
+		v.RequesterID = requester.Int64
+	}
+	if handler.Valid {
+		v.HandlerID = handler.Int64
+	}
+	if nodeExecution.Valid {
+		v.NodeExecutionID = nodeExecution.String
+	}
+	return v, nil
+}
+
+const interactionColumns = `id,workflow_execution_id,node_execution_id,interaction_type,title,COALESCE(description,''),status,CAST(priority AS CHAR),COALESCE(input_schema,JSON_OBJECT()),COALESCE(input_data,JSON_OBJECT()),COALESCE(result,JSON_OBJECT()),COALESCE(comment,''),requester_id,handler_id,timeout,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s'),COALESCE(DATE_FORMAT(responded_at,'%Y-%m-%d %H:%i:%s'),''), (timeout > 0 AND TIMESTAMPDIFF(SECOND,created_at,NOW()) > timeout)`
+
+func (s MySQLStore) ListWorkflowInteractions(ctx context.Context, filter WorkflowInteractionFilter) ([]WorkflowInteraction, error) {
+	query := `SELECT ` + interactionColumns + ` FROM ai_workflow_interaction WHERE 1=1`
+	args := []any{}
+	if strings.TrimSpace(filter.Status) != "" {
+		if filter.Status == "pending_or_in_progress" {
+			query += " AND status IN ('pending','in_progress')"
+		} else {
+			query += " AND status=?"
+			args = append(args, filter.Status)
+		}
+	}
+	if strings.TrimSpace(filter.InteractionType) != "" {
+		query += " AND interaction_type=?"
+		args = append(args, filter.InteractionType)
+	}
+	if strings.TrimSpace(filter.WorkflowExecutionID) != "" {
+		query += " AND workflow_execution_id=?"
+		args = append(args, filter.WorkflowExecutionID)
+	}
+	query += " ORDER BY created_at DESC LIMIT 100"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WorkflowInteraction{}
+	for rows.Next() {
+		v, err := interactionFromRow(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s MySQLStore) GetWorkflowInteraction(ctx context.Context, id string) (WorkflowInteraction, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+interactionColumns+` FROM ai_workflow_interaction WHERE id=?`, id)
+	v, err := interactionFromRow(row.Scan)
+	if err != nil {
+		return WorkflowInteraction{}, err
+	}
+	return v, nil
+}
+
+func (s MySQLStore) CompleteWorkflowInteraction(ctx context.Context, id string, in WorkflowInteractionCompleteInput, actor int64) (WorkflowInteraction, error) {
+	query := `UPDATE ai_workflow_interaction SET status='completed',input_data=?,result=?,comment=?,handler_id=?,responded_at=NOW(6) WHERE id=? AND status IN ('pending','in_progress')`
+	args := []any{jsonValue(in.InputData), jsonValue(in.Result), in.Comment, nullableID(actor), id}
+	if actor > 0 {
+		query += ` AND (requester_id=? OR handler_id=?)`
+		args = append(args, actor, actor)
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return WorkflowInteraction{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return WorkflowInteraction{}, stderrors.New("交互不存在或无权完成")
+	}
+	return s.GetWorkflowInteraction(ctx, id)
+}
+
+func (s MySQLStore) CancelWorkflowInteraction(ctx context.Context, id, reason string, actor int64) (WorkflowInteraction, error) {
+	query := `UPDATE ai_workflow_interaction SET status='cancelled',comment=?,handler_id=?,responded_at=NOW(6) WHERE id=? AND status IN ('pending','in_progress')`
+	args := []any{reason, nullableID(actor), id}
+	if actor > 0 {
+		query += ` AND requester_id=?`
+		args = append(args, actor)
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return WorkflowInteraction{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return WorkflowInteraction{}, stderrors.New("交互不存在或无权取消")
+	}
+	return s.GetWorkflowInteraction(ctx, id)
+}
+
+func (s MySQLStore) ListPendingWorkflowInteractions(ctx context.Context, actor int64, executionID string) ([]WorkflowInteraction, error) {
+	filter := WorkflowInteractionFilter{Status: "pending_or_in_progress", WorkflowExecutionID: executionID}
+	items, err := s.ListWorkflowInteractions(ctx, filter)
+	if err != nil || actor <= 0 {
+		return items, err
+	}
+	out := make([]WorkflowInteraction, 0, len(items))
+	for _, item := range items {
+		if item.RequesterID == 0 || item.RequesterID == actor || item.HandlerID == 0 || item.HandlerID == actor {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+func (s MySQLStore) ListWorkflowInteractionTemplates(ctx context.Context) ([]WorkflowInteractionTemplate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,COALESCE(description,''),interaction_type,input_schema,default_title,default_timeout FROM ai_workflow_interaction_template WHERE is_active=1 ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WorkflowInteractionTemplate{}
+	for rows.Next() {
+		var v WorkflowInteractionTemplate
+		var schema []byte
+		if err := rows.Scan(&v.ID, &v.Name, &v.Description, &v.InteractionType, &schema, &v.DefaultTitle, &v.DefaultTimeout); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(schema, &v.InputSchema)
+		if v.InputSchema == nil {
+			v.InputSchema = map[string]any{}
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s MySQLStore) CreateWorkflowInteractionFromTemplate(ctx context.Context, in WorkflowInteractionTemplateApplyInput, actor int64) (WorkflowInteraction, error) {
+	var template WorkflowInteractionTemplate
+	var schema []byte
+	if err := s.db.QueryRowContext(ctx, `SELECT id,name,COALESCE(description,''),interaction_type,input_schema,default_title,COALESCE(default_description,''),default_timeout FROM ai_workflow_interaction_template WHERE id=? AND is_active=1`, in.TemplateID).Scan(&template.ID, &template.Name, &template.Description, &template.InteractionType, &schema, &template.DefaultTitle, &template.DefaultDescription, &template.DefaultTimeout); err != nil {
+		return WorkflowInteraction{}, err
+	}
+	_ = json.Unmarshal(schema, &template.InputSchema)
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = template.DefaultTitle
+	}
+	description := in.Description
+	if description == "" {
+		description = template.DefaultDescription
+		if description == "" {
+			description = template.Description
+		}
+	}
+	id := uuid()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_workflow_interaction(id,workflow_execution_id,node_execution_id,interaction_type,title,description,status,priority,input_schema,input_data,result,comment,requester_id,timeout) VALUES(?,?,?,?,?,?,?,?,?,JSON_OBJECT(),JSON_OBJECT(),'',?,?)`, id, in.WorkflowExecutionID, nullableString(in.NodeExecutionID), template.InteractionType, title, description, "pending", "normal", jsonValue(template.InputSchema), nullableID(actor), template.DefaultTimeout)
+	if err != nil {
+		return WorkflowInteraction{}, err
+	}
+	return s.GetWorkflowInteraction(ctx, id)
+}
+
+func (s MySQLStore) ListWorkflowCheckpoints(ctx context.Context, executionID string) ([]WorkflowCheckpoint, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,workflow_execution_id,checkpoint_type,name,COALESCE(description,''),context_data,node_states,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') FROM ai_workflow_checkpoint WHERE workflow_execution_id=? ORDER BY created_at DESC`, executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WorkflowCheckpoint{}
+	for rows.Next() {
+		var v WorkflowCheckpoint
+		var contextData, states []byte
+		if err := rows.Scan(&v.ID, &v.WorkflowExecutionID, &v.CheckpointType, &v.Name, &v.Description, &contextData, &states, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(contextData, &v.ContextData)
+		_ = json.Unmarshal(states, &v.NodeStates)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+func (s MySQLStore) CreateWorkflowCheckpoint(ctx context.Context, executionID string, in WorkflowCheckpointInput) (WorkflowCheckpoint, error) {
+	if in.CheckpointType == "" {
+		in.CheckpointType = "manual"
+	}
+	if in.ContextData == nil {
+		in.ContextData = map[string]any{}
+	}
+	if in.NodeStates == nil {
+		in.NodeStates = map[string]any{}
+	}
+	id := uuid()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_workflow_checkpoint(id,workflow_execution_id,checkpoint_type,name,description,context_data,node_states) VALUES(?,?,?,?,?,?,?)`, id, executionID, in.CheckpointType, in.Name, in.Description, jsonValue(in.ContextData), jsonValue(in.NodeStates))
+	if err != nil {
+		return WorkflowCheckpoint{}, err
+	}
+	items, err := s.ListWorkflowCheckpoints(ctx, executionID)
+	for _, item := range items {
+		if item.ID == id {
+			return item, err
+		}
+	}
+	return WorkflowCheckpoint{}, stderrors.New("检查点创建失败")
+}
+func (s MySQLStore) RestoreWorkflowCheckpoint(ctx context.Context, id string) (WorkflowCheckpointRestore, error) {
+	var contextData, states []byte
+	if err := s.db.QueryRowContext(ctx, `SELECT context_data,node_states FROM ai_workflow_checkpoint WHERE id=?`, id).Scan(&contextData, &states); err != nil {
+		return WorkflowCheckpointRestore{}, err
+	}
+	value := WorkflowCheckpointRestore{}
+	_ = json.Unmarshal(contextData, &value.ContextData)
+	_ = json.Unmarshal(states, &value.NodeStates)
+	if value.ContextData == nil {
+		value.ContextData = map[string]any{}
+	}
+	if value.NodeStates == nil {
+		value.NodeStates = map[string]any{}
+	}
+	return value, nil
+}

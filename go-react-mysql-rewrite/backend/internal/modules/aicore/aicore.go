@@ -293,6 +293,77 @@ type ActionTriggerInput struct {
 	IsActive   *bool          `json:"is_active"`
 }
 
+// WorkflowInteraction mirrors the user interaction record used by the Python workflow engine.
+type WorkflowInteraction struct {
+	ID                  string         `json:"id"`
+	WorkflowExecutionID string         `json:"workflow_execution_id"`
+	NodeExecutionID     string         `json:"node_execution_id,omitempty"`
+	InteractionType     string         `json:"type"`
+	Title               string         `json:"title"`
+	Description         string         `json:"description,omitempty"`
+	Status              string         `json:"status"`
+	Priority            string         `json:"priority"`
+	InputSchema         map[string]any `json:"input_schema,omitempty"`
+	InputData           map[string]any `json:"input_data,omitempty"`
+	Result              map[string]any `json:"result,omitempty"`
+	Comment             string         `json:"comment,omitempty"`
+	RequesterID         int64          `json:"requester_id,omitempty"`
+	HandlerID           int64          `json:"handler_id,omitempty"`
+	Timeout             int            `json:"timeout"`
+	CreatedAt           string         `json:"created_at,omitempty"`
+	RespondedAt         string         `json:"responded_at,omitempty"`
+	IsExpired           bool           `json:"is_expired"`
+}
+
+type WorkflowInteractionFilter struct {
+	Status              string
+	InteractionType     string
+	WorkflowExecutionID string
+}
+type WorkflowInteractionCompleteInput struct {
+	InputData map[string]any `json:"input_data"`
+	Result    map[string]any `json:"result"`
+	Comment   string         `json:"comment"`
+}
+type WorkflowInteractionTemplate struct {
+	ID                 string         `json:"id"`
+	Name               string         `json:"name"`
+	Description        string         `json:"description,omitempty"`
+	InteractionType    string         `json:"type"`
+	InputSchema        map[string]any `json:"input_schema"`
+	DefaultTitle       string         `json:"default_title"`
+	DefaultDescription string         `json:"default_description,omitempty"`
+	DefaultTimeout     int            `json:"default_timeout"`
+}
+type WorkflowInteractionTemplateApplyInput struct {
+	TemplateID          string `json:"template_id"`
+	WorkflowExecutionID string `json:"workflow_execution_id"`
+	NodeExecutionID     string `json:"node_execution_id"`
+	Title               string `json:"title"`
+	Description         string `json:"description"`
+}
+type WorkflowCheckpoint struct {
+	ID                  string         `json:"id"`
+	WorkflowExecutionID string         `json:"workflow_execution_id"`
+	CheckpointType      string         `json:"type"`
+	Name                string         `json:"name"`
+	Description         string         `json:"description,omitempty"`
+	ContextData         map[string]any `json:"context_data,omitempty"`
+	NodeStates          map[string]any `json:"node_states,omitempty"`
+	CreatedAt           string         `json:"created_at,omitempty"`
+}
+type WorkflowCheckpointInput struct {
+	CheckpointType string         `json:"type"`
+	Name           string         `json:"name"`
+	Description    string         `json:"description"`
+	ContextData    map[string]any `json:"context_data"`
+	NodeStates     map[string]any `json:"node_states"`
+}
+type WorkflowCheckpointRestore struct {
+	ContextData map[string]any `json:"context_data"`
+	NodeStates  map[string]any `json:"node_states"`
+}
+
 type Store interface {
 	ListModelConfigs(context.Context) ([]ModelConfig, error)
 	CreateModelConfig(context.Context, ModelConfigInput) (ModelConfig, error)
@@ -344,6 +415,16 @@ type Store interface {
 	ListAgentOperations(context.Context, int64, string) ([]AgentOperation, error)
 	CreateAgentOperation(context.Context, int64, AgentOperationInput) (AgentOperation, error)
 	RollbackAgentOperation(context.Context, int64, int64) (AgentOperation, error)
+	ListWorkflowInteractions(context.Context, WorkflowInteractionFilter) ([]WorkflowInteraction, error)
+	GetWorkflowInteraction(context.Context, string) (WorkflowInteraction, error)
+	CompleteWorkflowInteraction(context.Context, string, WorkflowInteractionCompleteInput, int64) (WorkflowInteraction, error)
+	CancelWorkflowInteraction(context.Context, string, string, int64) (WorkflowInteraction, error)
+	ListPendingWorkflowInteractions(context.Context, int64, string) ([]WorkflowInteraction, error)
+	ListWorkflowInteractionTemplates(context.Context) ([]WorkflowInteractionTemplate, error)
+	CreateWorkflowInteractionFromTemplate(context.Context, WorkflowInteractionTemplateApplyInput, int64) (WorkflowInteraction, error)
+	ListWorkflowCheckpoints(context.Context, string) ([]WorkflowCheckpoint, error)
+	CreateWorkflowCheckpoint(context.Context, string, WorkflowCheckpointInput) (WorkflowCheckpoint, error)
+	RestoreWorkflowCheckpoint(context.Context, string) (WorkflowCheckpointRestore, error)
 }
 
 var validNodeTypes = map[string]bool{"ai_model": true, "ai_generation": true, "ai_classification": true, "ai_extraction": true, "knowledge_retrieval": true, "intent_recognition": true, "sentiment_analysis": true, "data_input": true, "data_output": true, "condition": true, "switch": true, "loop": true, "parallel": true, "webhook": true, "api_call": true, "http_request": true, "code_execution": true, "tool_call": true, "database_query": true, "notification": true, "start": true, "end": true}
