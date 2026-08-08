@@ -934,6 +934,25 @@ class CustomerListPerformanceTests(TestCase):
             )
             for index, customer in enumerate(customers)
         ])
+        public_customers = Customer.objects.bulk_create([
+            Customer(
+                name=f'公海性能客户 {index}',
+                belong_uid=0,
+                admin_id=self.user.id,
+                delete_time=0,
+                discard_time=0,
+            )
+            for index in range(20)
+        ])
+        Contact.objects.bulk_create([
+            Contact(
+                customer=customer,
+                contact_person=f'公海联系人 {index}',
+                phone=f'1390000{index:04d}',
+                is_primary=True,
+            )
+            for index, customer in enumerate(public_customers)
+        ])
 
     def test_customer_list_uses_prefetched_contacts(self):
         with CaptureQueriesContext(connection) as queries:
@@ -946,6 +965,30 @@ class CustomerListPerformanceTests(TestCase):
         self.assertEqual(response.json()['count'], 20)
         self.assertEqual(response.json()['data'][0]['contact_name'], '联系人 19')
         self.assertLessEqual(len(queries), 18)
+
+    def test_public_customer_list_uses_bounded_related_queries(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('customer:public_customer_list_data'),
+                {'page': 1, 'limit': 20},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 20)
+        self.assertEqual(response.json()['data'][0]['contact_name'], '公海联系人 0')
+        self.assertLessEqual(len(queries), 10)
+
+    def test_customer_select_uses_prefetched_contacts(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(
+                reverse('customer:customer_select'),
+                {'page': 1, 'limit': 20},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 40)
+        self.assertTrue(response.json()['data'][0]['contact_name'])
+        self.assertLessEqual(len(queries), 12)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

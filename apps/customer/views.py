@@ -1877,7 +1877,17 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
     def get(self, request):
         try:
             # 公海客户：没有归属人且未废弃的客户
-            queryset = Customer.objects.filter(delete_time=0, belong_uid=0, discard_time=0)
+            queryset = Customer.objects.filter(
+                delete_time=0,
+                belong_uid=0,
+                discard_time=0,
+            ).select_related('customer_source').prefetch_related(
+                Prefetch(
+                    'contacts',
+                    queryset=Contact.objects.order_by('-is_primary', 'id'),
+                    to_attr='public_list_contacts',
+                )
+            )
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -1885,7 +1895,7 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                 queryset = queryset.filter(name__icontains=search)
             
             # 分页
-            page = int(request.GET.get('page', 1))
+            page, _ = get_pagination_params(request)
             limit = CommonService.get_page_size(request, 20)
             start = (page - 1) * limit
             end = start + limit
@@ -1893,24 +1903,27 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
             total_count = queryset.count()
             paginated_queryset = queryset[start:end]
             
+            paginated_queryset = list(paginated_queryset)
+            grade_ids = {
+                customer.grade_id for customer in paginated_queryset
+                if customer.grade_id > 0
+            }
+            grades_map = {
+                grade.id: grade.title
+                for grade in CustomerGrade.objects.filter(id__in=grade_ids)
+            }
+
             data = []
             for customer in paginated_queryset:
                 # 获取客户等级名称
-                grade_name = ''
-                if customer.grade_id > 0:
-                    try:
-                        from apps.customer.models import CustomerGrade
-                        grade = CustomerGrade.objects.filter(id=customer.grade_id).first()
-                        grade_name = grade.title if grade else ''
-                    except:
-                        pass
+                grade_name = grades_map.get(customer.grade_id, '')
                 
                 # 获取客户来源名称
                 source_name = customer.customer_source.title if customer.customer_source else ''
                 
                 # 获取主要联系人
-                from apps.customer.models import Contact
-                primary_contact = Contact.objects.filter(customer=customer, is_primary=True).first()
+                contacts = getattr(customer, 'public_list_contacts', [])
+                primary_contact = contacts[0] if contacts else None
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 contact_phone = primary_contact.phone if primary_contact else ''
                 
@@ -1989,7 +2002,7 @@ class SpiderTaskListDataView(LoginRequiredMixin, View):
                 tasks = tasks.filter(task_name__icontains=search)
             
             # 分页
-            page = int(request.GET.get('page', 1))
+            page, _ = get_pagination_params(request)
             limit = CommonService.get_page_size(request, 20)
             start = (page - 1) * limit
             end = start + limit
@@ -6428,11 +6441,20 @@ class CustomerSelectView(LoginRequiredMixin, View):
         try:
             # 获取查询参数
             search = request.POST.get('search', '')
-            page = int(request.POST.get('page', 1))
-            limit = int(request.POST.get('limit', 10))
+            page, limit = get_pagination_params(
+                request,
+                default_limit=10,
+                params=request.POST,
+            )
             
             # 构建查询条件
-            queryset = Customer.objects.filter(delete_time=0)
+            queryset = Customer.objects.filter(delete_time=0).prefetch_related(
+                Prefetch(
+                    'contacts',
+                    queryset=Contact.objects.order_by('-is_primary', 'id'),
+                    to_attr='select_list_contacts',
+                )
+            )
             
             if search:
                 queryset = queryset.filter(
@@ -6445,15 +6467,14 @@ class CustomerSelectView(LoginRequiredMixin, View):
             total_count = queryset.count()
             start = (page - 1) * limit
             end = start + limit
-            customers = queryset[start:end]
+            customers = list(queryset[start:end])
             
             # 构建返回数据
             data = []
             for customer in customers:
                 # 获取主要联系人信息
-                primary_contact = customer.contacts.filter(is_primary=True).first()
-                if not primary_contact:
-                    primary_contact = customer.contacts.first()
+                contacts = getattr(customer, 'select_list_contacts', [])
+                primary_contact = contacts[0] if contacts else None
                 
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 phone = primary_contact.phone if primary_contact else ''

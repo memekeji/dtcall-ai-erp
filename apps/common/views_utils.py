@@ -24,11 +24,12 @@ def normalize_page_size(value, default=DEFAULT_PAGE_SIZE):
     return _parse_positive_int(value, default, MAX_PAGE_SIZE)
 
 
-def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE):
+def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE, params=None):
     """Return bounded positive pagination values for table data requests."""
+    params = params or request.GET
     return (
-        _parse_positive_int(request.GET.get('page'), 1, MAX_PAGE_NUMBER),
-        normalize_page_size(request.GET.get('limit'), default_limit),
+        _parse_positive_int(params.get('page'), 1, MAX_PAGE_NUMBER),
+        normalize_page_size(params.get('limit'), default_limit),
     )
 
 
