@@ -10,6 +10,8 @@ from django.urls import include, path
 from django.urls import reverse
 
 from apps.system.middleware.database_setup_middleware import DatabaseSetupMiddleware
+from apps.system.middleware.operation_log_middleware import OperationLogMiddleware
+from apps.system import database_setup
 from apps.system.database_setup import build_database_config, test_database_config
 from apps.system.views.database_setup_views import database_setup_view
 from apps.system.models import ServiceCategory, ServiceProvider
@@ -261,6 +263,75 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         mock_save_database_environment.assert_not_called()
         mock_apply_database_config.assert_not_called()
         mock_run_base_migrations.assert_not_called()
+
+
+class DatabaseSetupReadinessCacheTests(SimpleTestCase):
+    def setUp(self):
+        database_setup._clear_state_cache()
+
+    def tearDown(self):
+        database_setup._clear_state_cache()
+
+    @patch('apps.system.database_setup._admin_queryset')
+    def test_initial_admin_check_reuses_cached_result(self, mock_admin_queryset):
+        mock_admin_queryset.return_value.exists.return_value = True
+
+        self.assertTrue(database_setup.has_initial_admin())
+        self.assertTrue(database_setup.has_initial_admin())
+
+        mock_admin_queryset.return_value.exists.assert_called_once()
+
+    @patch('apps.system.database_setup._admin_queryset')
+    def test_initial_admin_check_does_not_cache_missing_admin(
+        self,
+        mock_admin_queryset,
+    ):
+        mock_admin_queryset.return_value.exists.return_value = False
+
+        self.assertFalse(database_setup.has_initial_admin())
+        self.assertFalse(database_setup.has_initial_admin())
+
+        self.assertEqual(mock_admin_queryset.return_value.exists.call_count, 2)
+
+    @patch('apps.system.database_setup._admin_queryset')
+    def test_clearing_database_state_also_invalidates_initial_admin_check(
+        self,
+        mock_admin_queryset,
+    ):
+        mock_admin_queryset.return_value.exists.return_value = True
+
+        self.assertTrue(database_setup.has_initial_admin())
+        self.assertTrue(database_setup.has_initial_admin())
+        database_setup._clear_state_cache()
+        self.assertTrue(database_setup.has_initial_admin())
+
+        self.assertEqual(mock_admin_queryset.return_value.exists.call_count, 2)
+
+
+class OperationLogMiddlewareTests(SimpleTestCase):
+    def setUp(self):
+        self.middleware = OperationLogMiddleware(lambda request: HttpResponse('ok'))
+        self.user = Mock(is_authenticated=True)
+
+    @patch('apps.user.models.SystemLog.objects.create')
+    def test_successful_page_get_does_not_write_an_operation_log(self, mock_create):
+        request = RequestFactory().get('/customer/list/')
+        request.user = self.user
+
+        response = self.middleware.process_response(request, HttpResponse('ok'))
+
+        self.assertEqual(response.status_code, 200)
+        mock_create.assert_not_called()
+
+    @patch('apps.user.models.SystemLog.objects.create')
+    def test_successful_mutation_still_writes_an_operation_log(self, mock_create):
+        request = RequestFactory().post('/customer/list/', {'name': '客户'})
+        request.user = self.user
+
+        response = self.middleware.process_response(request, HttpResponse('ok'))
+
+        self.assertEqual(response.status_code, 200)
+        mock_create.assert_called_once()
 
 
 class DatabaseSetupConfigValidationTests(SimpleTestCase):

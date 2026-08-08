@@ -17,7 +17,8 @@ from django.db.migrations.executor import MigrationExecutor
 SETUP_PATH = '/setup/database/'
 BASE_DIR = Path(settings.BASE_DIR)
 ENV_PATH = BASE_DIR / '.env'
-STATE_TTL_SECONDS = 10
+STATE_TTL_SECONDS = 60
+ADMIN_CHECK_TTL_SECONDS = 60
 
 DATABASE_ENGINE_ALIASES = {
     'sqlite': 'django.db.backends.sqlite3',
@@ -38,6 +39,8 @@ DATABASE_URL_EXAMPLES = {
 _state_cache = {
     'checked_at': 0.0,
     'state': None,
+    'admin_checked_at': 0.0,
+    'has_initial_admin': None,
 }
 
 
@@ -307,10 +310,26 @@ def is_setup_path(path):
 
 
 def has_initial_admin():
+    now = time.monotonic()
+    cached = _state_cache['has_initial_admin']
+    if (
+        cached is not None
+        and now - _state_cache['admin_checked_at'] < ADMIN_CHECK_TTL_SECONDS
+    ):
+        return cached
+
     try:
-        return _admin_queryset().exists()
+        exists = _admin_queryset().exists()
     except Exception:
-        return False
+        exists = False
+
+    if exists:
+        _state_cache['admin_checked_at'] = now
+        _state_cache['has_initial_admin'] = True
+    else:
+        _state_cache['admin_checked_at'] = 0.0
+        _state_cache['has_initial_admin'] = None
+    return exists
 
 
 def create_initial_admin(form_data):
@@ -331,6 +350,7 @@ def create_initial_admin(form_data):
     admin_user.password = encoded_password
     admin_user.pwd = encoded_password
     admin_user.save()
+    _clear_state_cache()
     return admin_user
 
 
@@ -582,6 +602,8 @@ def _complete_database_config(config):
 def _clear_state_cache():
     _state_cache['checked_at'] = 0.0
     _state_cache['state'] = None
+    _state_cache['admin_checked_at'] = 0.0
+    _state_cache['has_initial_admin'] = None
 
 
 def _admin_queryset():

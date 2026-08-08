@@ -114,9 +114,8 @@ class OperationLogMiddleware(MiddlewareMixin):
         if response.status_code < 200 or response.status_code >= 400:
             return response
 
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            if request.method == 'GET':
-                return response
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return response
 
         try:
             from apps.user.models import SystemLog
