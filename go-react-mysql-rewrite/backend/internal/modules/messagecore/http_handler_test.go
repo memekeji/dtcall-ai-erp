@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,35 @@ type fakeStore struct {
 	pinned               bool
 	addedMemberIDs       []int64
 	removedMemberID      int64
+}
+
+func (s *fakeStore) ListCategories(_ context.Context, _ string, _, _ int) ([]MessageCategory, int, error) {
+	return []MessageCategory{{ID: 1, Name: "系统通知", Code: "system", Type: "system", IsActive: true}}, 1, nil
+}
+func (s *fakeStore) ListAllCategories(ctx context.Context) ([]MessageCategory, error) {
+	items, _, err := s.ListCategories(ctx, "", 1, 200)
+	return items, err
+}
+func (s *fakeStore) GetNotificationPreference(_ context.Context, _ int64) (NotificationPreference, error) {
+	return NotificationPreference{ID: 1, EnableEmail: true, EnableBrowser: true, NotifyAnnouncement: true, NotifyApproval: true, NotifyTask: true, NotifyComment: true, NotifySystem: true}, nil
+}
+func (s *fakeStore) SaveNotificationPreference(_ context.Context, _ int64, _ map[string]any) (NotificationPreference, error) {
+	return NotificationPreference{ID: 1, EnableEmail: false}, nil
+}
+func (s *fakeStore) MessageStats(_ context.Context, _ int64) (MessageStats, error) {
+	return MessageStats{CategoryStats: map[string]CategoryStat{"system": {Name: "系统通知"}}}, nil
+}
+func (s *fakeStore) RecallConversationMessage(_ context.Context, _, _, messageID int64) (ConversationMessage, error) {
+	return ConversationMessage{ID: messageID, MessageType: "system", Content: "[消息已撤回]"}, nil
+}
+func (s *fakeStore) Collaboration(_ context.Context, _, targetID int64) (Collaboration, error) {
+	return Collaboration{TargetUser: CollaborationTarget{ID: targetID, Name: "目标用户"}, Modules: []CollaborationModule{}}, nil
+}
+func (s *fakeStore) ShareContent(_ context.Context, _ int64, module, _, _ string, _ int) (ShareContent, error) {
+	return ShareContent{Results: []ShareItem{}, TypeFilters: []ShareTypeFilter{{ID: "all", Label: "全部"}}}, nil
+}
+func (s *fakeStore) CardAction(_ context.Context, _ int64, input CardActionInput) (map[string]any, error) {
+	return map[string]any{"success": true, "url": "/" + input.Module + "/detail/" + strconv.FormatInt(input.ItemID, 10) + "/"}, nil
 }
 
 type conversationStreamRecorder struct {
@@ -233,6 +263,33 @@ func TestConversationCreationCompatibilityAliases(t *testing.T) {
 		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
 		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
 			t.Fatalf("alias failed: %s %d %s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestMessageExtensionAPIsExposeDjangoCompatibilityRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	requests := []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/message/categories/?search=%E5%AE%A1%E6%89%B9", nil),
+		httptest.NewRequest(http.MethodGet, "/message/categories/all/", nil),
+		httptest.NewRequest(http.MethodGet, "/message/categories/1/", nil),
+		httptest.NewRequest(http.MethodGet, "/message/preferences/", nil),
+		httptest.NewRequest(http.MethodGet, "/message/preferences/1/", nil),
+		httptest.NewRequest(http.MethodPatch, "/message/preferences/1/", strings.NewReader(`{"enable_email":false}`)),
+		httptest.NewRequest(http.MethodPost, "/message/preferences/update_settings/", strings.NewReader(`{"notify_task":false}`)),
+		httptest.NewRequest(http.MethodGet, "/message/stats/", nil),
+		httptest.NewRequest(http.MethodPost, "/message/conversations/7/messages/10/recall/", nil),
+		httptest.NewRequest(http.MethodGet, "/message/collaboration/?target_user_id=2", nil),
+		httptest.NewRequest(http.MethodGet, "/message/share/content/?module=project", nil),
+		httptest.NewRequest(http.MethodPost, "/message/card/action/", strings.NewReader(`{"action":"view","module":"project","item_id":8}`)),
+	}
+	for _, request := range requests {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("extension route failed: %s %d %s", request.URL.Path, recorder.Code, recorder.Body.String())
 		}
 	}
 }

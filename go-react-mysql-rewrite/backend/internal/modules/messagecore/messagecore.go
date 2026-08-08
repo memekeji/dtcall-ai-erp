@@ -36,6 +36,117 @@ type Category struct {
 	Icon string `json:"icon"`
 }
 
+type MessageCategory struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Code        string `json:"code"`
+	Type        string `json:"type"`
+	Icon        string `json:"icon"`
+	Description string `json:"description"`
+	SortOrder   int    `json:"sort_order"`
+	IsActive    bool   `json:"is_active"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type NotificationPreference struct {
+	ID                 int64  `json:"id"`
+	EnableEmail        bool   `json:"enable_email"`
+	EnableBrowser      bool   `json:"enable_browser"`
+	QuietHoursStart    string `json:"quiet_hours_start"`
+	QuietHoursEnd      string `json:"quiet_hours_end"`
+	NotifyAnnouncement bool   `json:"notify_announcement"`
+	NotifyApproval     bool   `json:"notify_approval"`
+	NotifyTask         bool   `json:"notify_task"`
+	NotifyComment      bool   `json:"notify_comment"`
+	NotifySystem       bool   `json:"notify_system"`
+	CreatedAt          string `json:"created_at"`
+	UpdatedAt          string `json:"updated_at"`
+}
+
+type MessageStats struct {
+	TotalCount    int                     `json:"total_count"`
+	UnreadCount   int                     `json:"unread_count"`
+	StarredCount  int                     `json:"starred_count"`
+	CategoryStats map[string]CategoryStat `json:"category_stats"`
+}
+
+type CategoryStat struct {
+	Name   string `json:"name"`
+	Total  int    `json:"total"`
+	Unread int    `json:"unread"`
+}
+
+type CollaborationItem struct {
+	ID            int64    `json:"id"`
+	Title         string   `json:"title"`
+	Status        string   `json:"status,omitempty"`
+	StatusDisplay string   `json:"status_display,omitempty"`
+	URL           string   `json:"url"`
+	Date          string   `json:"date,omitempty"`
+	ItemType      string   `json:"item_type"`
+	ItemTypeLabel string   `json:"item_type_label"`
+	QuickActions  []string `json:"quick_actions"`
+	Summary       string   `json:"summary,omitempty"`
+}
+
+type CollaborationModule struct {
+	Module string              `json:"module"`
+	Name   string              `json:"name"`
+	Icon   string              `json:"icon"`
+	Count  int                 `json:"count"`
+	Items  []CollaborationItem `json:"items"`
+}
+
+type CollaborationTarget struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Username   string `json:"username"`
+	Department string `json:"department"`
+}
+
+type Collaboration struct {
+	TargetUser CollaborationTarget   `json:"target_user"`
+	Modules    []CollaborationModule `json:"modules"`
+}
+
+type ShareItem struct {
+	ID            int64    `json:"id"`
+	Title         string   `json:"title"`
+	Name          string   `json:"name"`
+	URL           string   `json:"url"`
+	Module        string   `json:"module"`
+	ItemType      string   `json:"item_type"`
+	ItemTypeLabel string   `json:"item_type_label"`
+	CreatedAt     string   `json:"created_at"`
+	Status        string   `json:"status,omitempty"`
+	StatusDisplay string   `json:"status_display,omitempty"`
+	QuickActions  []string `json:"quick_actions"`
+	Summary       string   `json:"summary,omitempty"`
+}
+
+type ShareTypeFilter struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+type ShareContent struct {
+	Results     []ShareItem       `json:"results"`
+	Count       int               `json:"count"`
+	TypeFilters []ShareTypeFilter `json:"type_filters"`
+}
+
+type CardActionInput struct {
+	Action         string          `json:"action"`
+	Module         string          `json:"module"`
+	ItemID         int64           `json:"item_id"`
+	MessageID      int64           `json:"message_id"`
+	ConversationID int64           `json:"conversation_id"`
+	Comment        string          `json:"comment"`
+	Decision       string          `json:"decision"`
+	Data           json.RawMessage `json:"-"`
+}
+
 type Sender struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`
@@ -92,6 +203,20 @@ type ConversationStore interface {
 	RemoveConversationMember(context.Context, int64, int64, int64) error
 	SetConversationPinned(context.Context, int64, int64, bool) error
 	ListConversationReceipts(context.Context, int64, int64, int64) ([]ConversationReceipt, error)
+}
+
+// MessageExtensionStore holds compatibility APIs that are not required for
+// rendering the core inbox or conversation experience.
+type MessageExtensionStore interface {
+	ListCategories(context.Context, string, int, int) ([]MessageCategory, int, error)
+	ListAllCategories(context.Context) ([]MessageCategory, error)
+	GetNotificationPreference(context.Context, int64) (NotificationPreference, error)
+	SaveNotificationPreference(context.Context, int64, map[string]any) (NotificationPreference, error)
+	MessageStats(context.Context, int64) (MessageStats, error)
+	RecallConversationMessage(context.Context, int64, int64, int64) (ConversationMessage, error)
+	Collaboration(context.Context, int64, int64) (Collaboration, error)
+	ShareContent(context.Context, int64, string, string, int) (ShareContent, error)
+	CardAction(context.Context, int64, CardActionInput) (map[string]any, error)
 }
 
 type ConversationInput struct {

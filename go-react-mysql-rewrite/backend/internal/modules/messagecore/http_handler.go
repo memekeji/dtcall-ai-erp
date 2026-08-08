@@ -10,6 +10,16 @@ import (
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
+	h.handle(mux, "GET /message/categories/", h.listCategories)
+	h.handle(mux, "GET /message/categories/all/", h.listAllCategories)
+	h.handle(mux, "GET /message/categories/{id}/", h.getCategory)
+	h.handle(mux, "GET /message/preferences/", h.getNotificationPreference)
+	h.handle(mux, "GET /message/preferences/{id}/", h.getNotificationPreference)
+	h.handle(mux, "POST /message/preferences/", h.saveNotificationPreference)
+	h.handle(mux, "PUT /message/preferences/{id}/", h.saveNotificationPreference)
+	h.handle(mux, "PATCH /message/preferences/{id}/", h.saveNotificationPreference)
+	h.handle(mux, "POST /message/preferences/update_settings/", h.saveNotificationPreference)
+	h.handle(mux, "GET /message/stats/", h.messageStats)
 	h.handle(mux, "GET /message/messages/", h.list)
 	h.handle(mux, "POST /message/messages/{id}/read/", h.markRead)
 	h.handle(mux, "GET /message/unread-count/", h.unreadCount)
@@ -27,6 +37,234 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "DELETE /message/conversations/{id}/members/{user_id}/", h.removeConversationMember)
 	h.handle(mux, "POST /message/conversations/{id}/pin/", h.pinConversation)
 	h.handle(mux, "GET /message/conversations/{id}/messages/{message_id}/receipts/", h.conversationReceipts)
+	h.handle(mux, "POST /message/conversations/{id}/messages/{message_id}/recall/", h.recallConversationMessage)
+	h.handle(mux, "GET /message/collaboration/", h.collaboration)
+	h.handle(mux, "GET /message/share/content/", h.shareContent)
+	h.handle(mux, "POST /message/card/action/", h.cardAction)
+}
+
+func (h Handler) extensionStore(writer http.ResponseWriter) (MessageExtensionStore, bool) {
+	store, ok := h.store.(MessageExtensionStore)
+	if !ok {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息扩展功能不可用"})
+	}
+	return store, ok
+}
+
+func (h Handler) listCategories(writer http.ResponseWriter, request *http.Request) {
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	page, _ := strconv.Atoi(request.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(request.URL.Query().Get("page_size"))
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	items, count, err := store.ListCategories(request.Context(), strings.TrimSpace(request.URL.Query().Get("search")), page, pageSize)
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息分类加载失败", "count": 0, "results": []MessageCategory{}})
+		return
+	}
+	writeJSON(writer, map[string]any{"code": 200, "msg": "success", "count": count, "results": items})
+}
+
+func (h Handler) listAllCategories(writer http.ResponseWriter, request *http.Request) {
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	items, err := store.ListAllCategories(request.Context())
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息分类加载失败", "results": []MessageCategory{}})
+		return
+	}
+	writeJSON(writer, map[string]any{"code": 200, "msg": "success", "results": items})
+}
+
+func (h Handler) getCategory(writer http.ResponseWriter, request *http.Request) {
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		writeJSON(writer, map[string]any{"code": 404, "msg": "消息分类不存在"})
+		return
+	}
+	items, err := store.ListAllCategories(request.Context())
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息分类加载失败"})
+		return
+	}
+	for _, item := range items {
+		if item.ID == id {
+			writeJSON(writer, map[string]any{"code": 200, "msg": "success", "data": item})
+			return
+		}
+	}
+	writeJSON(writer, map[string]any{"code": 404, "msg": "消息分类不存在"})
+}
+
+func (h Handler) getNotificationPreference(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	if !loggedIn {
+		writeJSON(writer, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	preference, err := store.GetNotificationPreference(request.Context(), userID)
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "通知偏好加载失败"})
+		return
+	}
+	writeJSON(writer, map[string]any{"code": 200, "msg": "success", "data": preference})
+}
+
+func (h Handler) saveNotificationPreference(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	if !loggedIn {
+		writeJSON(writer, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	values := map[string]any{}
+	if json.NewDecoder(request.Body).Decode(&values) != nil {
+		writeJSON(writer, map[string]any{"code": 400, "msg": "偏好参数错误"})
+		return
+	}
+	preference, err := store.SaveNotificationPreference(request.Context(), userID, values)
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 400, "msg": "偏好保存失败"})
+		return
+	}
+	writeJSON(writer, map[string]any{"code": 200, "msg": "保存成功", "data": preference})
+}
+
+func (h Handler) messageStats(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	if !loggedIn {
+		writeJSON(writer, MessageStats{CategoryStats: map[string]CategoryStat{}})
+		return
+	}
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	stats, err := store.MessageStats(request.Context(), userID)
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息统计加载失败"})
+		return
+	}
+	writeJSON(writer, stats)
+}
+
+func (h Handler) recallConversationMessage(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	conversationID, valid := conversationID(request)
+	messageID, messageErr := strconv.ParseInt(request.PathValue("message_id"), 10, 64)
+	if !loggedIn {
+		conversationOut(writer, 401, "登录已过期", nil)
+		return
+	}
+	if !valid || messageErr != nil || messageID < 1 {
+		conversationOut(writer, 1, "消息不存在", nil)
+		return
+	}
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	message, err := store.RecallConversationMessage(request.Context(), userID, conversationID, messageID)
+	if err != nil {
+		conversationOut(writer, 1, "撤回失败", nil)
+		return
+	}
+	conversationOut(writer, 0, "撤回成功", map[string]any{"message": "撤回成功", "message_id": message.ID, "conversation_message": message})
+}
+
+func (h Handler) collaboration(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	targetID, err := strconv.ParseInt(request.URL.Query().Get("target_user_id"), 10, 64)
+	if !loggedIn {
+		writeJSON(writer, map[string]any{"error": "登录已过期"})
+		return
+	}
+	if err != nil || targetID < 1 {
+		writeJSON(writer, map[string]any{"error": "target_user_id必须是整数"})
+		return
+	}
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	result, err := store.Collaboration(request.Context(), userID, targetID)
+	if err != nil {
+		writeJSON(writer, map[string]any{"error": "目标用户不存在"})
+		return
+	}
+	writeJSON(writer, result)
+}
+
+func (h Handler) shareContent(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	if !loggedIn {
+		writeJSON(writer, map[string]any{"error": "登录已过期"})
+		return
+	}
+	module := strings.TrimSpace(request.URL.Query().Get("module"))
+	if module == "" {
+		writeJSON(writer, map[string]any{"error": "缺少module参数"})
+		return
+	}
+	supported := map[string]bool{"project": true, "customer": true, "contract": true, "approval": true, "task": true, "file": true, "disk": true, "production": true, "finance": true}
+	if !supported[strings.ToLower(module)] {
+		writeJSON(writer, map[string]any{"error": "不支持的模块"})
+		return
+	}
+	pageSize, _ := strconv.Atoi(request.URL.Query().Get("page_size"))
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	result, err := store.ShareContent(request.Context(), userID, module, strings.TrimSpace(request.URL.Query().Get("search")), pageSize)
+	if err != nil {
+		writeJSON(writer, map[string]any{"error": "获取可分享内容失败"})
+		return
+	}
+	writeJSON(writer, result)
+}
+
+func (h Handler) cardAction(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	if !loggedIn {
+		writeJSON(writer, map[string]any{"success": false, "error": "登录已过期"})
+		return
+	}
+	var input CardActionInput
+	if json.NewDecoder(request.Body).Decode(&input) != nil || strings.TrimSpace(input.Action) == "" || strings.TrimSpace(input.Module) == "" || input.ItemID < 1 {
+		writeJSON(writer, map[string]any{"success": false, "error": "参数不完整"})
+		return
+	}
+	store, ok := h.extensionStore(writer)
+	if !ok {
+		return
+	}
+	result, err := store.CardAction(request.Context(), userID, input)
+	if err != nil {
+		writeJSON(writer, map[string]any{"success": false, "error": "卡片操作失败"})
+		return
+	}
+	writeJSON(writer, result)
 }
 
 func (h Handler) conversationStore(writer http.ResponseWriter) (ConversationStore, bool) {

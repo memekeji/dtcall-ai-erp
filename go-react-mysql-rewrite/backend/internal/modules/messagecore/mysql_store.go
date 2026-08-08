@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+	"time"
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -388,3 +390,229 @@ const messageSelect = "SELECT m.id,m.title,m.content,m.priority,COALESCE(c.id,0)
 
 var _ Store = MySQLStore{}
 var _ ConversationStore = MySQLStore{}
+
+func (s MySQLStore) ListCategories(ctx context.Context, search string, page, pageSize int) ([]MessageCategory, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 200 {
+		pageSize = 20
+	}
+	where, args := " WHERE is_active=1", []any{}
+	if search = strings.TrimSpace(search); search != "" {
+		where += " AND (name LIKE ? OR code LIKE ? OR description LIKE ?)"
+		v := "%" + search + "%"
+		args = append(args, v, v, v)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM message_category"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, pageSize, (page-1)*pageSize)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,name,code,type,icon,description,sort_order,is_active,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') FROM message_category"+where+" ORDER BY sort_order,id LIMIT ? OFFSET ?", args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []MessageCategory{}
+	for rows.Next() {
+		var item MessageCategory
+		if err := rows.Scan(&item.ID, &item.Name, &item.Code, &item.Type, &item.Icon, &item.Description, &item.SortOrder, &item.IsActive, &item.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	return items, count, rows.Err()
+}
+
+func (s MySQLStore) ListAllCategories(ctx context.Context) ([]MessageCategory, error) {
+	items, _, err := s.ListCategories(ctx, "", 1, 200)
+	return items, err
+}
+
+func (s MySQLStore) GetNotificationPreference(ctx context.Context, userID int64) (NotificationPreference, error) {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO notification_preference(user_id) VALUES(?) ON DUPLICATE KEY UPDATE user_id=VALUES(user_id)`, userID)
+	if err != nil {
+		return NotificationPreference{}, err
+	}
+	var item NotificationPreference
+	err = s.db.QueryRowContext(ctx, `SELECT id,enable_email,enable_browser,COALESCE(TIME_FORMAT(quiet_hours_start,'%H:%i:%s'),''),COALESCE(TIME_FORMAT(quiet_hours_end,'%H:%i:%s'),''),notify_announcement,notify_approval,notify_task,notify_comment,notify_system,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s') FROM notification_preference WHERE user_id=?`, userID).Scan(&item.ID, &item.EnableEmail, &item.EnableBrowser, &item.QuietHoursStart, &item.QuietHoursEnd, &item.NotifyAnnouncement, &item.NotifyApproval, &item.NotifyTask, &item.NotifyComment, &item.NotifySystem, &item.CreatedAt, &item.UpdatedAt)
+	return item, err
+}
+
+func (s MySQLStore) SaveNotificationPreference(ctx context.Context, userID int64, values map[string]any) (NotificationPreference, error) {
+	allowed := map[string]bool{"enable_email": true, "enable_browser": true, "quiet_hours_start": true, "quiet_hours_end": true, "notify_announcement": true, "notify_approval": true, "notify_task": true, "notify_comment": true, "notify_system": true}
+	sets, args := []string{}, []any{}
+	for key, value := range values {
+		if allowed[key] {
+			sets = append(sets, key+"=?")
+			args = append(args, value)
+		}
+	}
+	if len(sets) > 0 {
+		args = append(args, userID)
+		if _, err := s.db.ExecContext(ctx, "UPDATE notification_preference SET "+strings.Join(sets, ",")+",updated_at=NOW(6) WHERE user_id=?", args...); err != nil {
+			return NotificationPreference{}, err
+		}
+	}
+	return s.GetNotificationPreference(ctx, userID)
+}
+
+func (s MySQLStore) MessageStats(ctx context.Context, userID int64) (MessageStats, error) {
+	var stats MessageStats
+	stats.CategoryStats = map[string]CategoryStat{}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(is_read=0),0),COALESCE(SUM(is_starred=1),0) FROM message_user_relation r JOIN message m ON m.id=r.message_id AND m.is_active=1 WHERE r.user_id=?", userID).Scan(&stats.TotalCount, &stats.UnreadCount, &stats.StarredCount); err != nil {
+		return stats, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT c.code,c.name,COUNT(*),COALESCE(SUM(r.is_read=0),0) FROM message_category c LEFT JOIN message m ON m.category_id=c.id AND m.is_active=1 LEFT JOIN message_user_relation r ON r.message_id=m.id AND r.user_id=? WHERE c.is_active=1 GROUP BY c.id,c.code,c.name ORDER BY c.sort_order,c.id`, userID)
+	if err != nil {
+		return stats, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code, name string
+		var total, unread int
+		if err := rows.Scan(&code, &name, &total, &unread); err != nil {
+			return stats, err
+		}
+		stats.CategoryStats[code] = CategoryStat{Name: name, Total: total, Unread: unread}
+	}
+	return stats, rows.Err()
+}
+
+func (s MySQLStore) RecallConversationMessage(ctx context.Context, userID, conversationID, messageID int64) (ConversationMessage, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ConversationMessage{}, err
+	}
+	defer tx.Rollback()
+	var sender int64
+	var metadata []byte
+	var deleted bool
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sender_id,0),metadata,is_deleted FROM message_conversation_message WHERE id=? AND conversation_id=?`, messageID, conversationID).Scan(&sender, &metadata, &deleted); err != nil {
+		return ConversationMessage{}, err
+	}
+	if sender != userID {
+		return ConversationMessage{}, fmt.Errorf("only sender can recall")
+	}
+	if deleted {
+		return ConversationMessage{}, fmt.Errorf("message already recalled")
+	}
+	var recalled bool
+	_ = json.Unmarshal(metadata, &map[string]any{})
+	var metaMap map[string]any
+	if len(metadata) > 0 && json.Unmarshal(metadata, &metaMap) == nil {
+		recalled, _ = metaMap["recalled"].(bool)
+	}
+	if recalled {
+		return ConversationMessage{}, fmt.Errorf("message already recalled")
+	}
+	if metaMap == nil {
+		metaMap = map[string]any{}
+	}
+	metaMap["recalled"] = true
+	metaMap["recalled_by"] = userID
+	metaMap["recalled_at"] = time.Now().UTC().Format(time.RFC3339)
+	encoded, _ := json.Marshal(metaMap)
+	if _, err = tx.ExecContext(ctx, "UPDATE message_conversation_message SET message_type='system',content='[消息已撤回]',metadata=?,updated_at=NOW(6) WHERE id=? AND conversation_id=?", encoded, messageID, conversationID); err != nil {
+		return ConversationMessage{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return ConversationMessage{}, err
+	}
+	items, err := s.scanConversationMessages(ctx, `SELECT m.id,m.conversation_id,COALESCE(m.sender_id,0),COALESCE(NULLIF(a.name,''),a.username,''),COALESCE(a.username,''),COALESCE(a.thumb,''),m.message_type,m.content,m.metadata,COALESCE(m.reply_to_id,0),m.is_deleted,DATE_FORMAT(m.created_at,'%Y-%m-%dT%H:%i:%s'),DATE_FORMAT(m.updated_at,'%Y-%m-%dT%H:%i:%s') FROM message_conversation_message m LEFT JOIN mimu_admin a ON a.id=m.sender_id WHERE m.id=?`, messageID)
+	if err != nil || len(items) == 0 {
+		return ConversationMessage{}, err
+	}
+	return items[0], nil
+}
+
+func (s MySQLStore) Collaboration(ctx context.Context, userID, targetID int64) (Collaboration, error) {
+	var result Collaboration
+	var target CollaborationTarget
+	if err := s.db.QueryRowContext(ctx, "SELECT id,COALESCE(NULLIF(name,''),username),username,'' FROM mimu_admin WHERE id=? AND status=1", targetID).Scan(&target.ID, &target.Name, &target.Username, &target.Department); err != nil {
+		return result, err
+	}
+	result.TargetUser = target
+	result.Modules = []CollaborationModule{}
+	// Keep collaboration data permission-scoped to records explicitly owned by either user.
+	queries := []struct{ module, name, icon, itemType, label, url, query string }{
+		{"project", "项目协作", "layui-icon-template-1", "project", "项目", "/project/detail/%d/", `SELECT id,name,CAST(status AS CHAR),DATE_FORMAT(create_time,'%Y-%m-%d') FROM project WHERE delete_time IS NULL AND (manager_id IN (?,?) OR creator_id IN (?,?)) ORDER BY create_time DESC LIMIT 10`},
+		{"customer", "客户协作", "layui-icon-user", "customer", "客户", "/customer/detail/%d/", `SELECT id,name,'',DATE_FORMAT(create_time,'%Y-%m-%d') FROM mimu_customer WHERE delete_time=0 AND (admin_id IN (?,?) OR belong_uid IN (?,?)) ORDER BY create_time DESC LIMIT 10`},
+		{"task", "任务协作", "layui-icon-list", "task", "任务", "/task/detail/%d/", `SELECT id,title,status,DATE_FORMAT(created_at,'%Y-%m-%d') FROM personal_task WHERE user_id IN (?,?) OR user_id IN (?,?) ORDER BY created_at DESC LIMIT 10`},
+	}
+	for _, q := range queries {
+		rows, err := s.db.QueryContext(ctx, q.query, userID, targetID, userID, targetID)
+		if err != nil {
+			continue
+		}
+		items := []CollaborationItem{}
+		for rows.Next() {
+			var id int64
+			var title, status, date string
+			if rows.Scan(&id, &title, &status, &date) == nil {
+				items = append(items, CollaborationItem{ID: id, Title: title, Status: status, URL: fmt.Sprintf(q.url, id), Date: date, ItemType: q.itemType, ItemTypeLabel: q.label, QuickActions: []string{"view"}})
+			}
+		}
+		rows.Close()
+		if len(items) > 0 {
+			result.Modules = append(result.Modules, CollaborationModule{Module: q.module, Name: q.name, Icon: q.icon, Count: len(items), Items: items})
+		}
+	}
+	return result, nil
+}
+
+func (s MySQLStore) ShareContent(ctx context.Context, userID int64, module, search string, pageSize int) (ShareContent, error) {
+	if pageSize < 1 || pageSize > 200 {
+		pageSize = 50
+	}
+	module = strings.ToLower(strings.TrimSpace(module))
+	result := ShareContent{Results: []ShareItem{}, TypeFilters: []ShareTypeFilter{{ID: "all", Label: "全部"}}}
+	var rows *sql.Rows
+	var err error
+	like := "%" + search + "%"
+	switch module {
+	case "project":
+		rows, err = s.db.QueryContext(ctx, "SELECT id,name,description,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i') FROM project WHERE delete_time IS NULL AND (manager_id=? OR creator_id=? OR EXISTS(SELECT 1 FROM project_member pm WHERE pm.project_id=project.id AND pm.user_id=?)) AND (name LIKE ? OR description LIKE ?) ORDER BY create_time DESC LIMIT ?", userID, userID, userID, like, like, pageSize)
+	case "customer":
+		rows, err = s.db.QueryContext(ctx, "SELECT id,name,content,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i') FROM mimu_customer WHERE delete_time=0 AND (admin_id=? OR belong_uid=?) AND name LIKE ? ORDER BY create_time DESC LIMIT ?", userID, userID, like, pageSize)
+	case "task":
+		rows, err = s.db.QueryContext(ctx, "SELECT id,title,description,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i') FROM personal_task WHERE user_id=? AND title LIKE ? ORDER BY created_at DESC LIMIT ?", userID, like, pageSize)
+	default:
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var title, summary, date string
+		if rows.Scan(&id, &title, &summary, &date) != nil {
+			continue
+		}
+		result.Results = append(result.Results, ShareItem{ID: id, Title: title, Name: title, URL: fmt.Sprintf("/%s/detail/%d/", module, id), Module: module, ItemType: module, ItemTypeLabel: module, CreatedAt: date, QuickActions: []string{"view"}, Summary: summary})
+	}
+	result.Count = len(result.Results)
+	if result.Count > 0 {
+		result.TypeFilters[0].Count = result.Count
+		result.TypeFilters = append(result.TypeFilters, ShareTypeFilter{ID: module, Label: module, Count: result.Count})
+	}
+	return result, nil
+}
+
+func (s MySQLStore) CardAction(ctx context.Context, userID int64, input CardActionInput) (map[string]any, error) {
+	_ = ctx
+	_ = userID
+	if input.Action != "view" {
+		return map[string]any{"success": false, "message": "该操作暂不支持"}, nil
+	}
+	urlMap := map[string]string{"project": "/project/detail/%d/", "customer": "/customer/detail/%d/", "contract": "/customer/orders/%d/detail/", "approval": "/approval/%d/", "task": "/task/detail/%d/", "file": "/disk/file/preview/%d/", "disk": "/disk/file/preview/%d/", "production": "/production/task/plan/detail/%d/", "finance": "/finance/expense/view/%d/"}
+	pattern, ok := urlMap[input.Module]
+	if !ok {
+		return map[string]any{"success": false, "message": "不支持的模块"}, nil
+	}
+	return map[string]any{"success": true, "url": fmt.Sprintf(pattern, input.ItemID)}, nil
+}
+
+var _ MessageExtensionStore = MySQLStore{}
