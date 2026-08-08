@@ -13,3 +13,14 @@ it("shows realtime equipment state and acknowledges alerts", async () => {
   fireEvent.click(screen.getByRole("button", { name: "确认告警" }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith("/production/api/alert/acknowledge/alarm-1/", expect.objectContaining({ method: "POST" })));
 });
+
+it("shows the Python monitor overview with collection fallback and task progress", async () => {
+	const fetcher = vi.fn(async (path: string) => ({ ok: true, json: async () => path.includes("monitor/realtime") ? { code: 0, data: [{ equipment: { id: 2, code: "EQ-02", name: "装配线", status: 2, status_display: "维修中", location: "A区", department: "制造部", responsible_person: "张工" }, monitoring_status: "inactive", current_task: { name: "装配订单", code: "TASK-02", progress: 42, assignee: "李工" }, latest_data: { parameter_name: "temperature", parameter_value: 88, unit: "C", is_normal: false }, alerts: [{ id: "alert-2", acknowledged: false }] }] } : { code: 0, data: [] } }));
+	vi.stubGlobal("fetch", fetcher);
+	render(<ProductionEquipmentMonitorConsole />);
+	expect(await screen.findByText("设备总数")).toBeInTheDocument();
+	expect(screen.getAllByText("维修中").length).toBeGreaterThan(1);
+	expect(screen.getByText("制造部 / 张工")).toBeInTheDocument();
+	expect(screen.getByText("装配订单")).toBeInTheDocument();
+	expect(screen.getByText("temperature: 88 C")).toBeInTheDocument();
+});

@@ -8,7 +8,11 @@ import (
 	"testing"
 )
 
-type testStore struct{ created Input }
+type testStore struct {
+	created            Input
+	acknowledgedID     string
+	acknowledgedUserID int64
+}
 
 func (s *testStore) List(context.Context) ([]Equipment, error) {
 	return []Equipment{{ID: 1, Name: "一号焊接机", Code: "EQ-WELD-01", Status: 1}}, nil
@@ -37,7 +41,10 @@ func (s *testStore) Progress(context.Context, ProgressFilter) (Progress, error) 
 func (s *testStore) Alerts(context.Context, AlertFilter) ([]Alert, error) {
 	return []Alert{{ID: "1_offline", EquipmentID: 1, Name: "设备离线", Severity: "high"}}, nil
 }
-func (s *testStore) Acknowledge(context.Context, string, int64) error { return nil }
+func (s *testStore) Acknowledge(_ context.Context, alertID string, userID int64) error {
+	s.acknowledgedID, s.acknowledgedUserID = alertID, userID
+	return nil
+}
 func TestHandlerListsAndCreatesEquipment(t *testing.T) {
 	store := &testStore{}
 	mux := http.NewServeMux()
@@ -55,8 +62,9 @@ func TestHandlerListsAndCreatesEquipment(t *testing.T) {
 }
 
 func TestHandlerProvidesMonitoringAndAlertAPIs(t *testing.T) {
+	store := &testStore{}
 	mux := http.NewServeMux()
-	NewHandler(&testStore{}).Register(mux)
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	for _, path := range []string{
 		"/production/api/monitor/realtime/", "/production/api/monitor/status/1/", "/production/api/monitor/data/1/?metric_name=temperature",
 		"/production/api/monitor/oee/1/", "/production/api/monitor/progress/?plan_id=1", "/production/api/alert/?severity=high",
@@ -71,5 +79,27 @@ func TestHandlerProvidesMonitoringAndAlertAPIs(t *testing.T) {
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/production/api/alert/acknowledge/1_offline/", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
 		t.Fatal(recorder.Code, recorder.Body.String())
+	}
+	if store.acknowledgedID != "1_offline" || store.acknowledgedUserID != 9 {
+		t.Fatalf("acknowledgement must keep the Python request user, got id=%q user=%d", store.acknowledgedID, store.acknowledgedUserID)
+	}
+}
+
+func TestHandlerKeepsPythonMonitoringPayloadNamesAlongsideLegacyData(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&testStore{}).Register(mux)
+	for path, field := range map[string]string{
+		"/production/api/monitor/status/1/":           "status",
+		"/production/api/monitor/data/1/":             "history",
+		"/production/api/monitor/oee/1/":              "oee",
+		"/production/api/monitor/progress/?plan_id=1": "progress",
+		"/production/api/alert/":                      "alerts",
+	} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || !strings.Contains(body, `"data":`) || !strings.Contains(body, `"`+field+`":`) {
+			t.Fatalf("%s must include legacy data and Python %s payloads: %d %s", path, field, recorder.Code, body)
+		}
 	}
 }

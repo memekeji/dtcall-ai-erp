@@ -7,9 +7,23 @@ import (
 	"strings"
 )
 
-type Handler struct{ store Store }
+type Handler struct {
+	store       Store
+	currentUser func(*http.Request) (int64, bool)
+}
+type HandlerOption func(*Handler)
 
-func NewHandler(s Store) Handler { return Handler{s} }
+func WithCurrentUser(currentUser func(*http.Request) (int64, bool)) HandlerOption {
+	return func(handler *Handler) { handler.currentUser = currentUser }
+}
+
+func NewHandler(s Store, opts ...HandlerOption) Handler {
+	handler := Handler{store: s}
+	for _, option := range opts {
+		option(&handler)
+	}
+	return handler
+}
 func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /production/api/equipment/", h.list)
 	m.HandleFunc("POST /production/api/equipment/", h.create)
@@ -43,7 +57,7 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request) {
 		out(w, 1, "获取设备状态失败", nil)
 		return
 	}
-	out(w, 0, "success", value)
+	outNamed(w, 0, "success", value, "status")
 }
 func (h Handler) history(w http.ResponseWriter, r *http.Request) {
 	equipmentID, ok := id(r)
@@ -60,7 +74,7 @@ func (h Handler) history(w http.ResponseWriter, r *http.Request) {
 		out(w, 1, "获取设备历史数据失败", []DataPoint{})
 		return
 	}
-	out(w, 0, "success", values)
+	outNamed(w, 0, "success", values, "history")
 }
 func (h Handler) oee(w http.ResponseWriter, r *http.Request) {
 	equipmentID, ok := id(r)
@@ -73,7 +87,7 @@ func (h Handler) oee(w http.ResponseWriter, r *http.Request) {
 		out(w, 1, "获取设备OEE失败", nil)
 		return
 	}
-	out(w, 0, "success", value)
+	outNamed(w, 0, "success", value, "oee")
 }
 func (h Handler) progress(w http.ResponseWriter, r *http.Request) {
 	planID, _ := strconv.ParseInt(r.URL.Query().Get("plan_id"), 10, 64)
@@ -90,7 +104,7 @@ func (h Handler) progress(w http.ResponseWriter, r *http.Request) {
 		out(w, 1, "获取生产进度失败", nil)
 		return
 	}
-	out(w, 0, "success", value)
+	outNamed(w, 0, "success", value, "progress")
 }
 func (h Handler) alerts(w http.ResponseWriter, r *http.Request) {
 	equipmentID, _ := strconv.ParseInt(r.URL.Query().Get("equipment_id"), 10, 64)
@@ -99,15 +113,19 @@ func (h Handler) alerts(w http.ResponseWriter, r *http.Request) {
 		out(w, 1, "获取告警失败", []Alert{})
 		return
 	}
-	out(w, 0, "success", values)
+	outNamed(w, 0, "success", values, "alerts")
 }
 func (h Handler) acknowledge(w http.ResponseWriter, r *http.Request) {
 	alertID := strings.TrimSpace(r.PathValue("id"))
-	if alertID == "" || h.store.Acknowledge(r.Context(), alertID, 0) != nil {
+	userID := int64(0)
+	if h.currentUser != nil {
+		userID, _ = h.currentUser(r)
+	}
+	if alertID == "" || h.store.Acknowledge(r.Context(), alertID, userID) != nil {
 		out(w, 1, "确认告警失败", nil)
 		return
 	}
-	out(w, 0, "确认成功", nil)
+	outSuccess(w, "确认成功", nil)
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.List(r.Context())
@@ -164,6 +182,16 @@ func id(r *http.Request) (int64, bool) {
 	return v, e == nil && v > 0
 }
 func out(w http.ResponseWriter, c int, msg string, data any) {
+	outNamed(w, c, msg, data, "")
+}
+func outNamed(w http.ResponseWriter, c int, msg string, data any, field string) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"code": c, "msg": msg, "data": data})
+	payload := map[string]any{"code": c, "msg": msg, "data": data, "success": c == 0}
+	if field != "" {
+		payload[field] = data
+	}
+	_ = json.NewEncoder(w).Encode(payload)
+}
+func outSuccess(w http.ResponseWriter, msg string, data any) {
+	outNamed(w, 0, msg, data, "")
 }

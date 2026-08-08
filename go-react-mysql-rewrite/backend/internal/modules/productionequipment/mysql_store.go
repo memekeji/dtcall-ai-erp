@@ -81,7 +81,7 @@ func (s MySQLStore) Monitor(ctx context.Context) ([]MonitorStatus, error) {
 }
 func (s MySQLStore) Status(ctx context.Context, equipmentID int64) (MonitorStatus, error) {
 	var item MonitorStatus
-	err := s.db.QueryRowContext(ctx, "SELECT id,name,code,model,manufacturer,location,status,COALESCE(responsible_person_id,0),maintenance_cycle,description FROM production_equipment WHERE id=?", equipmentID).Scan(&item.Equipment.ID, &item.Equipment.Name, &item.Equipment.Code, &item.Equipment.Model, &item.Equipment.Manufacturer, &item.Equipment.Location, &item.Equipment.Status, &item.Equipment.ResponsiblePersonID, &item.Equipment.MaintenanceCycle, &item.Equipment.Description)
+	err := s.db.QueryRowContext(ctx, "SELECT e.id,e.name,e.code,e.model,e.manufacturer,e.location,e.status,CASE e.status WHEN 1 THEN '正常' WHEN 2 THEN '维修中' WHEN 3 THEN '停用' WHEN 4 THEN '报废' ELSE '未知' END,COALESCE(d.name,''),COALESCE(NULLIF(a.name,''),a.username,''),COALESCE(e.responsible_person_id,0),e.maintenance_cycle,e.description FROM production_equipment e LEFT JOIN department_department d ON d.id=e.department_id LEFT JOIN mimu_admin a ON a.id=e.responsible_person_id WHERE e.id=?", equipmentID).Scan(&item.Equipment.ID, &item.Equipment.Name, &item.Equipment.Code, &item.Equipment.Model, &item.Equipment.Manufacturer, &item.Equipment.Location, &item.Equipment.Status, &item.Equipment.StatusDisplay, &item.Equipment.Department, &item.Equipment.ResponsiblePerson, &item.Equipment.ResponsiblePersonID, &item.Equipment.MaintenanceCycle, &item.Equipment.Description)
 	if err != nil {
 		return item, err
 	}
@@ -90,18 +90,21 @@ func (s MySQLStore) Status(ctx context.Context, equipmentID int64) (MonitorStatu
 		item.MonitoringStatus = "active"
 	}
 	var task MonitorTask
-	err = s.db.QueryRowContext(ctx, "SELECT id,name,code,CASE WHEN quantity>0 THEN ROUND(completed_quantity/quantity*100,2) ELSE 0 END,COALESCE(DATE_FORMAT(actual_start_time,'%Y-%m-%dT%H:%i:%s'),'') FROM production_task WHERE equipment_id=? AND status=2 ORDER BY actual_start_time LIMIT 1", equipmentID).Scan(&task.ID, &task.Name, &task.Code, &task.Progress, &task.StartTime)
+	err = s.db.QueryRowContext(ctx, "SELECT t.id,t.name,t.code,CASE WHEN t.quantity>0 THEN ROUND(t.completed_quantity/t.quantity*100,2) ELSE 0 END,COALESCE(NULLIF(a.name,''),a.username,''),COALESCE(DATE_FORMAT(t.actual_start_time,'%Y-%m-%dT%H:%i:%s'),'') FROM production_task t LEFT JOIN mimu_admin a ON a.id=t.assignee_id WHERE t.equipment_id=? AND t.status=2 ORDER BY t.actual_start_time,t.id LIMIT 1", equipmentID).Scan(&task.ID, &task.Name, &task.Code, &task.Progress, &task.Assignee, &task.StartTime)
 	if err == nil {
 		item.CurrentTask = &task
 	} else if err != sql.ErrNoRows {
 		return item, err
 	}
-	history, err := s.History(ctx, equipmentID, HistoryFilter{Limit: 1})
+	history, err := s.latestData(ctx, equipmentID)
 	if err != nil {
 		return item, err
 	}
-	if len(history) > 0 {
-		item.LatestData = &history[0]
+	if history != nil {
+		item.LatestData = history
+	}
+	if err := s.persistDefaultAlerts(ctx, item); err != nil {
+		return item, err
 	}
 	alerts, err := s.Alerts(ctx, AlertFilter{EquipmentID: equipmentID})
 	if err != nil {
@@ -114,6 +117,26 @@ func (s MySQLStore) Status(ctx context.Context, equipmentID int64) (MonitorStatu
 		}
 	}
 	return item, nil
+}
+func (s MySQLStore) latestData(ctx context.Context, equipmentID int64) (*DataPoint, error) {
+	var item DataPoint
+	err := s.db.QueryRowContext(ctx, "SELECT metric_name,metric_value,metric_unit,DATE_FORMAT(timestamp,'%Y-%m-%dT%H:%i:%s'),quality FROM production_data_point WHERE equipment_id=? ORDER BY timestamp DESC,id DESC LIMIT 1", equipmentID).Scan(&item.MetricName, &item.MetricValue, &item.MetricUnit, &item.Timestamp, &item.Quality)
+	if err == nil {
+		return &item, nil
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
+	var normal bool
+	err = s.db.QueryRowContext(ctx, "SELECT parameter_name,parameter_value,unit,DATE_FORMAT(collect_time,'%Y-%m-%dT%H:%i:%s'),is_normal FROM production_data_collection WHERE equipment_id=? ORDER BY collect_time DESC,id DESC LIMIT 1", equipmentID).Scan(&item.ParameterName, &item.ParameterValue, &item.Unit, &item.Timestamp, &normal)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	item.IsNormal = &normal
+	return &item, nil
 }
 func (s MySQLStore) History(ctx context.Context, equipmentID int64, filter HistoryFilter) ([]DataPoint, error) {
 	where, args := " WHERE equipment_id=?", []any{equipmentID}
@@ -128,6 +151,15 @@ func (s MySQLStore) History(ctx context.Context, equipmentID int64, filter Histo
 	if filter.EndTime != "" {
 		where += " AND timestamp<=?"
 		args = append(args, filter.EndTime)
+	}
+	if filter.StartTime == "" {
+		where += " AND timestamp>=DATE_SUB(NOW(6),INTERVAL 24 HOUR)"
+	}
+	if filter.EndTime == "" {
+		where += " AND timestamp<=NOW(6)"
+	}
+	if filter.Limit < 1 {
+		filter.Limit = 500
 	}
 	args = append(args, filter.Limit)
 	rows, err := s.db.QueryContext(ctx, "SELECT metric_name,metric_value,metric_unit,DATE_FORMAT(timestamp,'%Y-%m-%dT%H:%i:%s'),quality FROM production_data_point"+where+" ORDER BY timestamp DESC LIMIT ?", args...)
@@ -162,7 +194,7 @@ func (s MySQLStore) OEE(ctx context.Context, equipmentID int64, period DateRange
 	if err != nil || endDate.Before(startDate) {
 		return OEE{}, fmt.Errorf("invalid date range")
 	}
-	item := OEE{EquipmentID: equipmentID, Start: start, End: end, Days: int(endDate.Sub(startDate).Hours()/24) + 1}
+	item := OEE{EquipmentID: equipmentID, Period: OEEPeriod{Start: start, End: end, Days: int(endDate.Sub(startDate).Hours()/24) + 1}}
 	if err := s.db.QueryRowContext(ctx, "SELECT name FROM production_equipment WHERE id=?", equipmentID).Scan(&item.EquipmentName); err != nil {
 		return item, err
 	}
@@ -171,7 +203,7 @@ func (s MySQLStore) OEE(ctx context.Context, equipmentID int64, period DateRange
 	if err != nil {
 		return item, err
 	}
-	available := float64(item.Days * 24)
+	available := float64(item.Period.Days * 24)
 	item.PlannedProductionHours, item.ActualProductionHours, item.TotalUnits, item.GoodUnits, item.DefectUnits = planned, actual, total, good, total-good
 	if available > 0 {
 		item.Availability = planned / available * 100
@@ -182,8 +214,31 @@ func (s MySQLStore) OEE(ctx context.Context, equipmentID int64, period DateRange
 	if total > 0 {
 		item.Quality = good / total * 100
 	}
-	item.OEE = item.Availability * item.Performance * item.Quality / 10000
+	item.OEE = round2(item.Availability * item.Performance * item.Quality / 10000)
+	item.Availability, item.Performance, item.Quality = round2(item.Availability), round2(item.Performance), round2(item.Quality)
+	item.PlannedProductionHours, item.ActualProductionHours = round2(item.PlannedProductionHours), round2(item.ActualProductionHours)
 	return item, nil
+}
+
+func round2(value float64) float64 {
+	return float64(int(value*100+0.5)) / 100
+}
+
+func (s MySQLStore) persistDefaultAlerts(ctx context.Context, item MonitorStatus) error {
+	for _, candidate := range defaultAlertCandidates(item) {
+		var count int
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM production_equipment_alert WHERE equipment_id=? AND rule_id=? AND acknowledged=0 AND timestamp>=DATE_SUB(NOW(6),INTERVAL ? SECOND)", item.Equipment.ID, candidate.RuleID, candidate.CooldownSeconds).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			continue
+		}
+		id := fmt.Sprintf("%d_%s_%d", item.Equipment.ID, candidate.RuleID, time.Now().Unix())
+		if _, err := s.db.ExecContext(ctx, "INSERT INTO production_equipment_alert(id,equipment_id,rule_id,name,message,severity,timestamp,acknowledged) VALUES(?,?,?,?,?,?,NOW(6),0)", id, item.Equipment.ID, candidate.RuleID, candidate.Name, candidate.Message, candidate.Severity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func (s MySQLStore) Progress(ctx context.Context, filter ProgressFilter) (Progress, error) {
 	where, args := " WHERE 1=1", []any{}
