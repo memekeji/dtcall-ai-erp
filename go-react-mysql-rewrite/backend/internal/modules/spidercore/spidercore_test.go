@@ -47,3 +47,12 @@ func TestSourceDocumentIdentityIsStableAcrossURLFragments(t *testing.T) {
 		t.Fatalf("document identity must ignore source URL fragment: %q != %q", first, second)
 	}
 }
+
+func TestValidPublicRecordInput(t *testing.T) {
+	if err := ValidPublicRecordInput(PublicRecordInput{ProfileID: 2, Category: "patent", Title: "智能检测装置"}); err != nil {
+		t.Fatalf("expected valid public record: %v", err)
+	}
+	if ValidPublicRecordInput(PublicRecordInput{ProfileID: 2, Category: "patent"}) == nil {
+		t.Fatal("expected title validation error")
+	}
+}

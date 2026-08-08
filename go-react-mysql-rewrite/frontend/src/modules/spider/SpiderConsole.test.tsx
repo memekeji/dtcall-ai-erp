@@ -4,17 +4,22 @@ import { SpiderConsole } from "./SpiderConsole";
 
 describe("SpiderConsole", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-  it("loads tasks and queues a collection task", async () => {
+  it("loads tasks, public intelligence, and queues a collection task", async () => {
     let status = "draft";
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path.includes("/action/")) status = "queued";
-      const data = path.includes("/tasks/") ? [{ id: 1, name: "华东企业", target_description: "制造企业", target_count: 50, status, priority: 100 }] : [];
+      const data = path.includes("/tasks/") ? [{ id: 1, name: "华东企业", target_description: "制造企业", target_count: 50, status, priority: 100 }]
+        : path.includes("/profiles/") ? [{ id: 9, name: "华东制造", marketing_eligible: true, confidence: 1 }]
+        : path.includes("/public-records/") ? [{ id: 4, profile_id: 9, category: "patent", title: "智能检测装置", record_date: "2026-01-01" }]
+        : [];
       return { ok: true, json: async () => ({ code: 0, data }) };
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<SpiderConsole />);
     fireEvent.click(await screen.findByRole("button", { name: "排队 华东企业" }));
     expect(await screen.findByText("采集任务已排队")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "公开情报" }));
+    expect(await screen.findByText("智能检测装置")).toBeInTheDocument();
   });
 });

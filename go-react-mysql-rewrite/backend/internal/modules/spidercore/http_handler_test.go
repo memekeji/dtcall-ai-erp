@@ -46,6 +46,12 @@ func (s *fakeStore) ListReviews(context.Context) ([]ResolutionReview, error) {
 func (s *fakeStore) ReviewAction(_ context.Context, id int64, input ReviewActionInput, _ int64) (ResolutionReview, error) {
 	return ResolutionReview{ID: id, Status: input.Action}, nil
 }
+func (s *fakeStore) ListPublicRecords(context.Context, int64) ([]PublicRecord, error) {
+	return []PublicRecord{{ID: 4, ProfileID: 9, Category: "patent", Title: "智能检测装置"}}, nil
+}
+func (s *fakeStore) CreatePublicRecord(_ context.Context, input PublicRecordInput) (PublicRecord, error) {
+	return PublicRecord{ID: 4, ProfileID: input.ProfileID, Category: input.Category, Title: input.Title}, nil
+}
 
 func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 	mux := http.NewServeMux()
@@ -61,6 +67,8 @@ func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 		{http.MethodPost, "/spider/api/resolve/", `{"name":"华东制造"}`},
 		{http.MethodGet, "/spider/api/reviews/", ""},
 		{http.MethodPost, "/spider/api/reviews/1/action/", `{"action":"approve"}`},
+		{http.MethodGet, "/spider/api/public-records/?profile_id=9", ""},
+		{http.MethodPost, "/spider/api/public-records/", `{"profile_id":9,"category":"patent","title":"智能检测装置"}`},
 		{http.MethodGet, "/spider/", ""},
 	} {
 		recorder := httptest.NewRecorder()

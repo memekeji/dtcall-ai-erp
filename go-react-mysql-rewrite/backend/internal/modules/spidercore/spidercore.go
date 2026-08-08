@@ -92,6 +92,28 @@ type SourceDocumentInput struct {
 	ContentText     string `json:"content_text"`
 	ContentHash     string `json:"content_hash"`
 }
+type PublicRecord struct {
+	ID               int64          `json:"id"`
+	ProfileID        int64          `json:"profile_id"`
+	Category         string         `json:"category"`
+	Title            string         `json:"title"`
+	RecordDate       string         `json:"record_date,omitempty"`
+	SourceDocumentID int64          `json:"source_document_id,omitempty"`
+	Counterparty     string         `json:"counterparty,omitempty"`
+	Content          string         `json:"content,omitempty"`
+	ExtraFields      map[string]any `json:"extra_fields,omitempty"`
+	CreatedAt        string         `json:"created_at,omitempty"`
+}
+type PublicRecordInput struct {
+	ProfileID        int64          `json:"profile_id"`
+	Category         string         `json:"category"`
+	Title            string         `json:"title"`
+	RecordDate       string         `json:"record_date"`
+	SourceDocumentID int64          `json:"source_document_id"`
+	Counterparty     string         `json:"counterparty"`
+	Content          string         `json:"content"`
+	ExtraFields      map[string]any `json:"extra_fields"`
+}
 type ResolutionInput struct {
 	Name              string `json:"name"`
 	UnifiedCreditCode string `json:"unified_credit_code"`
@@ -137,6 +159,8 @@ type Store interface {
 	Resolve(context.Context, ResolutionInput, int64) (ResolutionResult, error)
 	ListReviews(context.Context) ([]ResolutionReview, error)
 	ReviewAction(context.Context, int64, ReviewActionInput, int64) (ResolutionReview, error)
+	ListPublicRecords(context.Context, int64) ([]PublicRecord, error)
+	CreatePublicRecord(context.Context, PublicRecordInput) (PublicRecord, error)
 }
 
 var transitions = map[string]map[string]bool{
@@ -295,6 +319,12 @@ func ValidDocumentInput(input SourceDocumentInput) error {
 	parsed, err := url.Parse(input.SourceURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return errors.New("来源链接必须使用http或https协议")
+	}
+	return nil
+}
+func ValidPublicRecordInput(input PublicRecordInput) error {
+	if input.ProfileID < 1 || strings.TrimSpace(input.Category) == "" || strings.TrimSpace(input.Title) == "" {
+		return errors.New("企业公开记录参数不完整")
 	}
 	return nil
 }

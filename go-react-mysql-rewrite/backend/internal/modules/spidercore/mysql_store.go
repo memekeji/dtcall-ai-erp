@@ -199,6 +199,52 @@ func (s MySQLStore) CreateDocument(ctx context.Context, input SourceDocumentInpu
 	}
 	return scanDocument(s.db.QueryRowContext(ctx, "SELECT "+documentFields+" FROM spider_source_document WHERE id=?", id))
 }
+func (s MySQLStore) ListPublicRecords(ctx context.Context, profileID int64) ([]PublicRecord, error) {
+	query := `SELECT id,profile_id,category,title,COALESCE(DATE_FORMAT(record_date,'%Y-%m-%d'),''),COALESCE(source_document_id,0),counterparty,content,extra_fields,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') FROM spider_enterprise_public_record`
+	args := []any{}
+	if profileID > 0 {
+		query += " WHERE profile_id=?"
+		args = append(args, profileID)
+	}
+	query += " ORDER BY record_date DESC,id DESC LIMIT 500"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PublicRecord{}
+	for rows.Next() {
+		var v PublicRecord
+		var raw []byte
+		if err := rows.Scan(&v.ID, &v.ProfileID, &v.Category, &v.Title, &v.RecordDate, &v.SourceDocumentID, &v.Counterparty, &v.Content, &raw, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(raw, &v.ExtraFields)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+func (s MySQLStore) CreatePublicRecord(ctx context.Context, in PublicRecordInput) (PublicRecord, error) {
+	if err := ValidPublicRecordInput(in); err != nil {
+		return PublicRecord{}, err
+	}
+	extraFields, err := json.Marshal(in.ExtraFields)
+	if err != nil {
+		return PublicRecord{}, err
+	}
+	result, err := s.db.ExecContext(ctx, `INSERT INTO spider_enterprise_public_record(profile_id,category,title,record_date,source_document_id,counterparty,content,extra_fields) VALUES(?,?,?,?,?,?,?,?)`, in.ProfileID, in.Category, in.Title, nullString(in.RecordDate), nullID(in.SourceDocumentID), in.Counterparty, in.Content, extraFields)
+	if err != nil {
+		return PublicRecord{}, err
+	}
+	id, _ := result.LastInsertId()
+	values, err := s.ListPublicRecords(ctx, in.ProfileID)
+	for _, v := range values {
+		if v.ID == id {
+			return v, err
+		}
+	}
+	return PublicRecord{}, errors.New("公开记录创建失败")
+}
 func (s MySQLStore) Resolve(ctx context.Context, input ResolutionInput, actor int64) (ResolutionResult, error) {
 	profiles, err := s.ListProfiles(ctx)
 	if err != nil {

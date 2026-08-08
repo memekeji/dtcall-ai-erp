@@ -38,6 +38,30 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /spider/api/resolve/", h.resolve)
 	mux.HandleFunc("GET /spider/api/reviews/", h.listReviews)
 	mux.HandleFunc("POST /spider/api/reviews/{id}/action/", h.reviewAction)
+	mux.HandleFunc("GET /spider/api/public-records/", h.listPublicRecords)
+	mux.HandleFunc("POST /spider/api/public-records/", h.createPublicRecord)
+}
+func (h Handler) listPublicRecords(w http.ResponseWriter, r *http.Request) {
+	profileID, _ := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
+	values, err := h.store.ListPublicRecords(r.Context(), profileID)
+	if err != nil {
+		reply(w, 1, "获取公开记录失败", []PublicRecord{})
+		return
+	}
+	reply(w, 0, "", values)
+}
+func (h Handler) createPublicRecord(w http.ResponseWriter, r *http.Request) {
+	var input PublicRecordInput
+	if json.NewDecoder(r.Body).Decode(&input) != nil || ValidPublicRecordInput(input) != nil {
+		reply(w, 1, "公开记录参数无效", nil)
+		return
+	}
+	value, err := h.store.CreatePublicRecord(r.Context(), input)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "公开记录已保存", value)
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	items, err := h.store.List(r.Context())
