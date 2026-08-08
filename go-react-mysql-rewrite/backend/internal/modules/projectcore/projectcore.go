@@ -55,12 +55,60 @@ type Store interface {
 	Create(context.Context, int64, Input) (Project, error)
 	Update(context.Context, int64, int64, Input) error
 	Delete(context.Context, int64, int64) error
+	ListSteps(context.Context, int64, int64) ([]ProjectStep, error)
+	CreateStep(context.Context, int64, int64, StepInput) (ProjectStep, error)
+	UpdateStep(context.Context, int64, int64, StepInput) (ProjectStep, error)
+	DeleteStep(context.Context, int64, int64) error
+	ListDocuments(context.Context, int64, int64) ([]ProjectDocument, error)
+	CreateDocument(context.Context, int64, int64, DocumentInput) (ProjectDocument, error)
+	UpdateDocument(context.Context, int64, int64, DocumentInput) (ProjectDocument, error)
+	DeleteDocument(context.Context, int64, int64) error
 }
 
 type Member struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Username string `json:"username"`
+}
+
+type ProjectStep struct {
+	ID          int64  `json:"id"`
+	ProjectID   int64  `json:"project_id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ManagerID   int64  `json:"manager_id"`
+	StartDate   string `json:"start_date"`
+	EndDate     string `json:"end_date"`
+	Sort        int    `json:"sort"`
+	IsCurrent   bool   `json:"is_current"`
+	Progress    int    `json:"progress"`
+	CreateTime  string `json:"create_time"`
+	UpdateTime  string `json:"update_time"`
+}
+type StepInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ManagerID   int64  `json:"manager_id"`
+	StartDate   string `json:"start_date"`
+	EndDate     string `json:"end_date"`
+	Sort        int    `json:"sort"`
+	IsCurrent   bool   `json:"is_current"`
+	Progress    int    `json:"progress"`
+}
+type ProjectDocument struct {
+	ID         int64  `json:"id"`
+	ProjectID  int64  `json:"project_id"`
+	Title      string `json:"title"`
+	Content    string `json:"content"`
+	FilePath   string `json:"file_path"`
+	CreatorID  int64  `json:"creator_id"`
+	CreateTime string `json:"create_time"`
+	UpdateTime string `json:"update_time"`
+}
+type DocumentInput struct {
+	Title    string `json:"title"`
+	Content  string `json:"content"`
+	FilePath string `json:"file_path"`
 }
 
 type CurrentUser func(*http.Request) (int64, bool)

@@ -180,3 +180,230 @@ func priorityDisplay(value int) string {
 const projectSelect = `SELECT DISTINCT p.id,p.name,p.code,p.description,COALESCE(p.category_id,0),COALESCE(pc.name,''),p.customer_id,COALESCE(c.name,''),COALESCE(p.manager_id,0),COALESCE(NULLIF(manager.name,''),manager.username,''),COALESCE(p.department_id,0),COALESCE(d.name,''),DATE_FORMAT(p.start_date,'%Y-%m-%d'),DATE_FORMAT(p.end_date,'%Y-%m-%d'),CAST(p.budget AS CHAR),CAST(p.actual_cost AS CHAR),p.status,p.priority,p.progress,(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL),(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL AND t.status=3),(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL AND t.status=2),DATE_FORMAT(p.create_time,'%Y-%m-%d %H:%i') FROM project p LEFT JOIN basedata_project_category pc ON pc.id=p.category_id LEFT JOIN mimu_customer c ON c.id=p.customer_id AND c.delete_time=0 LEFT JOIN mimu_admin manager ON manager.id=p.manager_id LEFT JOIN department_department d ON d.id=p.department_id`
 
 var _ Store = MySQLStore{}
+
+func (s MySQLStore) readableProject(ctx context.Context, userID, projectID int64) (bool, error) {
+	where, args := projectScope(userID, Filter{})
+	args = append(args, projectID)
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM project p"+where+" AND p.id=?)", args...).Scan(&allowed)
+	return allowed, err
+}
+func (s MySQLStore) editableProject(ctx context.Context, userID, projectID int64) (bool, error) {
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM project WHERE id=? AND delete_time IS NULL AND (creator_id=? OR manager_id=?))", projectID, userID, userID).Scan(&allowed)
+	return allowed, err
+}
+func validStep(input StepInput) bool {
+	return input.Name != "" && input.Progress >= 0 && input.Progress <= 100 && (input.StartDate == "" || validDate(input.StartDate)) && (input.EndDate == "" || validDate(input.EndDate)) && (input.StartDate == "" || input.EndDate == "" || input.EndDate >= input.StartDate)
+}
+func validDocument(input DocumentInput) bool {
+	return input.Title != "" && len(input.Title) <= 255 && len(input.FilePath) <= 500
+}
+func scanStep(row interface{ Scan(...any) error }) (ProjectStep, error) {
+	var item ProjectStep
+	err := row.Scan(&item.ID, &item.ProjectID, &item.Name, &item.Description, &item.ManagerID, &item.StartDate, &item.EndDate, &item.Sort, &item.IsCurrent, &item.Progress, &item.CreateTime, &item.UpdateTime)
+	return item, err
+}
+
+const stepSelect = "SELECT id,project_id,name,description,COALESCE(manager_id,0),COALESCE(DATE_FORMAT(start_date,'%Y-%m-%d'),''),COALESCE(DATE_FORMAT(end_date,'%Y-%m-%d'),''),sort,is_current,progress,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i'),DATE_FORMAT(update_time,'%Y-%m-%d %H:%i') FROM project_step"
+
+func (s MySQLStore) ListSteps(ctx context.Context, userID, projectID int64) ([]ProjectStep, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, sql.ErrNoRows
+	}
+	rows, err := s.db.QueryContext(ctx, stepSelect+" WHERE project_id=? ORDER BY sort,id", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectStep{}
+	for rows.Next() {
+		item, err := scanStep(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s MySQLStore) CreateStep(ctx context.Context, userID, projectID int64, input StepInput) (ProjectStep, error) {
+	if !validStep(input) {
+		return ProjectStep{}, sql.ErrNoRows
+	}
+	allowed, err := s.editableProject(ctx, userID, projectID)
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	if !allowed {
+		return ProjectStep{}, sql.ErrNoRows
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	defer tx.Rollback()
+	if input.IsCurrent {
+		if _, err = tx.ExecContext(ctx, "UPDATE project_step SET is_current=0 WHERE project_id=?", projectID); err != nil {
+			return ProjectStep{}, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, "INSERT INTO project_step(project_id,name,description,manager_id,start_date,end_date,sort,is_current,progress,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))", projectID, input.Name, input.Description, nullableID(input.ManagerID), nullableDate(input.StartDate), nullableDate(input.EndDate), input.Sort, input.IsCurrent, input.Progress)
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return ProjectStep{}, err
+	}
+	return scanStep(s.db.QueryRowContext(ctx, stepSelect+" WHERE id=?", id))
+}
+func (s MySQLStore) UpdateStep(ctx context.Context, userID, id int64, input StepInput) (ProjectStep, error) {
+	if !validStep(input) {
+		return ProjectStep{}, sql.ErrNoRows
+	}
+	var projectID int64
+	if err := s.db.QueryRowContext(ctx, "SELECT project_id FROM project_step WHERE id=?", id).Scan(&projectID); err != nil {
+		return ProjectStep{}, err
+	}
+	allowed, err := s.editableProject(ctx, userID, projectID)
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	if !allowed {
+		return ProjectStep{}, sql.ErrNoRows
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	defer tx.Rollback()
+	if input.IsCurrent {
+		if _, err = tx.ExecContext(ctx, "UPDATE project_step SET is_current=0 WHERE project_id=?", projectID); err != nil {
+			return ProjectStep{}, err
+		}
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE project_step SET name=?,description=?,manager_id=?,start_date=?,end_date=?,sort=?,is_current=?,progress=?,update_time=NOW(6) WHERE id=?", input.Name, input.Description, nullableID(input.ManagerID), nullableDate(input.StartDate), nullableDate(input.EndDate), input.Sort, input.IsCurrent, input.Progress, id)
+	if err != nil {
+		return ProjectStep{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return ProjectStep{}, err
+	}
+	return scanStep(s.db.QueryRowContext(ctx, stepSelect+" WHERE id=?", id))
+}
+func (s MySQLStore) DeleteStep(ctx context.Context, userID, id int64) error {
+	var projectID int64
+	if err := s.db.QueryRowContext(ctx, "SELECT project_id FROM project_step WHERE id=?", id).Scan(&projectID); err != nil {
+		return err
+	}
+	allowed, err := s.editableProject(ctx, userID, projectID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return sql.ErrNoRows
+	}
+	_, err = s.db.ExecContext(ctx, "DELETE FROM project_step WHERE id=?", id)
+	return err
+}
+func nullableDate(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+func scanDocument(row interface{ Scan(...any) error }) (ProjectDocument, error) {
+	var item ProjectDocument
+	err := row.Scan(&item.ID, &item.ProjectID, &item.Title, &item.Content, &item.FilePath, &item.CreatorID, &item.CreateTime, &item.UpdateTime)
+	return item, err
+}
+
+const documentSelect = "SELECT id,project_id,title,content,file_path,COALESCE(creator_id,0),DATE_FORMAT(create_time,'%Y-%m-%d %H:%i'),DATE_FORMAT(update_time,'%Y-%m-%d %H:%i') FROM project_document"
+
+func (s MySQLStore) ListDocuments(ctx context.Context, userID, projectID int64) ([]ProjectDocument, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, sql.ErrNoRows
+	}
+	rows, err := s.db.QueryContext(ctx, documentSelect+" WHERE project_id=? AND delete_time IS NULL ORDER BY create_time DESC,id DESC", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectDocument{}
+	for rows.Next() {
+		item, err := scanDocument(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s MySQLStore) CreateDocument(ctx context.Context, userID, projectID int64, input DocumentInput) (ProjectDocument, error) {
+	if !validDocument(input) {
+		return ProjectDocument{}, sql.ErrNoRows
+	}
+	allowed, err := s.editableProject(ctx, userID, projectID)
+	if err != nil {
+		return ProjectDocument{}, err
+	}
+	if !allowed {
+		return ProjectDocument{}, sql.ErrNoRows
+	}
+	result, err := s.db.ExecContext(ctx, "INSERT INTO project_document(project_id,title,content,file_path,creator_id,create_time,update_time) VALUES(?,?,?,?,?,NOW(6),NOW(6))", projectID, input.Title, input.Content, input.FilePath, userID)
+	if err != nil {
+		return ProjectDocument{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return ProjectDocument{}, err
+	}
+	return scanDocument(s.db.QueryRowContext(ctx, documentSelect+" WHERE id=?", id))
+}
+func (s MySQLStore) UpdateDocument(ctx context.Context, userID, id int64, input DocumentInput) (ProjectDocument, error) {
+	if !validDocument(input) {
+		return ProjectDocument{}, sql.ErrNoRows
+	}
+	var projectID int64
+	if err := s.db.QueryRowContext(ctx, "SELECT project_id FROM project_document WHERE id=? AND delete_time IS NULL", id).Scan(&projectID); err != nil {
+		return ProjectDocument{}, err
+	}
+	allowed, err := s.editableProject(ctx, userID, projectID)
+	if err != nil {
+		return ProjectDocument{}, err
+	}
+	if !allowed {
+		return ProjectDocument{}, sql.ErrNoRows
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE project_document SET title=?,content=?,file_path=?,update_time=NOW(6) WHERE id=?", input.Title, input.Content, input.FilePath, id)
+	if err != nil {
+		return ProjectDocument{}, err
+	}
+	return scanDocument(s.db.QueryRowContext(ctx, documentSelect+" WHERE id=?", id))
+}
+func (s MySQLStore) DeleteDocument(ctx context.Context, userID, id int64) error {
+	var projectID int64
+	if err := s.db.QueryRowContext(ctx, "SELECT project_id FROM project_document WHERE id=? AND delete_time IS NULL", id).Scan(&projectID); err != nil {
+		return err
+	}
+	allowed, err := s.editableProject(ctx, userID, projectID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return sql.ErrNoRows
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE project_document SET delete_time=NOW(6),update_time=NOW(6) WHERE id=?", id)
+	return err
+}

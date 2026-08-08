@@ -40,6 +40,50 @@ func (s *fakeStore) Delete(_ context.Context, userID, id int64) error {
 	s.userID, s.deletedID = userID, id
 	return nil
 }
+func (s *fakeStore) ListSteps(context.Context, int64, int64) ([]ProjectStep, error) {
+	return []ProjectStep{}, nil
+}
+func (s *fakeStore) CreateStep(_ context.Context, _ int64, projectID int64, input StepInput) (ProjectStep, error) {
+	return ProjectStep{ID: 3, ProjectID: projectID, Name: input.Name}, nil
+}
+func (s *fakeStore) UpdateStep(_ context.Context, _ int64, id int64, input StepInput) (ProjectStep, error) {
+	return ProjectStep{ID: id, Name: input.Name}, nil
+}
+func (s *fakeStore) DeleteStep(context.Context, int64, int64) error { return nil }
+func (s *fakeStore) ListDocuments(context.Context, int64, int64) ([]ProjectDocument, error) {
+	return []ProjectDocument{}, nil
+}
+func (s *fakeStore) CreateDocument(_ context.Context, _ int64, projectID int64, input DocumentInput) (ProjectDocument, error) {
+	return ProjectDocument{ID: 5, ProjectID: projectID, Title: input.Title}, nil
+}
+func (s *fakeStore) UpdateDocument(_ context.Context, _ int64, id int64, input DocumentInput) (ProjectDocument, error) {
+	return ProjectDocument{ID: id, Title: input.Title}, nil
+}
+func (s *fakeStore) DeleteDocument(context.Context, int64, int64) error { return nil }
+
+func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	for _, request := range []struct{ method, path, body string }{
+		{http.MethodGet, "/project/api/4/steps/", ""},
+		{http.MethodPost, "/project/api/4/steps/", `{"name":"实施准备","progress":20}`},
+		{http.MethodPut, "/project/api/steps/3/", `{"name":"实施完成","progress":100}`},
+		{http.MethodDelete, "/project/api/steps/3/", ""},
+		{http.MethodGet, "/project/api/4/documents/", ""},
+		{http.MethodPost, "/project/api/4/documents/", `{"title":"实施方案","content":"正文","file_path":"documents/plan.docx"}`},
+		{http.MethodPut, "/project/api/documents/5/", `{"title":"更新方案","content":"新版"}`},
+		{http.MethodDelete, "/project/api/documents/5/", ""},
+	} {
+		recorder := httptest.NewRecorder()
+		httpRequest := httptest.NewRequest(request.method, request.path, strings.NewReader(request.body))
+		httpRequest.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(recorder, httpRequest)
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
+			t.Fatalf("%s %s: %d %s", request.method, request.path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
 
 func TestProjectRoutesListCreateEditAndDelete(t *testing.T) {
 	store := &fakeStore{items: []Project{{ID: 4, Name: "华东交付", Code: "PRJ20260729001", Status: 2, StatusDisplay: "进行中", Priority: 3, PriorityDisplay: "高", Progress: 45, CategoryName: "软件实施", CustomerName: "杭州数科", ManagerName: "张三", StartDate: "2026-07-01", EndDate: "2026-08-31", Budget: "120000.00", ActualCost: "34000.00", TaskTotal: 3, TaskCompleted: 1}}, detail: Project{ID: 4, Name: "华东交付", TaskTotal: 3, TaskCompleted: 1}, members: []Member{{ID: 9, Name: "张三", Username: "zhangsan"}}}

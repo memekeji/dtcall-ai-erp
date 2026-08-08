@@ -11,6 +11,14 @@ import (
 func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
 	h.handle(mux, "GET /project/detail/{id}/", "project.view_project", h.detail)
+	h.handle(mux, "GET /project/api/{projectID}/steps/", "project.view_project", h.listSteps)
+	h.handle(mux, "POST /project/api/{projectID}/steps/", "project.change_project", h.createStep)
+	h.handle(mux, "PUT /project/api/steps/{id}/", "project.change_project", h.updateStep)
+	h.handle(mux, "DELETE /project/api/steps/{id}/", "project.change_project", h.deleteStep)
+	h.handle(mux, "GET /project/api/{projectID}/documents/", "project.view_project", h.listDocuments)
+	h.handle(mux, "POST /project/api/{projectID}/documents/", "project.change_project", h.createDocument)
+	h.handle(mux, "PUT /project/api/documents/{id}/", "project.change_project", h.updateDocument)
+	h.handle(mux, "DELETE /project/api/documents/{id}/", "project.change_project", h.deleteDocument)
 	mux.HandleFunc("POST /project/", h.mutate)
 }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
@@ -61,6 +69,113 @@ func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"project": item, "members": members}})
+}
+
+func (h Handler) listSteps(w http.ResponseWriter, r *http.Request) {
+	userID, projectID, ok := h.resourceIDs(r, "projectID")
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期", "data": []ProjectStep{}})
+		return
+	}
+	items, err := h.store.ListSteps(r.Context(), userID, projectID)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取项目阶段失败", "data": []ProjectStep{}})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": items})
+}
+func (h Handler) createStep(w http.ResponseWriter, r *http.Request) {
+	userID, projectID, ok := h.resourceIDs(r, "projectID")
+	var input StepInput
+	if !ok || json.NewDecoder(r.Body).Decode(&input) != nil || !validStep(input) {
+		out(w, map[string]any{"code": 1, "msg": "项目阶段参数无效"})
+		return
+	}
+	item, err := h.store.CreateStep(r.Context(), userID, projectID, input)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目阶段创建失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": item})
+}
+func (h Handler) updateStep(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	var input StepInput
+	if !ok || json.NewDecoder(r.Body).Decode(&input) != nil || !validStep(input) {
+		out(w, map[string]any{"code": 1, "msg": "项目阶段参数无效"})
+		return
+	}
+	item, err := h.store.UpdateStep(r.Context(), userID, id, input)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目阶段更新失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": item})
+}
+func (h Handler) deleteStep(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	if !ok || h.store.DeleteStep(r.Context(), userID, id) != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目阶段删除失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "项目阶段已删除"})
+}
+func (h Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
+	userID, projectID, ok := h.resourceIDs(r, "projectID")
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期", "data": []ProjectDocument{}})
+		return
+	}
+	items, err := h.store.ListDocuments(r.Context(), userID, projectID)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取项目文档失败", "data": []ProjectDocument{}})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": items})
+}
+func (h Handler) createDocument(w http.ResponseWriter, r *http.Request) {
+	userID, projectID, ok := h.resourceIDs(r, "projectID")
+	var input DocumentInput
+	if !ok || json.NewDecoder(r.Body).Decode(&input) != nil || !validDocument(input) {
+		out(w, map[string]any{"code": 1, "msg": "项目文档参数无效"})
+		return
+	}
+	item, err := h.store.CreateDocument(r.Context(), userID, projectID, input)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目文档创建失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": item})
+}
+func (h Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	var input DocumentInput
+	if !ok || json.NewDecoder(r.Body).Decode(&input) != nil || !validDocument(input) {
+		out(w, map[string]any{"code": 1, "msg": "项目文档参数无效"})
+		return
+	}
+	item, err := h.store.UpdateDocument(r.Context(), userID, id, input)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目文档更新失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": item})
+}
+func (h Handler) deleteDocument(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	if !ok || h.store.DeleteDocument(r.Context(), userID, id) != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目文档删除失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "项目文档已删除"})
+}
+func (h Handler) resourceIDs(r *http.Request, name string) (int64, int64, bool) {
+	userID, ok := h.user(r)
+	if !ok {
+		return 0, 0, false
+	}
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	return userID, id, err == nil && id > 0
 }
 func (h Handler) mutate(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/project/"), "/"), "/")
