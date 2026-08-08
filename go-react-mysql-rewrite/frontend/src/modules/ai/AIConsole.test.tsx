@@ -1,0 +1,6 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { AIConsole } from "./AIConsole";
+afterEach(()=>{cleanup();vi.unstubAllGlobals()});
+it("loads model configurations and creates a workflow",async()=>{const fetchMock=vi.fn(async(path:string,init?:RequestInit)=>({ok:true,json:async()=>response(path,init)}));vi.stubGlobal("fetch",fetchMock);render(<AIConsole/>);expect(await screen.findByText("默认模型")).toBeInTheDocument();fireEvent.click(screen.getByRole("button",{name:"工作流"}));expect(await screen.findByText("报价摘要")).toBeInTheDocument();fireEvent.click(screen.getByRole("button",{name:"新建工作流"}));fireEvent.change(screen.getByLabelText("名称"),{target:{value:"测试流"}});fireEvent.click(screen.getByRole("button",{name:"创建"}));await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith("/ai/api/workflows/",expect.objectContaining({method:"POST"})))});
+function response(path:string,init?:RequestInit){if(path==="/ai/api/model-configs/")return{code:0,data:[{id:1,name:"默认模型",api_base:"https://api.example/v1",model_names:["gpt"],embedding_model:"",is_default:true,is_active:true}]};if(path==="/ai/api/workflows/")return{code:0,data:[{id:"flow-1",name:"报价摘要",description:"",status:"draft",is_public:false}]};if(init?.method==="POST")return{code:0,data:{}};return{code:0,data:[]}}
