@@ -84,6 +84,23 @@ export function MessageConsole() {
     void loadConversation();
   }, [activeConversationID]);
 
+  useEffect(() => {
+    if (!activeConversationID || typeof EventSource === "undefined") return;
+    const stream = new EventSource(`/message/conversations/${activeConversationID}/stream/`);
+    stream.addEventListener("conversation.message", (event) => {
+      try {
+        const message = JSON.parse((event as MessageEvent<string>).data) as ConversationMessage;
+        if (message.conversation !== activeConversationID) return;
+        setConversationMessages((current) => upsert(current, message, (item) => item.id));
+        setConversations((current) => current.map((item) => item.id === activeConversationID ? { ...item, unread_count: 0 } : item));
+        void api<LegacyResponse<{ read_count: number }>>(`/message/conversations/${activeConversationID}/read/`, { method: "POST" }).catch(() => undefined);
+      } catch {
+        // Ignore malformed events and keep the active conversation usable.
+      }
+    });
+    return () => stream.close();
+  }, [activeConversationID]);
+
   async function markRead(item: Message) {
     if (item.is_read) return;
     try {

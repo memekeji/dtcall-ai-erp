@@ -2,9 +2,11 @@ package messagecore
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
@@ -18,6 +20,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "POST /message/conversations/direct", h.createDirectConversation)
 	h.handle(mux, "POST /message/conversations/groups", h.createGroupConversation)
 	h.handle(mux, "GET /message/conversations/{id}/messages/", h.listConversationMessages)
+	h.handle(mux, "GET /message/conversations/{id}/stream/", h.conversationStream)
 	h.handle(mux, "POST /message/conversations/{id}/messages/", h.sendConversationMessage)
 	h.handle(mux, "POST /message/conversations/{id}/read/", h.markConversationRead)
 	h.handle(mux, "POST /message/conversations/{id}/members/", h.addConversationMembers)
@@ -263,6 +266,78 @@ func (h Handler) listConversationMessages(writer http.ResponseWriter, request *h
 		return
 	}
 	conversationOut(writer, 0, "success", items)
+}
+
+func (h Handler) conversationStream(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	conversationID, valid := conversationID(request)
+	if !ok {
+		conversationOut(writer, http.StatusUnauthorized, "登录已过期", nil)
+		return
+	}
+	if !valid {
+		conversationOut(writer, http.StatusBadRequest, "会话不存在", nil)
+		return
+	}
+	flusher, ok := writer.(http.Flusher)
+	if !ok {
+		http.Error(writer, "当前响应不支持实时流", http.StatusInternalServerError)
+		return
+	}
+	initial, err := h.store.ListConversationMessages(request.Context(), userID, conversationID)
+	if err != nil {
+		conversationOut(writer, http.StatusForbidden, "您不是该会话成员", nil)
+		return
+	}
+	writer.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	writer.Header().Set("Cache-Control", "no-cache")
+	writer.Header().Set("Connection", "keep-alive")
+	lastID := int64(0)
+	for _, item := range initial {
+		if item.ID > lastID {
+			lastID = item.ID
+		}
+	}
+	if _, err := fmt.Fprintf(writer, ": connected\n\n"); err != nil {
+		return
+	}
+	flusher.Flush()
+	interval := h.streamEvery
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-request.Context().Done():
+			return
+		case <-ticker.C:
+			items, err := h.store.ListConversationMessages(request.Context(), userID, conversationID)
+			if err != nil {
+				return
+			}
+			for _, item := range items {
+				if item.ID <= lastID {
+					continue
+				}
+				payload, err := json.Marshal(item)
+				if err != nil {
+					continue
+				}
+				if _, err := fmt.Fprintf(writer, "event: conversation.message\ndata: %s\n\n", payload); err != nil {
+					return
+				}
+				lastID = item.ID
+			}
+			if len(items) == 0 || items[len(items)-1].ID <= lastID {
+				if _, err := fmt.Fprint(writer, ": heartbeat\n\n"); err != nil {
+					return
+				}
+			}
+			flusher.Flush()
+		}
+	}
 }
 
 func (h Handler) sendConversationMessage(writer http.ResponseWriter, request *http.Request) {

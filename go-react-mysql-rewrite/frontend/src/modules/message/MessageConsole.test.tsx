@@ -60,4 +60,29 @@ describe("MessageConsole", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/message/conversations/7/messages/", expect.objectContaining({ method: "POST" })));
     expect(screen.getByText("今天发货")).toBeInTheDocument();
   });
+
+  it("receives a new collaboration message from the conversation stream", async () => {
+    class MockEventSource {
+      static instances: MockEventSource[] = [];
+      private listeners = new Map<string, EventListener>();
+      constructor(readonly url: string) { MockEventSource.instances.push(this); }
+      addEventListener(type: string, listener: EventListener) { this.listeners.set(type, listener); }
+      close() {}
+      emit(type: string, data: string) { this.listeners.get(type)?.(new MessageEvent(type, { data })); }
+    }
+    vi.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
+    const fetchMock = vi.fn((path: string) => {
+      if (path === "/message/conversations/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: [{ id: 7, conversation_type: "direct", name: "采购沟通", member_count: 2, unread_count: 0 }] }) });
+      if (path === "/message/conversations/7/messages/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: [] }) });
+      if (path === "/message/conversations/7/read/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: { read_count: 0 } }) });
+      if (path.startsWith("/message/unread-count/")) return Promise.resolve({ ok: true, json: async () => ({ unread_count: 0 }) });
+      return Promise.resolve({ ok: true, json: async () => ({ count: 0, results: [] }) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MessageConsole />);
+    fireEvent.click(await screen.findByRole("button", { name: "采购沟通" }));
+    await waitFor(() => expect(MockEventSource.instances[0]?.url).toBe("/message/conversations/7/stream/"));
+    MockEventSource.instances[0]?.emit("conversation.message", JSON.stringify({ id: 18, conversation: 7, content: "交期已确认", message_type: "text", sender: { id: 2, name: "采购员" } }));
+    expect(await screen.findByText("交期已确认")).toBeInTheDocument();
+  });
 });

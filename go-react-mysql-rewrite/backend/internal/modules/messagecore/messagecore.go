@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 type Message struct {
@@ -140,15 +141,23 @@ type Handler struct {
 	store       Store
 	authorizer  Authorizer
 	currentUser CurrentUser
+	streamEvery time.Duration
 }
 
 type Option func(*Handler)
 
 func WithAuthorizer(value Authorizer) Option   { return func(h *Handler) { h.authorizer = value } }
 func WithCurrentUser(value CurrentUser) Option { return func(h *Handler) { h.currentUser = value } }
+func WithConversationStreamInterval(value time.Duration) Option {
+	return func(h *Handler) {
+		if value > 0 {
+			h.streamEvery = value
+		}
+	}
+}
 
 func NewHandler(store Store, options ...Option) Handler {
-	handler := Handler{store: store}
+	handler := Handler{store: store, streamEvery: 2 * time.Second}
 	for _, option := range options {
 		option(&handler)
 	}

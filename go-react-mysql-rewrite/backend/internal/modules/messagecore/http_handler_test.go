@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeStore struct {
@@ -24,6 +25,36 @@ type fakeStore struct {
 	pinned               bool
 	addedMemberIDs       []int64
 	removedMemberID      int64
+}
+
+type conversationStreamRecorder struct {
+	*httptest.ResponseRecorder
+	flushed chan struct{}
+}
+
+func (r *conversationStreamRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	select {
+	case r.flushed <- struct{}{}:
+	default:
+	}
+}
+
+type streamingStore struct {
+	fakeStore
+	calls  int
+	polled chan struct{}
+}
+
+func (s *streamingStore) ListConversationMessages(_ context.Context, _ int64, _ int64) ([]ConversationMessage, error) {
+	s.calls++
+	if s.calls == 2 {
+		close(s.polled)
+	}
+	if s.calls < 2 {
+		return []ConversationMessage{{ID: 10, ConversationID: 7, Content: "已加载消息"}}, nil
+	}
+	return []ConversationMessage{{ID: 10, ConversationID: 7, Content: "已加载消息"}, {ID: 11, ConversationID: 7, Content: "新增消息"}}, nil
 }
 
 func (s *fakeStore) List(_ context.Context, userID int64, filter Filter) ([]Message, int, error) {
@@ -146,6 +177,47 @@ func TestConversationMemberPinAndReceiptAPIs(t *testing.T) {
 	}
 	if len(store.addedMemberIDs) != 1 || store.addedMemberIDs[0] != 21 || store.removedMemberID != 21 || store.pinnedConversationID != 7 || !store.pinned {
 		t.Fatalf("unexpected member operation: added=%v removed=%d pinned=%d/%v", store.addedMemberIDs, store.removedMemberID, store.pinnedConversationID, store.pinned)
+	}
+}
+
+func TestConversationStreamPublishesNewMessageAndStopsWithClient(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := &streamingStore{polled: make(chan struct{})}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }), WithConversationStreamInterval(time.Millisecond)).Register(mux)
+	recorder := &conversationStreamRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{}, 4)}
+	done := make(chan struct{})
+	go func() {
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/message/conversations/7/stream/", nil).WithContext(ctx))
+		close(done)
+	}()
+	select {
+	case <-recorder.flushed:
+	case <-time.After(time.Second):
+		t.Fatal("conversation stream did not flush its connection event")
+	}
+	select {
+	case <-store.polled:
+	case <-time.After(time.Second):
+		t.Fatal("conversation stream did not poll for new messages")
+	}
+	select {
+	case <-recorder.flushed:
+	case <-time.After(time.Second):
+		t.Fatal("conversation stream did not flush its message event")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("conversation stream did not stop after client cancellation")
+	}
+	if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("unexpected stream content type: %q", contentType)
+	}
+	if body := recorder.Body.String(); !strings.Contains(body, "event: conversation.message") || !strings.Contains(body, "新增消息") || strings.Contains(body, `"id":10`) {
+		t.Fatalf("unexpected conversation stream: %s", body)
 	}
 }
 
