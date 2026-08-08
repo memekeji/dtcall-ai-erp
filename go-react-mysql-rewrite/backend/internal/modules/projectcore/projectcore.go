@@ -120,13 +120,23 @@ type Handler struct {
 	store       Store
 	currentUser CurrentUser
 	authorizer  Authorizer
+	mediaRoot   string
+	onlyOffice  OnlyOfficeConfig
+}
+type OnlyOfficeConfig struct {
+	Enabled                 bool
+	PublicPath, TokenSecret string
 }
 type Option func(*Handler)
 
 func WithCurrentUser(value CurrentUser) Option { return func(h *Handler) { h.currentUser = value } }
 func WithAuthorizer(value Authorizer) Option   { return func(h *Handler) { h.authorizer = value } }
+func WithMediaRoot(value string) Option        { return func(h *Handler) { h.mediaRoot = value } }
+func WithOnlyOfficeConfig(value OnlyOfficeConfig) Option {
+	return func(h *Handler) { h.onlyOffice = value }
+}
 func NewHandler(store Store, options ...Option) Handler {
-	h := Handler{store: store}
+	h := Handler{store: store, mediaRoot: "media", onlyOffice: OnlyOfficeConfig{Enabled: true}}
 	for _, option := range options {
 		option(&h)
 	}

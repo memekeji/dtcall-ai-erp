@@ -1,9 +1,14 @@
 package projectcore
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,6 +32,10 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "DELETE /project/api/documents/{id}/", "project.change_project", h.deleteDocument)
 	h.handle(mux, "POST /project/document/upload/", "project.change_project", h.uploadDocument)
 	h.handle(mux, "GET /project/document/onlyoffice/config/{id}/", "project.view_project", h.onlyOfficeConfig)
+	h.handle(mux, "GET /project/document/onlyoffice/{id}/", "project.view_project", h.onlyOfficeEditor)
+	mux.HandleFunc("GET /project/document/onlyoffice/temp/config/", h.onlyOfficeTempConfig)
+	mux.HandleFunc("GET /project/document/onlyoffice/file/", h.onlyOfficeFile)
+	mux.HandleFunc("POST /project/document/onlyoffice/callback/{id}/", h.onlyOfficeCallback)
 	mux.HandleFunc("POST /project/", h.mutate)
 }
 func (h Handler) onlyOfficeConfig(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +49,10 @@ func (h Handler) onlyOfficeConfig(w http.ResponseWriter, r *http.Request) {
 		out(w, map[string]any{"code": 1, "msg": "文档参数无效"})
 		return
 	}
+	if !h.onlyOffice.Enabled {
+		out(w, map[string]any{"code": 1, "msg": "ONLYOFFICE is disabled"})
+		return
+	}
 	document, err := h.store.GetDocument(r.Context(), userID, id)
 	if err != nil {
 		out(w, map[string]any{"code": 1, "msg": "文档不存在或无权访问"})
@@ -50,9 +63,73 @@ func (h Handler) onlyOfficeConfig(w http.ResponseWriter, r *http.Request) {
 		out(w, map[string]any{"code": 1, "msg": "不支持的文件格式"})
 		return
 	}
-	base := strings.TrimSuffix(strings.TrimSpace(os.Getenv("DTCALL_PUBLIC_BASE_URL")), "/")
-	url := base + "/uploads/" + strings.TrimPrefix(document.FilePath, "/")
-	out(w, map[string]any{"code": 0, "data": map[string]any{"document": map[string]any{"title": document.Title, "fileType": strings.TrimPrefix(ext, "."), "key": fmt.Sprintf("project-%d-%s", document.ID, document.UpdateTime), "url": url}, "editorConfig": map[string]any{"mode": "edit", "user": map[string]any{"id": strconv.FormatInt(userID, 10)}}}})
+	if path, pathErr := h.safePath(document.FilePath); pathErr != nil {
+		out(w, map[string]any{"code": 1, "msg": "文档不存在"})
+		return
+	} else if _, pathErr = os.Stat(path); pathErr != nil {
+		out(w, map[string]any{"code": 1, "msg": "文档不存在"})
+		return
+	}
+	token := h.signToken(fmt.Sprintf("doc-%d", document.ID))
+	callback := h.signCallback(document.ID)
+	base := requestBaseURL(r)
+	fileURL := base + "/project/document/onlyoffice/file/?token=" + url.QueryEscape(token)
+	callbackURL := base + "/project/document/onlyoffice/callback/" + strconv.FormatInt(document.ID, 10) + "/?token=" + url.QueryEscape(callback)
+	out(w, map[string]any{"code": 0, "data": map[string]any{"document": map[string]any{"title": document.Title, "fileType": strings.TrimPrefix(ext, "."), "key": fmt.Sprintf("project-%d-%s", document.ID, document.UpdateTime), "url": fileURL}, "editorConfig": map[string]any{"mode": "edit", "user": map[string]any{"id": strconv.FormatInt(userID, 10)}}, "callbackUrl": callbackURL}})
+}
+func (h Handler) onlyOfficeEditor(w http.ResponseWriter, r *http.Request) {
+	if !h.onlyOffice.Enabled {
+		http.Error(w, "ONLYOFFICE is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	script := strings.TrimRight(h.onlyOffice.PublicPath, "/") + "/web-apps/apps/api/documents/api.js"
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><title>OnlyOffice</title></head><body style="margin:0"><div id="project-onlyoffice-editor" style="height:100vh">正在加载文档编辑器...</div><script src="%s"></script><script>fetch('/project/document/onlyoffice/config/%s/',{credentials:'include'}).then(function(r){return r.json()}).then(function(v){if(v.code!==0)throw new Error(v.msg||'配置加载失败');new DocsAPI.DocEditor('project-onlyoffice-editor',v.data)}).catch(function(e){document.getElementById('project-onlyoffice-editor').textContent=e.message});</script></body></html>`, script, id)
+}
+func (h Handler) onlyOfficeTempConfig(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.user(r); !ok {
+		outStatus(w, http.StatusForbidden, map[string]any{"detail": "forbidden"})
+		return
+	}
+	token := r.URL.Query().Get("token")
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		outStatus(w, http.StatusForbidden, map[string]any{"detail": "forbidden"})
+		return
+	}
+	p := strings.Split(string(raw), ":")
+	if len(p) != 3 || !h.verifyToken(p[0], token) || !strings.HasPrefix(p[0], "temp-") {
+		outStatus(w, http.StatusForbidden, map[string]any{"detail": "forbidden"})
+		return
+	}
+	relative, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(p[0], "temp-"))
+	if err != nil {
+		outStatus(w, http.StatusForbidden, map[string]any{"detail": "forbidden"})
+		return
+	}
+	path := string(relative)
+	absolute, err := h.safePath(path)
+	if err != nil {
+		outStatus(w, http.StatusForbidden, map[string]any{"detail": "forbidden"})
+		return
+	}
+	if _, err := os.Stat(absolute); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if !projectOnlyOfficeExtensions[ext] {
+		outStatus(w, http.StatusBadRequest, map[string]any{"detail": "unsupported file type"})
+		return
+	}
+	fileToken := h.signToken(p[0])
+	base := requestBaseURL(r)
+	out(w, map[string]any{"code": 0, "data": map[string]any{"document": map[string]any{"title": filepath.Base(path), "fileType": strings.TrimPrefix(ext, "."), "key": fmt.Sprintf("temp-%x", sha256.Sum256([]byte(path))), "url": base + "/project/document/onlyoffice/file/?token=" + url.QueryEscape(fileToken)}, "editorConfig": map[string]any{"mode": "view", "user": map[string]any{"id": "temp"}}}})
 }
 func (h Handler) uploadDocument(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.user(r); !ok {
@@ -63,12 +140,13 @@ func (h Handler) uploadDocument(w http.ResponseWriter, r *http.Request) {
 		out(w, map[string]any{"code": 1, "msg": "上传数据错误"})
 		return
 	}
-	_, header, err := r.FormFile("file")
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		out(w, map[string]any{"code": 1, "msg": "请选择上传文件"})
 		return
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
+	defer file.Close()
 	name := strings.TrimSpace(header.Filename)
 	ext := strings.ToLower(filepath.Ext(name))
 	if header.Size > 50<<20 {
@@ -80,8 +158,204 @@ func (h Handler) uploadDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := "documents/" + strconv.FormatInt(time.Now().UnixNano(), 10) + ext
-	out(w, map[string]any{"code": 0, "msg": "文件上传成功", "data": map[string]any{"file_path": path, "file_url": "/uploads/" + path, "original_name": name, "file_size": header.Size, "onlyoffice_supported": projectOnlyOfficeExtensions[ext]}})
+	absolute, err := h.safePath(path)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "上传失败"})
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(absolute), 0755); err != nil {
+		out(w, map[string]any{"code": 1, "msg": "上传失败"})
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(absolute), ".upload-*")
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "上传失败"})
+		return
+	}
+	tmpName := tmp.Name()
+	var copied int64
+	if copied, err = io.Copy(tmp, io.LimitReader(file, 50<<20+1)); err == nil && copied > 50<<20 {
+		err = fmt.Errorf("file too large")
+	}
+	if err == nil {
+		err = tmp.Close()
+	} else {
+		_ = tmp.Close()
+	}
+	if err != nil {
+		_ = os.Remove(tmpName)
+		out(w, map[string]any{"code": 1, "msg": "上传失败"})
+		return
+	}
+	if err = os.Rename(tmpName, absolute); err != nil {
+		_ = os.Remove(tmpName)
+		out(w, map[string]any{"code": 1, "msg": "上传失败"})
+		return
+	}
+	tempToken := h.signToken("temp-" + base64.RawURLEncoding.EncodeToString([]byte(path)))
+	out(w, map[string]any{"code": 0, "msg": "文件上传成功", "data": map[string]any{"file_path": path, "file_url": "/uploads/" + path, "original_name": name, "file_size": header.Size, "onlyoffice_supported": projectOnlyOfficeExtensions[ext], "onlyoffice_temp_token": tempToken, "onlyoffice_temp_config_url": "/project/document/onlyoffice/temp/config/?token=" + url.QueryEscape(tempToken)}})
 }
+
+func requestBaseURL(r *http.Request) string {
+	scheme := r.Header.Get("X-Forwarded-Proto")
+	if scheme == "" {
+		scheme = "http"
+	}
+	return scheme + "://" + r.Host
+}
+func (h Handler) signToken(value string) string {
+	exp := time.Now().Add(time.Hour).Unix()
+	body := fmt.Sprintf("%s:%d", value, exp)
+	mac := hmac.New(sha256.New, []byte(h.onlyOffice.TokenSecret))
+	_, _ = mac.Write([]byte(body))
+	return base64.RawURLEncoding.EncodeToString([]byte(body + ":" + fmt.Sprintf("%x", mac.Sum(nil))))
+}
+func (h Handler) verifyToken(value, token string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return false
+	}
+	p := strings.Split(string(raw), ":")
+	if len(p) != 3 || p[0] != value {
+		return false
+	}
+	exp, err := strconv.ParseInt(p[1], 10, 64)
+	if err != nil || exp < time.Now().Unix() {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(h.onlyOffice.TokenSecret))
+	_, _ = mac.Write([]byte(p[0] + ":" + p[1]))
+	return hmac.Equal([]byte(p[2]), []byte(fmt.Sprintf("%x", mac.Sum(nil))))
+}
+func (h Handler) signCallback(id int64) string { return h.signToken(fmt.Sprintf("callback-%d", id)) }
+func (h Handler) safePath(relative string) (string, error) {
+	root, err := filepath.Abs(h.mediaRoot)
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean(filepath.FromSlash(relative))
+	if filepath.IsAbs(clean) || clean == "." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid path")
+	}
+	absolute := filepath.Join(root, clean)
+	if absolute != root && !strings.HasPrefix(absolute, root+string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid path")
+	}
+	return absolute, nil
+}
+func (h Handler) onlyOfficeFile(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("token")
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	p := strings.Split(string(raw), ":")
+	if len(p) != 3 || !h.verifyToken(p[0], token) || (!strings.HasPrefix(p[0], "doc-") && !strings.HasPrefix(p[0], "temp-")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if strings.HasPrefix(p[0], "temp-") {
+		rawPath, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(p[0], "temp-"))
+		if err != nil {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		path, err := h.safePath(string(rawPath))
+		if err != nil {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		http.ServeFile(w, r, path)
+		return
+	}
+	id, _ := strconv.ParseInt(strings.TrimPrefix(p[0], "doc-"), 10, 64)
+	userID, _ := h.user(r)
+	doc, err := h.store.GetDocument(r.Context(), userID, id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	path, err := h.safePath(doc.FilePath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, path)
+}
+func (h Handler) onlyOfficeCallback(w http.ResponseWriter, r *http.Request) {
+	if !h.onlyOffice.Enabled {
+		outStatus(w, http.StatusServiceUnavailable, map[string]any{"error": 1})
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !h.verifyToken(fmt.Sprintf("callback-%d", id), r.URL.Query().Get("token")) {
+		outStatus(w, http.StatusForbidden, map[string]any{"error": 1})
+		return
+	}
+	var body struct {
+		Status int    `json:"status"`
+		URL    string `json:"url"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		outStatus(w, http.StatusBadRequest, map[string]any{"error": 1})
+		return
+	}
+	if body.Status != 2 && body.Status != 6 {
+		out(w, map[string]any{"error": 0})
+		return
+	}
+	parsed, err := url.Parse(body.URL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		outStatus(w, http.StatusBadRequest, map[string]any{"error": 1})
+		return
+	}
+	userID, _ := h.user(r)
+	doc, err := h.store.GetDocument(r.Context(), userID, id)
+	if err != nil {
+		outStatus(w, http.StatusNotFound, map[string]any{"error": 1})
+		return
+	}
+	target, err := h.safePath(doc.FilePath)
+	if err != nil {
+		outStatus(w, http.StatusBadRequest, map[string]any{"error": 1})
+		return
+	}
+	req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, body.URL, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		outStatus(w, http.StatusBadGateway, map[string]any{"error": 1})
+		return
+	}
+	defer resp.Body.Close()
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		outStatus(w, http.StatusInternalServerError, map[string]any{"error": 1})
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".callback-*")
+	if err != nil {
+		outStatus(w, http.StatusInternalServerError, map[string]any{"error": 1})
+		return
+	}
+	name := tmp.Name()
+	copied, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, 50<<20+1))
+	closeErr := tmp.Close()
+	if copyErr != nil || closeErr != nil || copied > 50<<20 {
+		_ = os.Remove(name)
+		outStatus(w, http.StatusInternalServerError, map[string]any{"error": 1})
+		return
+	}
+	if err := os.Rename(name, target); err != nil {
+		_ = os.Remove(name)
+		outStatus(w, http.StatusInternalServerError, map[string]any{"error": 1})
+		return
+	}
+	out(w, map[string]any{"error": 0})
+}
+func outStatus(w http.ResponseWriter, status int, value any) { w.WriteHeader(status); out(w, value) }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
 	var handler http.Handler = next
 	if h.authorizer != nil {

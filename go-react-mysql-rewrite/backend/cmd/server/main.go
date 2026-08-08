@@ -210,7 +210,7 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
-	projectCoreHandler := projectcore.NewHandler(projectcore.NewMySQLStore(mysqlDB), projectcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+	projectCoreHandler := projectcore.NewHandler(projectcore.NewMySQLStore(mysqlDB), projectcore.WithMediaRoot(cfg.MediaRoot), projectcore.WithOnlyOfficeConfig(projectcore.OnlyOfficeConfig{Enabled: cfg.OnlyOfficeEnabled, PublicPath: cfg.OnlyOfficePublicPath, TokenSecret: cfg.DjangoSecretKey}), projectcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}), projectcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))

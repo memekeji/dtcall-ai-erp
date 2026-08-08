@@ -1,10 +1,16 @@
 package projectcore
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -153,22 +159,124 @@ func TestProjectRequiresUserAndMandatoryFields(t *testing.T) {
 }
 
 func TestProjectDocumentUploadRoute(t *testing.T) {
+	root := t.TempDir()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, _ := mw.CreateFormFile("file", "plan.docx")
+	_, _ = part.Write([]byte("hello"))
+	_ = mw.Close()
 	mux := http.NewServeMux()
-	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true }), WithMediaRoot(root)).Register(mux)
+	req := httptest.NewRequest(http.MethodPost, "/project/document/upload/", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
 	recorder := httptest.NewRecorder()
-	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/project/document/upload/", strings.NewReader("bad")))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "上传数据错误") {
+	mux.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "文件上传成功") {
 		t.Fatalf("unexpected upload response: %d %s", recorder.Code, recorder.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			FilePath string `json:"file_path"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &payload)
+	if payload.Data.FilePath == "" {
+		t.Fatal("missing file path")
+	}
+	if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(payload.Data.FilePath))); err != nil || string(got) != "hello" {
+		t.Fatalf("file not persisted: %v %q", err, got)
 	}
 }
 
 func TestProjectOnlyOfficeConfigRoute(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "documents"), 0755)
+	_ = os.WriteFile(filepath.Join(root, "documents", "plan.docx"), []byte("doc"), 0600)
 	mux := http.NewServeMux()
-	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true }), WithMediaRoot(root)).Register(mux)
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/config/5/", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"fileType":"docx"`) {
 		t.Fatalf("unexpected onlyoffice config: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestProjectOnlyOfficeFileRequiresSignedToken(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "documents", "plan.docx")
+	_ = os.MkdirAll(filepath.Dir(path), 0755)
+	_ = os.WriteFile(path, []byte("doc"), 0600)
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true }), WithMediaRoot(root), WithOnlyOfficeConfig(OnlyOfficeConfig{Enabled: true, TokenSecret: "secret"})).Register(mux)
+	bad := httptest.NewRecorder()
+	mux.ServeHTTP(bad, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/file/", nil))
+	if bad.Code != http.StatusForbidden {
+		t.Fatalf("expected forbidden: %d", bad.Code)
+	}
+	config := httptest.NewRecorder()
+	mux.ServeHTTP(config, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/config/5/", nil))
+	var v struct {
+		Data struct {
+			Document struct {
+				URL string `json:"url"`
+			} `json:"document"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(config.Body.Bytes(), &v)
+	u, _ := url.Parse(v.Data.Document.URL)
+	file := httptest.NewRecorder()
+	mux.ServeHTTP(file, httptest.NewRequest(http.MethodGet, u.RequestURI(), nil))
+	if file.Code != http.StatusOK || file.Body.String() != "doc" {
+		t.Fatalf("file response: %d %s", file.Code, file.Body.String())
+	}
+}
+
+func TestProjectTempOnlyOfficeConfigRequiresUploadCredential(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "documents", "plan.docx")
+	_ = os.MkdirAll(filepath.Dir(path), 0755)
+	_ = os.WriteFile(path, []byte("doc"), 0600)
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true }), WithMediaRoot(root), WithOnlyOfficeConfig(OnlyOfficeConfig{Enabled: true, TokenSecret: "secret"})).Register(mux)
+	forbidden := httptest.NewRecorder()
+	mux.ServeHTTP(forbidden, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/temp/config/", nil))
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("expected forbidden: %d", forbidden.Code)
+	}
+	allowed := httptest.NewRecorder()
+	token := NewHandler(&fakeStore{}, WithOnlyOfficeConfig(OnlyOfficeConfig{TokenSecret: "secret"})).signToken("temp-" + base64.RawURLEncoding.EncodeToString([]byte("documents/plan.docx")))
+	mux.ServeHTTP(allowed, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/temp/config/?token="+url.QueryEscape(token), nil))
+	if allowed.Code != http.StatusOK || !strings.Contains(allowed.Body.String(), `"mode":"view"`) {
+		t.Fatalf("temp config: %d %s", allowed.Code, allowed.Body.String())
+	}
+}
+
+func TestProjectOnlyOfficeCallbackPersistsAtomically(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "documents", "plan.docx")
+	_ = os.MkdirAll(filepath.Dir(target), 0755)
+	_ = os.WriteFile(target, []byte("old"), 0600)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("new")) }))
+	defer source.Close()
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true }), WithMediaRoot(root), WithOnlyOfficeConfig(OnlyOfficeConfig{Enabled: true, TokenSecret: "secret"})).Register(mux)
+	config := httptest.NewRecorder()
+	mux.ServeHTTP(config, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/config/5/", nil))
+	var v struct {
+		Data struct {
+			CallbackURL string `json:"callbackUrl"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(config.Body.Bytes(), &v)
+	req := httptest.NewRequest(http.MethodPost, v.Data.CallbackURL, strings.NewReader(`{"status":2,"url":"`+source.URL+`"}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"error":0`) {
+		t.Fatalf("callback: %d %s", rec.Code, rec.Body.String())
+	}
+	got, _ := os.ReadFile(target)
+	if string(got) != "new" {
+		t.Fatalf("not saved: %s", got)
 	}
 }
 

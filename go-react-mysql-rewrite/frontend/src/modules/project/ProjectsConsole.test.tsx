@@ -26,6 +26,8 @@ describe("ProjectsConsole", () => {
     fireEvent.click(screen.getByRole("button", { name: "查看项目详情" }));
     expect(await screen.findByText("实施准备")).toBeInTheDocument();
     expect(screen.getByText("实施方案")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: "在线编辑实施方案" })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "关闭" })[1]);
     fireEvent.click(screen.getByRole("button", { name: "编辑项目" }));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
