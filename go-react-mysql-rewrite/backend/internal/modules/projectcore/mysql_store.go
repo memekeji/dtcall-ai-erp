@@ -350,6 +350,17 @@ func (s MySQLStore) ListDocuments(ctx context.Context, userID, projectID int64) 
 	}
 	return items, rows.Err()
 }
+func (s MySQLStore) GetDocument(ctx context.Context, userID, id int64) (ProjectDocument, error) {
+	item, err := scanDocument(s.db.QueryRowContext(ctx, documentSelect+" WHERE id=? AND delete_time IS NULL", id))
+	if err != nil {
+		return ProjectDocument{}, err
+	}
+	allowed, err := s.readableProject(ctx, userID, item.ProjectID)
+	if err != nil || !allowed {
+		return ProjectDocument{}, sql.ErrNoRows
+	}
+	return item, nil
+}
 func (s MySQLStore) CreateDocument(ctx context.Context, userID, projectID int64, input DocumentInput) (ProjectDocument, error) {
 	if !validDocument(input) {
 		return ProjectDocument{}, sql.ErrNoRows

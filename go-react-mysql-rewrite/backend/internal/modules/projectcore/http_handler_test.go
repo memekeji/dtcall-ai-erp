@@ -60,6 +60,9 @@ func (s *fakeStore) UpdateDocument(_ context.Context, _ int64, id int64, input D
 	return ProjectDocument{ID: id, Title: input.Title}, nil
 }
 func (s *fakeStore) DeleteDocument(context.Context, int64, int64) error { return nil }
+func (s *fakeStore) GetDocument(context.Context, int64, int64) (ProjectDocument, error) {
+	return ProjectDocument{ID: 5, Title: "方案", FilePath: "documents/plan.docx"}, nil
+}
 
 func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
 	store := &fakeStore{}
@@ -156,6 +159,16 @@ func TestProjectDocumentUploadRoute(t *testing.T) {
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/project/document/upload/", strings.NewReader("bad")))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "上传数据错误") {
 		t.Fatalf("unexpected upload response: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestProjectOnlyOfficeConfigRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/project/document/onlyoffice/config/5/", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"fileType":"docx"`) {
+		t.Fatalf("unexpected onlyoffice config: %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 

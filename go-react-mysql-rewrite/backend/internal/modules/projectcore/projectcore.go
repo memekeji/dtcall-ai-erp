@@ -63,6 +63,7 @@ type Store interface {
 	CreateDocument(context.Context, int64, int64, DocumentInput) (ProjectDocument, error)
 	UpdateDocument(context.Context, int64, int64, DocumentInput) (ProjectDocument, error)
 	DeleteDocument(context.Context, int64, int64) error
+	GetDocument(context.Context, int64, int64) (ProjectDocument, error)
 }
 
 type Member struct {

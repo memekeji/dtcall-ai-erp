@@ -2,7 +2,9 @@ package projectcore
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,7 +26,33 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "PUT /project/api/documents/{id}/", "project.change_project", h.updateDocument)
 	h.handle(mux, "DELETE /project/api/documents/{id}/", "project.change_project", h.deleteDocument)
 	h.handle(mux, "POST /project/document/upload/", "project.change_project", h.uploadDocument)
+	h.handle(mux, "GET /project/document/onlyoffice/config/{id}/", "project.view_project", h.onlyOfficeConfig)
 	mux.HandleFunc("POST /project/", h.mutate)
+}
+func (h Handler) onlyOfficeConfig(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if err != nil || id < 1 {
+		out(w, map[string]any{"code": 1, "msg": "文档参数无效"})
+		return
+	}
+	document, err := h.store.GetDocument(r.Context(), userID, id)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "文档不存在或无权访问"})
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(document.FilePath))
+	if !projectOnlyOfficeExtensions[ext] {
+		out(w, map[string]any{"code": 1, "msg": "不支持的文件格式"})
+		return
+	}
+	base := strings.TrimSuffix(strings.TrimSpace(os.Getenv("DTCALL_PUBLIC_BASE_URL")), "/")
+	url := base + "/uploads/" + strings.TrimPrefix(document.FilePath, "/")
+	out(w, map[string]any{"code": 0, "data": map[string]any{"document": map[string]any{"title": document.Title, "fileType": strings.TrimPrefix(ext, "."), "key": fmt.Sprintf("project-%d-%s", document.ID, document.UpdateTime), "url": url}, "editorConfig": map[string]any{"mode": "edit", "user": map[string]any{"id": strconv.FormatInt(userID, 10)}}}})
 }
 func (h Handler) uploadDocument(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.user(r); !ok {
