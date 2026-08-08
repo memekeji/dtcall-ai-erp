@@ -13,10 +13,12 @@ type Operation = { id: number; intent: string; action: string; payload: Record<s
 type IntentRule = { id: number; intent_type: string; keywords: string[]; confidence_threshold: number; is_active: boolean };
 type EmotionRule = { id: number; emotion_type: string; keywords: string[]; description: string; is_active: boolean };
 type ComplianceRule = { id: number; rule_type: string; content: string; severity: number; action: string; is_active: boolean };
-type Tab = "models" | "workflows" | "knowledge" | "chats" | "operations" | "intents" | "emotions" | "compliance";
+type SalesStrategy = { id: number; name: string; strategy_type: string; description: string; config: Record<string, unknown>; is_active: boolean };
+type ActionTrigger = { id: number; name: string; action_type: string; conditions: Record<string, unknown>; config: Record<string, unknown>; is_active: boolean };
+type Tab = "models" | "workflows" | "knowledge" | "chats" | "operations" | "intents" | "emotions" | "compliance" | "strategies" | "triggers";
 type CreatableTab = Exclude<Tab, "operations">;
 
-const titles: Record<Tab, string> = { models: "模型配置", workflows: "工作流", knowledge: "知识库", chats: "AI会话", operations: "操作确认", intents: "意图规则", emotions: "情绪规则", compliance: "合规规则" };
+const titles: Record<Tab, string> = { models: "模型配置", workflows: "工作流", knowledge: "知识库", chats: "AI会话", operations: "操作确认", intents: "意图规则", emotions: "情绪规则", compliance: "合规规则", strategies: "销售策略", triggers: "行动触发" };
 
 export function AIConsole() {
   const [tab, setTab] = useState<Tab>("models");
@@ -28,13 +30,15 @@ export function AIConsole() {
   const [intents, setIntents] = useState<IntentRule[]>([]);
   const [emotions, setEmotions] = useState<EmotionRule[]>([]);
   const [compliance, setCompliance] = useState<ComplianceRule[]>([]);
+  const [strategies, setStrategies] = useState<SalesStrategy[]>([]);
+  const [triggers, setTriggers] = useState<ActionTrigger[]>([]);
   const [error, setError] = useState("");
   const [createTab, setCreateTab] = useState<CreatableTab | null>(null);
 
   const load = async () => {
     try {
-      const path: Record<Tab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", operations: "/ai/api/operations/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/" };
-      const response = await api<LegacyResponse<Model[] | Flow[] | KnowledgeBase[] | Chat[] | Operation[] | IntentRule[] | EmotionRule[] | ComplianceRule[]>>(path[tab]);
+      const path: Record<Tab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", operations: "/ai/api/operations/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/", strategies: "/ai/api/sales-strategies/", triggers: "/ai/api/action-triggers/" };
+      const response = await api<LegacyResponse<Model[] | Flow[] | KnowledgeBase[] | Chat[] | Operation[] | IntentRule[] | EmotionRule[] | ComplianceRule[] | SalesStrategy[] | ActionTrigger[]>>(path[tab]);
       if (response.code) throw new Error(response.msg);
       if (tab === "models") setModels(response.data as Model[]);
       if (tab === "workflows") setFlows(response.data as Flow[]);
@@ -44,6 +48,8 @@ export function AIConsole() {
       if (tab === "intents") setIntents(response.data as IntentRule[]);
       if (tab === "emotions") setEmotions(response.data as EmotionRule[]);
       if (tab === "compliance") setCompliance(response.data as ComplianceRule[]);
+      if (tab === "strategies") setStrategies(response.data as SalesStrategy[]);
+      if (tab === "triggers") setTriggers(response.data as ActionTrigger[]);
       setError("");
     } catch { setError("AI 工作台加载失败"); }
   };
@@ -52,7 +58,7 @@ export function AIConsole() {
   return <div className="resource-page">
     <div className="resource-heading"><div><p className="eyebrow">AI 中心</p><h1 className="page-title">智能工作台</h1></div><div className="command-cluster"><button className="secondary-command" type="button" aria-label="刷新" onClick={() => void load()}><RefreshCw size={16} /></button>{tab !== "operations" ? <button className="primary-command" type="button" onClick={() => setCreateTab(tab)}><Plus size={16} />新建{titles[tab]}</button> : null}</div></div>
     {error ? <div className="error-state" role="alert">{error}</div> : null}
-    <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations", "intents", "emotions", "compliance"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
+    <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations", "intents", "emotions", "compliance", "strategies", "triggers"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
     {tab === "models" ? <Models rows={models} /> : null}
     {tab === "workflows" ? <Workflows rows={flows} /> : null}
     {tab === "knowledge" ? <Knowledge rows={bases} /> : null}
@@ -61,6 +67,8 @@ export function AIConsole() {
     {tab === "intents" ? <Intents rows={intents} /> : null}
     {tab === "emotions" ? <Emotions rows={emotions} /> : null}
     {tab === "compliance" ? <Compliance rows={compliance} /> : null}
+    {tab === "strategies" ? <Strategies rows={strategies} /> : null}
+    {tab === "triggers" ? <Triggers rows={triggers} /> : null}
     {createTab ? <Create tab={createTab} close={() => setCreateTab(null)} saved={load} error={setError} /> : null}
   </div>;
 }
@@ -78,8 +86,10 @@ function Operations({ rows, refresh }: { rows: Operation[]; refresh: () => Promi
 function Intents({ rows }: { rows: IntentRule[] }) { return <Table columns={["意图", "关键词", "阈值", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.intent_type}</strong></td><td>{row.keywords.join("、") || "-"}</td><td>{row.confidence_threshold}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="意图规则" /></Table>; }
 function Emotions({ rows }: { rows: EmotionRule[] }) { return <Table columns={["情绪", "关键词", "描述", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.emotion_type}</strong></td><td>{row.keywords.join("、") || "-"}</td><td>{row.description || "-"}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="情绪规则" /></Table>; }
 function Compliance({ rows }: { rows: ComplianceRule[] }) { return <Table columns={["类型", "规则内容", "等级", "动作", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.rule_type}</strong></td><td>{row.content}</td><td>{row.severity}</td><td>{row.action}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={5} show={!rows.length} label="合规规则" /></Table>; }
-function Create({ tab, close, saved, error }: { tab: CreatableTab; close: () => void; saved: () => Promise<void>; error: (value: string) => void }) { const [name, setName] = useState(""); const [detail, setDetail] = useState(""); const save = async () => { try { const paths: Record<CreatableTab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/" }; const body = tab === "models" ? { name, api_base: detail, model_names: [], is_active: true } : tab === "workflows" ? { name, description: detail, status: "draft" } : tab === "knowledge" ? { name, description: detail, status: "draft", visibility: "private" } : tab === "chats" ? { title: name, session_id: detail } : tab === "intents" ? { intent_type: name, keywords: detail ? detail.split(/[，,]/) : [], is_active: true } : tab === "emotions" ? { emotion_type: name, keywords: detail ? detail.split(/[，,]/) : [], is_active: true } : { rule_type: name, content: detail, severity: 1, action: "block", is_active: true }; const response = await api<LegacyResponse<unknown>>(paths[tab], { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (response.code) throw new Error(); await saved(); close(); } catch { error("创建失败，请检查必填内容"); } }; return <section className="form-dialog" role="dialog" aria-modal="true" aria-label={`新建${titles[tab]}`}><header><h2>新建{titles[tab]}</h2></header><div className="form-grid"><label className="form-field"><span>{tab === "intents" ? "意图类型" : tab === "emotions" ? "情绪类型" : tab === "compliance" ? "规则类型" : "名称"}</span><input aria-label="名称" value={name} onChange={(event) => setName(event.target.value)} /></label><label className="form-field"><span>{tab === "models" ? "接口地址" : tab === "chats" ? "会话标识" : tab === "intents" || tab === "emotions" ? "关键词（逗号分隔）" : tab === "compliance" ? "规则内容" : "描述"}</span><input aria-label="详情" value={detail} onChange={(event) => setDetail(event.target.value)} /></label></div><footer><button className="secondary-command" type="button" onClick={close}>取消</button><button className="primary-command" type="button" onClick={() => void save()}><Plus size={16} />创建</button></footer></section>; }
+function Strategies({ rows }: { rows: SalesStrategy[] }) { return <Table columns={["名称", "策略类型", "描述", "状态"]}>{rows.map((row)=><tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.strategy_type}</td><td>{row.description||"-"}</td><td>{row.is_active?"启用":"停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="销售策略"/></Table>; }
+function Triggers({ rows }: { rows: ActionTrigger[] }) { return <Table columns={["名称", "动作类型", "条件", "状态"]}>{rows.map((row)=><tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.action_type}</td><td className="truncate-cell">{JSON.stringify(row.conditions)}</td><td>{row.is_active?"启用":"停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="行动触发"/></Table>; }
+function Create({ tab, close, saved, error }: { tab: CreatableTab; close: () => void; saved: () => Promise<void>; error: (value: string) => void }) { const [name, setName] = useState(""); const [detail, setDetail] = useState(""); const save = async () => { try { const paths: Record<CreatableTab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/", strategies: "/ai/api/sales-strategies/", triggers: "/ai/api/action-triggers/" }; const body = tab === "models" ? { name, api_base: detail, model_names: [], is_active: true } : tab === "workflows" ? { name, description: detail, status: "draft" } : tab === "knowledge" ? { name, description: detail, status: "draft", visibility: "private" } : tab === "chats" ? { title: name, session_id: detail } : tab === "intents" ? { intent_type: name, keywords: detail ? detail.split(/[，,]/) : [], is_active: true } : tab === "emotions" ? { emotion_type: name, keywords: detail ? detail.split(/[，,]/) : [], is_active: true } : tab === "compliance" ? { rule_type: name, content: detail, severity: 1, action: "block", is_active: true } : tab === "strategies" ? { name, strategy_type: detail, config: {}, is_active: true } : { name, action_type: detail, conditions: {}, config: {}, is_active: true }; const response = await api<LegacyResponse<unknown>>(paths[tab], { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (response.code) throw new Error(); await saved(); close(); } catch { error("创建失败，请检查必填内容"); } }; return <section className="form-dialog" role="dialog" aria-modal="true" aria-label={`新建${titles[tab]}`}><header><h2>新建{titles[tab]}</h2></header><div className="form-grid"><label className="form-field"><span>{tab === "intents" ? "意图类型" : tab === "emotions" ? "情绪类型" : tab === "compliance" ? "规则类型" : tab === "strategies" ? "策略名称" : tab === "triggers" ? "触发名称" : "名称"}</span><input aria-label="名称" value={name} onChange={(event) => setName(event.target.value)} /></label><label className="form-field"><span>{tab === "models" ? "接口地址" : tab === "chats" ? "会话标识" : tab === "intents" || tab === "emotions" ? "关键词（逗号分隔）" : tab === "compliance" ? "规则内容" : tab === "strategies" ? "策略类型" : tab === "triggers" ? "动作类型" : "描述"}</span><input aria-label="详情" value={detail} onChange={(event) => setDetail(event.target.value)} /></label></div><footer><button className="secondary-command" type="button" onClick={close}>取消</button><button className="primary-command" type="button" onClick={() => void save()}><Plus size={16} />创建</button></footer></section>; }
 function Table({ columns, children }: { columns: string[]; children: React.ReactNode }) { return <section className="section-block"><div className="data-frame"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{children}</tbody></table></div></section>; }
 function Empty({ cols, show, label }: { cols: number; show: boolean; label: string }) { return show ? <tr><td colSpan={cols} className="empty-cell">暂无{label}</td></tr> : null; }
 function statusLabel(value: string) { return ({ draft: "草稿", published: "已发布", pending: "待确认", running: "运行中", completed: "已完成", confirmed: "已确认", cancelled: "已取消" } as Record<string, string>)[value] ?? value; }
-function tabIcon(value: Tab) { return value === "models" ? <Bot size={15} /> : value === "workflows" ? <Workflow size={15} /> : value === "knowledge" ? <BookOpen size={15} /> : value === "operations" ? <Play size={15} /> : value === "intents" || value === "emotions" ? <Brain size={15} /> : value === "compliance" ? <ShieldCheck size={15} /> : <MessageSquare size={15} />; }
+function tabIcon(value: Tab) { return value === "models" ? <Bot size={15} /> : value === "workflows" ? <Workflow size={15} /> : value === "knowledge" ? <BookOpen size={15} /> : value === "operations" ? <Play size={15} /> : value === "intents" || value === "emotions" ? <Brain size={15} /> : value === "compliance" ? <ShieldCheck size={15} /> : value === "strategies" || value === "triggers" ? <Workflow size={15} /> : <MessageSquare size={15} />; }

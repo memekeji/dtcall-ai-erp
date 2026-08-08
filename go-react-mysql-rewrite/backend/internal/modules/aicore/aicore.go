@@ -258,6 +258,40 @@ type RecognitionResult struct {
 	EmotionConfidence float64           `json:"emotion_confidence"`
 	Compliance        []ComplianceMatch `json:"compliance"`
 }
+type SalesStrategy struct {
+	ID           int64          `json:"id"`
+	Name         string         `json:"name"`
+	StrategyType string         `json:"strategy_type"`
+	Description  string         `json:"description"`
+	Config       map[string]any `json:"config"`
+	IsActive     bool           `json:"is_active"`
+	CreatedAt    string         `json:"created_at,omitempty"`
+	UpdatedAt    string         `json:"updated_at,omitempty"`
+}
+type SalesStrategyInput struct {
+	Name         string         `json:"name"`
+	StrategyType string         `json:"strategy_type"`
+	Description  string         `json:"description"`
+	Config       map[string]any `json:"config"`
+	IsActive     *bool          `json:"is_active"`
+}
+type ActionTrigger struct {
+	ID         int64          `json:"id"`
+	Name       string         `json:"name"`
+	ActionType string         `json:"action_type"`
+	Conditions map[string]any `json:"conditions"`
+	Config     map[string]any `json:"config"`
+	IsActive   bool           `json:"is_active"`
+	CreatedAt  string         `json:"created_at,omitempty"`
+	UpdatedAt  string         `json:"updated_at,omitempty"`
+}
+type ActionTriggerInput struct {
+	Name       string         `json:"name"`
+	ActionType string         `json:"action_type"`
+	Conditions map[string]any `json:"conditions"`
+	Config     map[string]any `json:"config"`
+	IsActive   *bool          `json:"is_active"`
+}
 
 type Store interface {
 	ListModelConfigs(context.Context) ([]ModelConfig, error)
@@ -299,6 +333,14 @@ type Store interface {
 	CreateComplianceRule(context.Context, ComplianceRuleInput) (ComplianceRule, error)
 	UpdateComplianceRule(context.Context, int64, ComplianceRuleInput) (ComplianceRule, error)
 	DeleteComplianceRule(context.Context, int64) error
+	ListSalesStrategies(context.Context) ([]SalesStrategy, error)
+	CreateSalesStrategy(context.Context, SalesStrategyInput) (SalesStrategy, error)
+	UpdateSalesStrategy(context.Context, int64, SalesStrategyInput) (SalesStrategy, error)
+	DeleteSalesStrategy(context.Context, int64) error
+	ListActionTriggers(context.Context) ([]ActionTrigger, error)
+	CreateActionTrigger(context.Context, ActionTriggerInput) (ActionTrigger, error)
+	UpdateActionTrigger(context.Context, int64, ActionTriggerInput) (ActionTrigger, error)
+	DeleteActionTrigger(context.Context, int64) error
 }
 
 var validNodeTypes = map[string]bool{"ai_model": true, "ai_generation": true, "ai_classification": true, "ai_extraction": true, "knowledge_retrieval": true, "intent_recognition": true, "sentiment_analysis": true, "data_input": true, "data_output": true, "condition": true, "switch": true, "loop": true, "parallel": true, "webhook": true, "api_call": true, "http_request": true, "code_execution": true, "tool_call": true, "database_query": true, "notification": true, "start": true, "end": true}
@@ -363,6 +405,18 @@ func ValidEmotionRule(in EmotionRuleInput) error {
 func ValidComplianceRule(in ComplianceRuleInput) error {
 	if strings.TrimSpace(in.RuleType) == "" || strings.TrimSpace(in.Content) == "" || (in.Action != "" && in.Action != "block" && in.Action != "warn" && in.Action != "log") || in.Severity < 0 || in.Severity > 5 {
 		return stderrors.New("合规规则参数无效")
+	}
+	return nil
+}
+func ValidSalesStrategy(in SalesStrategyInput) error {
+	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.StrategyType) == "" {
+		return stderrors.New("销售策略名称和类型不能为空")
+	}
+	return nil
+}
+func ValidActionTrigger(in ActionTriggerInput) error {
+	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.ActionType) == "" {
+		return stderrors.New("行动触发名称和类型不能为空")
 	}
 	return nil
 }

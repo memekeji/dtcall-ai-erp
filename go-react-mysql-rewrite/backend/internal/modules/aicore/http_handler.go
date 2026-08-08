@@ -66,6 +66,14 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ai/api/compliance-rules/", h.createComplianceRule)
 	mux.HandleFunc("PUT /ai/api/compliance-rules/{id}/", h.updateComplianceRule)
 	mux.HandleFunc("DELETE /ai/api/compliance-rules/{id}/", h.deleteComplianceRule)
+	mux.HandleFunc("GET /ai/api/sales-strategies/", h.salesStrategies)
+	mux.HandleFunc("POST /ai/api/sales-strategies/", h.createSalesStrategy)
+	mux.HandleFunc("PUT /ai/api/sales-strategies/{id}/", h.updateSalesStrategy)
+	mux.HandleFunc("DELETE /ai/api/sales-strategies/{id}/", h.deleteSalesStrategy)
+	mux.HandleFunc("GET /ai/api/action-triggers/", h.actionTriggers)
+	mux.HandleFunc("POST /ai/api/action-triggers/", h.createActionTrigger)
+	mux.HandleFunc("PUT /ai/api/action-triggers/{id}/", h.updateActionTrigger)
+	mux.HandleFunc("DELETE /ai/api/action-triggers/{id}/", h.deleteActionTrigger)
 	mux.HandleFunc("POST /ai/intent/recognize/", h.recognizeIntent)
 	mux.HandleFunc("POST /ai/chat/stream/", h.chatStream)
 	mux.HandleFunc("POST /ai/voice/stt/", h.voiceSTT)
@@ -371,6 +379,68 @@ func (h Handler) deleteComplianceRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, h.store.DeleteComplianceRule(r.Context(), id), "删除合规规则失败", map[string]bool{"deleted": true})
+}
+func (h Handler) salesStrategies(w http.ResponseWriter, r *http.Request) {
+	v, e := h.store.ListSalesStrategies(r.Context())
+	reply(w, e, "获取销售策略失败", v)
+}
+func (h Handler) createSalesStrategy(w http.ResponseWriter, r *http.Request) {
+	var in SalesStrategyInput
+	if !decode(w, r, &in) || ValidSalesStrategy(in) != nil {
+		reply(w, reqError("销售策略参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.CreateSalesStrategy(r.Context(), in)
+	reply(w, e, "创建销售策略失败", v)
+}
+func (h Handler) updateSalesStrategy(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	var in SalesStrategyInput
+	if !ok || !decode(w, r, &in) || ValidSalesStrategy(in) != nil {
+		reply(w, reqError("销售策略参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.UpdateSalesStrategy(r.Context(), id, in)
+	reply(w, e, "更新销售策略失败", v)
+}
+func (h Handler) deleteSalesStrategy(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	if !ok {
+		reply(w, reqError("参数无效"), "", nil)
+		return
+	}
+	reply(w, h.store.DeleteSalesStrategy(r.Context(), id), "删除销售策略失败", map[string]bool{"deleted": true})
+}
+func (h Handler) actionTriggers(w http.ResponseWriter, r *http.Request) {
+	v, e := h.store.ListActionTriggers(r.Context())
+	reply(w, e, "获取行动触发失败", v)
+}
+func (h Handler) createActionTrigger(w http.ResponseWriter, r *http.Request) {
+	var in ActionTriggerInput
+	if !decode(w, r, &in) || ValidActionTrigger(in) != nil {
+		reply(w, reqError("行动触发参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.CreateActionTrigger(r.Context(), in)
+	reply(w, e, "创建行动触发失败", v)
+}
+func (h Handler) updateActionTrigger(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	var in ActionTriggerInput
+	if !ok || !decode(w, r, &in) || ValidActionTrigger(in) != nil {
+		reply(w, reqError("行动触发参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.UpdateActionTrigger(r.Context(), id, in)
+	reply(w, e, "更新行动触发失败", v)
+}
+func (h Handler) deleteActionTrigger(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	if !ok {
+		reply(w, reqError("参数无效"), "", nil)
+		return
+	}
+	reply(w, h.store.DeleteActionTrigger(r.Context(), id), "删除行动触发失败", map[string]bool{"deleted": true})
 }
 func (h Handler) recognizeIntent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
