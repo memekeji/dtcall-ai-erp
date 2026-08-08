@@ -50,6 +50,9 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ai/api/chats/", h.createChat)
 	mux.HandleFunc("GET /ai/api/chats/{id}/messages/", h.messages)
 	mux.HandleFunc("POST /ai/api/chats/{id}/messages/", h.createMessage)
+	mux.HandleFunc("GET /ai/api/operations/", h.operationConfirmations)
+	mux.HandleFunc("POST /ai/api/operations/", h.createOperationConfirmation)
+	mux.HandleFunc("POST /ai/api/operations/{id}/action/", h.actionOperationConfirmation)
 }
 func (h Handler) modelConfigs(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.ListModelConfigs(r.Context())
@@ -224,6 +227,31 @@ func (h Handler) createMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	v, e := h.store.CreateMessage(r.Context(), id, in)
 	reply(w, e, "创建消息失败", v)
+}
+func (h Handler) operationConfirmations(w http.ResponseWriter, r *http.Request) {
+	v, e := h.store.ListOperationConfirmations(r.Context(), h.actor(r))
+	reply(w, e, "获取待确认操作失败", v)
+}
+func (h Handler) createOperationConfirmation(w http.ResponseWriter, r *http.Request) {
+	var in OperationConfirmationInput
+	if !decode(w, r, &in) || ValidOperationConfirmation(in) != nil {
+		reply(w, reqError("操作确认参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.CreateOperationConfirmation(r.Context(), in, h.actor(r))
+	reply(w, e, "创建待确认操作失败", v)
+}
+func (h Handler) actionOperationConfirmation(w http.ResponseWriter, r *http.Request) {
+	id, ok := intID(r)
+	var body struct {
+		Action string `json:"action"`
+	}
+	if !ok || !decode(w, r, &body) || (body.Action != "confirm" && body.Action != "cancel") {
+		reply(w, reqError("操作确认参数无效"), "", nil)
+		return
+	}
+	v, e := h.store.ActionOperationConfirmation(r.Context(), id, body.Action, h.actor(r))
+	reply(w, e, "更新操作确认失败", v)
 }
 func (h Handler) actor(r *http.Request) int64 {
 	if h.currentUser != nil {

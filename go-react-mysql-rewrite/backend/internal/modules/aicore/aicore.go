@@ -166,6 +166,24 @@ type ChatMessageInput struct {
 	Content        string         `json:"content"`
 	RuntimePayload map[string]any `json:"runtime_payload"`
 }
+type OperationConfirmation struct {
+	ID          int64          `json:"id"`
+	SessionID   string         `json:"session_id"`
+	Intent      string         `json:"intent"`
+	Action      string         `json:"action"`
+	Payload     map[string]any `json:"payload"`
+	Status      string         `json:"status"`
+	UserID      int64          `json:"user_id"`
+	ConfirmedBy int64          `json:"confirmed_by,omitempty"`
+	CreatedAt   string         `json:"created_at,omitempty"`
+	UpdatedAt   string         `json:"updated_at,omitempty"`
+}
+type OperationConfirmationInput struct {
+	SessionID string         `json:"session_id"`
+	Intent    string         `json:"intent"`
+	Action    string         `json:"action"`
+	Payload   map[string]any `json:"payload"`
+}
 
 type Store interface {
 	ListModelConfigs(context.Context) ([]ModelConfig, error)
@@ -191,6 +209,9 @@ type Store interface {
 	CreateChat(context.Context, ChatInput, int64) (Chat, error)
 	ListMessages(context.Context, int64) ([]ChatMessage, error)
 	CreateMessage(context.Context, int64, ChatMessageInput) (ChatMessage, error)
+	ListOperationConfirmations(context.Context, int64) ([]OperationConfirmation, error)
+	CreateOperationConfirmation(context.Context, OperationConfirmationInput, int64) (OperationConfirmation, error)
+	ActionOperationConfirmation(context.Context, int64, string, int64) (OperationConfirmation, error)
 }
 
 var validNodeTypes = map[string]bool{"ai_model": true, "ai_generation": true, "ai_classification": true, "ai_extraction": true, "knowledge_retrieval": true, "intent_recognition": true, "sentiment_analysis": true, "data_input": true, "data_output": true, "condition": true, "switch": true, "loop": true, "parallel": true, "webhook": true, "api_call": true, "http_request": true, "code_execution": true, "tool_call": true, "database_query": true, "notification": true, "start": true, "end": true}
@@ -231,6 +252,18 @@ func ValidKnowledgeItem(in KnowledgeItemInput) error {
 func ValidMessage(in ChatMessageInput) error {
 	if strings.TrimSpace(in.Content) == "" || (in.Role != "user" && in.Role != "assistant" && in.Role != "system") {
 		return stderrors.New("消息角色或内容无效")
+	}
+	return nil
+}
+func ValidOperationConfirmation(in OperationConfirmationInput) error {
+	if strings.TrimSpace(in.Intent) == "" || strings.TrimSpace(in.Action) == "" {
+		return stderrors.New("操作意图和操作类型不能为空")
+	}
+	return nil
+}
+func OperationConfirmationAction(status, action string) error {
+	if status != "pending" || (action != "confirm" && action != "cancel") {
+		return stderrors.New("操作确认状态无效")
 	}
 	return nil
 }

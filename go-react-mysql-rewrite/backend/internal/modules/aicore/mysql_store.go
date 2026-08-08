@@ -547,4 +547,78 @@ func (s MySQLStore) CreateMessage(ctx context.Context, cid int64, in ChatMessage
 	return ChatMessage{}, stderrors.New("消息创建失败")
 }
 
+func (s MySQLStore) ListOperationConfirmations(ctx context.Context, userID int64) ([]OperationConfirmation, error) {
+	query := `SELECT id,session_id,intent,action,payload,status,COALESCE(user_id,0),COALESCE(confirmed_by,0),DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s') FROM ai_operation_confirmation`
+	args := []any{}
+	if userID > 0 {
+		query += " WHERE user_id=?"
+		args = append(args, userID)
+	}
+	query += " ORDER BY status='pending' DESC,created_at DESC"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OperationConfirmation{}
+	for rows.Next() {
+		var value OperationConfirmation
+		var payload []byte
+		if err = rows.Scan(&value.ID, &value.SessionID, &value.Intent, &value.Action, &payload, &value.Status, &value.UserID, &value.ConfirmedBy, &value.CreatedAt, &value.UpdatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(payload, &value.Payload)
+		if value.Payload == nil {
+			value.Payload = map[string]any{}
+		}
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
+func (s MySQLStore) CreateOperationConfirmation(ctx context.Context, in OperationConfirmationInput, userID int64) (OperationConfirmation, error) {
+	if err := ValidOperationConfirmation(in); err != nil {
+		return OperationConfirmation{}, err
+	}
+	result, err := s.db.ExecContext(ctx, `INSERT INTO ai_operation_confirmation(session_id,intent,action,payload,status,user_id) VALUES(?,?,?,?, 'pending', ?)`, in.SessionID, strings.TrimSpace(in.Intent), strings.TrimSpace(in.Action), jsonValue(in.Payload), nullableID(userID))
+	if err != nil {
+		return OperationConfirmation{}, err
+	}
+	id, _ := result.LastInsertId()
+	items, err := s.ListOperationConfirmations(ctx, 0)
+	for _, value := range items {
+		if value.ID == id {
+			return value, err
+		}
+	}
+	return OperationConfirmation{}, stderrors.New("待确认操作创建失败")
+}
+func (s MySQLStore) ActionOperationConfirmation(ctx context.Context, id int64, action string, userID int64) (OperationConfirmation, error) {
+	var current string
+	if err := s.db.QueryRowContext(ctx, "SELECT status FROM ai_operation_confirmation WHERE id=?", id).Scan(&current); err != nil {
+		return OperationConfirmation{}, err
+	}
+	if err := OperationConfirmationAction(current, action); err != nil {
+		return OperationConfirmation{}, err
+	}
+	status := "confirmed"
+	if action == "cancel" {
+		status = "cancelled"
+	}
+	result, err := s.db.ExecContext(ctx, "UPDATE ai_operation_confirmation SET status=?,confirmed_by=? WHERE id=? AND status='pending'", status, nullableID(userID), id)
+	if err != nil {
+		return OperationConfirmation{}, err
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return OperationConfirmation{}, stderrors.New("操作确认状态无效")
+	}
+	items, err := s.ListOperationConfirmations(ctx, 0)
+	for _, value := range items {
+		if value.ID == id {
+			return value, err
+		}
+	}
+	return OperationConfirmation{}, stderrors.New("操作确认不存在")
+}
+
 var _ Store = MySQLStore{}
