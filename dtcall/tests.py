@@ -84,16 +84,18 @@ class InfrastructureContractTests(SimpleTestCase):
         }
         self.assertTrue(required_patterns.issubset(patterns))
 
-    def test_entrypoint_forwards_commands_and_defaults_to_asgi_without_migrate(self):
+    def test_entrypoint_forwards_commands_and_defaults_to_multi_worker_asgi_without_migrate(self):
         entrypoint = self.read_project_file('docker-entrypoint.sh')
 
         self.assertIn('if [ "$#" -gt 0 ]; then', entrypoint)
         self.assertIn('exec "$@"', entrypoint)
-        self.assertIn('exec daphne', entrypoint)
+        self.assertIn('exec gunicorn', entrypoint)
+        self.assertIn('uvicorn.workers.UvicornWorker', entrypoint)
+        self.assertIn('GUNICORN_WORKERS:-2', entrypoint)
         self.assertIn('dtcall.asgi:application', entrypoint)
         self.assertNotIn('manage.py migrate', entrypoint)
         self.assertNotIn('||', entrypoint)
-        self.assertLess(entrypoint.index('exec "$@"'), entrypoint.index('exec daphne'))
+        self.assertLess(entrypoint.index('exec "$@"'), entrypoint.index('exec gunicorn'))
 
         shell = shutil.which('sh')
         if shell is None:
@@ -115,6 +117,18 @@ class InfrastructureContractTests(SimpleTestCase):
             check=False,
         )
         self.assertEqual(failure.returncode, 23)
+
+    def test_default_logging_does_not_write_every_sql_statement(self):
+        self.assertEqual(
+            settings.LOGGING['loggers']['django.db.backends']['level'],
+            'WARNING',
+        )
+
+    def test_asgi_server_dependencies_support_multi_worker_websockets(self):
+        requirements = self.read_project_file('requirements.txt').splitlines()
+
+        self.assertIn('gunicorn==21.2.0', requirements)
+        self.assertIn('uvicorn[standard]==0.30.1', requirements)
 
     def test_runtime_dependencies_are_pinned(self):
         requirements = self.read_project_file('requirements.txt').splitlines()

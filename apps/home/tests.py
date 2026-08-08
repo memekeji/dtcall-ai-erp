@@ -6,6 +6,7 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.cache import cache
 from django.db import connection
 from django.test import (
     RequestFactory,
@@ -365,6 +366,17 @@ class DashboardScreenNavigationTests(TestCase):
                     content,
                 )
         self.assertIn('event.preventDefault()', content)
+
+    def test_cached_dashboard_does_not_repeat_metric_queries(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.client.get(reverse('home:dashboard'))
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse('home:dashboard'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(queries), 10)
 
     def test_embedded_dashboards_hide_standalone_navigation(self):
         for route_name in (

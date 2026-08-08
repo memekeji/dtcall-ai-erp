@@ -48,6 +48,8 @@ COMPLETED_ORDER_STATUSES = [
     'completed',
 ]
 
+DASHBOARD_SUMMARY_CACHE_TIMEOUT = 60
+
 
 def _build_menu_tree(
         available_menus,
@@ -721,6 +723,18 @@ def dashboard(request):
         {'row': 2, 'name': 'approve'}
     ]
 
+    summary_cache_key = f'{cache_key}_summary'
+    cached_summary = cache.get(summary_cache_key)
+    if cached_summary is not None:
+        context = {
+            'web_config': web_config,
+            'database_menus': top_menus,
+            'layout_selected': layout_selected,
+        }
+        context.update(cached_summary)
+        context.update(dashboard_filter_context(request.user, dashboard_filters))
+        return render(request, 'home/dashboard.html', context)
+
     statistics = [
         {'name': '待办任务', 'value': todo_count},
         {'name': '待审批', 'value': approval_count},
@@ -1125,6 +1139,14 @@ def dashboard(request):
             )
         ),
     }
+    cache.set(
+        summary_cache_key,
+        {
+            key: value for key, value in context.items()
+            if key not in {'web_config', 'database_menus', 'layout_selected'}
+        },
+        DASHBOARD_SUMMARY_CACHE_TIMEOUT,
+    )
     context.update(dashboard_filter_context(request.user, dashboard_filters))
     return render(request, 'home/dashboard.html', context)
 

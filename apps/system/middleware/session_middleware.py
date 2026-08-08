@@ -6,8 +6,10 @@ from django.contrib.sessions.middleware import SessionMiddleware as DjangoSessio
 from django.contrib.sessions.exceptions import SessionInterrupted
 from django.http import HttpResponseRedirect, JsonResponse, HttpResponse
 from django.contrib.auth import logout
+from django.conf import settings
 from django.urls import reverse
 import logging
+import time
 
 logger = logging.getLogger('django')
 
@@ -20,6 +22,7 @@ class SessionMiddleware(DjangoSessionMiddleware):
 
     def process_response(self, request, response):
         try:
+            self._refresh_session_activity(request, response)
             return super().process_response(request, response)
         except SessionInterrupted:
             return self._handle_session_interrupted(request, response)
@@ -28,6 +31,34 @@ class SessionMiddleware(DjangoSessionMiddleware):
                     type(e).__name__):
                 return self._handle_session_interrupted(request, response)
             raise
+
+    def _refresh_session_activity(self, request, response):
+        """定时延长已登录用户会话，避免每个请求都写入会话存储。"""
+        interval = max(
+            int(getattr(settings, 'SESSION_ACTIVITY_REFRESH_INTERVAL', 300)),
+            0,
+        )
+        user = getattr(request, 'user', None)
+        session = getattr(request, 'session', None)
+        if (
+            interval == 0
+            or response.status_code >= 500
+            or not getattr(user, 'is_authenticated', False)
+            or session is None
+            or not session.session_key
+        ):
+            return
+
+        now = int(time.time())
+        refresh_key = '_session_activity_refreshed_at'
+        last_refreshed = session.get(refresh_key)
+        if (
+            isinstance(last_refreshed, (int, float))
+            and now - last_refreshed < interval
+        ):
+            return
+
+        session[refresh_key] = now
 
     def _handle_session_interrupted(self, request, response):
         """

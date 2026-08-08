@@ -645,7 +645,9 @@ SESSION_ENGINE = (
 SESSION_CACHE_ALIAS = "default"
 SESSION_COOKIE_AGE = 7200  # 会话过期时间，单位秒（2小时）
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False  # 浏览器关闭时不过期，配合SESSION_COOKIE_AGE使用
-SESSION_SAVE_EVERY_REQUEST = True  # 每次请求都会更新会话过期时间，实现从最后一次操作计时
+# 每次请求都写会话表会在并发访问时形成写入竞争。由自定义中间件按固定间隔续期。
+SESSION_SAVE_EVERY_REQUEST = False
+SESSION_ACTIVITY_REFRESH_INTERVAL = _env_int('SESSION_ACTIVITY_REFRESH_INTERVAL', 300)
 
 # Password validation
 
@@ -821,7 +823,7 @@ LOGGING = {
         },
         'django.db.backends': {
             'handlers': ['db_file'],
-            'level': 'DEBUG',
+            'level': os.environ.get('DJANGO_DB_LOG_LEVEL', 'WARNING').upper(),
             'propagate': False,
         },
         'apps': {

@@ -1,5 +1,6 @@
+import time
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
@@ -11,6 +12,7 @@ from django.urls import reverse
 
 from apps.system.middleware.database_setup_middleware import DatabaseSetupMiddleware
 from apps.system.middleware.operation_log_middleware import OperationLogMiddleware
+from apps.system.middleware.session_middleware import SessionMiddleware
 from apps.system import database_setup
 from apps.system.database_setup import build_database_config, test_database_config
 from apps.system.views.database_setup_views import database_setup_view
@@ -332,6 +334,43 @@ class OperationLogMiddlewareTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         mock_create.assert_called_once()
+
+
+class SessionActivityRefreshTests(SimpleTestCase):
+    def setUp(self):
+        self.middleware = SessionMiddleware(lambda request: HttpResponse('ok'))
+        self.request = RequestFactory().get('/customer/list/')
+        self.request.user = SimpleNamespace(is_authenticated=True)
+        self.request.session = MagicMock(session_key='session-key')
+
+    @override_settings(SESSION_ACTIVITY_REFRESH_INTERVAL=300)
+    def test_request_inside_refresh_interval_does_not_modify_session(
+        self,
+    ):
+        self.request.session.get.return_value = int(time.time()) - 100
+
+        self.middleware._refresh_session_activity(
+            self.request,
+            HttpResponse('ok'),
+        )
+
+        self.request.session.__setitem__.assert_not_called()
+
+    @override_settings(SESSION_ACTIVITY_REFRESH_INTERVAL=300)
+    def test_expired_refresh_interval_extends_authenticated_session(
+        self,
+    ):
+        self.request.session.get.return_value = int(time.time()) - 300
+
+        self.middleware._refresh_session_activity(
+            self.request,
+            HttpResponse('ok'),
+        )
+
+        self.request.session.__setitem__.assert_called_once_with(
+            '_session_activity_refreshed_at',
+            ANY,
+        )
 
 
 class DatabaseSetupConfigValidationTests(SimpleTestCase):

@@ -258,7 +258,7 @@ python manage.py runserver
 pip install gunicorn
 python manage.py migrate --noinput
 python manage.py collectstatic --noinput
-gunicorn dtcall.wsgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} --workers ${GUNICORN_WORKERS:-4} --timeout 120
+gunicorn dtcall.asgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} --worker-class uvicorn.workers.UvicornWorker --workers ${GUNICORN_WORKERS:-2} --timeout ${GUNICORN_TIMEOUT:-120}
 ```
 
 建议配置Nginx作为反向代理服务器和静态文件服务器，Nginx可以提供静态文件的快速响应、请求负载均衡、SSL终端等功能。以下是Nginx配置的关键配置项示例：
