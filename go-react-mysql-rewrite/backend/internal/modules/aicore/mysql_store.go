@@ -470,6 +470,58 @@ func (s MySQLStore) CreateKnowledgeItem(ctx context.Context, bid int64, in Knowl
 	}
 	return KnowledgeItem{}, stderrors.New("知识条目创建失败")
 }
+func (s MySQLStore) SearchKnowledge(ctx context.Context, in KnowledgeSearchInput) ([]KnowledgeSearchResult, error) {
+	query := strings.TrimSpace(in.Query)
+	if query == "" {
+		return []KnowledgeSearchResult{}, nil
+	}
+	limit := in.Limit
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	pattern := "%" + query + "%"
+	statement := `SELECT id,knowledge_base_id,title,content,knowledge_type,metadata,status,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s'),(CASE WHEN title LIKE ? THEN 2 ELSE 0 END + CASE WHEN content LIKE ? THEN 1 ELSE 0 END) AS relevance FROM ai_knowledge_item WHERE status='published' AND (title LIKE ? OR content LIKE ?)`
+	args := []any{pattern, pattern, pattern, pattern}
+	if in.KnowledgeBaseID > 0 {
+		statement += " AND knowledge_base_id=?"
+		args = append(args, in.KnowledgeBaseID)
+	}
+	statement += " ORDER BY relevance DESC, updated_at DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	results := []KnowledgeSearchResult{}
+	for rows.Next() {
+		var item KnowledgeItem
+		var raw []byte
+		var score float64
+		if err = rows.Scan(&item.ID, &item.KnowledgeBaseID, &item.Title, &item.Content, &item.KnowledgeType, &raw, &item.Status, &item.CreatedAt, &item.UpdatedAt, &score); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(raw, &item.Metadata)
+		results = append(results, KnowledgeSearchResult{Item: item, Score: score, Highlights: knowledgeHighlights(item, query)})
+	}
+	return results, rows.Err()
+}
+func knowledgeHighlights(item KnowledgeItem, query string) []string {
+	value := item.Title + "\n" + item.Content
+	index := strings.Index(strings.ToLower(value), strings.ToLower(query))
+	if index < 0 {
+		return []string{}
+	}
+	start := index - 36
+	if start < 0 {
+		start = 0
+	}
+	end := index + len(query) + 72
+	if end > len(value) {
+		end = len(value)
+	}
+	return []string{value[start:end]}
+}
 func (s MySQLStore) ListChats(ctx context.Context, user int64) ([]Chat, error) {
 	q := `SELECT id,session_id,title,COALESCE(user_id,0),DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s') FROM ai_chat`
 	args := []any{}

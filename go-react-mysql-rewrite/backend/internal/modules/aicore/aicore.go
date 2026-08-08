@@ -140,6 +140,16 @@ type KnowledgeItemInput struct {
 	Metadata      map[string]any `json:"metadata"`
 	Status        string         `json:"status"`
 }
+type KnowledgeSearchInput struct {
+	Query           string `json:"query"`
+	KnowledgeBaseID int64  `json:"knowledge_base_id,omitempty"`
+	Limit           int    `json:"limit,omitempty"`
+}
+type KnowledgeSearchResult struct {
+	Item       KnowledgeItem `json:"item"`
+	Score      float64       `json:"score"`
+	Highlights []string      `json:"highlights"`
+}
 type Chat struct {
 	ID        int64         `json:"id"`
 	SessionID string        `json:"session_id"`
@@ -269,6 +279,7 @@ type Store interface {
 	CreateKnowledgeBase(context.Context, KnowledgeBaseInput, int64) (KnowledgeBase, error)
 	ListKnowledgeItems(context.Context, int64) ([]KnowledgeItem, error)
 	CreateKnowledgeItem(context.Context, int64, KnowledgeItemInput) (KnowledgeItem, error)
+	SearchKnowledge(context.Context, KnowledgeSearchInput) ([]KnowledgeSearchResult, error)
 	ListChats(context.Context, int64) ([]Chat, error)
 	CreateChat(context.Context, ChatInput, int64) (Chat, error)
 	ListMessages(context.Context, int64) ([]ChatMessage, error)

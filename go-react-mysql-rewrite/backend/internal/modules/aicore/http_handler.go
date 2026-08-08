@@ -46,6 +46,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ai/api/knowledge-bases/", h.createKnowledgeBase)
 	mux.HandleFunc("GET /ai/api/knowledge-bases/{id}/items/", h.knowledgeItems)
 	mux.HandleFunc("POST /ai/api/knowledge-bases/{id}/items/", h.createKnowledgeItem)
+	mux.HandleFunc("POST /ai/knowledge/search/", h.searchKnowledge)
 	mux.HandleFunc("GET /ai/api/chats/", h.chats)
 	mux.HandleFunc("POST /ai/api/chats/", h.createChat)
 	mux.HandleFunc("GET /ai/api/chats/{id}/messages/", h.messages)
@@ -67,6 +68,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /ai/api/compliance-rules/{id}/", h.deleteComplianceRule)
 	mux.HandleFunc("POST /ai/intent/recognize/", h.recognizeIntent)
 	mux.HandleFunc("POST /ai/chat/stream/", h.chatStream)
+	mux.HandleFunc("POST /ai/voice/stt/", h.voiceSTT)
+	mux.HandleFunc("POST /ai/voice/tts/", h.voiceTTS)
 }
 func (h Handler) modelConfigs(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.ListModelConfigs(r.Context())
@@ -209,6 +212,15 @@ func (h Handler) createKnowledgeItem(w http.ResponseWriter, r *http.Request) {
 	}
 	v, e := h.store.CreateKnowledgeItem(r.Context(), id, in)
 	reply(w, e, "创建知识条目失败", v)
+}
+func (h Handler) searchKnowledge(w http.ResponseWriter, r *http.Request) {
+	var in KnowledgeSearchInput
+	if !decode(w, r, &in) || strings.TrimSpace(in.Query) == "" {
+		reply(w, reqError("检索关键词不能为空"), "", nil)
+		return
+	}
+	items, e := h.store.SearchKnowledge(r.Context(), in)
+	reply(w, e, "检索知识库失败", items)
 }
 func (h Handler) chats(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.ListChats(r.Context(), h.actor(r))
@@ -430,6 +442,49 @@ func (h Handler) chatStream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 	_, _ = w.Write([]byte("event: done\ndata: [DONE]\n\n"))
 	flusher.Flush()
+}
+func (h Handler) voiceSTT(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		http.Error(w, "语音文件格式无效", http.StatusBadRequest)
+		return
+	}
+	file, header, err := r.FormFile("audio")
+	if err != nil {
+		http.Error(w, "未收到语音文件", http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+	suffix := ".webm"
+	if dot := strings.LastIndex(header.Filename, "."); dot >= 0 {
+		suffix = header.Filename[dot:]
+	}
+	text, err := runLocalSTT(r.Context(), file, suffix)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		reply(w, err, "语音识别服务不可用", nil)
+		return
+	}
+	reply(w, nil, "", map[string]any{"status": "success", "text": text, "adapter": "local_command"})
+}
+func (h Handler) voiceTTS(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text       string `json:"text"`
+		VoiceName  string `json:"voice_name"`
+		VoiceStyle string `json:"voice_style"`
+	}
+	if !decode(w, r, &body) || strings.TrimSpace(body.Text) == "" {
+		http.Error(w, "播报内容不能为空", http.StatusBadRequest)
+		return
+	}
+	audio, err := runLocalTTS(r.Context(), body.Text)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		reply(w, err, "语音播报服务不可用", nil)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(audio)
 }
 func blocks(items []ComplianceMatch) bool {
 	for _, item := range items {
