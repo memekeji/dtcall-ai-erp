@@ -31,6 +31,25 @@ logger = logging.getLogger(__name__)
 PROJECT_ONLYOFFICE_DOCUMENT_SALT = 'project.onlyoffice.document'
 PROJECT_ONLYOFFICE_CALLBACK_SALT = 'project.onlyoffice.callback'
 PROJECT_UPLOADED_FILES_SESSION_KEY = 'project_uploaded_documents'
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+
+
+def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE):
+    """Return bounded positive pagination values for table data requests."""
+    def parse_positive_int(value, default, maximum=None):
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return default
+        if value < 1:
+            return default
+        return min(value, maximum) if maximum else value
+
+    return (
+        parse_positive_int(request.GET.get('page'), 1),
+        parse_positive_int(request.GET.get('limit'), default_limit, MAX_PAGE_SIZE),
+    )
 
 
 def _project_user_can_access_document(user, document):
@@ -113,8 +132,7 @@ class ProjectListView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         # 获取查询参数
-        page = int(request.GET.get('page', 1))
-        limit = int(request.GET.get('limit', 20))
+        page, limit = get_pagination_params(request)
         status = request.GET.get('status', '')
         category_id = request.GET.get('category_id', '')
         keywords = request.GET.get('keywords', '')
@@ -162,6 +180,14 @@ class ProjectListView(LoginRequiredMixin, View):
 
             queryset = queryset.filter(permission_q).distinct()
 
+        queryset = queryset.annotate(
+            task_total=Count('tasks', distinct=True),
+            task_completed=Count(
+                'tasks', filter=Q(tasks__status=3), distinct=True),
+            task_in_progress=Count(
+                'tasks', filter=Q(tasks__status=2), distinct=True),
+        )
+
         # 分页
         total = queryset.count()
         start = (page - 1) * limit
@@ -171,31 +197,13 @@ class ProjectListView(LoginRequiredMixin, View):
             'manager',
             'creator',
             'department',
-            'contract')[
+            'contract',
+            'customer')[
             start:end]
 
         # 构建返回数据
         data_list = []
         for project in projects:
-            # 计算任务统计
-            task_stats = project.tasks.aggregate(
-                total=Count('id'),
-                completed=Count('id', filter=Q(status=3)),
-                in_progress=Count('id', filter=Q(status=2))
-            )
-
-            # 获取客户信息
-            customer_name = ''
-            if project.customer_id and project.customer_id > 0:
-                try:
-                    from apps.customer.models import Customer
-                    customer = Customer.objects.filter(
-                        id=project.customer_id, delete_time=0).first()
-                    if customer:
-                        customer_name = customer.name
-                except Exception:
-                    pass
-
             # 开始日期和结束日期优先使用合同中的日期
             start_date = project.contract.sign_date if project.contract else project.start_date
             end_date = project.contract.end_date if project.contract else project.end_date
@@ -217,16 +225,16 @@ class ProjectListView(LoginRequiredMixin, View):
                 'manager_name': manager_name,
                 'creator_name': creator_name,
                 'department_name': project.department.name if project.department else '',
-                'customer_name': customer_name,
+                'customer_name': project.customer.name if project.customer else '',
                 'start_date': start_date.strftime('%Y-%m-%d') if start_date else '',
                 'end_date': end_date.strftime('%Y-%m-%d') if end_date else '',
                 'budget': str(project.budget),
                 'actual_cost': str(project.actual_cost),
                 'is_overdue': project.is_overdue,
                 'days_remaining': project.days_remaining,
-                'task_total': task_stats['total'] or 0,
-                'task_completed': task_stats['completed'] or 0,
-                'task_in_progress': task_stats['in_progress'] or 0,
+                'task_total': project.task_total,
+                'task_completed': project.task_completed,
+                'task_in_progress': project.task_in_progress,
                 'create_time': project.create_time.strftime('%Y-%m-%d %H:%M') if project.create_time else ''
             })
 
@@ -770,8 +778,7 @@ class ProjectDocumentListView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         # 获取查询参数
-        page = int(request.GET.get('page', 1))
-        limit = int(request.GET.get('limit', 20))
+        page, limit = get_pagination_params(request)
         project_id = request.GET.get('project_id', '')
         keywords = request.GET.get('keywords', '')
 
@@ -1037,8 +1044,7 @@ class ProjectCategoryListView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         try:
-            page = int(request.GET.get('page', 1))
-            limit = int(request.GET.get('limit', 20))
+            page, limit = get_pagination_params(request)
             keywords = request.GET.get('keywords', '')
 
             queryset = ProjectCategory.objects.all()

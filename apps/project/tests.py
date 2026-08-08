@@ -4,6 +4,8 @@ from django.core.exceptions import FieldDoesNotExist
 from django.core.management import call_command
 from django.core import signing
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from datetime import date, datetime
 from decimal import Decimal
 import os
@@ -16,7 +18,7 @@ from apps.contract.models import ContractCate, Purchase
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.message.models import MessageUserRelation
 from apps.message.services import MessageService
-from apps.project.models import Comment, Project, ProjectDocument, ProjectRiskAnalysis, Task
+from apps.project.models import Comment, Project, ProjectDocument, ProjectRiskAnalysis, Task, WorkHour
 from apps.user.models import Admin
 
 
@@ -27,6 +29,97 @@ TEST_MIDDLEWARE = [
         'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
     }
 ]
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class ProjectListPerformanceTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='project-list-performance-user',
+            email='project-list-performance@example.com',
+            password='password123',
+            name='项目列表性能测试员',
+        )
+        self.user.is_superuser = True
+        self.user.is_staff = True
+        self.user.save(update_fields=['is_superuser', 'is_staff'])
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='项目列表客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        projects = [
+            Project(
+                name=f'性能项目 {index}',
+                code=f'PERF-PROJECT-{index:03d}',
+                customer=self.customer,
+                manager=self.user,
+                creator=self.user,
+            )
+            for index in range(20)
+        ]
+        Project.objects.bulk_create(projects)
+        for project in Project.objects.filter(code__startswith='PERF-PROJECT-'):
+            task = Task.objects.create(
+                title=f'{project.name} 已完成任务',
+                project=project,
+                creator=self.user,
+                status=3,
+            )
+            WorkHour.objects.create(
+                task=task,
+                user=self.user,
+                work_date=date(2026, 8, 8),
+                hours=1,
+            )
+
+    def test_project_list_uses_constant_query_count_for_one_page(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('project:project_datalist'),
+                {'page': 1, 'limit': 20},
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 20)
+        self.assertLessEqual(len(queries), 7)
+
+    def test_project_list_recovers_from_invalid_pagination_parameters(self):
+        response = self.client.get(
+            reverse('project:project_datalist'),
+            {'page': 'invalid', 'limit': 0},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.assertEqual(len(response.json()['data']), 20)
+
+    def test_work_hour_list_uses_constant_query_count_for_one_page(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('task:workhour_datalist'),
+                {'page': 1, 'limit': 20},
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 20)
+        self.assertLessEqual(len(queries), 7)
+
+    def test_work_hour_list_recovers_from_invalid_pagination_parameters(self):
+        response = self.client.get(
+            reverse('task:workhour_datalist'),
+            {'page': 'invalid', 'limit': 0},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.assertEqual(len(response.json()['data']), 20)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

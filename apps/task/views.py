@@ -10,6 +10,24 @@ from django.contrib.auth import get_user_model
 from apps.user.models import Admin
 
 User = get_user_model()
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+
+
+def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE):
+    def parse_positive_int(value, default, maximum=None):
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return default
+        if value < 1:
+            return default
+        return min(value, maximum) if maximum else value
+
+    return (
+        parse_positive_int(request.GET.get('page'), 1),
+        parse_positive_int(request.GET.get('limit'), default_limit, MAX_PAGE_SIZE),
+    )
 
 
 class TaskListView(LoginRequiredMixin, View):
@@ -36,8 +54,7 @@ class TaskListView(LoginRequiredMixin, View):
     def get_data_list(self, request):
         try:
             # 获取查询参数
-            page = int(request.GET.get('page', 1))
-            limit = int(request.GET.get('limit', 20))
+            page, limit = get_pagination_params(request)
             status = request.GET.get('status', '')
             priority = request.GET.get('priority', '')
             project_id = request.GET.get('project_id', '')
@@ -164,8 +181,7 @@ class WorkHourListView(LoginRequiredMixin, View):
     def get_data_list(self, request):
         try:
             # 获取查询参数
-            page = int(request.GET.get('page', 1))
-            limit = int(request.GET.get('limit', 20))
+            page, limit = get_pagination_params(request)
             user_id = request.GET.get('user_id', '')
             task_id = request.GET.get('task_id', '')
             start_date = request.GET.get('start_date', '')
@@ -201,7 +217,8 @@ class WorkHourListView(LoginRequiredMixin, View):
             total = queryset.count()
             start = (page - 1) * limit
             end = start + limit
-            work_hours = queryset.select_related('user', 'task')[start:end]
+            work_hours = queryset.select_related(
+                'user', 'task__project')[start:end]
 
             # 构建返回数据
             data_list = []
