@@ -10,6 +10,7 @@ import (
 
 func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
+	h.handle(mux, "GET /project/detail/{id}/", "project.view_project", h.detail)
 	mux.HandleFunc("POST /project/", h.mutate)
 }
 func (h Handler) handle(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
@@ -42,6 +43,24 @@ func (h Handler) read(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "success", "count": count, "data": items})
+}
+func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	id, validID := detailRouteID(r)
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if !validID {
+		out(w, map[string]any{"code": 1, "msg": "项目参数错误"})
+		return
+	}
+	item, members, err := h.store.Detail(r.Context(), userID, id)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目不存在或无访问权限"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"project": item, "members": members}})
 }
 func (h Handler) mutate(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/project/"), "/"), "/")
@@ -164,6 +183,10 @@ func routeID(r *http.Request) (int64, bool) {
 		return 0, false
 	}
 	value, err := strconv.ParseInt(parts[0], 10, 64)
+	return value, err == nil && value > 0
+}
+func detailRouteID(r *http.Request) (int64, bool) {
+	value, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return value, err == nil && value > 0
 }
 func out(w http.ResponseWriter, value any) {

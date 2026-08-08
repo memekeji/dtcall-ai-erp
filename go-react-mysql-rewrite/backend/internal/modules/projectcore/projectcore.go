@@ -51,9 +51,16 @@ type Filter struct {
 
 type Store interface {
 	List(context.Context, int64, Filter) ([]Project, int, error)
+	Detail(context.Context, int64, int64) (Project, []Member, error)
 	Create(context.Context, int64, Input) (Project, error)
 	Update(context.Context, int64, int64, Input) error
 	Delete(context.Context, int64, int64) error
+}
+
+type Member struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
 }
 
 type CurrentUser func(*http.Request) (int64, bool)

@@ -32,6 +32,31 @@ func (s MySQLStore) List(ctx context.Context, userID int64, filter Filter) ([]Pr
 	}
 	return items, count, rows.Err()
 }
+func (s MySQLStore) Detail(ctx context.Context, userID, id int64) (Project, []Member, error) {
+	where, args := projectScope(userID, Filter{})
+	where += " AND p.id=?"
+	args = append(args, id)
+	var item Project
+	err := s.db.QueryRowContext(ctx, projectSelect+where, args...).Scan(&item.ID, &item.Name, &item.Code, &item.Description, &item.CategoryID, &item.CategoryName, &item.CustomerID, &item.CustomerName, &item.ManagerID, &item.ManagerName, &item.DepartmentID, &item.DepartmentName, &item.StartDate, &item.EndDate, &item.Budget, &item.ActualCost, &item.Status, &item.Priority, &item.Progress, &item.TaskTotal, &item.TaskCompleted, &item.TaskProgress, &item.CreateTime)
+	if err != nil {
+		return Project{}, nil, err
+	}
+	item.StatusDisplay, item.PriorityDisplay = statusDisplay(item.Status), priorityDisplay(item.Priority)
+	rows, err := s.db.QueryContext(ctx, "SELECT a.id,COALESCE(NULLIF(a.name,''),a.username),a.username FROM project_member pm JOIN mimu_admin a ON a.id=pm.user_id WHERE pm.project_id=? ORDER BY a.id", id)
+	if err != nil {
+		return Project{}, nil, err
+	}
+	defer rows.Close()
+	members := []Member{}
+	for rows.Next() {
+		var member Member
+		if err := rows.Scan(&member.ID, &member.Name, &member.Username); err != nil {
+			return Project{}, nil, err
+		}
+		members = append(members, member)
+	}
+	return item, members, rows.Err()
+}
 func (s MySQLStore) Create(ctx context.Context, userID int64, input Input) (Project, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

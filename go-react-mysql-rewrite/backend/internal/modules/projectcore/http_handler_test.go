@@ -11,9 +11,17 @@ import (
 
 type fakeStore struct {
 	items             []Project
+	detail            Project
+	members           []Member
 	filter            Filter
 	userID, deletedID int64
 	created, updated  Input
+}
+
+func (s *fakeStore) Detail(_ context.Context, userID, id int64) (Project, []Member, error) {
+	s.userID = userID
+	s.deletedID = id
+	return s.detail, s.members, nil
 }
 
 func (s *fakeStore) List(_ context.Context, userID int64, filter Filter) ([]Project, int, error) {
@@ -34,7 +42,7 @@ func (s *fakeStore) Delete(_ context.Context, userID, id int64) error {
 }
 
 func TestProjectRoutesListCreateEditAndDelete(t *testing.T) {
-	store := &fakeStore{items: []Project{{ID: 4, Name: "华东交付", Code: "PRJ20260729001", Status: 2, StatusDisplay: "进行中", Priority: 3, PriorityDisplay: "高", Progress: 45, CategoryName: "软件实施", CustomerName: "杭州数科", ManagerName: "张三", StartDate: "2026-07-01", EndDate: "2026-08-31", Budget: "120000.00", ActualCost: "34000.00", TaskTotal: 3, TaskCompleted: 1}}}
+	store := &fakeStore{items: []Project{{ID: 4, Name: "华东交付", Code: "PRJ20260729001", Status: 2, StatusDisplay: "进行中", Priority: 3, PriorityDisplay: "高", Progress: 45, CategoryName: "软件实施", CustomerName: "杭州数科", ManagerName: "张三", StartDate: "2026-07-01", EndDate: "2026-08-31", Budget: "120000.00", ActualCost: "34000.00", TaskTotal: 3, TaskCompleted: 1}}, detail: Project{ID: 4, Name: "华东交付", TaskTotal: 3, TaskCompleted: 1}, members: []Member{{ID: 9, Name: "张三", Username: "zhangsan"}}}
 	mux := http.NewServeMux()
 	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
 
@@ -42,6 +50,11 @@ func TestProjectRoutesListCreateEditAndDelete(t *testing.T) {
 	mux.ServeHTTP(listed, httptest.NewRequest(http.MethodGet, "/project/datalist/?keywords=%E4%BA%A4%E4%BB%98&status=2&category_id=3&manager_id=9&customer_id=11&page=2&limit=10", nil))
 	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "华东交付") || !strings.Contains(listed.Body.String(), `"customer_name":"杭州数科"`) || store.userID != 8 || store.filter.Search != "交付" || store.filter.Status != 2 || store.filter.CategoryID != 3 || store.filter.ManagerID != 9 || store.filter.CustomerID != 11 || store.filter.Page != 2 || store.filter.Limit != 10 {
 		t.Fatalf("unexpected list: %d %s %#v", listed.Code, listed.Body.String(), store.filter)
+	}
+	detailed := httptest.NewRecorder()
+	mux.ServeHTTP(detailed, httptest.NewRequest(http.MethodGet, "/project/detail/4/", nil))
+	if detailed.Code != http.StatusOK || !strings.Contains(detailed.Body.String(), `"project"`) || !strings.Contains(detailed.Body.String(), `"username":"zhangsan"`) || store.deletedID != 4 {
+		t.Fatalf("unexpected detail: %d %s", detailed.Code, detailed.Body.String())
 	}
 
 	form := validProjectForm()
