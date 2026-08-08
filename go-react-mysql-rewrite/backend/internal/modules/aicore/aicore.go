@@ -341,6 +341,9 @@ type Store interface {
 	CreateActionTrigger(context.Context, ActionTriggerInput) (ActionTrigger, error)
 	UpdateActionTrigger(context.Context, int64, ActionTriggerInput) (ActionTrigger, error)
 	DeleteActionTrigger(context.Context, int64) error
+	ListAgentOperations(context.Context, int64, string) ([]AgentOperation, error)
+	CreateAgentOperation(context.Context, int64, AgentOperationInput) (AgentOperation, error)
+	RollbackAgentOperation(context.Context, int64, int64) (AgentOperation, error)
 }
 
 var validNodeTypes = map[string]bool{"ai_model": true, "ai_generation": true, "ai_classification": true, "ai_extraction": true, "knowledge_retrieval": true, "intent_recognition": true, "sentiment_analysis": true, "data_input": true, "data_output": true, "condition": true, "switch": true, "loop": true, "parallel": true, "webhook": true, "api_call": true, "http_request": true, "code_execution": true, "tool_call": true, "database_query": true, "notification": true, "start": true, "end": true}
