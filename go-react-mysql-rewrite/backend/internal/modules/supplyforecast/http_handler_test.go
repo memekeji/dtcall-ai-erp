@@ -12,10 +12,14 @@ import (
 type fakeStore struct {
 	plans  []Plan
 	review Review
+	detail Detail
 }
 
 func (f *fakeStore) List(context.Context, ListFilter) ([]Plan, error) { return f.plans, nil }
 func (f *fakeStore) Get(context.Context, int64) (Detail, error) {
+	if f.detail.Plan.ID > 0 {
+		return f.detail, nil
+	}
 	return Detail{Plan: f.plans[0], Snapshots: []Snapshot{}, Results: []Result{}, Reviews: []Review{f.review}}, nil
 }
 func (f *fakeStore) Create(context.Context, PlanInput, int64) (int64, error) { return 4, nil }
@@ -47,6 +51,25 @@ func TestHandlerServesPlanRunAndReviewOnLegacyAndAPIRoutes(t *testing.T) {
 		mux.ServeHTTP(recorder, req)
 		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
 			t.Fatalf("%s %s: %d %s", request.method, request.path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestHandlerServesForecastTrendQuestionAndAISummary(t *testing.T) {
+	plan := Plan{ID: 1, Name: "耳机预测", ProductID: 8, PeriodStart: dateOnly("2026-08-01"), PeriodEnd: dateOnly("2026-08-31")}
+	store := &fakeStore{plans: []Plan{plan}, detail: Detail{Plan: plan, Results: []Result{{ID: 2, PredictedQuantity: 300, RecommendedQuantity: 160, Confidence: 88, RiskLevel: RiskMedium}}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	for _, request := range []struct{ method, path, body, want string }{
+		{http.MethodGet, "/supply-chain/forecast/trend/?product_id=8", "", "recommended_quantity"},
+		{http.MethodPost, "/supply-chain/forecast/1/qa/", `{"question":"建议备料多少"}`, "建议备料量"},
+		{http.MethodGet, "/supply-chain/ai/forecast/1/summary/", "", "ai_enabled"},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(request.method, request.path, strings.NewReader(request.body))
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), request.want) {
+			t.Fatalf("%s %s: %d %s", request.method, request.path, rec.Code, rec.Body.String())
 		}
 	}
 }
