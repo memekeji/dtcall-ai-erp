@@ -13,13 +13,15 @@ type fakeStore struct {
 	items   []Expense
 	input   Input
 	deleted int64
+	creator int64
 }
 
 func (s *fakeStore) List(context.Context, int64, string) ([]Expense, int, error) {
 	return s.items, len(s.items), nil
 }
-func (s *fakeStore) Create(_ context.Context, _ int64, v Input) (Expense, error) {
+func (s *fakeStore) Create(_ context.Context, creator int64, v Input) (Expense, error) {
 	s.input = v
+	s.creator = creator
 	return Expense{ID: 1, Code: "BX1"}, nil
 }
 func (s *fakeStore) Update(_ context.Context, _ int64, v Input) error { s.input = v; return nil }
@@ -38,7 +40,7 @@ func TestExpenseCRUD(t *testing.T) {
 	q := httptest.NewRequest("POST", "/finance/expense/add/", strings.NewReader(f.Encode()))
 	q.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	m.ServeHTTP(r, q)
-	if r.Code != 200 || s.input.Cost != "10.5" {
+	if r.Code != 200 || s.input.Cost != "10.5" || s.creator != 9 {
 		t.Fatal(r.Body.String())
 	}
 	r = httptest.NewRecorder()

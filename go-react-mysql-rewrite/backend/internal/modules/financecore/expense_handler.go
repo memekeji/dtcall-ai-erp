@@ -44,7 +44,7 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0, "count": n, "data": x})
 }
 func (h Handler) save(w http.ResponseWriter, r *http.Request) {
-	_, ok := h.uid(r)
+	userID, ok := h.uid(r)
 	v, e := input(r)
 	if !ok || e != "" {
 		out(w, map[string]any{"code": 1, "msg": e})
@@ -52,7 +52,7 @@ func (h Handler) save(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		x, e := h.s.Create(r.Context(), 0, v)
+		x, e := h.s.Create(r.Context(), userID, v)
 		if e != nil {
 			out(w, map[string]any{"code": 1})
 			return
