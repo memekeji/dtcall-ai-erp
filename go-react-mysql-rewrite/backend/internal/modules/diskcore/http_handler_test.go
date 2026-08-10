@@ -17,6 +17,7 @@ type fakeStore struct {
 	folder                                             FolderInput
 	upload                                             UploadInput
 	shareCredential                                    string
+	shareDownloads                                     int
 	movedFile, movedFolder, deletedFile, deletedFolder int64
 }
 
@@ -108,6 +109,7 @@ func TestDiskCoreSharePasswordCookieAuthorizesFollowupRequests(t *testing.T) {
 	}
 }
 func (s *fakeStore) DownloadShareFile(context.Context, Share, int64, bool) (File, error) {
+	s.shareDownloads++
 	return File{ID: 4, Name: "报价单.pdf", OriginalName: "报价单.pdf"}, nil
 }
 func (s *fakeStore) RecordShareAction(context.Context, Share, string) (bool, error) { return true, nil }
@@ -276,5 +278,18 @@ func TestDiskClientIPFallsBackToRemoteAddress(t *testing.T) {
 	request.RemoteAddr = "203.0.113.12:443"
 	if got := diskClientIP(request); got != "203.0.113.12" {
 		t.Fatalf("client ip=%q", got)
+	}
+}
+
+func TestShareDownloadAuthorizationDoesNotConsumeDownload(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/disk/share/download/", strings.NewReader("share_code=ABCD1234&file_id=4"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || store.shareDownloads != 0 {
+		t.Fatalf("authorization response=%d downloads=%d %s", response.Code, store.shareDownloads, response.Body.String())
 	}
 }

@@ -188,13 +188,13 @@ func (h Handler) shareDownload(w http.ResponseWriter, r *http.Request) {
 		diskShareAuthorizationError(w, err)
 		return
 	}
+	if r.Method == http.MethodPost {
+		diskOut(w, map[string]any{"code": 0, "msg": "下载授权成功", "data": map[string]string{"download_url": r.URL.Path + "?share_code=" + code + "&file_id=" + strconv.FormatInt(fileID, 10)}})
+		return
+	}
 	file, err := s.DownloadShareFile(r.Context(), share, fileID, preview)
 	if err != nil {
 		diskOut(w, map[string]any{"code": 1, "msg": "文件不属于此分享或已不存在"})
-		return
-	}
-	if r.Method == http.MethodPost {
-		diskOut(w, map[string]any{"code": 0, "msg": "下载授权成功", "data": map[string]string{"download_url": r.URL.Path + "?share_code=" + code + "&file_id=" + strconv.FormatInt(fileID, 10)}})
 		return
 	}
 	h.serveSharedFile(w, file, preview)
