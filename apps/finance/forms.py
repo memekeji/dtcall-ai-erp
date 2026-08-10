@@ -7,6 +7,10 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Q
+
+from apps.contract.models import Supplier
+from apps.customer.models import Customer
 
 from .models import (
     Expense,
@@ -516,6 +520,14 @@ class FinanceBudgetForm(forms.ModelForm):
 
 class AccountsReceivableForm(forms.ModelForm):
     """应收账款表单"""
+    customer_id = forms.ModelChoiceField(
+        queryset=Customer.objects.none(),
+        empty_label="请选择客户",
+        label="客户",
+        widget=forms.Select(
+            attrs={"class": "layui-input", "lay-search": ""}
+        ),
+    )
 
     class Meta:
         model = AccountsReceivable
@@ -532,7 +544,6 @@ class AccountsReceivableForm(forms.ModelForm):
         ]
         widgets = {
             "code": forms.TextInput(attrs={"class": "layui-input"}),
-            "customer_id": forms.NumberInput(attrs={"class": "layui-input"}),
             "order_id": forms.NumberInput(attrs={"class": "layui-input"}),
             "invoice_id": forms.NumberInput(attrs={"class": "layui-input"}),
             "amount": forms.NumberInput(attrs={"class": "layui-input", "step": "0.01"}),
@@ -543,6 +554,18 @@ class AccountsReceivableForm(forms.ModelForm):
             "status": forms.Select(attrs={"class": "layui-input"}),
             "remark": forms.Textarea(attrs={"class": "layui-textarea", "rows": 2}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        customer_query = Q(delete_time=0)
+        if self.instance and self.instance.customer_id:
+            customer_query |= Q(id=self.instance.customer_id)
+        self.fields["customer_id"].queryset = Customer.objects.filter(
+            customer_query
+        ).order_by("name", "id")
+
+    def clean_customer_id(self):
+        return self.cleaned_data["customer_id"].id
 
     def clean(self):
         cleaned_data = super().clean()
@@ -559,6 +582,14 @@ class AccountsReceivableForm(forms.ModelForm):
 
 class AccountsPayableForm(forms.ModelForm):
     """应付账款表单"""
+    supplier_id = forms.ModelChoiceField(
+        queryset=Supplier.objects.none(),
+        empty_label="请选择供应商",
+        label="供应商",
+        widget=forms.Select(
+            attrs={"class": "layui-input", "lay-search": ""}
+        ),
+    )
 
     class Meta:
         model = AccountsPayable
@@ -574,7 +605,6 @@ class AccountsPayableForm(forms.ModelForm):
         ]
         widgets = {
             "code": forms.TextInput(attrs={"class": "layui-input"}),
-            "supplier_id": forms.NumberInput(attrs={"class": "layui-input"}),
             "expense_id": forms.NumberInput(attrs={"class": "layui-input"}),
             "amount": forms.NumberInput(attrs={"class": "layui-input", "step": "0.01"}),
             "paid_amount": forms.NumberInput(
@@ -584,6 +614,18 @@ class AccountsPayableForm(forms.ModelForm):
             "status": forms.Select(attrs={"class": "layui-input"}),
             "remark": forms.Textarea(attrs={"class": "layui-textarea", "rows": 2}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        supplier_query = Q(is_active=True)
+        if self.instance and self.instance.supplier_id:
+            supplier_query |= Q(id=self.instance.supplier_id)
+        self.fields["supplier_id"].queryset = Supplier.objects.filter(
+            supplier_query
+        ).order_by("name", "id")
+
+    def clean_supplier_id(self):
+        return self.cleaned_data["supplier_id"].id
 
     def clean(self):
         cleaned_data = super().clean()

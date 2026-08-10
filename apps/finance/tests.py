@@ -7,7 +7,11 @@ from django.test import TestCase, override_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from apps.contract.models import Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
-from apps.finance.forms import PaymentForm
+from apps.finance.forms import (
+    AccountsPayableForm,
+    AccountsReceivableForm,
+    PaymentForm,
+)
 from apps.finance.models import (
     BankReconciliation,
     BankTransaction,
@@ -75,6 +79,59 @@ class FinancePaymentFormTests(TestCase):
         )
 
         self.assertTrue(form.is_valid(), form.errors)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class FinanceCounterpartySelectionFormTests(TestCase):
+    def setUp(self):
+        self.customer = Customer.objects.create(
+            name="可搜索客户",
+            delete_time=0,
+        )
+        self.supplier = Supplier.objects.create(
+            name="可搜索供应商",
+            code="SUP-FINANCE-SEARCH",
+            contact_person="财务联系人",
+            contact_phone="13800000000",
+            is_active=True,
+        )
+
+    def test_receivable_uses_searchable_customer_selection(self):
+        form = AccountsReceivableForm(data={
+            "code": "AR-SEARCH-001",
+            "customer_id": str(self.customer.id),
+            "order_id": "0",
+            "invoice_id": "0",
+            "amount": "100.00",
+            "received_amount": "0.00",
+            "due_date": "2026-08-10",
+            "status": "pending",
+            "remark": "客户选择测试",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["customer_id"], self.customer.id)
+        self.assertEqual(form.fields["customer_id"].widget.attrs.get("lay-search"), "")
+        self.assertIn("可搜索客户", str(form["customer_id"]))
+        self.assertEqual(form.save(commit=False).customer_id, self.customer.id)
+
+    def test_payable_uses_searchable_supplier_selection(self):
+        form = AccountsPayableForm(data={
+            "code": "AP-SEARCH-001",
+            "supplier_id": str(self.supplier.id),
+            "expense_id": "0",
+            "amount": "100.00",
+            "paid_amount": "0.00",
+            "due_date": "2026-08-10",
+            "status": "pending",
+            "remark": "供应商选择测试",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["supplier_id"], self.supplier.id)
+        self.assertEqual(form.fields["supplier_id"].widget.attrs.get("lay-search"), "")
+        self.assertIn("可搜索供应商", str(form["supplier_id"]))
+        self.assertEqual(form.save(commit=False).supplier_id, self.supplier.id)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
