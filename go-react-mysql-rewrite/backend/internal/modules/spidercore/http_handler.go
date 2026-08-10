@@ -42,6 +42,10 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /spider/api/dossier-records/", h.createDossierRecord)
 	mux.HandleFunc("PATCH /spider/api/dossier-records/{section}/{id}/", h.updateDossierRecord)
 	mux.HandleFunc("DELETE /spider/api/dossier-records/{section}/{id}/", h.deleteDossierRecord)
+	mux.HandleFunc("GET /spider/api/extended-dossier-records/", h.listExtendedAssetRecords)
+	mux.HandleFunc("POST /spider/api/extended-dossier-records/", h.createExtendedAssetRecord)
+	mux.HandleFunc("PATCH /spider/api/extended-dossier-records/{kind}/{id}/", h.updateExtendedAssetRecord)
+	mux.HandleFunc("DELETE /spider/api/extended-dossier-records/{kind}/{id}/", h.deleteExtendedAssetRecord)
 	mux.HandleFunc("GET /spider/dossier/customer/{customer_id}/", h.dossier)
 	// Django-compatible acquisition routes are retained for old integrations.
 	mux.HandleFunc("GET /spider/{rest...}", h.legacyGet)
@@ -329,6 +333,81 @@ func (h Handler) deleteDossierRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 0, "企业档案明细已删除", map[string]any{"id": id, "section": section})
+}
+func (h Handler) listExtendedAssetRecords(w http.ResponseWriter, r *http.Request) {
+	profileID, err := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	store, ok := h.store.(ExtendedAssetStore)
+	if err != nil || profileID < 1 || (kind != "" && !validExtendedAssetKind(kind)) {
+		replyStatus(w, http.StatusBadRequest, 1, "企业扩展档案参数无效", nil)
+		return
+	}
+	if !ok {
+		replyStatus(w, http.StatusNotImplemented, 1, "企业扩展档案功能不可用", nil)
+		return
+	}
+	values, err := store.ListExtendedAssetRecords(r.Context(), profileID, kind)
+	if err != nil {
+		reply(w, 1, "获取企业扩展档案失败", nil)
+		return
+	}
+	reply(w, 0, "", values)
+}
+func (h Handler) createExtendedAssetRecord(w http.ResponseWriter, r *http.Request) {
+	store, ok := h.store.(ExtendedAssetStore)
+	var input ExtendedAssetRecordInput
+	if !ok {
+		replyStatus(w, http.StatusNotImplemented, 1, "企业扩展档案功能不可用", nil)
+		return
+	}
+	if json.NewDecoder(r.Body).Decode(&input) != nil || ValidExtendedAssetRecordInput(input) != nil {
+		replyStatus(w, http.StatusBadRequest, 1, "企业扩展档案参数无效", nil)
+		return
+	}
+	value, err := store.CreateExtendedAssetRecord(r.Context(), input)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	replyStatus(w, http.StatusCreated, 0, "企业扩展档案已保存", value)
+}
+func (h Handler) updateExtendedAssetRecord(w http.ResponseWriter, r *http.Request) {
+	store, ok := h.store.(ExtendedAssetStore)
+	id, validID := pathID(r)
+	kind := strings.TrimSpace(r.PathValue("kind"))
+	var input ExtendedAssetRecordInput
+	if !ok {
+		replyStatus(w, http.StatusNotImplemented, 1, "企业扩展档案功能不可用", nil)
+		return
+	}
+	if !validID || !validExtendedAssetKind(kind) || json.NewDecoder(r.Body).Decode(&input) != nil {
+		replyStatus(w, http.StatusBadRequest, 1, "企业扩展档案参数无效", nil)
+		return
+	}
+	value, err := store.UpdateExtendedAssetRecord(r.Context(), kind, id, input)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "企业扩展档案已更新", value)
+}
+func (h Handler) deleteExtendedAssetRecord(w http.ResponseWriter, r *http.Request) {
+	store, ok := h.store.(ExtendedAssetStore)
+	id, validID := pathID(r)
+	kind := strings.TrimSpace(r.PathValue("kind"))
+	if !ok {
+		replyStatus(w, http.StatusNotImplemented, 1, "企业扩展档案功能不可用", nil)
+		return
+	}
+	if !validID || !validExtendedAssetKind(kind) {
+		replyStatus(w, http.StatusBadRequest, 1, "企业扩展档案参数无效", nil)
+		return
+	}
+	if err := store.DeleteExtendedAssetRecord(r.Context(), kind, id); err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "企业扩展档案已删除", map[string]any{"id": id, "kind": kind})
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	items, err := h.store.List(r.Context())
