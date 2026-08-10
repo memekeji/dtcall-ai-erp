@@ -14,6 +14,7 @@ type fakeStore struct {
 	listing                                            Listing
 	folder                                             FolderInput
 	upload                                             UploadInput
+	shareCredential                                    string
 	movedFile, movedFolder, deletedFile, deletedFolder int64
 }
 
@@ -64,6 +65,71 @@ func (s *fakeStore) ToggleStar(context.Context, int64, int64) (bool, error) {
 }
 func (s *fakeStore) ClearRecycle(context.Context, int64) (RecycleCounts, error) {
 	return RecycleCounts{}, nil
+}
+func (s *fakeStore) ListShared(context.Context, int64, *int64) (Listing, error) {
+	return Listing{Folders: []Folder{}, Files: []File{}}, nil
+}
+func (s *fakeStore) CreateShare(_ context.Context, _ int64, input ShareInput) (Share, error) {
+	return Share{ID: 1, ShareType: input.ShareType, ShareCode: "ABCD1234", IsActive: true}, nil
+}
+func (s *fakeStore) ManageShare(context.Context, int64, int64, string) error { return nil }
+func (s *fakeStore) GetExternalShare(context.Context, string) (Share, error) {
+	return Share{ID: 1, ShareCode: "ABCD1234", ShareType: "folder", IsActive: true}, nil
+}
+func (s *fakeStore) AuthorizeExternalShare(_ context.Context, _ string, password string, _ string, _ string) (Share, error) {
+	s.shareCredential = password
+	return Share{ID: 1, ShareCode: "ABCD1234", ShareType: "folder", IsActive: true}, nil
+}
+func (s *fakeStore) ListShareFolder(context.Context, Share, *int64) (Listing, error) {
+	return Listing{Folders: []Folder{}, Files: []File{}}, nil
+}
+
+func TestDiskCoreSharePasswordCookieAuthorizesFollowupRequests(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+
+	login := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/disk/share/view/ABCD1234/", strings.NewReader("password=secret"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(login, req)
+	if login.Code != http.StatusOK || !strings.Contains(login.Header().Get("Set-Cookie"), "disk_share_auth_ABCD1234=sha256:") {
+		t.Fatalf("expected share auth cookie, got %q", login.Header().Get("Set-Cookie"))
+	}
+	cookie := login.Result().Cookies()[0]
+	followup := httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/disk/share/folder/?share_code=ABCD1234", nil)
+	req.AddCookie(cookie)
+	mux.ServeHTTP(followup, req)
+	if followup.Code != http.StatusOK || !strings.HasPrefix(store.shareCredential, "sha256:") {
+		t.Fatalf("follow-up did not use password cookie: %s", followup.Body.String())
+	}
+}
+func (s *fakeStore) DownloadShareFile(context.Context, Share, int64, bool) (File, error) {
+	return File{ID: 4, Name: "报价单.pdf", OriginalName: "报价单.pdf"}, nil
+}
+func (s *fakeStore) RecordShareAction(context.Context, Share, string) (bool, error) { return true, nil }
+func (s *fakeStore) SetPublic(context.Context, int64, string, int64, bool) error    { return nil }
+func (s *fakeStore) SetUserPermissions(context.Context, int64, string, int64, []PermissionInput) error {
+	return nil
+}
+func (s *fakeStore) RemoveUserPermission(context.Context, int64, string, int64, int64) error {
+	return nil
+}
+func (s *fakeStore) ListPermissionUsers(context.Context, int64, string, int64) ([]PermissionUser, error) {
+	return []PermissionUser{}, nil
+}
+func (s *fakeStore) ListDepartmentUsers(context.Context, int64) ([]PermissionUser, error) {
+	return []PermissionUser{}, nil
+}
+func (s *fakeStore) SetDepartmentPermissions(context.Context, int64, string, int64, []PermissionInput) error {
+	return nil
+}
+func (s *fakeStore) RemoveDepartmentPermission(context.Context, int64, string, int64, int64) error {
+	return nil
+}
+func (s *fakeStore) ListPermissionDepartments(context.Context, int64, string, int64) ([]PermissionDepartment, error) {
+	return []PermissionDepartment{}, nil
 }
 
 func TestDiskCoreRoutesListUploadFolderMoveAndDelete(t *testing.T) {
@@ -129,6 +195,46 @@ func TestDiskCoreLegacyPersonalSearchRecycleAndItemRoutes(t *testing.T) {
 		{http.MethodPost, "/disk/folder/restore/2/", ""},
 		{http.MethodPost, "/disk/file/star/4/", ""},
 		{http.MethodPost, "/disk/recycle/clear/", ""},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			if tc.body != "" {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"code":0`) {
+				t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestDiskCoreRegistersLegacyShareAndPermissionRoutes(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/disk/share/", ""},
+		{http.MethodGet, "/disk/share/children/?folder_id=2", ""},
+		{http.MethodPost, "/disk/share/create/", "type=file&id=4&expire_days=7"},
+		{http.MethodPost, "/disk/share/manage/", "share_id=1&action=disable"},
+		{http.MethodGet, "/disk/share/view/ABCD1234/", ""},
+		{http.MethodPost, "/disk/share/download/", "share_code=ABCD1234&file_id=4"},
+		{http.MethodPost, "/disk/share/action/", "share_code=ABCD1234&action=copy"},
+		{http.MethodGet, "/disk/share/folder/?share_code=ABCD1234", ""},
+		{http.MethodPost, "/disk/permission/save/", "type=file&id=4&is_public=true"},
+		{http.MethodPost, "/disk/permission/user/", "type=file&id=4&user_id=8&permission_level=2"},
+		{http.MethodPost, "/disk/permission/user/remove/", "item_type=file&item_id=4&user_id=8"},
+		{http.MethodGet, "/disk/permission/user/list/existing/?item_type=file&item_id=4", ""},
+		{http.MethodPost, "/disk/permission/dept/", "type=file&id=4&dept_id=2&permission_level=2"},
+		{http.MethodPost, "/disk/permission/dept/remove/", "type=file&id=4&dept_id=2"},
+		{http.MethodGet, "/disk/permission/dept/list/existing/?item_type=file&item_id=4", ""},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

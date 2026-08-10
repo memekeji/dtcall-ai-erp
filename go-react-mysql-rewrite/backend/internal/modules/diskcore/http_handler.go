@@ -30,6 +30,7 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /disk/folder/restore/{id}/", h.restoreFolder)
 	m.HandleFunc("POST /disk/file/star/{id}/", h.toggleStar)
 	m.HandleFunc("POST /disk/recycle/clear/", h.clearRecycle)
+	h.registerSharing(m)
 }
 func (h Handler) user(r *http.Request) (int64, bool) {
 	if h.currentUser == nil {

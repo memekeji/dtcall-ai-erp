@@ -23,6 +23,65 @@ type File struct {
 	CreatedAt    string `json:"create_time,omitempty"`
 	UpdatedAt    string `json:"update_time"`
 	DeletedAt    string `json:"delete_time,omitempty"`
+	FilePath     string `json:"-"`
+	Owner        string `json:"owner,omitempty"`
+}
+
+type Share struct {
+	ID              int64  `json:"id"`
+	ShareType       string `json:"share_type"`
+	FileID          *int64 `json:"file_id,omitempty"`
+	FolderID        *int64 `json:"folder_id,omitempty"`
+	ShareCode       string `json:"share_code"`
+	ExpireTime      string `json:"expire_time,omitempty"`
+	PermissionType  string `json:"permission_type"`
+	AllowDownload   bool   `json:"allow_download"`
+	AllowPreview    bool   `json:"allow_preview"`
+	AllowCopy       bool   `json:"allow_copy"`
+	AllowScreenshot bool   `json:"allow_screenshot"`
+	AccessLimit     int64  `json:"access_limit"`
+	AccessCount     int64  `json:"access_count"`
+	DownloadLimit   int64  `json:"download_limit"`
+	DownloadCount   int64  `json:"download_count"`
+	IsActive        bool   `json:"is_active"`
+	ItemName        string `json:"item_name,omitempty"`
+	NeedPassword    bool   `json:"need_password,omitempty"`
+}
+
+type ShareInput struct {
+	ID              *int64
+	ShareType       string
+	ItemID          int64
+	Password        string
+	ExpireDays      int
+	KeepExpireTime  bool
+	KeepPassword    bool
+	PermissionType  string
+	AllowDownload   bool
+	AllowPreview    bool
+	AllowCopy       bool
+	AllowScreenshot bool
+	AccessLimit     int64
+	DownloadLimit   int64
+	IsActive        bool
+}
+
+type PermissionInput struct {
+	ID    int64 `json:"id"`
+	Level int   `json:"permission_level"`
+}
+
+type PermissionUser struct {
+	ID           int64  `json:"id"`
+	Username     string `json:"username"`
+	Name         string `json:"name"`
+	DepartmentID int64  `json:"-"`
+	Department   string `json:"department"`
+}
+
+type PermissionDepartment struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 type Listing struct {
 	Folders []Folder `json:"folders"`
