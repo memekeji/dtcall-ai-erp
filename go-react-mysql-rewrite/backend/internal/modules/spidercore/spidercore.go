@@ -52,6 +52,7 @@ const (
 
 type EnterpriseProfile struct {
 	ID                int64   `json:"id"`
+	CustomerID        int64   `json:"customer_id,omitempty"`
 	Name              string  `json:"name"`
 	NormalizedName    string  `json:"normalized_name,omitempty"`
 	UnifiedCreditCode string  `json:"unified_credit_code,omitempty"`
@@ -65,6 +66,7 @@ type EnterpriseProfile struct {
 	UpdatedAt         string  `json:"updated_at,omitempty"`
 }
 type EnterpriseProfileInput struct {
+	CustomerID        int64  `json:"customer_id"`
 	Name              string `json:"name"`
 	UnifiedCreditCode string `json:"unified_credit_code"`
 	LegalPerson       string `json:"legal_person"`
@@ -115,12 +117,17 @@ type PublicRecordInput struct {
 	ExtraFields      map[string]any `json:"extra_fields"`
 }
 type ResolutionInput struct {
+	CustomerID        int64  `json:"customer_id"`
 	Name              string `json:"name"`
 	UnifiedCreditCode string `json:"unified_credit_code"`
 	LegalPerson       string `json:"legal_person"`
 	RegisteredAddress string `json:"registered_address"`
 	FilingDomain      string `json:"filing_domain"`
 	SourceDocumentID  int64  `json:"source_document_id"`
+}
+
+type DossierStore interface {
+	DossierByCustomer(context.Context, int64) (EnterpriseProfile, []PublicRecord, error)
 }
 type ResolutionResult struct {
 	Status       string             `json:"status"`
@@ -184,14 +191,20 @@ func ValidTaskInput(input TaskInput) error {
 	if strings.TrimSpace(input.TargetDescription) == "" {
 		return errors.New("目标客户描述不能为空")
 	}
-	if input.TargetCount < 1 || input.TargetCount > 1000000 {
-		return errors.New("目标数量必须在1到1000000之间")
+	if input.TargetCount < 1 || input.TargetCount > 1000 {
+		return errors.New("目标数量必须在1到1000之间")
 	}
 	return nil
 }
 
 func actionTarget(status, action string) (string, error) {
 	action = strings.TrimSpace(strings.ToLower(action))
+	if action == "start" {
+		action = "queue"
+	}
+	if action == "stop" {
+		action = "cancel"
+	}
 	if action == "retry" {
 		if !CanRetry(status) {
 			return "", fmt.Errorf("当前状态不可重试")

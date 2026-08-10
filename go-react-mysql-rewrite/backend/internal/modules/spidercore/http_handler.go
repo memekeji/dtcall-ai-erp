@@ -38,6 +38,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /spider/api/reviews/{id}/action/", h.reviewAction)
 	mux.HandleFunc("GET /spider/api/public-records/", h.listPublicRecords)
 	mux.HandleFunc("POST /spider/api/public-records/", h.createPublicRecord)
+	mux.HandleFunc("GET /spider/dossier/customer/{customer_id}/", h.dossier)
 	// Django-compatible acquisition routes are retained for old integrations.
 	mux.HandleFunc("GET /spider/{rest...}", h.legacyGet)
 	mux.HandleFunc("POST /spider/{rest...}", h.legacyPost)
@@ -61,6 +62,42 @@ func (h Handler) legacyGet(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (h Handler) dossier(w http.ResponseWriter, r *http.Request) {
+	customerID, err := strconv.ParseInt(r.PathValue("customer_id"), 10, 64)
+	if err != nil || customerID < 1 {
+		replyStatus(w, http.StatusBadRequest, 1, "客户参数无效", nil)
+		return
+	}
+	section := strings.TrimSpace(r.URL.Query().Get("section"))
+	if section != "" && !dossierSection(section) {
+		replyStatus(w, http.StatusBadRequest, 1, "未知的档案分组", nil)
+		return
+	}
+	page, pageErr := strconv.Atoi(r.URL.Query().Get("page"))
+	limit, limitErr := strconv.Atoi(r.URL.Query().Get("limit"))
+	if r.URL.Query().Get("page") == "" {
+		page = 1
+	}
+	if r.URL.Query().Get("limit") == "" {
+		limit = 20
+	}
+	if pageErr != nil || limitErr != nil || page < 1 || limit < 1 || limit > 100 {
+		replyStatus(w, http.StatusBadRequest, 1, "分页参数无效", nil)
+		return
+	}
+	store, ok := h.store.(DossierStore)
+	if !ok {
+		replyStatus(w, http.StatusNotImplemented, 1, "企业档案功能不可用", nil)
+		return
+	}
+	profile, records, err := store.DossierByCustomer(r.Context(), customerID)
+	if err != nil {
+		replyStatus(w, http.StatusNotFound, 1, "企业档案尚未建立", nil)
+		return
+	}
+	reply(w, 0, "", dossierData(profile, records, section, page, limit))
 }
 
 func (h Handler) legacyPost(w http.ResponseWriter, r *http.Request) {

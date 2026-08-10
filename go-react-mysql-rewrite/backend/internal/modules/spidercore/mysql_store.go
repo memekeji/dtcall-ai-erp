@@ -108,11 +108,11 @@ var _ Store = MySQLStore{}
 
 func scanProfile(row interface{ Scan(...any) error }) (EnterpriseProfile, error) {
 	var item EnterpriseProfile
-	err := row.Scan(&item.ID, &item.Name, &item.NormalizedName, &item.UnifiedCreditCode, &item.LegalPerson, &item.RegisteredAddress, &item.Website, &item.FilingDomain, &item.Completeness, &item.Confidence, &item.MarketingEligible, &item.UpdatedAt)
+	err := row.Scan(&item.ID, &item.CustomerID, &item.Name, &item.NormalizedName, &item.UnifiedCreditCode, &item.LegalPerson, &item.RegisteredAddress, &item.Website, &item.FilingDomain, &item.Completeness, &item.Confidence, &item.MarketingEligible, &item.UpdatedAt)
 	return item, err
 }
 
-const profileFields = "id,name,normalized_name,COALESCE(unified_credit_code,''),legal_person,registered_address,website,filing_domain,completeness,confidence,marketing_eligible,DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s')"
+const profileFields = "id,COALESCE(customer_id,0),name,normalized_name,COALESCE(unified_credit_code,''),legal_person,registered_address,website,filing_domain,completeness,confidence,marketing_eligible,DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s')"
 
 func (s MySQLStore) ListProfiles(ctx context.Context) ([]EnterpriseProfile, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+profileFields+" FROM spider_enterprise_profile ORDER BY updated_at DESC,id DESC")
@@ -140,7 +140,7 @@ func (s MySQLStore) CreateProfile(ctx context.Context, input EnterpriseProfileIn
 	input.Name = strings.TrimSpace(input.Name)
 	input.UnifiedCreditCode = NormalizeCreditCode(input.UnifiedCreditCode)
 	input.FilingDomain = NormalizeDomain(input.FilingDomain)
-	result, err := s.db.ExecContext(ctx, `INSERT INTO spider_enterprise_profile(name,normalized_name,unified_credit_code,legal_person,registered_address,website,filing_domain,marketing_eligible,completeness,confidence) VALUES(?,?,?,?,?,?,?,?,?,?)`, input.Name, NormalizeCompanyName(input.Name), nullString(input.UnifiedCreditCode), strings.TrimSpace(input.LegalPerson), strings.TrimSpace(input.RegisteredAddress), strings.TrimSpace(input.Website), input.FilingDomain, input.MarketingEligible, 0, 0)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO spider_enterprise_profile(customer_id,name,normalized_name,unified_credit_code,legal_person,registered_address,website,filing_domain,marketing_eligible,completeness,confidence) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, nullID(input.CustomerID), input.Name, NormalizeCompanyName(input.Name), nullString(input.UnifiedCreditCode), strings.TrimSpace(input.LegalPerson), strings.TrimSpace(input.RegisteredAddress), strings.TrimSpace(input.Website), input.FilingDomain, input.MarketingEligible, 0, 0)
 	if err != nil {
 		return EnterpriseProfile{}, err
 	}
@@ -245,6 +245,18 @@ func (s MySQLStore) CreatePublicRecord(ctx context.Context, in PublicRecordInput
 	}
 	return PublicRecord{}, errors.New("公开记录创建失败")
 }
+
+func (s MySQLStore) DossierByCustomer(ctx context.Context, customerID int64) (EnterpriseProfile, []PublicRecord, error) {
+	profile, err := scanProfile(s.db.QueryRowContext(ctx, "SELECT "+profileFields+" FROM spider_enterprise_profile WHERE customer_id=?", customerID))
+	if err != nil {
+		return EnterpriseProfile{}, nil, err
+	}
+	records, err := s.ListPublicRecords(ctx, profile.ID)
+	if err != nil {
+		return EnterpriseProfile{}, nil, err
+	}
+	return profile, records, nil
+}
 func (s MySQLStore) Resolve(ctx context.Context, input ResolutionInput, actor int64) (ResolutionResult, error) {
 	profiles, err := s.ListProfiles(ctx)
 	if err != nil {
@@ -252,7 +264,7 @@ func (s MySQLStore) Resolve(ctx context.Context, input ResolutionInput, actor in
 	}
 	result := ResolveEnterprise(profiles, input)
 	if result.Status == ResolutionNew {
-		profile, err := s.CreateProfile(ctx, EnterpriseProfileInput{Name: input.Name, UnifiedCreditCode: input.UnifiedCreditCode, LegalPerson: input.LegalPerson, RegisteredAddress: input.RegisteredAddress, FilingDomain: input.FilingDomain})
+		profile, err := s.CreateProfile(ctx, EnterpriseProfileInput{CustomerID: input.CustomerID, Name: input.Name, UnifiedCreditCode: input.UnifiedCreditCode, LegalPerson: input.LegalPerson, RegisteredAddress: input.RegisteredAddress, FilingDomain: input.FilingDomain})
 		if err != nil {
 			return ResolutionResult{}, err
 		}
@@ -325,7 +337,7 @@ func (s MySQLStore) ReviewAction(ctx context.Context, id int64, input ReviewActi
 	} else if action == "approve" {
 		profileID := input.ProfileID
 		if profileID == 0 {
-			profile, err := s.CreateProfile(ctx, EnterpriseProfileInput{Name: review.Identity.Name, UnifiedCreditCode: review.Identity.UnifiedCreditCode, LegalPerson: review.Identity.LegalPerson, RegisteredAddress: review.Identity.RegisteredAddress, FilingDomain: review.Identity.FilingDomain})
+			profile, err := s.CreateProfile(ctx, EnterpriseProfileInput{CustomerID: review.Identity.CustomerID, Name: review.Identity.Name, UnifiedCreditCode: review.Identity.UnifiedCreditCode, LegalPerson: review.Identity.LegalPerson, RegisteredAddress: review.Identity.RegisteredAddress, FilingDomain: review.Identity.FilingDomain})
 			if err != nil {
 				return ResolutionReview{}, err
 			}
