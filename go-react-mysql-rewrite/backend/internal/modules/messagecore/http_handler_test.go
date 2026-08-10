@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestCardActionResultSupportsPythonCardActions(t *testing.T) {
@@ -28,6 +30,29 @@ func TestCardActionResultSupportsPythonCardActions(t *testing.T) {
 		if tt.wantAction != "" && got["action"] != tt.wantAction {
 			t.Fatalf("%s/%s action: %#v", tt.action, tt.module, got)
 		}
+	}
+}
+
+func TestConversationWebSocketSendEvent(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/message/conversations/7/"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("WebSocket连接失败: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.WriteJSON(map[string]any{"action": "send", "content": "在线消息"}); err != nil {
+		t.Fatalf("发送动作失败: %v", err)
+	}
+	var event map[string]any
+	if err := conn.ReadJSON(&event); err != nil {
+		t.Fatalf("读取事件失败: %v", err)
+	}
+	if event["type"] != "message" || event["conversation_id"] != float64(7) {
+		t.Fatalf("事件格式不符: %#v", event)
 	}
 }
 

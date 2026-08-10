@@ -11,6 +11,7 @@ import (
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("/ws/message/conversations/", h.conversationWebSocket)
 	h.handle(mux, "GET /message/categories/", h.listCategories)
 	h.handle(mux, "GET /message/categories/all/", h.listAllCategories)
 	h.handle(mux, "GET /message/categories/{id}/", h.getCategory)

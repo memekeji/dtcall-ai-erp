@@ -283,6 +283,7 @@ type Handler struct {
 	authorizer  Authorizer
 	currentUser CurrentUser
 	streamEvery time.Duration
+	hub         *conversationHub
 }
 
 type Option func(*Handler)
@@ -298,7 +299,7 @@ func WithConversationStreamInterval(value time.Duration) Option {
 }
 
 func NewHandler(store Store, options ...Option) Handler {
-	handler := Handler{store: store, streamEvery: 2 * time.Second}
+	handler := Handler{store: store, streamEvery: 2 * time.Second, hub: newConversationHub()}
 	for _, option := range options {
 		option(&handler)
 	}
