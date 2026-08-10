@@ -73,6 +73,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionscheduling"
 	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
+	"dtcall-rewrite/backend/internal/modules/projectbase"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/spidercore"
@@ -214,6 +215,7 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}), projectcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	projectBaseHandler := projectbase.NewHandler(projectbase.NewMySQLStore(mysqlDB))
 	aiCoreHandler := aicore.NewHandler(aicore.NewMySQLStore(mysqlDB), aicore.WithCurrentUser(func(request *http.Request) (int64, bool) {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
@@ -409,6 +411,7 @@ func main() {
 			httpserver.WithMessageCoreHandler(messageCoreHandler),
 			httpserver.WithTaskCoreHandler(taskCoreHandler),
 			httpserver.WithProjectCoreHandler(projectCoreHandler),
+			httpserver.WithProjectBaseHandler(projectBaseHandler),
 			httpserver.WithAICoreHandler(aiCoreHandler),
 			httpserver.WithCustomerSourceHandler(customerSourceHandler),
 			httpserver.WithCustomerGradeHandler(customerGradeHandler),

@@ -67,6 +67,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/productionscheduling"
 	"dtcall-rewrite/backend/internal/modules/productionstatistics"
 	"dtcall-rewrite/backend/internal/modules/productiontask"
+	"dtcall-rewrite/backend/internal/modules/projectbase"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
 	"dtcall-rewrite/backend/internal/modules/spidercore"
@@ -105,6 +106,7 @@ type routerOptions struct {
 	messageCoreHandler                    *messagecore.Handler
 	taskCoreHandler                       *taskcore.Handler
 	projectCoreHandler                    *projectcore.Handler
+	projectBaseHandler                    *projectbase.Handler
 	aiCoreHandler                         *aicore.Handler
 	customerSourceHandler                 *customercore.SourceHandler
 	customerGradeHandler                  *customercore.GradeHandler
@@ -232,6 +234,9 @@ func WithTaskCoreHandler(handler taskcore.Handler) RouterOption {
 }
 func WithProjectCoreHandler(handler projectcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.projectCoreHandler = &handler }
+}
+func WithProjectBaseHandler(handler projectbase.Handler) RouterOption {
+	return func(options *routerOptions) { options.projectBaseHandler = &handler }
 }
 func WithAICoreHandler(handler aicore.Handler) RouterOption {
 	return func(options *routerOptions) { options.aiCoreHandler = &handler }
@@ -494,6 +499,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.projectCoreHandler != nil {
 		options.projectCoreHandler.Register(mux)
+	}
+	if options.projectBaseHandler != nil {
+		options.projectBaseHandler.Register(mux)
 	}
 	if options.aiCoreHandler != nil {
 		options.aiCoreHandler.Register(mux)
