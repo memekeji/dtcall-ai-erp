@@ -110,7 +110,7 @@ func TestDiskCoreSharePasswordCookieAuthorizesFollowupRequests(t *testing.T) {
 }
 func (s *fakeStore) DownloadShareFile(context.Context, Share, int64, bool) (File, error) {
 	s.shareDownloads++
-	return File{ID: 4, Name: "报价单.pdf", OriginalName: "报价单.pdf"}, nil
+	return File{ID: 4, Name: "报价单.pdf", OriginalName: "报价单.pdf", FileType: "document"}, nil
 }
 func (s *fakeStore) RecordShareAction(context.Context, Share, string) (bool, error) { return true, nil }
 func (s *fakeStore) SetPublic(context.Context, int64, string, int64, bool) error    { return nil }
@@ -230,6 +230,7 @@ func TestDiskCoreRegistersLegacyShareAndPermissionRoutes(t *testing.T) {
 		{http.MethodPost, "/disk/share/manage/", "share_id=1&action=disable"},
 		{http.MethodGet, "/disk/share/view/ABCD1234/", ""},
 		{http.MethodPost, "/disk/share/download/", "share_code=ABCD1234&file_id=4"},
+		{http.MethodGet, "/disk/share/preview/4/?share_code=ABCD1234", ""},
 		{http.MethodPost, "/disk/share/action/", "share_code=ABCD1234&action=copy"},
 		{http.MethodGet, "/disk/share/folder/?share_code=ABCD1234", ""},
 		{http.MethodPost, "/disk/permission/save/", "type=file&id=4&is_public=true"},
@@ -291,5 +292,16 @@ func TestShareDownloadAuthorizationDoesNotConsumeDownload(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || store.shareDownloads != 0 {
 		t.Fatalf("authorization response=%d downloads=%d %s", response.Code, store.shareDownloads, response.Body.String())
+	}
+}
+
+func TestSharePreviewReturnsPreviewMetadata(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/preview/4/?share_code=ABCD1234", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"preview_type":"document"`) {
+		t.Fatalf("preview response=%d %s", response.Code, response.Body.String())
 	}
 }

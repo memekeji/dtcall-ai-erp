@@ -20,6 +20,7 @@ func (h Handler) registerSharing(m *http.ServeMux) {
 	m.HandleFunc("POST /disk/share/manage/", h.manageShare)
 	m.HandleFunc("GET /disk/share/view/{shareCode}/", h.shareView)
 	m.HandleFunc("POST /disk/share/view/{shareCode}/", h.shareView)
+	m.HandleFunc("GET /disk/share/preview/{id}/", h.sharePreview)
 	m.HandleFunc("GET /disk/share/download/", h.shareDownload)
 	m.HandleFunc("POST /disk/share/download/", h.shareDownload)
 	m.HandleFunc("POST /disk/share/action/", h.shareAction)
@@ -198,6 +199,32 @@ func (h Handler) shareDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.serveSharedFile(w, file, preview)
+}
+
+func (h Handler) sharePreview(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.sharing()
+	if !ok {
+		diskOut(w, map[string]any{"code": 1, "msg": "网盘共享服务不可用"})
+		return
+	}
+	code := strings.TrimSpace(r.URL.Query().Get("share_code"))
+	fileID, valid := diskRequiredID(r.PathValue("id"))
+	if code == "" || !valid {
+		diskOut(w, map[string]any{"code": 1, "msg": "参数错误"})
+		return
+	}
+	share, err := s.AuthorizeExternalShare(r.Context(), code, diskShareCredential(r, code), diskClientIP(r), "preview")
+	if err != nil {
+		diskShareAuthorizationError(w, err)
+		return
+	}
+	file, err := s.DownloadShareFile(r.Context(), share, fileID, true)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不属于此分享或已不存在"})
+		return
+	}
+	url := "/disk/share/download/?share_code=" + code + "&file_id=" + strconv.FormatInt(fileID, 10) + "&preview=1"
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"id": file.ID, "name": file.OriginalName, "preview_type": file.FileType, "url": url, "download_url": url}})
 }
 
 func (h Handler) shareAction(w http.ResponseWriter, r *http.Request) {
