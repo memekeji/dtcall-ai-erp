@@ -86,3 +86,30 @@ func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestHandlerServesLegacySpiderTaskRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{task: Task{ID: 1, Name: "华东企业", TargetDescription: "华东地区制造企业", TargetCount: 50, Status: StatusDraft}}).Register(mux)
+	for _, item := range []struct {
+		method, path, body, contentType, want string
+		status                                int
+	}{
+		{http.MethodGet, "/spider/data/?page=1&limit=20", "", "", `"count":1`, http.StatusOK},
+		{http.MethodPost, "/spider/preview/", "target_description=华东地区制造企业&target_count=50", "application/x-www-form-urlencoded", `"target_count":50`, http.StatusOK},
+		{http.MethodPost, "/spider/create/", "target_description=华东地区制造企业&target_count=50", "application/x-www-form-urlencoded", `"status":"queued"`, http.StatusCreated},
+		{http.MethodGet, "/spider/1/", "", "", `"id":1`, http.StatusOK},
+		{http.MethodGet, "/spider/1/status/", "", "", `"id":1`, http.StatusOK},
+		{http.MethodPost, "/spider/1/cancel/", "", "", `"status":"cancelled"`, http.StatusOK},
+		{http.MethodPost, "/spider/1/retry/", "", "", `"status":"queued"`, http.StatusOK},
+	} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(item.method, item.path, strings.NewReader(item.body))
+		if item.contentType != "" {
+			request.Header.Set("Content-Type", item.contentType)
+		}
+		mux.ServeHTTP(recorder, request)
+		if recorder.Code != item.status || !strings.Contains(recorder.Body.String(), item.want) {
+			t.Fatalf("%s %s: %d %s", item.method, item.path, recorder.Code, recorder.Body.String())
+		}
+	}
+}

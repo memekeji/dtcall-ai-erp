@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 type Handler struct {
@@ -24,9 +25,6 @@ func NewHandler(store Store, options ...Option) Handler {
 }
 
 func (h Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /spider/", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/#spider", http.StatusTemporaryRedirect)
-	})
 	mux.HandleFunc("GET /spider/api/tasks/", h.list)
 	mux.HandleFunc("POST /spider/api/tasks/", h.create)
 	mux.HandleFunc("GET /spider/api/tasks/{id}/", h.detail)
@@ -40,6 +38,179 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /spider/api/reviews/{id}/action/", h.reviewAction)
 	mux.HandleFunc("GET /spider/api/public-records/", h.listPublicRecords)
 	mux.HandleFunc("POST /spider/api/public-records/", h.createPublicRecord)
+	// Django-compatible acquisition routes are retained for old integrations.
+	mux.HandleFunc("GET /spider/{rest...}", h.legacyGet)
+	mux.HandleFunc("POST /spider/{rest...}", h.legacyPost)
+}
+
+func (h Handler) legacyGet(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.PathValue("rest"), "/"), "/")
+	switch {
+	case len(parts) == 1 && parts[0] == "":
+		http.Redirect(w, r, "/#spider", http.StatusTemporaryRedirect)
+	case len(parts) == 1 && parts[0] == "data":
+		h.legacyList(w, r)
+	case len(parts) == 1 && parts[0] == "create":
+		h.legacyPage(w, r)
+	case len(parts) == 1:
+		r.SetPathValue("id", parts[0])
+		h.detail(w, r)
+	case len(parts) == 2 && parts[1] == "status":
+		r.SetPathValue("id", parts[0])
+		h.detail(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h Handler) legacyPost(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.PathValue("rest"), "/"), "/")
+	switch {
+	case len(parts) == 1 && parts[0] == "create":
+		h.legacyCreate(w, r)
+	case len(parts) == 1 && parts[0] == "preview":
+		h.legacyPreview(w, r)
+	case len(parts) == 2 && parts[1] == "cancel":
+		r.SetPathValue("id", parts[0])
+		h.legacyCancel(w, r)
+	case len(parts) == 2 && parts[1] == "retry":
+		r.SetPathValue("id", parts[0])
+		h.legacyRetry(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h Handler) legacyPage(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/#spider", http.StatusTemporaryRedirect)
+}
+
+func (h Handler) legacyList(w http.ResponseWriter, r *http.Request) {
+	items, err := h.store.List(r.Context())
+	if err != nil {
+		reply(w, 1, "获取采集任务失败", []Task{})
+		return
+	}
+	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
+	filtered := make([]Task, 0, len(items))
+	for _, item := range items {
+		if search == "" || strings.Contains(strings.ToLower(item.Name), search) {
+			filtered = append(filtered, item)
+		}
+	}
+	page, limit := legacyPageValues(r)
+	start := (page - 1) * limit
+	if start > len(filtered) {
+		start = len(filtered)
+	}
+	end := start + limit
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "msg": "", "count": len(filtered), "data": filtered[start:end]})
+}
+
+func legacyPageValues(r *http.Request) (int, int) {
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	return page, limit
+}
+
+func (h Handler) legacyCreate(w http.ResponseWriter, r *http.Request) {
+	input, err := decodeLegacyTaskInput(r)
+	if err != nil {
+		replyStatus(w, http.StatusBadRequest, 1, "目标配置无效", nil)
+		return
+	}
+	item, err := h.store.Create(r.Context(), input, h.actor(r))
+	if err == nil {
+		item, err = h.store.Action(r.Context(), item.ID, "queue", h.actor(r))
+	}
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	replyStatus(w, http.StatusCreated, 0, "采集任务已进入队列", item)
+}
+
+func (h Handler) legacyPreview(w http.ResponseWriter, r *http.Request) {
+	input, err := decodeLegacyTaskInput(r)
+	if err != nil {
+		replyStatus(w, http.StatusBadRequest, 1, "目标配置无效", nil)
+		return
+	}
+	// The source parser's normalized target contract is persisted in target_spec.
+	if input.TargetSpec == nil {
+		input.TargetSpec = map[string]any{}
+	}
+	input.TargetSpec["version"] = 1
+	input.TargetSpec["target_description"] = input.TargetDescription
+	reply(w, 0, "目标解析完成", map[string]any{"target_count": input.TargetCount, "spec": input.TargetSpec})
+}
+
+func decodeLegacyTaskInput(r *http.Request) (TaskInput, error) {
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		var input TaskInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			return TaskInput{}, err
+		}
+		if input.Name == "" {
+			input.Name = taskName(input.TargetDescription)
+		}
+		if input.TargetCount > 1000 {
+			return TaskInput{}, strconv.ErrRange
+		}
+		return input, ValidTaskInput(input)
+	}
+	if err := r.ParseForm(); err != nil {
+		return TaskInput{}, err
+	}
+	count, err := strconv.ParseInt(r.Form.Get("target_count"), 10, 64)
+	input := TaskInput{TargetDescription: strings.TrimSpace(r.Form.Get("target_description")), TargetCount: count}
+	input.Name = taskName(input.TargetDescription)
+	if err != nil || input.TargetCount > 1000 {
+		return TaskInput{}, strconv.ErrRange
+	}
+	return input, ValidTaskInput(input)
+}
+
+func taskName(target string) string {
+	name := strings.Join(strings.Fields(strings.TrimSpace(target)), " ")
+	runes := []rune(name)
+	if len(runes) > 80 {
+		return string(runes[:80])
+	}
+	return name
+}
+
+func (h Handler) legacyCancel(w http.ResponseWriter, r *http.Request) {
+	h.legacyAction(w, r, "cancel", "任务已取消")
+}
+func (h Handler) legacyRetry(w http.ResponseWriter, r *http.Request) {
+	h.legacyAction(w, r, "retry", "任务已重新进入队列")
+}
+func (h Handler) legacyAction(w http.ResponseWriter, r *http.Request, action, message string) {
+	id, ok := pathID(r)
+	if !ok {
+		replyStatus(w, http.StatusBadRequest, 1, "任务参数错误", nil)
+		return
+	}
+	item, err := h.store.Action(r.Context(), id, action, h.actor(r))
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, message, item)
 }
 func (h Handler) listPublicRecords(w http.ResponseWriter, r *http.Request) {
 	profileID, _ := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
@@ -205,6 +376,10 @@ func pathID(r *http.Request) (int64, bool) {
 	return id, err == nil && id > 0
 }
 func reply(w http.ResponseWriter, code int, message string, data any) {
+	replyStatus(w, http.StatusOK, code, message, data)
+}
+func replyStatus(w http.ResponseWriter, status, code int, message string, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "msg": message, "data": data})
 }
