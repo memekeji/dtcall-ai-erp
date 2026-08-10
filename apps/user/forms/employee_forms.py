@@ -6,12 +6,25 @@ from django.contrib.auth import get_user_model
 from apps.department.models import Department
 from apps.user.models.position import Position
 from apps.user.models import Admin, EmployeeFile, EmployeeTransfer, EmployeeDimission, RewardPunishment, EmployeeCare, EmployeeContract
+from apps.user.utils.date_utils import date_to_legacy_date, legacy_date_to_date
 
 User = get_user_model()
 
 
 class EmployeeForm(forms.ModelForm):
     """员工表单 - 用于Admin模型的创建和编辑"""
+    entry_time = forms.DateField(
+        input_formats=['%Y-%m-%d', '%Y%m%d'],
+        widget=forms.DateInput(
+            format='%Y-%m-%d',
+            attrs={
+                'class': 'layui-input',
+                'placeholder': '请输入入职日期',
+                'autocomplete': 'off',
+            },
+        ),
+        label='入职日期',
+    )
     password = forms.CharField(
         max_length=128,
         required=False,
@@ -41,7 +54,6 @@ class EmployeeForm(forms.ModelForm):
             'type': forms.Select(attrs={'class': 'layui-input'}),
             'job_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入工号'}),
             'status': forms.Select(attrs={'class': 'layui-input'}, choices=[(1, '正常'), (0, '禁止登录'), (-1, '待入职'), (2, '离职')]),
-            'entry_time': forms.DateInput(attrs={'class': 'layui-input', 'placeholder': '请输入入职日期'}),
             'secondary_departments': forms.SelectMultiple(attrs={'class': 'layui-input'}),
             'position_id': forms.Select(attrs={'class': 'layui-input'}),
             'pid': forms.Select(attrs={'class': 'layui-input'}),
@@ -102,6 +114,10 @@ class EmployeeForm(forms.ModelForm):
 
         # 密码字段处理
         if self.instance and self.instance.pk:
+            entry_date = legacy_date_to_date(self.instance.entry_time)
+            if entry_date:
+                self.initial['entry_time'] = entry_date
+
             # 编辑模式：密码非必填
             self.fields['password'].required = False
 
@@ -141,8 +157,12 @@ class EmployeeForm(forms.ModelForm):
 
         return cleaned_data
 
+    def clean_entry_time(self):
+        return date_to_legacy_date(self.cleaned_data['entry_time'])
+
     def save(self, commit=True):
         user = super().save(commit=False)
+        user.entry_time = self.cleaned_data['entry_time']
 
         # 只有在提供了新密码时，才设置密码
         if 'password' in self.cleaned_data and self.cleaned_data['password']:

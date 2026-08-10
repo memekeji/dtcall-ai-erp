@@ -20,6 +20,7 @@ from apps.user.forms import EmployeeForm
 from apps.user.forms.employee_forms import (
     RewardPunishmentForm, EmployeeCareForm, EmployeeContractForm
 )
+from apps.user.utils.date_utils import format_legacy_date
 
 # 导入user应用中的统一数据模型
 from apps.user.models import (
@@ -368,7 +369,7 @@ class EmployeeListAPIView(CustomLoginRequiredMixin, View):
                 'position_name': emp.position_name or '',
                 'type': emp.type or '普通员工',
                 'status': emp.status,
-                'entry_time': datetime.fromtimestamp(emp.entry_time).strftime('%Y-%m-%d') if emp.entry_time and emp.entry_time > 0 else '',
+                'entry_time': format_legacy_date(emp.entry_time),
                 'create_time': datetime.fromtimestamp(emp.create_time).strftime('%Y-%m-%d %H:%M:%S') if emp.create_time and emp.create_time > 0 else '',
                 'last_login_time': datetime.fromtimestamp(emp.last_login_time).strftime('%Y-%m-%d %H:%M:%S') if emp.last_login_time and emp.last_login_time > 0 else ''
             })

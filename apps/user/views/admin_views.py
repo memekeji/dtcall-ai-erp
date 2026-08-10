@@ -11,6 +11,7 @@ from ..models import Admin
 from apps.department.models import Department
 from ..models.permission import DepartmentGroup
 from ..forms import EmployeeForm
+from apps.user.utils.date_utils import format_legacy_date
 import logging
 import datetime
 
@@ -113,7 +114,7 @@ class AdminListAPIView(LoginRequiredMixin, View):
                 'position_name': item.position_name,
                 'type': item.type,
                 'status': item.status,
-                'entry_time': datetime.datetime.fromtimestamp(item.entry_time).strftime('%Y-%m-%d') if item.entry_time else '',
+                'entry_time': format_legacy_date(item.entry_time),
                 'role_names': role_names_str
             })
         

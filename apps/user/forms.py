@@ -3,9 +3,23 @@ from .models.admin import Admin
 from apps.department.models import Department
 from apps.user.models.position import Position
 from django.contrib.auth.models import Group
+from apps.user.utils.date_utils import date_to_legacy_date, legacy_date_to_date
 
 
 class EmployeeForm(forms.ModelForm):
+    entry_time = forms.DateField(
+        input_formats=['%Y-%m-%d', '%Y%m%d'],
+        widget=forms.DateInput(
+            format='%Y-%m-%d',
+            attrs={
+                'class': 'layui-input',
+                'placeholder': '请输入入职日期',
+                'autocomplete': 'off',
+            },
+        ),
+        label='入职日期',
+    )
+
     # 主部门选择
     did = forms.IntegerField(
         label="主部门",
@@ -88,11 +102,6 @@ class EmployeeForm(forms.ModelForm):
             'job_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入工号'}),
             'sip_account': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入SIP账号'}),
             'sip_password': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入SIP密码'}),
-            'entry_time': forms.NumberInput(
-                attrs={
-                    'class': 'layui-input',
-                    'placeholder': '请输入入职日期(YYYYMMDD格式)'}
-            ),
             'desc': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入员工备注信息', 'rows': 4, 'required': False})
         }
         labels = {
@@ -137,6 +146,10 @@ class EmployeeForm(forms.ModelForm):
 
         # 设置初始值
         if self.instance.pk:
+            entry_date = legacy_date_to_date(self.instance.entry_time)
+            if entry_date:
+                self.initial['entry_time'] = entry_date
+
             if hasattr(self.instance, 'secondary_departments'):
                 self.fields['secondary_departments'].initial = self.instance.secondary_departments.all(
                 )
@@ -155,34 +168,7 @@ class EmployeeForm(forms.ModelForm):
             from django.contrib.auth.hashers import make_password
             instance.pwd = make_password(self.cleaned_data['pwd'])
 
-        # 处理日期格式转换 - 修复entry_time字段处理
-        if self.cleaned_data.get('entry_time'):
-            if isinstance(self.cleaned_data['entry_time'], str):
-                from datetime import datetime
-                try:
-                    entry_date = datetime.strptime(
-                        self.cleaned_data['entry_time'], '%Y-%m-%d')
-                    instance.entry_time = int(entry_date.strftime('%Y%m%d'))
-                except ValueError:
-                    # 如果日期格式不正确，尝试直接转换为整数
-                    try:
-                        instance.entry_time = int(
-                            self.cleaned_data['entry_time'])
-                    except (ValueError, TypeError):
-                        # 如果转换失败，设置为0
-                        instance.entry_time = 0
-            elif hasattr(self.cleaned_data['entry_time'], 'strftime'):
-                instance.entry_time = int(
-                    self.cleaned_data['entry_time'].strftime('%Y%m%d'))
-            else:
-                # 直接使用整数值
-                try:
-                    instance.entry_time = int(self.cleaned_data['entry_time'])
-                except (ValueError, TypeError):
-                    instance.entry_time = 0
-        else:
-            # 如果没有提供entry_time，设置为0
-            instance.entry_time = 0
+        instance.entry_time = date_to_legacy_date(self.cleaned_data['entry_time'])
 
         # 更新position_name字段为对应Position模型的title
         if self.cleaned_data.get('position_id'):
@@ -212,6 +198,9 @@ class EmployeeForm(forms.ModelForm):
                 # 这里只是为了保持代码结构，实际功能需要根据项目需求调整
                 pass
         return instance
+
+    def clean_entry_time(self):
+        return date_to_legacy_date(self.cleaned_data['entry_time'])
 
     def clean_did(self):
         did = self.cleaned_data.get('did')
