@@ -5,6 +5,21 @@ var dossierSections = []string{
 	"ip_assets", "filings", "financing", "certificates", "digital_products", "evidence",
 }
 
+var dossierSectionFields = map[string][]string{
+	"contacts":         {"name", "position", "phone", "email", "type", "public_purpose", "verification_status", "confidence"},
+	"people":           {"name", "position"},
+	"shareholders":     {"name", "ownership_ratio", "subscribed_capital"},
+	"tenders":          {"project_name", "tender_date", "purchaser", "winning_bidder", "amount", "contact_name", "contact_phone"},
+	"jobs":             {"title", "salary", "education", "experience", "location", "status"},
+	"news":             {"title", "published_at", "sentiment", "risk_tag"},
+	"ip_assets":        {"asset_type", "name", "registration_number", "status"},
+	"filings":          {"website_name", "domain", "filing_number", "status"},
+	"financing":        {"round", "financing_date", "amount", "investor_name"},
+	"certificates":     {"name", "certificate_number", "valid_from", "valid_until", "status"},
+	"digital_products": {"product_type", "name", "public_url", "public_account", "status"},
+	"evidence":         {"field_name", "field_value", "evidence_snippet", "confidence", "is_current", "is_conflicting"},
+}
+
 func dossierSection(value string) bool {
 	for _, section := range dossierSections {
 		if value == section {
@@ -27,11 +42,8 @@ func dossierData(profile EnterpriseProfile, records []PublicRecord, section stri
 		if section != "" && section != name {
 			continue
 		}
-		data[name] = dossierPage(nil, pageForSection(section, name, page), limitForSection(section, name, limit))
+		data[name] = dossierPage(sectionRecords(records, name), pageForSection(section, name, page), limitForSection(section, name, limit))
 	}
-	// Go 的当前迁移已具备企业公开情报表。该字段是额外兼容信息，不替代
-	// Django 的标准分组字段，便于新版工作台展示实际已采集记录。
-	data["public_records"] = dossierPage(records, page, limit)
 	return data
 }
 
@@ -49,7 +61,59 @@ func limitForSection(selected, section string, limit int) int {
 	return 20
 }
 
-func dossierPage(records []PublicRecord, page, limit int) map[string]any {
+func sectionRecords(records []PublicRecord, section string) []map[string]any {
+	fields := dossierSectionFields[section]
+	items := make([]map[string]any, 0)
+	for _, record := range records {
+		if record.Category != section {
+			continue
+		}
+		item := map[string]any{
+			"source_key":        fieldValue(record.ExtraFields, "source_key"),
+			"source_record_key": fieldValue(record.ExtraFields, "source_record_key"),
+			"source_url":        fieldValue(record.ExtraFields, "source_url"),
+			"observed_at":       record.CreatedAt,
+		}
+		for _, field := range fields {
+			item[field] = fieldValue(record.ExtraFields, field)
+		}
+		applyRecordTitleFallback(item, section, record)
+		items = append(items, item)
+	}
+	return items
+}
+
+func fieldValue(fields map[string]any, name string) any {
+	if fields == nil {
+		return ""
+	}
+	if value, ok := fields[name]; ok {
+		return value
+	}
+	return ""
+}
+
+func applyRecordTitleFallback(item map[string]any, section string, record PublicRecord) {
+	if record.Title == "" {
+		return
+	}
+	field := "title"
+	switch section {
+	case "contacts", "people", "shareholders", "certificates", "digital_products":
+		field = "name"
+	case "tenders":
+		field = "project_name"
+	case "ip_assets":
+		field = "name"
+	case "evidence":
+		field = "field_value"
+	}
+	if value, ok := item[field].(string); !ok || value == "" {
+		item[field] = record.Title
+	}
+}
+
+func dossierPage(records []map[string]any, page, limit int) map[string]any {
 	if page < 1 {
 		page = 1
 	}
@@ -64,7 +128,7 @@ func dossierPage(records []PublicRecord, page, limit int) map[string]any {
 	if end > len(records) {
 		end = len(records)
 	}
-	items := make([]PublicRecord, end-start)
+	items := make([]map[string]any, end-start)
 	copy(items, records[start:end])
 	return map[string]any{"items": items, "page": page, "limit": limit, "count": len(records), "has_next": end < len(records)}
 }

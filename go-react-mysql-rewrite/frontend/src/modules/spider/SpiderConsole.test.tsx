@@ -9,7 +9,7 @@ describe("SpiderConsole", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path.includes("/action/")) status = "queued";
-      const data = path.includes("/dossier/customer/") ? { identity: { name: "华东制造", confidence: 1, marketing_eligible: true }, public_records: { count: 1, items: [] } }
+      const data = path.includes("/dossier/customer/") ? { identity: { name: "华东制造", confidence: 1, marketing_eligible: true }, contacts: { count: 1, items: [{ name: "王工", position: "采购负责人" }] } }
         : path.includes("/tasks/") ? [{ id: 1, name: "华东企业", target_description: "制造企业", target_count: 50, status, priority: 100 }]
         : path.includes("/profiles/") ? [{ id: 9, customer_id: 12, name: "华东制造", marketing_eligible: true, confidence: 1 }]
         : path.includes("/public-records/") ? [{ id: 4, profile_id: 9, category: "patent", title: "智能检测装置", record_date: "2026-01-01" }]
@@ -25,5 +25,6 @@ describe("SpiderConsole", () => {
     fireEvent.click(screen.getByRole("button", { name: "企业档案" }));
     fireEvent.click(await screen.findByRole("button", { name: "查看档案 华东制造" }));
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/spider/dossier/customer/12/"), expect.anything());
+    expect((await screen.findByText("联系人")).parentElement).toHaveTextContent("联系人1 条");
   });
 });
