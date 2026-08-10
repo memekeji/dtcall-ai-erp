@@ -97,6 +97,21 @@ func (s MySQLStore) MarkRead(ctx context.Context, userID, messageID int64) error
 	return err
 }
 
+func (s MySQLStore) MarkMessagesRead(ctx context.Context, userID int64, messageIDs []int64) error {
+	query := "UPDATE message_user_relation SET is_read=1,read_time=COALESCE(read_time,NOW(6)) WHERE user_id=?"
+	args := []any{userID}
+	if len(messageIDs) > 0 {
+		placeholders := make([]string, len(messageIDs))
+		for i, id := range messageIDs {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query += " AND message_id IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
 func (s MySQLStore) UnreadCount(ctx context.Context, userID int64) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM message_user_relation r JOIN message m ON m.id=r.message_id WHERE r.user_id=? AND r.is_read=0 AND m.is_active=1", userID).Scan(&count)

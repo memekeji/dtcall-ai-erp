@@ -272,6 +272,10 @@ type Store interface {
 	MarkConversationRead(context.Context, int64, int64) (int, error)
 }
 
+type BulkReadStore interface {
+	MarkMessagesRead(context.Context, int64, []int64) error
+}
+
 type Authorizer interface {
 	Require(string, http.Handler) http.Handler
 }

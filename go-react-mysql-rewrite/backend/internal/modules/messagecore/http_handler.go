@@ -24,6 +24,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /message/stats/", h.messageStats)
 	h.handle(mux, "GET /message/messages/", h.list)
 	h.handle(mux, "POST /message/messages/{id}/read/", h.markRead)
+	h.handle(mux, "POST /message/mark-read/", h.markMessagesRead)
 	h.handle(mux, "GET /message/unread-count/", h.unreadCount)
 	h.handle(mux, "GET /message/contacts/", h.contacts)
 	h.handle(mux, "GET /message/conversations/", h.listConversations)
@@ -681,6 +682,37 @@ func (h Handler) markRead(writer http.ResponseWriter, request *http.Request) {
 	if err := h.store.MarkRead(request.Context(), userID, messageID); err != nil {
 		writeJSON(writer, map[string]any{"code": 1, "msg": "消息标记失败"})
 		return
+	}
+	writeJSON(writer, map[string]any{"status": "success"})
+}
+
+func (h Handler) markMessagesRead(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	if !ok {
+		writeJSON(writer, map[string]any{"status": "error", "message": "登录已过期"})
+		return
+	}
+	var body struct {
+		MessageIDs []int64 `json:"message_ids"`
+	}
+	if request.Body != nil && request.ContentLength != 0 && json.NewDecoder(request.Body).Decode(&body) != nil {
+		writeJSON(writer, map[string]any{"status": "error", "message": "参数错误"})
+		return
+	}
+	if bulk, supportsBulk := h.store.(BulkReadStore); supportsBulk {
+		if err := bulk.MarkMessagesRead(request.Context(), userID, body.MessageIDs); err != nil {
+			writeJSON(writer, map[string]any{"status": "error", "message": "标记消息已读失败"})
+			return
+		}
+	} else {
+		for _, id := range body.MessageIDs {
+			if id > 0 {
+				if err := h.store.MarkRead(request.Context(), userID, id); err != nil {
+					writeJSON(writer, map[string]any{"status": "error", "message": "标记消息已读失败"})
+					return
+				}
+			}
+		}
 	}
 	writeJSON(writer, map[string]any{"status": "success"})
 }

@@ -56,6 +56,18 @@ func TestConversationWebSocketSendEvent(t *testing.T) {
 	}
 }
 
+func TestMarkMessagesReadRoute(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/message/mark-read/", strings.NewReader(`{"message_ids":[4,5]}`))
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"success"`) || store.readID != 5 {
+		t.Fatalf("批量已读失败: %d %s read=%d", rec.Code, rec.Body.String(), store.readID)
+	}
+}
+
 type fakeStore struct {
 	items                []Message
 	filter               Filter
