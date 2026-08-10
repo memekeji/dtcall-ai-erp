@@ -246,16 +246,50 @@ func (s MySQLStore) CreatePublicRecord(ctx context.Context, in PublicRecordInput
 	return PublicRecord{}, errors.New("公开记录创建失败")
 }
 
-func (s MySQLStore) DossierByCustomer(ctx context.Context, customerID int64) (EnterpriseProfile, []PublicRecord, error) {
+func (s MySQLStore) DossierByCustomer(ctx context.Context, customerID int64) (EnterpriseProfile, DossierRecords, error) {
 	profile, err := scanProfile(s.db.QueryRowContext(ctx, "SELECT "+profileFields+" FROM spider_enterprise_profile WHERE customer_id=?", customerID))
 	if err != nil {
 		return EnterpriseProfile{}, nil, err
 	}
-	records, err := s.ListPublicRecords(ctx, profile.ID)
+	records, err := s.ListDossierRecords(ctx, profile.ID, "")
 	if err != nil {
 		return EnterpriseProfile{}, nil, err
 	}
+	// Keep generic records collected by pre-detail-table deployments readable.
+	legacy, err := s.ListPublicRecords(ctx, profile.ID)
+	if err != nil {
+		return EnterpriseProfile{}, nil, err
+	}
+	for _, record := range legacy {
+		if !dossierSection(record.Category) || record.Category == "evidence" {
+			continue
+		}
+		fields := map[string]any{}
+		for _, field := range dossierSectionFields[record.Category] {
+			fields[field] = fieldValue(record.ExtraFields, field)
+		}
+		if titleField := dossierTitleField(record.Category); titleField != "" && fields[titleField] == nil {
+			fields[titleField] = record.Title
+		}
+		records[record.Category] = append(records[record.Category], DossierRecord{
+			ID: record.ID, ProfileID: record.ProfileID, Section: record.Category, SourceDocumentID: record.SourceDocumentID,
+			SourceKey: stringField(record.ExtraFields, "source_key"), SourceRecordKey: stringField(record.ExtraFields, "source_record_key"),
+			SourceURL: safeDossierURL(stringField(record.ExtraFields, "source_url")), ObservedAt: record.CreatedAt, Fields: fields,
+		})
+	}
 	return profile, records, nil
+}
+
+func dossierTitleField(section string) string {
+	switch section {
+	case "contacts", "people", "shareholders", "certificates", "digital_products", "ip_assets":
+		return "name"
+	case "tenders":
+		return "project_name"
+	case "evidence":
+		return "field_value"
+	}
+	return "title"
 }
 func (s MySQLStore) Resolve(ctx context.Context, input ResolutionInput, actor int64) (ResolutionResult, error) {
 	profiles, err := s.ListProfiles(ctx)

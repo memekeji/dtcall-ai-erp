@@ -116,6 +116,33 @@ type PublicRecordInput struct {
 	Content          string         `json:"content"`
 	ExtraFields      map[string]any `json:"extra_fields"`
 }
+
+// DossierRecord is the common API representation of a persisted enterprise
+// detail row. Each section keeps its own SQL table, while the API retains the
+// Django serializer's grouped response contract.
+type DossierRecord struct {
+	ID               int64          `json:"id"`
+	ProfileID        int64          `json:"profile_id"`
+	Section          string         `json:"section"`
+	SourceDocumentID int64          `json:"source_document_id,omitempty"`
+	SourceKey        string         `json:"source_key,omitempty"`
+	SourceRecordKey  string         `json:"source_record_key,omitempty"`
+	SourceURL        string         `json:"source_url,omitempty"`
+	ObservedAt       string         `json:"observed_at,omitempty"`
+	Fields           map[string]any `json:"fields"`
+}
+
+type DossierRecordInput struct {
+	ProfileID        int64          `json:"profile_id"`
+	Section          string         `json:"section"`
+	SourceDocumentID int64          `json:"source_document_id"`
+	SourceRecordKey  string         `json:"source_record_key"`
+	SourceURL        string         `json:"source_url"`
+	ObservedAt       string         `json:"observed_at"`
+	Fields           map[string]any `json:"fields"`
+}
+
+type DossierRecords map[string][]DossierRecord
 type ResolutionInput struct {
 	CustomerID        int64  `json:"customer_id"`
 	Name              string `json:"name"`
@@ -127,7 +154,7 @@ type ResolutionInput struct {
 }
 
 type DossierStore interface {
-	DossierByCustomer(context.Context, int64) (EnterpriseProfile, []PublicRecord, error)
+	DossierByCustomer(context.Context, int64) (EnterpriseProfile, DossierRecords, error)
 }
 type ResolutionResult struct {
 	Status       string             `json:"status"`
@@ -168,6 +195,10 @@ type Store interface {
 	ReviewAction(context.Context, int64, ReviewActionInput, int64) (ResolutionReview, error)
 	ListPublicRecords(context.Context, int64) ([]PublicRecord, error)
 	CreatePublicRecord(context.Context, PublicRecordInput) (PublicRecord, error)
+	ListDossierRecords(context.Context, int64, string) (DossierRecords, error)
+	CreateDossierRecord(context.Context, DossierRecordInput) (DossierRecord, error)
+	UpdateDossierRecord(context.Context, string, int64, DossierRecordInput) (DossierRecord, error)
+	DeleteDossierRecord(context.Context, string, int64) error
 }
 
 var transitions = map[string]map[string]bool{
@@ -340,4 +371,55 @@ func ValidPublicRecordInput(input PublicRecordInput) error {
 		return errors.New("企业公开记录参数不完整")
 	}
 	return nil
+}
+
+func ValidDossierRecordInput(input DossierRecordInput) error {
+	if input.ProfileID < 1 || !dossierSection(input.Section) || input.Section == "evidence" {
+		return errors.New("企业档案明细参数不完整")
+	}
+	definition, ok := dossierDefinitions[input.Section]
+	if !ok {
+		return errors.New("未知的企业档案明细分组")
+	}
+	if input.Fields == nil {
+		return errors.New("企业档案明细字段不能为空")
+	}
+	allowed := make(map[string]bool, len(definition.fields))
+	for _, field := range definition.fields {
+		allowed[field] = true
+	}
+	for field := range input.Fields {
+		if !allowed[field] {
+			return fmt.Errorf("未知的企业档案字段：%s", field)
+		}
+	}
+	if err := validRequiredDossierFields(input.Fields, definition.required); err != nil {
+		return err
+	}
+	if input.SourceDocumentID > 0 != (strings.TrimSpace(input.SourceRecordKey) != "") {
+		return errors.New("来源文档和来源记录标识必须同时提供")
+	}
+	if strings.TrimSpace(input.SourceURL) != "" {
+		parsed, err := url.Parse(input.SourceURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return errors.New("来源链接必须使用http或https协议")
+		}
+	}
+	if input.Section == "contacts" {
+		if strings.TrimSpace(input.SourceURL) == "" || strings.TrimSpace(stringField(input.Fields, "public_purpose")) == "" {
+			return errors.New("联系人必须提供公开来源和用途")
+		}
+		if strings.TrimSpace(stringField(input.Fields, "name")) == "" && strings.TrimSpace(stringField(input.Fields, "phone")) == "" && strings.TrimSpace(stringField(input.Fields, "email")) == "" {
+			return errors.New("联系人必须提供姓名、电话或邮箱")
+		}
+	}
+	return nil
+}
+
+func stringField(fields map[string]any, name string) string {
+	value, ok := fields[name]
+	if !ok || value == nil {
+		return ""
+	}
+	return fmt.Sprint(value)
 }

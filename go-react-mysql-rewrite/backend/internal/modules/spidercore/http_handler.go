@@ -38,6 +38,10 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /spider/api/reviews/{id}/action/", h.reviewAction)
 	mux.HandleFunc("GET /spider/api/public-records/", h.listPublicRecords)
 	mux.HandleFunc("POST /spider/api/public-records/", h.createPublicRecord)
+	mux.HandleFunc("GET /spider/api/dossier-records/", h.listDossierRecords)
+	mux.HandleFunc("POST /spider/api/dossier-records/", h.createDossierRecord)
+	mux.HandleFunc("PATCH /spider/api/dossier-records/{section}/{id}/", h.updateDossierRecord)
+	mux.HandleFunc("DELETE /spider/api/dossier-records/{section}/{id}/", h.deleteDossierRecord)
 	mux.HandleFunc("GET /spider/dossier/customer/{customer_id}/", h.dossier)
 	// Django-compatible acquisition routes are retained for old integrations.
 	mux.HandleFunc("GET /spider/{rest...}", h.legacyGet)
@@ -270,6 +274,61 @@ func (h Handler) createPublicRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 0, "公开记录已保存", value)
+}
+func (h Handler) listDossierRecords(w http.ResponseWriter, r *http.Request) {
+	profileID, err := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
+	section := strings.TrimSpace(r.URL.Query().Get("section"))
+	if err != nil || profileID < 1 || (section != "" && (!dossierSection(section) || section == "evidence")) {
+		reply(w, 1, "企业档案明细参数无效", nil)
+		return
+	}
+	values, err := h.store.ListDossierRecords(r.Context(), profileID, section)
+	if err != nil {
+		reply(w, 1, "获取企业档案明细失败", nil)
+		return
+	}
+	reply(w, 0, "", values)
+}
+func (h Handler) createDossierRecord(w http.ResponseWriter, r *http.Request) {
+	var input DossierRecordInput
+	if json.NewDecoder(r.Body).Decode(&input) != nil || ValidDossierRecordInput(input) != nil {
+		reply(w, 1, "企业档案明细参数无效", nil)
+		return
+	}
+	value, err := h.store.CreateDossierRecord(r.Context(), input)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	replyStatus(w, http.StatusCreated, 0, "企业档案明细已保存", value)
+}
+func (h Handler) updateDossierRecord(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	section := strings.TrimSpace(r.PathValue("section"))
+	var input DossierRecordInput
+	if !ok || !dossierSection(section) || section == "evidence" || json.NewDecoder(r.Body).Decode(&input) != nil {
+		reply(w, 1, "企业档案明细参数无效", nil)
+		return
+	}
+	value, err := h.store.UpdateDossierRecord(r.Context(), section, id, input)
+	if err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "企业档案明细已更新", value)
+}
+func (h Handler) deleteDossierRecord(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	section := strings.TrimSpace(r.PathValue("section"))
+	if !ok || !dossierSection(section) || section == "evidence" {
+		reply(w, 1, "企业档案明细参数无效", nil)
+		return
+	}
+	if err := h.store.DeleteDossierRecord(r.Context(), section, id); err != nil {
+		reply(w, 1, err.Error(), nil)
+		return
+	}
+	reply(w, 0, "企业档案明细已删除", map[string]any{"id": id, "section": section})
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	items, err := h.store.List(r.Context())

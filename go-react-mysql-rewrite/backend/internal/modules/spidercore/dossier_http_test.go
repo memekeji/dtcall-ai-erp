@@ -10,8 +10,8 @@ import (
 
 type dossierStore struct{ fakeStore }
 
-func (s *dossierStore) DossierByCustomer(_ context.Context, customerID int64) (EnterpriseProfile, []PublicRecord, error) {
-	return EnterpriseProfile{ID: 9, CustomerID: customerID, Name: "华东制造", Confidence: .9}, []PublicRecord{{ID: 4, ProfileID: 9, Title: "智能检测装置"}}, nil
+func (s *dossierStore) DossierByCustomer(_ context.Context, customerID int64) (EnterpriseProfile, DossierRecords, error) {
+	return EnterpriseProfile{ID: 9, CustomerID: customerID, Name: "华东制造", Confidence: .9}, DossierRecords{"contacts": {}}, nil
 }
 
 func TestDossierCustomerRouteReturnsProfileEnvelope(t *testing.T) {
@@ -19,7 +19,7 @@ func TestDossierCustomerRouteReturnsProfileEnvelope(t *testing.T) {
 	NewHandler(&dossierStore{}).Register(mux)
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/spider/dossier/customer/12/?section=contacts&page=1&limit=20", nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"customer_id":12`) || !strings.Contains(recorder.Body.String(), `"public_records"`) {
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"customer_id":12`) || !strings.Contains(recorder.Body.String(), `"contacts"`) {
 		t.Fatalf("dossier response: %d %s", recorder.Code, recorder.Body.String())
 	}
 

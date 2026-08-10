@@ -56,3 +56,15 @@ func TestValidPublicRecordInput(t *testing.T) {
 		t.Fatal("expected title validation error")
 	}
 }
+
+func TestValidDossierRecordInputRequiresSectionFields(t *testing.T) {
+	if err := ValidDossierRecordInput(DossierRecordInput{ProfileID: 2, Section: "tenders", Fields: map[string]any{}}); err == nil {
+		t.Fatal("tender must require project_name")
+	}
+	if err := ValidDossierRecordInput(DossierRecordInput{ProfileID: 2, Section: "contacts", SourceURL: "https://example.com/contact", Fields: map[string]any{"phone": "13800000000", "public_purpose": "公开商务联系"}}); err != nil {
+		t.Fatalf("valid public contact rejected: %v", err)
+	}
+	if err := ValidDossierRecordInput(DossierRecordInput{ProfileID: 2, Section: "tenders", Fields: map[string]any{"project_name": "升级项目", "unknown": "discard"}}); err == nil {
+		t.Fatal("unknown dossier field must be rejected")
+	}
+}

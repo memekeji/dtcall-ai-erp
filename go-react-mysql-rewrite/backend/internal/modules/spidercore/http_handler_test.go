@@ -52,6 +52,16 @@ func (s *fakeStore) ListPublicRecords(context.Context, int64) ([]PublicRecord, e
 func (s *fakeStore) CreatePublicRecord(_ context.Context, input PublicRecordInput) (PublicRecord, error) {
 	return PublicRecord{ID: 4, ProfileID: input.ProfileID, Category: input.Category, Title: input.Title}, nil
 }
+func (s *fakeStore) ListDossierRecords(context.Context, int64, string) (DossierRecords, error) {
+	return DossierRecords{}, nil
+}
+func (s *fakeStore) CreateDossierRecord(_ context.Context, input DossierRecordInput) (DossierRecord, error) {
+	return DossierRecord{ID: 5, ProfileID: input.ProfileID, Section: input.Section, Fields: input.Fields}, nil
+}
+func (s *fakeStore) UpdateDossierRecord(_ context.Context, section string, id int64, input DossierRecordInput) (DossierRecord, error) {
+	return DossierRecord{ID: id, ProfileID: input.ProfileID, Section: section, Fields: input.Fields}, nil
+}
+func (s *fakeStore) DeleteDossierRecord(context.Context, string, int64) error { return nil }
 
 func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 	mux := http.NewServeMux()
@@ -69,6 +79,8 @@ func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 		{http.MethodPost, "/spider/api/reviews/1/action/", `{"action":"approve"}`},
 		{http.MethodGet, "/spider/api/public-records/?profile_id=9", ""},
 		{http.MethodPost, "/spider/api/public-records/", `{"profile_id":9,"category":"patent","title":"智能检测装置"}`},
+		{http.MethodGet, "/spider/api/dossier-records/?profile_id=9&section=tenders", ""},
+		{http.MethodPost, "/spider/api/dossier-records/", `{"profile_id":9,"section":"tenders","fields":{"project_name":"智能检测项目"}}`},
 		{http.MethodGet, "/spider/", ""},
 	} {
 		recorder := httptest.NewRecorder()
@@ -81,7 +93,11 @@ func TestHandlerServesSpiderTaskLifecycle(t *testing.T) {
 			}
 			continue
 		}
-		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
+		wantStatus := http.StatusOK
+		if item.method == http.MethodPost && item.path == "/spider/api/dossier-records/" {
+			wantStatus = http.StatusCreated
+		}
+		if recorder.Code != wantStatus || !strings.Contains(recorder.Body.String(), `"code":0`) {
 			t.Fatalf("%s %s: %d %s", item.method, item.path, recorder.Code, recorder.Body.String())
 		}
 	}
