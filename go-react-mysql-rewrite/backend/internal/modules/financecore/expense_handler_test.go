@@ -47,3 +47,24 @@ func TestExpenseCRUD(t *testing.T) {
 		t.Fatal(r.Body.String())
 	}
 }
+
+func TestExpenseLegacyReimbursementRoutes(t *testing.T) {
+	s := &fakeStore{items: []Expense{{ID: 1, Code: "BX1", Cost: "10.00"}}}
+	m := http.NewServeMux()
+	NewHandler(s, WithUser(func(*http.Request) (int64, bool) { return 9, true })).Register(m)
+
+	response := httptest.NewRecorder()
+	m.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/finance/reimbursement/datalist/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "BX1") {
+		t.Fatalf("legacy list=%d %s", response.Code, response.Body.String())
+	}
+
+	form := url.Values{"id": {"1"}}
+	response = httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/finance/reimbursement/del/", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	m.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || s.deleted != 1 {
+		t.Fatalf("legacy delete=%d %s", response.Code, response.Body.String())
+	}
+}

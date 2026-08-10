@@ -12,6 +12,10 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /finance/expense/add/", h.save)
 	m.HandleFunc("POST /finance/expense/edit/{id}/", h.save)
 	m.HandleFunc("POST /finance/expense/del/{id}/", h.del)
+	m.HandleFunc("GET /finance/reimbursement/datalist/", h.list)
+	m.HandleFunc("POST /finance/reimbursement/add/", h.save)
+	m.HandleFunc("POST /finance/reimbursement/edit/{id}/", h.save)
+	m.HandleFunc("POST /finance/reimbursement/del/", h.del)
 	if h.documents != nil {
 		h.registerDocuments(m)
 	}
@@ -64,7 +68,11 @@ func (h Handler) save(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0})
 }
 func (h Handler) del(w http.ResponseWriter, r *http.Request) {
-	n, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id := r.PathValue("id")
+	if id == "" {
+		id = r.FormValue("id")
+	}
+	n, _ := strconv.ParseInt(id, 10, 64)
 	if h.s.Delete(r.Context(), n) != nil {
 		out(w, map[string]any{"code": 1})
 		return

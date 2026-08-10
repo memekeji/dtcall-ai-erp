@@ -13,12 +13,15 @@ func (h Handler) registerDocuments(m *http.ServeMux) {
 	m.HandleFunc("POST /finance/invoice/add/", h.invoiceSave)
 	m.HandleFunc("POST /finance/invoice/edit/{id}/", h.invoiceSave)
 	m.HandleFunc("POST /finance/invoice/del/{id}/", h.invoiceDelete)
+	m.HandleFunc("POST /finance/invoice/del/", h.invoiceDelete)
 	m.HandleFunc("GET /finance/income/datalist/", h.incomeList)
 	m.HandleFunc("POST /finance/income/add/", h.incomeCreate)
 	m.HandleFunc("POST /finance/income/del/{id}/", h.incomeDelete)
+	m.HandleFunc("POST /finance/income/del/", h.incomeDelete)
 	m.HandleFunc("GET /finance/payment/datalist/", h.paymentList)
 	m.HandleFunc("POST /finance/payment/add/", h.paymentCreate)
 	m.HandleFunc("POST /finance/payment/del/{id}/", h.paymentDelete)
+	m.HandleFunc("POST /finance/payment/del/", h.paymentDelete)
 }
 
 func (h Handler) invoiceList(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +109,11 @@ func (h Handler) paymentDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) documentDelete(w http.ResponseWriter, r *http.Request, deleteFn func(context.Context, int64) error, noun string) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	rawID := r.PathValue("id")
+	if rawID == "" {
+		rawID = r.FormValue("id")
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id < 1 || deleteFn(r.Context(), id) != nil {
 		out(w, map[string]any{"code": 1, "msg": noun + "不存在或无法删除"})
 		return

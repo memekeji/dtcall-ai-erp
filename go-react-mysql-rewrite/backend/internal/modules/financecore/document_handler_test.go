@@ -11,9 +11,12 @@ import (
 
 type documentFakeStore struct {
 	fakeStore
-	invoices []Invoice
-	income   IncomeInput
-	payment  PaymentInput
+	invoices       []Invoice
+	income         IncomeInput
+	payment        PaymentInput
+	deletedInvoice int64
+	deletedIncome  int64
+	deletedPayment int64
 }
 
 func (s *documentFakeStore) ListInvoices(context.Context, string) ([]Invoice, int, error) {
@@ -25,7 +28,10 @@ func (s *documentFakeStore) CreateInvoice(_ context.Context, input InvoiceInput)
 	return item, nil
 }
 func (s *documentFakeStore) UpdateInvoice(context.Context, int64, InvoiceInput) error { return nil }
-func (s *documentFakeStore) DeleteInvoice(context.Context, int64) error               { return nil }
+func (s *documentFakeStore) DeleteInvoice(_ context.Context, id int64) error {
+	s.deletedInvoice = id
+	return nil
+}
 func (s *documentFakeStore) ListIncomes(context.Context, string) ([]Income, int, error) {
 	return nil, 0, nil
 }
@@ -33,7 +39,10 @@ func (s *documentFakeStore) CreateIncome(_ context.Context, input IncomeInput) (
 	s.income = input
 	return Income{ID: 4, InvoiceID: input.InvoiceID, Amount: input.Amount}, nil
 }
-func (s *documentFakeStore) DeleteIncome(context.Context, int64) error { return nil }
+func (s *documentFakeStore) DeleteIncome(_ context.Context, id int64) error {
+	s.deletedIncome = id
+	return nil
+}
 func (s *documentFakeStore) ListPayments(context.Context, string) ([]Payment, int, error) {
 	return nil, 0, nil
 }
@@ -41,7 +50,10 @@ func (s *documentFakeStore) CreatePayment(_ context.Context, input PaymentInput)
 	s.payment = input
 	return Payment{ID: 5, Amount: input.Amount}, nil
 }
-func (s *documentFakeStore) DeletePayment(context.Context, int64) error { return nil }
+func (s *documentFakeStore) DeletePayment(_ context.Context, id int64) error {
+	s.deletedPayment = id
+	return nil
+}
 
 func TestFinanceDocumentsCreateAndIncomeLinkage(t *testing.T) {
 	store := &documentFakeStore{invoices: []Invoice{{ID: 1, Code: "FP-001", Amount: "100.00"}}}
@@ -83,5 +95,28 @@ func TestFinanceDocumentsRejectInvalidAmounts(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if !strings.Contains(response.Body.String(), "付款金额必须大于0") {
 		t.Fatalf("payment validation=%s", response.Body.String())
+	}
+}
+
+func TestFinanceDocumentDeleteUsesLegacyFormID(t *testing.T) {
+	store := &documentFakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	for _, item := range []struct {
+		path string
+		got  *int64
+	}{
+		{path: "/finance/invoice/del/", got: &store.deletedInvoice},
+		{path: "/finance/income/del/", got: &store.deletedIncome},
+		{path: "/finance/payment/del/", got: &store.deletedPayment},
+	} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, item.path, strings.NewReader(url.Values{"id": {"8"}}.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || *item.got != 8 {
+			t.Fatalf("legacy delete %s=%d %s", item.path, response.Code, response.Body.String())
+		}
 	}
 }
