@@ -24,15 +24,15 @@ type InventoryRiskRow struct {
 }
 
 type InventoryValueRow struct {
-	ItemCode         string  `json:"item_code"`
-	ItemName         string  `json:"item_name"`
-	TotalQuantity    float64 `json:"total_qty"`
+	ItemCode          string  `json:"item_code"`
+	ItemName          string  `json:"item_name"`
+	TotalQuantity     float64 `json:"total_qty"`
 	AvailableQuantity float64 `json:"avail_qty"`
-	StandardCost     float64 `json:"standard_cost"`
-	ItemValue        float64 `json:"item_value"`
-	CumulativePct    float64 `json:"cumulative_pct"`
-	ABCClass         string  `json:"abc_class"`
-	DeadStock        bool    `json:"is_dead_stock"`
+	StandardCost      float64 `json:"standard_cost"`
+	ItemValue         float64 `json:"item_value"`
+	CumulativePct     float64 `json:"cumulative_pct"`
+	ABCClass          string  `json:"abc_class"`
+	DeadStock         bool    `json:"is_dead_stock"`
 }
 
 type InventoryAnalysisResult struct {
@@ -66,9 +66,15 @@ func BuildInventoryAnalysis(items []InventoryItemSnapshot, moved map[string]bool
 			level, status = "medium", "接近再订货点"
 		}
 		gap := item.SafetyStock - item.AvailableQuantity
-		if gap < 0 { gap = 0 }
+		if gap < 0 {
+			gap = 0
+		}
 		result.RiskRows = append(result.RiskRows, InventoryRiskRow{ItemCode: item.Code, ItemName: item.Name, TotalQuantity: item.TotalQuantity, AvailableQuantity: item.AvailableQuantity, SafetyStock: item.SafetyStock, ReorderPoint: item.ReorderPoint, RiskLevel: level, Status: status, CoverageGap: gap})
-		if level == "high" { result.HighRiskCount++ } else if level == "medium" { result.MediumRiskCount++ }
+		if level == "high" {
+			result.HighRiskCount++
+		} else if level == "medium" {
+			result.MediumRiskCount++
+		}
 	}
 	result.ValueRows = make([]InventoryValueRow, 0, len(sorted))
 	for _, item := range sorted {
@@ -81,30 +87,68 @@ func BuildInventoryAnalysis(items []InventoryItemSnapshot, moved map[string]bool
 	for i := range result.ValueRows {
 		cumulative += result.ValueRows[i].ItemValue
 		pct := 0.0
-		if result.TotalValue > 0 { pct = cumulative / result.TotalValue * 100 }
+		if result.TotalValue > 0 {
+			pct = cumulative / result.TotalValue * 100
+		}
 		result.ValueRows[i].CumulativePct = floatRound(pct, 1)
-		switch { case pct <= 70: result.ValueRows[i].ABCClass = "A"; result.ClassACount++; case pct <= 90: result.ValueRows[i].ABCClass = "B"; result.ClassBCount++; default: result.ValueRows[i].ABCClass = "C"; result.ClassCCount++ }
-		if result.ValueRows[i].DeadStock { result.DeadStockCount++; result.DeadStockValue += result.ValueRows[i].ItemValue }
-		if result.ValueRows[i].AvailableQuantity <= 0 || result.ValueRows[i].AvailableQuantity <= itemSafety(sorted, result.ValueRows[i].ItemCode) { result.SafetyBreachCount++ }
+		switch {
+		case pct <= 70:
+			result.ValueRows[i].ABCClass = "A"
+			result.ClassACount++
+		case pct <= 90:
+			result.ValueRows[i].ABCClass = "B"
+			result.ClassBCount++
+		default:
+			result.ValueRows[i].ABCClass = "C"
+			result.ClassCCount++
+		}
+		if result.ValueRows[i].DeadStock {
+			result.DeadStockCount++
+			result.DeadStockValue += result.ValueRows[i].ItemValue
+		}
+		if result.ValueRows[i].AvailableQuantity <= 0 || result.ValueRows[i].AvailableQuantity <= itemSafety(sorted, result.ValueRows[i].ItemCode) {
+			result.SafetyBreachCount++
+		}
 	}
 	return result
 }
 
-func itemSafety(items []InventoryItemSnapshot, code string) float64 { for _, item := range items { if item.Code == code { return item.SafetyStock } }; return 0 }
-func floatRound(v float64, digits int) float64 { p := 1.0; for i := 0; i < digits; i++ { p *= 10 }; return float64(int(v*p+0.5)) / p }
+func itemSafety(items []InventoryItemSnapshot, code string) float64 {
+	for _, item := range items {
+		if item.Code == code {
+			return item.SafetyStock
+		}
+	}
+	return 0
+}
+func floatRound(v float64, digits int) float64 {
+	p := 1.0
+	for i := 0; i < digits; i++ {
+		p *= 10
+	}
+	return float64(int(v*p+0.5)) / p
+}
 
 func (s MySQLStore) InventoryAnalysis(ctx context.Context) (InventoryAnalysisResult, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT i.code,i.name,COALESCE(SUM(v.quantity),0),COALESCE(SUM(v.available_quantity),0),COALESCE(i.safety_stock,0),COALESCE(i.reorder_point,0),COALESCE(i.standard_cost,0),EXISTS(SELECT 1 FROM inventory_stock_transaction t WHERE t.item_id=i.id AND t.create_time>=DATE_SUB(NOW(),INTERVAL 90 DAY)) FROM inventory_item i LEFT JOIN inventory_inventory v ON v.item_id=i.id GROUP BY i.id,i.code,i.name,i.safety_stock,i.reorder_point,i.standard_cost ORDER BY i.code`)
-	if err != nil { return InventoryAnalysisResult{}, err }
+	if err != nil {
+		return InventoryAnalysisResult{}, err
+	}
 	defer rows.Close()
 	items := []InventoryItemSnapshot{}
 	moved := map[string]bool{}
 	for rows.Next() {
-		var item InventoryItemSnapshot; var wasMoved bool
-		if err := rows.Scan(&item.Code, &item.Name, &item.TotalQuantity, &item.AvailableQuantity, &item.SafetyStock, &item.ReorderPoint, &item.StandardCost, &wasMoved); err != nil { return InventoryAnalysisResult{}, err }
-		items = append(items, item); moved[item.Code] = wasMoved
+		var item InventoryItemSnapshot
+		var wasMoved bool
+		if err := rows.Scan(&item.Code, &item.Name, &item.TotalQuantity, &item.AvailableQuantity, &item.SafetyStock, &item.ReorderPoint, &item.StandardCost, &wasMoved); err != nil {
+			return InventoryAnalysisResult{}, err
+		}
+		items = append(items, item)
+		moved[item.Code] = wasMoved
 	}
-	if err := rows.Err(); err != nil { return InventoryAnalysisResult{}, err }
+	if err := rows.Err(); err != nil {
+		return InventoryAnalysisResult{}, err
+	}
 	return BuildInventoryAnalysis(items, moved), nil
 }
 
