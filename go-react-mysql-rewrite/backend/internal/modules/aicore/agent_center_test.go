@@ -10,6 +10,10 @@ import (
 
 type agentCenterStore struct{ MySQLStore }
 
+func (agentCenterStore) ListModelConfigs(context.Context) ([]ModelConfig, error) {
+	return []ModelConfig{}, nil
+}
+
 func (agentCenterStore) ListAgentOperations(context.Context, int64, string) ([]AgentOperation, error) {
 	return []AgentOperation{}, nil
 }

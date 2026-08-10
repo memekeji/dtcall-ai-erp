@@ -139,5 +139,19 @@ func (h Handler) auditLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) modelList(w http.ResponseWriter, r *http.Request) {
-	reply(w, nil, "", map[string]any{"status": "success", "models": []any{}})
+	configs, err := h.store.ListModelConfigs(r.Context())
+	if err != nil {
+		reply(w, err, "获取模型列表失败", nil)
+		return
+	}
+	models := make([]map[string]any, 0)
+	for _, config := range configs {
+		if !config.IsActive {
+			continue
+		}
+		for _, name := range config.ModelNames {
+			models = append(models, map[string]any{"id": config.ID, "name": config.Name, "model_name": name, "api_base": config.APIBase, "is_default": config.IsDefault})
+		}
+	}
+	reply(w, nil, "", map[string]any{"status": "success", "models": models})
 }

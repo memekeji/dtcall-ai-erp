@@ -13,6 +13,15 @@ func (h Handler) registerEnhancedWorkflow(mux *http.ServeMux) {
 
 func (h Handler) workflowRouter(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/ai/workflow/")
+	parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
+	if len(parts) > 0 && (parts[0] == "nodes" || parts[0] == "list" || parts[0] == "create" || parts[0] == "detail" || parts[0] == "html" || parts[0] == "designer") {
+		h.legacyWorkflowRoute(w, r, parts)
+		return
+	}
+	if len(parts) == 2 && (parts[1] == "delete" || parts[1] == "update" || parts[1] == "run" || parts[1] == "publish") {
+		h.legacyWorkflowRoute(w, r, parts)
+		return
+	}
 	switch {
 	case strings.HasPrefix(path, "interaction/"):
 		h.workflowInteractionRouter(w, r)
@@ -24,7 +33,6 @@ func (h Handler) workflowRouter(w http.ResponseWriter, r *http.Request) {
 		h.workflowCheckpointRouter(w, r)
 		return
 	}
-	parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
 	if len(parts) != 2 {
 		http.NotFound(w, r)
 		return
