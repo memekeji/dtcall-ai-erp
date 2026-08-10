@@ -68,6 +68,16 @@ func TestMarkMessagesReadRoute(t *testing.T) {
 	}
 }
 
+func TestMessageAIAnalysisRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{analysis: MessageAIAnalysis{Summary: "审批提醒", SuggestedReplies: []string{"马上处理"}, Cached: true}}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/message/ai/analyze/3/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"summary":"审批提醒"`) || !strings.Contains(rec.Body.String(), `"cached":true`) {
+		t.Fatalf("消息AI分析失败: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 type fakeStore struct {
 	items                []Message
 	filter               Filter
@@ -88,6 +98,7 @@ type fakeStore struct {
 	contactUser          int64
 	contactKeyword       string
 	contactLimit         int
+	analysis             MessageAIAnalysis
 }
 
 func (s *fakeStore) ListCategories(_ context.Context, _ string, _, _ int) ([]MessageCategory, int, error) {
@@ -117,6 +128,12 @@ func (s *fakeStore) ShareContent(_ context.Context, _ int64, module, _, _ string
 }
 func (s *fakeStore) CardAction(_ context.Context, _ int64, input CardActionInput) (map[string]any, error) {
 	return map[string]any{"success": true, "url": "/" + input.Module + "/detail/" + strconv.FormatInt(input.ItemID, 10) + "/"}, nil
+}
+func (s *fakeStore) AnalyzeMessage(_ context.Context, _ int64, _ int64, _ bool) (MessageAIAnalysis, error) {
+	if s.analysis.Summary == "" {
+		return MessageAIAnalysis{Summary: "消息摘要", SuggestedReplies: []string{"收到"}}, nil
+	}
+	return s.analysis, nil
 }
 
 type conversationStreamRecorder struct {

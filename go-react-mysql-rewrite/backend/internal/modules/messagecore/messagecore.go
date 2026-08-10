@@ -276,6 +276,16 @@ type BulkReadStore interface {
 	MarkMessagesRead(context.Context, int64, []int64) error
 }
 
+type MessageAIAnalysis struct {
+	Summary          string   `json:"summary"`
+	SuggestedReplies []string `json:"suggested_replies"`
+	Cached           bool     `json:"cached"`
+}
+
+type MessageAIStore interface {
+	AnalyzeMessage(context.Context, int64, int64, bool) (MessageAIAnalysis, error)
+}
+
 type Authorizer interface {
 	Require(string, http.Handler) http.Handler
 }

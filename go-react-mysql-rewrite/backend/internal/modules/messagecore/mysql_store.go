@@ -13,6 +13,13 @@ import (
 type MySQLStore struct{ db *sql.DB }
 
 func NewMySQLStore(db *sql.DB) MySQLStore { return MySQLStore{db: db} }
+func jsonValue(value any) []byte {
+	data, _ := json.Marshal(value)
+	if len(data) == 0 {
+		return []byte(`{}`)
+	}
+	return data
+}
 
 func (s MySQLStore) ListContacts(ctx context.Context, userID int64, keyword string, limit int) ([]Contact, error) {
 	if limit < 1 {
@@ -110,6 +117,42 @@ func (s MySQLStore) MarkMessagesRead(ctx context.Context, userID int64, messageI
 	}
 	_, err := s.db.ExecContext(ctx, query, args...)
 	return err
+}
+
+func (s MySQLStore) AnalyzeMessage(ctx context.Context, userID, messageID int64, forceRefresh bool) (MessageAIAnalysis, error) {
+	var title, content, summary string
+	var rawReplies []byte
+	err := s.db.QueryRowContext(ctx, `SELECT m.title,m.content,COALESCE(m.ai_summary,''),COALESCE(m.ai_suggested_replies,JSON_ARRAY()) FROM message m JOIN message_user_relation r ON r.message_id=m.id WHERE m.id=? AND (m.sender_id=? OR r.user_id=?) LIMIT 1`, messageID, userID, userID).Scan(&title, &content, &summary, &rawReplies)
+	if err != nil {
+		return MessageAIAnalysis{}, err
+	}
+	result := MessageAIAnalysis{Summary: summary}
+	_ = json.Unmarshal(rawReplies, &result.SuggestedReplies)
+	if !forceRefresh && (result.Summary != "" || len(result.SuggestedReplies) > 0) {
+		result.Cached = true
+		return result, nil
+	}
+	if len([]rune(strings.TrimSpace(content))) < 50 {
+		return MessageAIAnalysis{}, fmt.Errorf("消息过短，无需AI分析")
+	}
+	result.Summary = messageSummary(title, content)
+	result.SuggestedReplies = []string{"收到，我会尽快处理。", "好的，已了解相关情况。", "谢谢提醒，我将跟进处理进度。"}
+	if _, err = s.db.ExecContext(ctx, `UPDATE message SET ai_summary=?,ai_suggested_replies=? WHERE id=?`, result.Summary, jsonValue(result.SuggestedReplies), messageID); err != nil {
+		return MessageAIAnalysis{}, err
+	}
+	return result, nil
+}
+
+func messageSummary(title, content string) string {
+	text := strings.TrimSpace(content)
+	runes := []rune(text)
+	if len(runes) > 50 {
+		text = string(runes[:50]) + "..."
+	}
+	if title == "" {
+		return text
+	}
+	return strings.TrimSpace(title) + "：" + text
 }
 
 func (s MySQLStore) UnreadCount(ctx context.Context, userID int64) (int, error) {

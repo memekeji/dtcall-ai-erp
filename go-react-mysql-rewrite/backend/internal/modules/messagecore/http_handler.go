@@ -25,6 +25,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /message/messages/", h.list)
 	h.handle(mux, "POST /message/messages/{id}/read/", h.markRead)
 	h.handle(mux, "POST /message/mark-read/", h.markMessagesRead)
+	h.handle(mux, "POST /message/ai/analyze/{id}/", h.analyzeMessage)
 	h.handle(mux, "GET /message/unread-count/", h.unreadCount)
 	h.handle(mux, "GET /message/contacts/", h.contacts)
 	h.handle(mux, "GET /message/conversations/", h.listConversations)
@@ -715,6 +716,41 @@ func (h Handler) markMessagesRead(writer http.ResponseWriter, request *http.Requ
 		}
 	}
 	writeJSON(writer, map[string]any{"status": "success"})
+}
+
+func (h Handler) analyzeMessage(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	messageID, parseErr := strconv.ParseInt(request.PathValue("id"), 10, 64)
+	valid := parseErr == nil && messageID > 0
+	if !ok {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "登录已过期"})
+		return
+	}
+	if !valid {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息不存在"})
+		return
+	}
+	store, supported := h.store.(MessageAIStore)
+	if !supported {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "消息AI分析功能不可用"})
+		return
+	}
+	forceRefresh := strings.EqualFold(request.URL.Query().Get("force_refresh"), "true")
+	if request.Body != nil && request.ContentLength != 0 {
+		var body struct {
+			ForceRefresh bool `json:"force_refresh"`
+		}
+		if json.NewDecoder(request.Body).Decode(&body) == nil {
+			forceRefresh = forceRefresh || body.ForceRefresh
+		}
+	}
+	analysis, err := store.AnalyzeMessage(request.Context(), userID, messageID, forceRefresh)
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": err.Error()})
+		return
+	}
+	data := map[string]any{"scenario": "message_assistant", "summary": analysis.Summary, "suggested_replies": analysis.SuggestedReplies, "suggestions": analysis.SuggestedReplies, "risk_level": "low", "risk_points": []any{}, "recommended_action": "review", "confidence": 0.5, "source_refs": []map[string]any{{"type": "message", "id": messageID}}, "cached": analysis.Cached}
+	writeJSON(writer, map[string]any{"code": 0, "msg": "分析完成", "data": data})
 }
 
 func (h Handler) unreadCount(writer http.ResponseWriter, request *http.Request) {
