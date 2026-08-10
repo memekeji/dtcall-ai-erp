@@ -113,6 +113,15 @@ func (h Handler) sourceSync(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "供应链来源已同步", result)
 }
 func (h Handler) inventoryAnalysis(w http.ResponseWriter, r *http.Request) {
+	if store, ok := h.store.(InventoryAnalysisStore); ok {
+		data, err := store.InventoryAnalysis(r.Context())
+		if err != nil {
+			reply(w, 1, "库存分析失败", nil)
+			return
+		}
+		reply(w, 0, "success", data)
+		return
+	}
 	data, err := h.store.Dashboard(r.Context())
 	if err != nil {
 		reply(w, 1, "库存分析失败", nil)
