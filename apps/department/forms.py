@@ -1,6 +1,6 @@
 from django import forms
 from django.forms import ValidationError
-from .models import Department
+from .models import Department, normalize_department_name
 from apps.user.models import Admin
 
 
@@ -94,6 +94,30 @@ class DepartmentForm(forms.ModelForm):
             except (ValueError, TypeError):
                 return None
         return None  # 0或空表示无上级部门
+
+    def clean_name(self):
+        name = str(self.cleaned_data.get('name') or '').strip()
+        if not name:
+            raise ValidationError('请输入部门名称')
+        return name
+
+    def clean(self):
+        cleaned_data = super().clean()
+        name = cleaned_data.get('name')
+        if not name:
+            return cleaned_data
+
+        pid = cleaned_data.get('pid') or 0
+        normalized_name = normalize_department_name(name)
+        duplicate_departments = Department.objects.filter(pid=pid)
+        if self.instance.pk:
+            duplicate_departments = duplicate_departments.exclude(pk=self.instance.pk)
+        if duplicate_departments.filter(normalized_name=normalized_name).exists() or any(
+            normalize_department_name(department.name) == normalized_name
+            for department in duplicate_departments.filter(normalized_name__isnull=True).only('name')
+        ):
+            self.add_error('name', '同一上级部门下已存在同名部门')
+        return cleaned_data
 
     def clean_leader_ids(self):
         # 处理leader_ids字段，将字符串ID转换为Admin对象列表
