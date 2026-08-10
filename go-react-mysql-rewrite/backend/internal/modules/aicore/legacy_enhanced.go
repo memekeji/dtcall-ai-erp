@@ -77,6 +77,7 @@ func (h Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	apiKeyState.Lock()
 	apiKeyState.items[keyID] = item
 	apiKeyState.Unlock()
+	h.writeWorkflowAudit(r, "create_api_key", "api_key", keyID, map[string]any{})
 	result := map[string]any{"status": "success", "key_id": keyID, "key_value": keyValue, "expires_at": nil}
 	if item.ExpiresAt != nil {
 		result["expires_at"] = item.ExpiresAt.Format(time.RFC3339)
@@ -97,6 +98,7 @@ func (h Handler) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		reply(w, reqError("API密钥不存在"), "", nil)
 		return
 	}
+	h.writeWorkflowAudit(r, "revoke_api_key", "api_key", keyID, map[string]any{})
 	reply(w, nil, "", map[string]any{"status": "success"})
 }
 
@@ -127,7 +129,13 @@ func (h Handler) auditLogs(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 100
 	}
-	reply(w, nil, "", map[string]any{"status": "success", "logs": []any{}})
+	store, ok := h.store.(WorkflowAuditStore)
+	if !ok || h.actor(r) == 0 {
+		reply(w, nil, "", map[string]any{"status": "success", "logs": []any{}})
+		return
+	}
+	items, err := store.ListWorkflowAuditLogs(r.Context(), h.actor(r), strings.TrimSpace(r.URL.Query().Get("resource_type")), strings.TrimSpace(r.URL.Query().Get("resource_id")), limit)
+	reply(w, err, "查询审计日志失败", map[string]any{"status": "success", "logs": items})
 }
 
 func (h Handler) modelList(w http.ResponseWriter, r *http.Request) {

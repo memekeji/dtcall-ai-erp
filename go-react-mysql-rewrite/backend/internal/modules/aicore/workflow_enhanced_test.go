@@ -20,6 +20,10 @@ func (agentCenterStore) ListExecutions(context.Context, string) ([]Execution, er
 func (agentCenterStore) ActionExecution(context.Context, string, string) (Execution, error) {
 	return Execution{ID: "exec-1", WorkflowID: "flow-1", Status: ExecutionCompleted}, nil
 }
+func (agentCenterStore) CreateWorkflowAuditLog(context.Context, WorkflowAuditLog) error { return nil }
+func (agentCenterStore) ListWorkflowAuditLogs(context.Context, int64, string, string, int) ([]WorkflowAuditLog, error) {
+	return []WorkflowAuditLog{}, nil
+}
 
 type workflowPermissionTestStore struct {
 	agentCenterStore

@@ -268,6 +268,52 @@ func (s MySQLStore) ListWorkflowVariables(ctx context.Context, workflowID string
 	}
 	return items, rows.Err()
 }
+
+func (s MySQLStore) CreateWorkflowAuditLog(ctx context.Context, item WorkflowAuditLog) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_workflow_audit_log(user_id,operation_type,resource_type,resource_id,details,ip_address) VALUES(?,?,?,?,?,?)`, nullableID(item.UserID), item.OperationType, item.ResourceType, item.ResourceID, jsonValue(item.Details), nullableString(item.IPAddress))
+	return err
+}
+
+func (s MySQLStore) ListWorkflowAuditLogs(ctx context.Context, userID int64, resourceType, resourceID string, limit int) ([]WorkflowAuditLog, error) {
+	if limit < 1 || limit > 500 {
+		limit = 100
+	}
+	query := `SELECT id,COALESCE(user_id,0),operation_type,resource_type,resource_id,details,COALESCE(ip_address,''),DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s') FROM ai_workflow_audit_log WHERE 1=1`
+	args := make([]any, 0, 3)
+	if userID > 0 {
+		query += ` AND user_id=?`
+		args = append(args, userID)
+	}
+	if strings.TrimSpace(resourceType) != "" {
+		query += ` AND resource_type=?`
+		args = append(args, resourceType)
+	}
+	if strings.TrimSpace(resourceID) != "" {
+		query += ` AND resource_id=?`
+		args = append(args, resourceID)
+	}
+	query += ` ORDER BY created_at DESC,id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]WorkflowAuditLog, 0)
+	for rows.Next() {
+		var item WorkflowAuditLog
+		var raw []byte
+		if err := rows.Scan(&item.ID, &item.UserID, &item.OperationType, &item.ResourceType, &item.ResourceID, &raw, &item.IPAddress, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(raw, &item.Details)
+		if item.Details == nil {
+			item.Details = map[string]any{}
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
 func (s MySQLStore) DeleteWorkflow(ctx context.Context, id string) error {
 	r, e := s.db.ExecContext(ctx, "DELETE FROM ai_workflow WHERE id=?", id)
 	if e != nil {

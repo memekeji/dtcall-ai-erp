@@ -238,6 +238,7 @@ func (h Handler) grantWorkflowPermission(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	item, e := permissionStore.UpsertWorkflowPermission(r.Context(), r.PathValue("id"), body.UserID, body.Role, h.actor(r))
+	h.writeWorkflowAudit(r, "grant_permission", "workflow", r.PathValue("id"), map[string]any{"target_user": body.UserID, "role": body.Role})
 	reply(w, e, "授予权限失败", map[string]any{"status": "success", "user_id": item.UserID, "role": item.Role})
 }
 func (h Handler) revokeWorkflowPermission(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +253,16 @@ func (h Handler) revokeWorkflowPermission(w http.ResponseWriter, r *http.Request
 		return
 	}
 	err := permissionStore.DeleteWorkflowPermission(r.Context(), r.PathValue("id"), id)
+	h.writeWorkflowAudit(r, "revoke_permission", "workflow", r.PathValue("id"), map[string]any{"target_user": id})
 	reply(w, err, "撤销权限失败", map[string]any{"status": "success", "user_id": id})
+}
+
+func (h Handler) writeWorkflowAudit(r *http.Request, operation, resourceType, resourceID string, details map[string]any) {
+	store, ok := h.store.(WorkflowAuditStore)
+	if !ok {
+		return
+	}
+	_ = store.CreateWorkflowAuditLog(r.Context(), WorkflowAuditLog{UserID: h.actor(r), OperationType: operation, ResourceType: resourceType, ResourceID: resourceID, Details: details, IPAddress: r.RemoteAddr})
 }
 
 func validWorkflowRole(role string) bool {

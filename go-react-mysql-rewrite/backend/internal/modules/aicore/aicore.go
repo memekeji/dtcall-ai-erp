@@ -86,6 +86,22 @@ type WorkflowVariable struct {
 type WorkflowVariableStore interface {
 	ListWorkflowVariables(context.Context, string) ([]WorkflowVariable, error)
 }
+
+type WorkflowAuditLog struct {
+	ID            int64          `json:"id"`
+	UserID        int64          `json:"user_id,omitempty"`
+	OperationType string         `json:"operation_type"`
+	ResourceType  string         `json:"resource_type"`
+	ResourceID    string         `json:"resource_id"`
+	Details       map[string]any `json:"details"`
+	IPAddress     string         `json:"ip_address,omitempty"`
+	CreatedAt     string         `json:"created_at"`
+}
+
+type WorkflowAuditStore interface {
+	CreateWorkflowAuditLog(context.Context, WorkflowAuditLog) error
+	ListWorkflowAuditLogs(context.Context, int64, string, string, int) ([]WorkflowAuditLog, error)
+}
 type WorkflowNode struct {
 	ID         string         `json:"id"`
 	WorkflowID string         `json:"workflow_id"`
