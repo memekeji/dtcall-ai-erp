@@ -122,7 +122,7 @@ func (s MySQLStore) MarkMessagesRead(ctx context.Context, userID int64, messageI
 func (s MySQLStore) AnalyzeMessage(ctx context.Context, userID, messageID int64, forceRefresh bool) (MessageAIAnalysis, error) {
 	var title, content, summary string
 	var rawReplies []byte
-	err := s.db.QueryRowContext(ctx, `SELECT m.title,m.content,COALESCE(m.ai_summary,''),COALESCE(m.ai_suggested_replies,JSON_ARRAY()) FROM message m JOIN message_user_relation r ON r.message_id=m.id WHERE m.id=? AND (m.sender_id=? OR r.user_id=?) LIMIT 1`, messageID, userID, userID).Scan(&title, &content, &summary, &rawReplies)
+	err := s.db.QueryRowContext(ctx, `SELECT m.title,m.content,COALESCE(m.ai_summary,''),COALESCE(m.ai_suggested_replies,JSON_ARRAY()) FROM message m LEFT JOIN message_user_relation r ON r.message_id=m.id WHERE m.id=? AND (m.sender_id=? OR r.user_id=?) LIMIT 1`, messageID, userID, userID).Scan(&title, &content, &summary, &rawReplies)
 	if err != nil {
 		return MessageAIAnalysis{}, err
 	}
