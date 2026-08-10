@@ -122,6 +122,157 @@ class ContractScanUploadTests(TestCase):
         contract = Contract.objects.get(code='HT-20260716-ALIAS-001')
         self.assertEqual(contract.cate_id, 12)
 
+    def test_sales_contract_update_page_prefills_editable_contract(self):
+        contract = Contract.objects.create(
+            code='HT-20260810-EDIT-001',
+            name='待编辑销售合同',
+            customer='测试客户',
+            customer_id=100,
+            subject_id='杭州示例科技有限公司',
+            contact_name='王经理',
+            cost='1200.00',
+            sign_time=1786323600,
+            start_time=1786323600,
+            end_time=1789002000,
+            admin_id=self.user.id,
+        )
+
+        response = self.client.get(
+            reverse('contract:contract_sales_update', args=[contract.id])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '编辑销售合同')
+        self.assertContains(response, 'HT-20260810-EDIT-001')
+        self.assertContains(response, '待编辑销售合同')
+        self.assertContains(response, '王经理')
+        self.assertContains(response, '杭州示例科技有限公司')
+
+    def test_sales_contract_update_accepts_form_data_and_scan_file(self):
+        contract = Contract.objects.create(
+            code='HT-20260810-UPDATE-001',
+            name='更新前合同',
+            customer='原客户',
+            customer_id=100,
+            cost='1200.00',
+            sign_time=1786323600,
+            start_time=1786323600,
+            end_time=1789002000,
+            admin_id=self.user.id,
+        )
+        scan_file = SimpleUploadedFile(
+            'updated-contract.pdf',
+            b'%PDF-1.4 updated contract scan',
+            content_type='application/pdf',
+        )
+
+        response = self.client.post(
+            reverse('contract:contract_sales_update', args=[contract.id]),
+            {
+                'code': 'HT-20260810-UPDATE-002',
+                'name': '更新后合同',
+                'customer_id': '101',
+                'customer': '新客户',
+                'contact_name': '李经理',
+                'cost': '2500.50',
+                'sign_time': '2026-08-10 09:00:00',
+                'start_time': '2026-08-10 09:00:00',
+                'end_time': '2026-09-10 09:00:00',
+                'scan_file': scan_file,
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        contract.refresh_from_db()
+        self.assertEqual(contract.code, 'HT-20260810-UPDATE-002')
+        self.assertEqual(contract.name, '更新后合同')
+        self.assertEqual(contract.customer, '新客户')
+        self.assertEqual(contract.contact_name, '李经理')
+        self.assertEqual(str(contract.cost), '2500.50')
+        self.assertTrue(contract.scan_file.name.startswith('contract_scans/'))
+
+    def test_sales_contract_scan_upload_saves_selected_file(self):
+        contract = Contract.objects.create(
+            code='HT-20260810-SCAN-001',
+            name='扫描件上传合同',
+            customer='测试客户',
+            customer_id=100,
+            cost='1200.00',
+            sign_time=1786323600,
+            start_time=1786323600,
+            end_time=1789002000,
+            admin_id=self.user.id,
+        )
+
+        response = self.client.post(
+            reverse('contract:contract_sales_scan_upload', args=[contract.id]),
+            {
+                'scan_file': SimpleUploadedFile(
+                    'contract-scan.png', b'png scan content', content_type='image/png'
+                )
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        contract.refresh_from_db()
+        self.assertTrue(contract.scan_file.name.startswith('contract_scans/'))
+
+    @patch('apps.contract.ai_review_views.parse_contract_file')
+    def test_ai_contract_file_parse_api_returns_form_data_for_autofill(self, mock_parse_contract_file):
+        mock_parse_contract_file.return_value = {
+            'text': (
+                '软件服务合同\n合同编号：HT-20260810-OCR-001\n'
+                '甲方：杭州示例科技有限公司\n乙方：深圳测试客户有限公司\n'
+                '合同金额：人民币128000元\n签订时间：2026年8月10日\n'
+                '服务期限自2026年8月11日至2027年8月10日'
+            ),
+            'parse_method': 'image_ocr',
+            'ocr_used': True,
+            'accuracy_notice': '请人工复核',
+        }
+
+        response = self.client.post(
+            reverse('contract:ai_contract_file_parse'),
+            {
+                'file': SimpleUploadedFile(
+                    'contract-scan.png', b'png scan content', content_type='image/png'
+                )
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        form_data = response.json()['data']['form_data']
+        self.assertEqual(form_data['code'], 'HT-20260810-OCR-001')
+        self.assertEqual(form_data['name'], '软件服务合同')
+        self.assertEqual(form_data['customer'], '深圳测试客户有限公司')
+        self.assertEqual(form_data['subject_id'], '杭州示例科技有限公司')
+        self.assertEqual(form_data['cost'], '128000.00')
+        self.assertEqual(form_data['sign_time'], '2026-08-10 00:00:00')
+        self.assertEqual(form_data['start_time'], '2026-08-11 00:00:00')
+        self.assertEqual(form_data['end_time'], '2027-08-10 00:00:00')
+
+    @patch('apps.contract.contract_review_service.AIAnalysisTool')
+    def test_parse_contract_image_uses_visual_ocr(self, mock_analysis_tool):
+        from PIL import Image
+
+        image = Image.new('RGB', (40, 20), color='white')
+        image_buffer = io.BytesIO()
+        image.save(image_buffer, format='PNG')
+        mock_analysis_tool.return_value.ai_client.provider = 'openai'
+        mock_analysis_tool.return_value.ai_client.chat_completion.return_value = '图片合同 OCR 正文'
+
+        result = parse_contract_file(
+            SimpleUploadedFile(
+                'contract-scan.png', image_buffer.getvalue(), content_type='image/png'
+            ),
+            include_meta=True,
+        )
+
+        self.assertEqual(result['text'], '图片合同 OCR 正文')
+        self.assertEqual(result['parse_method'], 'image_ocr')
+        self.assertTrue(result['ocr_used'])
+        self.assertIn('人工复核', result['accuracy_notice'])
+
     def test_service_form_uses_ajax_submit_in_popup(self):
         response = self.client.get(reverse('contract:service_add'))
 

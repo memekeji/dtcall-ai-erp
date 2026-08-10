@@ -140,6 +140,8 @@ def parse_contract_file(file: UploadedFile, include_meta: bool = False):
             result = _parse_docx(file)
         elif ext == "pdf":
             result = _parse_pdf(file)
+        elif ext in ("jpg", "jpeg", "png", "tif", "tiff"):
+            result = _parse_image(file)
         elif ext in ("txt", "md", ""):
             result = _build_parse_result(
                 _read_file_bytes(file).decode("utf-8", errors="replace"),
@@ -324,6 +326,54 @@ def _parse_pdf(file: UploadedFile) -> dict:
         )
     finally:
         doc.close()
+
+
+def _parse_image(file: UploadedFile) -> dict:
+    """通过 AI 视觉识别常见图片格式的合同扫描件。"""
+    from PIL import Image
+
+    image_bytes = _read_file_bytes(file)
+    try:
+        image = Image.open(io.BytesIO(image_bytes))
+        image.load()
+        image.thumbnail((4096, 4096))
+        normalized = io.BytesIO()
+        image.convert("RGB").save(normalized, format="PNG", optimize=True)
+    except Exception as exc:
+        raise ValueError("图片扫描件无法读取，请确认文件未损坏且为有效图片格式。") from exc
+
+    tool = AIAnalysisTool()
+    image_base64 = base64.b64encode(normalized.getvalue()).decode("ascii")
+    prompt = (
+        "这是一份合同扫描件。请严格按原文顺序逐行转写可见文字，只输出合同正文纯文本。"
+        "金额、日期、编号、签约主体、联系人和联系电话都不要遗漏。"
+    )
+    provider = str(getattr(tool.ai_client, "provider", "") or "").lower()
+    messages = (
+        _build_anthropic_vision_message(prompt, image_base64)
+        if provider == "anthropic"
+        else _build_openai_vision_message(prompt, image_base64)
+    )
+    try:
+        content = _extract_ai_text_content(tool.ai_client.chat_completion(
+            messages=messages,
+            max_tokens=3000,
+            temperature=0.0,
+        ))
+    except Exception as exc:
+        logger.warning("合同图片 OCR 识别失败: %s", exc)
+        content = ""
+
+    if not content:
+        raise ValueError("未识别到可用文本，请检查图片清晰度，或确认 AI 视觉识别配置可用。")
+    if content.startswith("```"):
+        content = re.sub(r"^```(?:text|plaintext)?\s*", "", content).rstrip("`").strip()
+    return _build_parse_result(
+        content,
+        parse_method="image_ocr",
+        ocr_used=True,
+        accuracy_notice="当前文件为图片扫描件，已启用 OCR 识别。请人工复核金额、日期、签署主体等关键信息。",
+    )
 
 
 # ── AI 合同审查核心 ──────────────────────────────
@@ -1566,3 +1616,54 @@ def legal_knowledge_search(query: str) -> dict:
 
 # 全局实例
 contract_review_service = ContractReviewService()
+
+
+def _normalize_contract_form_date(value: str) -> str:
+    match = re.search(
+        r"((?:20\d{2}|19\d{2})[年\-/\.]\d{1,2}[月\-/\.]\d{1,2}日?)",
+        str(value or ""),
+    )
+    if not match:
+        return ""
+    numbers = re.findall(r"\d+", match.group(1))
+    if len(numbers) != 3:
+        return ""
+    return f"{int(numbers[0]):04d}-{int(numbers[1]):02d}-{int(numbers[2]):02d} 00:00:00"
+
+
+def _normalize_contract_form_amount(value: str) -> str:
+    amount_match = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(万元|元)?", str(value or ""))
+    if not amount_match:
+        return ""
+    amount = float(amount_match.group(1))
+    if amount_match.group(2) == "万元":
+        amount *= 10000
+    return f"{amount:.2f}"
+
+
+def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> str:
+    for label in labels:
+        match = re.search(rf"{re.escape(label)}[:：]\s*([^\n，,；;。]{{2,80}})", text)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def extract_contract_form_data(contract_text: str) -> dict:
+    """从 OCR 或文档文本中提取可直接回填销售合同表单的字段。"""
+    text = str(contract_text or "").strip()
+    extracted = contract_review_service._extract_contract_structured_fields(text)
+    return {
+        "code": extracted.get("合同编号", ""),
+        "name": extracted.get("合同名称", ""),
+        "subject_id": extracted.get("我方签约主体名称", ""),
+        "customer": extracted.get("签约对方名称", ""),
+        "contact_name": _extract_labeled_value(text, ("联系人", "联系人姓名", "授权代表")),
+        "contact_mobile": _extract_labeled_value(text, ("联系电话", "联系手机", "手机号码", "电话")),
+        "contact_address": _extract_labeled_value(text, ("联系地址", "地址")),
+        "cost": _normalize_contract_form_amount(extracted.get("合同金额", "")),
+        "sign_time": _normalize_contract_form_date(extracted.get("签订时间", "")),
+        "start_time": _normalize_contract_form_date(extracted.get("合同开始日期", "")),
+        "end_time": _normalize_contract_form_date(extracted.get("合同结束日期", "")),
+        "content": text,
+    }

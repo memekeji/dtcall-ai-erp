@@ -13,6 +13,7 @@ from .models import Contract, ContractAIReview, ContractDiffRecord, ContractLega
 from .contract_review_service import (
     contract_review_service,
     parse_contract_file,
+    extract_contract_form_data,
     compare_contracts,
     legal_consultation,
     legal_knowledge_search,
@@ -44,6 +45,25 @@ DISPLAY_RISK_META = {
     "low": ("🟢", "低风险"),
     "unknown": ("⚪", "待确认"),
 }
+
+
+def _match_customer_for_contract_form(form_data: dict) -> dict:
+    """仅在客户名称精确匹配时回填客户 ID，避免 OCR 误识别关联到错误客户。"""
+    customer_name = str(form_data.get("customer") or "").strip()
+    if not customer_name:
+        return form_data
+    try:
+        from apps.customer.models import Customer
+
+        customer_id = Customer.objects.filter(
+            name=customer_name,
+            delete_time=0,
+        ).values_list("id", flat=True).first()
+        if customer_id:
+            form_data["customer_id"] = customer_id
+    except Exception:
+        logger.warning("合同 OCR 客户匹配失败", exc_info=True)
+    return form_data
 
 
 def _safe_json_loads(raw_text, default=None):
@@ -710,6 +730,7 @@ def ai_contract_file_parse_api(request):
 
         parsed = parse_contract_file(uploaded, include_meta=True)
         text = parsed["text"]
+        form_data = _match_customer_for_contract_form(extract_contract_form_data(text))
 
         # 如果提供了contract_id，更新合同扫描件和内容
         if contract_id:
@@ -717,7 +738,7 @@ def ai_contract_file_parse_api(request):
                 contract = Contract.objects.get(id=int(contract_id), delete_time=0)
                 contract.scan_file = uploaded
                 contract.content = text
-                contract.save(update_fields=["scan_file", "content"])
+                contract.save(update_fields=["scan_file", "content", "update_time"])
             except Contract.DoesNotExist:
                 contract = None
 
@@ -734,6 +755,7 @@ def ai_contract_file_parse_api(request):
                 "ocr_used": parsed.get("ocr_used", False),
                 "parse_method": parsed.get("parse_method", ""),
                 "accuracy_notice": parsed.get("accuracy_notice", ""),
+                "form_data": form_data,
                 "focus_review_fields": focus_review_fields,
                 "focus_review_summary": _summarize_focus_review_fields(focus_review_fields),
             }

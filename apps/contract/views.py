@@ -516,6 +516,39 @@ def _build_contract_payload(params, request_user=None, require_all=True):
     return payload
 
 
+def _get_contract_form_context(contract=None, category_id=''):
+    """生成新增和编辑销售合同共用的表单初始值。"""
+    contract_data = {}
+    if contract:
+        contract_data = {
+            'code': contract.code or '',
+            'name': contract.name or '',
+            'cate_id': contract.cate_id or 0,
+            'types': contract.types or 1,
+            'subject_id': contract.subject_id or '',
+            'customer_id': contract.customer_id or 0,
+            'customer': contract.customer or '',
+            'contact_name': contract.contact_name or '',
+            'contact_mobile': contract.contact_mobile or '',
+            'contact_address': contract.contact_address or '',
+            'cost': str(contract.cost or ''),
+            'is_tax': contract.is_tax or 0,
+            'sign_time': timestamp_to_date(contract.sign_time, '%Y-%m-%d %H:%M:%S') if contract.sign_time else '',
+            'start_time': timestamp_to_date(contract.start_time, '%Y-%m-%d %H:%M:%S') if contract.start_time else '',
+            'end_time': timestamp_to_date(contract.end_time, '%Y-%m-%d %H:%M:%S') if contract.end_time else '',
+            'content': contract.content or '',
+            'remark': contract.remark or '',
+        }
+
+    return {
+        'contract': contract,
+        'category_id': category_id or contract_data.get('cate_id', ''),
+        'default_contract_number': '',
+        'contract_form_data': contract_data,
+        'contract_form_data_json': json.dumps(contract_data, ensure_ascii=False),
+    }
+
+
 def _build_xlsx_response(title, headers, rows, filename_prefix):
     try:
         from openpyxl import Workbook
@@ -1460,10 +1493,11 @@ class ContractAddView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
 
     def get(self, request):
-        return render(request, 'contract/sales/add.html', {
-            'contract': None,
-            'category_id': request.GET.get('category_id', '')
-        })
+        return render(
+            request,
+            'contract/sales/add.html',
+            _get_contract_form_context(category_id=request.GET.get('category_id', '')),
+        )
 
     def post(self, request):
         try:
@@ -1548,15 +1582,28 @@ class ContractUpdateView(LoginRequiredMixin, View):
     login_url = '/user/login/'
     redirect_field_name = 'next'
 
+    def get(self, request, id):
+        contract = get_object_or_404(
+            Contract,
+            id=id,
+            delete_time=CommonConstant.DELETE_TIME_ZERO
+        )
+        return render(request, 'contract/sales/add.html', _get_contract_form_context(contract))
+
     def post(self, request, id):
         try:
             data = _parse_json_request(request)
+            if not data:
+                data = request.POST.dict()
             contract = get_object_or_404(
                 Contract,
                 id=id,
                 delete_time=CommonConstant.DELETE_TIME_ZERO
             )
             payload = _build_contract_payload(data, request.user, require_all=False)
+            scan_file = _get_contract_scan_file(request)
+            if scan_file:
+                payload['scan_file'] = scan_file
 
             if not payload:
                 return JsonResponse({
@@ -1572,7 +1619,14 @@ class ContractUpdateView(LoginRequiredMixin, View):
 
             return JsonResponse({
                 'code': ApiResponseCode.CODE_SUCCESS,
-                'msg': '更新成功'
+                'msg': '更新成功',
+                'scan_file_url': contract.scan_file.url if contract.scan_file else '',
+                'scan_file_name': contract.scan_file_name,
+            })
+        except ValueError as e:
+            return JsonResponse({
+                'code': ApiResponseCode.CODE_ERROR,
+                'msg': str(e)
             })
         except Exception as e:
             logger.error(f'更新合同失败: {str(e)}', exc_info=True)
