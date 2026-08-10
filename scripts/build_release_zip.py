@@ -15,6 +15,16 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+EXCLUDED_RELEASE_PREFIXES = (
+    'go-react-mysql-rewrite/',
+    '_recovery_go_react_rewrite/',
+    '官网-独立项目/',
+    '.merge-backup/',
+    '.agents/',
+)
+EXCLUDED_RELEASE_FILES = {
+    'erp51mimu',
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -40,6 +50,15 @@ def git_files() -> list[Path]:
     return [Path(item) for item in result.stdout.decode().split('\0') if item]
 
 
+def is_python_release_file(relative: str | Path) -> bool:
+    """Keep only files that belong to the Django/Python distribution."""
+    path = Path(relative).as_posix()
+    return (
+        path not in EXCLUDED_RELEASE_FILES
+        and not any(path.startswith(prefix) for prefix in EXCLUDED_RELEASE_PREFIXES)
+    )
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open('rb') as handle:
@@ -55,6 +74,8 @@ def write_text(path: Path, content: str) -> None:
 
 def copy_project(target: Path) -> None:
     for relative in git_files():
+        if not is_python_release_file(relative):
+            continue
         source = ROOT / relative
         destination = target / relative
         if source.is_file():
