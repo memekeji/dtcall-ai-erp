@@ -77,7 +77,18 @@ func (h Handler) purchaseCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.currentUser != nil {
-		input.AdminID, _ = h.currentUser(r)
+		if userID, ok := h.currentUser(r); ok && userID > 0 {
+			input.AdminID = userID
+			if input.PreparedUID < 1 {
+				input.PreparedUID = userID
+			}
+			if input.SignUID < 1 {
+				input.SignUID = userID
+			}
+			if input.KeeperUID < 1 {
+				input.KeeperUID = userID
+			}
+		}
 	}
 	item, err := h.purchases.CreatePurchase(r.Context(), input)
 	if err != nil {
@@ -89,15 +100,17 @@ func (h Handler) purchaseCreate(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) purchaseUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	input, message := purchaseInput(r)
+	patch, message := purchasePatchInput(r)
 	if err != nil || id < 1 || message != "" {
-		out(w, map[string]any{"code": 1, "msg": messageOr(message, "请完整填写采购合同必填信息")})
+		out(w, map[string]any{"code": 1, "msg": messageOr(message, "采购合同ID错误")})
 		return
 	}
 	if h.currentUser != nil {
-		input.AdminID, _ = h.currentUser(r)
+		if userID, ok := h.currentUser(r); ok && userID > 0 {
+			patch.Fields["admin_id"] = userID
+		}
 	}
-	if err := h.purchases.UpdatePurchase(r.Context(), id, input); err != nil {
+	if h.purchasePatch == nil || h.purchasePatch.PatchPurchase(r.Context(), id, patch) != nil {
 		out(w, map[string]any{"code": 1, "msg": "更新失败，请检查采购合同信息后重试"})
 		return
 	}
@@ -118,14 +131,16 @@ func (h Handler) purchaseDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) purchaseApprovalAction(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := h.authenticatedActor(w, r)
+	if !ok {
+		return
+	}
 	action, message := approvalActionInput(r)
 	if message != "" {
 		out(w, map[string]any{"code": 1, "msg": message})
 		return
 	}
-	if h.currentUser != nil {
-		action.ActorID, _ = h.currentUser(r)
-	}
+	action.ActorID = actorID
 	if err := h.purchases.TransitionPurchase(r.Context(), action); err != nil {
 		out(w, map[string]any{"code": 1, "msg": "审批操作失败，请确认采购合同状态后重试"})
 		return
@@ -147,6 +162,9 @@ func purchaseInput(r *http.Request) (PurchaseInput, string) {
 	input.ProjectID, _ = contractOptionalInt(r.FormValue("project_id"))
 	input.Types, _ = contractOptionalInt(r.FormValue("types"))
 	input.CheckStatus, _ = contractOptionalInt(r.FormValue("check_status"))
+	input.PreparedUID, _ = contractOptionalInt(r.FormValue("prepared_uid"))
+	input.SignUID, _ = contractOptionalInt(r.FormValue("sign_uid"))
+	input.KeeperUID, _ = contractOptionalInt(r.FormValue("keeper_uid"))
 	if input.Name == "" || input.Code == "" || input.Amount == "" {
 		return PurchaseInput{}, "请完整填写采购合同必填信息"
 	}
@@ -165,6 +183,55 @@ func purchaseInput(r *http.Request) (PurchaseInput, string) {
 		return PurchaseInput{}, "结束时间必须大于开始时间"
 	}
 	return input, ""
+}
+
+func purchasePatchInput(r *http.Request) (PurchasePatch, string) {
+	values, err := contractRequestFields(r)
+	if err != nil {
+		return PurchasePatch{}, "采购合同更新数据格式错误"
+	}
+	fields := map[string]any{}
+	for _, key := range []string{"name", "code", "remark", "share_ids", "check_uids", "check_history_uids", "file_ids"} {
+		if value, ok := values[key]; ok {
+			fields[key] = value
+		}
+	}
+	for _, key := range []string{"cate_id", "types", "check_status"} {
+		if value, ok := values[key]; ok {
+			fields[key] = contractLooseInt(value)
+		}
+	}
+	if value, ok := values["project_id"]; ok {
+		fields["project_id"] = nullableID(contractLooseInt(value))
+	}
+	for _, key := range []string{"prepared_uid", "sign_uid", "keeper_uid"} {
+		if value, ok := values[key]; ok {
+			fields[key] = nullableID(contractLooseInt(value))
+		}
+	}
+	if value, ok := values["amount"]; ok {
+		amount, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil || amount < 0 {
+			return PurchasePatch{}, "采购金额不能小于0"
+		}
+		fields["amount"] = strings.TrimSpace(value)
+	}
+	for _, key := range []string{"sign_time", "start_time", "end_time"} {
+		if value, ok := values[key]; ok {
+			if date, err := time.Parse("2006-01-02", strings.TrimSpace(value)); err == nil {
+				fields[key] = date
+			}
+		}
+	}
+	if start, ok := fields["start_time"].(time.Time); ok {
+		if end, ok := fields["end_time"].(time.Time); ok && !end.After(start) {
+			return PurchasePatch{}, "结束时间必须大于开始时间"
+		}
+	}
+	if len(fields) == 0 {
+		return PurchasePatch{}, "没有可更新的采购合同信息"
+	}
+	return PurchasePatch{Fields: fields}, ""
 }
 
 func contractOptionalInt(raw string) (int64, bool) {

@@ -3,6 +3,7 @@ package contractcore
 import (
 	"context"
 	"database/sql"
+	"sort"
 	"strings"
 	"time"
 )
@@ -48,7 +49,7 @@ func (s MySQLStore) GetPurchase(ctx context.Context, id int64) (Purchase, error)
 }
 
 func (s MySQLStore) CreatePurchase(ctx context.Context, input PurchaseInput) (Purchase, error) {
-	result, err := s.db.ExecContext(ctx, "INSERT INTO contract_purchase (name,code,cate_id,project_id,types,amount,sign_time,start_time,end_time,admin_id,prepared_uid,sign_uid,keeper_uid,share_ids,check_status,check_uids,check_history_uids,file_ids,remark,create_time,update_time) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))", input.Name, input.Code, input.CategoryID, nullableID(input.ProjectID), input.Types, input.Amount, input.SignTime, input.StartTime, input.EndTime, input.AdminID, input.AdminID, input.AdminID, input.AdminID, input.ShareIDs, input.CheckStatus, input.CheckUIDs, input.CheckHistoryUIDs, input.FileIDs, input.Remark)
+	result, err := s.db.ExecContext(ctx, "INSERT INTO contract_purchase (name,code,cate_id,project_id,types,amount,sign_time,start_time,end_time,admin_id,prepared_uid,sign_uid,keeper_uid,share_ids,check_status,check_uids,check_history_uids,file_ids,remark,create_time,update_time) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(6),NOW(6))", input.Name, input.Code, input.CategoryID, nullableID(input.ProjectID), input.Types, input.Amount, input.SignTime, input.StartTime, input.EndTime, nullableID(input.AdminID), nullableID(input.PreparedUID), nullableID(input.SignUID), nullableID(input.KeeperUID), input.ShareIDs, input.CheckStatus, input.CheckUIDs, input.CheckHistoryUIDs, input.FileIDs, input.Remark)
 	if err != nil {
 		return Purchase{}, err
 	}
@@ -57,7 +58,22 @@ func (s MySQLStore) CreatePurchase(ctx context.Context, input PurchaseInput) (Pu
 }
 
 func (s MySQLStore) UpdatePurchase(ctx context.Context, id int64, input PurchaseInput) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE contract_purchase SET name=?,code=?,cate_id=?,project_id=?,types=?,amount=?,sign_time=?,start_time=?,end_time=?,admin_id=?,share_ids=?,check_status=?,check_uids=?,check_history_uids=?,file_ids=?,remark=?,update_time=NOW(6) WHERE id=? AND delete_time IS NULL", input.Name, input.Code, input.CategoryID, nullableID(input.ProjectID), input.Types, input.Amount, input.SignTime, input.StartTime, input.EndTime, input.AdminID, input.ShareIDs, input.CheckStatus, input.CheckUIDs, input.CheckHistoryUIDs, input.FileIDs, input.Remark, id)
+	result, err := s.db.ExecContext(ctx, "UPDATE contract_purchase SET name=?,code=?,cate_id=?,project_id=?,types=?,amount=?,sign_time=?,start_time=?,end_time=?,admin_id=?,prepared_uid=?,sign_uid=?,keeper_uid=?,share_ids=?,check_status=?,check_uids=?,check_history_uids=?,file_ids=?,remark=?,update_time=NOW(6) WHERE id=? AND delete_time IS NULL", input.Name, input.Code, input.CategoryID, nullableID(input.ProjectID), input.Types, input.Amount, input.SignTime, input.StartTime, input.EndTime, nullableID(input.AdminID), nullableID(input.PreparedUID), nullableID(input.SignUID), nullableID(input.KeeperUID), input.ShareIDs, input.CheckStatus, input.CheckUIDs, input.CheckHistoryUIDs, input.FileIDs, input.Remark, id)
+	return contractAffected(result, err)
+}
+
+func (s MySQLStore) PatchPurchase(ctx context.Context, id int64, patch PurchasePatch) error {
+	fields := make([]string, 0, len(patch.Fields))
+	for field := range patch.Fields {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	assignments, args := make([]string, 0, len(fields)+1), make([]any, 0, len(fields)+1)
+	for _, field := range fields {
+		assignments, args = append(assignments, field+"=?"), append(args, patch.Fields[field])
+	}
+	args = append(args, id)
+	result, err := s.db.ExecContext(ctx, "UPDATE contract_purchase SET "+strings.Join(assignments, ",")+",update_time=NOW(6) WHERE id=? AND delete_time IS NULL", args...)
 	return contractAffected(result, err)
 }
 
@@ -107,4 +123,5 @@ func scanPurchase(row purchaseScanner) (Purchase, error) {
 const purchaseSelect = "SELECT p.id,p.name,p.code,p.cate_id,COALESCE(c.title,''),COALESCE(p.project_id,0),COALESCE(pr.name,''),p.types,CAST(p.amount AS CHAR),p.check_status,COALESCE(p.approval_id,0),DATE_FORMAT(p.sign_time,'%Y-%m-%d'),DATE_FORMAT(p.start_time,'%Y-%m-%d'),DATE_FORMAT(p.end_time,'%Y-%m-%d'),p.remark,DATE_FORMAT(p.create_time,'%Y-%m-%d %H:%i:%s') FROM contract_purchase p LEFT JOIN mimu_contract_cate c ON c.id=p.cate_id LEFT JOIN project pr ON pr.id=p.project_id"
 
 var _ PurchaseStore = MySQLStore{}
+var _ PurchasePatchStore = MySQLStore{}
 var _ = time.Time{}

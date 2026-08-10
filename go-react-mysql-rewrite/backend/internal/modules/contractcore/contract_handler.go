@@ -103,16 +103,72 @@ func (h Handler) contractCreate(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) contractUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	input, message := contractInput(r)
+	patch, message := contractPatchInput(r)
 	if err != nil || id < 1 || message != "" {
-		out(w, map[string]any{"code": 1, "msg": "请填写合同必填信息"})
+		out(w, map[string]any{"code": 1, "msg": messageOr(message, "合同ID错误")})
 		return
 	}
-	if err := h.contracts.UpdateContract(r.Context(), id, input); err != nil {
+	if h.currentUser != nil {
+		if userID, ok := h.currentUser(r); ok && userID > 0 {
+			patch.Fields["admin_id"] = userID
+		}
+	}
+	if h.contractPatch == nil || h.contractPatch.PatchContract(r.Context(), id, patch) != nil {
 		out(w, map[string]any{"code": 1, "msg": "合同不存在或无法更新"})
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "更新成功"})
+}
+
+func contractPatchInput(r *http.Request) (ContractPatch, string) {
+	values, err := contractRequestFields(r)
+	if err != nil {
+		return ContractPatch{}, "合同更新数据格式错误"
+	}
+	if _, ok := values["cate_id"]; !ok {
+		if value, exists := values["category_id"]; exists {
+			values["cate_id"] = value
+		}
+	}
+	fields := map[string]any{}
+	for _, key := range []string{"code", "name", "subject_id", "customer", "contact_name", "contact_mobile", "contact_address", "share_ids", "file_ids", "content", "remark", "check_uids", "check_last_uid", "check_history_uids", "check_copy_uids"} {
+		if value, ok := values[key]; ok {
+			fields[key] = value
+		}
+	}
+	for _, key := range []string{"pid", "cate_id", "types", "customer_id", "prepared_uid", "sign_uid", "keeper_uid", "did", "is_tax", "check_status", "check_flow_id", "check_step_sort"} {
+		if value, ok := values[key]; ok {
+			fields[key] = contractLooseInt(value)
+		}
+	}
+	for _, key := range []string{"cost", "tax"} {
+		if value, ok := values[key]; ok {
+			amount, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil || amount < 0 {
+				return ContractPatch{}, "金额不能小于0"
+			}
+			fields[key] = strings.TrimSpace(value)
+		}
+	}
+	for _, key := range []string{"sign_time", "start_time", "end_time"} {
+		if value, ok := values[key]; ok {
+			if timestamp, err := contractDate(value); err == nil {
+				fields[key] = timestamp
+			}
+		}
+	}
+	if start, ok := fields["start_time"].(int64); ok {
+		if end, ok := fields["end_time"].(int64); ok && end <= start {
+			return ContractPatch{}, "结束时间必须大于开始时间"
+		}
+	}
+	if taxIncluded, ok := fields["is_tax"].(int64); ok && taxIncluded != 1 {
+		fields["tax"] = "0"
+	}
+	if len(fields) == 0 {
+		return ContractPatch{}, "没有可更新的合同信息"
+	}
+	return ContractPatch{Fields: fields}, ""
 }
 
 func (h Handler) contractDelete(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +265,47 @@ func contractRequestValue(r *http.Request) func(string) string {
 			return ""
 		}
 	}
+}
+
+func contractRequestFields(r *http.Request) (map[string]string, error) {
+	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		if err := r.ParseForm(); err != nil {
+			return nil, err
+		}
+		values := make(map[string]string, len(r.PostForm))
+		for key, raw := range r.PostForm {
+			if len(raw) > 0 {
+				values[key] = raw[0]
+			}
+		}
+		return values, nil
+	}
+	decoded := map[string]any{}
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(decoded))
+	for key, value := range decoded {
+		switch typed := value.(type) {
+		case string:
+			values[key] = typed
+		case json.Number:
+			values[key] = typed.String()
+		case bool:
+			values[key] = strconv.FormatBool(typed)
+		}
+	}
+	return values, nil
+}
+
+func contractLooseInt(raw string) int64 {
+	value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return value
 }
 
 func contractInt(raw string) (int64, bool) {

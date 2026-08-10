@@ -67,6 +67,10 @@ type ContractStore interface {
 type ContractDetailStore interface {
 	GetContract(context.Context, int64) (Contract, error)
 }
+type ContractPatch struct{ Fields map[string]any }
+type ContractPatchStore interface {
+	PatchContract(context.Context, int64, ContractPatch) error
+}
 type ContractAction struct {
 	ID, ActorID int64
 	Kind        string
@@ -84,7 +88,12 @@ type Purchase struct {
 type PurchaseInput struct {
 	Name, Code, Amount, Remark, ShareIDs, CheckUIDs, CheckHistoryUIDs, FileIDs string
 	CategoryID, ProjectID, Types, CheckStatus, AdminID                         int64
+	PreparedUID, SignUID, KeeperUID                                            int64
 	SignTime, StartTime, EndTime                                               time.Time
+}
+type PurchasePatch struct{ Fields map[string]any }
+type PurchasePatchStore interface {
+	PatchPurchase(context.Context, int64, PurchasePatch) error
 }
 type PurchaseFilter struct {
 	Search string
@@ -101,12 +110,14 @@ type PurchaseStore interface {
 	TransitionPurchase(context.Context, ContractAction) error
 }
 type Handler struct {
-	store       Store
-	contracts   ContractStore
-	details     ContractDetailStore
-	lifecycle   ContractLifecycleStore
-	purchases   PurchaseStore
-	currentUser func(*http.Request) (int64, bool)
+	store         Store
+	contracts     ContractStore
+	details       ContractDetailStore
+	contractPatch ContractPatchStore
+	lifecycle     ContractLifecycleStore
+	purchases     PurchaseStore
+	purchasePatch PurchasePatchStore
+	currentUser   func(*http.Request) (int64, bool)
 }
 
 type Option func(*Handler)
@@ -123,11 +134,17 @@ func NewHandler(s Store, options ...Option) Handler {
 	if details, ok := s.(ContractDetailStore); ok {
 		h.details = details
 	}
+	if patcher, ok := s.(ContractPatchStore); ok {
+		h.contractPatch = patcher
+	}
 	if lifecycle, ok := s.(ContractLifecycleStore); ok {
 		h.lifecycle = lifecycle
 	}
 	if purchases, ok := s.(PurchaseStore); ok {
 		h.purchases = purchases
+	}
+	if patcher, ok := s.(PurchasePatchStore); ok {
+		h.purchasePatch = patcher
 	}
 	for _, option := range options {
 		option(&h)

@@ -42,6 +42,10 @@ func (h Handler) registerApprovalActions(m *http.ServeMux) {
 }
 
 func (h Handler) contractApprovalAction(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := h.authenticatedActor(w, r)
+	if !ok {
+		return
+	}
 	var payload struct {
 		ID       int64  `json:"id"`
 		RecordID int64  `json:"record_id"`
@@ -60,10 +64,6 @@ func (h Handler) contractApprovalAction(w http.ResponseWriter, r *http.Request) 
 	if payload.ID < 1 || kind == "" {
 		out(w, map[string]any{"code": 1, "msg": "审批操作参数错误"})
 		return
-	}
-	actorID := int64(0)
-	if h.currentUser != nil {
-		actorID, _ = h.currentUser(r)
 	}
 	remark := strings.TrimSpace(payload.Comment)
 	if remark == "" {
@@ -94,20 +94,41 @@ func contractApprovalKind(action string) (string, string) {
 
 func (h Handler) contractAction(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		actorID, ok := h.authenticatedActor(w, r)
+		if !ok {
+			return
+		}
 		action, message := contractActionInput(r, kind)
 		if message != "" {
 			out(w, map[string]any{"code": 1, "msg": message})
 			return
 		}
-		if h.currentUser != nil {
-			action.ActorID, _ = h.currentUser(r)
-		}
+		action.ActorID = actorID
 		if err := h.lifecycle.TransitionContract(r.Context(), action); err != nil {
 			out(w, map[string]any{"code": 1, "msg": contractActionFailedMessage(kind)})
 			return
 		}
 		out(w, map[string]any{"code": 0, "msg": contractActionSuccessMessage(kind)})
 	}
+}
+
+func (h Handler) authenticatedActor(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	if h.currentUser == nil {
+		contractUnauthorized(w)
+		return 0, false
+	}
+	userID, ok := h.currentUser(r)
+	if !ok || userID < 1 {
+		contractUnauthorized(w)
+		return 0, false
+	}
+	return userID, true
+}
+
+func contractUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": 401, "msg": "登录已过期"})
 }
 
 func contractActionInput(r *http.Request, kind string) (ContractAction, string) {

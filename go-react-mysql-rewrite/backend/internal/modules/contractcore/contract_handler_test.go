@@ -15,12 +15,16 @@ type fakeContractStore struct {
 	filter             ContractFilter
 	created, updated   ContractInput
 	updatedID, deleted int64
+	contractPatch      map[string]any
+	contractPatchID    int64
 	action             ContractAction
 	purchaseItems      []Purchase
 	purchaseFilter     PurchaseFilter
 	purchaseCreated    PurchaseInput
 	purchaseUpdated    PurchaseInput
 	purchaseUpdatedID  int64
+	purchasePatch      map[string]any
+	purchasePatchID    int64
 	purchaseDeleted    int64
 	purchaseAction     ContractAction
 }
@@ -40,6 +44,26 @@ func (s *fakeContractStore) CreateContract(_ context.Context, input ContractInpu
 }
 func (s *fakeContractStore) UpdateContract(_ context.Context, id int64, input ContractInput) error {
 	s.updatedID, s.updated = id, input
+	return nil
+}
+func (s *fakeContractStore) PatchContract(_ context.Context, id int64, patch ContractPatch) error {
+	s.contractPatchID = id
+	if s.contractPatch == nil {
+		s.contractPatch = map[string]any{}
+	}
+	for key, value := range patch.Fields {
+		s.contractPatch[key] = value
+	}
+	s.updatedID = id
+	if value, ok := patch.Fields["name"].(string); ok {
+		s.updated.Name = value
+	}
+	if value, ok := patch.Fields["cate_id"].(int64); ok {
+		s.updated.CategoryID = value
+	}
+	if value, ok := patch.Fields["is_tax"].(int64); ok {
+		s.updated.TaxIncluded = value == 1
+	}
 	return nil
 }
 func (s *fakeContractStore) DeleteContract(_ context.Context, ids []int64) error {
@@ -75,6 +99,20 @@ func (s *fakeContractStore) CreatePurchase(_ context.Context, input PurchaseInpu
 }
 func (s *fakeContractStore) UpdatePurchase(_ context.Context, id int64, input PurchaseInput) error {
 	s.purchaseUpdatedID, s.purchaseUpdated = id, input
+	return nil
+}
+func (s *fakeContractStore) PatchPurchase(_ context.Context, id int64, patch PurchasePatch) error {
+	s.purchasePatchID = id
+	if s.purchasePatch == nil {
+		s.purchasePatch = map[string]any{}
+	}
+	for key, value := range patch.Fields {
+		s.purchasePatch[key] = value
+	}
+	s.purchaseUpdatedID = id
+	if value, ok := patch.Fields["cate_id"].(int64); ok {
+		s.purchaseUpdated.CategoryID = value
+	}
 	return nil
 }
 func (s *fakeContractStore) DeletePurchase(_ context.Context, ids []int64) error {
@@ -147,10 +185,36 @@ func TestContractSalesUpdateAcceptsLegacyJSONPayload(t *testing.T) {
 	}
 }
 
-func TestContractRoutesChangeLifecycleState(t *testing.T) {
+func TestContractSalesUpdateSupportsPartialFormAndCategoryAliases(t *testing.T) {
 	store := &fakeContractStore{}
 	mux := http.NewServeMux()
 	NewHandler(store).Register(mux)
+	requests := []struct {
+		body        string
+		contentType string
+	}{
+		{body: "remark=%E5%B7%B2%E8%A1%A5%E5%85%85", contentType: "application/x-www-form-urlencoded"},
+		{body: `{"category_id":6}`, contentType: "application/json"},
+		{body: `{"cate_id":7}`, contentType: "application/json"},
+	}
+	for _, item := range requests {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/contract/sales/update/4/", strings.NewReader(item.body))
+		request.Header.Set("Content-Type", item.contentType)
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "更新成功") {
+			t.Fatalf("partial update returned %d: %s", response.Code, response.Body.String())
+		}
+	}
+	if store.contractPatchID != 4 || store.contractPatch["cate_id"] != int64(7) || store.contractPatch["remark"] != "已补充" {
+		t.Fatalf("unexpected contract patch: %d %#v", store.contractPatchID, store.contractPatch)
+	}
+}
+
+func TestContractRoutesChangeLifecycleState(t *testing.T) {
+	store := &fakeContractStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(testContractActor)).Register(mux)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/contract/terminate/action/", strings.NewReader(`{"id":4,"remark":"客户取消项目"}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -165,6 +229,27 @@ func TestContractRoutesChangeLifecycleState(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if store.action.Kind != "unarchive" || !strings.Contains(response.Body.String(), "取消归档成功") {
 		t.Fatalf("unexpected unarchive response: %s %#v", response.Body.String(), store.action)
+	}
+}
+
+func TestContractLifecycleAndApprovalRequireAuthenticatedActor(t *testing.T) {
+	store := &fakeContractStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 0, false })).Register(mux)
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/contract/archive/action/", strings.NewReader(`{"id":4}`)),
+		httptest.NewRequest(http.MethodPost, "/contract/sales/approval/action/", strings.NewReader(`{"id":4,"action":"submit"}`)),
+		httptest.NewRequest(http.MethodPost, "/contract/purchase/approval/action/", strings.NewReader(`{"id":4,"action":"submit"}`)),
+	} {
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"code":401`) {
+			t.Fatalf("unauthenticated mutation returned %d: %s", response.Code, response.Body.String())
+		}
+	}
+	if store.action.ID != 0 || store.purchaseAction.ID != 0 {
+		t.Fatalf("unauthenticated request reached persistence: %#v %#v", store.action, store.purchaseAction)
 	}
 }
 
@@ -193,7 +278,7 @@ func TestContractLegacyAliasesAndLifecycleLists(t *testing.T) {
 func TestContractApprovalActionCompatibilityRoute(t *testing.T) {
 	store := &fakeContractStore{}
 	mux := http.NewServeMux()
-	NewHandler(store).Register(mux)
+	NewHandler(store, WithCurrentUser(testContractActor)).Register(mux)
 
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/contract/sales/approval/action/", strings.NewReader(`{"id":4,"action":"submit"}`))
@@ -218,7 +303,7 @@ func TestContractPurchaseCompatibilityListRoute(t *testing.T) {
 func TestContractPurchaseCRUDAndApprovalCompatibilityRoutes(t *testing.T) {
 	store := &fakeContractStore{purchaseItems: []Purchase{{ID: 7, Code: "CG-2026-001", Name: "服务器采购", Amount: "28000.00"}}}
 	mux := http.NewServeMux()
-	NewHandler(store).Register(mux)
+	NewHandler(store, WithCurrentUser(testContractActor)).Register(mux)
 	form := url.Values{"code": {"CG-2026-002"}, "name": {"网络设备采购"}, "cate_id": {"3"}, "types": {"1"}, "amount": {"38000.00"}, "sign_time": {"2026-07-01"}, "start_time": {"2026-07-01"}, "end_time": {"2026-12-31"}, "remark": {"年度采购"}}
 	for _, path := range []string{"/contract/purchase/add/", "/contract/purchase/update/7/"} {
 		response := httptest.NewRecorder()
@@ -253,6 +338,42 @@ func TestContractPurchaseCRUDAndApprovalCompatibilityRoutes(t *testing.T) {
 	mux.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, "/contract/purchase/export/", nil))
 	if exported.Code != http.StatusOK || !strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(exported.Body.String(), "CG-2026-001") {
 		t.Fatalf("unexpected purchase export: %d %#v %s", exported.Code, exported.Header(), exported.Body.String())
+	}
+}
+
+func testContractActor(*http.Request) (int64, bool) { return 8, true }
+
+func TestContractPurchaseUpdateSupportsPartialFormAndJSON(t *testing.T) {
+	store := &fakeContractStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	for _, item := range []struct {
+		body        string
+		contentType string
+	}{
+		{body: "remark=%E9%A1%B9%E7%9B%AE%E6%9B%B4%E6%96%B0", contentType: "application/x-www-form-urlencoded"},
+		{body: `{"prepared_uid":21,"sign_uid":22,"keeper_uid":23}`, contentType: "application/json"},
+	} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/contract/purchase/update/7/", strings.NewReader(item.body))
+		request.Header.Set("Content-Type", item.contentType)
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "更新成功") {
+			t.Fatalf("partial purchase update returned %d: %s", response.Code, response.Body.String())
+		}
+	}
+	if store.purchasePatchID != 7 || store.purchasePatch["prepared_uid"] != int64(21) || store.purchasePatch["sign_uid"] != int64(22) || store.purchasePatch["keeper_uid"] != int64(23) || store.purchasePatch["remark"] != "项目更新" {
+		t.Fatalf("unexpected purchase patch: %d %#v", store.purchasePatchID, store.purchasePatch)
+	}
+}
+
+func TestPurchaseInputRetainsAssigneeIDs(t *testing.T) {
+	form := url.Values{"code": {"CG-2026-003"}, "name": {"核心设备采购"}, "cate_id": {"3"}, "amount": {"38000.00"}, "sign_time": {"2026-07-01"}, "start_time": {"2026-07-01"}, "end_time": {"2026-12-31"}, "prepared_uid": {"21"}, "sign_uid": {"22"}, "keeper_uid": {"23"}}
+	request := httptest.NewRequest(http.MethodPost, "/contract/purchase/add/", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	input, message := purchaseInput(request)
+	if message != "" || input.PreparedUID != 21 || input.SignUID != 22 || input.KeeperUID != 23 {
+		t.Fatalf("assignee IDs were not retained: %q %#v", message, input)
 	}
 }
 

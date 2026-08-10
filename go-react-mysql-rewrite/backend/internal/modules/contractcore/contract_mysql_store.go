@@ -3,6 +3,7 @@ package contractcore
 import (
 	"context"
 	"database/sql"
+	"sort"
 	"strings"
 	"time"
 )
@@ -60,6 +61,21 @@ func (s MySQLStore) CreateContract(ctx context.Context, input ContractInput) (Co
 
 func (s MySQLStore) UpdateContract(ctx context.Context, id int64, input ContractInput) error {
 	result, err := s.db.ExecContext(ctx, "UPDATE mimu_contract SET code=?,name=?,cate_id=?,types=?,customer_id=?,customer=?,start_time=?,end_time=?,sign_time=?,cost=?,content=?,is_tax=?,tax=?,remark=?,update_time=NOW(6) WHERE id=? AND delete_time=0", input.Code, input.Name, input.CategoryID, input.Types, input.CustomerID, input.Customer, input.StartTime, input.EndTime, input.SignTime, input.Cost, input.Content, input.TaxIncluded, input.Tax, input.Remark, id)
+	return contractAffected(result, err)
+}
+
+func (s MySQLStore) PatchContract(ctx context.Context, id int64, patch ContractPatch) error {
+	fields := make([]string, 0, len(patch.Fields))
+	for field := range patch.Fields {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	assignments, args := make([]string, 0, len(fields)+1), make([]any, 0, len(fields)+1)
+	for _, field := range fields {
+		assignments, args = append(assignments, field+"=?"), append(args, patch.Fields[field])
+	}
+	args = append(args, id)
+	result, err := s.db.ExecContext(ctx, "UPDATE mimu_contract SET "+strings.Join(assignments, ",")+",update_time=NOW(6) WHERE id=? AND delete_time=0", args...)
 	return contractAffected(result, err)
 }
 
@@ -124,4 +140,5 @@ const contractSelect = "SELECT id,code,name,customer_id,customer,cate_id,types,C
 
 var _ ContractStore = MySQLStore{}
 var _ ContractDetailStore = MySQLStore{}
+var _ ContractPatchStore = MySQLStore{}
 var _ ContractLifecycleStore = MySQLStore{}
