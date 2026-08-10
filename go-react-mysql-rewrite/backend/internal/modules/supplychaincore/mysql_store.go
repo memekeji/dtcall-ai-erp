@@ -46,6 +46,12 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 	if err != nil {
 		return result, err
 	}
+	type sourcePlan struct {
+		id, productID, bomID                                 int64
+		code, name, productCode, bomCode, startDate, endDate string
+		quantity                                             float64
+	}
+	planRows := []sourcePlan{}
 	for plans.Next() {
 		var id, productID, bomID int64
 		var code, name, productCode, bomCode, startDate, endDate string
@@ -54,6 +60,16 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 			plans.Close()
 			return result, err
 		}
+		planRows = append(planRows, sourcePlan{id: id, productID: productID, bomID: bomID, code: code, name: name, productCode: productCode, bomCode: bomCode, startDate: startDate, endDate: endDate, quantity: quantity})
+	}
+	if err := plans.Err(); err != nil {
+		plans.Close()
+		return result, err
+	}
+	plans.Close()
+	for _, plan := range planRows {
+		id, productID, bomID := plan.id, plan.productID, plan.bomID
+		code, name, productCode, bomCode, startDate, endDate, quantity := plan.code, plan.name, plan.productCode, plan.bomCode, plan.startDate, plan.endDate, plan.quantity
 		snapshot, _ := json.Marshal(map[string]any{"plan_code": code, "plan_quantity": quantity, "plan_start_date": startDate, "plan_end_date": endDate, "product_code": productCode, "bom_code": bomCode})
 		res, err := tx.ExecContext(ctx, `INSERT IGNORE INTO supply_chain_demand_forecast_plan(name,code,product_id,period_start,period_end,status,summary,source_type,source_id,source_code,source_snapshot,created_by_id,create_time,update_time) VALUES(?,?,NULLIF(?,0),?,?, 'draft','由生产计划同步，待基于实时业务数据运行预测','production_plan',?,?,?,NULLIF(?,0),NOW(6),NOW(6))`, name+"需求预测", serial("DFP"), productID, startDate, endDate, id, code, snapshot, actor)
 		if err != nil {
@@ -85,6 +101,11 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 				plans.Close()
 				return result, e
 			}
+			type bomSourceItem struct {
+				name, code, specification string
+				quantity                  float64
+			}
+			bomRows := []bomSourceItem{}
 			for bomItems.Next() {
 				var materialName, materialCode, specification string
 				var perUnit float64
@@ -93,25 +114,30 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 					plans.Close()
 					return result, e
 				}
-				if _, e = tx.ExecContext(ctx, `INSERT INTO supply_chain_outsource_issue_item(issue_order_id,material_name,material_code,specification,required_quantity,available_quantity,issued_quantity,status,remark) VALUES(?,?,?,?,?,0,0,'pending','由生产计划BOM同步')`, orderID, materialName, materialCode, specification, perUnit*quantity); e != nil {
-					bomItems.Close()
-					plans.Close()
+				bomRows = append(bomRows, bomSourceItem{name: materialName, code: materialCode, specification: specification, quantity: perUnit})
+			}
+			if e = bomItems.Err(); e != nil {
+				bomItems.Close()
+				return result, e
+			}
+			bomItems.Close()
+			for _, item := range bomRows {
+				if _, e = tx.ExecContext(ctx, `INSERT INTO supply_chain_outsource_issue_item(issue_order_id,material_name,material_code,specification,required_quantity,available_quantity,issued_quantity,status,remark) VALUES(?,?,?,?,?,0,0,'pending','由生产计划BOM同步')`, orderID, item.name, item.code, item.specification, item.quantity*quantity); e != nil {
 					return result, e
 				}
 			}
-			bomItems.Close()
 		}
 	}
-	if err := plans.Err(); err != nil {
-		plans.Close()
-		return result, err
-	}
-	plans.Close()
-
 	requests, err := tx.QueryContext(ctx, `SELECT mr.id,mr.code,DATE_FORMAT(mr.request_date,'%Y-%m-%d'),mr.total_amount,COALESCE(pp.code,'') FROM production_material_request mr LEFT JOIN production_plan pp ON pp.id=mr.production_plan_id WHERE mr.status=1`)
 	if err != nil {
 		return result, err
 	}
+	type sourceRequest struct {
+		id                          int64
+		code, requestDate, planCode string
+		total                       float64
+	}
+	requestRows := []sourceRequest{}
 	for requests.Next() {
 		var id int64
 		var code, requestDate, planCode string
@@ -120,6 +146,15 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 			requests.Close()
 			return result, err
 		}
+		requestRows = append(requestRows, sourceRequest{id: id, code: code, requestDate: requestDate, planCode: planCode, total: total})
+	}
+	if err := requests.Err(); err != nil {
+		requests.Close()
+		return result, err
+	}
+	requests.Close()
+	for _, request := range requestRows {
+		id, code, requestDate, planCode, total := request.id, request.code, request.requestDate, request.planCode, request.total
 		items := []map[string]any{}
 		rows, e := tx.QueryContext(ctx, `SELECT material_code,material_name,request_quantity,issued_quantity FROM production_material_request_item WHERE material_request_id=? ORDER BY id`, id)
 		if e != nil {
@@ -147,16 +182,16 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 			result.PRCreated++
 		}
 	}
-	if err := requests.Err(); err != nil {
-		requests.Close()
-		return result, err
-	}
-	requests.Close()
-
 	purchaseItems, err := tx.QueryContext(ctx, `SELECT poi.id,po.id,po.code,poi.item_id,COALESCE(ii.code,''),poi.quantity,poi.unit_price,po.supplier_id,COALESCE(bs.code,''),DATE_FORMAT(po.order_date,'%Y-%m-%d') FROM inventory_purchase_order_item poi JOIN inventory_purchase_order po ON po.id=poi.purchase_order_id LEFT JOIN inventory_item ii ON ii.id=poi.item_id LEFT JOIN basedata_supplier bs ON bs.id=po.supplier_id WHERE po.status IN (1,2,3,4)`)
 	if err != nil {
 		return result, err
 	}
+	type sourcePurchaseItem struct {
+		itemID, orderID, inventoryItemID, supplierID int64
+		orderCode, itemCode, supplierCode, orderDate string
+		quantity, unitPrice                          float64
+	}
+	purchaseRows := []sourcePurchaseItem{}
 	for purchaseItems.Next() {
 		var itemID, orderID, inventoryItemID, supplierID int64
 		var orderCode, itemCode, supplierCode, orderDate string
@@ -165,6 +200,17 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 			purchaseItems.Close()
 			return result, err
 		}
+		purchaseRows = append(purchaseRows, sourcePurchaseItem{itemID: itemID, orderID: orderID, inventoryItemID: inventoryItemID, supplierID: supplierID, orderCode: orderCode, itemCode: itemCode, supplierCode: supplierCode, orderDate: orderDate, quantity: quantity, unitPrice: unitPrice})
+	}
+	if err := purchaseItems.Err(); err != nil {
+		purchaseItems.Close()
+		return result, err
+	}
+	purchaseItems.Close()
+	for _, purchase := range purchaseRows {
+		itemID, orderID, inventoryItemID, supplierID := purchase.itemID, purchase.orderID, purchase.inventoryItemID, purchase.supplierID
+		orderCode, itemCode, supplierCode, orderDate := purchase.orderCode, purchase.itemCode, purchase.supplierCode, purchase.orderDate
+		quantity, unitPrice := purchase.quantity, purchase.unitPrice
 		snapshot, _ := json.Marshal(map[string]any{"purchase_order_code": orderCode, "item_code": itemCode, "quantity": quantity, "unit_price": unitPrice, "supplier_code": supplierCode, "order_date": orderDate})
 		res, err := tx.ExecContext(ctx, `INSERT IGNORE INTO supply_chain_price_review_order(code,purchase_order_id,inventory_item_id,supplier_id,quoted_price,status,ai_summary,source_type,source_id,source_code,created_by_id,create_time,update_time) VALUES(?,NULLIF(?,0),NULLIF(?,0),NULLIF(?,0),?,'draft',?, 'purchase_order_item',?,?,NULLIF(?,0),NOW(6),NOW(6))`, serial("PRC"), orderID, inventoryItemID, supplierID, unitPrice, string(snapshot), itemID, fmt.Sprintf("%s/%s", orderCode, itemCode), actor)
 		if err != nil {
@@ -175,11 +221,6 @@ func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncRes
 			result.PriceReviewCreated++
 		}
 	}
-	if err := purchaseItems.Err(); err != nil {
-		purchaseItems.Close()
-		return result, err
-	}
-	purchaseItems.Close()
 	if err := tx.Commit(); err != nil {
 		return result, err
 	}
