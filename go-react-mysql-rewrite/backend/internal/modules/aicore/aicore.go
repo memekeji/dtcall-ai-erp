@@ -56,6 +56,22 @@ type WorkflowInput struct {
 	Status      string `json:"status"`
 	IsPublic    bool   `json:"is_public"`
 }
+type WorkflowPermission struct {
+	ID         int64  `json:"id,omitempty"`
+	WorkflowID string `json:"workflow_id"`
+	UserID     int64  `json:"user_id"`
+	UserName   string `json:"user_name,omitempty"`
+	Role       string `json:"role"`
+	GrantedBy  int64  `json:"granted_by,omitempty"`
+	CreatedAt  string `json:"granted_at,omitempty"`
+	IsActive   bool   `json:"is_active"`
+}
+
+type WorkflowPermissionStore interface {
+	ListWorkflowPermissions(context.Context, string) ([]WorkflowPermission, error)
+	UpsertWorkflowPermission(context.Context, string, int64, string, int64) (WorkflowPermission, error)
+	DeleteWorkflowPermission(context.Context, string, int64) error
+}
 type WorkflowNode struct {
 	ID         string         `json:"id"`
 	WorkflowID string         `json:"workflow_id"`

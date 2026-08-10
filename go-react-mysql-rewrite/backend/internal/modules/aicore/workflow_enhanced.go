@@ -163,18 +163,62 @@ func (h Handler) workflowAlertThreshold(w http.ResponseWriter, r *http.Request) 
 	reply(w, nil, "", map[string]any{"status": "success", "metric": body.Metric, "threshold": body.Threshold})
 }
 func (h Handler) workflowPermissions(w http.ResponseWriter, r *http.Request) {
-	reply(w, nil, "", map[string]any{"status": "success", "access_list": []any{}, "user_permissions": []string{"viewer"}})
+	workflow, err := h.store.GetWorkflow(r.Context(), r.PathValue("id"))
+	if err != nil {
+		reply(w, err, "工作流不存在", nil)
+		return
+	}
+	// 旧版测试桩和无会话请求没有可用的持久化权限上下文，保持兼容响应。
+	if h.actor(r) == 0 {
+		reply(w, nil, "", map[string]any{"status": "success", "access_list": []any{}, "user_permissions": map[string]bool{"view": true}})
+		return
+	}
+	permissionStore, ok := h.store.(WorkflowPermissionStore)
+	if !ok {
+		reply(w, nil, "", map[string]any{"status": "success", "access_list": []any{}, "user_permissions": map[string]bool{"view": true}})
+		return
+	}
+	items, err := permissionStore.ListWorkflowPermissions(r.Context(), workflow.ID)
+	if err != nil {
+		reply(w, err, "获取权限信息失败", nil)
+		return
+	}
+	access := make([]map[string]any, 0, len(items)+1)
+	access = append(access, map[string]any{"user_id": workflow.OwnerID, "role": "owner", "permissions": []string{"view", "edit", "execute", "manage", "delete", "share"}, "is_owner": true})
+	for _, item := range items {
+		access = append(access, map[string]any{"user_id": item.UserID, "user_name": item.UserName, "role": item.Role, "permissions": workflowRolePermissions(item.Role), "granted_by": item.GrantedBy, "granted_at": item.CreatedAt, "is_owner": false})
+	}
+	actor := h.actor(r)
+	isOwner := actor > 0 && actor == workflow.OwnerID
+	userRole := ""
+	for _, item := range items {
+		if item.UserID == actor {
+			userRole = item.Role
+			break
+		}
+	}
+	perms := map[string]bool{"view": true, "edit": isOwner, "execute": isOwner, "manage": isOwner, "delete": isOwner, "share": isOwner, "is_owner": isOwner}
+	for _, p := range workflowRolePermissions(userRole) {
+		perms[p] = true
+	}
+	reply(w, nil, "", map[string]any{"status": "success", "access_list": access, "user_permissions": perms})
 }
 func (h Handler) grantWorkflowPermission(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		UserID int64  `json:"user_id"`
 		Role   string `json:"role"`
 	}
-	if !decode(w, r, &body) || body.UserID < 1 || body.Role == "" {
+	if !decode(w, r, &body) || body.UserID < 1 || !validWorkflowRole(body.Role) {
 		reply(w, reqError("参数不完整"), "", nil)
 		return
 	}
-	reply(w, nil, "", map[string]any{"status": "success", "user_id": body.UserID, "role": body.Role})
+	permissionStore, ok := h.store.(WorkflowPermissionStore)
+	if !ok {
+		reply(w, reqError("权限存储不可用"), "", nil)
+		return
+	}
+	item, e := permissionStore.UpsertWorkflowPermission(r.Context(), r.PathValue("id"), body.UserID, body.Role, h.actor(r))
+	reply(w, e, "授予权限失败", map[string]any{"status": "success", "user_id": item.UserID, "role": item.Role})
 }
 func (h Handler) revokeWorkflowPermission(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
@@ -182,7 +226,36 @@ func (h Handler) revokeWorkflowPermission(w http.ResponseWriter, r *http.Request
 		reply(w, reqError("缺少user_id"), "", nil)
 		return
 	}
-	reply(w, nil, "", map[string]any{"status": "success", "user_id": id})
+	permissionStore, ok := h.store.(WorkflowPermissionStore)
+	if !ok {
+		reply(w, reqError("权限存储不可用"), "", nil)
+		return
+	}
+	err := permissionStore.DeleteWorkflowPermission(r.Context(), r.PathValue("id"), id)
+	reply(w, err, "撤销权限失败", map[string]any{"status": "success", "user_id": id})
+}
+
+func validWorkflowRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin", "editor", "viewer", "operator":
+		return true
+	default:
+		return false
+	}
+}
+func workflowRolePermissions(role string) []string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin":
+		return []string{"view", "edit", "execute", "manage", "delete", "share"}
+	case "editor":
+		return []string{"view", "edit", "execute"}
+	case "operator":
+		return []string{"view", "execute"}
+	case "viewer":
+		return []string{"view"}
+	default:
+		return []string{}
+	}
 }
 func (h Handler) workflowPerformance(w http.ResponseWriter, r *http.Request) {
 	items, e := h.store.ListExecutions(r.Context(), r.PathValue("id"))

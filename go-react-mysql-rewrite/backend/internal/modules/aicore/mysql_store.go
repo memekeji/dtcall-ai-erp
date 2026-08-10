@@ -208,6 +208,45 @@ func (s MySQLStore) UpdateWorkflow(ctx context.Context, id string, in WorkflowIn
 	}
 	return s.GetWorkflow(ctx, id)
 }
+
+func (s MySQLStore) ListWorkflowPermissions(ctx context.Context, workflowID string) ([]WorkflowPermission, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.workflow_id,p.user_id,COALESCE(a.name,a.username,''),p.role,COALESCE(p.granted_by,0),DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i:%s'),p.is_active FROM ai_workflow_permission p LEFT JOIN mimu_admin a ON a.id=p.user_id WHERE p.workflow_id=? AND p.is_active=1 ORDER BY p.created_at,p.id`, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]WorkflowPermission, 0)
+	for rows.Next() {
+		var item WorkflowPermission
+		if err := rows.Scan(&item.ID, &item.WorkflowID, &item.UserID, &item.UserName, &item.Role, &item.GrantedBy, &item.CreatedAt, &item.IsActive); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s MySQLStore) UpsertWorkflowPermission(ctx context.Context, workflowID string, userID int64, role string, grantedBy int64) (WorkflowPermission, error) {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_workflow_permission(workflow_id,user_id,role,granted_by,is_active) VALUES(?,?,?,?,1) ON DUPLICATE KEY UPDATE role=VALUES(role),granted_by=VALUES(granted_by),is_active=1,updated_at=CURRENT_TIMESTAMP(6)`, workflowID, userID, role, nullableID(grantedBy))
+	if err != nil {
+		return WorkflowPermission{}, err
+	}
+	var item WorkflowPermission
+	err = s.db.QueryRowContext(ctx, `SELECT p.id,p.workflow_id,p.user_id,COALESCE(a.name,a.username,''),p.role,COALESCE(p.granted_by,0),DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i:%s'),p.is_active FROM ai_workflow_permission p LEFT JOIN mimu_admin a ON a.id=p.user_id WHERE p.workflow_id=? AND p.user_id=?`, workflowID, userID).Scan(&item.ID, &item.WorkflowID, &item.UserID, &item.UserName, &item.Role, &item.GrantedBy, &item.CreatedAt, &item.IsActive)
+	return item, err
+}
+
+func (s MySQLStore) DeleteWorkflowPermission(ctx context.Context, workflowID string, userID int64) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE ai_workflow_permission SET is_active=0,updated_at=CURRENT_TIMESTAMP(6) WHERE workflow_id=? AND user_id=?`, workflowID, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		return stderrors.New("权限不存在")
+	}
+	return nil
+}
 func (s MySQLStore) DeleteWorkflow(ctx context.Context, id string) error {
 	r, e := s.db.ExecContext(ctx, "DELETE FROM ai_workflow WHERE id=?", id)
 	if e != nil {

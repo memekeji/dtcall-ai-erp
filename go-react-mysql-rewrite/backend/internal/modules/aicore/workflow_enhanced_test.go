@@ -21,6 +21,29 @@ func (agentCenterStore) ActionExecution(context.Context, string, string) (Execut
 	return Execution{ID: "exec-1", WorkflowID: "flow-1", Status: ExecutionCompleted}, nil
 }
 
+type workflowPermissionTestStore struct {
+	agentCenterStore
+	items []WorkflowPermission
+}
+
+func (s *workflowPermissionTestStore) ListWorkflowPermissions(context.Context, string) ([]WorkflowPermission, error) {
+	return append([]WorkflowPermission(nil), s.items...), nil
+}
+func (s *workflowPermissionTestStore) UpsertWorkflowPermission(_ context.Context, workflowID string, userID int64, role string, grantedBy int64) (WorkflowPermission, error) {
+	item := WorkflowPermission{WorkflowID: workflowID, UserID: userID, Role: role, GrantedBy: grantedBy, IsActive: true, UserName: "测试用户"}
+	s.items = append(s.items, item)
+	return item, nil
+}
+func (s *workflowPermissionTestStore) DeleteWorkflowPermission(_ context.Context, workflowID string, userID int64) error {
+	for i, item := range s.items {
+		if item.WorkflowID == workflowID && item.UserID == userID {
+			s.items = append(s.items[:i], s.items[i+1:]...)
+			return nil
+		}
+	}
+	return context.Canceled
+}
+
 func TestEnhancedWorkflowRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(agentCenterStore{}).Register(mux)
@@ -41,5 +64,29 @@ func TestEnhancedWorkflowRoutes(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), check.want) {
 			t.Fatalf("%s %s: %d %s", check.method, check.path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestWorkflowPermissionsPersistedResponse(t *testing.T) {
+	store := &workflowPermissionTestStore{items: []WorkflowPermission{{WorkflowID: "flow-1", UserID: 7, UserName: "张三", Role: "editor", IsActive: true}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/workflow/flow-1/permissions/", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"role":"editor"`) || !strings.Contains(body, `"edit":true`) {
+		t.Fatalf("权限列表未持久化返回: %d %s", rec.Code, body)
+	}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/ai/workflow/flow-1/permissions/", strings.NewReader(`{"user_id":8,"role":"viewer"}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"user_id":8`) || len(store.items) != 2 {
+		t.Fatalf("授予权限失败: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/ai/workflow/flow-1/permissions/?user_id=8", nil))
+	if rec.Code != http.StatusOK || len(store.items) != 1 {
+		t.Fatalf("撤销权限失败: %d %s", rec.Code, rec.Body.String())
 	}
 }
