@@ -83,6 +83,12 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ai/chat/stream/", h.chatStream)
 	mux.HandleFunc("POST /ai/voice/stt/", h.voiceSTT)
 	mux.HandleFunc("POST /ai/voice/tts/", h.voiceTTS)
+	mux.HandleFunc("GET /ai/api-keys/", h.apiKeys)
+	mux.HandleFunc("POST /ai/api-keys/", h.createAPIKey)
+	mux.HandleFunc("POST /ai/api-keys/{key_id}/revoke/", h.revokeAPIKey)
+	mux.HandleFunc("POST /ai/content-security/", h.contentSecurity)
+	mux.HandleFunc("GET /ai/audit-logs/", h.auditLogs)
+	mux.HandleFunc("GET /ai/models/list/", h.modelList)
 }
 func (h Handler) modelConfigs(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.ListModelConfigs(r.Context())

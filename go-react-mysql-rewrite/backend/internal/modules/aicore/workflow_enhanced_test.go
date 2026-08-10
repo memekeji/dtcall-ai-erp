@@ -105,3 +105,30 @@ func TestWorkflowParametersResponse(t *testing.T) {
 		t.Fatalf("工作流参数返回不完整: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestEnhancedServiceCompatibilityRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(agentCenterStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/ai/api-keys/", strings.NewReader(`{"workflow_ids":["flow-1"],"permissions":["execute"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"key_value":"dk_`) {
+		t.Fatalf("创建密钥失败: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/api-keys/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"api_keys"`) || !strings.Contains(rec.Body.String(), `"execute"`) {
+		t.Fatalf("密钥列表失败: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/ai/content-security/", strings.NewReader(`{"content":"测试内容"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"is_safe":true`) {
+		t.Fatalf("内容安全检查失败: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/models/list/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"models"`) {
+		t.Fatalf("模型列表失败: %d %s", rec.Code, rec.Body.String())
+	}
+}
