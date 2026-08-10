@@ -15,6 +15,7 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /production/api/bom/", h.create)
 	m.HandleFunc("PUT /production/api/bom/{id}/", h.update)
 	m.HandleFunc("DELETE /production/api/bom/{id}/", h.delete)
+	m.HandleFunc("POST /production/api/bom/{id}/copy/", h.copy)
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	v, e := h.store.List(r.Context())
@@ -53,6 +54,19 @@ func (h Handler) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, 0, "删除成功", nil)
+}
+func (h Handler) copy(w http.ResponseWriter, r *http.Request) {
+	v, ok := id(r)
+	if !ok {
+		out(w, 1, "复制BOM失败", nil)
+		return
+	}
+	newID, err := h.store.Copy(r.Context(), v)
+	if err != nil {
+		out(w, 1, "复制BOM失败", nil)
+		return
+	}
+	out(w, 0, "BOM复制成功", map[string]int64{"id": newID})
 }
 func input(r *http.Request) (Input, bool) {
 	var v Input

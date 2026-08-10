@@ -29,4 +29,5 @@ type Store interface {
 	Create(context.Context, Input) (int64, error)
 	Update(context.Context, int64, Input) error
 	Delete(context.Context, int64) error
+	Copy(context.Context, int64) (int64, error)
 }

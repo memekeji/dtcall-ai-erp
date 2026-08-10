@@ -3,6 +3,7 @@ package productionbom
 import (
 	"context"
 	"database/sql"
+	"strconv"
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -106,6 +107,40 @@ func (s MySQLStore) Delete(c context.Context, id int64) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+func (s MySQLStore) Copy(c context.Context, id int64) (int64, error) {
+	tx, err := s.db.BeginTx(c, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var code string
+	if err = tx.QueryRowContext(c, "SELECT code FROM production_bom WHERE id=? FOR UPDATE", id).Scan(&code); err != nil {
+		return 0, err
+	}
+	copyCode := code + "-COPY"
+	for suffix := 2; ; suffix++ {
+		var exists bool
+		if err = tx.QueryRowContext(c, "SELECT EXISTS(SELECT 1 FROM production_bom WHERE code=?)", copyCode).Scan(&exists); err != nil {
+			return 0, err
+		}
+		if !exists {
+			break
+		}
+		copyCode = code + "-COPY-" + strconv.Itoa(suffix)
+	}
+	result, err := tx.ExecContext(c, "INSERT INTO production_bom(name,code,product_id,version,description,status,create_time,update_time) SELECT CONCAT(name,'-副本'),?,product_id,version,description,1,NOW(6),NOW(6) FROM production_bom WHERE id=?", copyCode, id)
+	if err != nil {
+		return 0, err
+	}
+	newID, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(c, "INSERT INTO production_bom_item(bom_id,material_name,material_code,specification,unit,quantity,unit_cost,total_cost,supplier,remark) SELECT ?,material_name,material_code,specification,unit,quantity,unit_cost,total_cost,supplier,remark FROM production_bom_item WHERE bom_id=?", newID, id); err != nil {
+		return 0, err
+	}
+	return newID, tx.Commit()
 }
 func nilID(v int64) any {
 	if v == 0 {
