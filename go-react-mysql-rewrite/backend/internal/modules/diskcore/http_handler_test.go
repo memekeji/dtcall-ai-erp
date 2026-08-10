@@ -20,6 +20,13 @@ type fakeStore struct {
 func (s *fakeStore) List(context.Context, int64, *int64, string) (Listing, error) {
 	return s.listing, nil
 }
+func (s *fakeStore) Search(context.Context, int64, string, string) ([]SearchResult, error) {
+	return []SearchResult{}, nil
+}
+func (s *fakeStore) ListStarred(context.Context, int64) ([]File, error) { return []File{}, nil }
+func (s *fakeStore) ListRecycle(context.Context, int64) (Listing, error) {
+	return Listing{Folders: []Folder{}, Files: []File{}}, nil
+}
 func (s *fakeStore) CreateFolder(_ context.Context, _ int64, input FolderInput) (Folder, error) {
 	s.folder = input
 	return Folder{ID: 5, Name: input.Name}, nil
@@ -43,6 +50,20 @@ func (s *fakeStore) DeleteFile(_ context.Context, _ int64, id int64) error {
 func (s *fakeStore) DeleteFolder(_ context.Context, _ int64, id int64) error {
 	s.deletedFolder = id
 	return nil
+}
+func (s *fakeStore) RenameFile(_ context.Context, _ int64, id int64, name string) (File, error) {
+	return File{ID: id, Name: name}, nil
+}
+func (s *fakeStore) RenameFolder(_ context.Context, _ int64, id int64, name string) (Folder, error) {
+	return Folder{ID: id, Name: name}, nil
+}
+func (s *fakeStore) RestoreFile(context.Context, int64, int64) error   { return nil }
+func (s *fakeStore) RestoreFolder(context.Context, int64, int64) error { return nil }
+func (s *fakeStore) ToggleStar(context.Context, int64, int64) (bool, error) {
+	return true, nil
+}
+func (s *fakeStore) ClearRecycle(context.Context, int64) (RecycleCounts, error) {
+	return RecycleCounts{}, nil
 }
 
 func TestDiskCoreRoutesListUploadFolderMoveAndDelete(t *testing.T) {
@@ -85,5 +106,40 @@ func TestDiskCoreRoutesListUploadFolderMoveAndDelete(t *testing.T) {
 	mux.ServeHTTP(deleted, httptest.NewRequest(http.MethodPost, "/disk/folder/delete/2/", nil))
 	if deleted.Code != 200 || store.deletedFolder != 2 {
 		t.Fatal(deleted.Body.String())
+	}
+}
+
+func TestDiskCoreLegacyPersonalSearchRecycleAndItemRoutes(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/disk/personal/", ""},
+		{http.MethodGet, "/disk/search/?q=%E6%8A%A5%E4%BB%B7", ""},
+		{http.MethodGet, "/disk/starred/", ""},
+		{http.MethodGet, "/disk/recycle/", ""},
+		{http.MethodPost, "/disk/file/rename/4/", "name=%E6%96%B0%E6%8A%A5%E4%BB%B7"},
+		{http.MethodPost, "/disk/folder/rename/2/", "name=%E5%90%88%E5%90%8C"},
+		{http.MethodPost, "/disk/file/restore/4/", ""},
+		{http.MethodPost, "/disk/folder/restore/2/", ""},
+		{http.MethodPost, "/disk/file/star/4/", ""},
+		{http.MethodPost, "/disk/recycle/clear/", ""},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			if tc.body != "" {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"code":0`) {
+				t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

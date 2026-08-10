@@ -13,13 +13,23 @@ import (
 )
 
 func (h Handler) Register(m *http.ServeMux) {
+	m.HandleFunc("GET /disk/personal/", h.list)
 	m.HandleFunc("GET /disk/personal/data/", h.list)
+	m.HandleFunc("GET /disk/search/", h.search)
+	m.HandleFunc("GET /disk/starred/", h.starred)
+	m.HandleFunc("GET /disk/recycle/", h.recycle)
 	m.HandleFunc("POST /disk/folder/create/", h.createFolder)
 	m.HandleFunc("POST /disk/upload/", h.upload)
 	m.HandleFunc("POST /disk/file/move/{id}/", h.moveFile)
 	m.HandleFunc("POST /disk/folder/move/{id}/", h.moveFolder)
 	m.HandleFunc("POST /disk/file/delete/{id}/", h.deleteFile)
 	m.HandleFunc("POST /disk/folder/delete/{id}/", h.deleteFolder)
+	m.HandleFunc("POST /disk/file/rename/{id}/", h.renameFile)
+	m.HandleFunc("POST /disk/folder/rename/{id}/", h.renameFolder)
+	m.HandleFunc("POST /disk/file/restore/{id}/", h.restoreFile)
+	m.HandleFunc("POST /disk/folder/restore/{id}/", h.restoreFolder)
+	m.HandleFunc("POST /disk/file/star/{id}/", h.toggleStar)
+	m.HandleFunc("POST /disk/recycle/clear/", h.clearRecycle)
 }
 func (h Handler) user(r *http.Request) (int64, bool) {
 	if h.currentUser == nil {
@@ -40,6 +50,50 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	diskOut(w, map[string]any{"code": 0, "data": x})
+}
+func (h Handler) search(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		diskOut(w, map[string]any{"code": 1, "msg": "搜索关键词不能为空"})
+		return
+	}
+	items, err := h.store.Search(r.Context(), u, query, strings.TrimSpace(r.URL.Query().Get("type")))
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "搜索失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"query": query, "total": len(items), "results": items}})
+}
+func (h Handler) starred(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	items, err := h.store.ListStarred(r.Context(), u)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "收藏文件加载失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "data": map[string]any{"starred_files": items}})
+}
+func (h Handler) recycle(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	items, err := h.store.ListRecycle(r.Context(), u)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "回收站加载失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "data": map[string]any{"deleted_folders": items.Folders, "deleted_files": items.Files}})
 }
 func (h Handler) createFolder(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(r)
@@ -148,6 +202,112 @@ func (h Handler) delete(w http.ResponseWriter, r *http.Request, file bool) {
 		return
 	}
 	diskOut(w, map[string]any{"code": 0, "msg": "删除成功"})
+}
+func (h Handler) renameFile(w http.ResponseWriter, r *http.Request)   { h.rename(w, r, true) }
+func (h Handler) renameFolder(w http.ResponseWriter, r *http.Request) { h.rename(w, r, false) }
+func (h Handler) rename(w http.ResponseWriter, r *http.Request, file bool) {
+	u, ok := h.user(r)
+	_ = r.ParseForm()
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	name := strings.TrimSpace(r.FormValue("name"))
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if id < 1 || err != nil || name == "" {
+		message := "文件名称不能为空"
+		if !file {
+			message = "文件夹名称不能为空"
+		}
+		diskOut(w, map[string]any{"code": 1, "msg": message})
+		return
+	}
+	if len([]rune(name)) > 200 {
+		message := "文件名称不能超过200个字符"
+		if !file {
+			message = "文件夹名称不能超过200个字符"
+		}
+		diskOut(w, map[string]any{"code": 1, "msg": message})
+		return
+	}
+	if file {
+		item, e := h.store.RenameFile(r.Context(), u, id, name)
+		if e != nil {
+			diskOut(w, map[string]any{"code": 1, "msg": "重命名失败"})
+			return
+		}
+		diskOut(w, map[string]any{"code": 0, "msg": "重命名成功", "data": map[string]any{"id": item.ID, "name": item.Name}})
+		return
+	}
+	item, e := h.store.RenameFolder(r.Context(), u, id, name)
+	if e != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "重命名失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": "重命名成功", "data": map[string]any{"id": item.ID, "name": item.Name}})
+}
+func (h Handler) restoreFile(w http.ResponseWriter, r *http.Request)   { h.restore(w, r, true) }
+func (h Handler) restoreFolder(w http.ResponseWriter, r *http.Request) { h.restore(w, r, false) }
+func (h Handler) restore(w http.ResponseWriter, r *http.Request, file bool) {
+	u, ok := h.user(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if err != nil || id < 1 {
+		diskOut(w, map[string]any{"code": 1, "msg": "恢复参数错误"})
+		return
+	}
+	if file {
+		err = h.store.RestoreFile(r.Context(), u, id)
+	} else {
+		err = h.store.RestoreFolder(r.Context(), u, id)
+	}
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "恢复失败"})
+		return
+	}
+	message := "文件已恢复"
+	if !file {
+		message = "文件夹已恢复"
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": message})
+}
+func (h Handler) toggleStar(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if err != nil || id < 1 {
+		diskOut(w, map[string]any{"code": 1, "msg": "操作参数错误"})
+		return
+	}
+	starred, err := h.store.ToggleStar(r.Context(), u, id)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "操作失败"})
+		return
+	}
+	message := "取消收藏成功"
+	if starred {
+		message = "收藏成功"
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": message, "data": map[string]bool{"is_starred": starred}})
+}
+func (h Handler) clearRecycle(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(r)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	counts, err := h.store.ClearRecycle(r.Context(), u)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "清空失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": "回收站已清空，共删除 " + strconv.FormatInt(counts.Files, 10) + " 个文件，" + strconv.FormatInt(counts.Folders, 10) + " 个文件夹"})
 }
 func diskID(raw string) (*int64, bool) {
 	raw = strings.TrimSpace(raw)
