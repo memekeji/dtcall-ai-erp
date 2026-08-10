@@ -18,3 +18,10 @@ database/
 └── schema-map/      # Django-to-MySQL mapping notes by module
 ```
 
+## Apply migrations
+
+From `backend`, run `go run ./cmd/migrate`. Set `MIGRATIONS_DIR` when the SQL
+directory is outside the default `../database/migrations` path. Applied files
+are tracked by full filename in `rewrite_schema_migrations`, so duplicate
+numeric prefixes remain deterministic and idempotent.
+
