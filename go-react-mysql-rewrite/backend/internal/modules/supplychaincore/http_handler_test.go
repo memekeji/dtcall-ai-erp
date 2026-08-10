@@ -99,6 +99,23 @@ func TestSupplyChainSourceSyncReturnsCreatedCounters(t *testing.T) {
 	}
 }
 
+type inventoryStore struct{ fakeStore }
+
+func (inventoryStore) InventoryAnalysis(context.Context) (InventoryAnalysisResult, error) {
+	return InventoryAnalysisResult{HighRiskCount: 1, MediumRiskCount: 2, TotalItems: 3, RiskRows: []InventoryRiskRow{{ItemCode: "MAT-001", ItemName: "铝板", RiskLevel: "high", Status: "低于安全库存"}}}, nil
+}
+
+func TestSupplyChainInventoryAnalysisReturnsRiskRows(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(inventoryStore{}).Register(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/supply-chain/api/inventory-analysis/", nil)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"high_risk_count":1`) || !strings.Contains(rec.Body.String(), `"item_name":"铝板"`) {
+		t.Fatalf("unexpected inventory response: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandlerServesSupplyChainOperationsOnLegacyAndAPIRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(fakeStore{}).Register(mux)
