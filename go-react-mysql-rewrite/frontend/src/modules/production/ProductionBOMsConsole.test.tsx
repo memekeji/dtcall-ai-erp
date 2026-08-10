@@ -46,3 +46,19 @@ it("edits an existing BOM through the update endpoint", async () => {
 
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/production/api/bom/3/", expect.objectContaining({ method: "PUT" })));
 });
+
+it("copies an existing BOM with its material items", async () => {
+  const fetchMock = vi.fn(async (path: string, _init?: RequestInit) => ({
+    ok: true,
+    json: async () => path === "/production/api/bom/"
+      ? { code: 0, data: [{ id: 3, name: "车架 BOM", code: "BOM-FRAME", version: "1.0", status: 1, items: [{ id: 4, material_name: "钢管", material_code: "MAT-PIPE", unit: "根", quantity: 2, unit_cost: 10 }] }] }
+      : { code: 0, data: { id: 6 } },
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<ProductionBOMsConsole />);
+  await screen.findByText("BOM-FRAME");
+  fireEvent.click(screen.getByRole("button", { name: "复制 BOM" }));
+
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/production/api/bom/3/copy/", expect.objectContaining({ method: "POST" })));
+});

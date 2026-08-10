@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type LegacyResponse } from "../../shared/api/client";
 
 type BOMItem = {
@@ -117,11 +117,20 @@ export function ProductionBOMsConsole() {
       setError("BOM 删除失败");
     }
   };
+  const copy = async (id: number) => {
+    try {
+      const response = await api<LegacyResponse<{ id: number }>>(`/production/api/bom/${id}/copy/`, { method: "POST" });
+      if (response.code !== 0) throw new Error(response.msg);
+      await load();
+    } catch {
+      setError("BOM 复制失败");
+    }
+  };
 
   return <div className="resource-page">
     <div className="resource-heading"><div><p className="eyebrow">生产基础数据</p><h1 className="page-title">BOM 管理</h1></div><button type="button" className="primary-command" onClick={() => begin()}><Plus size={16} />新建 BOM</button></div>
     {error ? <div className="error-state" role="alert">{error}</div> : null}
-    <div className="data-frame"><table><thead><tr><th>BOM 编码</th><th>BOM 名称</th><th>版本</th><th>关联产品 ID</th><th>物料数</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{items.length ? items.map((bom) => <tr key={bom.id}><td><strong>{bom.code}</strong></td><td>{bom.name}</td><td>{bom.version || "1.0"}</td><td>{bom.product_id || "-"}</td><td>{bom.items?.length ?? 0}</td><td>{bom.status === 1 ? "启用" : "停用"}</td><td><button type="button" className="table-icon" aria-label="编辑 BOM" title="编辑 BOM" onClick={() => begin(bom)}><Pencil size={16} /></button><button type="button" className="table-icon" aria-label="删除 BOM" title="删除 BOM" onClick={() => void remove(bom.id)}><Trash2 size={16} /></button></td></tr>) : <tr><td className="empty-cell" colSpan={7}>暂无 BOM</td></tr>}</tbody></table></div>
+    <div className="data-frame"><table><thead><tr><th>BOM 编码</th><th>BOM 名称</th><th>版本</th><th>关联产品 ID</th><th>物料数</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{items.length ? items.map((bom) => <tr key={bom.id}><td><strong>{bom.code}</strong></td><td>{bom.name}</td><td>{bom.version || "1.0"}</td><td>{bom.product_id || "-"}</td><td>{bom.items?.length ?? 0}</td><td>{bom.status === 1 ? "启用" : "停用"}</td><td><button type="button" className="table-icon" aria-label="编辑 BOM" title="编辑 BOM" onClick={() => begin(bom)}><Pencil size={16} /></button><button type="button" className="table-icon" aria-label="复制 BOM" title="复制 BOM" onClick={() => void copy(bom.id)}><Copy size={16} /></button><button type="button" className="table-icon" aria-label="删除 BOM" title="删除 BOM" onClick={() => void remove(bom.id)}><Trash2 size={16} /></button></td></tr>) : <tr><td className="empty-cell" colSpan={7}>暂无 BOM</td></tr>}</tbody></table></div>
     {open ? <section className="form-dialog" role="dialog" aria-modal="true" aria-label="BOM 表单"><header><h2>{editID ? "编辑 BOM" : "新建 BOM"}</h2></header><div className="form-grid"><Field label="BOM 名称" value={form.name} onChange={(name) => setForm({ ...form, name })} /><Field label="BOM 编码" value={form.code} onChange={(code) => setForm({ ...form, code })} /><Field label="版本号" value={form.version} onChange={(version) => setForm({ ...form, version })} /><Field label="关联产品 ID" type="number" value={form.product_id || ""} onChange={(product_id) => setForm({ ...form, product_id: Number(product_id) })} /><label className="form-field"><span>状态</span><select aria-label="状态" value={form.status} onChange={(event) => setForm({ ...form, status: Number(event.target.value) })}><option value={1}>启用</option><option value={0}>停用</option></select></label><label className="form-field"><span>BOM 说明</span><textarea aria-label="BOM 说明" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label></div><section className="detail-editor" aria-label="物料明细"><header><h3>物料明细</h3><button type="button" className="secondary-command" onClick={() => setForm({ ...form, items: [...form.items, blankItem()] })}>新增物料</button></header>{form.items.map((item, index) => <div className="form-grid" key={index}><Field label="物料名称" value={item.material_name} onChange={(value) => updateItem(index, "material_name", value)} /><Field label="物料编码" value={item.material_code} onChange={(value) => updateItem(index, "material_code", value)} /><Field label="规格型号" value={item.specification} onChange={(value) => updateItem(index, "specification", value)} /><Field label="单位" value={item.unit} onChange={(value) => updateItem(index, "unit", value)} /><Field label="用量" type="number" value={item.quantity} onChange={(value) => updateItem(index, "quantity", Number(value))} /><Field label="单价" type="number" value={item.unit_cost} onChange={(value) => updateItem(index, "unit_cost", Number(value))} /><Field label="供应商" value={item.supplier} onChange={(value) => updateItem(index, "supplier", value)} /><label className="form-field"><span>物料备注</span><textarea aria-label="物料备注" value={item.remark} onChange={(event) => updateItem(index, "remark", event.target.value)} /></label>{form.items.length > 1 ? <button type="button" className="secondary-command" onClick={() => setForm({ ...form, items: form.items.filter((_, itemIndex) => itemIndex !== index) })}>删除物料</button> : null}</div>)}</section><footer><button type="button" className="secondary-command" onClick={() => setOpen(false)}>取消</button><button type="button" className="primary-command" onClick={() => void save()}>保存</button></footer></section> : null}
   </div>;
 }
