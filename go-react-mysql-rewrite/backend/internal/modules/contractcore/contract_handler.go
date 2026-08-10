@@ -1,6 +1,7 @@
 package contractcore
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -9,10 +10,49 @@ import (
 )
 
 func (h Handler) registerContracts(m *http.ServeMux) {
+	m.HandleFunc("GET /contract/sales/export/", h.contractExport("sales"))
+	m.HandleFunc("GET /contract/archive/export/", h.contractExport("archive"))
+	m.HandleFunc("GET /contract/terminate/export/", h.contractExport("terminate"))
+	m.HandleFunc("GET /contract/cancel/export/", h.contractExport("cancel"))
+	m.HandleFunc("GET /contract/sales/", h.contractList)
 	m.HandleFunc("GET /contract/sales/datalist/", h.contractList)
+	m.HandleFunc("GET /contract/datalist/", h.contractList)
 	m.HandleFunc("POST /contract/sales/add/", h.contractCreate)
 	m.HandleFunc("POST /contract/sales/update/{id}/", h.contractUpdate)
+	m.HandleFunc("POST /contract/update/{id}/", h.contractUpdate)
 	m.HandleFunc("POST /contract/sales/del/", h.contractDelete)
+	m.HandleFunc("POST /contract/del/", h.contractDelete)
+	if h.details != nil {
+		m.HandleFunc("GET /contract/sales/view/{id}/", h.contractDetail)
+		m.HandleFunc("GET /contract/view/{id}/", h.contractDetail)
+	}
+}
+
+func (h Handler) contractExport(lifecycle string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		filter := ContractFilter{Search: strings.TrimSpace(r.URL.Query().Get("search")), Page: 1, Limit: contractPositive(r.URL.Query().Get("limit"), 10000)}
+		if lifecycle != "sales" {
+			filter.Lifecycle = lifecycle
+		}
+		items, _, err := h.contracts.ListContracts(r.Context(), filter)
+		if err != nil {
+			out(w, map[string]any{"code": 1, "msg": "合同导出失败"})
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="contracts.csv"`)
+		_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
+		writer := csv.NewWriter(w)
+		_ = writer.Write([]string{"ID", "合同编号", "合同名称", "客户", "合同金额", "审核状态", "签订日期", "开始日期", "结束日期", "创建时间"})
+		for _, item := range items {
+			_ = writer.Write([]string{strconv.FormatInt(item.ID, 10), item.Code, item.Name, item.Customer, item.Cost, contractStatusLabel(item.CheckStatus), item.SignTime, item.StartTime, item.EndTime, item.CreateTime})
+		}
+		writer.Flush()
+	}
+}
+
+func contractStatusLabel(status int64) string {
+	return map[int64]string{0: "待审核", 1: "审核中", 2: "审核通过", 3: "审核不通过", 4: "撤销审核"}[status]
 }
 
 func (h Handler) contractList(w http.ResponseWriter, r *http.Request) {
@@ -25,12 +65,26 @@ func (h Handler) contractList(w http.ResponseWriter, r *http.Request) {
 		}
 		status = parsed
 	}
-	items, count, err := h.contracts.ListContracts(r.Context(), ContractFilter{Search: strings.TrimSpace(r.URL.Query().Get("search")), Status: status, Page: contractPositive(r.URL.Query().Get("page"), 1), Limit: contractPositive(r.URL.Query().Get("limit"), 20)})
+	items, count, err := h.contracts.ListContracts(r.Context(), ContractFilter{Search: strings.TrimSpace(r.URL.Query().Get("search")), Status: status, Lifecycle: strings.TrimSpace(r.URL.Query().Get("lifecycle")), Page: contractPositive(r.URL.Query().Get("page"), 1), Limit: contractPositive(r.URL.Query().Get("limit"), 20)})
 	if err != nil {
 		out(w, map[string]any{"code": 1, "msg": "合同加载失败", "data": []Contract{}})
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "success", "count": count, "data": items})
+}
+
+func (h Handler) contractDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		out(w, map[string]any{"code": 1, "msg": "合同不存在"})
+		return
+	}
+	item, err := h.details.GetContract(r.Context(), id)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "合同不存在"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": item})
 }
 
 func (h Handler) contractCreate(w http.ResponseWriter, r *http.Request) {
@@ -91,26 +145,26 @@ func (h Handler) contractDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func contractInput(r *http.Request) (ContractInput, string) {
-	_ = r.ParseForm()
-	input := ContractInput{Code: strings.TrimSpace(r.FormValue("code")), Name: strings.TrimSpace(r.FormValue("name")), Customer: strings.TrimSpace(r.FormValue("customer")), Cost: strings.TrimSpace(r.FormValue("cost")), Content: strings.TrimSpace(r.FormValue("content")), Remark: strings.TrimSpace(r.FormValue("remark")), Tax: strings.TrimSpace(r.FormValue("tax")), TaxIncluded: r.FormValue("is_tax") == "true" || r.FormValue("is_tax") == "1"}
+	value := contractRequestValue(r)
+	input := ContractInput{Code: strings.TrimSpace(value("code")), Name: strings.TrimSpace(value("name")), Customer: strings.TrimSpace(value("customer")), Cost: strings.TrimSpace(value("cost")), Content: strings.TrimSpace(value("content")), Remark: strings.TrimSpace(value("remark")), Tax: strings.TrimSpace(value("tax")), TaxIncluded: value("is_tax") == "true" || value("is_tax") == "1"}
 	var ok bool
-	if input.CustomerID, ok = contractInt(r.FormValue("customer_id")); !ok {
+	if input.CustomerID, ok = contractInt(value("customer_id")); !ok {
 		return ContractInput{}, "请填写合同必填信息"
 	}
-	if input.CategoryID, ok = contractInt(r.FormValue("category_id")); !ok {
+	if input.CategoryID, ok = contractInt(value("category_id")); !ok {
 		return ContractInput{}, "请填写合同必填信息"
 	}
-	if input.Types, ok = contractInt(r.FormValue("types")); !ok || input.Types < 1 || input.Types > 3 {
+	if input.Types, ok = contractInt(value("types")); !ok || input.Types < 1 || input.Types > 3 {
 		return ContractInput{}, "请填写合同必填信息"
 	}
 	var err error
-	if input.SignTime, err = contractDate(r.FormValue("sign_time")); err != nil {
+	if input.SignTime, err = contractDate(value("sign_time")); err != nil {
 		return ContractInput{}, "请填写合同必填信息"
 	}
-	if input.StartTime, err = contractDate(r.FormValue("start_time")); err != nil {
+	if input.StartTime, err = contractDate(value("start_time")); err != nil {
 		return ContractInput{}, "请填写合同必填信息"
 	}
-	if input.EndTime, err = contractDate(r.FormValue("end_time")); err != nil || input.EndTime < input.StartTime {
+	if input.EndTime, err = contractDate(value("end_time")); err != nil || input.EndTime < input.StartTime {
 		return ContractInput{}, "请填写合同必填信息"
 	}
 	if input.Code == "" || input.Name == "" || input.Customer == "" || input.Cost == "" {
@@ -126,6 +180,35 @@ func contractInput(r *http.Request) (ContractInput, string) {
 		return ContractInput{}, "请填写合同必填信息"
 	}
 	return input, ""
+}
+
+func contractRequestValue(r *http.Request) func(string) string {
+	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		_ = r.ParseForm()
+		return r.FormValue
+	}
+	values := map[string]any{}
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if decoder.Decode(&values) != nil {
+		return func(string) string { return "" }
+	}
+	return func(key string) string {
+		value, ok := values[key]
+		if !ok || value == nil {
+			return ""
+		}
+		switch typed := value.(type) {
+		case string:
+			return typed
+		case json.Number:
+			return typed.String()
+		case bool:
+			return strconv.FormatBool(typed)
+		default:
+			return ""
+		}
+	}
 }
 
 func contractInt(raw string) (int64, bool) {

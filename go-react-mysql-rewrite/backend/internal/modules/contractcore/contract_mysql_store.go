@@ -18,6 +18,16 @@ func (s MySQLStore) ListContracts(ctx context.Context, filter ContractFilter) ([
 		where += " AND check_status=?"
 		args = append(args, filter.Status)
 	}
+	switch filter.Lifecycle {
+	case "archive":
+		where += " AND archive_time>0"
+	case "terminate":
+		where += " AND stop_time>0"
+	case "cancel":
+		where += " AND void_time>0"
+	default:
+		where += " AND archive_time=0 AND stop_time=0 AND void_time=0"
+	}
 	var count int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM mimu_contract"+where, args...).Scan(&count); err != nil {
 		return nil, 0, err
@@ -75,11 +85,28 @@ func (s MySQLStore) TransitionContract(ctx context.Context, action ContractActio
 		query, args = "UPDATE mimu_contract SET stop_time=UNIX_TIMESTAMP(),stop_uid=?,stop_remark=?,update_time=NOW(6) WHERE id=? AND delete_time=0 AND stop_time=0", []any{action.ActorID, action.Remark, action.ID}
 	case "cancel":
 		query, args = "UPDATE mimu_contract SET void_time=UNIX_TIMESTAMP(),void_uid=?,void_remark=?,update_time=NOW(6) WHERE id=? AND delete_time=0 AND void_time=0", []any{action.ActorID, action.Remark, action.ID}
+	case "approval_submit":
+		query, args = "UPDATE mimu_contract SET check_status=1,check_last_uid=?,check_history_uids='',check_time=0,update_time=NOW(6) WHERE id=? AND delete_time=0 AND check_status IN (0,3,4)", []any{action.ActorID, action.ID}
+	case "approval_approve":
+		query, args = "UPDATE mimu_contract SET check_status=2,check_last_uid=?,check_time=UNIX_TIMESTAMP(),update_time=NOW(6) WHERE id=? AND delete_time=0 AND check_status=1", []any{action.ActorID, action.ID}
+	case "approval_reject":
+		query, args = "UPDATE mimu_contract SET check_status=3,check_last_uid=?,check_history_uids=CONCAT_WS(',',NULLIF(check_history_uids,''),?),update_time=NOW(6) WHERE id=? AND delete_time=0 AND check_status=1", []any{action.ActorID, action.ActorID, action.ID}
+	case "approval_revoke":
+		query, args = "UPDATE mimu_contract SET check_status=4,check_last_uid=?,update_time=NOW(6) WHERE id=? AND delete_time=0 AND check_status=1", []any{action.ActorID, action.ID}
 	default:
 		return ErrNotFound
 	}
 	result, err := s.db.ExecContext(ctx, query, args...)
 	return contractAffected(result, err)
+}
+
+func (s MySQLStore) GetContract(ctx context.Context, id int64) (Contract, error) {
+	var item Contract
+	err := s.db.QueryRowContext(ctx, contractSelect+" WHERE id=? AND delete_time=0", id).Scan(&item.ID, &item.Code, &item.Name, &item.CustomerID, &item.Customer, &item.CategoryID, &item.Types, &item.Cost, &item.SignTime, &item.StartTime, &item.EndTime, &item.TaxIncluded, &item.Tax, &item.Content, &item.Remark, &item.CheckStatus, &item.ArchiveTime, &item.StopTime, &item.VoidTime, &item.CreateTime)
+	if err == sql.ErrNoRows {
+		return Contract{}, ErrNotFound
+	}
+	return item, err
 }
 
 func contractAffected(result sql.Result, err error) error {
@@ -96,4 +123,5 @@ func contractAffected(result sql.Result, err error) error {
 const contractSelect = "SELECT id,code,name,customer_id,customer,cate_id,types,CAST(cost AS CHAR),CASE WHEN sign_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(sign_time),'%Y-%m-%d') ELSE '' END,CASE WHEN start_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(start_time),'%Y-%m-%d') ELSE '' END,CASE WHEN end_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(end_time),'%Y-%m-%d') ELSE '' END,is_tax,CAST(tax AS CHAR),content,remark,check_status,archive_time,stop_time,void_time,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') FROM mimu_contract"
 
 var _ ContractStore = MySQLStore{}
+var _ ContractDetailStore = MySQLStore{}
 var _ ContractLifecycleStore = MySQLStore{}

@@ -15,8 +15,12 @@ func (h Handler) Register(m *http.ServeMux) {
 	if h.contracts != nil {
 		h.registerContracts(m)
 	}
+	if h.purchases != nil {
+		h.registerPurchases(m)
+	}
 	if h.lifecycle != nil {
 		h.registerLifecycle(m)
+		h.registerApprovalActions(m)
 	}
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {

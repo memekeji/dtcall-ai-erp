@@ -16,6 +16,13 @@ type fakeContractStore struct {
 	created, updated   ContractInput
 	updatedID, deleted int64
 	action             ContractAction
+	purchaseItems      []Purchase
+	purchaseFilter     PurchaseFilter
+	purchaseCreated    PurchaseInput
+	purchaseUpdated    PurchaseInput
+	purchaseUpdatedID  int64
+	purchaseDeleted    int64
+	purchaseAction     ContractAction
 }
 
 func (s *fakeContractStore) TransitionContract(_ context.Context, action ContractAction) error {
@@ -40,6 +47,45 @@ func (s *fakeContractStore) DeleteContract(_ context.Context, ids []int64) error
 		return ErrNotFound
 	}
 	s.deleted = ids[0]
+	return nil
+}
+func (s *fakeContractStore) GetContract(_ context.Context, id int64) (Contract, error) {
+	for _, item := range s.items {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return Contract{}, ErrNotFound
+}
+func (s *fakeContractStore) ListPurchases(_ context.Context, filter PurchaseFilter) ([]Purchase, int, error) {
+	s.purchaseFilter = filter
+	return s.purchaseItems, len(s.purchaseItems), nil
+}
+func (s *fakeContractStore) GetPurchase(_ context.Context, id int64) (Purchase, error) {
+	for _, item := range s.purchaseItems {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return Purchase{}, ErrNotFound
+}
+func (s *fakeContractStore) CreatePurchase(_ context.Context, input PurchaseInput) (Purchase, error) {
+	s.purchaseCreated = input
+	return Purchase{ID: 12, Code: input.Code, Name: input.Name}, nil
+}
+func (s *fakeContractStore) UpdatePurchase(_ context.Context, id int64, input PurchaseInput) error {
+	s.purchaseUpdatedID, s.purchaseUpdated = id, input
+	return nil
+}
+func (s *fakeContractStore) DeletePurchase(_ context.Context, ids []int64) error {
+	if len(ids) != 1 {
+		return ErrNotFound
+	}
+	s.purchaseDeleted = ids[0]
+	return nil
+}
+func (s *fakeContractStore) TransitionPurchase(_ context.Context, action ContractAction) error {
+	s.purchaseAction = action
 	return nil
 }
 
@@ -88,6 +134,19 @@ func TestContractRoutesRequireCoreFields(t *testing.T) {
 	}
 }
 
+func TestContractSalesUpdateAcceptsLegacyJSONPayload(t *testing.T) {
+	store := &fakeContractStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/contract/sales/update/4/", strings.NewReader(`{"code":"HT-2026-003","name":"JSON维护合同","customer_id":9,"customer":"上海客户","category_id":2,"types":1,"cost":"99000.50","sign_time":"2026-07-01","start_time":"2026-07-01","end_time":"2027-06-30","is_tax":1,"tax":"6.00","remark":"JSON更新"}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "更新成功") || store.updatedID != 4 || store.updated.Name != "JSON维护合同" || !store.updated.TaxIncluded {
+		t.Fatalf("unexpected JSON update: %d %s %#v", response.Code, response.Body.String(), store.updated)
+	}
+}
+
 func TestContractRoutesChangeLifecycleState(t *testing.T) {
 	store := &fakeContractStore{}
 	mux := http.NewServeMux()
@@ -106,5 +165,119 @@ func TestContractRoutesChangeLifecycleState(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if store.action.Kind != "unarchive" || !strings.Contains(response.Body.String(), "取消归档成功") {
 		t.Fatalf("unexpected unarchive response: %s %#v", response.Body.String(), store.action)
+	}
+}
+
+func TestContractLegacyAliasesAndLifecycleLists(t *testing.T) {
+	store := &fakeContractStore{items: []Contract{{ID: 4, Code: "HT-2026-001", Name: "北京年度服务合同"}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+
+	for _, path := range []string{
+		"/contract/datalist/?page=1&limit=20",
+		"/contract/archive/datalist/?page=1&limit=20",
+		"/contract/archivelist/?page=1&limit=20",
+		"/contract/terminate/datalist/?page=1&limit=20",
+		"/contract/stoplist/?page=1&limit=20",
+		"/contract/cancel/datalist/?page=1&limit=20",
+		"/contract/voidlist/?page=1&limit=20",
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "北京年度服务合同") {
+			t.Fatalf("legacy list route %s returned %d: %s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestContractApprovalActionCompatibilityRoute(t *testing.T) {
+	store := &fakeContractStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/contract/sales/approval/action/", strings.NewReader(`{"id":4,"action":"submit"}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "已提交审批") || store.action.ID != 4 || store.action.Kind != "approval_submit" {
+		t.Fatalf("unexpected approval action response: %d %s %#v", response.Code, response.Body.String(), store.action)
+	}
+}
+
+func TestContractPurchaseCompatibilityListRoute(t *testing.T) {
+	store := &fakeContractStore{purchaseItems: []Purchase{{ID: 7, Code: "CG-2026-001", Name: "服务器采购", Amount: "28000.00", CheckStatus: 0}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/contract/purchase/datalist/?page=1&limit=20", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "服务器采购") || store.purchaseFilter.Page != 1 {
+		t.Fatalf("unexpected purchase list response: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestContractPurchaseCRUDAndApprovalCompatibilityRoutes(t *testing.T) {
+	store := &fakeContractStore{purchaseItems: []Purchase{{ID: 7, Code: "CG-2026-001", Name: "服务器采购", Amount: "28000.00"}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	form := url.Values{"code": {"CG-2026-002"}, "name": {"网络设备采购"}, "cate_id": {"3"}, "types": {"1"}, "amount": {"38000.00"}, "sign_time": {"2026-07-01"}, "start_time": {"2026-07-01"}, "end_time": {"2026-12-31"}, "remark": {"年度采购"}}
+	for _, path := range []string{"/contract/purchase/add/", "/contract/purchase/update/7/"} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":0`) {
+			t.Fatalf("unexpected purchase write response for %s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	if store.purchaseCreated.Code != "CG-2026-002" || store.purchaseUpdatedID != 7 || store.purchaseUpdated.CategoryID != 3 {
+		t.Fatalf("unexpected purchase persistence: %#v %#v", store.purchaseCreated, store.purchaseUpdated)
+	}
+	detail := httptest.NewRecorder()
+	mux.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/contract/purchase/edit/7/", nil))
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), "服务器采购") {
+		t.Fatalf("unexpected purchase detail: %d %s", detail.Code, detail.Body.String())
+	}
+	deleted := httptest.NewRecorder()
+	mux.ServeHTTP(deleted, httptest.NewRequest(http.MethodPost, "/contract/purchase/del/", strings.NewReader(`{"id":7}`)))
+	if deleted.Code != http.StatusOK || store.purchaseDeleted != 7 {
+		t.Fatalf("unexpected purchase delete: %d %s", deleted.Code, deleted.Body.String())
+	}
+	approval := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/contract/purchase/approval/action/", strings.NewReader(`{"id":7,"action":"submit"}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(approval, request)
+	if approval.Code != http.StatusOK || store.purchaseAction.Kind != "approval_submit" || !strings.Contains(approval.Body.String(), "已提交审批") {
+		t.Fatalf("unexpected purchase approval: %d %s %#v", approval.Code, approval.Body.String(), store.purchaseAction)
+	}
+	exported := httptest.NewRecorder()
+	mux.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, "/contract/purchase/export/", nil))
+	if exported.Code != http.StatusOK || !strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(exported.Body.String(), "CG-2026-001") {
+		t.Fatalf("unexpected purchase export: %d %#v %s", exported.Code, exported.Header(), exported.Body.String())
+	}
+}
+
+func TestContractDetailCompatibilityAliases(t *testing.T) {
+	store := &fakeContractStore{items: []Contract{{ID: 4, Code: "HT-2026-001", Name: "北京年度服务合同", Content: "年度服务范围"}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	for _, path := range []string{"/contract/sales/view/4/", "/contract/view/4/"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "年度服务范围") {
+			t.Fatalf("unexpected detail response for %s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestContractLegacyExportRoutesReturnDownloadResponse(t *testing.T) {
+	store := &fakeContractStore{items: []Contract{{ID: 4, Code: "HT-2026-001", Name: "北京年度服务合同", Customer: "北京客户", Cost: "128000.00", CheckStatus: 2}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	for _, path := range []string{"/contract/sales/export/", "/contract/archive/export/", "/contract/terminate/export/", "/contract/cancel/export/"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(response.Body.String(), "HT-2026-001") {
+			t.Fatalf("unexpected export response for %s: %d %#v %s", path, response.Code, response.Header(), response.Body.String())
+		}
 	}
 }

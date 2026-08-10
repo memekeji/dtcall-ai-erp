@@ -3,6 +3,7 @@ package contractcore
 import (
 	"context"
 	"net/http"
+	"time"
 )
 
 type Supplier struct {
@@ -51,16 +52,20 @@ type ContractInput struct {
 	Tax                                         string
 }
 type ContractFilter struct {
-	Search string
-	Status int64
-	Page   int
-	Limit  int
+	Search    string
+	Status    int64
+	Lifecycle string
+	Page      int
+	Limit     int
 }
 type ContractStore interface {
 	ListContracts(context.Context, ContractFilter) ([]Contract, int, error)
 	CreateContract(context.Context, ContractInput) (Contract, error)
 	UpdateContract(context.Context, int64, ContractInput) error
 	DeleteContract(context.Context, []int64) error
+}
+type ContractDetailStore interface {
+	GetContract(context.Context, int64) (Contract, error)
 }
 type ContractAction struct {
 	ID, ActorID int64
@@ -70,10 +75,37 @@ type ContractAction struct {
 type ContractLifecycleStore interface {
 	TransitionContract(context.Context, ContractAction) error
 }
+type Purchase struct {
+	ID, CategoryID, ProjectID, Types, CheckStatus, ApprovalID int64
+	Name, Code, Category, ProjectName, Amount                 string
+	SignTime, StartTime, EndTime, CreateTime                  string
+	Remark                                                    string `json:"remark"`
+}
+type PurchaseInput struct {
+	Name, Code, Amount, Remark, ShareIDs, CheckUIDs, CheckHistoryUIDs, FileIDs string
+	CategoryID, ProjectID, Types, CheckStatus, AdminID                         int64
+	SignTime, StartTime, EndTime                                               time.Time
+}
+type PurchaseFilter struct {
+	Search string
+	Status int64
+	Page   int
+	Limit  int
+}
+type PurchaseStore interface {
+	ListPurchases(context.Context, PurchaseFilter) ([]Purchase, int, error)
+	GetPurchase(context.Context, int64) (Purchase, error)
+	CreatePurchase(context.Context, PurchaseInput) (Purchase, error)
+	UpdatePurchase(context.Context, int64, PurchaseInput) error
+	DeletePurchase(context.Context, []int64) error
+	TransitionPurchase(context.Context, ContractAction) error
+}
 type Handler struct {
 	store       Store
 	contracts   ContractStore
+	details     ContractDetailStore
 	lifecycle   ContractLifecycleStore
+	purchases   PurchaseStore
 	currentUser func(*http.Request) (int64, bool)
 }
 
@@ -88,8 +120,14 @@ func NewHandler(s Store, options ...Option) Handler {
 	if contracts, ok := s.(ContractStore); ok {
 		h.contracts = contracts
 	}
+	if details, ok := s.(ContractDetailStore); ok {
+		h.details = details
+	}
 	if lifecycle, ok := s.(ContractLifecycleStore); ok {
 		h.lifecycle = lifecycle
+	}
+	if purchases, ok := s.(PurchaseStore); ok {
+		h.purchases = purchases
 	}
 	for _, option := range options {
 		option(&h)
