@@ -2,6 +2,7 @@ package supplychaincore
 
 import (
 	"context"
+	"fmt"
 	"sort"
 )
 
@@ -41,9 +42,9 @@ type InventoryAnalysisResult struct {
 	MediumRiskCount   int                 `json:"medium_risk_count"`
 	TotalItems        int                 `json:"total_items"`
 	ValueRows         []InventoryValueRow `json:"value_rows"`
-	TotalValue        float64             `json:"total_value"`
+	TotalValue        string              `json:"total_value"`
 	DeadStockCount    int                 `json:"dead_stock_count"`
-	DeadStockValue    float64             `json:"dead_stock_value"`
+	DeadStockValue    string              `json:"dead_stock_value"`
 	SafetyBreachCount int                 `json:"safety_breach_count"`
 	ClassACount       int                 `json:"class_a_count"`
 	ClassBCount       int                 `json:"class_b_count"`
@@ -77,9 +78,10 @@ func BuildInventoryAnalysis(items []InventoryItemSnapshot, moved map[string]bool
 		}
 	}
 	result.ValueRows = make([]InventoryValueRow, 0, len(sorted))
+	totalValue := 0.0
 	for _, item := range sorted {
 		value := item.AvailableQuantity * item.StandardCost
-		result.TotalValue += value
+		totalValue += value
 		result.ValueRows = append(result.ValueRows, InventoryValueRow{ItemCode: item.Code, ItemName: item.Name, TotalQuantity: item.TotalQuantity, AvailableQuantity: item.AvailableQuantity, StandardCost: item.StandardCost, ItemValue: value, DeadStock: !moved[item.Code] && item.AvailableQuantity > 0})
 	}
 	sort.SliceStable(result.ValueRows, func(i, j int) bool { return result.ValueRows[i].ItemValue > result.ValueRows[j].ItemValue })
@@ -87,8 +89,8 @@ func BuildInventoryAnalysis(items []InventoryItemSnapshot, moved map[string]bool
 	for i := range result.ValueRows {
 		cumulative += result.ValueRows[i].ItemValue
 		pct := 0.0
-		if result.TotalValue > 0 {
-			pct = cumulative / result.TotalValue * 100
+		if totalValue > 0 {
+			pct = cumulative / totalValue * 100
 		}
 		result.ValueRows[i].CumulativePct = floatRound(pct, 1)
 		switch {
@@ -104,13 +106,20 @@ func BuildInventoryAnalysis(items []InventoryItemSnapshot, moved map[string]bool
 		}
 		if result.ValueRows[i].DeadStock {
 			result.DeadStockCount++
-			result.DeadStockValue += result.ValueRows[i].ItemValue
+			result.DeadStockValue = fmt.Sprintf("%.2f", parseInventoryAmount(result.DeadStockValue)+result.ValueRows[i].ItemValue)
 		}
 		if result.ValueRows[i].AvailableQuantity <= 0 || result.ValueRows[i].AvailableQuantity <= itemSafety(sorted, result.ValueRows[i].ItemCode) {
 			result.SafetyBreachCount++
 		}
 	}
+	result.TotalValue = fmt.Sprintf("%.2f", totalValue)
 	return result
+}
+
+func parseInventoryAmount(value string) float64 {
+	var amount float64
+	_, _ = fmt.Sscanf(value, "%f", &amount)
+	return amount
 }
 
 func itemSafety(items []InventoryItemSnapshot, code string) float64 {
