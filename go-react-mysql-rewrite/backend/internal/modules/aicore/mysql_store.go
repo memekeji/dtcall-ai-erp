@@ -247,6 +247,27 @@ func (s MySQLStore) DeleteWorkflowPermission(ctx context.Context, workflowID str
 	}
 	return nil
 }
+
+func (s MySQLStore) ListWorkflowVariables(ctx context.Context, workflowID string) ([]WorkflowVariable, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,workflow_id,name,data_type,COALESCE(CAST(default_value AS CHAR),'null'),COALESCE(description,''),is_required FROM ai_workflow_variable WHERE workflow_id=? ORDER BY id`, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]WorkflowVariable, 0)
+	for rows.Next() {
+		var item WorkflowVariable
+		var raw string
+		if err := rows.Scan(&item.ID, &item.WorkflowID, &item.Name, &item.DataType, &raw, &item.Description, &item.IsRequired); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &item.DefaultValue); err != nil {
+			item.DefaultValue = nil
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
 func (s MySQLStore) DeleteWorkflow(ctx context.Context, id string) error {
 	r, e := s.db.ExecContext(ctx, "DELETE FROM ai_workflow WHERE id=?", id)
 	if e != nil {

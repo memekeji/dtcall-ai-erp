@@ -72,6 +72,20 @@ type WorkflowPermissionStore interface {
 	UpsertWorkflowPermission(context.Context, string, int64, string, int64) (WorkflowPermission, error)
 	DeleteWorkflowPermission(context.Context, string, int64) error
 }
+
+type WorkflowVariable struct {
+	ID           int64  `json:"id"`
+	WorkflowID   string `json:"workflow_id"`
+	Name         string `json:"name"`
+	DataType     string `json:"data_type"`
+	DefaultValue any    `json:"default_value"`
+	Description  string `json:"description"`
+	IsRequired   bool   `json:"is_required"`
+}
+
+type WorkflowVariableStore interface {
+	ListWorkflowVariables(context.Context, string) ([]WorkflowVariable, error)
+}
 type WorkflowNode struct {
 	ID         string         `json:"id"`
 	WorkflowID string         `json:"workflow_id"`

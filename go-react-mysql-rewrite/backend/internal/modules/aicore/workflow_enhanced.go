@@ -41,6 +41,11 @@ func (h Handler) workflowRouter(w http.ResponseWriter, r *http.Request) {
 			h.inputFields(w, r)
 			return
 		}
+	case "parameters":
+		if r.Method == http.MethodGet {
+			h.workflowParameters(w, r)
+			return
+		}
 	case "debug":
 		if r.Method == http.MethodPost {
 			h.debugWorkflow(w, r)
@@ -84,6 +89,21 @@ func (h Handler) workflowRouter(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.NotFound(w, r)
+}
+
+func (h Handler) workflowParameters(w http.ResponseWriter, r *http.Request) {
+	workflow, err := h.store.GetWorkflow(r.Context(), r.PathValue("id"))
+	if err != nil {
+		reply(w, err, "工作流不存在", nil)
+		return
+	}
+	variableStore, ok := h.store.(WorkflowVariableStore)
+	if !ok || h.actor(r) == 0 {
+		reply(w, nil, "", map[string]any{"status": "success", "parameters": []WorkflowVariable{}, "workflow_name": workflow.Name})
+		return
+	}
+	items, err := variableStore.ListWorkflowVariables(r.Context(), workflow.ID)
+	reply(w, err, "获取工作流参数失败", map[string]any{"status": "success", "parameters": items, "workflow_name": workflow.Name})
 }
 func (h Handler) enhancedExecute(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

@@ -44,6 +44,10 @@ func (s *workflowPermissionTestStore) DeleteWorkflowPermission(_ context.Context
 	return context.Canceled
 }
 
+func (s *workflowPermissionTestStore) ListWorkflowVariables(context.Context, string) ([]WorkflowVariable, error) {
+	return []WorkflowVariable{{ID: 1, WorkflowID: "flow-1", Name: "customer_id", DataType: "number", DefaultValue: float64(0), IsRequired: true}}, nil
+}
+
 func TestEnhancedWorkflowRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(agentCenterStore{}).Register(mux)
@@ -88,5 +92,16 @@ func TestWorkflowPermissionsPersistedResponse(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/ai/workflow/flow-1/permissions/?user_id=8", nil))
 	if rec.Code != http.StatusOK || len(store.items) != 1 {
 		t.Fatalf("撤销权限失败: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWorkflowParametersResponse(t *testing.T) {
+	store := &workflowPermissionTestStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/workflow/flow-1/parameters/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"customer_id"`) || !strings.Contains(rec.Body.String(), `"workflow_name":"测试工作流"`) {
+		t.Fatalf("工作流参数返回不完整: %d %s", rec.Code, rec.Body.String())
 	}
 }
