@@ -14,6 +14,37 @@ type MySQLStore struct{ db *sql.DB }
 
 func NewMySQLStore(db *sql.DB) MySQLStore { return MySQLStore{db: db} }
 
+func (s MySQLStore) ListContacts(ctx context.Context, userID int64, keyword string, limit int) ([]Contact, error) {
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 300 {
+		limit = 300
+	}
+	args := []any{userID}
+	where := " WHERE a.status=1 AND a.id<>?"
+	if keyword != "" {
+		like := "%" + keyword + "%"
+		where += " AND (a.username LIKE ? OR a.name LIKE ? OR a.mobile LIKE ? OR a.job_number LIKE ?)"
+		args = append(args, like, like, like, like)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.username,COALESCE(NULLIF(a.name,''),a.username),COALESCE(a.thumb,''),COALESCE(a.mobile,''),COALESCE(a.did,0),COALESCE(d.name,'') FROM mimu_admin a LEFT JOIN department_department d ON d.id=a.did`+where+` ORDER BY COALESCE(NULLIF(a.name,''),a.username),a.username,a.id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]Contact, 0)
+	for rows.Next() {
+		var item Contact
+		if err := rows.Scan(&item.ID, &item.Username, &item.Name, &item.Avatar, &item.Mobile, &item.DepartmentID, &item.DepartmentName); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func (s MySQLStore) List(ctx context.Context, userID int64, filter Filter) ([]Message, int, error) {
 	where, args := " WHERE r.user_id=? AND m.is_active=1", []any{userID}
 	if filter.Search != "" {

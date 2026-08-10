@@ -47,6 +47,10 @@ type fakeStore struct {
 	pinned               bool
 	addedMemberIDs       []int64
 	removedMemberID      int64
+	contacts             []Contact
+	contactUser          int64
+	contactKeyword       string
+	contactLimit         int
 }
 
 func (s *fakeStore) ListCategories(_ context.Context, _ string, _, _ int) ([]MessageCategory, int, error) {
@@ -154,6 +158,10 @@ func (s *fakeStore) SetConversationPinned(_ context.Context, _ int64, conversati
 func (s *fakeStore) ListConversationReceipts(_ context.Context, _ int64, _ int64, _ int64) ([]ConversationReceipt, error) {
 	return []ConversationReceipt{{UserID: 2, Status: "read"}}, nil
 }
+func (s *fakeStore) ListContacts(_ context.Context, userID int64, keyword string, limit int) ([]Contact, error) {
+	s.contactUser, s.contactKeyword, s.contactLimit = userID, keyword, limit
+	return s.contacts, nil
+}
 
 func TestCurrentUserCanListMessagesFilterAndMarkRead(t *testing.T) {
 	store := &fakeStore{items: []Message{{ID: 12, Title: "审批已通过", CategoryType: "approval", IsRead: false, Category: &Category{ID: 4, Name: "审批通知", Code: "approval", Type: "approval"}, Sender: &Sender{ID: 2, Username: "manager", Name: "管理员"}}}}
@@ -184,6 +192,20 @@ func TestUnreadCountUsesCurrentUser(t *testing.T) {
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/message/unread-count/", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "\"unread_count\":2") {
 		t.Fatalf("count response: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestContactsSupportsSearchAndGroupedResponse(t *testing.T) {
+	store := &fakeStore{contacts: []Contact{{ID: 2, Username: "li", Name: "李四", DepartmentID: 3, DepartmentName: "销售部"}, {ID: 4, Username: "wang", Name: "王五"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/message/contacts/?q=李&grouped=1", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"groups"`) || !strings.Contains(recorder.Body.String(), `"department-3"`) || !strings.Contains(recorder.Body.String(), `"ungrouped"`) {
+		t.Fatalf("contacts response: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if store.contactUser != 9 || store.contactKeyword != "李" || store.contactLimit != 300 {
+		t.Fatalf("unexpected contact query: user=%d keyword=%q limit=%d", store.contactUser, store.contactKeyword, store.contactLimit)
 	}
 }
 

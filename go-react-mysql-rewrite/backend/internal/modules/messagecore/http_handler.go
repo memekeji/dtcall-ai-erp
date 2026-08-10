@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /message/messages/", h.list)
 	h.handle(mux, "POST /message/messages/{id}/read/", h.markRead)
 	h.handle(mux, "GET /message/unread-count/", h.unreadCount)
+	h.handle(mux, "GET /message/contacts/", h.contacts)
 	h.handle(mux, "GET /message/conversations/", h.listConversations)
 	h.handle(mux, "POST /message/conversations/", h.createConversation)
 	// Without a trailing slash these fixed paths do not conflict with the
@@ -694,6 +696,60 @@ func (h Handler) unreadCount(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	writeJSON(writer, map[string]any{"unread_count": count})
+}
+
+func (h Handler) contacts(writer http.ResponseWriter, request *http.Request) {
+	userID, ok := h.userID(request)
+	if !ok {
+		writeJSON(writer, map[string]any{"code": 401, "msg": "登录已过期", "results": []Contact{}})
+		return
+	}
+	store, ok := h.store.(ContactStore)
+	if !ok {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "通讯录功能不可用", "results": []Contact{}})
+		return
+	}
+	grouped := strings.EqualFold(strings.TrimSpace(request.URL.Query().Get("grouped")), "true") || request.URL.Query().Get("grouped") == "1" || strings.EqualFold(request.URL.Query().Get("grouped"), "yes")
+	limit := 50
+	if grouped {
+		limit = 300
+	}
+	items, err := store.ListContacts(request.Context(), userID, strings.TrimSpace(request.URL.Query().Get("q")), limit)
+	if err != nil {
+		writeJSON(writer, map[string]any{"code": 1, "msg": "通讯录加载失败", "results": []Contact{}})
+		return
+	}
+	if !grouped {
+		writeJSON(writer, map[string]any{"results": items})
+		return
+	}
+	groups := []map[string]any{{"id": "company", "name": "公司全员", "type": "company", "users": items}}
+	byDepartment := make(map[int64][]Contact)
+	departmentNames := make(map[int64]string)
+	for _, item := range items {
+		if item.DepartmentID > 0 {
+			byDepartment[item.DepartmentID] = append(byDepartment[item.DepartmentID], item)
+			departmentNames[item.DepartmentID] = item.DepartmentName
+		}
+	}
+	departmentIDs := make([]int64, 0, len(byDepartment))
+	for id := range byDepartment {
+		departmentIDs = append(departmentIDs, id)
+	}
+	sort.Slice(departmentIDs, func(i, j int) bool { return departmentIDs[i] < departmentIDs[j] })
+	for _, id := range departmentIDs {
+		groups = append(groups, map[string]any{"id": fmt.Sprintf("department-%d", id), "name": departmentNames[id], "type": "department", "department_id": id, "users": byDepartment[id]})
+	}
+	ungrouped := make([]Contact, 0)
+	for _, item := range items {
+		if item.DepartmentID == 0 {
+			ungrouped = append(ungrouped, item)
+		}
+	}
+	if len(ungrouped) > 0 {
+		groups = append(groups, map[string]any{"id": "ungrouped", "name": "未分配部门", "type": "ungrouped", "users": ungrouped})
+	}
+	writeJSON(writer, map[string]any{"groups": groups})
 }
 
 func boolQuery(request *http.Request, name string) *bool {

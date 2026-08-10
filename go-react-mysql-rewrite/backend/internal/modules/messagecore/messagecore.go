@@ -196,6 +196,22 @@ type ConversationReceipt struct {
 	ReadAt      string `json:"read_at,omitempty"`
 }
 
+// Contact 是通讯录搜索返回的轻量员工信息。
+type Contact struct {
+	ID             int64  `json:"id"`
+	Username       string `json:"username"`
+	Name           string `json:"name"`
+	Avatar         string `json:"avatar"`
+	Mobile         string `json:"mobile"`
+	DepartmentID   int64  `json:"department_id,omitempty"`
+	DepartmentName string `json:"department_name"`
+}
+
+// ContactStore 提供通讯录搜索所需的数据访问能力，保持旧 Store 实现兼容。
+type ContactStore interface {
+	ListContacts(context.Context, int64, string, int) ([]Contact, error)
+}
+
 // ConversationStore contains optional collaboration operations. Keeping this
 // separate preserves compatibility with existing Store implementations.
 type ConversationStore interface {
