@@ -120,3 +120,20 @@ func TestFinanceDocumentDeleteUsesLegacyFormID(t *testing.T) {
 		}
 	}
 }
+
+func TestFinanceDocumentLegacyListAliases(t *testing.T) {
+	store := &documentFakeStore{invoices: []Invoice{{ID: 1, Code: "FP-001", Amount: "100.00"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	for _, path := range []string{
+		"/finance/receiveinvoice/datalist/",
+		"/finance/paymentreceive/datalist/",
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":0`) {
+			t.Fatalf("legacy list %s=%d %s", path, response.Code, response.Body.String())
+		}
+	}
+}

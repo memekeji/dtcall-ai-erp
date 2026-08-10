@@ -10,11 +10,13 @@ import (
 
 func (h Handler) registerDocuments(m *http.ServeMux) {
 	m.HandleFunc("GET /finance/invoice/datalist/", h.invoiceList)
+	m.HandleFunc("GET /finance/receiveinvoice/datalist/", h.invoiceList)
 	m.HandleFunc("POST /finance/invoice/add/", h.invoiceSave)
 	m.HandleFunc("POST /finance/invoice/edit/{id}/", h.invoiceSave)
 	m.HandleFunc("POST /finance/invoice/del/{id}/", h.invoiceDelete)
 	m.HandleFunc("POST /finance/invoice/del/", h.invoiceDelete)
 	m.HandleFunc("GET /finance/income/datalist/", h.incomeList)
+	m.HandleFunc("GET /finance/paymentreceive/datalist/", h.incomeList)
 	m.HandleFunc("POST /finance/income/add/", h.incomeCreate)
 	m.HandleFunc("POST /finance/income/del/{id}/", h.incomeDelete)
 	m.HandleFunc("POST /finance/income/del/", h.incomeDelete)
