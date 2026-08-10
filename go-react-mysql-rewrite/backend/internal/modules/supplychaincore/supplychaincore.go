@@ -296,6 +296,22 @@ type SamplePickupInput struct {
 	Note     string     `json:"note"`
 }
 
+// SourceSyncResult mirrors the source service counters returned after a sync.
+type SourceSyncResult struct {
+	ForecastCreated    int      `json:"forecast_created"`
+	OutsourceCreated   int      `json:"outsource_created"`
+	PRCreated          int      `json:"pr_created"`
+	PriceReviewCreated int      `json:"price_review_created"`
+	SampleCreated      int      `json:"sample_created"`
+	Skipped            []string `json:"skipped"`
+}
+
+// SourceSyncStore is implemented by stores that can import live production data.
+// It is optional to keep lightweight/in-memory stores useful for API tests.
+type SourceSyncStore interface {
+	SyncSources(context.Context, int64) (SourceSyncResult, error)
+}
+
 type Store interface {
 	Dashboard(context.Context) (Dashboard, error)
 	ListOutsource(context.Context, ListFilter) ([]OutsourceOrder, error)

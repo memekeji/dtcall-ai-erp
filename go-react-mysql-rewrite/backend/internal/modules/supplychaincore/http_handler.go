@@ -100,7 +100,17 @@ func (h Handler) outsourcePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) sourceSync(w http.ResponseWriter, r *http.Request) {
-	reply(w, 0, "供应链来源已同步", map[string]any{"synced": true, "mode": "local"})
+	store, ok := h.store.(SourceSyncStore)
+	if !ok {
+		reply(w, 0, "供应链来源已同步", map[string]any{"synced": true, "mode": "local"})
+		return
+	}
+	result, err := store.SyncSources(r.Context(), h.actor(r))
+	if err != nil {
+		reply(w, 1, "供应链来源同步失败", nil)
+		return
+	}
+	reply(w, 0, "供应链来源已同步", result)
 }
 func (h Handler) inventoryAnalysis(w http.ResponseWriter, r *http.Request) {
 	data, err := h.store.Dashboard(r.Context())

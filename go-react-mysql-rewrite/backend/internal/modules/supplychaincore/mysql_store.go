@@ -27,6 +27,186 @@ func (s MySQLStore) Dashboard(ctx context.Context) (Dashboard, error) {
 	}
 	return d, nil
 }
+
+// SyncSources imports the same live business sources as the Django source service.
+// Every source table has a unique (source_type, source_id) key, so INSERT IGNORE
+// makes repeated calls idempotent while preserving existing workflow state.
+func (s MySQLStore) SyncSources(ctx context.Context, actor int64) (SourceSyncResult, error) {
+	result := SourceSyncResult{Skipped: []string{}}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	if err := ensureSupplyChainPRRules(ctx, tx); err != nil {
+		return result, err
+	}
+
+	plans, err := tx.QueryContext(ctx, `SELECT p.id,p.code,p.name,p.quantity,COALESCE(p.product_id,0),COALESCE(i.code,''),COALESCE(p.bom_id,0),COALESCE(b.code,''),COALESCE(DATE_FORMAT(p.plan_start_date,'%Y-%m-%d'),DATE_FORMAT(CURDATE(),'%Y-%m-%d')),COALESCE(DATE_FORMAT(p.plan_end_date,'%Y-%m-%d'),DATE_FORMAT(CURDATE(),'%Y-%m-%d')) FROM production_plan p LEFT JOIN inventory_item i ON i.id=p.product_id LEFT JOIN production_bom b ON b.id=p.bom_id WHERE p.status IN (1,2,3) AND p.product_id IS NOT NULL`)
+	if err != nil {
+		return result, err
+	}
+	for plans.Next() {
+		var id, productID, bomID int64
+		var code, name, productCode, bomCode, startDate, endDate string
+		var quantity float64
+		if err := plans.Scan(&id, &code, &name, &quantity, &productID, &productCode, &bomID, &bomCode, &startDate, &endDate); err != nil {
+			plans.Close()
+			return result, err
+		}
+		snapshot, _ := json.Marshal(map[string]any{"plan_code": code, "plan_quantity": quantity, "plan_start_date": startDate, "plan_end_date": endDate, "product_code": productCode, "bom_code": bomCode})
+		res, err := tx.ExecContext(ctx, `INSERT IGNORE INTO supply_chain_demand_forecast_plan(name,code,product_id,period_start,period_end,status,summary,source_type,source_id,source_code,source_snapshot,created_by_id,create_time,update_time) VALUES(?,?,NULLIF(?,0),?,?, 'draft','由生产计划同步，待基于实时业务数据运行预测','production_plan',?,?,?,NULLIF(?,0),NOW(6),NOW(6))`, name+"需求预测", serial("DFP"), productID, startDate, endDate, id, code, snapshot, actor)
+		if err != nil {
+			plans.Close()
+			return result, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			result.ForecastCreated++
+		}
+		if bomID == 0 {
+			result.Skipped = append(result.Skipped, fmt.Sprintf("生产计划 %s 未绑定BOM，未生成委外发料单", code))
+			continue
+		}
+		res, err = tx.ExecContext(ctx, `INSERT IGNORE INTO supply_chain_outsource_issue_order(code,product_id,production_plan_id,quantity,status,source_type,source_id,source_code,created_by_id,create_time,update_time) VALUES(?,NULLIF(?,0),NULLIF(?,0),?,'draft','production_plan',?,?,NULLIF(?,0),NOW(6),NOW(6))`, serial("OIO"), productID, id, quantity, id, code, actor)
+		if err != nil {
+			plans.Close()
+			return result, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			result.OutsourceCreated++
+			orderID, _ := res.LastInsertId()
+			_, err = tx.ExecContext(ctx, `INSERT INTO supply_chain_outsource_issue_status_log(issue_order_id,from_status,to_status,message,operator_id,create_time) VALUES(?,'','draft',?,NULLIF(?,0),NOW(6))`, orderID, "从生产计划 "+code+" 同步", actor)
+			if err != nil {
+				plans.Close()
+				return result, err
+			}
+			bomItems, e := tx.QueryContext(ctx, `SELECT material_name,material_code,specification,quantity FROM production_bom_item WHERE bom_id=? ORDER BY id`, bomID)
+			if e != nil {
+				plans.Close()
+				return result, e
+			}
+			for bomItems.Next() {
+				var materialName, materialCode, specification string
+				var perUnit float64
+				if e = bomItems.Scan(&materialName, &materialCode, &specification, &perUnit); e != nil {
+					bomItems.Close()
+					plans.Close()
+					return result, e
+				}
+				if _, e = tx.ExecContext(ctx, `INSERT INTO supply_chain_outsource_issue_item(issue_order_id,material_name,material_code,specification,required_quantity,available_quantity,issued_quantity,status,remark) VALUES(?,?,?,?,?,0,0,'pending','由生产计划BOM同步')`, orderID, materialName, materialCode, specification, perUnit*quantity); e != nil {
+					bomItems.Close()
+					plans.Close()
+					return result, e
+				}
+			}
+			bomItems.Close()
+		}
+	}
+	if err := plans.Err(); err != nil {
+		plans.Close()
+		return result, err
+	}
+	plans.Close()
+
+	requests, err := tx.QueryContext(ctx, `SELECT mr.id,mr.code,DATE_FORMAT(mr.request_date,'%Y-%m-%d'),mr.total_amount,COALESCE(pp.code,'') FROM production_material_request mr LEFT JOIN production_plan pp ON pp.id=mr.production_plan_id WHERE mr.status=1`)
+	if err != nil {
+		return result, err
+	}
+	for requests.Next() {
+		var id int64
+		var code, requestDate, planCode string
+		var total float64
+		if err := requests.Scan(&id, &code, &requestDate, &total, &planCode); err != nil {
+			requests.Close()
+			return result, err
+		}
+		items := []map[string]any{}
+		rows, e := tx.QueryContext(ctx, `SELECT material_code,material_name,request_quantity,issued_quantity FROM production_material_request_item WHERE material_request_id=? ORDER BY id`, id)
+		if e != nil {
+			requests.Close()
+			return result, e
+		}
+		for rows.Next() {
+			var materialCode, materialName string
+			var requested, issued float64
+			if e = rows.Scan(&materialCode, &materialName, &requested, &issued); e != nil {
+				rows.Close()
+				requests.Close()
+				return result, e
+			}
+			items = append(items, map[string]any{"material_code": materialCode, "material_name": materialName, "request_quantity": requested, "issued_quantity": issued})
+		}
+		rows.Close()
+		evidence, _ := json.Marshal(map[string]any{"request_date": requestDate, "production_plan": planCode, "total_amount": total, "items": items})
+		res, e := tx.ExecContext(ctx, `INSERT IGNORE INTO supply_chain_pr_review_task(code,title,source_type,source_code,source_id,is_abnormal,recommended_action,evidence,status,created_by_id,create_time,update_time) VALUES(?,?, 'material_request',?, ?,0,'',?,'pending',NULLIF(?,0),NOW(6),NOW(6))`, serial("PRR"), "领料申请审核 - "+code, code, id, evidence, actor)
+		if e != nil {
+			requests.Close()
+			return result, e
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			result.PRCreated++
+		}
+	}
+	if err := requests.Err(); err != nil {
+		requests.Close()
+		return result, err
+	}
+	requests.Close()
+
+	purchaseItems, err := tx.QueryContext(ctx, `SELECT poi.id,po.id,po.code,poi.item_id,COALESCE(ii.code,''),poi.quantity,poi.unit_price,po.supplier_id,COALESCE(bs.code,''),DATE_FORMAT(po.order_date,'%Y-%m-%d') FROM inventory_purchase_order_item poi JOIN inventory_purchase_order po ON po.id=poi.purchase_order_id LEFT JOIN inventory_item ii ON ii.id=poi.item_id LEFT JOIN basedata_supplier bs ON bs.id=po.supplier_id WHERE po.status IN (1,2,3,4)`)
+	if err != nil {
+		return result, err
+	}
+	for purchaseItems.Next() {
+		var itemID, orderID, inventoryItemID, supplierID int64
+		var orderCode, itemCode, supplierCode, orderDate string
+		var quantity, unitPrice float64
+		if err := purchaseItems.Scan(&itemID, &orderID, &orderCode, &inventoryItemID, &itemCode, &quantity, &unitPrice, &supplierID, &supplierCode, &orderDate); err != nil {
+			purchaseItems.Close()
+			return result, err
+		}
+		snapshot, _ := json.Marshal(map[string]any{"purchase_order_code": orderCode, "item_code": itemCode, "quantity": quantity, "unit_price": unitPrice, "supplier_code": supplierCode, "order_date": orderDate})
+		res, err := tx.ExecContext(ctx, `INSERT IGNORE INTO supply_chain_price_review_order(code,purchase_order_id,inventory_item_id,supplier_id,quoted_price,status,ai_summary,source_type,source_id,source_code,created_by_id,create_time,update_time) VALUES(?,NULLIF(?,0),NULLIF(?,0),NULLIF(?,0),?,'draft',?, 'purchase_order_item',?,?,NULLIF(?,0),NOW(6),NOW(6))`, serial("PRC"), orderID, inventoryItemID, supplierID, unitPrice, string(snapshot), itemID, fmt.Sprintf("%s/%s", orderCode, itemCode), actor)
+		if err != nil {
+			purchaseItems.Close()
+			return result, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			result.PriceReviewCreated++
+		}
+	}
+	if err := purchaseItems.Err(); err != nil {
+		purchaseItems.Close()
+		return result, err
+	}
+	purchaseItems.Close()
+	if err := tx.Commit(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func ensureSupplyChainPRRules(ctx context.Context, tx *sql.Tx) error {
+	rules := []struct {
+		code, name, scenario, action string
+		conditions                   map[string]any
+		priority                     int
+	}{
+		{"PR-FILTER-INTERCO-TAIL", "公司间尾数订单", "intercompany_tail_order", PRActionFilter, map[string]any{"intercompany_tail_order": true}, 10},
+		{"PR-FILTER-OUTSOURCE-TAIL", "委外尾数订单", "outsource_tail_order", PRActionFilter, map[string]any{"outsource_tail_order": true}, 20},
+		{"PR-FILTER-REWORK", "异常工单 / 返工单", "rework_order", PRActionFilter, map[string]any{"rework_order": true}, 30},
+		{"PR-URGENT-SHORTAGE", "紧急缺料订单", "urgent_shortage", PRActionUrgent, map[string]any{"is_urgent": true, "lt_shortage": true}, 40},
+		{"PR-NPI-TRIAL", "NPI试产工单", "npi_trial", PRActionUrgent, map[string]any{"npi_trial": true}, 50},
+		{"PR-APPROVE-STANDARD", "常规需求审批", "normal", PRActionApprove, map[string]any{"is_urgent": false, "lt_shortage": false, "tail_order": false, "intercompany_tail_order": false, "outsource_tail_order": false, "rework_order": false, "npi_trial": false}, 90},
+	}
+	for _, rule := range rules {
+		condition, _ := json.Marshal(rule.conditions)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO supply_chain_pr_review_rule(name,code,scenario,condition_json,recommended_action,priority,is_active,create_time) VALUES(?,?,?,?,?,?,1,NOW(6)) ON DUPLICATE KEY UPDATE name=VALUES(name),scenario=VALUES(scenario),condition_json=VALUES(condition_json),recommended_action=VALUES(recommended_action),priority=VALUES(priority),is_active=1`, rule.name, rule.code, rule.scenario, condition, rule.action, rule.priority); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 func (s MySQLStore) ListOutsource(ctx context.Context, f ListFilter) ([]OutsourceOrder, error) {
 	q := `SELECT o.id,o.code,COALESCE(o.product_id,0),COALESCE(p.name,''),COALESCE(o.supplier_id,0),COALESCE(sp.name,''),COALESCE(o.production_plan_id,0),o.quantity,o.status,o.source_type,COALESCE(o.source_id,0),o.source_code,COALESCE(o.created_by_id,0),o.create_time,o.update_time FROM supply_chain_outsource_issue_order o LEFT JOIN inventory_item p ON p.id=o.product_id LEFT JOIN basedata_supplier sp ON sp.id=o.supplier_id WHERE (?='' OR o.status=?) AND (?='' OR o.code LIKE CONCAT('%',?,'%') OR p.name LIKE CONCAT('%',?,'%') OR sp.name LIKE CONCAT('%',?,'%')) ORDER BY o.update_time DESC,o.id DESC`
 	rows, err := s.db.QueryContext(ctx, q, f.Status, f.Status, f.Search, f.Search, f.Search, f.Search)

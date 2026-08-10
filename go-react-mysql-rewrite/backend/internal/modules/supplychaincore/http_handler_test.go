@@ -10,6 +10,16 @@ import (
 
 type fakeStore struct{}
 
+type sourceSyncFakeStore struct {
+	fakeStore
+	called bool
+}
+
+func (s *sourceSyncFakeStore) SyncSources(context.Context, int64) (SourceSyncResult, error) {
+	s.called = true
+	return SourceSyncResult{ForecastCreated: 1, OutsourceCreated: 2, PRCreated: 3, PriceReviewCreated: 4, Skipped: []string{}}, nil
+}
+
 func (fakeStore) Dashboard(context.Context) (Dashboard, error) { return Dashboard{}, nil }
 func (fakeStore) ListOutsource(context.Context, ListFilter) ([]OutsourceOrder, error) {
 	return []OutsourceOrder{{ID: 1, Code: "OIO-001", Status: OutsourceReady}}, nil
@@ -72,6 +82,23 @@ func (fakeStore) RemindSample(context.Context, int64, int64) (SampleDetail, erro
 	return SampleDetail{Request: SampleRequest{ID: 4, Status: SamplePickupPending}}, nil
 }
 
+type sourceSyncStore struct{ fakeStore }
+
+func (sourceSyncStore) SyncSources(context.Context, int64) (SourceSyncResult, error) {
+	return SourceSyncResult{ForecastCreated: 2, OutsourceCreated: 1, PRCreated: 3, PriceReviewCreated: 4}, nil
+}
+
+func TestSupplyChainSourceSyncReturnsCreatedCounters(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(sourceSyncStore{}).Register(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/supply-chain/source-sync/", nil)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"forecast_created":2`) || !strings.Contains(rec.Body.String(), `"price_review_created":4`) {
+		t.Fatalf("unexpected source sync response: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandlerServesSupplyChainOperationsOnLegacyAndAPIRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(fakeStore{}).Register(mux)
@@ -104,5 +131,20 @@ func TestHandlerServesSupplyChainOperationsOnLegacyAndAPIRoutes(t *testing.T) {
 		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
 			t.Fatalf("%s %s: %d %s", test.method, test.path, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+func TestSourceSyncInvokesLiveStoreAndReturnsCounters(t *testing.T) {
+	store := &sourceSyncFakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/supply-chain/source-sync/", nil)
+	mux.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"forecast_created":1`) {
+		t.Fatalf("unexpected source sync response: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if !store.called {
+		t.Fatal("source sync store was not called")
 	}
 }
