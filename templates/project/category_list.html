@@ -44,6 +44,17 @@
 
     <script src="{% static 'layui/layui.js' %}"></script>
     <script>
+        var categoryRoutes = {
+            data: '{% url "project:project_category_datalist" %}',
+            add: '{% url "project:project_category_add" %}',
+            edit: '{% url "project:project_category_edit" category_id=0 %}',
+            remove: '{% url "project:project_category_delete" category_id=0 %}'
+        };
+
+        function categoryRouteWithId(template, id) {
+            return template.replace('/0/', '/' + id + '/');
+        }
+
         layui.use(['table', 'layer', 'form'], function () {
             var table = layui.table;
             var layer = layui.layer;
@@ -52,7 +63,7 @@
             // 初始化表格
             table.render({
                 elem: '#categoryTable',
-                url: '/adm/project/category/datalist/',
+                url: categoryRoutes.data,
                 cols: [[
                     { field: 'id', title: 'ID', width: 80, align: 'center' },
                     { field: 'name', title: '分类名称', width: 200 },
@@ -84,7 +95,7 @@
                     layer.open({
                         type: 2,
                         title: '编辑分类',
-                        content: '/adm/project/category/edit/' + data.id + '/',
+                        content: categoryRouteWithId(categoryRoutes.edit, data.id),
                         area: ['80%', '100%'],
                         end: function () {
                             table.reload('categoryTable');
@@ -92,7 +103,7 @@
                     });
                 } else if (layEvent === 'delete') {
                     layer.confirm('确定删除这个分类吗？', function (index) {
-                        $.post('/adm/project/category/delete/' + data.id + '/', {
+                        $.post(categoryRouteWithId(categoryRoutes.remove, data.id), {
                             csrfmiddlewaretoken: $('[name=csrfmiddlewaretoken]').val()
                         }, function (res) {
                             if (res.code === 0) {
@@ -116,7 +127,7 @@
                 layer.open({
                     type: 2,
                     title: '新建分类',
-                    content: '/adm/project/category/add/',
+                    content: categoryRoutes.add,
                     area: ['80%', '100%'],
                     end: function () {
                         layui.table.reload('categoryTable');

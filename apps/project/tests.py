@@ -18,7 +18,7 @@ from apps.contract.models import ContractCate, Purchase
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.message.models import MessageUserRelation
 from apps.message.services import MessageService
-from apps.project.models import Comment, Project, ProjectDocument, ProjectRiskAnalysis, Task, WorkHour
+from apps.project.models import Comment, Project, ProjectCategory, ProjectDocument, ProjectRiskAnalysis, Task, WorkHour
 from apps.user.models import Admin
 
 
@@ -29,6 +29,42 @@ TEST_MIDDLEWARE = [
         'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
     }
 ]
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class ProjectCategoryRouteTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='project-category-route-user',
+            email='project-category-route@example.com',
+            password='password123',
+        )
+        self.client.force_login(self.user)
+
+    def test_category_page_uses_registered_category_routes(self):
+        response = self.client.get(reverse('project:project_category_list'))
+        content = response.content.decode('utf-8')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(reverse('project:project_category_datalist'), content)
+        self.assertIn(reverse('project:project_category_add'), content)
+        self.assertNotIn('/adm/project/category/', content)
+
+    def test_category_add_route_renders_and_creates_category(self):
+        add_url = reverse('project:project_category_add')
+
+        response = self.client.get(add_url)
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(add_url, {
+            'name': '交付实施项目',
+            'description': '用于实施类项目',
+            'sort': '10',
+            'status': '1',
+        })
+
+        self.assertEqual(response.json()['code'], 0)
+        self.assertTrue(ProjectCategory.objects.filter(name='交付实施项目').exists())
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
