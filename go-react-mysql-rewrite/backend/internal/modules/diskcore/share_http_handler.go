@@ -2,6 +2,8 @@ package diskcore
 
 import (
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -432,7 +434,7 @@ func (h Handler) permissionAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) serveSharedFile(w http.ResponseWriter, file File, preview bool) {
-	path, err := filepath.Abs(filepath.Clean(file.FilePath))
+	path, err := h.sharedFilePath(file)
 	if err != nil {
 		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
 		return
@@ -449,6 +451,37 @@ func (h Handler) serveSharedFile(w http.ResponseWriter, file File, preview bool)
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+filepath.Base(file.OriginalName)+"\"")
 	}
 	http.ServeContent(w, nil, filepath.Base(file.OriginalName), time.Time{}, f)
+}
+
+func (h Handler) sharedFilePath(file File) (string, error) {
+	root, err := filepath.Abs(h.uploadRoot)
+	if err != nil {
+		return "", err
+	}
+	path, err := filepath.Abs(filepath.Clean(file.FilePath))
+	if err != nil {
+		return "", err
+	}
+	if !diskPathWithinRoot(root, path) {
+		return "", errors.New("shared file path is outside upload root")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	if !diskPathWithinRoot(root, path) {
+		return "", errors.New("shared file symlink escapes upload root")
+	}
+	return path, nil
+}
+
+func diskPathWithinRoot(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func diskPermissionTarget(r *http.Request) (string, int64, bool) {
@@ -534,7 +567,14 @@ func diskClientIP(r *http.Request) string {
 	if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); forwarded != "" {
 		return forwarded
 	}
-	return strings.TrimSpace(r.Header.Get("X-Real-IP"))
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		return realIP
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
 }
 func diskShareCredential(r *http.Request, code string) string {
 	if password := r.FormValue("password"); password != "" {

@@ -6,6 +6,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -247,5 +249,32 @@ func TestDiskCoreRegistersLegacyShareAndPermissionRoutes(t *testing.T) {
 				t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestSharedFilePathIsConfinedToUploadRoot(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "7", "quote.pdf")
+	if err := os.MkdirAll(filepath.Dir(inside), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inside, []byte("pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(&fakeStore{}, WithUploadRoot(root))
+	path, err := h.sharedFilePath(File{FilePath: inside})
+	if err != nil {
+		t.Fatalf("inside path=%q err=%v", path, err)
+	}
+	if _, err := h.sharedFilePath(File{FilePath: filepath.Join(root, "..", "outside.pdf")}); err == nil {
+		t.Fatal("expected path outside upload root to be rejected")
+	}
+}
+
+func TestDiskClientIPFallsBackToRemoteAddress(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/disk/share/view/ABCD1234/", nil)
+	request.RemoteAddr = "203.0.113.12:443"
+	if got := diskClientIP(request); got != "203.0.113.12" {
+		t.Fatalf("client ip=%q", got)
 	}
 }
