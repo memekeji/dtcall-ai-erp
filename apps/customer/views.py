@@ -454,10 +454,34 @@ def _get_customer_list_column_settings(user, custom_fields, is_superuser=False):
         try:
             parsed_value = json.loads(saved_value)
         except (TypeError, ValueError):
-            parsed_value = []
+            parsed_value = None
+
+        allowed_keys = {item['key'] for item in options}
+        known_keys = None
         if isinstance(parsed_value, list):
-            allowed_keys = {item['key'] for item in options}
             visible_keys = [key for key in parsed_value if key in allowed_keys]
+        elif isinstance(parsed_value, dict):
+            stored_visible_keys = parsed_value.get('visible_keys', [])
+            stored_known_keys = parsed_value.get('known_keys', [])
+            if isinstance(stored_visible_keys, list):
+                visible_keys = [key for key in stored_visible_keys if key in allowed_keys]
+            if isinstance(stored_known_keys, list):
+                known_keys = {key for key in stored_known_keys if isinstance(key, str)}
+
+        if known_keys is None:
+            # 旧配置只保存可见列，无法判断缺失的自定义列是否被用户主动隐藏。
+            # 将后来新增的列表字段默认补入，下一次保存后会升级为可区分隐藏状态的新格式。
+            newly_added_default_keys = [
+                item['key'] for item in options
+                if item.get('is_custom') and item.get('default') and item['key'] not in visible_keys
+            ]
+        else:
+            newly_added_default_keys = [
+                key for key in default_keys
+                if key not in known_keys and key not in visible_keys
+            ]
+
+        visible_keys.extend(newly_added_default_keys)
 
     locked_keys = [item['key'] for item in options if item.get('locked')]
     for key in locked_keys:
@@ -506,7 +530,10 @@ def save_customer_list_column_settings(request):
         SystemConfiguration.objects.update_or_create(
             key=_get_customer_list_column_config_key(request.user.id),
             defaults={
-                'value': json.dumps(normalized_keys, ensure_ascii=False),
+                'value': json.dumps({
+                    'visible_keys': normalized_keys,
+                    'known_keys': sorted(allowed_keys),
+                }, ensure_ascii=False),
                 'description': f'客户列表列显示配置(User:{request.user.id})',
                 'is_active': True,
             }

@@ -1,4 +1,5 @@
 import os
+import json
 from importlib import import_module
 from unittest.mock import patch
 
@@ -2281,6 +2282,47 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertEqual(list_response.status_code, 200)
         self.assertEqual(payload['code'], 0)
         self.assertEqual(payload['data'][0][f'custom_{self.account_field.id}'], 'acct-X、acct-Y')
+
+    def test_legacy_column_preference_includes_custom_list_display_field(self):
+        from apps.user.models import SystemConfiguration
+
+        SystemConfiguration.objects.create(
+            key=f'customer_list_columns_user_{self.user.id}',
+            value=json.dumps(['id', 'name', 'contact_name']),
+            is_active=True,
+        )
+
+        response = self.client.get(reverse('customer:customer_list'))
+        settings_data = response.context['customer_column_settings']
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f'custom_{self.account_field.id}', settings_data['visible_keys'])
+        self.assertIn(
+            f'custom_{self.account_field.id}',
+            response.context['customer_visible_column_keys_json'],
+        )
+
+    def test_saved_column_preference_keeps_explicitly_hidden_custom_field_hidden(self):
+        response = self.client.post(
+            reverse('customer:customer_list_column_settings_save'),
+            {'visible_columns': json.dumps(['id', 'name', 'contact_name'])},
+        )
+        self.assertEqual(response.json()['code'], 0)
+
+        new_field = CustomerField.objects.create(
+            name='渠道',
+            field_name='channel',
+            field_type='text',
+            is_list_display=True,
+            status=True,
+            delete_time=0,
+        )
+
+        response = self.client.get(reverse('customer:customer_list'))
+        visible_keys = response.context['customer_column_settings']['visible_keys']
+
+        self.assertNotIn(f'custom_{self.account_field.id}', visible_keys)
+        self.assertIn(f'custom_{new_field.id}', visible_keys)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
