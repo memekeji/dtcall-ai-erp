@@ -70,6 +70,18 @@ func TestHandlerRejectsMarketingWritesWithoutLogin(t *testing.T) {
 	}
 }
 
+func TestHandlerRejectsMarketingAPIReadsWithoutLogin(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	for _, path := range []string{"/marketing/api/dashboard/", "/marketing/api/credentials/", "/marketing/api/campaigns/"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"code":401`) {
+			t.Fatalf("unexpected unauthenticated response for %s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestHandlerRedirectsLegacyMarketingPage(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(&fakeStore{}).Register(mux)

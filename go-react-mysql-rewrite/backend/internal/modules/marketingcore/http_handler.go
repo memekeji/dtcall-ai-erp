@@ -37,6 +37,9 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /marketing/api/campaigns/{id}/action/", h.action)
 }
 func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireActor(w, r); !ok {
+		return
+	}
 	data, err := h.store.Dashboard(r.Context())
 	if err != nil {
 		reply(w, 1, "获取营销工作台失败", nil)
@@ -45,6 +48,9 @@ func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "", data)
 }
 func (h Handler) credentials(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireActor(w, r); !ok {
+		return
+	}
 	data, err := h.store.ListCredentials(r.Context())
 	if err != nil {
 		reply(w, 1, "获取渠道凭证失败", []Credential{})
@@ -103,6 +109,9 @@ func (h Handler) testSend(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "真实测试发送已被服务商接受", map[string]any{"credential": data, "provider_message_id": messageID})
 }
 func (h Handler) campaigns(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireActor(w, r); !ok {
+		return
+	}
 	data, err := h.store.ListCampaigns(r.Context())
 	if err != nil {
 		reply(w, 1, "获取营销活动失败", []Campaign{})
