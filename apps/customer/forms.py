@@ -1,4 +1,5 @@
 from django import forms
+from django.db import IntegrityError, transaction
 from django.forms import inlineformset_factory
 import re
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
@@ -552,6 +553,7 @@ class CustomerIntentForm(forms.ModelForm):
 
 
 class CustomerFieldForm(forms.ModelForm):
+    FIELD_IDENTIFIER_MAX_LENGTH = 50
     FORMULA_TOKEN_PATTERN = re.compile(r'\{([a-zA-Z0-9_]+)\}')
     FORMULA_VALUE_PATTERN = re.compile(r'-?\d+(?:\.\d+)?')
     FORMULA_SIMPLE_EXPRESSION_PATTERN = re.compile(
@@ -635,6 +637,12 @@ class CustomerFieldForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._auto_field_identifier = False
+        self.fields['field_name'].required = False
+        self.fields['field_name'].widget.attrs.update({
+            'readonly': 'readonly',
+            'placeholder': '根据字段名称自动生成',
+        })
         if self.instance.pk:
             self.fields['status'].initial = self.instance.status
         self.fields['relation_enabled'].initial = getattr(self.instance, 'relation_enabled', False)
@@ -662,6 +670,35 @@ class CustomerFieldForm(forms.ModelForm):
             self.formula_builder_rows,
             self.formula_builder_parse_failed,
         ) = self._build_formula_builder_rows(self.fields['formula_expression'].initial)
+
+    @classmethod
+    def _field_identifier_base(cls, name):
+        """Build an ASCII-safe, deterministic identifier from a display name."""
+        parts = []
+        for char in (name or '').strip():
+            if char.isascii() and char.isalnum():
+                parts.append(char.lower())
+            elif char in {'_', '-', ' '} or char.isspace():
+                parts.append('_')
+            else:
+                parts.extend(('_', f'u{ord(char):x}', '_'))
+
+        normalized = re.sub(r'_+', '_', ''.join(parts)).strip('_')
+        return f'field_{normalized or "custom"}'[:cls.FIELD_IDENTIFIER_MAX_LENGTH]
+
+    @classmethod
+    def _field_identifier_candidate(cls, base, sequence):
+        if sequence <= 1:
+            return base
+        suffix = f'_{sequence}'
+        return f'{base[:cls.FIELD_IDENTIFIER_MAX_LENGTH - len(suffix)]}{suffix}'
+
+    def _next_available_field_identifier(self, base):
+        for sequence in range(1, 10000):
+            candidate = self._field_identifier_candidate(base, sequence)
+            if not CustomerField.objects.filter(field_name=candidate).exists():
+                return candidate
+        raise forms.ValidationError('无法生成可用字段标识，请调整字段名称后重试')
 
     def _default_formula_builder_row(self, join_operator=''):
         return {
@@ -773,6 +810,15 @@ class CustomerFieldForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        provided_identifier = (cleaned_data.get('field_name') or '').strip()
+        if self.instance.pk:
+            # Existing identifiers may be referenced by customer data and formulas.
+            cleaned_data['field_name'] = self.instance.field_name
+        elif not provided_identifier:
+            self._auto_field_identifier = True
+            base = self._field_identifier_base(cleaned_data.get('name'))
+            cleaned_data['field_name'] = self._next_available_field_identifier(base)
+
         relation_enabled = cleaned_data.get('relation_enabled')
         related_field = cleaned_data.get('related_field')
         relation_type = cleaned_data.get('relation_type')
@@ -847,5 +893,19 @@ class CustomerFieldForm(forms.ModelForm):
         else:
             instance.related_field = None
         if commit:
+            if self._auto_field_identifier and not instance.pk:
+                base = self._field_identifier_base(self.cleaned_data.get('name'))
+                for sequence in range(1, 10000):
+                    candidate = self._field_identifier_candidate(base, sequence)
+                    if CustomerField.objects.filter(field_name=candidate).exists():
+                        continue
+                    instance.field_name = candidate
+                    try:
+                        with transaction.atomic():
+                            instance.save()
+                    except IntegrityError:
+                        continue
+                    return instance
+                raise IntegrityError('无法生成唯一字段标识')
             instance.save()
         return instance

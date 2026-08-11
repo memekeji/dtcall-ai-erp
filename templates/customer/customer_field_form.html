@@ -101,9 +101,10 @@
                                 </div>
                                 <div class="layui-col-md6">
                                     <div class="layui-form-item">
-                                        <label class="layui-form-label">字段标识 <span style="color: red;">*</span></label>
+                                        <label class="layui-form-label">字段标识</label>
                                         <div class="layui-input-block">
                                             {{ form.field_name }}
+                                            <div class="layui-form-mid layui-word-aux">根据字段名称自动生成；同名字段会自动追加序号。</div>
                                         </div>
                                     </div>
                                 </div>
@@ -270,6 +271,33 @@
             var formulaOperatorChoices = JSON.parse(document.getElementById('formulaOperatorChoicesData').textContent || '[]');
             var formulaFieldChoices = JSON.parse(document.getElementById('formulaFieldChoicesData').textContent || '[]');
             var formulaBuilderParseFailed = {% if form.formula_builder_parse_failed %}true{% else %}false{% endif %};
+            var customerFieldNameInput = document.getElementById('id_name');
+            var customerFieldIdentifierInput = document.getElementById('id_field_name');
+            var isNewCustomerField = {% if object %}false{% else %}true{% endif %};
+
+            function buildCustomerFieldIdentifier(name) {
+                var parts = [];
+                Array.from((name || '').trim()).forEach(function(character) {
+                    if (/^[A-Za-z0-9]$/.test(character)) {
+                        parts.push(character.toLowerCase());
+                    } else if (/^[\s_-]$/.test(character)) {
+                        parts.push('_');
+                    } else {
+                        parts.push('_', 'u' + character.codePointAt(0).toString(16), '_');
+                    }
+                });
+                var normalized = parts.join('').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+                return ('field_' + (normalized || 'custom')).slice(0, 50);
+            }
+
+            if (isNewCustomerField && customerFieldNameInput && customerFieldIdentifierInput) {
+                customerFieldNameInput.addEventListener('input', function() {
+                    customerFieldIdentifierInput.value = buildCustomerFieldIdentifier(customerFieldNameInput.value);
+                });
+                if (customerFieldNameInput.value) {
+                    customerFieldIdentifierInput.value = buildCustomerFieldIdentifier(customerFieldNameInput.value);
+                }
+            }
 
             function buildFormulaFieldOptions(selectedValue) {
                 var options = ['<option value="">请选择字段</option>'];

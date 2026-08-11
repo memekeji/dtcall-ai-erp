@@ -1184,6 +1184,54 @@ class CustomerCustomFieldFormViewTests(TestCase):
         self.assertIn('保存成功', payload['msg'])
         self.assertTrue(CustomerField.objects.filter(field_name='customer_region').exists())
 
+    def test_customer_field_generates_identifier_from_its_name_when_blank(self):
+        response = self.client.post(
+            reverse('customer:customer_field_form'),
+            {
+                'name': '渠道',
+                'field_name': '',
+                'field_type': 'text',
+                'options': '',
+                'sort': '0',
+                'status': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        payload = response.json()
+        field = CustomerField.objects.get(name='渠道')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(field.field_name, 'field_u6e20_u9053')
+
+    def test_customer_field_disambiguates_duplicate_generated_identifiers(self):
+        request_data = {
+            'name': '渠道',
+            'field_name': '',
+            'field_type': 'text',
+            'options': '',
+            'sort': '0',
+            'status': 'on',
+        }
+        self.client.post(
+            reverse('customer:customer_field_form'),
+            request_data,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        response = self.client.post(
+            reverse('customer:customer_field_form'),
+            request_data,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(
+            set(CustomerField.objects.filter(name='渠道').values_list('field_name', flat=True)),
+            {'field_u6e20_u9053', 'field_u6e20_u9053_2'},
+        )
+
     def test_customer_field_form_supports_related_field_configuration(self):
         CustomerField.objects.create(
             name='客户账号',
