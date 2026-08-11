@@ -30,6 +30,7 @@ from apps.common.utils import (
     timestamp_to_date, safe_int, parse_date_range
 )
 from apps.common.constants import ApiResponseCode, CommonConstant
+from apps.common.business_context import BusinessContextError, get_business_context
 from apps.user.models import Admin
 
 logger = logging.getLogger(__name__)
@@ -534,7 +535,37 @@ def _build_contract_payload(params, request_user=None, require_all=True):
     return payload
 
 
-def _get_contract_form_context(contract=None, category_id=''):
+def _apply_contract_customer_context(params, user, require_customer=True):
+    """以客户主数据校验并补齐销售合同中易重复填写的客户信息。"""
+    normalized_params = params.copy()
+    customer_id = safe_int(normalized_params.get('customer_id'), 0)
+    if not customer_id:
+        if require_customer:
+            raise ValueError('请选择关联客户')
+        return normalized_params
+
+    try:
+        context = get_business_context(user, 'customer', customer_id)
+    except BusinessContextError as exc:
+        raise ValueError(str(exc)) from exc
+
+    customer = context['customer']
+    supplied_name = str(normalized_params.get('customer') or '').strip()
+    if supplied_name and supplied_name != customer['name']:
+        raise ValueError('客户信息不一致，请重新选择客户')
+
+    normalized_params['customer_id'] = str(customer['id'])
+    normalized_params['customer'] = customer['name']
+    for field, context_field in (
+            ('contact_name', 'contact_name'),
+            ('contact_mobile', 'contact_mobile'),
+            ('contact_address', 'address')):
+        if not str(normalized_params.get(field) or '').strip():
+            normalized_params[field] = customer[context_field]
+    return normalized_params
+
+
+def _get_contract_form_context(contract=None, category_id='', customer_context=None):
     """生成新增和编辑销售合同共用的表单初始值。"""
     contract_data = {}
     if contract:
@@ -556,6 +587,15 @@ def _get_contract_form_context(contract=None, category_id=''):
             'end_time': timestamp_to_date(contract.end_time, '%Y-%m-%d %H:%M:%S') if contract.end_time else '',
             'content': contract.content or '',
             'remark': contract.remark or '',
+        }
+    elif customer_context:
+        customer = customer_context['customer']
+        contract_data = {
+            'customer_id': customer['id'],
+            'customer': customer['name'],
+            'contact_name': customer['contact_name'],
+            'contact_mobile': customer['contact_mobile'],
+            'contact_address': customer['address'],
         }
 
     return {
@@ -1523,15 +1563,26 @@ class ContractAddView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
 
     def get(self, request):
+        customer_context = None
+        customer_id = request.GET.get('customer_id')
+        if customer_id:
+            try:
+                customer_context = get_business_context(request.user, 'customer', customer_id)
+            except BusinessContextError as exc:
+                return JsonResponse({'code': ApiResponseCode.CODE_ERROR, 'msg': str(exc)}, status=400)
         return render(
             request,
             'contract/sales/add.html',
-            _get_contract_form_context(category_id=request.GET.get('category_id', '')),
+            _get_contract_form_context(
+                category_id=request.GET.get('category_id', ''),
+                customer_context=customer_context,
+            ),
         )
 
     def post(self, request):
         try:
-            payload = _build_contract_payload(request.POST.dict(), request.user)
+            params = _apply_contract_customer_context(request.POST.dict(), request.user)
+            payload = _build_contract_payload(params, request.user)
             scan_file = _get_contract_scan_file(request)
             if scan_file:
                 payload['scan_file'] = scan_file
@@ -1630,7 +1681,12 @@ class ContractUpdateView(LoginRequiredMixin, View):
                 id=id,
                 delete_time=CommonConstant.DELETE_TIME_ZERO
             )
-            payload = _build_contract_payload(data, request.user, require_all=False)
+            params = _apply_contract_customer_context(
+                data,
+                request.user,
+                require_customer=bool(data.get('customer_id')),
+            )
+            payload = _build_contract_payload(params, request.user, require_all=False)
             scan_file = _get_contract_scan_file(request)
             if scan_file:
                 payload['scan_file'] = scan_file

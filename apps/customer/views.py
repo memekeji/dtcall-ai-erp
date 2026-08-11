@@ -38,6 +38,7 @@ from apps.common.cache_service import SystemCache
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
 from apps.common.views_utils import get_pagination_params
+from apps.common.business_context import BusinessContextError, get_business_context
 from apps.system.config_service import config_service
 from apps.crm.models import Quote, SalesActivity, SalesTask
 from apps.customer.access import visible_customer_queryset
@@ -3546,9 +3547,20 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                 from datetime import datetime
                 now = datetime.now()
                 
+                selected_contract_id = request.GET.get('contract_id', '')
+                if selected_contract_id:
+                    context = get_business_context(
+                        request.user,
+                        'customer_contract',
+                        selected_contract_id,
+                    )
+                    if context['customer']['id'] != customer.id:
+                        raise BusinessContextError('所选合同不属于当前客户')
+
                 return render(request, 'customer/customer_order_form.html', {
                     'customer': customer,
                     'contracts': contracts,
+                    'selected_contract_id': str(selected_contract_id),
                     'product_categories': product_categories,
                     'suppliers': Supplier.objects.filter(is_active=True).order_by('name', 'id'),
                     'default_order_number': default_order_number,
@@ -3556,8 +3568,8 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                     'existing_values': existing_values,
                     'now': now  # 传递当前时间到模板
                 })
-            except Customer.DoesNotExist:
-                return JsonResponse({'status': 'error', 'message': '客户不存在'}, json_dumps_params={'ensure_ascii': False})
+            except (Customer.DoesNotExist, BusinessContextError) as exc:
+                return JsonResponse({'status': 'error', 'message': str(exc) or '客户不存在'}, json_dumps_params={'ensure_ascii': False})
         # 初始化空的现有值字典，避免模板中访问不存在的变量
         existing_values = {}
         
@@ -3624,13 +3636,20 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                 get_channels=lambda: request.POST.getlist('reminder_channels'),
             )
             
-            # 获取关联合同（如果选择了）
+            # 合同必须与订单客户一致，不能把跨客户 ID 静默降级为未关联。
             contract = None
             if contract_id:
                 try:
-                    contract = customer.contracts.get(id=contract_id, delete_time=0)
-                except:
-                    pass
+                    context = get_business_context(
+                        request.user,
+                        'customer_contract',
+                        contract_id,
+                    )
+                except BusinessContextError as exc:
+                    return JsonResponse({'status': 'error', 'message': str(exc)}, json_dumps_params={'ensure_ascii': False})
+                if context['customer']['id'] != customer.id:
+                    return JsonResponse({'status': 'error', 'message': '所选合同不属于当前客户'}, json_dumps_params={'ensure_ascii': False})
+                contract = CustomerContract.objects.get(id=context['contract']['id'])
             
             # 订单和自动账款必须同时成功，不能留下未同步订单。
             from apps.finance.services import FinanceLinkageService
@@ -3690,8 +3709,8 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             
             return JsonResponse({'status': 'success', 'message': '订单添加成功'}, json_dumps_params={'ensure_ascii': False})
             
-        except Customer.DoesNotExist:
-            return JsonResponse({'status': 'error', 'message': '客户不存在'}, json_dumps_params={'ensure_ascii': False})
+        except (Customer.DoesNotExist, BusinessContextError) as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc) or '客户不存在'}, json_dumps_params={'ensure_ascii': False})
         except Exception as e:
             logger.error(f"创建客户订单失败: {str(e)}")
             return JsonResponse({'status': 'error', 'message': f'添加失败: {str(e)}'}, json_dumps_params={'ensure_ascii': False})
