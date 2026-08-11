@@ -61,6 +61,14 @@ func TestApprovalProcessListsCurrentUserPendingTasksAndRecordsActions(t *testing
 	if records.Code != http.StatusOK || !strings.Contains(records.Body.String(), "部门负责人") || !strings.Contains(records.Body.String(), "approve") {
 		t.Fatalf("unexpected records result: %d %s", records.Code, records.Body.String())
 	}
+
+	legacy := httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/oa/approval/submit/12/", strings.NewReader(`{"status":"approved","comment":"兼容提交"}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(legacy, req)
+	if legacy.Code != http.StatusOK || store.actionApprovalID != 12 || store.action.Action != "approve" || store.action.Comment != "兼容提交" {
+		t.Fatalf("unexpected legacy submit result: %d %s %#v", legacy.Code, legacy.Body.String(), store.action)
+	}
 }
 
 func TestApprovalProcessRejectsUnauthenticatedAndUnsupportedActions(t *testing.T) {

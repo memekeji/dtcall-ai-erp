@@ -24,6 +24,10 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /message/stats/", h.messageStats)
 	h.handle(mux, "GET /message/messages/", h.list)
 	h.handle(mux, "POST /message/messages/{id}/read/", h.markRead)
+	// Python OA message routes are legacy entry points into the same inbox.
+	h.handle(mux, "GET /oa/message/list/", h.list)
+	h.handle(mux, "GET /oa/message/view/{id}/", h.markRead)
+	h.handle(mux, "POST /oa/message/view/{id}/", h.markRead)
 	h.handle(mux, "POST /message/mark-read/", h.markMessagesRead)
 	h.handle(mux, "POST /message/ai/analyze/{id}/", h.analyzeMessage)
 	h.handle(mux, "GET /message/unread-count/", h.unreadCount)

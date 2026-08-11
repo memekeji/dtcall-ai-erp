@@ -68,6 +68,22 @@ func TestMarkMessagesReadRoute(t *testing.T) {
 	}
 }
 
+func TestOALegacyMessageRoutesReuseCurrentMessageReadState(t *testing.T) {
+	store := &fakeStore{items: []Message{{ID: 4, Title: "OA 通知"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	listed := httptest.NewRecorder()
+	mux.ServeHTTP(listed, httptest.NewRequest(http.MethodGet, "/oa/message/list/", nil))
+	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "OA 通知") {
+		t.Fatalf("OA 消息列表路由失败: %d %s", listed.Code, listed.Body.String())
+	}
+	read := httptest.NewRecorder()
+	mux.ServeHTTP(read, httptest.NewRequest(http.MethodPost, "/oa/message/view/4/", nil))
+	if read.Code != http.StatusOK || store.readID != 4 {
+		t.Fatalf("OA 消息已读路由失败: %d %s", read.Code, read.Body.String())
+	}
+}
+
 func TestMessageAIAnalysisRoute(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(&fakeStore{analysis: MessageAIAnalysis{Summary: "审批提醒", SuggestedReplies: []string{"马上处理"}, Cached: true}}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)

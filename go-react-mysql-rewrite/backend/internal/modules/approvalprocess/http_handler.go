@@ -12,6 +12,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /approval/pending/api/", h.pending)
 	mux.HandleFunc("GET /approval/{id}/records/", h.records)
 	mux.HandleFunc("POST /approval/api/{id}/action/", h.action)
+	mux.HandleFunc("POST /oa/approval/submit/{id}/", h.legacyAction)
 }
 
 func (h Handler) user(r *http.Request) (int64, bool) {
@@ -80,6 +81,47 @@ func (h Handler) action(w http.ResponseWriter, r *http.Request) {
 		output(w, map[string]any{"code": 1, "msg": "不支持的审批操作"})
 		return
 	}
+	h.performAction(w, r, userID, id, input)
+}
+
+func (h Handler) legacyAction(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	id, err := approvalID(r)
+	if !ok {
+		output(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if err != nil {
+		output(w, map[string]any{"code": 1, "msg": "审批申请不存在"})
+		return
+	}
+	var payload struct {
+		Action  string `json:"action"`
+		Status  string `json:"status"`
+		Comment string `json:"comment"`
+	}
+	if json.NewDecoder(r.Body).Decode(&payload) != nil {
+		output(w, map[string]any{"code": 1, "msg": "数据格式错误"})
+		return
+	}
+	action := strings.TrimSpace(payload.Action)
+	if action == "" {
+		action = strings.TrimSpace(payload.Status)
+	}
+	switch action {
+	case "approved":
+		action = "approve"
+	case "rejected":
+		action = "reject"
+	}
+	if action != "approve" && action != "reject" {
+		output(w, map[string]any{"code": 1, "msg": "不支持的审批操作"})
+		return
+	}
+	h.performAction(w, r, userID, id, ActionInput{Action: action, Comment: strings.TrimSpace(payload.Comment)})
+}
+
+func (h Handler) performAction(w http.ResponseWriter, r *http.Request, userID, id int64, input ActionInput) {
 	result, err := h.store.Action(r.Context(), userID, id, input)
 	if errors.Is(err, ErrNotFound) {
 		output(w, map[string]any{"code": 1, "msg": "待办审批不存在或已处理"})

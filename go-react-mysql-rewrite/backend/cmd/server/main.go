@@ -46,6 +46,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/menu"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
+	"dtcall-rewrite/backend/internal/modules/oameeting"
 	"dtcall-rewrite/backend/internal/modules/oaschedule"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/payrollcore"
@@ -244,6 +245,13 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	oaMeetingHandler := oameeting.NewHandler(
+		oameeting.NewMySQLStore(mysqlDB),
+		oameeting.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
 	inventoryAlertHandler := inventoryalert.NewHandler(inventoryalert.NewMySQLStore(mysqlDB))
 	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
@@ -419,6 +427,7 @@ func main() {
 			httpserver.WithCustomerProfileHandler(customerProfileHandler),
 			httpserver.WithCRMInteractionHandler(crmInteractionHandler),
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
+			httpserver.WithOAMeetingHandler(oaMeetingHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
