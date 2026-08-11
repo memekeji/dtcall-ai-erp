@@ -372,6 +372,40 @@ func (s MySQLStore) RevokeAPIKey(ctx context.Context, keyID string, userID int64
 	}
 	return nil
 }
+
+func (s MySQLStore) FindAPIKeyByHash(ctx context.Context, keyHash string) (APIKey, error) {
+	var item APIKey
+	var workflowIDs, permissions []byte
+	var expiresAt sql.NullTime
+	err := s.db.QueryRowContext(ctx, `SELECT key_id,key_hash,user_id,workflow_ids,permissions,rate_limit,created_at,expires_at,is_active FROM ai_api_key WHERE key_hash=? LIMIT 1`, keyHash).Scan(&item.KeyID, &item.KeyHash, &item.UserID, &workflowIDs, &permissions, &item.RateLimit, &item.CreatedAt, &expiresAt, &item.IsActive)
+	if err != nil {
+		return APIKey{}, err
+	}
+	_ = json.Unmarshal(workflowIDs, &item.WorkflowIDs)
+	_ = json.Unmarshal(permissions, &item.Permissions)
+	if item.WorkflowIDs == nil {
+		item.WorkflowIDs = []string{}
+	}
+	if item.Permissions == nil {
+		item.Permissions = []string{}
+	}
+	if expiresAt.Valid {
+		value := expiresAt.Time
+		item.ExpiresAt = &value
+	}
+	return item, nil
+}
+
+func (s MySQLStore) TouchAPIKey(ctx context.Context, keyID string, usedAt time.Time) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE ai_api_key SET last_used_at=? WHERE key_id=? AND is_active=TRUE`, usedAt, keyID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return stderrors.New("API密钥不存在或已撤销")
+	}
+	return nil
+}
 func (s MySQLStore) DeleteWorkflow(ctx context.Context, id string) error {
 	r, e := s.db.ExecContext(ctx, "DELETE FROM ai_workflow WHERE id=?", id)
 	if e != nil {

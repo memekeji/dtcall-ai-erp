@@ -11,7 +11,10 @@ import (
 )
 
 func (h Handler) apiKeys(w http.ResponseWriter, r *http.Request) {
-	userID := h.actor(r)
+	userID, ok := h.apiKeyManagementActor(w, r)
+	if !ok {
+		return
+	}
 	store, ok := h.store.(APIKeyStore)
 	if !ok {
 		reply(w, reqError("API密钥存储不可用"), "", nil)
@@ -30,6 +33,10 @@ func (h Handler) apiKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.apiKeyManagementActor(w, r)
+	if !ok {
+		return
+	}
 	var body struct {
 		WorkflowIDs   []string `json:"workflow_ids"`
 		Permissions   []string `json:"permissions"`
@@ -55,7 +62,7 @@ func (h Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	keyID, keyValue := hex.EncodeToString(rawID), "dk_"+hex.EncodeToString(rawValue)
 	hash := sha256.Sum256([]byte(keyValue))
 	now := time.Now()
-	item := APIKey{KeyID: keyID, KeyHash: hex.EncodeToString(hash[:]), UserID: h.actor(r), WorkflowIDs: body.WorkflowIDs, Permissions: body.Permissions, RateLimit: body.RateLimit, CreatedAt: now, IsActive: true}
+	item := APIKey{KeyID: keyID, KeyHash: hex.EncodeToString(hash[:]), UserID: userID, WorkflowIDs: body.WorkflowIDs, Permissions: body.Permissions, RateLimit: body.RateLimit, CreatedAt: now, IsActive: true}
 	if body.ExpiresInDays != nil && *body.ExpiresInDays > 0 {
 		expires := now.AddDate(0, 0, *body.ExpiresInDays)
 		item.ExpiresAt = &expires
@@ -78,6 +85,10 @@ func (h Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.apiKeyManagementActor(w, r)
+	if !ok {
+		return
+	}
 	keyID := strings.TrimSpace(r.PathValue("key_id"))
 	if keyID == "" {
 		reply(w, reqError("API密钥不存在"), "", nil)
@@ -88,12 +99,21 @@ func (h Handler) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		reply(w, reqError("API密钥存储不可用"), "", nil)
 		return
 	}
-	if err := store.RevokeAPIKey(r.Context(), keyID, h.actor(r)); err != nil {
+	if err := store.RevokeAPIKey(r.Context(), keyID, userID); err != nil {
 		reply(w, err, "撤销API密钥失败", nil)
 		return
 	}
 	h.writeWorkflowAudit(r, "revoke_api_key", "api_key", keyID, map[string]any{})
 	reply(w, nil, "", map[string]any{"status": "success"})
+}
+
+func (h Handler) apiKeyManagementActor(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	actor := h.actor(r)
+	if actor < 1 {
+		apiKeyAuthError(w, http.StatusUnauthorized, "登录已过期")
+		return 0, false
+	}
+	return actor, true
 }
 
 func apiKeyInfo(item APIKey) map[string]any {

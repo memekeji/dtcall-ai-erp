@@ -8,8 +8,9 @@ import (
 )
 
 type Handler struct {
-	store       Store
-	currentUser func(*http.Request) (int64, bool)
+	store         Store
+	currentUser   func(*http.Request) (int64, bool)
+	apiKeyLimiter *apiKeyRateLimiter
 }
 type Option func(*Handler)
 
@@ -17,7 +18,7 @@ func WithCurrentUser(fn func(*http.Request) (int64, bool)) Option {
 	return func(h *Handler) { h.currentUser = fn }
 }
 func NewHandler(store Store, options ...Option) Handler {
-	h := Handler{store: store}
+	h := Handler{store: store, apiKeyLimiter: newAPIKeyRateLimiter()}
 	for _, o := range options {
 		o(&h)
 	}

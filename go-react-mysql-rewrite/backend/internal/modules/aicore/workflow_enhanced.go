@@ -115,6 +115,10 @@ func (h Handler) workflowParameters(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) enhancedExecute(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	actor, ok := h.enhancedExecutionActor(w, r, id)
+	if !ok {
+		return
+	}
 	workflow, e := h.store.GetWorkflow(r.Context(), id)
 	if e != nil {
 		reply(w, e, "工作流不存在", nil)
@@ -126,7 +130,7 @@ func (h Handler) enhancedExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	var input map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&input)
-	execution, e := h.store.CreateExecution(r.Context(), id, ExecutionInput{InputData: input}, h.actor(r))
+	execution, e := h.store.CreateExecution(r.Context(), id, ExecutionInput{InputData: input}, actor)
 	if e == nil {
 		_, _ = h.store.ActionExecution(r.Context(), execution.ID, "run")
 	}

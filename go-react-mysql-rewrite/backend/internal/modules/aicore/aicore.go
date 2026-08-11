@@ -122,6 +122,13 @@ type APIKeyStore interface {
 	CreateAPIKey(context.Context, APIKey) (APIKey, error)
 	RevokeAPIKey(context.Context, string, int64) error
 }
+
+// APIKeyAuthenticator is kept separate so stores that only manage key metadata
+// remain compatible while request handlers can opt into credential validation.
+type APIKeyAuthenticator interface {
+	FindAPIKeyByHash(context.Context, string) (APIKey, error)
+	TouchAPIKey(context.Context, string, time.Time) error
+}
 type WorkflowNode struct {
 	ID         string         `json:"id"`
 	WorkflowID string         `json:"workflow_id"`
