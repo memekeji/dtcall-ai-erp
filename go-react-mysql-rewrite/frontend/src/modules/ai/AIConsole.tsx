@@ -45,6 +45,7 @@ export function AIConsole() {
   const [apiKeys, setAPIKeys] = useState<APIKey[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [createdAPIKey, setCreatedAPIKey] = useState("");
   const [error, setError] = useState("");
   const [createTab, setCreateTab] = useState<CreatableTab | null>(null);
 
@@ -76,6 +77,7 @@ export function AIConsole() {
   return <div className="resource-page">
     <div className="resource-heading"><div><p className="eyebrow">AI 中心</p><h1 className="page-title">智能工作台</h1></div><div className="command-cluster"><button className="secondary-command" type="button" aria-label="刷新" onClick={() => void load()}><RefreshCw size={16} /></button>{tab === "apiKeys" ? <button className="primary-command" type="button" onClick={() => void createAPIKey()}><Plus size={16} />创建API密钥</button> : null}{tab !== "operations" && tab !== "agents" && tab !== "apiKeys" && tab !== "security" && tab !== "audit" && tab !== "tasks" ? <button className="primary-command" type="button" onClick={() => setCreateTab(tab)}><Plus size={16} />新建{titles[tab]}</button> : null}</div></div>
     {error ? <div className="error-state" role="alert">{error}</div> : null}
+    {createdAPIKey ? <div className="success-state" role="status">{createdAPIKey}</div> : null}
     <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations", "tasks", "intents", "emotions", "compliance", "security", "apiKeys", "audit", "strategies", "triggers", "agents"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
     {tab === "models" ? <Models rows={models} /> : null}
     {tab === "workflows" ? <Workflows rows={flows} /> : null}
@@ -97,8 +99,9 @@ export function AIConsole() {
 
   async function createAPIKey() {
     try {
-      const response = await api<LegacyResponse<unknown>>("/ai/api-keys/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow_ids: [], permissions: ["execute"], rate_limit: 100 }) });
+      const response = await api<LegacyResponse<{ key_id?: string; key_value?: string }>>("/ai/api-keys/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow_ids: [], permissions: ["execute"], rate_limit: 100 }) });
       if (response.code) throw new Error(response.msg);
+      setCreatedAPIKey(response.data.key_value || response.data.key_id || "");
       await load();
     } catch { setError("创建API密钥失败"); }
   }
