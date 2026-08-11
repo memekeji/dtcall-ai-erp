@@ -59,6 +59,12 @@ type PositionInput struct {
 	Description  string `json:"description"`
 	Requirements string `json:"requirements"`
 }
+type PositionDetail struct {
+	Position
+	ResumeCount    int `json:"resume_count"`
+	PendingCount   int `json:"pending_count"`
+	CompletedCount int `json:"completed_count"`
+}
 type CandidateInput struct {
 	PositionID    int64  `json:"position_id"`
 	CandidateName string `json:"candidate_name"`
@@ -67,6 +73,39 @@ type CandidateInput struct {
 	FileName      string `json:"file_name"`
 	FilePath      string `json:"file_path"`
 	FileType      string `json:"file_type"`
+}
+type Resume struct {
+	ID            int64  `json:"id"`
+	PositionID    int64  `json:"position_id"`
+	CandidateName string `json:"candidate_name"`
+	Phone         string `json:"candidate_phone"`
+	Email         string `json:"candidate_email"`
+	FileType      string `json:"file_type"`
+	FilePath      string `json:"file_path"`
+	FileName      string `json:"file_name"`
+	FileSize      int64  `json:"file_size"`
+	Status        string `json:"status"`
+	SubmittedAt   string `json:"submitted_at"`
+	ErrorMessage  string `json:"error_message"`
+}
+type ResumeReport struct {
+	Resume
+	MatchScore              string `json:"match_score"`
+	MatchLevel              string `json:"match_level"`
+	ExtractedName           string `json:"extracted_name"`
+	ExtractedPhone          string `json:"extracted_phone"`
+	ExtractedEmail          string `json:"extracted_email"`
+	ExtractedEducation      string `json:"extracted_education"`
+	ExtractedExperience     int    `json:"extracted_experience_years"`
+	ExtractedSkills         string `json:"extracted_skills"`
+	ExtractedWorkExperience string `json:"extracted_work_experience"`
+	StrengthAnalysis        string `json:"strength_analysis"`
+	WeaknessAnalysis        string `json:"weakness_analysis"`
+	SkillMatchDetail        string `json:"skill_match_detail"`
+	ExperienceMatchDetail   string `json:"experience_match_detail"`
+	EducationMatchDetail    string `json:"education_match_detail"`
+	ComprehensiveEvaluation string `json:"comprehensive_evaluation"`
+	Recommendation          string `json:"recommendation"`
 }
 type Pipeline struct {
 	ID             int64  `json:"id"`
@@ -163,9 +202,13 @@ type OnboardingInput struct {
 type Store interface {
 	Dashboard(context.Context) (Dashboard, error)
 	ListPositions(context.Context) ([]Position, error)
+	GetPosition(context.Context, int64) (PositionDetail, error)
 	CreatePosition(context.Context, PositionInput, int64) (Position, error)
+	UpdatePosition(context.Context, int64, PositionInput) (PositionDetail, error)
 	ListPipelines(context.Context, string) ([]Pipeline, error)
 	CreateCandidate(context.Context, CandidateInput, int64) (Pipeline, error)
+	ListResumes(context.Context, int64, string) ([]Resume, error)
+	GetResumeReport(context.Context, int64) (ResumeReport, error)
 	ReviewPipeline(context.Context, int64, string, string, int64) (Pipeline, error)
 	AdvancePipeline(context.Context, int64, string, int64) (Pipeline, error)
 	ListInterviews(context.Context) ([]Interview, error)

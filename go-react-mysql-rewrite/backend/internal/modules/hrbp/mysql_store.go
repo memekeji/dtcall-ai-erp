@@ -32,6 +32,21 @@ func (s MySQLStore) ListPositions(ctx context.Context) ([]Position, error) {
 	}
 	return items, rows.Err()
 }
+func (s MySQLStore) GetPosition(ctx context.Context, id int64) (PositionDetail, error) {
+	var x PositionDetail
+	err := s.db.QueryRowContext(ctx, `SELECT p.id,p.title,p.department_id,COALESCE(d.name,''),p.work_type,p.location,p.headcount,p.description,p.requirements,p.status,
+		(SELECT COUNT(*) FROM hrbp_resume_submission r WHERE r.position_id=p.id),
+		(SELECT COUNT(*) FROM hrbp_resume_submission r WHERE r.position_id=p.id AND r.status='pending'),
+		(SELECT COUNT(*) FROM hrbp_resume_submission r WHERE r.position_id=p.id AND r.status='completed')
+		FROM hrbp_job_position p LEFT JOIN department_department d ON d.id=p.department_id WHERE p.id=?`, id).Scan(
+		&x.ID, &x.Title, &x.DepartmentID, &x.DepartmentName, &x.WorkType, &x.Location, &x.Headcount, &x.Description, &x.Requirements, &x.Status,
+		&x.ResumeCount, &x.PendingCount, &x.CompletedCount,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PositionDetail{}, errors.New("岗位不存在")
+	}
+	return x, err
+}
 func (s MySQLStore) CreatePosition(ctx context.Context, in PositionInput, actor int64) (Position, error) {
 	if in.WorkType == "" {
 		in.WorkType = "full_time"
@@ -45,6 +60,19 @@ func (s MySQLStore) CreatePosition(ctx context.Context, in PositionInput, actor 
 	}
 	value := Position{ID: lastID(r), Title: in.Title, DepartmentID: in.DepartmentID, WorkType: in.WorkType, Location: in.Location, Headcount: in.Headcount, Description: in.Description, Requirements: in.Requirements, Status: PositionDraft}
 	return value, nil
+}
+func (s MySQLStore) UpdatePosition(ctx context.Context, id int64, in PositionInput) (PositionDetail, error) {
+	if in.WorkType == "" {
+		in.WorkType = "full_time"
+	}
+	if in.Headcount < 1 {
+		in.Headcount = 1
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE hrbp_job_position SET title=?,department_id=?,work_type=?,location=?,headcount=?,description=?,requirements=? WHERE id=?`, in.Title, in.DepartmentID, in.WorkType, in.Location, in.Headcount, in.Description, in.Requirements, id)
+	if err = changed(result, err); err != nil {
+		return PositionDetail{}, errors.New("岗位不存在")
+	}
+	return s.GetPosition(ctx, id)
 }
 func (s MySQLStore) ListPipelines(ctx context.Context, stage string) ([]Pipeline, error) {
 	query := pipelineSelect
@@ -95,6 +123,40 @@ func (s MySQLStore) CreateCandidate(ctx context.Context, in CandidateInput, acto
 		return Pipeline{}, err
 	}
 	return s.pipeline(ctx, pipelineID)
+}
+func (s MySQLStore) ListResumes(ctx context.Context, positionID int64, status string) ([]Resume, error) {
+	query, args := resumeSelect+" WHERE r.position_id=?", []any{positionID}
+	if status != "" {
+		query += " AND r.status=?"
+		args = append(args, status)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY r.submitted_at DESC", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Resume{}
+	for rows.Next() {
+		var x Resume
+		if err = scanResume(rows, &x); err != nil {
+			return nil, err
+		}
+		items = append(items, x)
+	}
+	return items, rows.Err()
+}
+func (s MySQLStore) GetResumeReport(ctx context.Context, id int64) (ResumeReport, error) {
+	var x ResumeReport
+	err := s.db.QueryRowContext(ctx, `SELECT r.id,r.position_id,r.candidate_name,r.candidate_phone,r.candidate_email,r.file_type,r.file_path,r.file_name,r.file_size,r.status,DATE_FORMAT(r.submitted_at,'%Y-%m-%d %H:%i'),r.error_message,
+		COALESCE(CAST(a.match_score AS CHAR),''),COALESCE(a.match_level,''),COALESCE(a.extracted_name,''),COALESCE(a.extracted_phone,''),COALESCE(a.extracted_email,''),COALESCE(a.extracted_education,''),COALESCE(a.extracted_experience_years,0),COALESCE(a.extracted_skills,''),COALESCE(a.extracted_work_experience,''),COALESCE(a.strength_analysis,''),COALESCE(a.weakness_analysis,''),COALESCE(a.skill_match_detail,''),COALESCE(a.experience_match_detail,''),COALESCE(a.education_match_detail,''),COALESCE(a.comprehensive_evaluation,''),COALESCE(a.recommendation,'')
+		FROM hrbp_resume_submission r LEFT JOIN hrbp_resume_analysis_report a ON a.resume_id=r.id WHERE r.id=?`, id).Scan(
+		&x.ID, &x.PositionID, &x.CandidateName, &x.Phone, &x.Email, &x.FileType, &x.FilePath, &x.FileName, &x.FileSize, &x.Status, &x.SubmittedAt, &x.ErrorMessage,
+		&x.MatchScore, &x.MatchLevel, &x.ExtractedName, &x.ExtractedPhone, &x.ExtractedEmail, &x.ExtractedEducation, &x.ExtractedExperience, &x.ExtractedSkills, &x.ExtractedWorkExperience, &x.StrengthAnalysis, &x.WeaknessAnalysis, &x.SkillMatchDetail, &x.ExperienceMatchDetail, &x.EducationMatchDetail, &x.ComprehensiveEvaluation, &x.Recommendation,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ResumeReport{}, errors.New("简历不存在")
+	}
+	return x, err
 }
 func (s MySQLStore) ReviewPipeline(ctx context.Context, id int64, action, comment string, actor int64) (Pipeline, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -327,6 +389,12 @@ func (s MySQLStore) SaveOnboarding(ctx context.Context, in OnboardingInput, acto
 }
 
 const pipelineSelect = `SELECT p.id,p.resume_submission_id,p.position_id,j.title,r.candidate_name,r.candidate_phone,r.candidate_email,p.current_stage,p.stage_result,COALESCE(p.hr_reviewer_id,0),p.hr_comment,COALESCE(CAST(p.overall_score AS CHAR),''),p.is_active,DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i') FROM hrbp_candidate_pipeline p JOIN hrbp_resume_submission r ON r.id=p.resume_submission_id JOIN hrbp_job_position j ON j.id=p.position_id`
+
+const resumeSelect = `SELECT r.id,r.position_id,r.candidate_name,r.candidate_phone,r.candidate_email,r.file_type,r.file_path,r.file_name,r.file_size,r.status,DATE_FORMAT(r.submitted_at,'%Y-%m-%d %H:%i'),r.error_message FROM hrbp_resume_submission r`
+
+func scanResume(row rowScanner, x *Resume) error {
+	return row.Scan(&x.ID, &x.PositionID, &x.CandidateName, &x.Phone, &x.Email, &x.FileType, &x.FilePath, &x.FileName, &x.FileSize, &x.Status, &x.SubmittedAt, &x.ErrorMessage)
+}
 
 type rowScanner interface{ Scan(...any) error }
 

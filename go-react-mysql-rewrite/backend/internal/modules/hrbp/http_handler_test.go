@@ -11,6 +11,7 @@ import (
 
 type fakeStore struct {
 	position  PositionInput
+	updated   PositionInput
 	candidate CandidateInput
 	reviewed  string
 }
@@ -21,9 +22,16 @@ func (s *fakeStore) Dashboard(context.Context) (Dashboard, error) {
 func (s *fakeStore) ListPositions(context.Context) ([]Position, error) {
 	return []Position{{ID: 1, Title: "Go 工程师", Status: PositionPublished}}, nil
 }
+func (s *fakeStore) GetPosition(_ context.Context, id int64) (PositionDetail, error) {
+	return PositionDetail{Position: Position{ID: id, Title: "Go 工程师", Status: PositionPublished}, ResumeCount: 2, PendingCount: 1, CompletedCount: 1}, nil
+}
 func (s *fakeStore) CreatePosition(_ context.Context, input PositionInput, _ int64) (Position, error) {
 	s.position = input
 	return Position{ID: 1, Title: input.Title, Status: PositionDraft}, nil
+}
+func (s *fakeStore) UpdatePosition(_ context.Context, id int64, input PositionInput) (PositionDetail, error) {
+	s.updated = input
+	return PositionDetail{Position: Position{ID: id, Title: input.Title, DepartmentID: input.DepartmentID, Location: input.Location, Description: input.Description, Requirements: input.Requirements}}, nil
 }
 func (s *fakeStore) ListPipelines(context.Context, string) ([]Pipeline, error) {
 	return []Pipeline{{ID: 2, CandidateName: "李四", CurrentStage: StageHRReview, Active: true}}, nil
@@ -31,6 +39,12 @@ func (s *fakeStore) ListPipelines(context.Context, string) ([]Pipeline, error) {
 func (s *fakeStore) CreateCandidate(_ context.Context, input CandidateInput, _ int64) (Pipeline, error) {
 	s.candidate = input
 	return Pipeline{ID: 2, CandidateName: input.CandidateName, CurrentStage: StageHRReview, Active: true}, nil
+}
+func (s *fakeStore) ListResumes(context.Context, int64, string) ([]Resume, error) {
+	return []Resume{{ID: 2, CandidateName: "李四", FileName: "resume.pdf", Status: "completed"}}, nil
+}
+func (s *fakeStore) GetResumeReport(_ context.Context, id int64) (ResumeReport, error) {
+	return ResumeReport{Resume: Resume{ID: id, CandidateName: "李四", FileName: "resume.pdf", Status: "completed"}, MatchScore: "85", MatchLevel: "good", Recommendation: "建议进入面试"}, nil
 }
 func (s *fakeStore) ReviewPipeline(_ context.Context, id int64, action, comment string, reviewerID int64) (Pipeline, error) {
 	s.reviewed = action
@@ -140,6 +154,37 @@ func TestHandlerRedirectsLegacyPage(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/", nil))
 	if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#hrbp" {
 		t.Fatal(response.Result())
+	}
+}
+
+func TestHandlerExposesPositionDetailEndpoint(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/positions/1/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "resume_count") {
+		t.Fatalf("position detail endpoint must be available: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHandlerUpdatesPositionAtDetailEndpoint(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/hrbp/api/positions/1/", strings.NewReader(`{"title":"资深 Go 工程师","department_id":1,"location":"上海","description":"负责服务端","requirements":"五年经验"}`)))
+	if response.Code != http.StatusOK || store.updated.Title != "资深 Go 工程师" {
+		t.Fatalf("position update must persist: %d %s %#v", response.Code, response.Body.String(), store.updated)
+	}
+}
+
+func TestHandlerExposesResumeReportEndpoint(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/resumes/2/report/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "match_score") {
+		t.Fatalf("resume report endpoint must be available: %d %s", response.Code, response.Body.String())
 	}
 }
 

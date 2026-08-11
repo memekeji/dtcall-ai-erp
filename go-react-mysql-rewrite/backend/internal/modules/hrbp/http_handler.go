@@ -37,6 +37,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hrbp/api/dashboard/", api(h.dashboard))
 	mux.HandleFunc("GET /hrbp/api/positions/", api(h.positions))
 	mux.HandleFunc("POST /hrbp/api/positions/", api(h.createPosition))
+	mux.HandleFunc("GET /hrbp/api/positions/{id}/", api(h.position))
+	mux.HandleFunc("POST /hrbp/api/positions/{id}/", api(h.updatePosition))
 	mux.HandleFunc("GET /hrbp/api/pipelines/", api(h.pipelines))
 	mux.HandleFunc("POST /hrbp/api/candidates/", api(h.createCandidate))
 	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/review/", api(h.review))
@@ -45,6 +47,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /hrbp/api/interviews/", api(h.createInterview))
 	mux.HandleFunc("POST /hrbp/api/interviews/{id}/notify/", api(h.notifyInterview))
 	mux.HandleFunc("POST /hrbp/api/resumes/{id}/analyze/", api(h.analyzeResume))
+	mux.HandleFunc("GET /hrbp/api/positions/{id}/resumes/", api(h.resumes))
+	mux.HandleFunc("GET /hrbp/api/resumes/{id}/report/", api(h.resumeReport))
 	mux.HandleFunc("GET /hrbp/api/exams/", api(h.exams))
 	mux.HandleFunc("POST /hrbp/api/exams/", api(h.createExam))
 	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", api(h.assignExam))
@@ -69,7 +73,7 @@ func (h Handler) user(r *http.Request) (int64, bool) {
 	if h.currentUser == nil {
 		return 0, false
 	}
-		userID, ok := h.currentUser(r)
+	userID, ok := h.currentUser(r)
 	return userID, ok && userID > 0
 }
 func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +82,19 @@ func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) positions(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.ListPositions(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) position(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.GetPosition(r.Context(), id(r))
+	reply(w, value, err)
+}
+func (h Handler) updatePosition(w http.ResponseWriter, r *http.Request) {
+	var input PositionInput
+	if decode(r, &input) != nil || !ValidPositionInput(input) {
+		fail(w, "岗位信息无效")
+		return
+	}
+	value, err := h.store.UpdatePosition(r.Context(), id(r), input)
 	reply(w, value, err)
 }
 func (h Handler) createPosition(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +117,14 @@ func (h Handler) createCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, err := h.store.CreateCandidate(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) resumes(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListResumes(r.Context(), id(r), strings.TrimSpace(r.URL.Query().Get("status")))
+	reply(w, value, err)
+}
+func (h Handler) resumeReport(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.GetResumeReport(r.Context(), id(r))
 	reply(w, value, err)
 }
 func (h Handler) review(w http.ResponseWriter, r *http.Request) {
