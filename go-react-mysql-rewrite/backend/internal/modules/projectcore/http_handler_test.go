@@ -100,6 +100,65 @@ func (s *fakeStore) ProjectStats(_ context.Context, userID, projectID int64) (ma
 	return map[string]any{"project_id": projectID, "task_stats": map[string]int{"total": 4, "completed": 2}, "budget_stats": map[string]float64{"percentage": 50}}, nil
 }
 
+type commentFakeStore struct {
+	*fakeStore
+	comments       []Comment
+	mentions       []Member
+	notifications  []CommentNotification
+	deletedComment int64
+}
+
+func (s *commentFakeStore) ListComments(_ context.Context, userID, objectID int64, contentType string) ([]Comment, error) {
+	s.userID = userID
+	if contentType != "project" || objectID != 4 {
+		return nil, errCommentNotFound
+	}
+	return s.comments, nil
+}
+func (s *commentFakeStore) CreateComment(_ context.Context, userID int64, input CommentInput) (Comment, error) {
+	s.userID = userID
+	comment := Comment{ID: int64(len(s.comments) + 1), UserID: userID, Username: "author", ContentType: "project", ContentTypeDisplay: "项目", ObjectID: input.ObjectID, Content: input.Content, ParentID: input.ParentID, Replies: []Comment{}}
+	comment.Parent = input.ParentID
+	s.comments = append(s.comments, comment)
+	return comment, nil
+}
+func (s *commentFakeStore) UpdateComment(_ context.Context, userID, id int64, content string) (Comment, error) {
+	for i := range s.comments {
+		if s.comments[i].ID == id && s.comments[i].UserID == userID {
+			s.comments[i].Content = content
+			return s.comments[i], nil
+		}
+	}
+	return Comment{}, errCommentForbidden
+}
+func (s *commentFakeStore) DeleteComment(_ context.Context, userID, id int64) error {
+	for _, comment := range s.comments {
+		if comment.ID == id && comment.UserID == userID {
+			s.deletedComment = id
+			return nil
+		}
+	}
+	return errCommentForbidden
+}
+func (s *commentFakeStore) CommentMentionCandidates(_ context.Context, userID, projectID int64) ([]Member, error) {
+	s.userID = userID
+	if projectID != 4 {
+		return nil, errCommentNotFound
+	}
+	return s.mentions, nil
+}
+func (s *commentFakeStore) CommentNotificationState(_ context.Context, userID, projectID int64) (CommentNotificationState, error) {
+	s.userID = userID
+	if projectID != 4 {
+		return CommentNotificationState{}, errCommentNotFound
+	}
+	state := CommentNotificationState{UnreadCount: len(s.notifications), HasUnread: len(s.notifications) > 0}
+	if len(s.notifications) > 0 {
+		state.Latest = &s.notifications[0]
+	}
+	return state, nil
+}
+
 func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
 	store := &fakeStore{}
 	mux := http.NewServeMux()
@@ -480,4 +539,78 @@ func TestProjectOnlyOfficeCallbackPersistsAtomically(t *testing.T) {
 
 func validProjectForm() url.Values {
 	return url.Values{"name": {"华东交付"}, "code": {"PRJ20260729001"}, "description": {"实施与验收"}, "category_id": {"3"}, "customer_id": {"11"}, "manager_id": {"9"}, "department_id": {"2"}, "start_date": {"2026-07-01"}, "end_date": {"2026-08-31"}, "budget": {"120000.00"}, "actual_cost": {"34000.00"}, "priority": {"3"}, "status": {"2"}, "progress": {"45"}, "participant_ids": {"9,12"}}
+}
+
+func TestProjectCommentRoutesMatchLegacyRESTContract(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&commentFakeStore{fakeStore: &fakeStore{}}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+
+	missing := httptest.NewRecorder()
+	mux.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/api/project/comments/by_object/", nil))
+	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "Missing required parameters") {
+		t.Fatalf("missing comment parameters: %d %s", missing.Code, missing.Body.String())
+	}
+
+	created := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/project/comments/", strings.NewReader(`{"content":"请关注交付风险","content_type":"project","object_id":4}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(created, request)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create project comment: %d %s", created.Code, created.Body.String())
+	}
+}
+
+func TestProjectCommentCollaborationRoutesReturnRepliesMentionsAndUnreadState(t *testing.T) {
+	parentID := int64(1)
+	store := &commentFakeStore{
+		fakeStore:     &fakeStore{},
+		comments:      []Comment{{ID: parentID, UserID: 8, Username: "author", ContentType: "project", ContentTypeDisplay: "项目", ObjectID: 4, Content: "父级评论", Replies: []Comment{{ID: 2, UserID: 9, Username: "member", ContentType: "project", ContentTypeDisplay: "项目", ObjectID: 4, Content: "这是一个回复", Parent: &parentID, ParentID: &parentID, Replies: []Comment{}}}}},
+		mentions:      []Member{{ID: 8, Username: "author", Name: "发起人"}, {ID: 9, Username: "member", Name: "成员"}},
+		notifications: []CommentNotification{{MessageID: 7, RelatedObjectID: 2, Title: "项目评论提及通知", ActionURL: "/project/detail/4/#comment-2"}},
+	}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+
+	listed := httptest.NewRecorder()
+	mux.ServeHTTP(listed, httptest.NewRequest(http.MethodGet, "/api/project/comments/by_object/?content_type=project&object_id=4", nil))
+	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), `"replies":[{"id":2`) || !strings.Contains(listed.Body.String(), "这是一个回复") {
+		t.Fatalf("comment reply tree: %d %s", listed.Code, listed.Body.String())
+	}
+
+	candidates := httptest.NewRecorder()
+	mux.ServeHTTP(candidates, httptest.NewRequest(http.MethodGet, "/api/project/comments/mention_candidates/?content_type=project&object_id=4", nil))
+	if candidates.Code != http.StatusOK || !strings.Contains(candidates.Body.String(), `"display_name":"成员"`) {
+		t.Fatalf("mention candidates: %d %s", candidates.Code, candidates.Body.String())
+	}
+
+	state := httptest.NewRecorder()
+	mux.ServeHTTP(state, httptest.NewRequest(http.MethodGet, "/api/project/comments/notification_state/?object_id=4", nil))
+	if state.Code != http.StatusOK || !strings.Contains(state.Body.String(), `"unread_count":1`) || !strings.Contains(state.Body.String(), `"related_object_id":2`) {
+		t.Fatalf("comment notification state: %d %s", state.Code, state.Body.String())
+	}
+
+	updated := httptest.NewRecorder()
+	update := httptest.NewRequest(http.MethodPut, "/api/project/comments/1/", strings.NewReader(`{"content":"已更新评论"}`))
+	update.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(updated, update)
+	if updated.Code != http.StatusOK || !strings.Contains(updated.Body.String(), "已更新评论") {
+		t.Fatalf("comment update: %d %s", updated.Code, updated.Body.String())
+	}
+
+	deleted := httptest.NewRecorder()
+	mux.ServeHTTP(deleted, httptest.NewRequest(http.MethodDelete, "/api/project/comments/1/", nil))
+	if deleted.Code != http.StatusOK || store.deletedComment != 1 || !strings.Contains(deleted.Body.String(), "评论已删除") {
+		t.Fatalf("comment delete: %d %s", deleted.Code, deleted.Body.String())
+	}
+}
+
+func TestProjectCommentRejectsDeletionByAnotherAuthor(t *testing.T) {
+	store := &commentFakeStore{fakeStore: &fakeStore{}, comments: []Comment{{ID: 1, UserID: 8, ContentType: "project", ObjectID: 4, Content: "仅作者可删"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/project/comments/1/", nil))
+	if recorder.Code != http.StatusForbidden || store.deletedComment != 0 {
+		t.Fatalf("non-author deletion: %d %s", recorder.Code, recorder.Body.String())
+	}
 }

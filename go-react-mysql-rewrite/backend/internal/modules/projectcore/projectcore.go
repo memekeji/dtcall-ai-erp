@@ -2,7 +2,13 @@ package projectcore
 
 import (
 	"context"
+	"errors"
 	"net/http"
+)
+
+var (
+	errCommentNotFound  = errors.New("comment or project not found")
+	errCommentForbidden = errors.New("comment forbidden")
 )
 
 type Project struct {
@@ -74,6 +80,52 @@ type Member struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Username string `json:"username"`
+}
+
+type Comment struct {
+	ID                 int64     `json:"id"`
+	UserID             int64     `json:"user_id"`
+	Username           string    `json:"username"`
+	ContentType        string    `json:"content_type"`
+	ContentTypeDisplay string    `json:"content_type_display"`
+	ObjectID           int64     `json:"object_id"`
+	Content            string    `json:"content"`
+	Parent             *int64    `json:"parent"`
+	ParentID           *int64    `json:"parent_id"`
+	CreateTime         string    `json:"create_time"`
+	UpdateTime         string    `json:"update_time"`
+	Replies            []Comment `json:"replies"`
+}
+
+type CommentInput struct {
+	ContentType      string  `json:"content_type"`
+	ContentTypeID    int64   `json:"content_type_id"`
+	ObjectID         int64   `json:"object_id"`
+	Content          string  `json:"content"`
+	ParentID         *int64  `json:"parent_id"`
+	MentionedUserIDs []int64 `json:"mentioned_user_ids"`
+}
+
+type CommentNotification struct {
+	MessageID       int64  `json:"message_id"`
+	RelatedObjectID int64  `json:"related_object_id"`
+	Title           string `json:"title"`
+	ActionURL       string `json:"action_url"`
+}
+
+type CommentNotificationState struct {
+	HasUnread   bool                 `json:"has_unread"`
+	UnreadCount int                  `json:"unread_count"`
+	Latest      *CommentNotification `json:"latest"`
+}
+
+type commentStore interface {
+	ListComments(context.Context, int64, int64, string) ([]Comment, error)
+	CreateComment(context.Context, int64, CommentInput) (Comment, error)
+	UpdateComment(context.Context, int64, int64, string) (Comment, error)
+	DeleteComment(context.Context, int64, int64) error
+	CommentMentionCandidates(context.Context, int64, int64) ([]Member, error)
+	CommentNotificationState(context.Context, int64, int64) (CommentNotificationState, error)
 }
 
 type ProjectStep struct {

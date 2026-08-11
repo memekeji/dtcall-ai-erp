@@ -25,6 +25,14 @@ type projectStatsStore interface {
 }
 
 func (h Handler) Register(mux *http.ServeMux) {
+	h.handle(mux, "GET /api/project/comments/", "project.view_project", h.comments)
+	h.handle(mux, "POST /api/project/comments/", "project.change_project", h.createComment)
+	h.handle(mux, "GET /api/project/comments/by_object/", "project.view_project", h.commentsByObject)
+	h.handle(mux, "GET /api/project/comments/mention_candidates/", "project.view_project", h.commentMentionCandidates)
+	h.handle(mux, "GET /api/project/comments/notification_state/", "project.view_project", h.commentNotificationState)
+	h.handle(mux, "PUT /api/project/comments/{id}/", "project.change_project", h.updateComment)
+	h.handle(mux, "PATCH /api/project/comments/{id}/", "project.change_project", h.updateComment)
+	h.handle(mux, "DELETE /api/project/comments/{id}/", "project.change_project", h.deleteComment)
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
 	h.handle(mux, "GET /project/detail/{id}/", "project.view_project", h.detail)
 	h.handle(mux, "GET /project/api/{path...}", "project.view_project", h.apiGet)
@@ -55,6 +63,219 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /project/document/onlyoffice/file/", h.onlyOfficeFile)
 	mux.HandleFunc("POST /project/document/onlyoffice/callback/{id}/", h.onlyOfficeCallback)
 	mux.HandleFunc("POST /project/", h.mutate)
+}
+
+func (h Handler) comments(w http.ResponseWriter, r *http.Request) {
+	contentType, objectID, message := commentObjectParams(r)
+	if message != "" {
+		http.Error(w, message, http.StatusBadRequest)
+		return
+	}
+	h.listComments(w, r, contentType, objectID)
+}
+
+func (h Handler) commentsByObject(w http.ResponseWriter, r *http.Request) {
+	contentType, objectID, message := commentObjectParams(r)
+	if message != "" {
+		http.Error(w, message, http.StatusBadRequest)
+		return
+	}
+	h.listComments(w, r, contentType, objectID)
+}
+
+func (h Handler) listComments(w http.ResponseWriter, r *http.Request, contentType string, objectID int64) {
+	userID, ok := h.user(r)
+	if !ok {
+		http.Error(w, "Authentication credentials were not provided.", http.StatusUnauthorized)
+		return
+	}
+	store, supported := h.store.(commentStore)
+	if !supported {
+		http.Error(w, "评论服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	comments, err := store.ListComments(r.Context(), userID, objectID, contentType)
+	if err != nil {
+		commentError(w, err)
+		return
+	}
+	if comments == nil {
+		comments = []Comment{}
+	}
+	out(w, comments)
+}
+
+func (h Handler) createComment(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	if !ok {
+		http.Error(w, "Authentication credentials were not provided.", http.StatusUnauthorized)
+		return
+	}
+	var input CommentInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "Invalid comment payload", http.StatusBadRequest)
+		return
+	}
+	input.ContentType = normalizeCommentContentType(input.ContentType, input.ContentTypeID)
+	input.Content = strings.TrimSpace(input.Content)
+	if input.ContentType == "" || input.ObjectID < 1 || input.Content == "" {
+		http.Error(w, "Missing required parameters: content_type_id, object_id and content", http.StatusBadRequest)
+		return
+	}
+	store, supported := h.store.(commentStore)
+	if !supported {
+		http.Error(w, "评论服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	comment, err := store.CreateComment(r.Context(), userID, input)
+	if err != nil {
+		commentError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	out(w, comment)
+}
+
+func (h Handler) updateComment(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if !ok {
+		http.Error(w, "Authentication credentials were not provided.", http.StatusUnauthorized)
+		return
+	}
+	if err != nil || id < 1 {
+		http.Error(w, "Invalid comment id", http.StatusBadRequest)
+		return
+	}
+	var input struct {
+		Content string `json:"content"`
+	}
+	if json.NewDecoder(r.Body).Decode(&input) != nil || strings.TrimSpace(input.Content) == "" {
+		http.Error(w, "Comment content is required", http.StatusBadRequest)
+		return
+	}
+	store, supported := h.store.(commentStore)
+	if !supported {
+		http.Error(w, "评论服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	comment, err := store.UpdateComment(r.Context(), userID, id, strings.TrimSpace(input.Content))
+	if err != nil {
+		commentError(w, err)
+		return
+	}
+	out(w, comment)
+}
+
+func (h Handler) deleteComment(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if !ok {
+		http.Error(w, "Authentication credentials were not provided.", http.StatusUnauthorized)
+		return
+	}
+	if err != nil || id < 1 {
+		http.Error(w, "Invalid comment id", http.StatusBadRequest)
+		return
+	}
+	store, supported := h.store.(commentStore)
+	if !supported {
+		http.Error(w, "评论服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	if err := store.DeleteComment(r.Context(), userID, id); err != nil {
+		commentError(w, err)
+		return
+	}
+	out(w, map[string]string{"message": "评论已删除"})
+}
+
+func (h Handler) commentMentionCandidates(w http.ResponseWriter, r *http.Request) {
+	contentType, projectID, message := commentObjectParams(r)
+	if message != "" {
+		http.Error(w, message, http.StatusBadRequest)
+		return
+	}
+	if contentType != "project" {
+		http.Error(w, "Mention candidates only support project comments", http.StatusBadRequest)
+		return
+	}
+	userID, ok := h.user(r)
+	if !ok {
+		http.Error(w, "Authentication credentials were not provided.", http.StatusUnauthorized)
+		return
+	}
+	store, supported := h.store.(commentStore)
+	if !supported {
+		http.Error(w, "评论服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	members, err := store.CommentMentionCandidates(r.Context(), userID, projectID)
+	if err != nil {
+		commentError(w, err)
+		return
+	}
+	results := make([]map[string]any, 0, len(members))
+	for _, member := range members {
+		displayName := member.Name
+		if displayName == "" {
+			displayName = member.Username
+		}
+		results = append(results, map[string]any{"id": member.ID, "username": member.Username, "name": member.Name, "display_name": displayName})
+	}
+	out(w, map[string]any{"results": results})
+}
+
+func (h Handler) commentNotificationState(w http.ResponseWriter, r *http.Request) {
+	projectID, err := strconv.ParseInt(r.URL.Query().Get("object_id"), 10, 64)
+	if err != nil || projectID < 1 {
+		http.Error(w, "Missing required parameter: object_id", http.StatusBadRequest)
+		return
+	}
+	userID, ok := h.user(r)
+	if !ok {
+		http.Error(w, "Authentication credentials were not provided.", http.StatusUnauthorized)
+		return
+	}
+	store, supported := h.store.(commentStore)
+	if !supported {
+		http.Error(w, "评论服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	state, err := store.CommentNotificationState(r.Context(), userID, projectID)
+	if err != nil {
+		commentError(w, err)
+		return
+	}
+	out(w, state)
+}
+
+func commentObjectParams(r *http.Request) (string, int64, string) {
+	contentType := normalizeCommentContentType(r.URL.Query().Get("content_type"), 0)
+	objectID, err := strconv.ParseInt(r.URL.Query().Get("object_id"), 10, 64)
+	if contentType == "" || err != nil || objectID < 1 {
+		return "", 0, "Missing required parameters: content_type and object_id"
+	}
+	return contentType, objectID, ""
+}
+
+func normalizeCommentContentType(value string, contentTypeID int64) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "project" || (value == "" && contentTypeID > 0) {
+		return "project"
+	}
+	return ""
+}
+
+func commentError(w http.ResponseWriter, err error) {
+	switch err {
+	case errCommentNotFound:
+		http.Error(w, "Invalid object_id", http.StatusNotFound)
+	case errCommentForbidden:
+		http.Error(w, "您没有权限修改此评论", http.StatusForbidden)
+	default:
+		http.Error(w, "评论请求失败", http.StatusBadRequest)
+	}
 }
 func (h Handler) onlyOfficeConfig(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.user(r)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -181,6 +182,255 @@ func priorityDisplay(value int) string {
 const projectSelect = `SELECT DISTINCT p.id,p.name,p.code,p.description,COALESCE(p.category_id,0),COALESCE(pc.name,''),p.customer_id,COALESCE(c.name,''),COALESCE(p.manager_id,0),COALESCE(NULLIF(manager.name,''),manager.username,''),COALESCE(p.department_id,0),COALESCE(d.name,''),DATE_FORMAT(p.start_date,'%Y-%m-%d'),DATE_FORMAT(p.end_date,'%Y-%m-%d'),CAST(p.budget AS CHAR),CAST(p.actual_cost AS CHAR),p.status,p.priority,p.progress,(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL),(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL AND t.status=3),(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL AND t.status=2),DATE_FORMAT(p.create_time,'%Y-%m-%d %H:%i') FROM project p LEFT JOIN basedata_project_category pc ON pc.id=p.category_id LEFT JOIN mimu_customer c ON c.id=p.customer_id AND c.delete_time=0 LEFT JOIN mimu_admin manager ON manager.id=p.manager_id LEFT JOIN department_department d ON d.id=p.department_id`
 
 var _ Store = MySQLStore{}
+var _ commentStore = MySQLStore{}
+
+const commentSelect = "SELECT c.id,c.user_id,COALESCE(a.username,''),c.content_type,c.object_id,c.content,c.parent_id,DATE_FORMAT(c.create_time,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(c.update_time,'%Y-%m-%d %H:%i:%s') FROM `comment` c JOIN mimu_admin a ON a.id=c.user_id"
+
+func scanComment(row interface{ Scan(...any) error }) (Comment, error) {
+	var item Comment
+	var parent sql.NullInt64
+	if err := row.Scan(&item.ID, &item.UserID, &item.Username, &item.ContentType, &item.ObjectID, &item.Content, &parent, &item.CreateTime, &item.UpdateTime); err != nil {
+		return Comment{}, err
+	}
+	if parent.Valid {
+		value := parent.Int64
+		item.Parent, item.ParentID = &value, &value
+	}
+	item.ContentTypeDisplay = map[string]string{"project": "项目"}[item.ContentType]
+	item.Replies = []Comment{}
+	return item, nil
+}
+
+func (s MySQLStore) ListComments(ctx context.Context, userID, projectID int64, contentType string) ([]Comment, error) {
+	if contentType != "project" {
+		return nil, errCommentNotFound
+	}
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return nil, errCommentNotFound
+	}
+	rows, err := s.db.QueryContext(ctx, commentSelect+" WHERE c.content_type=? AND c.object_id=? AND c.parent_id IS NULL AND c.delete_time IS NULL ORDER BY c.create_time DESC,c.id DESC", contentType, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	comments := []Comment{}
+	parents := make(map[int64]*Comment)
+	for rows.Next() {
+		comment, err := scanComment(rows)
+		if err != nil {
+			return nil, err
+		}
+		comments = append(comments, comment)
+		parents[comment.ID] = &comments[len(comments)-1]
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return comments, nil
+	}
+	replies, err := s.db.QueryContext(ctx, commentSelect+" WHERE c.content_type=? AND c.object_id=? AND c.parent_id IS NOT NULL AND c.delete_time IS NULL ORDER BY c.create_time,c.id", contentType, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer replies.Close()
+	for replies.Next() {
+		comment, err := scanComment(replies)
+		if err != nil {
+			return nil, err
+		}
+		if comment.ParentID != nil && parents[*comment.ParentID] != nil {
+			parents[*comment.ParentID].Replies = append(parents[*comment.ParentID].Replies, comment)
+		}
+	}
+	return comments, replies.Err()
+}
+
+func (s MySQLStore) CreateComment(ctx context.Context, userID int64, input CommentInput) (Comment, error) {
+	if input.ContentType != "project" || input.ObjectID < 1 || input.Content == "" {
+		return Comment{}, errCommentNotFound
+	}
+	allowed, err := s.readableProject(ctx, userID, input.ObjectID)
+	if err != nil || !allowed {
+		return Comment{}, errCommentNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Comment{}, err
+	}
+	defer tx.Rollback()
+	var parentUserID int64
+	if input.ParentID != nil {
+		var parentProjectID int64
+		err = tx.QueryRowContext(ctx, "SELECT object_id,user_id FROM `comment` WHERE id=? AND content_type='project' AND delete_time IS NULL", *input.ParentID).Scan(&parentProjectID, &parentUserID)
+		if err != nil || parentProjectID != input.ObjectID {
+			return Comment{}, errCommentNotFound
+		}
+	}
+	result, err := tx.ExecContext(ctx, "INSERT INTO `comment`(content_type,object_id,user_id,content,parent_id,create_time,update_time) VALUES(?,?,?,?,?,NOW(6),NOW(6))", input.ContentType, input.ObjectID, userID, input.Content, input.ParentID)
+	if err != nil {
+		return Comment{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return Comment{}, err
+	}
+	if input.ParentID != nil && parentUserID != userID {
+		if err = s.createCommentNotification(ctx, tx, userID, parentUserID, id, input.ObjectID, "评论回复通知", "回复了你的评论"); err != nil {
+			return Comment{}, err
+		}
+	}
+	allowedMentions, err := s.commentCandidateIDs(ctx, tx, input.ObjectID)
+	if err != nil {
+		return Comment{}, err
+	}
+	seen := make(map[int64]bool)
+	for _, mentionedUserID := range input.MentionedUserIDs {
+		if mentionedUserID == userID || seen[mentionedUserID] || !allowedMentions[mentionedUserID] {
+			continue
+		}
+		seen[mentionedUserID] = true
+		if err = s.createCommentNotification(ctx, tx, userID, mentionedUserID, id, input.ObjectID, "项目评论提及通知", "在项目评论中提到了你"); err != nil {
+			return Comment{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return Comment{}, err
+	}
+	return scanComment(s.db.QueryRowContext(ctx, commentSelect+" WHERE c.id=?", id))
+}
+
+func (s MySQLStore) UpdateComment(ctx context.Context, userID, id int64, content string) (Comment, error) {
+	if id < 1 || content == "" {
+		return Comment{}, errCommentNotFound
+	}
+	var projectID, authorID int64
+	if err := s.db.QueryRowContext(ctx, "SELECT object_id,user_id FROM `comment` WHERE id=? AND content_type='project' AND delete_time IS NULL", id).Scan(&projectID, &authorID); err != nil {
+		return Comment{}, errCommentNotFound
+	}
+	if authorID != userID {
+		return Comment{}, errCommentForbidden
+	}
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return Comment{}, errCommentNotFound
+	}
+	if _, err = s.db.ExecContext(ctx, "UPDATE `comment` SET content=?,update_time=NOW(6) WHERE id=?", content, id); err != nil {
+		return Comment{}, err
+	}
+	return scanComment(s.db.QueryRowContext(ctx, commentSelect+" WHERE c.id=?", id))
+}
+
+func (s MySQLStore) DeleteComment(ctx context.Context, userID, id int64) error {
+	var projectID, authorID int64
+	if err := s.db.QueryRowContext(ctx, "SELECT object_id,user_id FROM `comment` WHERE id=? AND content_type='project' AND delete_time IS NULL", id).Scan(&projectID, &authorID); err != nil {
+		return errCommentNotFound
+	}
+	if authorID != userID {
+		return errCommentForbidden
+	}
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return errCommentNotFound
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE `comment` SET delete_time=NOW(6),update_time=NOW(6) WHERE id=? AND delete_time IS NULL", id)
+	return err
+}
+
+func (s MySQLStore) CommentMentionCandidates(ctx context.Context, userID, projectID int64) ([]Member, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return nil, errCommentNotFound
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,COALESCE(a.name,''),a.username FROM mimu_admin a WHERE a.id IN (
+		SELECT p.manager_id FROM project p WHERE p.id=? AND p.manager_id IS NOT NULL
+		UNION SELECT pm.user_id FROM project_member pm WHERE pm.project_id=?
+		UNION SELECT t.assignee_id FROM task t WHERE t.project_id=? AND t.delete_time IS NULL AND t.assignee_id IS NOT NULL
+		UNION SELECT tp.user_id FROM task_participant tp JOIN task t ON t.id=tp.task_id WHERE t.project_id=? AND t.delete_time IS NULL
+	) ORDER BY a.id`, projectID, projectID, projectID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	members := []Member{}
+	for rows.Next() {
+		var member Member
+		if err := rows.Scan(&member.ID, &member.Name, &member.Username); err != nil {
+			return nil, err
+		}
+		members = append(members, member)
+	}
+	return members, rows.Err()
+}
+
+func (s MySQLStore) CommentNotificationState(ctx context.Context, userID, projectID int64) (CommentNotificationState, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return CommentNotificationState{}, errCommentNotFound
+	}
+	prefix := "/project/detail/" + strconv.FormatInt(projectID, 10) + "/"
+	state := CommentNotificationState{}
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM message_user_relation r JOIN message m ON m.id=r.message_id JOIN message_category c ON c.id=m.category_id WHERE r.user_id=? AND r.is_read=0 AND c.code='comment' AND m.action_url LIKE CONCAT(?, '%')`, userID, prefix).Scan(&state.UnreadCount)
+	if err != nil {
+		return CommentNotificationState{}, err
+	}
+	state.HasUnread = state.UnreadCount > 0
+	if !state.HasUnread {
+		return state, nil
+	}
+	latest := CommentNotification{}
+	err = s.db.QueryRowContext(ctx, `SELECT m.id,COALESCE(m.related_object_id,0),m.title,m.action_url FROM message_user_relation r JOIN message m ON m.id=r.message_id JOIN message_category c ON c.id=m.category_id WHERE r.user_id=? AND r.is_read=0 AND c.code='comment' AND m.action_url LIKE CONCAT(?, '%') ORDER BY m.created_at DESC,m.id DESC LIMIT 1`, userID, prefix).Scan(&latest.MessageID, &latest.RelatedObjectID, &latest.Title, &latest.ActionURL)
+	if err != nil {
+		return CommentNotificationState{}, err
+	}
+	state.Latest = &latest
+	return state, nil
+}
+
+func (s MySQLStore) commentCandidateIDs(ctx context.Context, tx *sql.Tx, projectID int64) (map[int64]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT user_id FROM (
+		SELECT manager_id AS user_id FROM project WHERE id=? AND manager_id IS NOT NULL
+		UNION SELECT user_id FROM project_member WHERE project_id=?
+		UNION SELECT assignee_id AS user_id FROM task WHERE project_id=? AND delete_time IS NULL AND assignee_id IS NOT NULL
+		UNION SELECT tp.user_id FROM task_participant tp JOIN task t ON t.id=tp.task_id WHERE t.project_id=? AND t.delete_time IS NULL
+	) candidates`, projectID, projectID, projectID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[int64]bool)
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		result[userID] = true
+	}
+	return result, rows.Err()
+}
+
+func (s MySQLStore) createCommentNotification(ctx context.Context, tx *sql.Tx, senderID, recipientID, commentID, projectID int64, title, content string) error {
+	result, err := tx.ExecContext(ctx, `INSERT INTO message_category(name,code,type,description) VALUES('评论通知','comment','system','项目评论提醒') ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`)
+	if err != nil {
+		return err
+	}
+	categoryID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	actionURL := "/project/detail/" + strconv.FormatInt(projectID, 10) + "/#comment-" + strconv.FormatInt(commentID, 10)
+	result, err = tx.ExecContext(ctx, "INSERT INTO message(category_id,sender_id,title,content,priority,is_broadcast,target_users,target_departments,related_object_type,related_object_id,action_url,is_active,created_at) VALUES(?,?,?,?,2,0,?,'','comment',?,?,1,NOW(6))", categoryID, senderID, title, content, "["+strconv.FormatInt(recipientID, 10)+"]", commentID, actionURL)
+	if err != nil {
+		return err
+	}
+	messageID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO message_user_relation(message_id,user_id,is_read,is_starred,created_at) VALUES(?,?,0,0,NOW(6))", messageID, recipientID)
+	return err
+}
 
 func (s MySQLStore) readableProject(ctx context.Context, userID, projectID int64) (bool, error) {
 	where, args := projectScope(userID, Filter{})
