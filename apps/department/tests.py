@@ -142,6 +142,15 @@ class DepartmentFormTests(TestCase):
         self.assertIn('id="departmentSubmitBtn"', body)
         self.assertIn('type="button"', body)
 
+    def test_department_form_returns_to_the_refreshed_list_after_save(self):
+        response = self.client.get(reverse('department_add'))
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode('utf-8')
+        self.assertIn("var departmentListUrl = '/system/department/';", body)
+        self.assertIn('window.location.href = departmentListUrl;', body)
+        self.assertNotIn("layui.table.reload('departmentTable');", body)
+
     def test_department_form_scopes_status_validation_to_the_form(self):
         response = self.client.get(reverse('department_add'))
 

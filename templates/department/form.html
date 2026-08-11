@@ -472,6 +472,7 @@ layui.use(['form', 'layer'], function() {
     var generateCodeRequest = null;
     var generateCodeTimer = null;
     var submitLocked = false;
+    var departmentListUrl = '{% url 'department_list' %}';
     var initialManagerId = $form.find('select[name="manager"]').val() || '';
     var phoneTouched = $.trim($form.find('input[name="phone"]').val()).length > 0;
     var hasPersistedCode = {% if object and object.code %}true{% else %}false{% endif %};
@@ -724,15 +725,8 @@ layui.use(['form', 'layer'], function() {
                 submitLocked = false;
                 $('#departmentSubmitBtn').prop('disabled', false).html('<i class="layui-icon layui-icon-ok"></i> 保存部门');
                 if (res && res.code === 0) {
-                    layer.msg('保存成功', {icon: 1}, function() {
-                        if (typeof closeSlidePanel === 'function') {
-                            closeSlidePanel();
-                        }
-                        if (window.layui && layui.table) {
-                            layui.table.reload('departmentTable');
-                        } else {
-                            window.location.href = '{% url 'department_list' %}';
-                        }
+                    layer.msg('保存成功', {icon: 1, time: 800}, function() {
+                        window.location.href = departmentListUrl;
                     });
                     return;
                 }
