@@ -267,6 +267,7 @@ func main() {
 	)
 	oaMeetingHandler := oameeting.NewHandler(
 		oameeting.NewMySQLStore(mysqlDB),
+		oameeting.WithUploadRoot(cfg.MediaRoot),
 		oameeting.WithCurrentUser(func(request *http.Request) (int64, bool) {
 			session, ok := auth.SessionFromContext(request.Context())
 			return session.AdminID, ok

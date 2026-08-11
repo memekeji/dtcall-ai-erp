@@ -52,6 +52,7 @@ type Meeting struct {
 	Summary        string   `json:"summary"`
 	Resolution     string   `json:"resolution"`
 	ActionItems    []string `json:"action_items"`
+	AudioFile      string   `json:"audio_file"`
 	Status         string   `json:"status"`
 }
 
@@ -62,13 +63,20 @@ type Input struct {
 	ParticipantIDs                        []int64
 }
 
+type TemporaryInput struct {
+	Title       string
+	MeetingDate time.Time
+}
+
 type Filter struct{ Search, HostID, DateFrom, DateTo string }
 
 type Store interface {
 	List(context.Context, int64, Filter) ([]Meeting, int, error)
 	Detail(context.Context, int64, int64) (Meeting, error)
 	Create(context.Context, int64, Input) (Meeting, error)
+	CreateTemporary(context.Context, int64, TemporaryInput) (Meeting, error)
 	UpdateSummary(context.Context, int64, int64, string, string) error
+	UpdateAudio(context.Context, int64, int64, string) error
 	Delete(context.Context, int64, int64) error
 	Rooms(context.Context) ([]Room, error)
 	Users(context.Context) ([]User, error)
@@ -78,12 +86,14 @@ type CurrentUser func(*http.Request) (int64, bool)
 type Handler struct {
 	store       Store
 	currentUser CurrentUser
+	uploadRoot  string
 }
 type Option func(*Handler)
 
 func WithCurrentUser(value CurrentUser) Option { return func(h *Handler) { h.currentUser = value } }
+func WithUploadRoot(value string) Option       { return func(h *Handler) { h.uploadRoot = value } }
 func NewHandler(store Store, options ...Option) Handler {
-	h := Handler{store: store}
+	h := Handler{store: store, uploadRoot: "media"}
 	for _, option := range options {
 		option(&h)
 	}

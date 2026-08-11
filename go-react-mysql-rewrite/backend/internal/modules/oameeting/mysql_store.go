@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -99,8 +100,39 @@ func (s MySQLStore) Create(ctx context.Context, userID int64, input Input) (Meet
 	}
 	return Meeting{ID: id, Title: input.Title}, nil
 }
+func (s MySQLStore) CreateTemporary(ctx context.Context, userID int64, input TemporaryInput) (Meeting, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Meeting{}, err
+	}
+	defer tx.Rollback()
+	end := input.MeetingDate.Add(time.Hour)
+	result, err := tx.ExecContext(ctx, "INSERT INTO oa_meeting_record (title,meeting_type,meeting_date,meeting_end_time,duration,host_id,recorder_id,status,created_at,updated_at) VALUES (?,'other',?,?,60,?,?,'completed',NOW(6),NOW(6))", input.Title, input.MeetingDate, end, userID, userID)
+	if err != nil {
+		return Meeting{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return Meeting{}, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO oa_meeting_record_participants (meetingrecord_id,user_id) VALUES (?,?)", id, userID); err != nil {
+		return Meeting{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Meeting{}, err
+	}
+	return Meeting{ID: id, Title: input.Title, MeetingType: "other", MeetingDate: input.MeetingDate.Format("2006-01-02 15:04:05"), EndTime: end.Format("2006-01-02 15:04:05"), HostID: userID, RecorderID: userID, ParticipantIDs: []int64{userID}, ActionItems: []string{}, Status: "completed"}, nil
+}
 func (s MySQLStore) UpdateSummary(ctx context.Context, userID, id int64, summary, resolution string) error {
 	result, err := s.db.ExecContext(ctx, "UPDATE oa_meeting_record SET summary=?,resolution=?,updated_at=NOW(6) WHERE id=? AND is_deleted=0 AND deleted_at IS NULL AND (recorder_id=? OR host_id=?)", summary, resolution, id, userID, userID)
+	return affected(result, err)
+}
+func (s MySQLStore) UpdateAudio(ctx context.Context, userID, id int64, path string) error {
+	where, args := visibleWhere(userID)
+	query := "UPDATE oa_meeting_record m SET m.audio_file=?,m.updated_at=NOW(6)" + where + " AND m.id=?"
+	args = append([]any{path}, args...)
+	args = append(args, id)
+	result, err := s.db.ExecContext(ctx, query, args...)
 	return affected(result, err)
 }
 func (s MySQLStore) Delete(ctx context.Context, userID, id int64) error {
@@ -149,7 +181,7 @@ func scanMeeting(row scanner) (Meeting, error) {
 	var item Meeting
 	var ids string
 	var actions string
-	err := row.Scan(&item.ID, &item.Title, &item.MeetingType, &item.MeetingDate, &item.EndTime, &item.HostID, &item.HostName, &item.RecorderID, &item.RecorderName, &item.RoomID, &item.Room, &item.Location, &item.JoinNames, &ids, &item.Content, &item.Summary, &item.Resolution, &actions, &item.Status)
+	err := row.Scan(&item.ID, &item.Title, &item.MeetingType, &item.MeetingDate, &item.EndTime, &item.HostID, &item.HostName, &item.RecorderID, &item.RecorderName, &item.RoomID, &item.Room, &item.Location, &item.JoinNames, &ids, &item.Content, &item.Summary, &item.Resolution, &actions, &item.AudioFile, &item.Status)
 	for _, raw := range strings.Split(ids, ",") {
 		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
 			item.ParticipantIDs = append(item.ParticipantIDs, id)
@@ -184,6 +216,6 @@ func visibleWhere(userID int64) (string, []any) {
 	return " WHERE m.is_deleted=0 AND m.deleted_at IS NULL AND (m.recorder_id=? OR m.host_id=? OR EXISTS (SELECT 1 FROM oa_meeting_record_participants p WHERE p.meetingrecord_id=m.id AND p.user_id=?) OR EXISTS (SELECT 1 FROM oa_meeting_record_attendees a WHERE a.meetingrecord_id=m.id AND a.user_id=?) OR EXISTS (SELECT 1 FROM oa_meeting_record_shared_users s WHERE s.meetingrecord_id=m.id AND s.user_id=?))", []any{userID, userID, userID, userID, userID}
 }
 
-const meetingSelect = "SELECT m.id,m.title,m.meeting_type,DATE_FORMAT(m.meeting_date,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(m.meeting_end_time,'%Y-%m-%d %H:%i:%s'),COALESCE(m.host_id,0),COALESCE(NULLIF(host.name,''),host.username,''),COALESCE(m.recorder_id,0),COALESCE(NULLIF(recorder.name,''),recorder.username,''),COALESCE(m.room_id,0),COALESCE(room.name,''),m.location,COALESCE(GROUP_CONCAT(DISTINCT COALESCE(NULLIF(participant.name,''),participant.username,'') ORDER BY participant.id SEPARATOR ', '),''),COALESCE(GROUP_CONCAT(DISTINCT p.user_id ORDER BY p.user_id SEPARATOR ','),''),COALESCE(m.content,''),COALESCE(m.summary,''),COALESCE(m.resolution,''),COALESCE(m.action_items,''),m.status FROM oa_meeting_record m LEFT JOIN mimu_admin host ON host.id=m.host_id LEFT JOIN mimu_admin recorder ON recorder.id=m.recorder_id LEFT JOIN oa_meeting_room room ON room.id=m.room_id LEFT JOIN oa_meeting_record_participants p ON p.meetingrecord_id=m.id LEFT JOIN mimu_admin participant ON participant.id=p.user_id"
+const meetingSelect = "SELECT m.id,m.title,m.meeting_type,DATE_FORMAT(m.meeting_date,'%Y-%m-%d %H:%i:%s'),DATE_FORMAT(m.meeting_end_time,'%Y-%m-%d %H:%i:%s'),COALESCE(m.host_id,0),COALESCE(NULLIF(host.name,''),host.username,''),COALESCE(m.recorder_id,0),COALESCE(NULLIF(recorder.name,''),recorder.username,''),COALESCE(m.room_id,0),COALESCE(room.name,''),m.location,COALESCE(GROUP_CONCAT(DISTINCT COALESCE(NULLIF(participant.name,''),participant.username,'') ORDER BY participant.id SEPARATOR ', '),''),COALESCE(GROUP_CONCAT(DISTINCT p.user_id ORDER BY p.user_id SEPARATOR ','),''),COALESCE(m.content,''),COALESCE(m.summary,''),COALESCE(m.resolution,''),COALESCE(m.action_items,''),COALESCE(m.audio_file,''),m.status FROM oa_meeting_record m LEFT JOIN mimu_admin host ON host.id=m.host_id LEFT JOIN mimu_admin recorder ON recorder.id=m.recorder_id LEFT JOIN oa_meeting_room room ON room.id=m.room_id LEFT JOIN oa_meeting_record_participants p ON p.meetingrecord_id=m.id LEFT JOIN mimu_admin participant ON participant.id=p.user_id"
 
 var _ Store = MySQLStore{}
