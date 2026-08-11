@@ -7,39 +7,25 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
-type apiKeyRecord struct {
-	KeyID       string
-	KeyHash     string
-	UserID      int64
-	WorkflowIDs []string
-	Permissions []string
-	RateLimit   int
-	CreatedAt   time.Time
-	ExpiresAt   *time.Time
-	LastUsedAt  *time.Time
-	IsActive    bool
-}
-
-var apiKeyState = struct {
-	sync.RWMutex
-	items map[string]apiKeyRecord
-}{items: make(map[string]apiKeyRecord)}
-
 func (h Handler) apiKeys(w http.ResponseWriter, r *http.Request) {
 	userID := h.actor(r)
-	apiKeyState.RLock()
-	items := make([]map[string]any, 0)
-	for _, item := range apiKeyState.items {
-		if item.UserID != userID {
-			continue
-		}
+	store, ok := h.store.(APIKeyStore)
+	if !ok {
+		reply(w, reqError("API密钥存储不可用"), "", nil)
+		return
+	}
+	keys, err := store.ListAPIKeys(r.Context(), userID)
+	if err != nil {
+		reply(w, err, "获取API密钥列表失败", nil)
+		return
+	}
+	items := make([]map[string]any, 0, len(keys))
+	for _, item := range keys {
 		items = append(items, apiKeyInfo(item))
 	}
-	apiKeyState.RUnlock()
 	reply(w, nil, "", map[string]any{"status": "success", "api_keys": items})
 }
 
@@ -69,14 +55,20 @@ func (h Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	keyID, keyValue := hex.EncodeToString(rawID), "dk_"+hex.EncodeToString(rawValue)
 	hash := sha256.Sum256([]byte(keyValue))
 	now := time.Now()
-	item := apiKeyRecord{KeyID: keyID, KeyHash: hex.EncodeToString(hash[:]), UserID: h.actor(r), WorkflowIDs: body.WorkflowIDs, Permissions: body.Permissions, RateLimit: body.RateLimit, CreatedAt: now, IsActive: true}
+	item := APIKey{KeyID: keyID, KeyHash: hex.EncodeToString(hash[:]), UserID: h.actor(r), WorkflowIDs: body.WorkflowIDs, Permissions: body.Permissions, RateLimit: body.RateLimit, CreatedAt: now, IsActive: true}
 	if body.ExpiresInDays != nil && *body.ExpiresInDays > 0 {
 		expires := now.AddDate(0, 0, *body.ExpiresInDays)
 		item.ExpiresAt = &expires
 	}
-	apiKeyState.Lock()
-	apiKeyState.items[keyID] = item
-	apiKeyState.Unlock()
+	store, ok := h.store.(APIKeyStore)
+	if !ok {
+		reply(w, reqError("API密钥存储不可用"), "", nil)
+		return
+	}
+	if _, err := store.CreateAPIKey(r.Context(), item); err != nil {
+		reply(w, err, "创建API密钥失败", nil)
+		return
+	}
 	h.writeWorkflowAudit(r, "create_api_key", "api_key", keyID, map[string]any{})
 	result := map[string]any{"status": "success", "key_id": keyID, "key_value": keyValue, "expires_at": nil}
 	if item.ExpiresAt != nil {
@@ -87,22 +79,24 @@ func (h Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	keyID := strings.TrimSpace(r.PathValue("key_id"))
-	apiKeyState.Lock()
-	item, ok := apiKeyState.items[keyID]
-	if ok && item.UserID == h.actor(r) {
-		item.IsActive = false
-		apiKeyState.items[keyID] = item
-	}
-	apiKeyState.Unlock()
-	if !ok || item.UserID != h.actor(r) {
+	if keyID == "" {
 		reply(w, reqError("API密钥不存在"), "", nil)
+		return
+	}
+	store, ok := h.store.(APIKeyStore)
+	if !ok {
+		reply(w, reqError("API密钥存储不可用"), "", nil)
+		return
+	}
+	if err := store.RevokeAPIKey(r.Context(), keyID, h.actor(r)); err != nil {
+		reply(w, err, "撤销API密钥失败", nil)
 		return
 	}
 	h.writeWorkflowAudit(r, "revoke_api_key", "api_key", keyID, map[string]any{})
 	reply(w, nil, "", map[string]any{"status": "success"})
 }
 
-func apiKeyInfo(item apiKeyRecord) map[string]any {
+func apiKeyInfo(item APIKey) map[string]any {
 	result := map[string]any{"key_id": item.KeyID, "user_id": item.UserID, "workflow_ids": item.WorkflowIDs, "permissions": item.Permissions, "rate_limit": item.RateLimit, "created_at": item.CreatedAt.Format(time.RFC3339), "expires_at": nil, "last_used_at": nil, "is_active": item.IsActive}
 	if item.ExpiresAt != nil {
 		result["expires_at"] = item.ExpiresAt.Format(time.RFC3339)
@@ -121,7 +115,22 @@ func (h Handler) contentSecurity(w http.ResponseWriter, r *http.Request) {
 		reply(w, reqError("请求参数错误"), "", nil)
 		return
 	}
-	reply(w, nil, "", map[string]any{"status": "success", "check_result": map[string]any{"is_safe": true, "violations": []any{}, "warnings": []any{}, "suggestions": []any{}}})
+	rules, err := h.store.ListComplianceRules(r.Context())
+	if err != nil {
+		reply(w, err, "内容安全检查失败", nil)
+		return
+	}
+	result := Recognize(body.Content, nil, nil, rules)
+	violations := make([]ComplianceMatch, 0)
+	warnings := make([]ComplianceMatch, 0)
+	for _, match := range result.Compliance {
+		if strings.EqualFold(match.Action, "block") {
+			violations = append(violations, match)
+		} else {
+			warnings = append(warnings, match)
+		}
+	}
+	reply(w, nil, "", map[string]any{"status": "success", "check_result": map[string]any{"is_safe": len(violations) == 0, "violations": violations, "warnings": warnings, "suggestions": []any{}}})
 }
 
 func (h Handler) auditLogs(w http.ResponseWriter, r *http.Request) {

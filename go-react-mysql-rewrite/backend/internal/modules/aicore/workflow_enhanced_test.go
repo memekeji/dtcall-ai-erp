@@ -30,6 +30,44 @@ type workflowPermissionTestStore struct {
 	items []WorkflowPermission
 }
 
+type apiKeyPersistenceStore struct {
+	agentCenterStore
+	items   []APIKey
+	created bool
+	revoked bool
+}
+
+func (s *apiKeyPersistenceStore) ListAPIKeys(_ context.Context, userID int64) ([]APIKey, error) {
+	items := make([]APIKey, 0, len(s.items))
+	for _, item := range s.items {
+		if item.UserID == userID {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+func (s *apiKeyPersistenceStore) CreateAPIKey(_ context.Context, item APIKey) (APIKey, error) {
+	s.created = true
+	s.items = append(s.items, item)
+	return item, nil
+}
+
+func (s *apiKeyPersistenceStore) RevokeAPIKey(_ context.Context, keyID string, userID int64) error {
+	for i := range s.items {
+		if s.items[i].KeyID == keyID && s.items[i].UserID == userID {
+			s.items[i].IsActive = false
+			s.revoked = true
+			return nil
+		}
+	}
+	return context.Canceled
+}
+
+func (*apiKeyPersistenceStore) ListComplianceRules(context.Context) ([]ComplianceRule, error) {
+	return []ComplianceRule{}, nil
+}
+
 func (s *workflowPermissionTestStore) ListWorkflowPermissions(context.Context, string) ([]WorkflowPermission, error) {
 	return append([]WorkflowPermission(nil), s.items...), nil
 }
@@ -112,7 +150,7 @@ func TestWorkflowParametersResponse(t *testing.T) {
 
 func TestEnhancedServiceCompatibilityRoutes(t *testing.T) {
 	mux := http.NewServeMux()
-	NewHandler(agentCenterStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	NewHandler(&apiKeyPersistenceStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/ai/api-keys/", strings.NewReader(`{"workflow_ids":["flow-1"],"permissions":["execute"]}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -134,5 +172,47 @@ func TestEnhancedServiceCompatibilityRoutes(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/models/list/", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"models"`) {
 		t.Fatalf("模型列表失败: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAPIKeysUsePersistentStoreAndCanBeRevoked(t *testing.T) {
+	store := &apiKeyPersistenceStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/ai/api-keys/", strings.NewReader(`{"workflow_ids":["flow-1"],"permissions":["execute"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !store.created || len(store.items) != 1 {
+		t.Fatalf("创建API密钥未写入持久化存储: %d %s", rec.Code, rec.Body.String())
+	}
+	keyID := store.items[0].KeyID
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/api-keys/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), keyID) {
+		t.Fatalf("API密钥列表未从持久化存储读取: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/ai/api-keys/"+keyID+"/revoke/", nil))
+	if rec.Code != http.StatusOK || !store.revoked || store.items[0].IsActive {
+		t.Fatalf("API密钥撤销未写入持久化存储: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+type contentSecurityStore struct{ agentCenterStore }
+
+func (contentSecurityStore) ListComplianceRules(context.Context) ([]ComplianceRule, error) {
+	return []ComplianceRule{{ID: 7, RuleType: "sensitive_word", Content: "机密", Action: "block", Severity: 5, IsActive: true}}, nil
+}
+
+func TestContentSecurityUsesActiveComplianceRules(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(contentSecurityStore{}).Register(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/ai/content-security/", strings.NewReader(`{"content":"包含机密内容"}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"is_safe":false`) || !strings.Contains(rec.Body.String(), `"rule_id":7`) {
+		t.Fatalf("内容安全未命中合规规则: %d %s", rec.Code, rec.Body.String())
 	}
 }

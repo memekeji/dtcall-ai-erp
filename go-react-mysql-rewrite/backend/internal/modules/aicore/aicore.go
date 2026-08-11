@@ -4,6 +4,7 @@ import (
 	"context"
 	stderrors "errors"
 	"strings"
+	"time"
 )
 
 const (
@@ -101,6 +102,25 @@ type WorkflowAuditLog struct {
 type WorkflowAuditStore interface {
 	CreateWorkflowAuditLog(context.Context, WorkflowAuditLog) error
 	ListWorkflowAuditLogs(context.Context, int64, string, string, int) ([]WorkflowAuditLog, error)
+}
+
+type APIKey struct {
+	KeyID       string     `json:"key_id"`
+	KeyHash     string     `json:"-"`
+	UserID      int64      `json:"user_id"`
+	WorkflowIDs []string   `json:"workflow_ids"`
+	Permissions []string   `json:"permissions"`
+	RateLimit   int        `json:"rate_limit"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	IsActive    bool       `json:"is_active"`
+}
+
+type APIKeyStore interface {
+	ListAPIKeys(context.Context, int64) ([]APIKey, error)
+	CreateAPIKey(context.Context, APIKey) (APIKey, error)
+	RevokeAPIKey(context.Context, string, int64) error
 }
 type WorkflowNode struct {
 	ID         string         `json:"id"`

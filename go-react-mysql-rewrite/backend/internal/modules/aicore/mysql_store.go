@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"strings"
+	"time"
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -313,6 +314,63 @@ func (s MySQLStore) ListWorkflowAuditLogs(ctx context.Context, userID int64, res
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s MySQLStore) ListAPIKeys(ctx context.Context, userID int64) ([]APIKey, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key_id,key_hash,user_id,workflow_ids,permissions,rate_limit,created_at,expires_at,last_used_at,is_active FROM ai_api_key WHERE user_id=? ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]APIKey, 0)
+	for rows.Next() {
+		var item APIKey
+		var workflowIDs, permissions []byte
+		var expiresAt, lastUsedAt sql.NullTime
+		if err := rows.Scan(&item.KeyID, &item.KeyHash, &item.UserID, &workflowIDs, &permissions, &item.RateLimit, &item.CreatedAt, &expiresAt, &lastUsedAt, &item.IsActive); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(workflowIDs, &item.WorkflowIDs)
+		_ = json.Unmarshal(permissions, &item.Permissions)
+		if item.WorkflowIDs == nil {
+			item.WorkflowIDs = []string{}
+		}
+		if item.Permissions == nil {
+			item.Permissions = []string{}
+		}
+		if expiresAt.Valid {
+			value := expiresAt.Time
+			item.ExpiresAt = &value
+		}
+		if lastUsedAt.Valid {
+			value := lastUsedAt.Time
+			item.LastUsedAt = &value
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s MySQLStore) CreateAPIKey(ctx context.Context, item APIKey) (APIKey, error) {
+	if item.CreatedAt.IsZero() {
+		item.CreatedAt = time.Now()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_api_key(key_id,key_hash,user_id,workflow_ids,permissions,rate_limit,created_at,expires_at,is_active) VALUES(?,?,?,?,?,?,?,?,?)`, item.KeyID, item.KeyHash, item.UserID, jsonValue(item.WorkflowIDs), jsonValue(item.Permissions), item.RateLimit, item.CreatedAt, item.ExpiresAt, item.IsActive)
+	if err != nil {
+		return APIKey{}, err
+	}
+	return item, nil
+}
+
+func (s MySQLStore) RevokeAPIKey(ctx context.Context, keyID string, userID int64) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE ai_api_key SET is_active=FALSE,revoked_at=NOW(6) WHERE key_id=? AND user_id=? AND is_active=TRUE`, keyID, userID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return stderrors.New("API密钥不存在或已撤销")
+	}
+	return nil
 }
 func (s MySQLStore) DeleteWorkflow(ctx context.Context, id string) error {
 	r, e := s.db.ExecContext(ctx, "DELETE FROM ai_workflow WHERE id=?", id)

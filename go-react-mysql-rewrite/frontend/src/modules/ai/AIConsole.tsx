@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, BookOpen, Brain, CheckCircle2, FileSearch, MessageSquare, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Workflow } from "lucide-react";
+import { Bot, BookOpen, Brain, CheckCircle2, FileSearch, KeyRound, ListChecks, MessageSquare, Play, Plus, RefreshCw, RotateCcw, ScrollText, ShieldCheck, Workflow } from "lucide-react";
 import { api, type LegacyResponse } from "../../shared/api/client";
 
 type Model = { id: number; name: string; api_base: string; model_names: string[]; embedding_model: string; is_default: boolean; is_active: boolean };
@@ -20,10 +20,14 @@ type ActionTrigger = { id: number; name: string; action_type: string; conditions
 type AgentAction = { id: string; label: string; description: string; risk_level: string };
 type Agent = { id: string; name: string; module: string; description: string; status: string; actions: AgentAction[] };
 type AgentCenter = { enterprise_agents: Agent[] };
-type Tab = "models" | "workflows" | "knowledge" | "chats" | "operations" | "intents" | "emotions" | "compliance" | "strategies" | "triggers" | "agents";
-type CreatableTab = Exclude<Tab, "operations" | "agents">;
+type APIKey = { key_id: string; workflow_ids: string[]; permissions: string[]; rate_limit: number; created_at: string; expires_at?: string; is_active: boolean };
+type AuditLog = { id: number; operation_type: string; resource_type: string; resource_id: string; created_at: string };
+type Task = { id: string; workflow_name?: string; status: string; created_at?: string };
+type SecurityResult = { is_safe: boolean; violations: { rule_id: number; rule_type: string; action: string; content: string }[]; warnings: { rule_id: number; rule_type: string; action: string; content: string }[] };
+type Tab = "models" | "workflows" | "knowledge" | "chats" | "operations" | "intents" | "emotions" | "compliance" | "strategies" | "triggers" | "agents" | "apiKeys" | "security" | "audit" | "tasks";
+type CreatableTab = Exclude<Tab, "operations" | "agents" | "apiKeys" | "security" | "audit" | "tasks">;
 
-const titles: Record<Tab, string> = { models: "模型配置", workflows: "工作流", knowledge: "知识库", chats: "AI会话", operations: "操作确认", intents: "意图规则", emotions: "情绪规则", compliance: "合规规则", strategies: "销售策略", triggers: "行动触发", agents: "智能体中心" };
+const titles: Record<Tab, string> = { models: "模型配置", workflows: "工作流", knowledge: "知识库", chats: "AI会话", operations: "操作确认", intents: "意图规则", emotions: "情绪规则", compliance: "合规规则", strategies: "销售策略", triggers: "行动触发", agents: "智能体中心", apiKeys: "API密钥", security: "内容安全", audit: "审计日志", tasks: "任务中心" };
 
 export function AIConsole() {
   const [tab, setTab] = useState<Tab>("models");
@@ -38,13 +42,17 @@ export function AIConsole() {
   const [strategies, setStrategies] = useState<SalesStrategy[]>([]);
   const [triggers, setTriggers] = useState<ActionTrigger[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [apiKeys, setAPIKeys] = useState<APIKey[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [error, setError] = useState("");
   const [createTab, setCreateTab] = useState<CreatableTab | null>(null);
 
   const load = async () => {
     try {
-      const path: Record<Tab, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", operations: "/ai/api/operations/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/", strategies: "/ai/api/sales-strategies/", triggers: "/ai/api/action-triggers/", agents: "/ai/agent-center/data/" };
-      const response = await api<LegacyResponse<Model[] | Flow[] | KnowledgeBase[] | Chat[] | Operation[] | IntentRule[] | EmotionRule[] | ComplianceRule[] | SalesStrategy[] | ActionTrigger[] | AgentCenter>>(path[tab]);
+      if (tab === "security") return;
+      const path: Record<Exclude<Tab, "security">, string> = { models: "/ai/api/model-configs/", workflows: "/ai/api/workflows/", knowledge: "/ai/api/knowledge-bases/", chats: "/ai/api/chats/", operations: "/ai/api/operations/", intents: "/ai/api/intents/", emotions: "/ai/api/emotions/", compliance: "/ai/api/compliance-rules/", strategies: "/ai/api/sales-strategies/", triggers: "/ai/api/action-triggers/", agents: "/ai/agent-center/data/", apiKeys: "/ai/api-keys/", audit: "/ai/audit-logs/", tasks: "/ai/tasks/" };
+      const response = await api<LegacyResponse<Model[] | Flow[] | KnowledgeBase[] | Chat[] | Operation[] | IntentRule[] | EmotionRule[] | ComplianceRule[] | SalesStrategy[] | ActionTrigger[] | AgentCenter | { api_keys: APIKey[] } | { logs: AuditLog[] } | { data: Task[] }>>(path[tab]);
       if (response.code) throw new Error(response.msg);
       if (tab === "models") setModels(response.data as Model[]);
       if (tab === "workflows") setFlows(response.data as Flow[]);
@@ -57,15 +65,18 @@ export function AIConsole() {
       if (tab === "strategies") setStrategies(response.data as SalesStrategy[]);
       if (tab === "triggers") setTriggers(response.data as ActionTrigger[]);
       if (tab === "agents") setAgents((response.data as AgentCenter).enterprise_agents ?? []);
+      if (tab === "apiKeys") setAPIKeys((response.data as { api_keys: APIKey[] }).api_keys ?? []);
+      if (tab === "audit") setAuditLogs((response.data as { logs: AuditLog[] }).logs ?? []);
+      if (tab === "tasks") setTasks((response.data as { data: Task[] }).data ?? []);
       setError("");
     } catch { setError("AI 工作台加载失败"); }
   };
   useEffect(() => { void load(); }, [tab]);
 
   return <div className="resource-page">
-    <div className="resource-heading"><div><p className="eyebrow">AI 中心</p><h1 className="page-title">智能工作台</h1></div><div className="command-cluster"><button className="secondary-command" type="button" aria-label="刷新" onClick={() => void load()}><RefreshCw size={16} /></button>{tab !== "operations" && tab !== "agents" ? <button className="primary-command" type="button" onClick={() => setCreateTab(tab)}><Plus size={16} />新建{titles[tab]}</button> : null}</div></div>
+    <div className="resource-heading"><div><p className="eyebrow">AI 中心</p><h1 className="page-title">智能工作台</h1></div><div className="command-cluster"><button className="secondary-command" type="button" aria-label="刷新" onClick={() => void load()}><RefreshCw size={16} /></button>{tab === "apiKeys" ? <button className="primary-command" type="button" onClick={() => void createAPIKey()}><Plus size={16} />创建API密钥</button> : null}{tab !== "operations" && tab !== "agents" && tab !== "apiKeys" && tab !== "security" && tab !== "audit" && tab !== "tasks" ? <button className="primary-command" type="button" onClick={() => setCreateTab(tab)}><Plus size={16} />新建{titles[tab]}</button> : null}</div></div>
     {error ? <div className="error-state" role="alert">{error}</div> : null}
-    <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations", "intents", "emotions", "compliance", "strategies", "triggers", "agents"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
+    <nav className="tab-strip" aria-label="AI功能">{(["models", "workflows", "knowledge", "chats", "operations", "tasks", "intents", "emotions", "compliance", "security", "apiKeys", "audit", "strategies", "triggers", "agents"] as Tab[]).map((value) => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{tabIcon(value)}{titles[value]}</button>)}</nav>
     {tab === "models" ? <Models rows={models} /> : null}
     {tab === "workflows" ? <Workflows rows={flows} /> : null}
     {tab === "knowledge" ? <Knowledge rows={bases} /> : null}
@@ -77,8 +88,20 @@ export function AIConsole() {
     {tab === "strategies" ? <Strategies rows={strategies} /> : null}
     {tab === "triggers" ? <Triggers rows={triggers} /> : null}
     {tab === "agents" ? <Agents rows={agents} error={setError} /> : null}
+    {tab === "apiKeys" ? <APIKeys rows={apiKeys} refresh={load} error={setError} /> : null}
+    {tab === "security" ? <ContentSecurity error={setError} /> : null}
+    {tab === "audit" ? <AuditLogs rows={auditLogs} /> : null}
+    {tab === "tasks" ? <Tasks rows={tasks} /> : null}
     {createTab ? <Create tab={createTab} close={() => setCreateTab(null)} saved={load} error={setError} /> : null}
   </div>;
+
+  async function createAPIKey() {
+    try {
+      const response = await api<LegacyResponse<unknown>>("/ai/api-keys/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow_ids: [], permissions: ["execute"], rate_limit: 100 }) });
+      if (response.code) throw new Error(response.msg);
+      await load();
+    } catch { setError("创建API密钥失败"); }
+  }
 }
 
 function Models({ rows }: { rows: Model[] }) { return <Table columns={["名称", "接口地址", "模型", "嵌入模型", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong>{row.is_default ? <span className="status-tag">默认</span> : null}</td><td>{row.api_base}</td><td>{row.model_names.join(", ") || "-"}</td><td>{row.embedding_model || "-"}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={5} show={!rows.length} label="模型配置" /></Table>; }
@@ -123,6 +146,10 @@ function Workflows({ rows }: { rows: Flow[] }) {
 function Knowledge({ rows }: { rows: KnowledgeBase[] }) { const [query,setQuery]=useState("");const [results,setResults]=useState<KnowledgeSearchResult[]>([]);const [error,setError]=useState("");const search=async()=>{try{const response=await api<LegacyResponse<KnowledgeSearchResult[]>>("/ai/knowledge/search/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});if(response.code)throw new Error();setResults(response.data);setError("")}catch{setError("知识检索失败")}};return <><section className="section-block"><div className="command-cluster"><input aria-label="知识检索" value={query} onChange={(event)=>setQuery(event.target.value)} placeholder="检索已发布知识"/><button type="button" className="secondary-command" onClick={()=>void search()}><FileSearch size={16}/>检索</button></div>{error?<div className="error-state" role="alert">{error}</div>:null}{results.length?<ul className="plain-list">{results.map((result)=><li key={result.item.id}><strong>{result.item.title}</strong><span>{result.highlights[0]||result.item.content}</span></li>)}</ul>:null}</section><Table columns={["名称", "描述", "条目", "可见范围", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td><td>{row.description || "-"}</td><td>{row.item_count}</td><td>{row.visibility}</td><td>{statusLabel(row.status)}</td></tr>)}<Empty cols={5} show={!rows.length} label="知识库" /></Table></>; }
 function Chats({ rows }: { rows: Chat[] }) { return <Table columns={["标题", "会话标识", "更新时间"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.title || "未命名会话"}</strong></td><td>{row.session_id}</td><td>{row.updated_at || "-"}</td></tr>)}<Empty cols={3} show={!rows.length} label="会话" /></Table>; }
 function Operations({ rows, refresh }: { rows: Operation[]; refresh: () => Promise<void> }) { const action = async (id: number, value: "confirm" | "cancel") => { await api(`/ai/api/operations/${id}/action/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: value }) }); await refresh(); }; return <Table columns={["意图", "操作", "参数", "状态", "处理"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.intent}</strong></td><td>{row.action}</td><td className="truncate-cell">{JSON.stringify(row.payload)}</td><td>{statusLabel(row.status)}</td><td>{row.status === "pending" ? <span className="command-cluster"><button type="button" className="text-command" onClick={() => void action(row.id, "confirm")}>确认</button><button type="button" className="text-command" onClick={() => void action(row.id, "cancel")}>取消</button></span> : "-"}</td></tr>)}<Empty cols={5} show={!rows.length} label="待确认操作" /></Table>; }
+function APIKeys({ rows, refresh, error }: { rows: APIKey[]; refresh: () => Promise<void>; error: (value: string) => void }) { const revoke = async (keyID: string) => { try { const response = await api<LegacyResponse<unknown>>(`/ai/api-keys/${keyID}/revoke/`, { method: "POST" }); if (response.code) throw new Error(response.msg); await refresh(); } catch { error("撤销API密钥失败"); } }; return <Table columns={["密钥标识", "授权工作流", "权限", "频率", "状态", "处理"]}>{rows.map((row) => <tr key={row.key_id}><td><strong>{row.key_id}</strong></td><td>{row.workflow_ids.join("、") || "全部"}</td><td>{row.permissions.join("、") || "-"}</td><td>{row.rate_limit}/分钟</td><td>{row.is_active ? "有效" : "已撤销"}</td><td>{row.is_active ? <button className="text-command" type="button" aria-label={`撤销 ${row.key_id}`} onClick={() => void revoke(row.key_id)}>撤销</button> : "-"}</td></tr>)}<Empty cols={6} show={!rows.length} label="API密钥" /></Table>; }
+function ContentSecurity({ error }: { error: (value: string) => void }) { const [content, setContent] = useState(""); const [result, setResult] = useState<SecurityResult | null>(null); const check = async () => { try { const response = await api<LegacyResponse<{ check_result: SecurityResult }>>("/ai/content-security/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }); if (response.code) throw new Error(response.msg); setResult(response.data.check_result); } catch { error("内容安全检查失败"); } }; return <section className="section-block"><div className="command-cluster"><input aria-label="待检测内容" value={content} onChange={(event) => setContent(event.target.value)} placeholder="输入需要安全检查的内容"/><button className="primary-command" type="button" onClick={() => void check()}><ShieldCheck size={16}/>检测</button></div>{result ? <div className={result.is_safe ? "success-state" : "error-state"} role="status">{result.is_safe ? "内容安全" : `发现 ${result.violations.length} 条阻断违规`}{result.violations.map((item) => <p key={item.rule_id}>{item.rule_type}: {item.content}</p>)}</div> : null}</section>; }
+function AuditLogs({ rows }: { rows: AuditLog[] }) { return <Table columns={["操作", "资源类型", "资源标识", "时间"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.operation_type}</strong></td><td>{row.resource_type}</td><td>{row.resource_id}</td><td>{row.created_at}</td></tr>)}<Empty cols={4} show={!rows.length} label="审计日志" /></Table>; }
+function Tasks({ rows }: { rows: Task[] }) { return <Table columns={["执行标识", "工作流", "状态", "创建时间"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.id}</strong></td><td>{row.workflow_name || "-"}</td><td>{statusLabel(row.status)}</td><td>{row.created_at || "-"}</td></tr>)}<Empty cols={4} show={!rows.length} label="工作流任务" /></Table>; }
 function Intents({ rows }: { rows: IntentRule[] }) { return <Table columns={["意图", "关键词", "阈值", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.intent_type}</strong></td><td>{row.keywords.join("、") || "-"}</td><td>{row.confidence_threshold}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="意图规则" /></Table>; }
 function Emotions({ rows }: { rows: EmotionRule[] }) { return <Table columns={["情绪", "关键词", "描述", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.emotion_type}</strong></td><td>{row.keywords.join("、") || "-"}</td><td>{row.description || "-"}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={4} show={!rows.length} label="情绪规则" /></Table>; }
 function Compliance({ rows }: { rows: ComplianceRule[] }) { return <Table columns={["类型", "规则内容", "等级", "动作", "状态"]}>{rows.map((row) => <tr key={row.id}><td><strong>{row.rule_type}</strong></td><td>{row.content}</td><td>{row.severity}</td><td>{row.action}</td><td>{row.is_active ? "启用" : "停用"}</td></tr>)}<Empty cols={5} show={!rows.length} label="合规规则" /></Table>; }
@@ -133,4 +160,4 @@ function Create({ tab, close, saved, error }: { tab: CreatableTab; close: () => 
 function Table({ columns, children }: { columns: string[]; children: React.ReactNode }) { return <section className="section-block"><div className="data-frame"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{children}</tbody></table></div></section>; }
 function Empty({ cols, show, label }: { cols: number; show: boolean; label: string }) { return show ? <tr><td colSpan={cols} className="empty-cell">暂无{label}</td></tr> : null; }
 function statusLabel(value: string) { return ({ draft: "草稿", published: "已发布", pending: "待确认", running: "运行中", completed: "已完成", confirmed: "已确认", cancelled: "已取消" } as Record<string, string>)[value] ?? value; }
-function tabIcon(value: Tab) { return value === "models" ? <Bot size={15} /> : value === "agents" ? <Bot size={15} /> : value === "workflows" ? <Workflow size={15} /> : value === "knowledge" ? <BookOpen size={15} /> : value === "operations" ? <Play size={15} /> : value === "intents" || value === "emotions" ? <Brain size={15} /> : value === "compliance" ? <ShieldCheck size={15} /> : value === "strategies" || value === "triggers" ? <Workflow size={15} /> : <MessageSquare size={15} />; }
+function tabIcon(value: Tab) { return value === "models" ? <Bot size={15} /> : value === "agents" ? <Bot size={15} /> : value === "workflows" ? <Workflow size={15} /> : value === "knowledge" ? <BookOpen size={15} /> : value === "operations" ? <Play size={15} /> : value === "tasks" ? <ListChecks size={15} /> : value === "apiKeys" ? <KeyRound size={15} /> : value === "audit" ? <ScrollText size={15} /> : value === "security" || value === "compliance" ? <ShieldCheck size={15} /> : value === "intents" || value === "emotions" ? <Brain size={15} /> : value === "strategies" || value === "triggers" ? <Workflow size={15} /> : <MessageSquare size={15} />; }
