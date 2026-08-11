@@ -23,6 +23,7 @@ from .comment_mentions import get_project_comment_candidate_users
 from apps.disk.services import onlyoffice as onlyoffice_service
 from django.contrib.auth import get_user_model
 from apps.user.models import Admin
+from apps.common.business_context import BusinessContextError, get_business_context
 from datetime import datetime
 
 User = get_user_model()
@@ -33,6 +34,18 @@ PROJECT_ONLYOFFICE_CALLBACK_SALT = 'project.onlyoffice.callback'
 PROJECT_UPLOADED_FILES_SESSION_KEY = 'project_uploaded_documents'
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
+
+
+def _resolve_project_business_links(user, customer_id, contract_id):
+    """验证项目客户及客户合同归属，并返回规范化的关联 ID。"""
+    customer_context = get_business_context(user, 'customer', customer_id)
+    normalized_contract_id = None
+    if contract_id:
+        contract_context = get_business_context(user, 'customer_contract', contract_id)
+        if contract_context['customer']['id'] != customer_context['customer']['id']:
+            raise BusinessContextError('所选合同不属于所选客户')
+        normalized_contract_id = contract_context['contract']['id']
+    return customer_context['customer']['id'], normalized_contract_id
 
 
 def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE):
@@ -584,11 +597,17 @@ class ProjectAddView(LoginRequiredMixin, View):
         # 获取客户ID参数
         customer_id = request.GET.get('customer_id')
         customer = None
+        contracts = []
         if customer_id:
             try:
-                from apps.customer.models import Customer
-                customer = Customer.objects.get(id=customer_id)
-            except Customer.DoesNotExist:
+                customer_context = get_business_context(request.user, 'customer', customer_id)
+                from apps.customer.models import Customer, CustomerContract
+                customer = Customer.objects.get(id=customer_context['customer']['id'])
+                contracts = CustomerContract.objects.filter(
+                    customer=customer,
+                    delete_time=0,
+                ).order_by('-sign_date', '-id')
+            except (Customer.DoesNotExist, BusinessContextError):
                 pass
 
         return render(request, 'project/project_form.html', {
@@ -596,7 +615,8 @@ class ProjectAddView(LoginRequiredMixin, View):
             'users': users,
             'is_edit': False,
             'generated_code': new_code,
-            'customer': customer
+            'customer': customer,
+            'contracts': contracts,
         })
 
     def post(self, request):
@@ -623,6 +643,16 @@ class ProjectAddView(LoginRequiredMixin, View):
                 return JsonResponse({'code': 1, 'msg': '项目必须关联客户'}, json_dumps_params={
                                     'ensure_ascii': False})
 
+            try:
+                customer_id, contract_id = _resolve_project_business_links(
+                    request.user,
+                    customer_id,
+                    request.POST.get('contract_id'),
+                )
+            except BusinessContextError as exc:
+                return JsonResponse({'code': 1, 'msg': str(exc)}, json_dumps_params={
+                                    'ensure_ascii': False})
+
             # 检查项目编号是否重复
             if Project.objects.filter(code=code).exists():
                 return JsonResponse({'code': 1, 'msg': '项目编号已存在'}, json_dumps_params={
@@ -637,9 +667,6 @@ class ProjectAddView(LoginRequiredMixin, View):
                         id=request.user.did)
                 except Department.DoesNotExist:
                     pass
-
-            # 获取客户ID参数
-            customer_id = request.POST.get('customer_id')
 
             # 创建项目
             # 如果未选择项目经理，默认设置为当前用户
@@ -658,7 +685,8 @@ class ProjectAddView(LoginRequiredMixin, View):
                 priority=priority,
                 creator=request.user,
                 department=user_department,
-                customer_id=customer_id if customer_id else 0
+                customer_id=customer_id,
+                contract_id=contract_id,
             )
 
             # 添加项目成员
@@ -854,14 +882,20 @@ class ProjectEditView(LoginRequiredMixin, View):
         categories = ProjectCategory.objects.filter(is_active=True)
         users = Admin.objects.filter(status=1)
 
-        # 获取项目关联的客户信息
+        # 获取项目关联的客户和可选合同信息
         customer = None
+        contracts = []
         if project.customer_id and project.customer_id > 0:
             try:
-                from apps.customer.models import Customer
+                from apps.customer.models import Customer, CustomerContract
                 customer = Customer.objects.filter(
                     id=project.customer_id, delete_time=0).first()
-            except Exception as e:
+                if customer:
+                    contracts = CustomerContract.objects.filter(
+                        customer=customer,
+                        delete_time=0,
+                    ).order_by('-sign_date', '-id')
+            except Exception:
                 pass
 
         return render(request, 'project/project_form.html', {
@@ -869,7 +903,8 @@ class ProjectEditView(LoginRequiredMixin, View):
             'categories': categories,
             'users': users,
             'is_edit': True,
-            'customer': customer
+            'customer': customer,
+            'contracts': contracts,
         })
 
     def post(self, request, project_id):
@@ -889,6 +924,7 @@ class ProjectEditView(LoginRequiredMixin, View):
             category_id = request.POST.get('category_id')
             manager_id = request.POST.get('manager_id')
             customer_id = request.POST.get('customer_id', '')
+            contract_id = request.POST.get('contract_id')
             start_date = request.POST.get('start_date')
             end_date = request.POST.get('end_date')
             budget = request.POST.get('budget', 0)
@@ -900,6 +936,19 @@ class ProjectEditView(LoginRequiredMixin, View):
             # 验证必填字段
             if not all([name, code, start_date, end_date]):
                 return JsonResponse({'code': 1, 'msg': '请填写所有必填字段'}, json_dumps_params={
+                                    'ensure_ascii': False})
+
+            if not customer_id or customer_id == '0':
+                return JsonResponse({'code': 1, 'msg': '项目必须关联客户'}, json_dumps_params={
+                                    'ensure_ascii': False})
+            try:
+                customer_id, normalized_contract_id = _resolve_project_business_links(
+                    request.user,
+                    customer_id,
+                    contract_id,
+                )
+            except BusinessContextError as exc:
+                return JsonResponse({'code': 1, 'msg': str(exc)}, json_dumps_params={
                                     'ensure_ascii': False})
 
             # 检查项目编号是否重复（排除当前项目）
@@ -914,7 +963,8 @@ class ProjectEditView(LoginRequiredMixin, View):
             project.description = description
             project.category_id = category_id if category_id else None
             project.manager_id = manager_id if manager_id else None
-            project.customer_id = customer_id if customer_id else 0
+            project.customer_id = customer_id
+            project.contract_id = normalized_contract_id
             project.start_date = start_date
             project.end_date = end_date
             project.budget = budget

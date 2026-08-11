@@ -17,6 +17,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.contract.models import Contract, ContractAIReview, ContractLegalConsultRecord
+from apps.customer.models import Customer
 from apps.contract.ai_review_views import (
     ai_review_page,
     ai_review_history_page,
@@ -45,6 +46,55 @@ TEST_MIDDLEWARE = [
 ]
 
 
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class SalesContractBusinessLinkageTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='sales-contract-linkage-user',
+            email='sales-contract-linkage@example.com',
+            password='password123',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='销售合同关联客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            address='深圳市南山区',
+            tax_mobile='0755-12345678',
+            delete_time=0,
+        )
+
+    def test_sales_contract_form_prefills_customer_from_url_parameter(self):
+        response = self.client.get(
+            reverse('contract:contract_sales_add'),
+            {'customer_id': self.customer.id},
+        )
+
+        content = response.content.decode('utf-8')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f'value="{self.customer.id}"', content)
+        self.assertIn('value="销售合同关联客户"', content)
+
+    def test_sales_contract_rejects_customer_name_that_conflicts_with_customer_id(self):
+        response = self.client.post(
+            reverse('contract:contract_sales_add'),
+            {
+                'code': 'SALES-LINK-001',
+                'name': '关联校验合同',
+                'customer_id': self.customer.id,
+                'customer': '伪造客户名称',
+                'cost': '1000.00',
+                'sign_time': '2026-08-11 09:00:00',
+                'start_time': '2026-08-11 09:00:00',
+                'end_time': '2026-08-31 18:00:00',
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 1)
+        self.assertIn('客户信息不一致', response.json()['msg'])
+        self.assertFalse(Contract.objects.filter(code='SALES-LINK-001').exists())
+
+
 @override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT, MIDDLEWARE=TEST_MIDDLEWARE)
 class ContractScanUploadTests(TestCase):
     @classmethod
@@ -65,6 +115,18 @@ class ContractScanUploadTests(TestCase):
         session['admin_username'] = self.user.username
         session.save()
         self.factory = RequestFactory()
+        self.customer = Customer.objects.create(
+            name='测试客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.updated_customer = Customer.objects.create(
+            name='新客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
 
     def test_sales_contract_upload_saves_scan_file(self):
         scan_file = SimpleUploadedFile(
@@ -78,7 +140,7 @@ class ContractScanUploadTests(TestCase):
             'name': '测试扫描件合同',
             'cate_id': '1',
             'types': '1',
-            'customer_id': '100',
+            'customer_id': str(self.customer.id),
             'customer': '测试客户',
             'cost': '1200.00',
             'sign_time': '2026-06-13 09:00:00',
@@ -110,7 +172,7 @@ class ContractScanUploadTests(TestCase):
             'name': '分类别名合同',
             'category_id': '12',
             'types': '1',
-            'customer_id': '100',
+            'customer_id': str(self.customer.id),
             'customer': '测试客户',
             'cost': '1200.00',
             'sign_time': '2026-07-16 09:00:00',
@@ -171,7 +233,7 @@ class ContractScanUploadTests(TestCase):
             {
                 'code': 'HT-20260810-UPDATE-002',
                 'name': '更新后合同',
-                'customer_id': '101',
+                'customer_id': str(self.updated_customer.id),
                 'customer': '新客户',
                 'contact_name': '李经理',
                 'cost': '2500.50',

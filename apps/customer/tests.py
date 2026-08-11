@@ -2560,6 +2560,56 @@ class CustomerOrderUpdateTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerOrderBusinessLinkageTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-order-linkage-user',
+            email='customer-order-linkage@example.com',
+            password='password123',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='订单关联客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.other_customer = Customer.objects.create(
+            name='其他客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.other_contract = CustomerContract.objects.create(
+            customer=self.other_customer,
+            contract_number='CT-OTHER-001',
+            name='其他客户合同',
+            amount='1000.00',
+            sign_date='2026-08-11',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+    def test_create_order_rejects_contract_from_another_customer(self):
+        response = self.client.post(
+            reverse('customer:customer_order_create'),
+            {
+                'customer_id': self.customer.id,
+                'contract_id': self.other_contract.id,
+                'order_number': 'ORDER-LINK-001',
+                'product_name': '实施服务',
+                'amount': '1000.00',
+                'order_date': '2026-08-11',
+                'status': 'pending',
+            },
+        )
+
+        self.assertEqual(response.json()['status'], 'error')
+        self.assertIn('不属于当前客户', response.json()['message'])
+        self.assertFalse(CustomerOrder.objects.filter(order_number='ORDER-LINK-001').exists())
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerAutoCreateOptionTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(

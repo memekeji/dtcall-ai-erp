@@ -245,6 +245,57 @@ class ProjectAutoCreateOptionTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class ProjectBusinessLinkageTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='project-linkage-user',
+            email='project-linkage@example.com',
+            password='password123',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='项目关联客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        other_customer = Customer.objects.create(
+            name='项目其他客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.other_contract = CustomerContract.objects.create(
+            customer=other_customer,
+            contract_number='PROJECT-CT-OTHER-001',
+            name='其他客户项目合同',
+            amount='5000.00',
+            sign_date='2026-08-11',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+    def test_create_project_rejects_contract_from_another_customer(self):
+        response = self.client.post(
+            reverse('project:project_add'),
+            {
+                'name': '客户不一致项目',
+                'code': 'PROJECT-LINK-001',
+                'customer_id': self.customer.id,
+                'contract_id': self.other_contract.id,
+                'start_date': '2026-08-11',
+                'end_date': '2026-08-31',
+                'budget': '5000.00',
+                'priority': 2,
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 1)
+        self.assertIn('不属于所选客户', response.json()['msg'])
+        self.assertFalse(Project.objects.filter(code='PROJECT-LINK-001').exists())
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class ProjectPurchaseIntegrationTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(

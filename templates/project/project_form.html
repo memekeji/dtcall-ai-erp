@@ -86,6 +86,21 @@
                         </div>
                     </div>
                 </div>
+                <div class="layui-col-md6">
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">关联合同</label>
+                        <div class="layui-input-block">
+                            <select name="contract_id" id="projectContractId" lay-filter="projectContract">
+                                <option value="">请选择关联合同（可选）</option>
+                                {% for contract in contracts %}
+                                <option value="{{ contract.id }}" {% if project.contract_id == contract.id %}selected{% endif %}>
+                                    {{ contract.name }} ({{ contract.contract_number }})
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                </div>
             </div>
             
             <div class="layui-row layui-col-space15">
@@ -253,6 +268,71 @@
                 type: 'date'
             });
 
+            function setFieldIfEmpty(selector, value, zeroIsEmpty) {
+                var field = $(selector);
+                if (!field.length || value === undefined || value === null || value === '') {
+                    return;
+                }
+                if (!field.val() || (zeroIsEmpty && Number(field.val()) === 0)) {
+                    field.val(value);
+                }
+            }
+
+            function applyProjectContractContext(contractId) {
+                if (!contractId) {
+                    return;
+                }
+                $.getJSON('/api/common/business-context/', {
+                    source_type: 'customer_contract',
+                    source_id: contractId
+                }).done(function(res) {
+                    if (res.code !== 0 || !res.data) {
+                        layer.msg(res.msg || '合同信息加载失败', {icon: 2});
+                        return;
+                    }
+                    var context = res.data;
+                    $('input[name="customer_id"]').val(context.customer.id);
+                    $('input[name="customer_name"]').val(context.customer.name);
+                    setFieldIfEmpty('input[name="name"]', context.contract.name);
+                    setFieldIfEmpty('input[name="budget"]', context.contract.amount, true);
+                    setFieldIfEmpty('input[name="start_date"]', context.contract.sign_date);
+                    setFieldIfEmpty('input[name="end_date"]', context.contract.end_date);
+                    form.render('select');
+                }).fail(function() {
+                    layer.msg('合同信息加载失败，请稍后重试', {icon: 2});
+                });
+            }
+
+            form.on('select(projectContract)', function(data) {
+                applyProjectContractContext(data.value);
+            });
+
+            window.refreshProjectContracts = function(customerId) {
+                $.getJSON('/api/common/business-context/', {
+                    source_type: 'customer',
+                    source_id: customerId
+                }).done(function(res) {
+                    if (res.code !== 0 || !res.data) {
+                        layer.msg(res.msg || '客户信息加载失败', {icon: 2});
+                        return;
+                    }
+                    var options = ['<option value="">请选择关联合同（可选）</option>'];
+                    (res.data.related.customer_contracts || []).forEach(function(contract) {
+                        options.push(
+                            '<option value="' + contract.id + '">' +
+                            $('<div>').text(contract.name + ' (' + contract.code + ')').html() +
+                            '</option>'
+                        );
+                    });
+                    $('#projectContractId').html(options.join('')).val('');
+                    form.render('select');
+                }).fail(function() {
+                    layer.msg('客户信息加载失败，请稍后重试', {icon: 2});
+                });
+            };
+
+            applyProjectContractContext($('#projectContractId').val());
+
             // 监听提交
             form.on('submit(submitForm)', function (data) {
                 var url = '{% if is_edit %}/adm/project/edit/{{ project.id }}/{% else %}/adm/project/add/{% endif %}';
@@ -368,6 +448,9 @@
             if (customerId && customerName) {
                 $('input[name="customer_id"]').val(customerId);
                 $('input[name="customer_name"]').val(customerName);
+                if (window.refreshProjectContracts) {
+                    window.refreshProjectContracts(customerId);
+                }
                 
                 // 关闭客户选择窗口
                 var index = parent.layer.getFrameIndex(window.name);
