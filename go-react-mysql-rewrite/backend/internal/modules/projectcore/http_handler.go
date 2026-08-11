@@ -1,6 +1,7 @@
 package projectcore
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +19,10 @@ import (
 
 var projectUploadExtensions = map[string]bool{".doc": true, ".docx": true, ".pdf": true, ".txt": true, ".xls": true, ".xlsx": true, ".ppt": true, ".pptx": true, ".zip": true, ".rar": true}
 var projectOnlyOfficeExtensions = map[string]bool{".doc": true, ".docx": true, ".xls": true, ".xlsx": true, ".ppt": true, ".pptx": true}
+
+type projectStatsStore interface {
+	ProjectStats(context.Context, int64, int64) (map[string]any, error)
+}
 
 func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
@@ -434,11 +439,31 @@ func (h Handler) apiGet(w http.ResponseWriter, r *http.Request) {
 		h.listDocuments(w, r)
 	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "member_hours":
 		h.memberHours(w, r)
+	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "stats":
+		h.stats(w, r)
 	case len(parts) == 3 && parts[0] == "ai" && parts[1] == "risk-prediction":
 		h.riskPrediction(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+func (h Handler) stats(w http.ResponseWriter, r *http.Request) {
+	userID, projectID, ok := h.resourceIDs(r, "projectID")
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	store, supported := h.store.(projectStatsStore)
+	if !supported {
+		out(w, map[string]any{"code": 1, "msg": "项目统计服务不可用"})
+		return
+	}
+	result, err := store.ProjectStats(r.Context(), userID, projectID)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目不存在或无访问权限"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": result})
 }
 func (h Handler) riskPrediction(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.user(r)

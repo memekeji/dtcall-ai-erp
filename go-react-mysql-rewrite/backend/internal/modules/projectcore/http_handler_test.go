@@ -95,6 +95,10 @@ func (s *fakeStore) PredictRisk(_ context.Context, userID, projectID int64) (map
 	s.userID = userID
 	return map[string]any{"project_id": projectID, "risk_level": "medium", "risk_score": 63, "summary": "存在逾期任务", "key_risks": []string{"进度偏慢"}}, nil
 }
+func (s *fakeStore) ProjectStats(_ context.Context, userID, projectID int64) (map[string]any, error) {
+	s.userID = userID
+	return map[string]any{"project_id": projectID, "task_stats": map[string]int{"total": 4, "completed": 2}, "budget_stats": map[string]float64{"percentage": 50}}, nil
+}
 
 func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
 	store := &fakeStore{}
@@ -129,6 +133,17 @@ func TestProjectRiskPredictionPersistsAndReturnsSnapshot(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/project/api/ai/risk-prediction/4/", nil))
 	if response.Code != http.StatusOK || store.userID != 8 || !strings.Contains(response.Body.String(), `"risk_level":"medium"`) || !strings.Contains(response.Body.String(), "进度偏慢") {
 		t.Fatalf("risk prediction response=%d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestProjectStatsActionReturnsProjectAggregates(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/project/api/projects/4/stats/", nil))
+	if response.Code != http.StatusOK || store.userID != 8 || !strings.Contains(response.Body.String(), `"completed":2`) || !strings.Contains(response.Body.String(), `"percentage":50`) {
+		t.Fatalf("stats response=%d %s", response.Code, response.Body.String())
 	}
 }
 

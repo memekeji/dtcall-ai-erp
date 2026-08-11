@@ -419,6 +419,25 @@ func (s MySQLStore) GetMemberHours(ctx context.Context, userID, projectID int64)
 	}
 	return report, rows.Err()
 }
+func (s MySQLStore) ProjectStats(ctx context.Context, userID, projectID int64) (map[string]any, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return nil, sql.ErrNoRows
+	}
+	var budget, actual float64
+	if err = s.db.QueryRowContext(ctx, "SELECT budget,actual_cost FROM project WHERE id=? AND delete_time IS NULL", projectID).Scan(&budget, &actual); err != nil {
+		return nil, err
+	}
+	var total, completed, inProgress, overdue int
+	if err = s.db.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(status=3),0),COALESCE(SUM(status=2),0),COALESCE(SUM(status<>3 AND end_date<CURDATE()),0) FROM task WHERE project_id=? AND delete_time IS NULL", projectID).Scan(&total, &completed, &inProgress, &overdue); err != nil {
+		return nil, err
+	}
+	percentage := float64(0)
+	if budget > 0 {
+		percentage = actual / budget * 100
+	}
+	return map[string]any{"project_id": projectID, "task_stats": map[string]int{"total": total, "completed": completed, "in_progress": inProgress, "overdue": overdue}, "budget_stats": map[string]float64{"total": budget, "used": actual, "percentage": percentage}}, nil
+}
 func (s MySQLStore) PredictRisk(ctx context.Context, userID, projectID int64) (map[string]any, error) {
 	allowed, err := s.readableProject(ctx, userID, projectID)
 	if err != nil || !allowed {
