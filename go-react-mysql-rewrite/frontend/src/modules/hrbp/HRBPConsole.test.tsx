@@ -26,4 +26,11 @@ describe("HRBPConsole", () => {
     fireEvent.click(await screen.findByRole("button", { name: "通过 李四" }));
     expect(await screen.findByText("候选人已通过筛选并进入面试联系阶段")).toBeInTheDocument();
   });
+
+  it("shows question banks and automatic generation controls", async () => {
+    vi.stubGlobal("fetch", vi.fn((path: string) => Promise.resolve({ ok: true, json: async () => ({ code: 0, data: path === "/hrbp/api/question-banks/" ? [{ id: 6, name: "Go 题库", difficulty: "medium", question_count: 12 }] : path === "/hrbp/api/auto-rules/" ? [{ id: 7, name: "Go 自动组卷", total_questions: 10, status: "active" }] : path === "/hrbp/api/dashboard/" ? { open_positions: 0, total_candidates: 0, pending_reviews: 0, interviews: 0, pending_exam_reviews: 0, onboarding_count: 0 } : [] }) })));
+    render(<HRBPConsole />);
+    expect(await screen.findByText("题库与自动组卷")).toBeInTheDocument();
+    expect(await screen.findByText("Go 自动组卷")).toBeInTheDocument();
+  });
 });
