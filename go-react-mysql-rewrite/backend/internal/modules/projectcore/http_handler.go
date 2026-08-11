@@ -434,9 +434,29 @@ func (h Handler) apiGet(w http.ResponseWriter, r *http.Request) {
 		h.listDocuments(w, r)
 	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "member_hours":
 		h.memberHours(w, r)
+	case len(parts) == 3 && parts[0] == "ai" && parts[1] == "risk-prediction":
+		h.riskPrediction(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+func (h Handler) riskPrediction(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	projectID, err := strconv.ParseInt(strings.TrimPrefix(strings.Trim(r.URL.Path, "/"), "project/api/ai/risk-prediction/"), 10, 64)
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if err != nil || projectID < 1 {
+		out(w, map[string]any{"code": 1, "msg": "项目参数无效"})
+		return
+	}
+	result, err := h.store.PredictRisk(r.Context(), userID, projectID)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目不存在或无访问权限"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": result})
 }
 func (h Handler) apiPost(w http.ResponseWriter, r *http.Request) {
 	parts := apiPathParts(r)

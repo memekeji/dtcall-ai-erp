@@ -91,6 +91,10 @@ func (s *fakeStore) GetMemberHours(_ context.Context, userID, projectID int64) (
 	s.userID = userID
 	return MemberHoursReport{ProjectID: projectID, ProjectName: "华东交付", MemberHours: []MemberHours{{ID: 9, Username: "zhangsan", TotalHours: 12.5, CompletedTasks: 2, TotalTasks: 3}}}, nil
 }
+func (s *fakeStore) PredictRisk(_ context.Context, userID, projectID int64) (map[string]any, error) {
+	s.userID = userID
+	return map[string]any{"project_id": projectID, "risk_level": "medium", "risk_score": 63, "summary": "存在逾期任务", "key_risks": []string{"进度偏慢"}}, nil
+}
 
 func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
 	store := &fakeStore{}
@@ -113,6 +117,18 @@ func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
 		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
 			t.Fatalf("%s %s: %d %s", request.method, request.path, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+func TestProjectRiskPredictionPersistsAndReturnsSnapshot(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/project/api/ai/risk-prediction/4/", nil))
+	if response.Code != http.StatusOK || store.userID != 8 || !strings.Contains(response.Body.String(), `"risk_level":"medium"`) || !strings.Contains(response.Body.String(), "进度偏慢") {
+		t.Fatalf("risk prediction response=%d %s", response.Code, response.Body.String())
 	}
 }
 

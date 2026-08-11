@@ -67,6 +67,7 @@ type Store interface {
 	GetDocument(context.Context, int64, int64) (ProjectDocument, error)
 	GetDocumentByID(context.Context, int64) (ProjectDocument, error)
 	GetMemberHours(context.Context, int64, int64) (MemberHoursReport, error)
+	PredictRisk(context.Context, int64, int64) (map[string]any, error)
 }
 
 type Member struct {

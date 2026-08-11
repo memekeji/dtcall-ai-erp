@@ -3,6 +3,7 @@ package projectcore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 )
 
 type MySQLStore struct{ db *sql.DB }
@@ -418,6 +419,48 @@ func (s MySQLStore) GetMemberHours(ctx context.Context, userID, projectID int64)
 	}
 	return report, rows.Err()
 }
+func (s MySQLStore) PredictRisk(ctx context.Context, userID, projectID int64) (map[string]any, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil || !allowed {
+		return nil, sql.ErrNoRows
+	}
+	var name string
+	var progress, status, total, completed, overdue int
+	if err = s.db.QueryRowContext(ctx, `SELECT p.name,p.progress,p.status,(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.delete_time IS NULL),(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.status=3 AND t.delete_time IS NULL),(SELECT COUNT(*) FROM task t WHERE t.project_id=p.id AND t.status<>3 AND t.end_date<CURDATE() AND t.delete_time IS NULL) FROM project p WHERE p.id=? AND p.delete_time IS NULL`, projectID).Scan(&name, &progress, &status, &total, &completed, &overdue); err != nil {
+		return nil, err
+	}
+	score := overdue * 30
+	if total > 0 && completed*100/total < progress-15 {
+		score += 20
+	}
+	if status == 1 && progress == 0 {
+		score += 10
+	}
+	if score > 100 {
+		score = 100
+	}
+	level := "low"
+	if score >= 60 {
+		level = "high"
+	} else if score >= 25 {
+		level = "medium"
+	}
+	risks := []string{}
+	if overdue > 0 {
+		risks = append(risks, "存在逾期任务")
+	}
+	if total > 0 && completed*100/total < progress-15 {
+		risks = append(risks, "任务完成率低于项目进度")
+	}
+	if len(risks) == 0 {
+		risks = append(risks, "当前未发现显著项目风险")
+	}
+	result := map[string]any{"project_id": projectID, "project_name": name, "risk_level": level, "risk_score": score, "warning_count": len(risks), "summary": risks[0], "key_risks": risks, "suggestions": []string{"持续跟踪项目任务和里程碑"}, "recommended_action": map[bool]string{true: "manual_review", false: "continue_monitoring"}[score >= 25], "confidence": 0.8}
+	payload, _ := json.Marshal(result)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO project_risk_analysis(project_id,risk_level,risk_score,warning_count,summary,key_risks,suggestions,recommended_action,confidence,metrics,analysis_payload,trigger_source,triggered_by,analyzed_at,create_time,update_time) VALUES(?,?,?,?,?,?,?, ?,?,?,?,?,?,NOW(6),NOW(6),NOW(6))`, projectID, level, score, len(risks), risks[0], jsonText(risks), jsonText([]string{"持续跟踪项目任务和里程碑"}), result["recommended_action"], 0.8, jsonText(map[string]int{"task_total": total, "task_completed": completed, "overdue_tasks": overdue}), payload, "manual", userID)
+	return result, err
+}
+func jsonText(value any) string { data, _ := json.Marshal(value); return string(data) }
 func (s MySQLStore) GetDocument(ctx context.Context, userID, id int64) (ProjectDocument, error) {
 	item, err := scanDocument(s.db.QueryRowContext(ctx, documentSelect+" WHERE id=? AND delete_time IS NULL", id))
 	if err != nil {
