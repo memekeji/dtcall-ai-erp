@@ -356,6 +356,36 @@ func (s MySQLStore) DeleteQuestion(ctx context.Context, id int64) error {
 	}
 	return nil
 }
+func (s MySQLStore) ListPipelineConfigs(ctx context.Context) ([]PipelineConfig, error) {
+	for _, config := range defaultPipelineConfigs() {
+		if _, err := s.db.ExecContext(ctx, `INSERT IGNORE INTO hrbp_recruitment_config(stage,stage_name,exec_mode,sort_order,is_enabled,description) VALUES(?,?,?,?,?,?)`, config.Stage, config.StageName, config.ExecMode, config.SortOrder, config.Enabled, config.Description); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT stage,stage_name,exec_mode,sort_order,is_enabled,description FROM hrbp_recruitment_config ORDER BY sort_order`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PipelineConfig{}
+	for rows.Next() {
+		var item PipelineConfig
+		if err = rows.Scan(&item.Stage, &item.StageName, &item.ExecMode, &item.SortOrder, &item.Enabled, &item.Description); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s MySQLStore) UpdatePipelineConfig(ctx context.Context, stage, mode string, enabled bool) (PipelineConfig, error) {
+	r, err := s.db.ExecContext(ctx, `UPDATE hrbp_recruitment_config SET exec_mode=?,is_enabled=? WHERE stage=?`, mode, enabled, stage)
+	if err = changed(r, err); err != nil {
+		return PipelineConfig{}, errors.New("流程阶段配置不存在")
+	}
+	var item PipelineConfig
+	err = s.db.QueryRowContext(ctx, `SELECT stage,stage_name,exec_mode,sort_order,is_enabled,description FROM hrbp_recruitment_config WHERE stage=?`, stage).Scan(&item.Stage, &item.StageName, &item.ExecMode, &item.SortOrder, &item.Enabled, &item.Description)
+	return item, err
+}
 func (s MySQLStore) ListQuestionBanks(ctx context.Context) ([]QuestionBankGroup, error) {
 	rows, err := s.db.QueryContext(ctx, questionBankSelect+" GROUP BY g.id ORDER BY g.created_at DESC")
 	if err != nil {
@@ -740,6 +770,26 @@ func validJSON(value, fallback []byte) []byte {
 		return value
 	}
 	return fallback
+}
+func defaultPipelineConfigs() []PipelineConfig {
+	configs := []PipelineConfig{
+		{Stage: StageResumeReceived, StageName: "简历已接收", ExecMode: "manual", SortOrder: 0},
+		{Stage: "ai_matching", StageName: "AI匹配评分", ExecMode: "ai", SortOrder: 1},
+		{Stage: StageHRReview, StageName: "HR审批筛选", ExecMode: "manual", SortOrder: 2},
+		{Stage: StageContactInterview, StageName: "联系面试", ExecMode: "manual", SortOrder: 3},
+		{Stage: StageInterview, StageName: "面试中", ExecMode: "manual", SortOrder: 4},
+		{Stage: StageInterviewResult, StageName: "面试结果评估", ExecMode: "manual", SortOrder: 5},
+		{Stage: StageOnlineExam, StageName: "在线考核", ExecMode: "manual", SortOrder: 6},
+		{Stage: StageExamReview, StageName: "考核审批", ExecMode: "manual", SortOrder: 7},
+		{Stage: StageOffer, StageName: "发放Offer", ExecMode: "manual", SortOrder: 8},
+		{Stage: StageOnboarding, StageName: "入职办理", ExecMode: "manual", SortOrder: 9},
+		{Stage: StageCompleted, StageName: "已完成", ExecMode: "auto", SortOrder: 10},
+		{Stage: StageRejected, StageName: "已淘汰", ExecMode: "manual", SortOrder: 11},
+	}
+	for index := range configs {
+		configs[index].Enabled = true
+	}
+	return configs
 }
 func max(a, b int) int {
 	if a > b {

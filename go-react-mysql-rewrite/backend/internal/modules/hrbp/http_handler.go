@@ -59,6 +59,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /hrbp/api/questions/", api(h.createQuestion))
 	mux.HandleFunc("POST /hrbp/api/questions/{id}/", api(h.updateQuestion))
 	mux.HandleFunc("POST /hrbp/api/questions/{id}/delete/", api(h.deleteQuestion))
+	mux.HandleFunc("GET /hrbp/api/config/", api(h.pipelineConfigs))
+	mux.HandleFunc("POST /hrbp/api/config/", api(h.updatePipelineConfig))
 	mux.HandleFunc("GET /hrbp/api/question-banks/", api(h.questionBanks))
 	mux.HandleFunc("POST /hrbp/api/question-banks/", api(h.createQuestionBank))
 	mux.HandleFunc("POST /hrbp/api/question-banks/{id}/", api(h.updateQuestionBank))
@@ -286,6 +288,24 @@ func (h Handler) deleteQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, map[string]bool{"deleted": true}, nil)
 }
+func (h Handler) pipelineConfigs(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListPipelineConfigs(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) updatePipelineConfig(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Stage    string `json:"stage"`
+		ExecMode string `json:"exec_mode"`
+		Enabled  bool   `json:"is_enabled"`
+	}
+	if decode(r, &input) != nil || strings.TrimSpace(input.Stage) == "" || !validExecMode(input.ExecMode) {
+		fail(w, "流程配置无效")
+		return
+	}
+	value, err := h.store.UpdatePipelineConfig(r.Context(), input.Stage, input.ExecMode, input.Enabled)
+	reply(w, value, err)
+}
+func validExecMode(value string) bool { return value == "ai" || value == "auto" || value == "manual" }
 func validQuestion(input ExamQuestionInput) bool {
 	return input.ExamID > 0 && strings.TrimSpace(input.QuestionType) != "" && strings.TrimSpace(input.Content) != ""
 }

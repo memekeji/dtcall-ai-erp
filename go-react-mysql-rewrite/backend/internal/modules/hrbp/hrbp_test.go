@@ -28,3 +28,15 @@ func TestValidateInputsRejectsIncompleteRecruitmentData(t *testing.T) {
 		t.Fatal("candidate without a name must be invalid")
 	}
 }
+
+func TestDefaultPipelineConfigsEnableEveryRecruitmentStage(t *testing.T) {
+	configs := defaultPipelineConfigs()
+	if len(configs) != 12 {
+		t.Fatalf("unexpected config count: %d", len(configs))
+	}
+	for _, config := range configs {
+		if !config.Enabled {
+			t.Fatalf("default stage %s must be enabled", config.Stage)
+		}
+	}
+}

@@ -252,6 +252,14 @@ type GeneratedExam struct {
 	ExamID        int64 `json:"exam_id"`
 	QuestionCount int   `json:"question_count"`
 }
+type PipelineConfig struct {
+	Stage       string `json:"stage"`
+	StageName   string `json:"stage_name"`
+	ExecMode    string `json:"exec_mode"`
+	SortOrder   int    `json:"sort_order"`
+	Enabled     bool   `json:"is_enabled"`
+	Description string `json:"description"`
+}
 type CandidateExam struct {
 	ID            int64  `json:"id"`
 	PipelineID    int64  `json:"pipeline_id"`
@@ -315,6 +323,8 @@ type Store interface {
 	UpdateAutoGenerationRule(context.Context, int64, AutoGenerationRuleInput) (AutoGenerationRule, error)
 	PreviewAutoGeneration(context.Context, int64) (GenerationPreview, error)
 	ExecuteAutoGeneration(context.Context, int64, string, int64) (GeneratedExam, error)
+	ListPipelineConfigs(context.Context) ([]PipelineConfig, error)
+	UpdatePipelineConfig(context.Context, string, string, bool) (PipelineConfig, error)
 	AssignExam(context.Context, int64, int64, int64) (CandidateExam, error)
 	ReviewCandidateExam(context.Context, int64, string, string, string, int64) (CandidateExam, error)
 	ListOnboarding(context.Context) ([]Onboarding, error)
