@@ -74,7 +74,7 @@ func (h Handler) shared(w http.ResponseWriter, r *http.Request) {
 func (h Handler) sharedChildren(w http.ResponseWriter, r *http.Request) { h.shared(w, r) }
 
 func (h Handler) shareCreateForm(w http.ResponseWriter, r *http.Request) {
-	_, _, ok := h.requireSharing(w, r)
+	s, userID, ok := h.requireSharing(w, r)
 	if !ok {
 		return
 	}
@@ -83,7 +83,13 @@ func (h Handler) shareCreateForm(w http.ResponseWriter, r *http.Request) {
 		diskOut(w, map[string]any{"code": 1, "msg": "参数错误"})
 		return
 	}
-	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"id": itemID, "type": r.URL.Query().Get("type")}})
+	shareType := r.URL.Query().Get("type")
+	shares, err := s.ListItemShares(r.Context(), userID, shareType, itemID)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "分享记录加载失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"id": itemID, "type": shareType, "existing_shares": shares}})
 }
 
 func (h Handler) createShare(w http.ResponseWriter, r *http.Request) {

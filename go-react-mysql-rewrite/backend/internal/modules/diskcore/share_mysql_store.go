@@ -182,6 +182,38 @@ func (s MySQLStore) CreateShare(ctx context.Context, userID int64, input ShareIn
 	return created.Share, nil
 }
 
+func (s MySQLStore) ListItemShares(ctx context.Context, userID int64, itemType string, itemID int64) ([]Share, error) {
+	if !diskItemType(itemType) || itemID < 1 {
+		return nil, ErrNotFound
+	}
+	if err := s.ensureOwner(ctx, userID, itemType, itemID); err != nil {
+		return nil, err
+	}
+	query := `SELECT s.id,s.share_type,s.file_id,s.folder_id,s.share_code,s.password,COALESCE(DATE_FORMAT(s.expire_time,'%Y-%m-%d %H:%i:%s'),''),s.permission_type,s.allow_download,s.allow_preview,s.allow_copy,s.allow_screenshot,s.access_limit,s.access_count,s.download_limit,s.download_count,s.is_active,COALESCE(f.name,fo.name,'') FROM disk_share s LEFT JOIN disk_file f ON f.id=s.file_id LEFT JOIN disk_folder fo ON fo.id=s.folder_id WHERE s.creator_id=? AND s.share_type=? AND s.` + diskItemIDColumn(itemType) + `=? ORDER BY s.is_active DESC,s.create_time DESC`
+	rows, err := s.db.QueryContext(ctx, query, userID, itemType, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	shares := []Share{}
+	for rows.Next() {
+		var record shareRecord
+		var fileID, folderID sql.NullInt64
+		if err := rows.Scan(&record.ID, &record.ShareType, &fileID, &folderID, &record.ShareCode, &record.password, &record.ExpireTime, &record.PermissionType, &record.AllowDownload, &record.AllowPreview, &record.AllowCopy, &record.AllowScreenshot, &record.AccessLimit, &record.AccessCount, &record.DownloadLimit, &record.DownloadCount, &record.IsActive, &record.ItemName); err != nil {
+			return nil, err
+		}
+		if fileID.Valid {
+			record.FileID = &fileID.Int64
+		}
+		if folderID.Valid {
+			record.FolderID = &folderID.Int64
+		}
+		record.NeedPassword = record.password != ""
+		shares = append(shares, record.Share)
+	}
+	return shares, rows.Err()
+}
+
 func (s MySQLStore) ManageShare(ctx context.Context, userID, shareID int64, action string) error {
 	if action == "delete" {
 		return diskAffected(s.db.ExecContext(ctx, `DELETE FROM disk_share WHERE id=? AND creator_id=?`, shareID, userID))

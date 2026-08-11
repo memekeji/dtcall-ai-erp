@@ -22,6 +22,7 @@ type fakeStore struct {
 	shareFile                                          File
 	permissionUsers                                    []PermissionUser
 	permissionDepartments                              []PermissionDepartment
+	itemShares                                         []Share
 	movedFile, movedFolder, deletedFile, deletedFolder int64
 }
 
@@ -80,8 +81,23 @@ func (s *fakeStore) CreateShare(_ context.Context, _ int64, input ShareInput) (S
 	return Share{ID: 1, ShareType: input.ShareType, ShareCode: "ABCD1234", IsActive: true}, nil
 }
 func (s *fakeStore) ManageShare(context.Context, int64, int64, string) error { return nil }
+func (s *fakeStore) ListItemShares(context.Context, int64, string, int64) ([]Share, error) {
+	return s.itemShares, nil
+}
 func (s *fakeStore) GetExternalShare(context.Context, string) (Share, error) {
 	return Share{ID: 1, ShareCode: "ABCD1234", ShareType: "folder", IsActive: true}, nil
+}
+
+func TestShareCreateFormReturnsExistingShares(t *testing.T) {
+	store := &fakeStore{itemShares: []Share{{ID: 9, ShareCode: "OLD123", ShareType: "file", IsActive: true}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/create/?type=file&id=4", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"existing_shares":[{"id":9`) {
+		t.Fatalf("share creation response=%d %s", response.Code, response.Body.String())
+	}
 }
 func (s *fakeStore) AuthorizeExternalShare(_ context.Context, _ string, password string, _ string, _ string) (Share, error) {
 	s.shareCredential = password

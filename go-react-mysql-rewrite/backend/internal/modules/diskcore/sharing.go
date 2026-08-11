@@ -11,6 +11,7 @@ var ErrSharePassword = errors.New("share password required")
 // The production MySQL store implements every operation below.
 type ShareStore interface {
 	ListShared(context.Context, int64, *int64) (Listing, error)
+	ListItemShares(context.Context, int64, string, int64) ([]Share, error)
 	CreateShare(context.Context, int64, ShareInput) (Share, error)
 	ManageShare(context.Context, int64, int64, string) error
 	GetExternalShare(context.Context, string) (Share, error)
