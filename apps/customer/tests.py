@@ -2754,6 +2754,33 @@ class CustomerPopupSubmissionTests(TestCase):
         self.assertIn("'jquery'", content)
         self.assertIn('var $ = layui.$ || layui.jquery;', content)
 
+    def test_follow_record_edit_form_loads_custom_fields(self):
+        customer = Customer.objects.create(
+            name='跟进编辑客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        record = FollowRecord.objects.create(
+            customer=customer,
+            follow_type='other',
+            content='待编辑跟进内容',
+            follow_user=self.user,
+        )
+        field = FollowField.objects.create(
+            name='预算范围',
+            field_name='budget_range',
+            field_type='text',
+            is_required=False,
+            is_active=True,
+        )
+
+        response = self.client.get(reverse('customer:follow_record_edit', args=[record.id]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(field, response.context['follow_fields'])
+        self.assertIn('预算范围', response.content.decode())
+
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerAutoCreateOptionTests(TestCase):

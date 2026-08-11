@@ -3903,11 +3903,11 @@ class FollowRecordUpdateView(LoginRequiredMixin, UpdateView):
         """获取上下文数据，添加自定义跟进字段"""
         context = super().get_context_data(**kwargs)
         # 获取所有启用的自定义跟进字段
-        from customer.models import FollowField
+        from apps.customer.models import FollowField
         context['follow_fields'] = FollowField.objects.filter(is_active=True)
         
         # 获取现有的自定义字段值
-        from customer.models import FollowRecordCustomFieldValue
+        from apps.customer.models import FollowRecordCustomFieldValue
         record = self.object
         existing_values = {}
         if record:
@@ -3925,7 +3925,7 @@ class FollowRecordUpdateView(LoginRequiredMixin, UpdateView):
         
         if self.object:
             # 处理自定义字段值
-            from customer.models import FollowField, FollowRecordCustomFieldValue
+            from apps.customer.models import FollowField, FollowRecordCustomFieldValue
             follow_fields = FollowField.objects.filter(is_active=True)
             
             # 删除旧的自定义字段值
