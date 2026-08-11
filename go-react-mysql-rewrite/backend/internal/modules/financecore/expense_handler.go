@@ -12,6 +12,7 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /finance/expense/datalist/", h.list)
 	m.HandleFunc("POST /finance/expense/add/", h.save)
 	m.HandleFunc("POST /finance/expense/edit/{id}/", h.save)
+	m.HandleFunc("POST /finance/expense/del/", h.del)
 	m.HandleFunc("POST /finance/expense/del/{id}/", h.del)
 	m.HandleFunc("POST /finance/expense/submit/", h.submit)
 	m.HandleFunc("POST /finance/expense/approve/", h.approve)

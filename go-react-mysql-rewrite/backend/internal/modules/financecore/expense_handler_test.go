@@ -98,6 +98,21 @@ func TestExpenseLegacyReimbursementRoutes(t *testing.T) {
 	}
 }
 
+func TestExpenseDeleteSupportsPythonFormRoute(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	form := url.Values{"id": {"7"}}
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/finance/expense/del/", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || store.deleted != 7 {
+		t.Fatalf("form delete=%d deleted=%d body=%s", response.Code, store.deleted, response.Body.String())
+	}
+}
+
 func TestExpenseDeleteRequiresLogin(t *testing.T) {
 	store := &fakeStore{}
 	mux := http.NewServeMux()
