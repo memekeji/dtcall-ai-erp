@@ -407,7 +407,7 @@
             
             // 加载岗位数据（编辑模式）
             const loadPositionData = async () => {
-                if (!isEditMode || !formData.position_id) return;
+                if (!isEditMode.value || !formData.position_id) return;
                 
                 try {
                     const response = await axios.get(`/position/api/${formData.position_id}/`);
@@ -443,7 +443,7 @@
                     formDataObj.append('desc', formData.desc.trim());
                     formDataObj.append('csrfmiddlewaretoken', getCSRFToken());
                     
-                    const url = isEditMode 
+                    const url = isEditMode.value
                         ? `/position/edit/${formData.position_id}/` 
                         : '/position/add/';
                     
