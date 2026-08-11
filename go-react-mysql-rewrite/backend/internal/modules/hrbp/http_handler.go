@@ -54,6 +54,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hrbp/api/exams/{id}/", api(h.exam))
 	mux.HandleFunc("POST /hrbp/api/exams/{id}/", api(h.updateExam))
 	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", api(h.assignExam))
+	mux.HandleFunc("GET /hrbp/api/exams/{id}/results/", api(h.examResults))
 	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/review/", api(h.reviewExam))
 	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/ai-grade/", api(h.gradeExam))
 	mux.HandleFunc("POST /hrbp/api/questions/", api(h.createQuestion))
@@ -240,6 +241,10 @@ func (h Handler) assignExam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, err := h.store.AssignExam(r.Context(), id(r), body.PipelineID, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) examResults(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListCandidateExams(r.Context(), id(r), strings.TrimSpace(r.URL.Query().Get("status")))
 	reply(w, value, err)
 }
 func (h Handler) reviewExam(w http.ResponseWriter, r *http.Request) {

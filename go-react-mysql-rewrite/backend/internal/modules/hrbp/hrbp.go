@@ -327,6 +327,7 @@ type Store interface {
 	UpdatePipelineConfig(context.Context, string, string, bool) (PipelineConfig, error)
 	AssignExam(context.Context, int64, int64, int64) (CandidateExam, error)
 	ReviewCandidateExam(context.Context, int64, string, string, string, int64) (CandidateExam, error)
+	ListCandidateExams(context.Context, int64, string) ([]CandidateExam, error)
 	ListOnboarding(context.Context) ([]Onboarding, error)
 	SaveOnboarding(context.Context, OnboardingInput, int64) (Onboarding, error)
 }

@@ -116,6 +116,9 @@ func (s *fakeStore) AssignExam(_ context.Context, examID, pipelineID, _ int64) (
 func (s *fakeStore) ReviewCandidateExam(_ context.Context, id int64, action, score, feedback string, _ int64) (CandidateExam, error) {
 	return CandidateExam{ID: id, Status: ExamPassed, HRScore: score, HRFeedback: feedback}, nil
 }
+func (s *fakeStore) ListCandidateExams(context.Context, int64, string) ([]CandidateExam, error) {
+	return []CandidateExam{{ID: 5, CandidateName: "李四", ExamTitle: "Go 基础考核", Status: "submitted"}}, nil
+}
 func (s *fakeStore) ListOnboarding(context.Context) ([]Onboarding, error) { return []Onboarding{}, nil }
 func (s *fakeStore) SaveOnboarding(_ context.Context, input OnboardingInput, _ int64) (Onboarding, error) {
 	return Onboarding{PipelineID: input.PipelineID, Status: input.Status}, nil
@@ -292,6 +295,16 @@ func TestHandlerExposesPipelineConfiguration(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/config/", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "exec_mode") {
 		t.Fatalf("pipeline configuration endpoint must be available: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHandlerListsCandidateExamResults(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/exams/4/results/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "李四") {
+		t.Fatalf("exam results endpoint must list candidates: %d %s", response.Code, response.Body.String())
 	}
 }
 

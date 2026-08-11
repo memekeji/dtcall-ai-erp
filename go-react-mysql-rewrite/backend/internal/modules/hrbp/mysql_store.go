@@ -616,6 +616,27 @@ func (s MySQLStore) ReviewCandidateExam(ctx context.Context, id int64, action, s
 	}
 	return s.candidateExam(ctx, id)
 }
+func (s MySQLStore) ListCandidateExams(ctx context.Context, examID int64, status string) ([]CandidateExam, error) {
+	query, args := candidateExamSelect+" WHERE ce.exam_id=?", []any{examID}
+	if status != "" {
+		query += " AND ce.status=?"
+		args = append(args, status)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY ce.created_at DESC", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CandidateExam{}
+	for rows.Next() {
+		var item CandidateExam
+		if err = scanCandidateExam(rows, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
 func (s MySQLStore) ListOnboarding(ctx context.Context) ([]Onboarding, error) {
 	rows, err := s.db.QueryContext(ctx, onboardingSelect+" ORDER BY o.created_at DESC")
 	if err != nil {
@@ -825,8 +846,14 @@ func (s MySQLStore) interview(ctx context.Context, id int64) (Interview, error) 
 }
 func (s MySQLStore) candidateExam(ctx context.Context, id int64) (CandidateExam, error) {
 	var x CandidateExam
-	err := s.db.QueryRowContext(ctx, `SELECT ce.id,ce.pipeline_id,ce.exam_id,r.candidate_name,e.title,ce.status,COALESCE(CAST(ce.hr_score AS CHAR),''),ce.hr_feedback,ce.exam_link FROM hrbp_candidate_exam ce JOIN hrbp_candidate_pipeline p ON p.id=ce.pipeline_id JOIN hrbp_resume_submission r ON r.id=p.resume_submission_id JOIN hrbp_online_exam e ON e.id=ce.exam_id WHERE ce.id=?`, id).Scan(&x.ID, &x.PipelineID, &x.ExamID, &x.CandidateName, &x.ExamTitle, &x.Status, &x.HRScore, &x.HRFeedback, &x.ExamLink)
+	err := scanCandidateExam(s.db.QueryRowContext(ctx, candidateExamSelect+" WHERE ce.id=?", id), &x)
 	return x, err
+}
+
+const candidateExamSelect = `SELECT ce.id,ce.pipeline_id,ce.exam_id,r.candidate_name,e.title,ce.status,COALESCE(CAST(ce.hr_score AS CHAR),''),ce.hr_feedback,ce.exam_link FROM hrbp_candidate_exam ce JOIN hrbp_candidate_pipeline p ON p.id=ce.pipeline_id JOIN hrbp_resume_submission r ON r.id=p.resume_submission_id JOIN hrbp_online_exam e ON e.id=ce.exam_id`
+
+func scanCandidateExam(row rowScanner, x *CandidateExam) error {
+	return row.Scan(&x.ID, &x.PipelineID, &x.ExamID, &x.CandidateName, &x.ExamTitle, &x.Status, &x.HRScore, &x.HRFeedback, &x.ExamLink)
 }
 func (s MySQLStore) question(ctx context.Context, id int64) (ExamQuestion, error) {
 	var x ExamQuestion
