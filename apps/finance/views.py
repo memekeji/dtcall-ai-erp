@@ -1393,6 +1393,58 @@ class PaymentCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
             return self.form_invalid(form)
 
 
+class PaymentUpdateView(LoginRequiredMixin, FinancePermissionMixin, UpdateView):
+    """编辑付款，并同步关联的资金流水。"""
+
+    login_url = "/user/login/"
+    permission_required = "finance.change_payment"
+    model = Payment
+    form_class = PaymentForm
+    template_name = "finance/payment_form.html"
+    success_url = reverse_lazy("finance:payment_list")
+
+    def get_initial(self):
+        initial = super().get_initial()
+        transaction = BankTransaction.objects.filter(
+            related_type="payment", related_id=self.object.id
+        ).order_by("-id").first()
+        if transaction:
+            initial["account_id"] = transaction.account_id
+        return initial
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        from apps.contract.models import Purchase
+        from apps.inventory.models import PurchaseOrder
+        from apps.project.models import Project
+
+        expense_ids = [self.object.expense_id] if self.object.expense_id else []
+        context["expenses"] = Expense.objects.filter(
+            Q(
+                check_status=FinanceStatus.EXPENSE_CHECK_APPROVED,
+                pay_status=FinanceStatus.PAY_STATUS_PENDING,
+            )
+            | Q(id__in=expense_ids)
+        ).order_by("-create_time")[:200]
+        context["accounts"] = FinanceAccount.objects.filter(status="active").order_by("id")
+        context["customers"] = Customer.objects.order_by("-id")[:200]
+        context["orders"] = CustomerOrder.objects.select_related("customer").order_by("-id")[:200]
+        context["purchase_orders"] = PurchaseOrder.objects.select_related("supplier").order_by("-id")[:200]
+        context["purchase_contracts"] = Purchase.objects.order_by("-id")[:200]
+        context["projects"] = Project.objects.select_related("customer").order_by("-id")[:200]
+        return context
+
+    def form_valid(self, form):
+        try:
+            self.object = PaymentService.update_payment(
+                self.object, form.cleaned_data, self.request.user
+            )
+            return HttpResponseRedirect(self.get_success_url())
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+
+
 class PaymentReceiveListView(LoginRequiredMixin, View):
     """收付款列表"""
 

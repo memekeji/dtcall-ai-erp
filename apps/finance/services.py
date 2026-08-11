@@ -338,31 +338,25 @@ class BankTransactionService:
                 .first()
             )
             if existing:
-                if existing.account_id != account.id:
-                    AdvancedFinanceService.apply_account_balance(
-                        existing.account_id,
-                        existing.amount,
-                        existing.direction,
-                        reverse=True,
-                    )
-                    existing.account = account
-                if (
-                    existing.amount != amount
+                balance_changed = (
+                    existing.account_id != account.id
+                    or existing.amount != amount
                     or existing.direction != direction
-                    or existing.transaction_date != transaction_date
-                ):
+                )
+                if balance_changed:
                     AdvancedFinanceService.apply_account_balance(
                         existing.account_id,
                         existing.amount,
                         existing.direction,
                         reverse=True,
                     )
-                    existing.amount = amount
-                    existing.direction = direction
-                    existing.transaction_date = transaction_date
                     AdvancedFinanceService.apply_account_balance(
                         account.id, amount, direction
                     )
+                existing.account = account
+                existing.amount = amount
+                existing.direction = direction
+                existing.transaction_date = transaction_date
                 existing.counterparty = counterparty
                 existing.purpose = purpose
                 existing.match_status = match_status
@@ -1172,6 +1166,99 @@ class PaymentService:
         BankTransactionService.create_for_payment(payment, int(data.get("account_id") or 0))
         FinanceLinkageService.apply_payment_to_order(payment)
         return payment
+
+    @staticmethod
+    def update_payment(payment: Payment, data: Dict, user=None) -> Payment:
+        """更新付款记录，并同步其报销状态、订单汇总和银行流水。"""
+        relation_fields = (
+            "expense_id",
+            "customer_id",
+            "order_id",
+            "purchase_order_id",
+            "purchase_contract_id",
+            "project_id",
+        )
+        relation_ids = {
+            field: int(data.get(field) or 0) for field in relation_fields
+        }
+        if not any(relation_ids.values()):
+            raise ValueError("至少关联一项业务对象")
+
+        if relation_ids["order_id"] and not relation_ids["customer_id"]:
+            from apps.customer.models import CustomerOrder
+
+            order = CustomerOrder.objects.filter(id=relation_ids["order_id"]).first()
+            if order and order.customer_id:
+                relation_ids["customer_id"] = order.customer_id
+
+        if relation_ids["project_id"] and not relation_ids["customer_id"]:
+            from apps.project.models import Project
+
+            project = Project.objects.filter(id=relation_ids["project_id"]).first()
+            if project and project.customer_id:
+                relation_ids["customer_id"] = project.customer_id
+
+        payment_date = _normalize_datetime(data.get("payment_date"))
+        amount = Decimal(str(data.get("amount") or 0))
+        if amount <= 0:
+            raise ValueError("付款金额必须大于0")
+
+        with transaction.atomic():
+            payment = Payment.objects.select_for_update().get(pk=payment.pk)
+            previous_expense_id = payment.expense_id
+            previous_order_id = payment.order_id
+            expense_id = relation_ids["expense_id"]
+            if expense_id:
+                expense = Expense.objects.select_for_update().filter(id=expense_id).first()
+                if not expense:
+                    raise ValueError("报销单不存在")
+                if expense.check_status != FinanceStatus.EXPENSE_CHECK_APPROVED:
+                    raise ValueError("仅审核通过的报销允许付款")
+            else:
+                expense = None
+
+            for field, value in relation_ids.items():
+                setattr(payment, field, value)
+            payment.amount = amount
+            payment.payment_date = payment_date
+            payment.file_ids = data.get("file_ids", "")
+            payment.remark = data.get("remark", "")
+            payment.save(
+                update_fields=[
+                    *relation_fields,
+                    "amount",
+                    "payment_date",
+                    "file_ids",
+                    "remark",
+                ]
+            )
+
+            if expense:
+                expense.pay_status = FinanceStatus.PAY_STATUS_PAID
+                expense.pay_admin_id = getattr(user, "id", 0) or 0
+                expense.pay_time = int(payment_date.timestamp())
+                expense.save(update_fields=["pay_status", "pay_admin_id", "pay_time"])
+
+            if previous_expense_id and previous_expense_id != expense_id:
+                has_other_payment = Payment.objects.filter(
+                    expense_id=previous_expense_id
+                ).exclude(id=payment.id).exists()
+                if not has_other_payment:
+                    Expense.objects.filter(id=previous_expense_id).update(
+                        pay_status=FinanceStatus.PAY_STATUS_PENDING,
+                        pay_admin_id=0,
+                        pay_time=0,
+                    )
+
+            BankTransactionService.create_for_payment(
+                payment, int(data.get("account_id") or 0)
+            )
+            if previous_order_id and previous_order_id != payment.order_id:
+                FinanceLinkageService.apply_payment_to_order(
+                    Payment(order_id=previous_order_id)
+                )
+            FinanceLinkageService.apply_payment_to_order(payment)
+            return payment
 
     @staticmethod
     def get_payment_statistics(start_date=None, end_date=None) -> Dict:

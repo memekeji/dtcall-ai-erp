@@ -1,4 +1,6 @@
 import json
+import shutil
+import tempfile
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -25,6 +27,7 @@ from apps.finance.models import (
     Payment,
 )
 from apps.finance.services import IncomeService, PaymentService
+from apps.disk.models import DiskFile
 from apps.user.models import Admin, SystemConfiguration
 
 
@@ -240,6 +243,9 @@ class FinanceInvoiceRequestWorkflowTests(TestCase):
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class FinancePaymentAndExpenseWorkflowTests(TestCase):
     def setUp(self):
+        self.media_root = tempfile.mkdtemp(prefix="dtcall-finance-payment-")
+        self.media_override = override_settings(MEDIA_ROOT=self.media_root)
+        self.media_override.enable()
         self.user = Admin.objects.create_user(
             username="finance-payment-user",
             email="finance-payment@example.com",
@@ -311,6 +317,33 @@ class FinancePaymentAndExpenseWorkflowTests(TestCase):
 
         self.assertEqual(detail_response.status_code, 200)
         self.assertEqual(edit_response.status_code, 200)
+
+    def test_payment_form_uses_the_authenticated_disk_upload_endpoint(self):
+        response = self.client.get("/finance/payment/add/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'url: "/disk/upload/"')
+
+    def test_payment_attachment_upload_creates_owned_disk_file(self):
+        response = self.client.post(
+            "/disk/upload/",
+            {"file": SimpleUploadedFile("payment-proof.pdf", b"payment proof")},
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["code"], 0)
+        self.assertTrue(
+            DiskFile.objects.filter(
+                id=payload["data"]["id"],
+                owner=self.user,
+                original_name="payment-proof.pdf",
+            ).exists()
+        )
+
+    def tearDown(self):
+        self.media_override.disable()
+        shutil.rmtree(self.media_root, ignore_errors=True)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -395,6 +428,93 @@ class FinanceAutoBankTransactionTests(TestCase):
         self.assertEqual(transaction.counterparty, "自动流水客户")
         self.assertEqual(transaction.match_status, "matched")
         self.assertEqual(self.account.current_balance, Decimal("800.00"))
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class FinancePaymentEditWorkflowTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-payment-edit-user",
+            email="finance-payment-edit@example.com",
+            password="password123",
+            name="付款编辑测试员",
+            is_superuser=True,
+        )
+        self.client.force_login(
+            self.user, backend="apps.user.auth_backend.AdminAuthBackend"
+        )
+        self.customer = Customer.objects.create(
+            name="付款编辑客户",
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.source_account = FinanceAccount.objects.create(
+            name="付款编辑源账户",
+            account_type="bank",
+            bank_name="测试银行",
+            account_no="6222000000011",
+            current_balance=Decimal("1000.00"),
+            opening_balance=Decimal("1000.00"),
+            status="active",
+            create_time=1751875200,
+        )
+
+        self.target_account = FinanceAccount.objects.create(
+            name="付款编辑目标账户",
+            account_type="bank",
+            bank_name="测试银行",
+            account_no="6222000000012",
+            current_balance=Decimal("500.00"),
+            opening_balance=Decimal("500.00"),
+            status="active",
+            create_time=1751875200,
+        )
+        self.payment = PaymentService.create_payment(
+            {
+                "customer_id": self.customer.id,
+                "account_id": self.source_account.id,
+                "amount": "200.00",
+                "payment_date": "2026-07-07 10:00:00",
+                "file_ids": "17",
+                "remark": "原付款记录",
+            },
+            self.user,
+        )
+
+    def test_payment_edit_updates_record_and_reconciles_bank_transaction(self):
+        response = self.client.post(
+            f"/finance/payment/edit/{self.payment.id}/",
+            {
+                "expense_id": "0",
+                "customer_id": str(self.customer.id),
+                "order_id": "0",
+                "purchase_order_id": "0",
+                "purchase_contract_id": "0",
+                "project_id": "0",
+                "account_id": str(self.target_account.id),
+                "amount": "300.00",
+                "payment_date": "2026-07-08T11:30",
+                "file_ids": "17,18",
+                "remark": "修订后的付款记录",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.payment.refresh_from_db()
+        transaction = BankTransaction.objects.get(
+            related_type="payment", related_id=self.payment.id
+        )
+        self.source_account.refresh_from_db()
+        self.target_account.refresh_from_db()
+
+        self.assertEqual(self.payment.amount, Decimal("300.00"))
+        self.assertEqual(self.payment.file_ids, "17,18")
+        self.assertEqual(self.payment.remark, "修订后的付款记录")
+        self.assertEqual(transaction.account_id, self.target_account.id)
+        self.assertEqual(transaction.amount, Decimal("300.00"))
+        self.assertEqual(self.source_account.current_balance, Decimal("1000.00"))
+        self.assertEqual(self.target_account.current_balance, Decimal("200.00"))
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

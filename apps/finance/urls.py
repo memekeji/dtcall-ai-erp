@@ -115,6 +115,7 @@ urlpatterns = [
     path("payment/", views.PaymentListView.as_view(), name="payment_list"),
     path("payment/datalist/", views.PaymentListView.as_view(), name="payment_datalist"),
     path("payment/add/", views.PaymentCreateView.as_view(), name="payment_add"),
+    path("payment/edit/<int:pk>/", views.PaymentUpdateView.as_view(), name="payment_edit"),
     path("payment/view/<int:id>/", views.payment_detail, name="payment_detail"),
     path("payment/del/", views.PaymentDeleteView.as_view(), name="payment_del"),
     # 付款统计

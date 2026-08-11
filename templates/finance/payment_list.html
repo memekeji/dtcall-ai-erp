@@ -75,6 +75,7 @@
 <script src="{% static 'layui/layui.js' %}"></script>
 <script type="text/html" id="paymentToolBar">
     <a class="layui-btn layui-btn-xs" lay-event="view">详情</a>
+    <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
     <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
 </script>
 <script>
@@ -149,7 +150,7 @@
                     { field: "payment_date", title: "付款日期", width: 170, align: "center" },
                     { field: "remark", title: "备注", minWidth: 180 },
                     { field: "create_time", title: "创建时间", width: 160, align: "center", templet: d => d.create_time || "-" },
-                    { title: "操作", width: 120, toolbar: "#paymentToolBar", fixed: "right" }
+                    { title: "操作", width: 180, toolbar: "#paymentToolBar", fixed: "right" }
                 ]],
                 page: resetPage ? { curr: 1 } : true,
                 done: function (res) {
@@ -179,6 +180,8 @@
             const data = obj.data;
             if (obj.event === "view") {
                 openDrawer("/payment/view/" + data.id + "/", "付款详情");
+            } else if (obj.event === "edit") {
+                openDrawer("/payment/edit/" + data.id + "/", "编辑付款", () => reloadTable());
             } else if (obj.event === "delete") {
                 layer.confirm("确定删除这条付款记录吗？", function (index) {
                     $.ajax({

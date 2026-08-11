@@ -226,7 +226,10 @@ layui.use(["form", "upload", "layer"], function () {
 
     upload.render({
         elem: "#uploadArea",
-        url: "/upload/",
+        url: "/disk/upload/",
+        headers: {
+            "X-CSRFToken": $('input[name="csrfmiddlewaretoken"]').val()
+        },
         multiple: true,
         drag: true,
         accept: "file",
@@ -246,7 +249,7 @@ layui.use(["form", "upload", "layer"], function () {
         },
         error: function () {
             layer.closeAll("loading");
-            layer.msg("附件上传异常", { icon: 2 });
+            layer.msg("附件上传请求失败，请检查网络或重新登录后再试", { icon: 2 });
         }
     });
 
