@@ -27,6 +27,9 @@ func (h Handler) registerDocuments(m *http.ServeMux) {
 }
 
 func (h Handler) invoiceList(w http.ResponseWriter, r *http.Request) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	items, count, err := h.documents.ListInvoices(r.Context(), strings.TrimSpace(r.URL.Query().Get("keywords")))
 	if err != nil {
 		out(w, map[string]any{"code": 1, "msg": "发票加载失败", "data": []Invoice{}})
@@ -35,6 +38,9 @@ func (h Handler) invoiceList(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0, "count": count, "data": items})
 }
 func (h Handler) invoiceSave(w http.ResponseWriter, r *http.Request) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	input, message := invoiceInput(r)
 	if message != "" {
 		out(w, map[string]any{"code": 1, "msg": message})
@@ -61,6 +67,9 @@ func (h Handler) invoiceDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) incomeList(w http.ResponseWriter, r *http.Request) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	items, count, err := h.documents.ListIncomes(r.Context(), strings.TrimSpace(r.URL.Query().Get("keywords")))
 	if err != nil {
 		out(w, map[string]any{"code": 1, "msg": "回款加载失败", "data": []Income{}})
@@ -69,6 +78,9 @@ func (h Handler) incomeList(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0, "count": count, "data": items})
 }
 func (h Handler) incomeCreate(w http.ResponseWriter, r *http.Request) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	input, message := incomeInput(r)
 	if message != "" {
 		out(w, map[string]any{"code": 1, "msg": message})
@@ -86,6 +98,9 @@ func (h Handler) incomeDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) paymentList(w http.ResponseWriter, r *http.Request) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	items, count, err := h.documents.ListPayments(r.Context(), strings.TrimSpace(r.URL.Query().Get("keywords")))
 	if err != nil {
 		out(w, map[string]any{"code": 1, "msg": "付款加载失败", "data": []Payment{}})
@@ -94,6 +109,9 @@ func (h Handler) paymentList(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0, "count": count, "data": items})
 }
 func (h Handler) paymentCreate(w http.ResponseWriter, r *http.Request) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	input, message := paymentInput(r)
 	if message != "" {
 		out(w, map[string]any{"code": 1, "msg": message})
@@ -111,6 +129,9 @@ func (h Handler) paymentDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) documentDelete(w http.ResponseWriter, r *http.Request, deleteFn func(context.Context, int64) error, noun string) {
+	if !h.documentLoggedIn(w, r) {
+		return
+	}
 	rawID := r.PathValue("id")
 	if rawID == "" {
 		rawID = r.FormValue("id")
@@ -121,6 +142,14 @@ func (h Handler) documentDelete(w http.ResponseWriter, r *http.Request, deleteFn
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "删除成功"})
+}
+
+func (h Handler) documentLoggedIn(w http.ResponseWriter, r *http.Request) bool {
+	if _, ok := h.uid(r); ok {
+		return true
+	}
+	out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+	return false
 }
 
 func invoiceInput(r *http.Request) (InvoiceInput, string) {

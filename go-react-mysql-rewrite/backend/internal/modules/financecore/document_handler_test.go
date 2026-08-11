@@ -137,3 +137,29 @@ func TestFinanceDocumentLegacyListAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestFinanceDocumentsRequireLogin(t *testing.T) {
+	store := &documentFakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	for _, item := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{method: http.MethodGet, path: "/finance/invoice/datalist/"},
+		{method: http.MethodPost, path: "/finance/invoice/add/", body: "code=FP-001&amount=10&invoice_title=%E5%AE%A2%E6%88%B7&invoice_type=2"},
+		{method: http.MethodPost, path: "/finance/income/add/", body: "invoice_id=1&amount=10&income_date=2026-08-10"},
+		{method: http.MethodPost, path: "/finance/payment/add/", body: "amount=10&payment_date=2026-08-10"},
+	} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(item.method, item.path, strings.NewReader(item.body))
+		if item.body != "" {
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		mux.ServeHTTP(response, request)
+		if !strings.Contains(response.Body.String(), `"code":401`) {
+			t.Fatalf("expected login rejection for %s %s: %d %s", item.method, item.path, response.Code, response.Body.String())
+		}
+	}
+}
