@@ -38,7 +38,7 @@ func (f *fakeStore) Action(context.Context, int64, string, int64) (Campaign, err
 
 func TestHandlerServesCredentialCampaignAndActionEndpoints(t *testing.T) {
 	mux := http.NewServeMux()
-	NewHandler(&fakeStore{campaign: Campaign{ID: 1, Name: "夏季活动", Status: CampaignApproved}}).Register(mux)
+	NewHandler(&fakeStore{campaign: Campaign{ID: 1, Name: "夏季活动", Status: CampaignApproved}}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	for _, item := range []struct{ method, path, body string }{
 		{http.MethodGet, "/marketing/api/dashboard/", ""},
 		{http.MethodPost, "/marketing/api/credentials/", `{"name":"SMTP","channel":"email","provider":"smtp","payload":{"password":"secret"}}`},
@@ -55,6 +55,18 @@ func TestHandlerServesCredentialCampaignAndActionEndpoints(t *testing.T) {
 		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"code":0`) {
 			t.Fatalf("%s %s: %d %s", item.method, item.path, r.Code, r.Body.String())
 		}
+	}
+}
+
+func TestHandlerRejectsMarketingWritesWithoutLogin(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/marketing/api/campaigns/", strings.NewReader(`{"name":"夏季活动","objective":"新品触达","steps":[{"key":"email","position":1,"channel":"email","template_body":"您好"}]}`))
+	request.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"code":401`) {
+		t.Fatalf("unexpected unauthenticated response: %d %s", response.Code, response.Body.String())
 	}
 }
 

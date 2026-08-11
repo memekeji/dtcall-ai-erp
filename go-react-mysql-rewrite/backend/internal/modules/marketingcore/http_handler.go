@@ -53,12 +53,16 @@ func (h Handler) credentials(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "", data)
 }
 func (h Handler) createCredential(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireActor(w, r)
+	if !ok {
+		return
+	}
 	var input CredentialInput
 	if json.NewDecoder(r.Body).Decode(&input) != nil || !ValidCredentialInput(input) {
 		reply(w, 1, "渠道配置无效", nil)
 		return
 	}
-	data, err := h.store.CreateCredential(r.Context(), input, h.actor(r))
+	data, err := h.store.CreateCredential(r.Context(), input, actor)
 	if err != nil {
 		reply(w, 1, err.Error(), nil)
 		return
@@ -66,6 +70,9 @@ func (h Handler) createCredential(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "渠道配置已加密保存", data)
 }
 func (h Handler) validateCredential(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireActor(w, r); !ok {
+		return
+	}
 	id, ok := idFrom(r)
 	if !ok {
 		reply(w, 1, "渠道配置不存在", nil)
@@ -79,6 +86,9 @@ func (h Handler) validateCredential(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "渠道验证完成", data)
 }
 func (h Handler) testSend(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireActor(w, r); !ok {
+		return
+	}
 	id, ok := idFrom(r)
 	var input TestSendInput
 	if !ok || json.NewDecoder(r.Body).Decode(&input) != nil || strings.TrimSpace(input.Recipient) == "" {
@@ -101,12 +111,16 @@ func (h Handler) campaigns(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "", data)
 }
 func (h Handler) createCampaign(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireActor(w, r)
+	if !ok {
+		return
+	}
 	var input CampaignInput
 	if json.NewDecoder(r.Body).Decode(&input) != nil || !ValidCampaignInput(input) {
 		reply(w, 1, "活动配置无效", nil)
 		return
 	}
-	data, err := h.store.CreateCampaign(r.Context(), input, h.actor(r))
+	data, err := h.store.CreateCampaign(r.Context(), input, actor)
 	if err != nil {
 		reply(w, 1, err.Error(), nil)
 		return
@@ -114,6 +128,10 @@ func (h Handler) createCampaign(w http.ResponseWriter, r *http.Request) {
 	reply(w, 0, "活动已创建", data)
 }
 func (h Handler) action(w http.ResponseWriter, r *http.Request) {
+	actor, authorized := h.requireActor(w, r)
+	if !authorized {
+		return
+	}
 	id, ok := idFrom(r)
 	var body struct {
 		Action string `json:"action"`
@@ -122,7 +140,7 @@ func (h Handler) action(w http.ResponseWriter, r *http.Request) {
 		reply(w, 1, "活动操作无效", nil)
 		return
 	}
-	data, err := h.store.Action(r.Context(), id, strings.TrimSpace(body.Action), h.actor(r))
+	data, err := h.store.Action(r.Context(), id, strings.TrimSpace(body.Action), actor)
 	if err != nil {
 		reply(w, 1, err.Error(), nil)
 		return
@@ -138,6 +156,16 @@ func (h Handler) actor(r *http.Request) int64 {
 		return 0
 	}
 	return id
+}
+
+func (h Handler) requireActor(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	actor := h.actor(r)
+	if actor > 0 {
+		return actor, true
+	}
+	w.WriteHeader(http.StatusUnauthorized)
+	reply(w, 401, "登录已过期", nil)
+	return 0, false
 }
 func idFrom(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
