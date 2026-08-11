@@ -1,7 +1,9 @@
-function openRightPopup(title, url, onClose) {
+function openRightPopup(title, url, onClose, options) {
     if (!url) {
         return;
     }
+
+    options = options || {};
 
     layui.use(['layer', 'table'], function () {
         var layer = layui.layer;
@@ -16,7 +18,7 @@ function openRightPopup(title, url, onClose) {
                 shadeClose: false,
                 shade: 0.3,
                 maxmin: true,
-                area: ['80%', '100%'],
+                area: [options.width || '80%', options.height || '100%'],
                 offset: 'r',
                 anim: 2,
                 content: popupUrl,
@@ -25,7 +27,7 @@ function openRightPopup(title, url, onClose) {
                         layero.css({
                             'right': '0',
                             'top': '0',
-                            'height': '100%'
+                            'height': options.height || '100%'
                         });
                     }
                 },
@@ -34,6 +36,8 @@ function openRightPopup(title, url, onClose) {
         };
 
         openPopup(layer, title || '详情', url, {
+            width: options.width,
+            height: options.height,
             onClose: function() {
                 if (typeof onClose === 'function') {
                     onClose();

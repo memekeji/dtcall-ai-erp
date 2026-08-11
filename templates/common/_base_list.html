@@ -105,14 +105,19 @@ layui.use(['table', 'form', 'layer', 'jquery'], function() {
         table.reload('dataTable');
     };
 
+    function getRightPopupOptions(onClose) {
+        var options = {onClose: onClose};
+        {% block right_popup_options %}
+        {% endblock %}
+        return options;
+    }
+
     window.addItem = function() {
         if (!API_URLS.add) {
             layer.msg('新增功能未配置');
             return;
         }
-        openRightPopup(layer, '新增', API_URLS.add, {
-            onClose: refreshTable
-        });
+        openRightPopup(layer, '新增', API_URLS.add, getRightPopupOptions(refreshTable));
     };
 
     window.editItem = function(id) {
@@ -121,9 +126,7 @@ layui.use(['table', 'form', 'layer', 'jquery'], function() {
             layer.msg('编辑功能未配置');
             return;
         }
-        openRightPopup(layer, '编辑', editUrl, {
-            onClose: refreshTable
-        });
+        openRightPopup(layer, '编辑', editUrl, getRightPopupOptions(refreshTable));
     };
 
     window.deleteItem = function(id) {

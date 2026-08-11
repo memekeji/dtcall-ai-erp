@@ -1507,6 +1507,26 @@ class CustomerCustomFieldFormViewTests(TestCase):
                 self.assertIn('parent.layer.getFrameIndex', content)
                 self.assertIn('parent.layer.close', content)
 
+    def test_custom_field_forms_render_responsive_popup_layout(self):
+        form_urls = [
+            reverse('customer:customer_field_form'),
+            reverse('customer:follow_field_form'),
+            reverse('customer:order_field_form'),
+        ]
+
+        for url in form_urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                content = response.content.decode()
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('/static/css/field-config-form.css', content)
+                self.assertIn('field-config-form', content)
+                self.assertIn('field-config-form__actions', content)
+                action_start = content.index('field-config-form__actions')
+                submit_start = content.index('<button class="layui-btn" type="submit">保存</button>')
+                self.assertNotIn('<label', content[action_start:submit_start])
+
     def test_custom_field_lists_open_create_and_edit_in_right_popup(self):
         response = self.client.get(reverse('customer:customer_field_list'))
         self.assertRedirects(
@@ -3029,3 +3049,39 @@ class CustomerFieldManagementViewTests(TestCase):
                     ).status_code,
                     200,
                 )
+
+    def test_field_list_popups_use_viewport_sized_layout(self):
+        list_templates = (
+            ('customer:customer_field_list', 'customer/customer_field_list.html'),
+            ('customer:follow_field_list', 'customer/follow_field_list.html'),
+            ('customer:order_field_list', 'customer/order_field_list.html'),
+        )
+
+        for url_name, template_name in list_templates:
+            with self.subTest(url_name=url_name):
+                response = self.client.get(
+                    reverse(url_name),
+                    {'_field_management_embedded': '1'},
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, template_name)
+
+        customer_list_template = get_template('customer/customer_field_list.html')
+        customer_list_source = customer_list_template.origin.loader.get_contents(
+            customer_list_template.origin,
+        )
+        customer_base_template = get_template('customer/_base_list.html')
+        customer_base_source = customer_base_template.origin.loader.get_contents(
+            customer_base_template.origin,
+        )
+        common_base_template = get_template('common/_base_list.html')
+        common_base_source = common_base_template.origin.loader.get_contents(
+            common_base_template.origin,
+        )
+
+        self.assertIn("width: 'calc(100vw - 24px)'", customer_list_source)
+        self.assertIn("height: 'calc(100vh - 24px)'", customer_list_source)
+        self.assertIn("options.width = 'calc(100vw - 24px)'", customer_base_source)
+        self.assertIn("options.height = 'calc(100vh - 24px)'", customer_base_source)
+        self.assertIn('getRightPopupOptions(refreshTable)', common_base_source)

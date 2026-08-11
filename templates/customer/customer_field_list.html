@@ -62,6 +62,9 @@
         window.openCustomerFieldForm = function(title, url) {
             openRightPopup(title, url, function() {
                 table.reload('fieldTable');
+            }, {
+                width: 'calc(100vw - 24px)',
+                height: 'calc(100vh - 24px)'
             });
         };
         
