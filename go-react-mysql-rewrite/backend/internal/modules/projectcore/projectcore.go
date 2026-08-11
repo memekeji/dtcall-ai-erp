@@ -60,11 +60,13 @@ type Store interface {
 	UpdateStep(context.Context, int64, int64, StepInput) (ProjectStep, error)
 	DeleteStep(context.Context, int64, int64) error
 	ListDocuments(context.Context, int64, int64) ([]ProjectDocument, error)
+	ListDocumentDatalist(context.Context, int64, DocumentFilter) ([]ProjectDocument, int, error)
 	CreateDocument(context.Context, int64, int64, DocumentInput) (ProjectDocument, error)
 	UpdateDocument(context.Context, int64, int64, DocumentInput) (ProjectDocument, error)
 	DeleteDocument(context.Context, int64, int64) error
 	GetDocument(context.Context, int64, int64) (ProjectDocument, error)
 	GetDocumentByID(context.Context, int64) (ProjectDocument, error)
+	GetMemberHours(context.Context, int64, int64) (MemberHoursReport, error)
 }
 
 type Member struct {
@@ -98,19 +100,38 @@ type StepInput struct {
 	Progress    int    `json:"progress"`
 }
 type ProjectDocument struct {
-	ID         int64  `json:"id"`
-	ProjectID  int64  `json:"project_id"`
-	Title      string `json:"title"`
-	Content    string `json:"content"`
-	FilePath   string `json:"file_path"`
-	CreatorID  int64  `json:"creator_id"`
-	CreateTime string `json:"create_time"`
-	UpdateTime string `json:"update_time"`
+	ID          int64  `json:"id"`
+	ProjectID   int64  `json:"project_id"`
+	Title       string `json:"title"`
+	Content     string `json:"content"`
+	FilePath    string `json:"file_path"`
+	CreatorID   int64  `json:"creator_id"`
+	CreateTime  string `json:"create_time"`
+	UpdateTime  string `json:"update_time"`
+	ProjectName string `json:"project_name"`
+	CreatorName string `json:"creator_name"`
 }
 type DocumentInput struct {
 	Title    string `json:"title"`
 	Content  string `json:"content"`
 	FilePath string `json:"file_path"`
+}
+type DocumentFilter struct {
+	ProjectID   int64
+	Search      string
+	Page, Limit int
+}
+type MemberHours struct {
+	ID             int64   `json:"id"`
+	Username       string  `json:"username"`
+	TotalHours     float64 `json:"total_hours"`
+	CompletedTasks int     `json:"completed_tasks"`
+	TotalTasks     int     `json:"total_tasks"`
+}
+type MemberHoursReport struct {
+	MemberHours []MemberHours `json:"member_hours"`
+	ProjectID   int64         `json:"project_id"`
+	ProjectName string        `json:"project_name"`
 }
 
 type CurrentUser func(*http.Request) (int64, bool)

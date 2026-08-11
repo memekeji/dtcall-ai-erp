@@ -22,15 +22,28 @@ var projectOnlyOfficeExtensions = map[string]bool{".doc": true, ".docx": true, "
 func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
 	h.handle(mux, "GET /project/detail/{id}/", "project.view_project", h.detail)
-	h.handle(mux, "GET /project/api/{projectID}/steps/", "project.view_project", h.listSteps)
-	h.handle(mux, "POST /project/api/{projectID}/steps/", "project.change_project", h.createStep)
-	h.handle(mux, "PUT /project/api/steps/{id}/", "project.change_project", h.updateStep)
-	h.handle(mux, "DELETE /project/api/steps/{id}/", "project.change_project", h.deleteStep)
-	h.handle(mux, "GET /project/api/{projectID}/documents/", "project.view_project", h.listDocuments)
-	h.handle(mux, "POST /project/api/{projectID}/documents/", "project.change_project", h.createDocument)
-	h.handle(mux, "PUT /project/api/documents/{id}/", "project.change_project", h.updateDocument)
-	h.handle(mux, "DELETE /project/api/documents/{id}/", "project.change_project", h.deleteDocument)
+	h.handle(mux, "GET /project/api/{path...}", "project.view_project", h.apiGet)
+	h.handle(mux, "POST /project/api/{path...}", "project.change_project", h.apiPost)
+	h.handle(mux, "PUT /project/api/{path...}", "project.change_project", h.apiPut)
+	h.handle(mux, "DELETE /project/api/{path...}", "project.change_project", h.apiDelete)
 	h.handle(mux, "POST /project/document/upload/", "project.change_project", h.uploadDocument)
+	h.handle(mux, "GET /project/document/", "project.view_project", h.legacyDocumentList)
+	h.handle(mux, "GET /project/document/datalist/", "project.view_project", h.legacyDocumentList)
+	h.handle(mux, "GET /project/document/add/", "project.change_project", h.legacyDocumentAddForm)
+	h.handle(mux, "POST /project/document/add/", "project.change_project", h.legacyCreateDocument)
+	h.handle(mux, "GET /project/document/edit/{id}/", "project.change_project", h.legacyDocumentDetail)
+	h.handle(mux, "POST /project/document/edit/{id}/", "project.change_project", h.legacyUpdateDocument)
+	h.handle(mux, "POST /project/document/delete/{id}/", "project.change_project", h.legacyDeleteDocument)
+	h.handle(mux, "GET /project/document/detail/{id}/", "project.view_project", h.legacyDocumentDetail)
+	h.handle(mux, "POST /adm/project/document/add/", "project.change_project", h.legacyCreateDocument)
+	h.handle(mux, "GET /adm/project/document/", "project.view_project", h.legacyDocumentList)
+	h.handle(mux, "GET /adm/project/document/datalist/", "project.view_project", h.legacyDocumentList)
+	h.handle(mux, "GET /adm/project/document/add/", "project.change_project", h.legacyDocumentAddForm)
+	h.handle(mux, "GET /adm/project/document/edit/{id}/", "project.change_project", h.legacyDocumentDetail)
+	h.handle(mux, "POST /adm/project/document/edit/{id}/", "project.change_project", h.legacyUpdateDocument)
+	h.handle(mux, "POST /adm/project/document/delete/{id}/", "project.change_project", h.legacyDeleteDocument)
+	h.handle(mux, "GET /adm/project/document/detail/{id}/", "project.view_project", h.legacyDocumentDetail)
+	h.handle(mux, "POST /adm/project/document/upload/", "project.change_project", h.uploadDocument)
 	h.handle(mux, "GET /project/document/onlyoffice/config/{id}/", "project.view_project", h.onlyOfficeConfig)
 	h.handle(mux, "GET /project/document/onlyoffice/{id}/", "project.view_project", h.onlyOfficeEditor)
 	mux.HandleFunc("GET /project/document/onlyoffice/temp/config/", h.onlyOfficeTempConfig)
@@ -405,6 +418,60 @@ func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"project": item, "members": members}})
 }
 
+func apiPathParts(r *http.Request) []string {
+	path := strings.Trim(r.PathValue("path"), "/")
+	if path == "" {
+		return nil
+	}
+	return strings.Split(path, "/")
+}
+func (h Handler) apiGet(w http.ResponseWriter, r *http.Request) {
+	parts := apiPathParts(r)
+	switch {
+	case len(parts) == 2 && parts[1] == "steps":
+		h.listSteps(w, r)
+	case len(parts) == 2 && parts[1] == "documents":
+		h.listDocuments(w, r)
+	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "member_hours":
+		h.memberHours(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+func (h Handler) apiPost(w http.ResponseWriter, r *http.Request) {
+	parts := apiPathParts(r)
+	switch {
+	case len(parts) == 2 && parts[1] == "steps":
+		h.createStep(w, r)
+	case len(parts) == 2 && parts[1] == "documents":
+		h.createDocument(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+func (h Handler) apiPut(w http.ResponseWriter, r *http.Request) {
+	parts := apiPathParts(r)
+	switch {
+	case len(parts) == 2 && parts[0] == "steps":
+		h.updateStep(w, r)
+	case len(parts) == 2 && parts[0] == "documents":
+		h.updateDocument(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+func (h Handler) apiDelete(w http.ResponseWriter, r *http.Request) {
+	parts := apiPathParts(r)
+	switch {
+	case len(parts) == 2 && parts[0] == "steps":
+		h.deleteStep(w, r)
+	case len(parts) == 2 && parts[0] == "documents":
+		h.deleteDocument(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
 func (h Handler) listSteps(w http.ResponseWriter, r *http.Request) {
 	userID, projectID, ok := h.resourceIDs(r, "projectID")
 	if !ok {
@@ -467,6 +534,19 @@ func (h Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
 	}
 	out(w, map[string]any{"code": 0, "data": items})
 }
+func (h Handler) memberHours(w http.ResponseWriter, r *http.Request) {
+	userID, projectID, ok := h.resourceIDs(r, "projectID")
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	report, err := h.store.GetMemberHours(r.Context(), userID, projectID)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "项目不存在或无访问权限"})
+		return
+	}
+	out(w, report)
+}
 func (h Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 	userID, projectID, ok := h.resourceIDs(r, "projectID")
 	var input DocumentInput
@@ -503,12 +583,132 @@ func (h Handler) deleteDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	out(w, map[string]any{"code": 0, "msg": "项目文档已删除"})
 }
+func (h Handler) legacyCreateDocument(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	input, projectID, message := documentFormInput(r)
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	if message != "" {
+		out(w, map[string]any{"code": 1, "msg": message})
+		return
+	}
+	item, err := h.store.CreateDocument(r.Context(), userID, projectID, input)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "文档创建失败"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "文档创建成功", "data": map[string]any{"id": item.ID}})
+}
+func (h Handler) legacyDocumentList(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期", "count": 0, "data": []ProjectDocument{}})
+		return
+	}
+	filter := DocumentFilter{ProjectID: idQuery(r, "project_id"), Search: strings.TrimSpace(r.URL.Query().Get("keywords")), Page: positiveQuery(r, "page", 1), Limit: positiveQuery(r, "limit", 20)}
+	if filter.Limit > 100 {
+		filter.Limit = 100
+	}
+	items, count, err := h.store.ListDocumentDatalist(r.Context(), userID, filter)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "获取项目文档失败", "count": 0, "data": []ProjectDocument{}})
+		return
+	}
+	if items == nil {
+		items = []ProjectDocument{}
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "count": count, "data": items})
+}
+func (h Handler) legacyDocumentAddForm(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.user(r); !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "data": map[string]any{"selected_project_id": idQuery(r, "project_id")}})
+}
+func (h Handler) legacyUpdateDocument(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	input, _, message := documentFormInput(r)
+	if !ok || message != "" {
+		out(w, map[string]any{"code": 1, "msg": "文档参数无效"})
+		return
+	}
+	if input.FilePath == "" {
+		document, err := h.store.GetDocument(r.Context(), userID, id)
+		if err != nil {
+			out(w, map[string]any{"code": 1, "msg": "没有权限编辑此文档"})
+			return
+		}
+		input.FilePath = document.FilePath
+	}
+	if _, err := h.store.UpdateDocument(r.Context(), userID, id, input); err != nil {
+		out(w, map[string]any{"code": 1, "msg": "没有权限编辑此文档"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "文档更新成功"})
+}
+func (h Handler) legacyDeleteDocument(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	if !ok || h.store.DeleteDocument(r.Context(), userID, id) != nil {
+		out(w, map[string]any{"code": 1, "msg": "没有权限删除此文档"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "文档删除成功"})
+}
+func (h Handler) legacyDocumentDetail(w http.ResponseWriter, r *http.Request) {
+	userID, id, ok := h.resourceIDs(r, "id")
+	if !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	document, err := h.store.GetDocument(r.Context(), userID, id)
+	if err != nil {
+		out(w, map[string]any{"code": 1, "msg": "没有权限查看此文档"})
+		return
+	}
+	out(w, map[string]any{"code": 0, "msg": "success", "data": document})
+}
+func documentFormInput(r *http.Request) (DocumentInput, int64, string) {
+	if err := r.ParseForm(); err != nil {
+		return DocumentInput{}, 0, "文档参数无效"
+	}
+	input := DocumentInput{Title: strings.TrimSpace(r.FormValue("title")), Content: strings.TrimSpace(r.FormValue("content")), FilePath: strings.TrimSpace(r.FormValue("file_path"))}
+	projectID := formID(r, "project_id")
+	if input.Title == "" {
+		return DocumentInput{}, 0, "文档标题不能为空"
+	}
+	if projectID < 1 {
+		return DocumentInput{}, 0, "请选择所属项目"
+	}
+	if len(input.Title) > 255 || len(input.FilePath) > 500 {
+		return DocumentInput{}, 0, "文档参数无效"
+	}
+	return input, projectID, ""
+}
 func (h Handler) resourceIDs(r *http.Request, name string) (int64, int64, bool) {
 	userID, ok := h.user(r)
 	if !ok {
 		return 0, 0, false
 	}
-	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	value := r.PathValue(name)
+	if value == "" && strings.HasPrefix(r.URL.Path, "/project/api/") {
+		parts := apiPathParts(r)
+		switch name {
+		case "projectID":
+			if len(parts) > 1 && parts[0] == "projects" {
+				value = parts[1]
+			} else if len(parts) > 0 {
+				value = parts[0]
+			}
+		case "id":
+			if len(parts) == 2 && (parts[0] == "steps" || parts[0] == "documents") {
+				value = parts[1]
+			}
+		}
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
 	return userID, id, err == nil && id > 0
 }
 func (h Handler) mutate(w http.ResponseWriter, r *http.Request) {

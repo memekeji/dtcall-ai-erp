@@ -327,6 +327,44 @@ func scanDocument(row interface{ Scan(...any) error }) (ProjectDocument, error) 
 
 const documentSelect = "SELECT id,project_id,title,content,file_path,COALESCE(creator_id,0),DATE_FORMAT(create_time,'%Y-%m-%d %H:%i'),DATE_FORMAT(update_time,'%Y-%m-%d %H:%i') FROM project_document"
 
+const documentDatalistSelect = "SELECT pd.id,pd.project_id,pd.title,pd.content,pd.file_path,COALESCE(pd.creator_id,0),DATE_FORMAT(pd.create_time,'%Y-%m-%d %H:%i'),DATE_FORMAT(pd.update_time,'%Y-%m-%d %H:%i'),p.name,COALESCE(NULLIF(creator.name,''),creator.username,'') FROM project_document pd JOIN project p ON p.id=pd.project_id LEFT JOIN mimu_admin creator ON creator.id=pd.creator_id"
+
+func documentScope(userID int64, filter DocumentFilter) (string, []any) {
+	where, args := " WHERE pd.delete_time IS NULL AND (pd.creator_id=? OR p.creator_id=? OR p.manager_id=? OR EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id=p.id AND pm.user_id=?) OR EXISTS (SELECT 1 FROM mimu_admin scope_member WHERE scope_member.id=? AND scope_member.did=p.department_id))", []any{userID, userID, userID, userID, userID}
+	if filter.ProjectID > 0 {
+		where += " AND pd.project_id=?"
+		args = append(args, filter.ProjectID)
+	}
+	if filter.Search != "" {
+		value := "%" + filter.Search + "%"
+		where += " AND (pd.title LIKE ? OR pd.content LIKE ?)"
+		args = append(args, value, value)
+	}
+	return where, args
+}
+func (s MySQLStore) ListDocumentDatalist(ctx context.Context, userID int64, filter DocumentFilter) ([]ProjectDocument, int, error) {
+	where, args := documentScope(userID, filter)
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM project_document pd JOIN project p ON p.id=pd.project_id"+where, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, filter.Limit, (filter.Page-1)*filter.Limit)
+	rows, err := s.db.QueryContext(ctx, documentDatalistSelect+where+" ORDER BY pd.create_time DESC,pd.id DESC LIMIT ? OFFSET ?", args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []ProjectDocument{}
+	for rows.Next() {
+		var item ProjectDocument
+		if err := rows.Scan(&item.ID, &item.ProjectID, &item.Title, &item.Content, &item.FilePath, &item.CreatorID, &item.CreateTime, &item.UpdateTime, &item.ProjectName, &item.CreatorName); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	return items, count, rows.Err()
+}
+
 func (s MySQLStore) ListDocuments(ctx context.Context, userID, projectID int64) ([]ProjectDocument, error) {
 	allowed, err := s.readableProject(ctx, userID, projectID)
 	if err != nil {
@@ -349,6 +387,36 @@ func (s MySQLStore) ListDocuments(ctx context.Context, userID, projectID int64) 
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+func (s MySQLStore) GetMemberHours(ctx context.Context, userID, projectID int64) (MemberHoursReport, error) {
+	allowed, err := s.readableProject(ctx, userID, projectID)
+	if err != nil {
+		return MemberHoursReport{}, err
+	}
+	if !allowed {
+		return MemberHoursReport{}, sql.ErrNoRows
+	}
+	report := MemberHoursReport{ProjectID: projectID, MemberHours: []MemberHours{}}
+	if err := s.db.QueryRowContext(ctx, "SELECT name FROM project WHERE id=? AND delete_time IS NULL", projectID).Scan(&report.ProjectName); err != nil {
+		return MemberHoursReport{}, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,COALESCE(NULLIF(a.username,''),a.name,''),
+		COALESCE((SELECT SUM(wh.hours) FROM work_hour wh JOIN task work_task ON work_task.id=wh.task_id WHERE wh.user_id=a.id AND work_task.project_id=? AND work_task.delete_time IS NULL),0),
+		(SELECT COUNT(*) FROM task completed_task WHERE completed_task.project_id=? AND completed_task.assignee_id=a.id AND completed_task.status=3 AND completed_task.delete_time IS NULL),
+		(SELECT COUNT(*) FROM task assigned_task WHERE assigned_task.project_id=? AND assigned_task.assignee_id=a.id AND assigned_task.delete_time IS NULL)
+		FROM project_member pm JOIN mimu_admin a ON a.id=pm.user_id WHERE pm.project_id=? ORDER BY 3 DESC,a.id`, projectID, projectID, projectID, projectID)
+	if err != nil {
+		return MemberHoursReport{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item MemberHours
+		if err := rows.Scan(&item.ID, &item.Username, &item.TotalHours, &item.CompletedTasks, &item.TotalTasks); err != nil {
+			return MemberHoursReport{}, err
+		}
+		report.MemberHours = append(report.MemberHours, item)
+	}
+	return report, rows.Err()
 }
 func (s MySQLStore) GetDocument(ctx context.Context, userID, id int64) (ProjectDocument, error) {
 	item, err := scanDocument(s.db.QueryRowContext(ctx, documentSelect+" WHERE id=? AND delete_time IS NULL", id))

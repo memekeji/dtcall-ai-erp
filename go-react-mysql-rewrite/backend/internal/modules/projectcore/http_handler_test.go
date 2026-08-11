@@ -22,6 +22,12 @@ type fakeStore struct {
 	filter            Filter
 	userID, deletedID int64
 	created, updated  Input
+	createdDocument   DocumentInput
+	updatedDocument   DocumentInput
+	documentProjectID int64
+	documentDeletedID int64
+	documents         []ProjectDocument
+	documentFilter    DocumentFilter
 }
 
 func (s *fakeStore) Detail(_ context.Context, userID, id int64) (Project, []Member, error) {
@@ -59,18 +65,31 @@ func (s *fakeStore) DeleteStep(context.Context, int64, int64) error { return nil
 func (s *fakeStore) ListDocuments(context.Context, int64, int64) ([]ProjectDocument, error) {
 	return []ProjectDocument{}, nil
 }
-func (s *fakeStore) CreateDocument(_ context.Context, _ int64, projectID int64, input DocumentInput) (ProjectDocument, error) {
+func (s *fakeStore) ListDocumentDatalist(_ context.Context, userID int64, filter DocumentFilter) ([]ProjectDocument, int, error) {
+	s.userID, s.documentFilter = userID, filter
+	return s.documents, len(s.documents), nil
+}
+func (s *fakeStore) CreateDocument(_ context.Context, userID int64, projectID int64, input DocumentInput) (ProjectDocument, error) {
+	s.userID, s.documentProjectID, s.createdDocument = userID, projectID, input
 	return ProjectDocument{ID: 5, ProjectID: projectID, Title: input.Title}, nil
 }
-func (s *fakeStore) UpdateDocument(_ context.Context, _ int64, id int64, input DocumentInput) (ProjectDocument, error) {
+func (s *fakeStore) UpdateDocument(_ context.Context, userID int64, id int64, input DocumentInput) (ProjectDocument, error) {
+	s.userID, s.documentDeletedID, s.updatedDocument = userID, id, input
 	return ProjectDocument{ID: id, Title: input.Title}, nil
 }
-func (s *fakeStore) DeleteDocument(context.Context, int64, int64) error { return nil }
+func (s *fakeStore) DeleteDocument(_ context.Context, userID, id int64) error {
+	s.userID, s.documentDeletedID = userID, id
+	return nil
+}
 func (s *fakeStore) GetDocument(context.Context, int64, int64) (ProjectDocument, error) {
 	return ProjectDocument{ID: 5, Title: "方案", FilePath: "documents/plan.docx"}, nil
 }
 func (s *fakeStore) GetDocumentByID(context.Context, int64) (ProjectDocument, error) {
 	return ProjectDocument{ID: 5, Title: "方案", FilePath: "documents/plan.docx"}, nil
+}
+func (s *fakeStore) GetMemberHours(_ context.Context, userID, projectID int64) (MemberHoursReport, error) {
+	s.userID = userID
+	return MemberHoursReport{ProjectID: projectID, ProjectName: "华东交付", MemberHours: []MemberHours{{ID: 9, Username: "zhangsan", TotalHours: 12.5, CompletedTasks: 2, TotalTasks: 3}}}, nil
 }
 
 func TestProjectDetailResourcesUseProjectAccessScope(t *testing.T) {
@@ -198,6 +217,126 @@ func TestProjectDocumentUploadRoute(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(payload.Data.FilePath))); err != nil || string(got) != "hello" {
 		t.Fatalf("file not persisted: %v %q", err, got)
+	}
+}
+
+func TestAdminProjectDocumentLegacyCRUDAndUploadRoutes(t *testing.T) {
+	root := t.TempDir()
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true }), WithMediaRoot(root)).Register(mux)
+
+	add := httptest.NewRecorder()
+	addForm := url.Values{"title": {"实施方案"}, "project_id": {"4"}, "content": {"正文"}, "file_path": {"documents/plan.docx"}}
+	addRequest := httptest.NewRequest(http.MethodPost, "/adm/project/document/add/", strings.NewReader(addForm.Encode()))
+	addRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(add, addRequest)
+	if add.Code != http.StatusOK || !strings.Contains(add.Body.String(), "文档创建成功") || store.documentProjectID != 4 || store.createdDocument.Title != "实施方案" || store.userID != 8 {
+		t.Fatalf("unexpected legacy create: %d %s %#v", add.Code, add.Body.String(), store)
+	}
+
+	edit := httptest.NewRecorder()
+	editForm := url.Values{"title": {"更新方案"}, "project_id": {"4"}, "content": {"新版"}, "file_path": {"documents/updated.docx"}}
+	editRequest := httptest.NewRequest(http.MethodPost, "/adm/project/document/edit/5/", strings.NewReader(editForm.Encode()))
+	editRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(edit, editRequest)
+	if edit.Code != http.StatusOK || !strings.Contains(edit.Body.String(), "文档更新成功") || store.documentDeletedID != 5 || store.updatedDocument.Title != "更新方案" {
+		t.Fatalf("unexpected legacy edit: %d %s %#v", edit.Code, edit.Body.String(), store)
+	}
+
+	detail := httptest.NewRecorder()
+	mux.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/adm/project/document/detail/5/", nil))
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), "方案") {
+		t.Fatalf("unexpected legacy detail: %d %s", detail.Code, detail.Body.String())
+	}
+
+	deleted := httptest.NewRecorder()
+	mux.ServeHTTP(deleted, httptest.NewRequest(http.MethodPost, "/adm/project/document/delete/5/", nil))
+	if deleted.Code != http.StatusOK || !strings.Contains(deleted.Body.String(), "文档删除成功") || store.documentDeletedID != 5 {
+		t.Fatalf("unexpected legacy delete: %d %s %#v", deleted.Code, deleted.Body.String(), store)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, _ := mw.CreateFormFile("file", "legacy.docx")
+	_, _ = part.Write([]byte("legacy"))
+	_ = mw.Close()
+	upload := httptest.NewRecorder()
+	uploadRequest := httptest.NewRequest(http.MethodPost, "/adm/project/document/upload/", &body)
+	uploadRequest.Header.Set("Content-Type", mw.FormDataContentType())
+	mux.ServeHTTP(upload, uploadRequest)
+	if upload.Code != http.StatusOK || !strings.Contains(upload.Body.String(), "文件上传成功") {
+		t.Fatalf("unexpected legacy upload: %d %s", upload.Code, upload.Body.String())
+	}
+}
+
+func TestAdminProjectDocumentDatalistUsesDocumentScopeAndFilters(t *testing.T) {
+	store := &fakeStore{documents: []ProjectDocument{{ID: 5, ProjectID: 4, Title: "实施方案", ProjectName: "华东交付", CreatorName: "张三"}}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/adm/project/document/datalist/?project_id=4&keywords=%E6%96%B9%E6%A1%88&page=2&limit=10", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "实施方案") || !strings.Contains(recorder.Body.String(), "华东交付") || store.documentFilter.ProjectID != 4 || store.documentFilter.Search != "方案" || store.documentFilter.Page != 2 || store.documentFilter.Limit != 10 || store.userID != 8 {
+		t.Fatalf("unexpected document datalist: %d %s %#v", recorder.Code, recorder.Body.String(), store)
+	}
+}
+
+func TestProjectDocumentDatalistReturnsArrayWhenEmpty(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/project/document/datalist/", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"data":[]`) {
+		t.Fatalf("unexpected empty document datalist: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestProjectDocumentLegacyRoutesMatchAdminAliases(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	for _, request := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/project/document/datalist/", ""},
+		{http.MethodGet, "/project/document/detail/5/", ""},
+		{http.MethodPost, "/project/document/add/", "title=%E5%AE%9E%E6%96%BD%E6%96%B9%E6%A1%88&project_id=4"},
+		{http.MethodPost, "/project/document/edit/5/", "title=%E6%9B%B4%E6%96%B0%E6%96%B9%E6%A1%88&project_id=4"},
+		{http.MethodPost, "/project/document/delete/5/", ""},
+	} {
+		recorder := httptest.NewRecorder()
+		httpRequest := httptest.NewRequest(request.method, request.path, strings.NewReader(request.body))
+		httpRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(recorder, httpRequest)
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
+			t.Fatalf("%s %s: %d %s", request.method, request.path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestProjectDocumentLegacyFormGetRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	for _, request := range []struct{ path, expected string }{
+		{"/project/document/add/?project_id=4", `"selected_project_id":4`},
+		{"/project/document/edit/5/", `"title":"方案"`},
+		{"/adm/project/document/add/?project_id=4", `"selected_project_id":4`},
+		{"/adm/project/document/edit/5/", `"title":"方案"`},
+	} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, request.path, nil))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) || !strings.Contains(recorder.Body.String(), request.expected) {
+			t.Fatalf("%s: %d %s", request.path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestProjectMemberHoursActionRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/project/api/projects/4/member_hours/", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"project_id":4`) || !strings.Contains(recorder.Body.String(), `"member_hours"`) {
+		t.Fatalf("unexpected member-hours response: %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 
