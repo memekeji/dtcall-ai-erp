@@ -1468,9 +1468,12 @@ def version_info_api(request):
 @require_http_methods(['POST'])
 def update_backup_api(request):
     """Create a pre-update database backup."""
+    from apps.system.update_agent import dispatch_update_action
     from apps.system.version_service import backup_database
     try:
-        result = backup_database()
+        result = dispatch_update_action('backup')
+        if result is None:
+            result = backup_database()
         return JsonResponse(result, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('backup_database failed: %s', e)
@@ -1487,6 +1490,7 @@ def update_execute_api(request):
         target_version: str or null (null = latest)
     """
     import json as _json
+    from apps.system.update_agent import dispatch_update_action
     from apps.system.version_service import perform_update
 
     target = None
@@ -1497,7 +1501,9 @@ def update_execute_api(request):
         pass
 
     try:
-        result = perform_update(target_version=target)
+        result = dispatch_update_action('online-update', {'target_version': target})
+        if result is None:
+            result = perform_update(target_version=target)
         status_code = 200 if result.get('success') else 500
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
@@ -1516,6 +1522,7 @@ def update_import_package_api(request):
     uploaded_from = None
 
     try:
+        from apps.system.update_agent import dispatch_update_action
         from apps.system.version_service import perform_offline_import, save_uploaded_package
     except Exception as e:
         logger.exception('offline update service import failed')
@@ -1542,7 +1549,9 @@ def update_import_package_api(request):
         return JsonResponse({'success': False, 'error': '缺少 zip_path 参数或 package 上传文件'}, status=400)
 
     try:
-        result = perform_offline_import(zip_path)
+        result = dispatch_update_action('offline-import', {'zip_path': zip_path})
+        if result is None:
+            result = perform_offline_import(zip_path)
         if uploaded_from:
             result['uploaded_from'] = uploaded_from
         status_code = 200 if result.get('success') else 500
@@ -1557,9 +1566,12 @@ def update_import_package_api(request):
 @require_http_methods(['POST'])
 def update_rollback_api(request):
     """Rollback to the version saved before the last update."""
+    from apps.system.update_agent import dispatch_update_action
     from apps.system.version_service import perform_rollback
     try:
-        result = perform_rollback()
+        result = dispatch_update_action('rollback')
+        if result is None:
+            result = perform_rollback()
         status_code = 200 if result.get('success') else 500
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:

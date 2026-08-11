@@ -1,0 +1,76 @@
+import tempfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from django.test import SimpleTestCase, override_settings
+
+
+class UpdateAgentTests(SimpleTestCase):
+    @override_settings(SECRET_KEY='test-update-agent-secret')
+    @patch.dict('os.environ', {'DTCALL_UPDATE_AGENT_URL': 'http://update-agent:9010'}, clear=False)
+    @patch('apps.system.update_agent.requests.post')
+    def test_dispatches_offline_import_to_internal_agent(self, mock_post):
+        from apps.system.update_agent import dispatch_update_action
+
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {'success': True, 'new_version': '2026.08.11'}
+        mock_post.return_value = response
+
+        result = dispatch_update_action(
+            'offline-import',
+            {'zip_path': '/app/runtime/updater/uploads/dtcall-release.zip'},
+        )
+
+        self.assertTrue(result['success'])
+        mock_post.assert_called_once_with(
+            'http://update-agent:9010/v1/updates/offline-import',
+            json={'zip_path': '/app/runtime/updater/uploads/dtcall-release.zip'},
+            headers={'X-DTCall-Update-Agent-Token': 'test-update-agent-secret'},
+            timeout=900,
+        )
+
+    @patch('apps.system.update_agent.perform_offline_import')
+    def test_agent_executes_offline_import_locally(self, mock_import):
+        from apps.system.update_agent import execute_update_action
+
+        mock_import.return_value = {'success': True, 'new_version': '2026.08.11'}
+        result = execute_update_action(
+            'offline-import',
+            {'zip_path': '/app/runtime/updater/uploads/dtcall-release.zip'},
+        )
+
+        self.assertEqual(result, {'success': True, 'new_version': '2026.08.11'})
+        mock_import.assert_called_once_with('/app/runtime/updater/uploads/dtcall-release.zip')
+
+
+class UpdateComposeCommandTests(SimpleTestCase):
+    @patch.dict('os.environ', {'DTCALL_UPDATE_AGENT_SERVICE': 'update-agent'}, clear=False)
+    @patch('apps.system.update_center_service.subprocess.run')
+    @patch('apps.system.update_center_service.deploy_root')
+    def test_agent_rebuilds_application_services_without_recreating_itself(self, mock_deploy_root, mock_run):
+        from apps.system.update_center_service import run_compose_up
+
+        mock_run.return_value = Mock(returncode=0, stdout='started', stderr='')
+        with tempfile.TemporaryDirectory() as temporary:
+            target_dir = Path(temporary)
+            mock_deploy_root.return_value = target_dir
+            (target_dir / '.env').write_text('DJANGO_SECRET_KEY=test-secret\n', encoding='utf-8')
+            compose_dir = target_dir / 'compose'
+            compose_dir.mkdir()
+            (compose_dir / 'docker-compose.yml').write_text(
+                'services:\n  web:\n    build: ..\n  update-agent:\n    build: ..\n',
+                encoding='utf-8',
+            )
+
+            result = run_compose_up(target_dir=target_dir)
+
+        self.assertTrue(result['success'])
+        command = mock_run.call_args.args[0]
+        self.assertIn('--build', command)
+        self.assertIn('--env-file', command)
+        self.assertIn(str(target_dir / '.env'), command)
+        self.assertIn('--project-name', command)
+        self.assertIn('dtcall', command)
+        self.assertIn('web', command)
+        self.assertNotIn('update-agent', command)

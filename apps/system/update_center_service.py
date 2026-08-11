@@ -12,6 +12,7 @@ from typing import Any, Optional
 from urllib.parse import urlencode
 
 import requests
+import yaml
 from django.conf import settings
 
 logger = logging.getLogger("django")
@@ -438,6 +439,26 @@ def compose_file_for_target(target_dir: str | Path) -> Path:
     return Path(target_dir) / "compose" / "docker-compose.yml"
 
 
+def _compose_service_names(compose_file: Path) -> list[str]:
+    try:
+        payload = yaml.safe_load(compose_file.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    services = payload.get("services") if isinstance(payload, dict) else None
+    return list(services) if isinstance(services, dict) else []
+
+
+def _compose_env_file() -> Optional[Path]:
+    configured = os.environ.get("DTCALL_UPDATE_ENV_FILE", "").strip()
+    candidates = [Path(configured)] if configured else []
+    root = deploy_root()
+    candidates.extend([root / ".env", root / "shared" / "env" / ".env"])
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def run_compose_up(version: Optional[str] = None, root: Optional[Path] = None, target_dir: Optional[str | Path] = None) -> dict[str, Any]:
     if target_dir is not None:
         compose_file = compose_file_for_target(target_dir)
@@ -448,9 +469,24 @@ def run_compose_up(version: Optional[str] = None, root: Optional[Path] = None, t
     if not compose_file.exists():
         return {"success": False, "error": f"docker-compose.yml 不存在: {compose_file}"}
 
+    target_services: list[str] = []
+    update_agent_service = os.environ.get("DTCALL_UPDATE_AGENT_SERVICE", "").strip()
+    if update_agent_service:
+        services = _compose_service_names(compose_file)
+        if not services:
+            return {"success": False, "error": "无法读取 Compose 服务清单，更新代理不会自行重建"}
+        target_services = [service for service in services if service != update_agent_service]
+        if not target_services:
+            return {"success": False, "error": "Compose 中没有可更新的应用服务"}
+
+    project_name = os.environ.get("DTCALL_COMPOSE_PROJECT_NAME", "dtcall").strip() or "dtcall"
+    compose_args = ["--project-name", project_name, "-f", str(compose_file)]
+    env_file = _compose_env_file()
+    if env_file:
+        compose_args = ["--env-file", str(env_file), *compose_args]
     commands = [
-        ["docker", "compose", "-f", str(compose_file), "up", "-d"],
-        ["docker-compose", "-f", str(compose_file), "up", "-d"],
+        ["docker", "compose", *compose_args, "up", "-d", "--build", *target_services],
+        ["docker-compose", *compose_args, "up", "-d", "--build", *target_services],
     ]
     last_error = None
     for cmd in commands:

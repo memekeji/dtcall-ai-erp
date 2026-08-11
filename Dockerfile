@@ -1,3 +1,5 @@
+FROM docker:27-cli AS docker_cli
+
 FROM python:3.11-slim
 
 # 环境变量设置
@@ -14,6 +16,11 @@ RUN apt-get update && apt-get install -y \
     libpq-dev \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
+
+# Only the internal update-agent receives Docker socket access. Keeping the CLI
+# in this image allows that dedicated service to run Docker Compose on the host.
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker_cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 
 RUN groupadd --system dtcall && \
     useradd --system --gid dtcall --create-home --home-dir /home/dtcall dtcall
