@@ -3,6 +3,7 @@ package hrbp
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -264,6 +265,30 @@ func (s MySQLStore) ListExams(ctx context.Context) ([]Exam, error) {
 	}
 	return values, rows.Err()
 }
+func (s MySQLStore) GetExamDetail(ctx context.Context, id int64) (ExamDetail, error) {
+	var x ExamDetail
+	err := s.db.QueryRowContext(ctx, `SELECT e.id,e.title,e.exam_type,e.difficulty,e.description,e.duration_minutes,CAST(e.passing_score AS CHAR),e.is_active,COUNT(ce.id) FROM hrbp_online_exam e LEFT JOIN hrbp_candidate_exam ce ON ce.exam_id=e.id WHERE e.id=? GROUP BY e.id`, id).Scan(&x.ID, &x.Title, &x.ExamType, &x.Difficulty, &x.Description, &x.DurationMinutes, &x.PassingScore, &x.Active, &x.CandidateCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ExamDetail{}, errors.New("考核不存在")
+	}
+	if err != nil {
+		return ExamDetail{}, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,exam_id,COALESCE(bank_group_id,0),question_type,content,options,correct_answer,CAST(score AS CHAR),sort_order,tags FROM hrbp_exam_question WHERE exam_id=? ORDER BY sort_order,id`, id)
+	if err != nil {
+		return ExamDetail{}, err
+	}
+	defer rows.Close()
+	x.Questions = []ExamQuestion{}
+	for rows.Next() {
+		var question ExamQuestion
+		if err = rows.Scan(&question.ID, &question.ExamID, &question.BankGroupID, &question.QuestionType, &question.Content, &question.Options, &question.CorrectAnswer, &question.Score, &question.SortOrder, &question.Tags); err != nil {
+			return ExamDetail{}, err
+		}
+		x.Questions = append(x.Questions, question)
+	}
+	return x, rows.Err()
+}
 func (s MySQLStore) CreateExam(ctx context.Context, in ExamInput, actor int64) (Exam, error) {
 	if in.ExamType == "" {
 		in.ExamType = "technical"
@@ -279,6 +304,201 @@ func (s MySQLStore) CreateExam(ctx context.Context, in ExamInput, actor int64) (
 		return Exam{}, err
 	}
 	return Exam{ID: lastID(r), Title: in.Title, ExamType: in.ExamType, Difficulty: in.Difficulty, Description: in.Description, DurationMinutes: in.DurationMinutes, PassingScore: in.PassingScore, Active: true}, nil
+}
+func (s MySQLStore) UpdateExam(ctx context.Context, id int64, in ExamInput) (ExamDetail, error) {
+	if in.ExamType == "" {
+		in.ExamType = "technical"
+	}
+	if in.Difficulty == "" {
+		in.Difficulty = "medium"
+	}
+	if in.PassingScore == "" {
+		in.PassingScore = "60"
+	}
+	var active any
+	if in.Active != nil {
+		active = *in.Active
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE hrbp_online_exam SET title=?,exam_type=?,difficulty=?,description=?,duration_minutes=?,passing_score=?,is_active=COALESCE(?,is_active) WHERE id=?`, in.Title, in.ExamType, in.Difficulty, in.Description, in.DurationMinutes, in.PassingScore, active, id)
+	if err = changed(result, err); err != nil {
+		return ExamDetail{}, errors.New("考核不存在")
+	}
+	return s.GetExamDetail(ctx, id)
+}
+func (s MySQLStore) ListQuestionBanks(ctx context.Context) ([]QuestionBankGroup, error) {
+	rows, err := s.db.QueryContext(ctx, questionBankSelect+" GROUP BY g.id ORDER BY g.created_at DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []QuestionBankGroup{}
+	for rows.Next() {
+		var item QuestionBankGroup
+		if err = scanQuestionBank(rows, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s MySQLStore) CreateQuestionBank(ctx context.Context, in QuestionBankInput, actor int64) (QuestionBankGroup, error) {
+	if in.Difficulty == "" {
+		in.Difficulty = "medium"
+	}
+	active := true
+	if in.Active != nil {
+		active = *in.Active
+	}
+	functionTags, _ := json.Marshal(in.FunctionTags)
+	tags, _ := json.Marshal(in.Tags)
+	r, err := s.db.ExecContext(ctx, `INSERT INTO hrbp_question_bank_group(name,position_id,function_tags,difficulty,tags,description,is_active,creator_id) VALUES(?,NULLIF(?,0),?,?,?,?,?,NULLIF(?,0))`, in.Name, in.PositionID, functionTags, in.Difficulty, tags, in.Description, active, actor)
+	if err != nil {
+		return QuestionBankGroup{}, err
+	}
+	return s.questionBank(ctx, lastID(r))
+}
+func (s MySQLStore) UpdateQuestionBank(ctx context.Context, id int64, in QuestionBankInput) (QuestionBankGroup, error) {
+	if in.Difficulty == "" {
+		in.Difficulty = "medium"
+	}
+	functionTags, _ := json.Marshal(in.FunctionTags)
+	tags, _ := json.Marshal(in.Tags)
+	var active any
+	if in.Active != nil {
+		active = *in.Active
+	}
+	r, err := s.db.ExecContext(ctx, `UPDATE hrbp_question_bank_group SET name=?,position_id=NULLIF(?,0),function_tags=?,difficulty=?,tags=?,description=?,is_active=COALESCE(?,is_active) WHERE id=?`, in.Name, in.PositionID, functionTags, in.Difficulty, tags, in.Description, active, id)
+	if err = changed(r, err); err != nil {
+		return QuestionBankGroup{}, errors.New("题库分组不存在")
+	}
+	return s.questionBank(ctx, id)
+}
+func (s MySQLStore) DeleteQuestionBank(ctx context.Context, id int64) error {
+	r, err := s.db.ExecContext(ctx, `DELETE FROM hrbp_question_bank_group WHERE id=?`, id)
+	if err = changed(r, err); err != nil {
+		return errors.New("题库分组不存在")
+	}
+	return nil
+}
+func (s MySQLStore) ListAutoGenerationRules(ctx context.Context) ([]AutoGenerationRule, error) {
+	rows, err := s.db.QueryContext(ctx, autoRuleSelect+" ORDER BY r.created_at DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AutoGenerationRule{}
+	for rows.Next() {
+		var item AutoGenerationRule
+		if err = scanAutoRule(rows, &item); err != nil {
+			return nil, err
+		}
+		if item.BankGroupIDs, err = s.autoRuleGroups(ctx, item.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s MySQLStore) CreateAutoGenerationRule(ctx context.Context, in AutoGenerationRuleInput, actor int64) (AutoGenerationRule, error) {
+	if in.Status == "" {
+		in.Status = "draft"
+	}
+	if in.TotalScore == "" {
+		in.TotalScore = "100"
+	}
+	in.DifficultyDistribution = validJSON(in.DifficultyDistribution, []byte(`{}`))
+	in.QuestionTypeDistribution = validJSON(in.QuestionTypeDistribution, []byte(`{}`))
+	in.TagRequirements = validJSON(in.TagRequirements, []byte(`{}`))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AutoGenerationRule{}, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, `INSERT INTO hrbp_exam_auto_generation_rule(name,description,total_questions,total_score,difficulty_distribution,question_type_distribution,tag_requirements,position_filter_id,status,creator_id) VALUES(?,?,?,?,?,?,?,NULLIF(?,0),?,NULLIF(?,0))`, in.Name, in.Description, in.TotalQuestions, in.TotalScore, in.DifficultyDistribution, in.QuestionTypeDistribution, in.TagRequirements, in.PositionFilterID, in.Status, actor)
+	if err != nil {
+		return AutoGenerationRule{}, err
+	}
+	id := lastID(r)
+	if err = replaceAutoRuleGroups(ctx, tx, id, in.BankGroupIDs); err != nil {
+		return AutoGenerationRule{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return AutoGenerationRule{}, err
+	}
+	return s.autoRule(ctx, id)
+}
+func (s MySQLStore) UpdateAutoGenerationRule(ctx context.Context, id int64, in AutoGenerationRuleInput) (AutoGenerationRule, error) {
+	if in.Status == "" {
+		in.Status = "draft"
+	}
+	if in.TotalScore == "" {
+		in.TotalScore = "100"
+	}
+	in.DifficultyDistribution = validJSON(in.DifficultyDistribution, []byte(`{}`))
+	in.QuestionTypeDistribution = validJSON(in.QuestionTypeDistribution, []byte(`{}`))
+	in.TagRequirements = validJSON(in.TagRequirements, []byte(`{}`))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AutoGenerationRule{}, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, `UPDATE hrbp_exam_auto_generation_rule SET name=?,description=?,total_questions=?,total_score=?,difficulty_distribution=?,question_type_distribution=?,tag_requirements=?,position_filter_id=NULLIF(?,0),status=? WHERE id=?`, in.Name, in.Description, in.TotalQuestions, in.TotalScore, in.DifficultyDistribution, in.QuestionTypeDistribution, in.TagRequirements, in.PositionFilterID, in.Status, id)
+	if err = changed(r, err); err != nil {
+		return AutoGenerationRule{}, errors.New("自动组卷规则不存在")
+	}
+	if err = replaceAutoRuleGroups(ctx, tx, id, in.BankGroupIDs); err != nil {
+		return AutoGenerationRule{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return AutoGenerationRule{}, err
+	}
+	return s.autoRule(ctx, id)
+}
+func (s MySQLStore) PreviewAutoGeneration(ctx context.Context, id int64) (GenerationPreview, error) {
+	rule, err := s.autoRule(ctx, id)
+	if err != nil {
+		return GenerationPreview{}, err
+	}
+	questions, total, err := s.autoRuleQuestions(ctx, rule)
+	if err != nil {
+		return GenerationPreview{}, err
+	}
+	return GenerationPreview{RuleID: id, AvailableQuestions: total, SelectedQuestions: questions, Shortage: max(0, rule.TotalQuestions-total)}, nil
+}
+func (s MySQLStore) ExecuteAutoGeneration(ctx context.Context, id int64, title string, actor int64) (GeneratedExam, error) {
+	rule, err := s.autoRule(ctx, id)
+	if err != nil {
+		return GeneratedExam{}, err
+	}
+	questions, total, err := s.autoRuleQuestions(ctx, rule)
+	if err != nil {
+		return GeneratedExam{}, err
+	}
+	if total < rule.TotalQuestions {
+		return GeneratedExam{}, errors.New("题库可用题目不足")
+	}
+	if strings.TrimSpace(title) == "" {
+		title = rule.Name + " 自动组卷"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return GeneratedExam{}, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, `INSERT INTO hrbp_online_exam(title,exam_type,difficulty,description,duration_minutes,passing_score,total_score,is_active,creator_id) VALUES(?,'custom','medium',?,60,60,?,1,NULLIF(?,0))`, title, "由规则「"+rule.Name+"」自动生成", rule.TotalScore, actor)
+	if err != nil {
+		return GeneratedExam{}, err
+	}
+	examID := lastID(r)
+	for index, question := range questions {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO hrbp_exam_question(exam_id,bank_group_id,question_type,content,options,correct_answer,score,sort_order,tags) VALUES(?,?,?,?,?,?,?,?,?)`, examID, question.BankGroupID, question.QuestionType, question.Content, question.Options, question.CorrectAnswer, question.Score, index+1, question.Tags); err != nil {
+			return GeneratedExam{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return GeneratedExam{}, err
+	}
+	return GeneratedExam{ExamID: examID, QuestionCount: len(questions)}, nil
 }
 func (s MySQLStore) AssignExam(ctx context.Context, examID, pipelineID, actor int64) (CandidateExam, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -389,6 +609,113 @@ func (s MySQLStore) SaveOnboarding(ctx context.Context, in OnboardingInput, acto
 }
 
 const pipelineSelect = `SELECT p.id,p.resume_submission_id,p.position_id,j.title,r.candidate_name,r.candidate_phone,r.candidate_email,p.current_stage,p.stage_result,COALESCE(p.hr_reviewer_id,0),p.hr_comment,COALESCE(CAST(p.overall_score AS CHAR),''),p.is_active,DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i') FROM hrbp_candidate_pipeline p JOIN hrbp_resume_submission r ON r.id=p.resume_submission_id JOIN hrbp_job_position j ON j.id=p.position_id`
+
+const questionBankSelect = `SELECT g.id,g.name,COALESCE(g.position_id,0),COALESCE(p.title,''),g.function_tags,g.difficulty,g.tags,g.description,g.is_active,COUNT(q.id) FROM hrbp_question_bank_group g LEFT JOIN hrbp_job_position p ON p.id=g.position_id LEFT JOIN hrbp_exam_question q ON q.bank_group_id=g.id`
+
+func scanQuestionBank(row rowScanner, x *QuestionBankGroup) error {
+	var functionTags, tags []byte
+	if err := row.Scan(&x.ID, &x.Name, &x.PositionID, &x.PositionTitle, &functionTags, &x.Difficulty, &tags, &x.Description, &x.Active, &x.QuestionCount); err != nil {
+		return err
+	}
+	_ = json.Unmarshal(functionTags, &x.FunctionTags)
+	_ = json.Unmarshal(tags, &x.Tags)
+	if x.FunctionTags == nil {
+		x.FunctionTags = []string{}
+	}
+	if x.Tags == nil {
+		x.Tags = []string{}
+	}
+	return nil
+}
+func (s MySQLStore) questionBank(ctx context.Context, id int64) (QuestionBankGroup, error) {
+	var x QuestionBankGroup
+	row := s.db.QueryRowContext(ctx, questionBankSelect+" WHERE g.id=? GROUP BY g.id", id)
+	err := scanQuestionBank(row, &x)
+	if errors.Is(err, sql.ErrNoRows) {
+		return QuestionBankGroup{}, errors.New("题库分组不存在")
+	}
+	return x, err
+}
+
+const autoRuleSelect = `SELECT r.id,r.name,r.description,r.total_questions,CAST(r.total_score AS CHAR),r.difficulty_distribution,r.question_type_distribution,r.tag_requirements,COALESCE(r.position_filter_id,0),r.status FROM hrbp_exam_auto_generation_rule r`
+
+func scanAutoRule(row rowScanner, x *AutoGenerationRule) error {
+	return row.Scan(&x.ID, &x.Name, &x.Description, &x.TotalQuestions, &x.TotalScore, &x.DifficultyDistribution, &x.QuestionTypeDistribution, &x.TagRequirements, &x.PositionFilterID, &x.Status)
+}
+func (s MySQLStore) autoRule(ctx context.Context, id int64) (AutoGenerationRule, error) {
+	var x AutoGenerationRule
+	err := scanAutoRule(s.db.QueryRowContext(ctx, autoRuleSelect+" WHERE r.id=?", id), &x)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AutoGenerationRule{}, errors.New("自动组卷规则不存在")
+	}
+	if err != nil {
+		return AutoGenerationRule{}, err
+	}
+	x.BankGroupIDs, err = s.autoRuleGroups(ctx, id)
+	return x, err
+}
+func (s MySQLStore) autoRuleGroups(ctx context.Context, id int64) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT group_id FROM hrbp_exam_auto_generation_rule_group WHERE rule_id=? ORDER BY group_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []int64{}
+	for rows.Next() {
+		var groupID int64
+		if err = rows.Scan(&groupID); err != nil {
+			return nil, err
+		}
+		values = append(values, groupID)
+	}
+	return values, rows.Err()
+}
+func replaceAutoRuleGroups(ctx context.Context, tx *sql.Tx, ruleID int64, groupIDs []int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM hrbp_exam_auto_generation_rule_group WHERE rule_id=?`, ruleID); err != nil {
+		return err
+	}
+	for _, groupID := range groupIDs {
+		if groupID < 1 {
+			return errors.New("题库分组无效")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO hrbp_exam_auto_generation_rule_group(rule_id,group_id) VALUES(?,?)`, ruleID, groupID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s MySQLStore) autoRuleQuestions(ctx context.Context, rule AutoGenerationRule) ([]ExamQuestion, int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hrbp_exam_question q JOIN hrbp_exam_auto_generation_rule_group link ON link.group_id=q.bank_group_id WHERE link.rule_id=?`, rule.ID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT q.id,q.exam_id,COALESCE(q.bank_group_id,0),q.question_type,q.content,q.options,q.correct_answer,CAST(q.score AS CHAR),q.sort_order,q.tags FROM hrbp_exam_question q JOIN hrbp_exam_auto_generation_rule_group link ON link.group_id=q.bank_group_id WHERE link.rule_id=? ORDER BY q.sort_order,q.id LIMIT ?`, rule.ID, rule.TotalQuestions)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	questions := []ExamQuestion{}
+	for rows.Next() {
+		var question ExamQuestion
+		if err = rows.Scan(&question.ID, &question.ExamID, &question.BankGroupID, &question.QuestionType, &question.Content, &question.Options, &question.CorrectAnswer, &question.Score, &question.SortOrder, &question.Tags); err != nil {
+			return nil, 0, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, total, rows.Err()
+}
+func validJSON(value, fallback []byte) []byte {
+	if json.Valid(value) {
+		return value
+	}
+	return fallback
+}
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
 
 const resumeSelect = `SELECT r.id,r.position_id,r.candidate_name,r.candidate_phone,r.candidate_email,r.file_type,r.file_path,r.file_name,r.file_size,r.status,DATE_FORMAT(r.submitted_at,'%Y-%m-%d %H:%i'),r.error_message FROM hrbp_resume_submission r`
 

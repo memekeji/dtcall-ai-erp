@@ -2,6 +2,7 @@ package hrbp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -166,6 +167,79 @@ type ExamInput struct {
 	Description     string `json:"description"`
 	DurationMinutes int    `json:"duration_minutes"`
 	PassingScore    string `json:"passing_score"`
+	Active          *bool  `json:"active"`
+}
+type ExamQuestion struct {
+	ID            int64           `json:"id"`
+	ExamID        int64           `json:"exam_id"`
+	BankGroupID   int64           `json:"bank_group_id"`
+	QuestionType  string          `json:"question_type"`
+	Content       string          `json:"content"`
+	Options       json.RawMessage `json:"options"`
+	CorrectAnswer string          `json:"correct_answer"`
+	Score         string          `json:"score"`
+	SortOrder     int             `json:"sort_order"`
+	Tags          json.RawMessage `json:"tags"`
+}
+type ExamDetail struct {
+	Exam
+	Questions []ExamQuestion `json:"questions"`
+}
+type QuestionBankGroup struct {
+	ID            int64    `json:"id"`
+	Name          string   `json:"name"`
+	PositionID    int64    `json:"position_id"`
+	PositionTitle string   `json:"position_title"`
+	FunctionTags  []string `json:"function_tags"`
+	Difficulty    string   `json:"difficulty"`
+	Tags          []string `json:"tags"`
+	Description   string   `json:"description"`
+	Active        bool     `json:"is_active"`
+	QuestionCount int      `json:"question_count"`
+}
+type QuestionBankInput struct {
+	Name         string   `json:"name"`
+	PositionID   int64    `json:"position_id"`
+	FunctionTags []string `json:"function_tags"`
+	Difficulty   string   `json:"difficulty"`
+	Tags         []string `json:"tags"`
+	Description  string   `json:"description"`
+	Active       *bool    `json:"is_active"`
+}
+type AutoGenerationRule struct {
+	ID                       int64           `json:"id"`
+	Name                     string          `json:"name"`
+	Description              string          `json:"description"`
+	BankGroupIDs             []int64         `json:"bank_group_ids"`
+	TotalQuestions           int             `json:"total_questions"`
+	TotalScore               string          `json:"total_score"`
+	DifficultyDistribution   json.RawMessage `json:"difficulty_distribution"`
+	QuestionTypeDistribution json.RawMessage `json:"question_type_distribution"`
+	TagRequirements          json.RawMessage `json:"tag_requirements"`
+	PositionFilterID         int64           `json:"position_filter_id"`
+	Status                   string          `json:"status"`
+}
+type AutoGenerationRuleInput struct {
+	Name                     string          `json:"name"`
+	Description              string          `json:"description"`
+	BankGroupIDs             []int64         `json:"bank_group_ids"`
+	TotalQuestions           int             `json:"total_questions"`
+	TotalScore               string          `json:"total_score"`
+	DifficultyDistribution   json.RawMessage `json:"difficulty_distribution"`
+	QuestionTypeDistribution json.RawMessage `json:"question_type_distribution"`
+	TagRequirements          json.RawMessage `json:"tag_requirements"`
+	PositionFilterID         int64           `json:"position_filter_id"`
+	Status                   string          `json:"status"`
+}
+type GenerationPreview struct {
+	RuleID             int64          `json:"rule_id"`
+	AvailableQuestions int            `json:"available_questions"`
+	SelectedQuestions  []ExamQuestion `json:"selected_questions"`
+	Shortage           int            `json:"shortage"`
+}
+type GeneratedExam struct {
+	ExamID        int64 `json:"exam_id"`
+	QuestionCount int   `json:"question_count"`
 }
 type CandidateExam struct {
 	ID            int64  `json:"id"`
@@ -215,7 +289,18 @@ type Store interface {
 	CreateInterview(context.Context, InterviewInput, int64) (Interview, error)
 	MarkInterviewSent(context.Context, int64, string) (Interview, error)
 	ListExams(context.Context) ([]Exam, error)
+	GetExamDetail(context.Context, int64) (ExamDetail, error)
 	CreateExam(context.Context, ExamInput, int64) (Exam, error)
+	UpdateExam(context.Context, int64, ExamInput) (ExamDetail, error)
+	ListQuestionBanks(context.Context) ([]QuestionBankGroup, error)
+	CreateQuestionBank(context.Context, QuestionBankInput, int64) (QuestionBankGroup, error)
+	UpdateQuestionBank(context.Context, int64, QuestionBankInput) (QuestionBankGroup, error)
+	DeleteQuestionBank(context.Context, int64) error
+	ListAutoGenerationRules(context.Context) ([]AutoGenerationRule, error)
+	CreateAutoGenerationRule(context.Context, AutoGenerationRuleInput, int64) (AutoGenerationRule, error)
+	UpdateAutoGenerationRule(context.Context, int64, AutoGenerationRuleInput) (AutoGenerationRule, error)
+	PreviewAutoGeneration(context.Context, int64) (GenerationPreview, error)
+	ExecuteAutoGeneration(context.Context, int64, string, int64) (GeneratedExam, error)
 	AssignExam(context.Context, int64, int64, int64) (CandidateExam, error)
 	ReviewCandidateExam(context.Context, int64, string, string, string, int64) (CandidateExam, error)
 	ListOnboarding(context.Context) ([]Onboarding, error)

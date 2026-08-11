@@ -51,9 +51,20 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hrbp/api/resumes/{id}/report/", api(h.resumeReport))
 	mux.HandleFunc("GET /hrbp/api/exams/", api(h.exams))
 	mux.HandleFunc("POST /hrbp/api/exams/", api(h.createExam))
+	mux.HandleFunc("GET /hrbp/api/exams/{id}/", api(h.exam))
+	mux.HandleFunc("POST /hrbp/api/exams/{id}/", api(h.updateExam))
 	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", api(h.assignExam))
 	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/review/", api(h.reviewExam))
 	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/ai-grade/", api(h.gradeExam))
+	mux.HandleFunc("GET /hrbp/api/question-banks/", api(h.questionBanks))
+	mux.HandleFunc("POST /hrbp/api/question-banks/", api(h.createQuestionBank))
+	mux.HandleFunc("POST /hrbp/api/question-banks/{id}/", api(h.updateQuestionBank))
+	mux.HandleFunc("POST /hrbp/api/question-banks/{id}/delete/", api(h.deleteQuestionBank))
+	mux.HandleFunc("GET /hrbp/api/auto-rules/", api(h.autoRules))
+	mux.HandleFunc("POST /hrbp/api/auto-rules/", api(h.createAutoRule))
+	mux.HandleFunc("POST /hrbp/api/auto-rules/{id}/", api(h.updateAutoRule))
+	mux.HandleFunc("GET /hrbp/api/auto-rules/{id}/preview/", api(h.previewAutoRule))
+	mux.HandleFunc("POST /hrbp/api/auto-rules/{id}/execute/", api(h.executeAutoRule))
 	mux.HandleFunc("GET /hrbp/api/onboarding/", api(h.onboarding))
 	mux.HandleFunc("POST /hrbp/api/onboarding/", api(h.saveOnboarding))
 }
@@ -193,6 +204,19 @@ func (h Handler) exams(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.ListExams(r.Context())
 	reply(w, value, err)
 }
+func (h Handler) exam(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.GetExamDetail(r.Context(), id(r))
+	reply(w, value, err)
+}
+func (h Handler) updateExam(w http.ResponseWriter, r *http.Request) {
+	var input ExamInput
+	if decode(r, &input) != nil || !ValidExamInput(input) {
+		fail(w, "在线考核信息无效")
+		return
+	}
+	value, err := h.store.UpdateExam(r.Context(), id(r), input)
+	reply(w, value, err)
+}
 func (h Handler) createExam(w http.ResponseWriter, r *http.Request) {
 	var input ExamInput
 	if decode(r, &input) != nil || !ValidExamInput(input) {
@@ -233,6 +257,75 @@ func (h Handler) gradeExam(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := h.aiService.GradeCandidateExam(r.Context(), id(r))
 	reply(w, value, err)
+}
+func (h Handler) questionBanks(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListQuestionBanks(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) createQuestionBank(w http.ResponseWriter, r *http.Request) {
+	var input QuestionBankInput
+	if decode(r, &input) != nil || strings.TrimSpace(input.Name) == "" {
+		fail(w, "题库分组信息无效")
+		return
+	}
+	value, err := h.store.CreateQuestionBank(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) updateQuestionBank(w http.ResponseWriter, r *http.Request) {
+	var input QuestionBankInput
+	if decode(r, &input) != nil || strings.TrimSpace(input.Name) == "" {
+		fail(w, "题库分组信息无效")
+		return
+	}
+	value, err := h.store.UpdateQuestionBank(r.Context(), id(r), input)
+	reply(w, value, err)
+}
+func (h Handler) deleteQuestionBank(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.DeleteQuestionBank(r.Context(), id(r)); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	reply(w, map[string]bool{"deleted": true}, nil)
+}
+func (h Handler) autoRules(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.ListAutoGenerationRules(r.Context())
+	reply(w, value, err)
+}
+func (h Handler) createAutoRule(w http.ResponseWriter, r *http.Request) {
+	var input AutoGenerationRuleInput
+	if decode(r, &input) != nil || !validAutoRule(input) {
+		fail(w, "自动组卷规则信息无效")
+		return
+	}
+	value, err := h.store.CreateAutoGenerationRule(r.Context(), input, h.actor(r))
+	reply(w, value, err)
+}
+func (h Handler) updateAutoRule(w http.ResponseWriter, r *http.Request) {
+	var input AutoGenerationRuleInput
+	if decode(r, &input) != nil || !validAutoRule(input) {
+		fail(w, "自动组卷规则信息无效")
+		return
+	}
+	value, err := h.store.UpdateAutoGenerationRule(r.Context(), id(r), input)
+	reply(w, value, err)
+}
+func (h Handler) previewAutoRule(w http.ResponseWriter, r *http.Request) {
+	value, err := h.store.PreviewAutoGeneration(r.Context(), id(r))
+	reply(w, value, err)
+}
+func (h Handler) executeAutoRule(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title string `json:"title"`
+	}
+	if decode(r, &body) != nil {
+		fail(w, "组卷参数无效")
+		return
+	}
+	value, err := h.store.ExecuteAutoGeneration(r.Context(), id(r), body.Title, h.actor(r))
+	reply(w, value, err)
+}
+func validAutoRule(input AutoGenerationRuleInput) bool {
+	return strings.TrimSpace(input.Name) != "" && input.TotalQuestions > 0 && len(input.BankGroupIDs) > 0
 }
 func (h Handler) onboarding(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.ListOnboarding(r.Context())

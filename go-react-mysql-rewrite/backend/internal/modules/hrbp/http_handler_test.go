@@ -10,10 +10,11 @@ import (
 )
 
 type fakeStore struct {
-	position  PositionInput
-	updated   PositionInput
-	candidate CandidateInput
-	reviewed  string
+	position    PositionInput
+	updated     PositionInput
+	updatedExam ExamInput
+	candidate   CandidateInput
+	reviewed    string
 }
 
 func (s *fakeStore) Dashboard(context.Context) (Dashboard, error) {
@@ -61,8 +62,40 @@ func (s *fakeStore) MarkInterviewSent(_ context.Context, id int64, externalID st
 	return Interview{ID: id, Status: InterviewSent, NotificationType: "email", ContactInfo: "candidate@example.com", ExternalID: externalID}, nil
 }
 func (s *fakeStore) ListExams(context.Context) ([]Exam, error) { return []Exam{}, nil }
+func (s *fakeStore) GetExamDetail(_ context.Context, id int64) (ExamDetail, error) {
+	return ExamDetail{Exam: Exam{ID: id, Title: "Go 基础考核"}, Questions: []ExamQuestion{{ID: 1, ExamID: id, Content: "Go 的并发原语是什么？"}}}, nil
+}
 func (s *fakeStore) CreateExam(_ context.Context, input ExamInput, _ int64) (Exam, error) {
 	return Exam{ID: 4, Title: input.Title}, nil
+}
+func (s *fakeStore) UpdateExam(_ context.Context, id int64, input ExamInput) (ExamDetail, error) {
+	s.updatedExam = input
+	return ExamDetail{Exam: Exam{ID: id, Title: input.Title}}, nil
+}
+func (s *fakeStore) ListQuestionBanks(context.Context) ([]QuestionBankGroup, error) {
+	return []QuestionBankGroup{{ID: 6, Name: "Go 基础题库", Difficulty: "medium", QuestionCount: 12}}, nil
+}
+func (s *fakeStore) CreateQuestionBank(_ context.Context, input QuestionBankInput, _ int64) (QuestionBankGroup, error) {
+	return QuestionBankGroup{ID: 6, Name: input.Name}, nil
+}
+func (s *fakeStore) UpdateQuestionBank(_ context.Context, id int64, input QuestionBankInput) (QuestionBankGroup, error) {
+	return QuestionBankGroup{ID: id, Name: input.Name}, nil
+}
+func (s *fakeStore) DeleteQuestionBank(context.Context, int64) error { return nil }
+func (s *fakeStore) ListAutoGenerationRules(context.Context) ([]AutoGenerationRule, error) {
+	return []AutoGenerationRule{}, nil
+}
+func (s *fakeStore) CreateAutoGenerationRule(_ context.Context, input AutoGenerationRuleInput, _ int64) (AutoGenerationRule, error) {
+	return AutoGenerationRule{ID: 7, Name: input.Name}, nil
+}
+func (s *fakeStore) UpdateAutoGenerationRule(_ context.Context, id int64, input AutoGenerationRuleInput) (AutoGenerationRule, error) {
+	return AutoGenerationRule{ID: id, Name: input.Name}, nil
+}
+func (s *fakeStore) PreviewAutoGeneration(_ context.Context, id int64) (GenerationPreview, error) {
+	return GenerationPreview{RuleID: id, AvailableQuestions: 12, SelectedQuestions: []ExamQuestion{{ID: 1, Content: "Go 并发"}}}, nil
+}
+func (s *fakeStore) ExecuteAutoGeneration(context.Context, int64, string, int64) (GeneratedExam, error) {
+	return GeneratedExam{ExamID: 10, QuestionCount: 1}, nil
 }
 func (s *fakeStore) AssignExam(_ context.Context, examID, pipelineID, _ int64) (CandidateExam, error) {
 	return CandidateExam{ID: 5, ExamID: examID, PipelineID: pipelineID, Status: ExamAssigned}, nil
@@ -185,6 +218,47 @@ func TestHandlerExposesResumeReportEndpoint(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/resumes/2/report/", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "match_score") {
 		t.Fatalf("resume report endpoint must be available: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHandlerExposesExamDetailEndpoint(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/exams/4/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "questions") {
+		t.Fatalf("exam detail endpoint must include questions: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHandlerUpdatesExamAtDetailEndpoint(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/hrbp/api/exams/4/", strings.NewReader(`{"title":"高级 Go 考核","duration_minutes":90}`)))
+	if response.Code != http.StatusOK || store.updatedExam.Title != "高级 Go 考核" {
+		t.Fatalf("exam update must persist: %d %s %#v", response.Code, response.Body.String(), store.updatedExam)
+	}
+}
+
+func TestHandlerExposesQuestionBankGroups(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/question-banks/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "question_count") {
+		t.Fatalf("question bank endpoint must expose group counts: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHandlerPreviewsAutomaticExamGeneration(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/auto-rules/7/preview/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "available_questions") {
+		t.Fatalf("generation preview must show selection capacity: %d %s", response.Code, response.Body.String())
 	}
 }
 
