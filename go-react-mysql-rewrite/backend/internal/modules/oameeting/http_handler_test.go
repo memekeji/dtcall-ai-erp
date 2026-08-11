@@ -2,7 +2,6 @@ package oameeting
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -102,4 +101,3 @@ func TestMeetingReturnsLoginError(t *testing.T) {
 }
 
 var _ Store = (*fakeStore)(nil)
-var _ = errors.New
