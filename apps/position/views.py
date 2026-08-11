@@ -6,6 +6,31 @@ from .forms import PositionForm
 from django.utils.translation import gettext_lazy as _
 from django.http import JsonResponse
 from apps.common.services import CommonService
+from apps.department.models import Department
+
+
+class PositionDepartmentContextMixin:
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['department_options'] = list(
+            Department.objects.filter(status=1)
+            .order_by('sort', 'name', 'id')
+            .values('id', 'name')
+        )
+        return context
+
+
+def _ajax_form_error_response(form):
+    errors = [
+        f'{field}: {error}'
+        for field, error_list in form.errors.items()
+        for error in error_list
+    ]
+    return JsonResponse({
+        'code': 1,
+        'msg': errors[0] if errors else '表单验证失败',
+        'errors': errors,
+    })
 
 
 class PositionListView(LoginRequiredMixin, ListView):
@@ -22,7 +47,7 @@ class PositionListView(LoginRequiredMixin, ListView):
         return context
 
 
-class PositionCreateView(LoginRequiredMixin, CreateView):
+class PositionCreateView(PositionDepartmentContextMixin, LoginRequiredMixin, CreateView):
     model = Position
     form_class = PositionForm
     template_name = 'position/new_form.html'
@@ -47,18 +72,13 @@ class PositionCreateView(LoginRequiredMixin, CreateView):
         is_ajax = self.request.headers.get(
             'x-requested-with', '').lower() == 'xmlhttprequest'
         if is_ajax:
-            # 获取表单错误信息
-            errors = []
-            for field, error_list in form.errors.items():
-                for error in error_list:
-                    errors.append(f'{field}: {error}')
-            return JsonResponse({'code': 1, 'msg': '表单验证失败', 'errors': errors})
+            return _ajax_form_error_response(form)
 
         # 非AJAX请求，使用默认行为
         return super().form_invalid(form)
 
 
-class PositionUpdateView(LoginRequiredMixin, UpdateView):
+class PositionUpdateView(PositionDepartmentContextMixin, LoginRequiredMixin, UpdateView):
     model = Position
     form_class = PositionForm
     template_name = 'position/new_form.html'
@@ -89,12 +109,7 @@ class PositionUpdateView(LoginRequiredMixin, UpdateView):
         is_ajax = self.request.headers.get(
             'x-requested-with', '').lower() == 'xmlhttprequest'
         if is_ajax:
-            # 获取表单错误信息
-            errors = []
-            for field, error_list in form.errors.items():
-                for error in error_list:
-                    errors.append(f'{field}: {error}')
-            return JsonResponse({'code': 1, 'msg': '表单验证失败', 'errors': errors})
+            return _ajax_form_error_response(form)
 
         # 非AJAX请求，使用默认行为
         return super().form_invalid(form)

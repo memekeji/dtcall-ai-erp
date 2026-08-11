@@ -15,6 +15,7 @@
         </h2>
         
         <form @submit.prevent="submitForm" class="layui-form">
+            {% csrf_token %}
             <!-- 隐藏字段 -->
             <input type="hidden" v-model="formData.position_id">
             <input type="hidden" v-model="formData.is_edit">
@@ -33,17 +34,30 @@
                 <div class="error-message" v-if="errors.title">[[ errors.title ]]</div>
             </div>
             
-            <!-- 部门ID -->
+            <!-- 所属部门 -->
             <div class="form-field">
-                <label class="form-field-label required">部门ID</label>
-                <input 
-                    type="number" 
-                    v-model.number="formData.did" 
-                    class="layui-input"
-                    :class="{ 'form-error': errors.did }"
-                    placeholder="请输入部门ID"
-                    @blur="validateField('did')"
-                >
+                <label class="form-field-label required">所属部门</label>
+                <div class="department-selector">
+                    <input
+                        type="search"
+                        v-model.trim="departmentQuery"
+                        class="layui-input"
+                        placeholder="搜索部门"
+                        aria-label="搜索部门"
+                    >
+                    <select
+                        v-model.number="formData.did"
+                        class="layui-select"
+                        :class="{ 'form-error': errors.did }"
+                        @change="validateField('did')"
+                    >
+                        <option :value="null" disabled>请选择部门</option>
+                        <option v-for="department in filteredDepartments" :key="department.id" :value="department.id">
+                            [[ department.name ]]
+                        </option>
+                    </select>
+                </div>
+                <div class="form-field-hint" v-if="departmentQuery && filteredDepartments.length === 0">未找到匹配的部门</div>
                 <div class="error-message" v-if="errors.did">[[ errors.did ]]</div>
             </div>
             
@@ -108,6 +122,8 @@
     </transition>
 </div>
 
+{{ department_options|json_script:"positionDepartmentOptions" }}
+
 <!-- Vue.js 3 本地 -->
 <script src="/static/js/lib/vue.global.prod.js"></script>
 <!-- Axios 本地 -->
@@ -130,11 +146,15 @@
             };
             
             const { isEdit, positionId } = getUrlParams();
+            const departmentOptions = JSON.parse(
+                document.getElementById('positionDepartmentOptions').textContent || '[]'
+            );
             
             // 响应式数据
             const submitting = ref(false);
             const toastMessage = ref('');
             const toastConfig = ref({ icon: 'fa fa-check-circle' });
+            const departmentQuery = ref('');
             
             // 表单数据
             const formData = reactive({
@@ -155,6 +175,15 @@
             
             // 计算属性
             const isEditMode = computed(() => formData.is_edit);
+            const filteredDepartments = computed(() => {
+                const keyword = departmentQuery.value.trim().toLowerCase();
+                if (!keyword) {
+                    return departmentOptions;
+                }
+                return departmentOptions.filter((department) =>
+                    department.name.toLowerCase().includes(keyword)
+                );
+            });
             
             // 获取CSRF Token
             const getCSRFToken = () => {
@@ -162,7 +191,9 @@
                     .split('; ')
                     .find(row => row.startsWith('csrftoken='))
                     ?.split('=')[1];
-                return cookieValue || '';
+                const formToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value;
+                const metaToken = document.querySelector('meta[name="csrf-token"]')?.content;
+                return cookieValue || formToken || metaToken || '';
             };
             
             // 验证单个字段
@@ -183,7 +214,7 @@
                         
                     case 'did':
                         if (formData.did === null || formData.did === '' || formData.did === undefined) {
-                            errors.did = '请输入部门ID';
+                            errors.did = '请选择所属部门';
                             return false;
                         }
                         if (isNaN(formData.did)) {
@@ -250,10 +281,9 @@
                     
                     const response = await axios.post(url, formDataObj, {
                         headers: {
-                            'X-Requested-With': 'XMLHttpRequest'
-                        },
-                        processData: false,
-                        contentType: false
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'X-CSRFToken': getCSRFToken()
+                        }
                     });
                     
                     if (response.data && response.data.code === 0) {
@@ -275,7 +305,11 @@
                     }
                 } catch (error) {
                     console.error('提交表单失败:', error);
-                    showToast('保存失败，请重试', 'error');
+                    const errorData = error.response && error.response.data;
+                    const errorMessage = errorData && errorData.msg
+                        ? errorData.msg
+                        : '保存失败，请重试';
+                    showToast(errorMessage, 'error');
                 } finally {
                     submitting.value = false;
                 }
@@ -314,6 +348,8 @@
             return {
                 // 响应式数据
                 formData,
+                departmentQuery,
+                filteredDepartments,
                 errors,
                 submitting,
                 toastMessage,
