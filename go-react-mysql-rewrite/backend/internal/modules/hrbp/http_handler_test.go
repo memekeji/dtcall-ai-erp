@@ -72,6 +72,13 @@ func (s *fakeStore) UpdateExam(_ context.Context, id int64, input ExamInput) (Ex
 	s.updatedExam = input
 	return ExamDetail{Exam: Exam{ID: id, Title: input.Title}}, nil
 }
+func (s *fakeStore) CreateQuestion(_ context.Context, input ExamQuestionInput) (ExamQuestion, error) {
+	return ExamQuestion{ID: 9, ExamID: input.ExamID, QuestionType: input.QuestionType, Content: input.Content}, nil
+}
+func (s *fakeStore) UpdateQuestion(_ context.Context, id int64, input ExamQuestionInput) (ExamQuestion, error) {
+	return ExamQuestion{ID: id, ExamID: input.ExamID, QuestionType: input.QuestionType, Content: input.Content}, nil
+}
+func (s *fakeStore) DeleteQuestion(context.Context, int64) error { return nil }
 func (s *fakeStore) ListQuestionBanks(context.Context) ([]QuestionBankGroup, error) {
 	return []QuestionBankGroup{{ID: 6, Name: "Go 基础题库", Difficulty: "medium", QuestionCount: 12}}, nil
 }
@@ -259,6 +266,16 @@ func TestHandlerPreviewsAutomaticExamGeneration(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/auto-rules/7/preview/", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "available_questions") {
 		t.Fatalf("generation preview must show selection capacity: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHandlerCreatesQuestionForExam(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/hrbp/api/questions/", strings.NewReader(`{"exam_id":4,"question_type":"single","content":"Go 的并发模型？","correct_answer":"A"}`)))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "question_type") {
+		t.Fatalf("question creation endpoint must return question: %d %s", response.Code, response.Body.String())
 	}
 }
 

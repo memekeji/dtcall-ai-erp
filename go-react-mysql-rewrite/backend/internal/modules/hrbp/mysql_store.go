@@ -325,6 +325,37 @@ func (s MySQLStore) UpdateExam(ctx context.Context, id int64, in ExamInput) (Exa
 	}
 	return s.GetExamDetail(ctx, id)
 }
+func (s MySQLStore) CreateQuestion(ctx context.Context, in ExamQuestionInput) (ExamQuestion, error) {
+	in.Options = validJSON(in.Options, []byte(`[]`))
+	in.Tags = validJSON(in.Tags, []byte(`[]`))
+	if in.Score == "" {
+		in.Score = "5"
+	}
+	r, err := s.db.ExecContext(ctx, `INSERT INTO hrbp_exam_question(exam_id,bank_group_id,question_type,content,options,correct_answer,score,sort_order,tags) VALUES(?,NULLIF(?,0),?,?,?,?,?,?,?)`, in.ExamID, in.BankGroupID, in.QuestionType, in.Content, in.Options, in.CorrectAnswer, in.Score, in.SortOrder, in.Tags)
+	if err != nil {
+		return ExamQuestion{}, err
+	}
+	return s.question(ctx, lastID(r))
+}
+func (s MySQLStore) UpdateQuestion(ctx context.Context, id int64, in ExamQuestionInput) (ExamQuestion, error) {
+	in.Options = validJSON(in.Options, []byte(`[]`))
+	in.Tags = validJSON(in.Tags, []byte(`[]`))
+	if in.Score == "" {
+		in.Score = "5"
+	}
+	r, err := s.db.ExecContext(ctx, `UPDATE hrbp_exam_question SET exam_id=?,bank_group_id=NULLIF(?,0),question_type=?,content=?,options=?,correct_answer=?,score=?,sort_order=?,tags=? WHERE id=?`, in.ExamID, in.BankGroupID, in.QuestionType, in.Content, in.Options, in.CorrectAnswer, in.Score, in.SortOrder, in.Tags, id)
+	if err = changed(r, err); err != nil {
+		return ExamQuestion{}, errors.New("题目不存在")
+	}
+	return s.question(ctx, id)
+}
+func (s MySQLStore) DeleteQuestion(ctx context.Context, id int64) error {
+	r, err := s.db.ExecContext(ctx, `DELETE FROM hrbp_exam_question WHERE id=?`, id)
+	if err = changed(r, err); err != nil {
+		return errors.New("题目不存在")
+	}
+	return nil
+}
 func (s MySQLStore) ListQuestionBanks(ctx context.Context) ([]QuestionBankGroup, error) {
 	rows, err := s.db.QueryContext(ctx, questionBankSelect+" GROUP BY g.id ORDER BY g.created_at DESC")
 	if err != nil {
@@ -745,6 +776,14 @@ func (s MySQLStore) interview(ctx context.Context, id int64) (Interview, error) 
 func (s MySQLStore) candidateExam(ctx context.Context, id int64) (CandidateExam, error) {
 	var x CandidateExam
 	err := s.db.QueryRowContext(ctx, `SELECT ce.id,ce.pipeline_id,ce.exam_id,r.candidate_name,e.title,ce.status,COALESCE(CAST(ce.hr_score AS CHAR),''),ce.hr_feedback,ce.exam_link FROM hrbp_candidate_exam ce JOIN hrbp_candidate_pipeline p ON p.id=ce.pipeline_id JOIN hrbp_resume_submission r ON r.id=p.resume_submission_id JOIN hrbp_online_exam e ON e.id=ce.exam_id WHERE ce.id=?`, id).Scan(&x.ID, &x.PipelineID, &x.ExamID, &x.CandidateName, &x.ExamTitle, &x.Status, &x.HRScore, &x.HRFeedback, &x.ExamLink)
+	return x, err
+}
+func (s MySQLStore) question(ctx context.Context, id int64) (ExamQuestion, error) {
+	var x ExamQuestion
+	err := s.db.QueryRowContext(ctx, `SELECT id,exam_id,COALESCE(bank_group_id,0),question_type,content,options,correct_answer,CAST(score AS CHAR),sort_order,tags FROM hrbp_exam_question WHERE id=?`, id).Scan(&x.ID, &x.ExamID, &x.BankGroupID, &x.QuestionType, &x.Content, &x.Options, &x.CorrectAnswer, &x.Score, &x.SortOrder, &x.Tags)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ExamQuestion{}, errors.New("题目不存在")
+	}
 	return x, err
 }
 

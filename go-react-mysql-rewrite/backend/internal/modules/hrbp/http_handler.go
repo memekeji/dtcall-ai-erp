@@ -56,6 +56,9 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", api(h.assignExam))
 	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/review/", api(h.reviewExam))
 	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/ai-grade/", api(h.gradeExam))
+	mux.HandleFunc("POST /hrbp/api/questions/", api(h.createQuestion))
+	mux.HandleFunc("POST /hrbp/api/questions/{id}/", api(h.updateQuestion))
+	mux.HandleFunc("POST /hrbp/api/questions/{id}/delete/", api(h.deleteQuestion))
 	mux.HandleFunc("GET /hrbp/api/question-banks/", api(h.questionBanks))
 	mux.HandleFunc("POST /hrbp/api/question-banks/", api(h.createQuestionBank))
 	mux.HandleFunc("POST /hrbp/api/question-banks/{id}/", api(h.updateQuestionBank))
@@ -257,6 +260,34 @@ func (h Handler) gradeExam(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := h.aiService.GradeCandidateExam(r.Context(), id(r))
 	reply(w, value, err)
+}
+func (h Handler) createQuestion(w http.ResponseWriter, r *http.Request) {
+	var input ExamQuestionInput
+	if decode(r, &input) != nil || !validQuestion(input) {
+		fail(w, "题目信息无效")
+		return
+	}
+	value, err := h.store.CreateQuestion(r.Context(), input)
+	reply(w, value, err)
+}
+func (h Handler) updateQuestion(w http.ResponseWriter, r *http.Request) {
+	var input ExamQuestionInput
+	if decode(r, &input) != nil || !validQuestion(input) {
+		fail(w, "题目信息无效")
+		return
+	}
+	value, err := h.store.UpdateQuestion(r.Context(), id(r), input)
+	reply(w, value, err)
+}
+func (h Handler) deleteQuestion(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.DeleteQuestion(r.Context(), id(r)); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	reply(w, map[string]bool{"deleted": true}, nil)
+}
+func validQuestion(input ExamQuestionInput) bool {
+	return input.ExamID > 0 && strings.TrimSpace(input.QuestionType) != "" && strings.TrimSpace(input.Content) != ""
 }
 func (h Handler) questionBanks(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.ListQuestionBanks(r.Context())

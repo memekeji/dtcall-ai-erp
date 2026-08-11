@@ -181,6 +181,17 @@ type ExamQuestion struct {
 	SortOrder     int             `json:"sort_order"`
 	Tags          json.RawMessage `json:"tags"`
 }
+type ExamQuestionInput struct {
+	ExamID        int64           `json:"exam_id"`
+	BankGroupID   int64           `json:"bank_group_id"`
+	QuestionType  string          `json:"question_type"`
+	Content       string          `json:"content"`
+	Options       json.RawMessage `json:"options"`
+	CorrectAnswer string          `json:"correct_answer"`
+	Score         string          `json:"score"`
+	SortOrder     int             `json:"sort_order"`
+	Tags          json.RawMessage `json:"tags"`
+}
 type ExamDetail struct {
 	Exam
 	Questions []ExamQuestion `json:"questions"`
@@ -292,6 +303,9 @@ type Store interface {
 	GetExamDetail(context.Context, int64) (ExamDetail, error)
 	CreateExam(context.Context, ExamInput, int64) (Exam, error)
 	UpdateExam(context.Context, int64, ExamInput) (ExamDetail, error)
+	CreateQuestion(context.Context, ExamQuestionInput) (ExamQuestion, error)
+	UpdateQuestion(context.Context, int64, ExamQuestionInput) (ExamQuestion, error)
+	DeleteQuestion(context.Context, int64) error
 	ListQuestionBanks(context.Context) ([]QuestionBankGroup, error)
 	CreateQuestionBank(context.Context, QuestionBankInput, int64) (QuestionBankGroup, error)
 	UpdateQuestionBank(context.Context, int64, QuestionBankInput) (QuestionBankGroup, error)
