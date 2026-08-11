@@ -107,7 +107,7 @@ func (s MySQLStore) CreateCandidate(ctx context.Context, in CandidateInput, acto
 	if in.FileType == "" {
 		in.FileType = "pdf"
 	}
-	r, err := tx.ExecContext(ctx, `INSERT INTO hrbp_resume_submission(position_id,candidate_name,candidate_phone,candidate_email,file_type,file_path,file_name,status,submitter_id) VALUES(?,?,?,?,?,?,?,'pending',NULLIF(?,0))`, in.PositionID, in.CandidateName, in.Phone, in.Email, in.FileType, in.FilePath, in.FileName, actor)
+	r, err := tx.ExecContext(ctx, `INSERT INTO hrbp_resume_submission(position_id,candidate_name,candidate_phone,candidate_email,file_type,file_path,file_name,file_size,status,submitter_id) VALUES(?,?,?,?,?,?,?,?,'pending',NULLIF(?,0))`, in.PositionID, in.CandidateName, in.Phone, in.Email, in.FileType, in.FilePath, in.FileName, in.FileSize, actor)
 	if err != nil {
 		return Pipeline{}, err
 	}

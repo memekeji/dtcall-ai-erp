@@ -74,6 +74,7 @@ type CandidateInput struct {
 	FileName      string `json:"file_name"`
 	FilePath      string `json:"file_path"`
 	FileType      string `json:"file_type"`
+	FileSize      int64  `json:"file_size"`
 }
 type Resume struct {
 	ID            int64  `json:"id"`

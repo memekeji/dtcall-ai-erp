@@ -1,11 +1,23 @@
 package hrbp
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+)
+
+const (
+	maxResumeUploadSize  = 20 << 20
+	maxResumeUploadFiles = 20
 )
 
 type Handler struct {
@@ -13,16 +25,18 @@ type Handler struct {
 	notifier    Notifier
 	aiService   AIService
 	currentUser func(*http.Request) (int64, bool)
+	uploadRoot  string
 }
 type Option func(*Handler)
 
 func WithNotifier(notifier Notifier) Option  { return func(h *Handler) { h.notifier = notifier } }
 func WithAIService(service AIService) Option { return func(h *Handler) { h.aiService = service } }
+func WithUploadRoot(root string) Option      { return func(h *Handler) { h.uploadRoot = root } }
 func WithCurrentUser(fn func(*http.Request) (int64, bool)) Option {
 	return func(h *Handler) { h.currentUser = fn }
 }
 func NewHandler(store Store, options ...Option) Handler {
-	h := Handler{store: store}
+	h := Handler{store: store, uploadRoot: "uploads/hrbp"}
 	for _, option := range options {
 		option(&h)
 	}
@@ -41,6 +55,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /hrbp/api/positions/{id}/", api(h.updatePosition))
 	mux.HandleFunc("GET /hrbp/api/pipelines/", api(h.pipelines))
 	mux.HandleFunc("POST /hrbp/api/candidates/", api(h.createCandidate))
+	mux.HandleFunc("POST /hrbp/api/positions/{id}/resumes/upload/", api(h.uploadResumes))
+	mux.HandleFunc("POST /hrbp/position/{id}/upload/", api(h.uploadResumes))
 	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/review/", api(h.review))
 	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/advance/", api(h.advance))
 	mux.HandleFunc("GET /hrbp/api/interviews/", api(h.interviews))
@@ -49,6 +65,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /hrbp/api/resumes/{id}/analyze/", api(h.analyzeResume))
 	mux.HandleFunc("GET /hrbp/api/positions/{id}/resumes/", api(h.resumes))
 	mux.HandleFunc("GET /hrbp/api/resumes/{id}/report/", api(h.resumeReport))
+	mux.HandleFunc("GET /hrbp/api/resumes/{id}/download/", api(h.downloadResume))
+	mux.HandleFunc("GET /hrbp/resume/{id}/download/", api(h.downloadResume))
 	mux.HandleFunc("GET /hrbp/api/exams/", api(h.exams))
 	mux.HandleFunc("POST /hrbp/api/exams/", api(h.createExam))
 	mux.HandleFunc("GET /hrbp/api/exams/{id}/", api(h.exam))
@@ -136,6 +154,123 @@ func (h Handler) createCandidate(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.CreateCandidate(r.Context(), input, h.actor(r))
 	reply(w, value, err)
 }
+func (h Handler) uploadResumes(w http.ResponseWriter, r *http.Request) {
+	positionID := id(r)
+	if positionID < 1 {
+		fail(w, "岗位不存在")
+		return
+	}
+	if err := r.ParseMultipartForm(maxResumeUploadSize); err != nil {
+		fail(w, "上传数据错误")
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+	files := r.MultipartForm.File["resume_files"]
+	if len(files) == 0 {
+		files = r.MultipartForm.File["file"]
+	}
+	if len(files) == 0 || len(files) > maxResumeUploadFiles {
+		fail(w, "请选择有效的简历文件")
+		return
+	}
+	for _, header := range files {
+		if _, ok := resumeFileType(header.Filename); !ok || header.Size > maxResumeUploadSize {
+			fail(w, "仅支持PDF、Word或图片简历，且单个文件不得超过20MB")
+			return
+		}
+	}
+	actor := h.actor(r)
+	candidates := make([]Pipeline, 0, len(files))
+	for _, header := range files {
+		file, err := header.Open()
+		if err != nil {
+			fail(w, "读取简历文件失败")
+			return
+		}
+		path, size, err := h.storeResumeFile(file, header.Filename, positionID)
+		_ = file.Close()
+		if err != nil {
+			fail(w, "保存简历文件失败")
+			return
+		}
+		candidateName := strings.TrimSpace(r.FormValue("candidate_name"))
+		if candidateName == "" {
+			candidateName = strings.TrimSuffix(filepath.Base(header.Filename), filepath.Ext(header.Filename))
+		}
+		fileType, _ := resumeFileType(header.Filename)
+		candidate, err := h.store.CreateCandidate(r.Context(), CandidateInput{
+			PositionID: positionID, CandidateName: candidateName, Phone: strings.TrimSpace(r.FormValue("candidate_phone")), Email: strings.TrimSpace(r.FormValue("candidate_email")),
+			FileName: filepath.Base(header.Filename), FilePath: path, FileType: fileType, FileSize: size,
+		}, actor)
+		if err != nil {
+			_ = os.Remove(filepath.Join(h.uploadRoot, filepath.FromSlash(path)))
+			reply(w, nil, err)
+			return
+		}
+		candidates = append(candidates, candidate)
+	}
+	output(w, map[string]any{"code": 0, "msg": "简历上传成功，正在分析中...", "data": candidates})
+}
+func resumeFileType(name string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(filepath.Base(name))) {
+	case ".pdf":
+		return "pdf", true
+	case ".doc", ".docx":
+		return "word", true
+	case ".jpg", ".jpeg", ".png":
+		return "image", true
+	default:
+		return "", false
+	}
+}
+func (h Handler) storeResumeFile(source io.Reader, originalName string, positionID int64) (string, int64, error) {
+	_, allowed := resumeFileType(originalName)
+	if !allowed {
+		return "", 0, errors.New("unsupported resume file type")
+	}
+	root, err := filepath.Abs(h.uploadRoot)
+	if err != nil {
+		return "", 0, err
+	}
+	relative := filepath.ToSlash(filepath.Join("resumes", strconv.FormatInt(positionID, 10), time.Now().Format("20060102"), resumeStorageName(filepath.Ext(originalName))))
+	absolute := filepath.Join(root, filepath.FromSlash(relative))
+	if err = os.MkdirAll(filepath.Dir(absolute), 0755); err != nil {
+		return "", 0, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(absolute), ".upload-*")
+	if err != nil {
+		return "", 0, err
+	}
+	tmpName := tmp.Name()
+	size, copyErr := io.Copy(tmp, io.LimitReader(source, maxResumeUploadSize+1))
+	closeErr := tmp.Close()
+	if copyErr != nil || closeErr != nil || size > maxResumeUploadSize {
+		_ = os.Remove(tmpName)
+		if copyErr != nil {
+			return "", 0, copyErr
+		}
+		if closeErr != nil {
+			return "", 0, closeErr
+		}
+		return "", 0, errors.New("resume file exceeds size limit")
+	}
+	if err = os.Rename(tmpName, absolute); err != nil {
+		_ = os.Remove(tmpName)
+		return "", 0, err
+	}
+	return relative, size, nil
+}
+func resumeStorageName(extension string) string {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 10) + strings.ToLower(extension)
+	}
+	return fmt.Sprintf("%x%s", bytes, strings.ToLower(extension))
+}
 func (h Handler) resumes(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.ListResumes(r.Context(), id(r), strings.TrimSpace(r.URL.Query().Get("status")))
 	reply(w, value, err)
@@ -143,6 +278,67 @@ func (h Handler) resumes(w http.ResponseWriter, r *http.Request) {
 func (h Handler) resumeReport(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.GetResumeReport(r.Context(), id(r))
 	reply(w, value, err)
+}
+func (h Handler) downloadResume(w http.ResponseWriter, r *http.Request) {
+	resume, err := h.store.GetResumeReport(r.Context(), id(r))
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	path, err := h.safeResumePath(resume.FilePath)
+	if err != nil {
+		fail(w, "简历附件不存在")
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		fail(w, "简历附件不存在")
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		fail(w, "简历附件不存在")
+		return
+	}
+	name := filepath.Base(resume.FileName)
+	if name == "." || name == "" {
+		name = "resume" + filepath.Ext(resume.FilePath)
+	}
+	if contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	} else {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, info.ModTime(), file)
+}
+func (h Handler) safeResumePath(relativePath string) (string, error) {
+	root, err := filepath.Abs(h.uploadRoot)
+	if err != nil {
+		return "", err
+	}
+	value := filepath.Clean(filepath.FromSlash(strings.TrimSpace(relativePath)))
+	if value == "." || filepath.IsAbs(value) || filepath.VolumeName(value) != "" {
+		return "", errors.New("invalid resume path")
+	}
+	path := filepath.Join(root, value)
+	if !pathWithinRoot(root, path) {
+		return "", errors.New("resume path outside root")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil || !pathWithinRoot(root, path) {
+		return "", errors.New("resume path outside root")
+	}
+	return path, nil
+}
+func pathWithinRoot(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
 }
 func (h Handler) review(w http.ResponseWriter, r *http.Request) {
 	var body struct {

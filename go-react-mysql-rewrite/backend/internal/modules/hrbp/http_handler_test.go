@@ -1,10 +1,14 @@
 package hrbp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,6 +18,7 @@ type fakeStore struct {
 	updated     PositionInput
 	updatedExam ExamInput
 	candidate   CandidateInput
+	report      ResumeReport
 	reviewed    string
 }
 
@@ -45,6 +50,10 @@ func (s *fakeStore) ListResumes(context.Context, int64, string) ([]Resume, error
 	return []Resume{{ID: 2, CandidateName: "李四", FileName: "resume.pdf", Status: "completed"}}, nil
 }
 func (s *fakeStore) GetResumeReport(_ context.Context, id int64) (ResumeReport, error) {
+	if s.report.FilePath != "" {
+		s.report.ID = id
+		return s.report, nil
+	}
 	return ResumeReport{Resume: Resume{ID: id, CandidateName: "李四", FileName: "resume.pdf", Status: "completed"}, MatchScore: "85", MatchLevel: "good", Recommendation: "建议进入面试"}, nil
 }
 func (s *fakeStore) ReviewPipeline(_ context.Context, id int64, action, comment string, reviewerID int64) (Pipeline, error) {
@@ -156,6 +165,102 @@ func TestHandlerCreatesCandidateReviewsAndRequiresRealNotifier(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/hrbp/api/interviews/3/notify/", nil))
 	if !strings.Contains(response.Body.String(), "通知发送服务未配置") {
 		t.Fatal(response.Body.String())
+	}
+}
+
+func TestHandlerUploadsResumeFilesToConfiguredRoot(t *testing.T) {
+	root := t.TempDir()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("candidate_name", "李四")
+	resume, err := writer.CreateFormFile("resume_files", "resume.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = resume.Write([]byte("resume content")); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithUploadRoot(root), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	req := httptest.NewRequest(http.MethodPost, "/hrbp/api/positions/1/resumes/upload/", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, req)
+
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "简历上传成功") {
+		t.Fatalf("unexpected upload response: %d %s", response.Code, response.Body.String())
+	}
+	if store.candidate.PositionID != 1 || store.candidate.FileType != "pdf" || store.candidate.FileSize != int64(len("resume content")) || store.candidate.FilePath == "" {
+		t.Fatalf("unexpected stored candidate: %#v", store.candidate)
+	}
+	if strings.Contains(store.candidate.FilePath, "resume.pdf") {
+		t.Fatalf("stored path must use a generated name: %q", store.candidate.FilePath)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(store.candidate.FilePath))); err != nil || string(got) != "resume content" {
+		t.Fatalf("resume was not stored securely: %v %q", err, got)
+	}
+}
+
+func TestHandlerDownloadsStoredResumeOnlyForAuthenticatedUser(t *testing.T) {
+	root := t.TempDir()
+	relativePath := "resumes/1/20260811/9be4f6a9.pdf"
+	absPath := filepath.Join(root, filepath.FromSlash(relativePath))
+	if err := os.MkdirAll(filepath.Dir(absPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(absPath, []byte("private resume"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{report: ResumeReport{Resume: Resume{FilePath: relativePath, FileName: "李四.pdf", FileType: "pdf"}}}
+
+	unauthenticated := http.NewServeMux()
+	NewHandler(store, WithUploadRoot(root)).Register(unauthenticated)
+	denied := httptest.NewRecorder()
+	unauthenticated.ServeHTTP(denied, httptest.NewRequest(http.MethodGet, "/hrbp/api/resumes/3/download/", nil))
+	if denied.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated download must be rejected: %d %s", denied.Code, denied.Body.String())
+	}
+
+	mux := http.NewServeMux()
+	NewHandler(store, WithUploadRoot(root), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/api/resumes/3/download/", nil))
+	if response.Code != http.StatusOK || response.Body.String() != "private resume" {
+		t.Fatalf("unexpected download: %d %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(response.Header().Get("Content-Type"), "application/pdf") {
+		t.Fatalf("download headers missing: %#v", response.Header())
+	}
+}
+
+func TestHandlerRejectsUnsupportedResumeUpload(t *testing.T) {
+	root := t.TempDir()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	resume, err := writer.CreateFormFile("resume_files", "resume.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = resume.Write([]byte("not a resume")); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithUploadRoot(root), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	req := httptest.NewRequest(http.MethodPost, "/hrbp/position/1/upload/", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, req)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "仅支持PDF、Word或图片简历") || store.candidate.FilePath != "" {
+		t.Fatalf("unsupported file must not be persisted: %d %s %#v", response.Code, response.Body.String(), store.candidate)
 	}
 }
 

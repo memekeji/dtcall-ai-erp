@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -350,10 +351,14 @@ func main() {
 		session, ok := auth.SessionFromContext(request.Context())
 		return session.AdminID, ok
 	}))
-	hrbpHandler := hrbp.NewHandler(hrbp.NewMySQLStore(mysqlDB), hrbp.WithCurrentUser(func(request *http.Request) (int64, bool) {
-		session, ok := auth.SessionFromContext(request.Context())
-		return session.AdminID, ok
-	}))
+	hrbpHandler := hrbp.NewHandler(
+		hrbp.NewMySQLStore(mysqlDB),
+		hrbp.WithUploadRoot(filepath.Join(cfg.MediaRoot, "hrbp")),
+		hrbp.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	contractSupplierHandler := contractcore.NewHandler(
 		contractcore.NewMySQLStore(mysqlDB),
 		contractcore.WithCurrentUser(func(request *http.Request) (int64, bool) {
