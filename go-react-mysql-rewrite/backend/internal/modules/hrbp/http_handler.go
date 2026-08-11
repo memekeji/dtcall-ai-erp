@@ -33,24 +33,44 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hrbp/", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/#hrbp", http.StatusTemporaryRedirect)
 	})
-	mux.HandleFunc("GET /hrbp/api/dashboard/", h.dashboard)
-	mux.HandleFunc("GET /hrbp/api/positions/", h.positions)
-	mux.HandleFunc("POST /hrbp/api/positions/", h.createPosition)
-	mux.HandleFunc("GET /hrbp/api/pipelines/", h.pipelines)
-	mux.HandleFunc("POST /hrbp/api/candidates/", h.createCandidate)
-	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/review/", h.review)
-	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/advance/", h.advance)
-	mux.HandleFunc("GET /hrbp/api/interviews/", h.interviews)
-	mux.HandleFunc("POST /hrbp/api/interviews/", h.createInterview)
-	mux.HandleFunc("POST /hrbp/api/interviews/{id}/notify/", h.notifyInterview)
-	mux.HandleFunc("POST /hrbp/api/resumes/{id}/analyze/", h.analyzeResume)
-	mux.HandleFunc("GET /hrbp/api/exams/", h.exams)
-	mux.HandleFunc("POST /hrbp/api/exams/", h.createExam)
-	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", h.assignExam)
-	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/review/", h.reviewExam)
-	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/ai-grade/", h.gradeExam)
-	mux.HandleFunc("GET /hrbp/api/onboarding/", h.onboarding)
-	mux.HandleFunc("POST /hrbp/api/onboarding/", h.saveOnboarding)
+	api := h.requireUser
+	mux.HandleFunc("GET /hrbp/api/dashboard/", api(h.dashboard))
+	mux.HandleFunc("GET /hrbp/api/positions/", api(h.positions))
+	mux.HandleFunc("POST /hrbp/api/positions/", api(h.createPosition))
+	mux.HandleFunc("GET /hrbp/api/pipelines/", api(h.pipelines))
+	mux.HandleFunc("POST /hrbp/api/candidates/", api(h.createCandidate))
+	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/review/", api(h.review))
+	mux.HandleFunc("POST /hrbp/api/pipelines/{id}/advance/", api(h.advance))
+	mux.HandleFunc("GET /hrbp/api/interviews/", api(h.interviews))
+	mux.HandleFunc("POST /hrbp/api/interviews/", api(h.createInterview))
+	mux.HandleFunc("POST /hrbp/api/interviews/{id}/notify/", api(h.notifyInterview))
+	mux.HandleFunc("POST /hrbp/api/resumes/{id}/analyze/", api(h.analyzeResume))
+	mux.HandleFunc("GET /hrbp/api/exams/", api(h.exams))
+	mux.HandleFunc("POST /hrbp/api/exams/", api(h.createExam))
+	mux.HandleFunc("POST /hrbp/api/exams/{id}/assign/", api(h.assignExam))
+	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/review/", api(h.reviewExam))
+	mux.HandleFunc("POST /hrbp/api/candidate-exams/{id}/ai-grade/", api(h.gradeExam))
+	mux.HandleFunc("GET /hrbp/api/onboarding/", api(h.onboarding))
+	mux.HandleFunc("POST /hrbp/api/onboarding/", api(h.saveOnboarding))
+}
+
+func (h Handler) requireUser(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := h.user(r); !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			output(w, map[string]any{"code": 401, "msg": "登录已过期"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h Handler) user(r *http.Request) (int64, bool) {
+	if h.currentUser == nil {
+		return 0, false
+	}
+		userID, ok := h.currentUser(r)
+	return userID, ok && userID > 0
 }
 func (h Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	value, err := h.store.Dashboard(r.Context())
@@ -203,11 +223,8 @@ func (h Handler) saveOnboarding(w http.ResponseWriter, r *http.Request) {
 	reply(w, value, err)
 }
 func (h Handler) actor(r *http.Request) int64 {
-	if h.currentUser == nil {
-		return 0
-	}
-	id, ok := h.currentUser(r)
-	if !ok || id < 1 {
+	id, ok := h.user(r)
+	if !ok {
 		return 0
 	}
 	return id

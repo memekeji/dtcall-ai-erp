@@ -99,7 +99,7 @@ func TestHandlerCreatesCandidateReviewsAndRequiresRealNotifier(t *testing.T) {
 func TestHandlerSendsInterviewOnlyThroughConfiguredNotifier(t *testing.T) {
 	mux := http.NewServeMux()
 	notifier := &fakeNotifier{}
-	NewHandler(&fakeStore{}, WithNotifier(notifier)).Register(mux)
+	NewHandler(&fakeStore{}, WithNotifier(notifier), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/hrbp/api/interviews/3/notify/", nil))
 	if !strings.Contains(response.Body.String(), "provider-42") {
@@ -109,11 +109,27 @@ func TestHandlerSendsInterviewOnlyThroughConfiguredNotifier(t *testing.T) {
 		t.Fatalf("unexpected notification payload: %#v", notifier.received)
 	}
 	mux = http.NewServeMux()
-	NewHandler(&fakeStore{}, WithNotifier(&fakeNotifier{err: errors.New("provider unavailable")})).Register(mux)
+	NewHandler(&fakeStore{}, WithNotifier(&fakeNotifier{err: errors.New("provider unavailable")}), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/hrbp/api/interviews/3/notify/", nil))
 	if !strings.Contains(response.Body.String(), "provider unavailable") {
 		t.Fatal(response.Body.String())
+	}
+}
+
+func TestHandlerRejectsUnauthenticatedAPIAccess(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/hrbp/api/dashboard/", nil),
+		httptest.NewRequest(http.MethodPost, "/hrbp/api/candidates/", strings.NewReader(`{"position_id":1,"candidate_name":"李四","file_name":"resume.pdf"}`)),
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"code":401`) {
+			t.Fatalf("unauthenticated %s %s: %d %s", request.Method, request.URL.Path, response.Code, response.Body.String())
+		}
 	}
 }
 
@@ -129,7 +145,7 @@ func TestHandlerRedirectsLegacyPage(t *testing.T) {
 
 func TestHandlerDoesNotPretendAIAnalysisOrGradingIsAvailable(t *testing.T) {
 	mux := http.NewServeMux()
-	NewHandler(&fakeStore{}).Register(mux)
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
 	for _, path := range []string{"/hrbp/api/resumes/1/analyze/", "/hrbp/api/candidate-exams/1/ai-grade/"} {
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
