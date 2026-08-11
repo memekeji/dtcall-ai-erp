@@ -1521,7 +1521,7 @@ class DataQualityMonitor:
         try:
             # 检查已付款但发票未更新的情况
             try:
-                from customer.models import CustomerInvoice
+                from apps.customer.models import CustomerInvoice
                 paid_finances_with_unpaid_invoices = OrderFinanceRecord.objects.filter(
                     status='paid').exclude(
                     order_id__in=CustomerInvoice.objects.filter(
