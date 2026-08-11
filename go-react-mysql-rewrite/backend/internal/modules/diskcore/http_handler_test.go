@@ -18,6 +18,10 @@ type fakeStore struct {
 	upload                                             UploadInput
 	shareCredential                                    string
 	shareDownloads                                     int
+	shareDownloadCharges                               int
+	shareFile                                          File
+	permissionUsers                                    []PermissionUser
+	permissionDepartments                              []PermissionDepartment
 	movedFile, movedFolder, deletedFile, deletedFolder int64
 }
 
@@ -110,7 +114,14 @@ func TestDiskCoreSharePasswordCookieAuthorizesFollowupRequests(t *testing.T) {
 }
 func (s *fakeStore) DownloadShareFile(context.Context, Share, int64, bool) (File, error) {
 	s.shareDownloads++
+	if s.shareFile.ID != 0 {
+		return s.shareFile, nil
+	}
 	return File{ID: 4, Name: "报价单.pdf", OriginalName: "报价单.pdf", FileType: "document"}, nil
+}
+func (s *fakeStore) RecordShareDownload(context.Context, Share, int64) error {
+	s.shareDownloadCharges++
+	return nil
 }
 func (s *fakeStore) RecordShareAction(context.Context, Share, string) (bool, error) { return true, nil }
 func (s *fakeStore) SetPublic(context.Context, int64, string, int64, bool) error    { return nil }
@@ -121,7 +132,7 @@ func (s *fakeStore) RemoveUserPermission(context.Context, int64, string, int64, 
 	return nil
 }
 func (s *fakeStore) ListPermissionUsers(context.Context, int64, string, int64) ([]PermissionUser, error) {
-	return []PermissionUser{}, nil
+	return s.permissionUsers, nil
 }
 func (s *fakeStore) ListDepartmentUsers(context.Context, int64) ([]PermissionUser, error) {
 	return []PermissionUser{}, nil
@@ -133,7 +144,7 @@ func (s *fakeStore) RemoveDepartmentPermission(context.Context, int64, string, i
 	return nil
 }
 func (s *fakeStore) ListPermissionDepartments(context.Context, int64, string, int64) ([]PermissionDepartment, error) {
-	return []PermissionDepartment{}, nil
+	return s.permissionDepartments, nil
 }
 
 func TestDiskCoreRoutesListUploadFolderMoveAndDelete(t *testing.T) {
@@ -215,9 +226,14 @@ func TestDiskCoreLegacyPersonalSearchRecycleAndItemRoutes(t *testing.T) {
 }
 
 func TestDiskCoreRegistersLegacyShareAndPermissionRoutes(t *testing.T) {
-	store := &fakeStore{}
+	root := t.TempDir()
+	path := filepath.Join(root, "quote.pdf")
+	if err := os.WriteFile(path, []byte("pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{shareFile: File{ID: 4, Name: "quote.pdf", OriginalName: "quote.pdf", FileType: "document", FilePath: path}}
 	mux := http.NewServeMux()
-	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true }), WithUploadRoot(root)).Register(mux)
 
 	for _, tc := range []struct {
 		method string
@@ -296,12 +312,97 @@ func TestShareDownloadAuthorizationDoesNotConsumeDownload(t *testing.T) {
 }
 
 func TestSharePreviewReturnsPreviewMetadata(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "quote.pdf")
+	if err := os.WriteFile(path, []byte("pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{shareFile: File{ID: 4, Name: "quote.pdf", OriginalName: "quote.pdf", FileType: "document", FilePath: path}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true }), WithUploadRoot(root)).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/preview/4/?share_code=ABCD1234", nil))
+	for _, field := range []string{`"preview_type":"document"`, `"type":"pdf"`, `"file_id":4`, `"url"`, `"download_url"`} {
+		if response.Code != http.StatusOK || store.shareDownloadCharges != 0 || !strings.Contains(response.Body.String(), field) {
+			t.Fatalf("preview response=%d %s", response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestSharePreviewRejectsMissingSourceFile(t *testing.T) {
+	root := t.TempDir()
+	store := &fakeStore{shareFile: File{ID: 4, Name: "missing.pdf", OriginalName: "missing.pdf", FilePath: filepath.Join(root, "missing.pdf")}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true }), WithUploadRoot(root)).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/preview/4/?share_code=ABCD1234", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":1`) || !strings.Contains(response.Body.String(), "文件不存在") {
+		t.Fatalf("preview response=%d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestShareDownloadConsumesQuotaAfterOpeningFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "quote.pdf")
+	if err := os.WriteFile(path, []byte("pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{shareFile: File{ID: 4, Name: "quote.pdf", OriginalName: "quote.pdf", FilePath: path}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true }), WithUploadRoot(root)).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/download/?share_code=ABCD1234&file_id=4", nil))
+	if response.Code != http.StatusOK || store.shareDownloadCharges != 1 {
+		t.Fatalf("download response=%d charges=%d %s", response.Code, store.shareDownloadCharges, response.Body.String())
+	}
+}
+
+func TestShareDownloadDoesNotConsumeQuotaWhenFileCannotBeOpened(t *testing.T) {
+	root := t.TempDir()
+	store := &fakeStore{shareFile: File{ID: 4, Name: "missing.pdf", OriginalName: "missing.pdf", FilePath: filepath.Join(root, "missing.pdf")}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true }), WithUploadRoot(root)).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/download/?share_code=ABCD1234&file_id=4", nil))
+	if response.Code != http.StatusOK || store.shareDownloadCharges != 0 {
+		t.Fatalf("missing response=%d charges=%d %s", response.Code, store.shareDownloadCharges, response.Body.String())
+	}
+}
+
+func TestPermissionManageLegacyRouteRedirectsToCanonicalRoute(t *testing.T) {
 	store := &fakeStore{}
 	mux := http.NewServeMux()
 	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+
 	response := httptest.NewRecorder()
-	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/share/preview/4/?share_code=ABCD1234", nil))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"preview_type":"document"`) {
-		t.Fatalf("preview response=%d %s", response.Code, response.Body.String())
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/permission/manage/?type=file&id=4", nil))
+	if response.Code != http.StatusFound || response.Header().Get("Location") != "/disk/permission/?type=file&id=4" {
+		t.Fatalf("legacy response=%d location=%q body=%s", response.Code, response.Header().Get("Location"), response.Body.String())
+	}
+
+	canonical := httptest.NewRecorder()
+	mux.ServeHTTP(canonical, httptest.NewRequest(http.MethodGet, "/disk/permission/?type=file&id=4", nil))
+	if canonical.Code != http.StatusOK || !strings.Contains(canonical.Body.String(), `"code":0`) {
+		t.Fatalf("canonical response=%d %s", canonical.Code, canonical.Body.String())
+	}
+}
+
+func TestPermissionResponsesUsePythonCompatibleFields(t *testing.T) {
+	store := &fakeStore{
+		permissionUsers:       []PermissionUser{{ID: 8, Username: "zhangsan", Name: "张三", DepartmentID: 2, Department: "研发部", PermissionLevel: 3}},
+		permissionDepartments: []PermissionDepartment{{ID: 2, Name: "研发部", PermissionLevel: 3}},
+	}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/permission/?type=file&id=4", nil))
+	for _, field := range []string{`"department":{"id":2,"title":"研发部"}`, `"title":"研发部"`, `"permission_level":3`} {
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), field) {
+			t.Fatalf("permission response=%d %s", response.Code, response.Body.String())
+		}
 	}
 }

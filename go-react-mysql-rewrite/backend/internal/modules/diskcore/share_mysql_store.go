@@ -241,17 +241,8 @@ func (s MySQLStore) AuthorizeExternalShare(ctx context.Context, code, password, 
 	if intent == "preview" && !record.AllowPreview {
 		return Share{}, ErrNotFound
 	}
-	visitorKnown := diskVisitorKnown(record.visitors, ip)
-	if record.AccessLimit > 0 && record.AccessCount >= record.AccessLimit && !visitorKnown {
-		return Share{}, ErrNotFound
-	}
 	if intent == "view" || intent == "download" || intent == "preview" {
-		if ip != "" && !visitorKnown {
-			_, err = s.db.ExecContext(ctx, `UPDATE disk_share SET visitor_ips=TRIM(BOTH ',' FROM CONCAT_WS(',',visitor_ips,?)),access_count=access_count+1,update_time=NOW(6) WHERE id=?`, ip, record.ID)
-		} else if ip == "" && record.AccessLimit == 0 {
-			_, err = s.db.ExecContext(ctx, `UPDATE disk_share SET access_count=access_count+1,update_time=NOW(6) WHERE id=?`, record.ID)
-		}
-		if err != nil {
+		if err = s.recordShareAccess(ctx, record, ip); err != nil {
 			return Share{}, err
 		}
 	}
@@ -314,16 +305,69 @@ func (s MySQLStore) DownloadShareFile(ctx context.Context, share Share, fileID i
 	if share.ShareType == "folder" && (share.FolderID == nil || item.FolderID == nil || !s.folderWithinShare(ctx, *item.FolderID, *share.FolderID)) {
 		return File{}, ErrNotFound
 	}
-	if !preview {
-		if _, err := s.db.ExecContext(ctx, `UPDATE disk_share SET download_count=download_count+1,update_time=NOW(6) WHERE id=?`, share.ID); err != nil {
-			return File{}, err
-		}
-		_, err := s.db.ExecContext(ctx, `UPDATE disk_file SET download_count=download_count+1,update_time=NOW(6) WHERE id=?`, fileID)
-		if err != nil {
-			return File{}, err
-		}
-	}
 	return item, nil
+}
+
+func (s MySQLStore) RecordShareDownload(ctx context.Context, share Share, fileID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE disk_share SET download_count=download_count+1,update_time=NOW(6) WHERE id=? AND is_active=1 AND (expire_time IS NULL OR expire_time>=NOW(6)) AND (download_limit=0 OR download_count<download_limit)`, share.ID)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return ErrNotFound
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE disk_file SET download_count=download_count+1,update_time=NOW(6) WHERE id=? AND delete_time IS NULL`, fileID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s MySQLStore) recordShareAccess(ctx context.Context, record shareRecord, ip string) error {
+	if ip == "" {
+		result, err := s.db.ExecContext(ctx, `UPDATE disk_share SET access_count=access_count+1,update_time=NOW(6) WHERE id=? AND is_active=1 AND (expire_time IS NULL OR expire_time>=NOW(6)) AND (access_limit=0 OR access_count<access_limit)`, record.ID)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	if diskVisitorKnown(record.visitors, ip) {
+		return nil
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE disk_share SET visitor_ips=TRIM(BOTH ',' FROM CONCAT_WS(',',visitor_ips,?)),access_count=access_count+1,update_time=NOW(6) WHERE id=? AND is_active=1 AND (expire_time IS NULL OR expire_time>=NOW(6)) AND FIND_IN_SET(?,visitor_ips)=0 AND (access_limit=0 OR access_count<access_limit)`, ip, record.ID, ip)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 1 {
+		return nil
+	}
+	// A concurrent request for the same visitor may have recorded it first.
+	var visitors string
+	var active, expired bool
+	err = s.db.QueryRowContext(ctx, `SELECT visitor_ips,is_active,IF(expire_time IS NOT NULL AND expire_time<NOW(6),1,0) FROM disk_share WHERE id=?`, record.ID).Scan(&visitors, &active, &expired)
+	if err == nil && active && !expired && diskVisitorKnown(visitors, ip) {
+		return nil
+	}
+	return ErrNotFound
 }
 
 func (s MySQLStore) RecordShareAction(ctx context.Context, share Share, action string) (bool, error) {
@@ -408,6 +452,10 @@ func (s MySQLStore) ListPermissionUsers(ctx context.Context, userID int64, itemT
 	if err := s.ensureOwner(ctx, userID, itemType, itemID); err != nil {
 		return nil, err
 	}
+	permissionLevel, err := s.itemPermissionLevel(ctx, itemType, itemID)
+	if err != nil {
+		return nil, err
+	}
 	link, _, _ := diskPermissionLink(itemType, true)
 	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.username,COALESCE(a.name,''),COALESCE(a.did,0),COALESCE(d.name,'无部门') FROM `+link+` x JOIN mimu_admin a ON a.id=x.user_id LEFT JOIN department_department d ON d.id=a.did WHERE x.`+diskItemIDColumn(itemType)+`=? ORDER BY a.id`, itemID)
 	if err != nil {
@@ -420,6 +468,7 @@ func (s MySQLStore) ListPermissionUsers(ctx context.Context, userID int64, itemT
 		if err = rows.Scan(&v.ID, &v.Username, &v.Name, &v.DepartmentID, &v.Department); err != nil {
 			return nil, err
 		}
+		v.PermissionLevel = permissionLevel
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -444,6 +493,10 @@ func (s MySQLStore) ListPermissionDepartments(ctx context.Context, userID int64,
 	if err := s.ensureOwner(ctx, userID, itemType, itemID); err != nil {
 		return nil, err
 	}
+	permissionLevel, err := s.itemPermissionLevel(ctx, itemType, itemID)
+	if err != nil {
+		return nil, err
+	}
 	link, _, _ := diskPermissionLink(itemType, false)
 	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.name FROM `+link+` x JOIN department_department d ON d.id=x.department_id WHERE x.`+diskItemIDColumn(itemType)+`=? ORDER BY d.id`, itemID)
 	if err != nil {
@@ -456,9 +509,19 @@ func (s MySQLStore) ListPermissionDepartments(ctx context.Context, userID int64,
 		if err = rows.Scan(&v.ID, &v.Name); err != nil {
 			return nil, err
 		}
+		v.PermissionLevel = permissionLevel
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+func (s MySQLStore) itemPermissionLevel(ctx context.Context, itemType string, itemID int64) (int, error) {
+	var level int
+	err := s.db.QueryRowContext(ctx, `SELECT permission_level FROM `+diskItemTable(itemType)+` WHERE id=? AND delete_time IS NULL`, itemID).Scan(&level)
+	if err != nil {
+		return 0, err
+	}
+	return diskPermissionLevel(level), nil
 }
 
 func (s MySQLStore) ensureOwner(ctx context.Context, userID int64, itemType string, itemID int64) error {

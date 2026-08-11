@@ -26,7 +26,7 @@ func (h Handler) registerSharing(m *http.ServeMux) {
 	m.HandleFunc("POST /disk/share/action/", h.shareAction)
 	m.HandleFunc("GET /disk/share/folder/", h.shareFolder)
 	m.HandleFunc("GET /disk/permission/", h.permissionManage)
-	m.HandleFunc("GET /disk/permission/manage/", h.permissionManage)
+	m.HandleFunc("GET /disk/permission/manage/", h.permissionManageLegacy)
 	m.HandleFunc("POST /disk/permission/user/", h.permissionUser)
 	m.HandleFunc("POST /disk/permission/user/remove/", h.permissionUserRemove)
 	m.HandleFunc("GET /disk/permission/user/list/", h.permissionUserList)
@@ -198,7 +198,19 @@ func (h Handler) shareDownload(w http.ResponseWriter, r *http.Request) {
 		diskOut(w, map[string]any{"code": 1, "msg": "文件不属于此分享或已不存在"})
 		return
 	}
-	h.serveSharedFile(w, file, preview)
+	opened, err := h.openSharedFile(file)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
+		return
+	}
+	defer opened.Close()
+	if !preview {
+		if err := s.RecordShareDownload(r.Context(), share, fileID); err != nil {
+			diskShareAuthorizationError(w, err)
+			return
+		}
+	}
+	h.serveOpenedSharedFile(w, r, opened, file, preview)
 }
 
 func (h Handler) sharePreview(w http.ResponseWriter, r *http.Request) {
@@ -223,8 +235,17 @@ func (h Handler) sharePreview(w http.ResponseWriter, r *http.Request) {
 		diskOut(w, map[string]any{"code": 1, "msg": "文件不属于此分享或已不存在"})
 		return
 	}
+	opened, err := h.openSharedFile(file)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
+		return
+	}
+	if err := opened.Close(); err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
+		return
+	}
 	url := "/disk/share/download/?share_code=" + code + "&file_id=" + strconv.FormatInt(fileID, 10) + "&preview=1"
-	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"id": file.ID, "name": file.OriginalName, "preview_type": file.FileType, "url": url, "download_url": url}})
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": diskSharePreviewData(file, code, url)})
 }
 
 func (h Handler) shareAction(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +326,20 @@ func (h Handler) permissionManage(w http.ResponseWriter, r *http.Request) {
 		diskOut(w, map[string]any{"code": 1, "msg": "权限目标不存在"})
 		return
 	}
-	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"users": users, "departments": departments}})
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"users": diskPermissionUsers(users), "departments": diskPermissionDepartments(departments)}})
+}
+
+func (h Handler) permissionManageLegacy(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := h.requireSharing(w, r); !ok {
+		return
+	}
+	_, _, valid := diskPermissionTarget(r)
+	if !valid {
+		diskOut(w, map[string]any{"code": 1, "msg": "参数错误"})
+		return
+	}
+	typ, id, _ := diskPermissionTarget(r)
+	http.Redirect(w, r, "/disk/permission/?type="+typ+"&id="+strconv.FormatInt(id, 10), http.StatusFound)
 }
 
 func (h Handler) permissionUser(w http.ResponseWriter, r *http.Request) {
@@ -377,7 +411,7 @@ func (h Handler) permissionUserList(w http.ResponseWriter, r *http.Request) {
 		diskOut(w, map[string]any{"code": 1, "msg": "获取用户失败"})
 		return
 	}
-	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"users": users}})
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"users": diskPermissionUsers(users)}})
 }
 
 func (h Handler) permissionUsersExisting(w http.ResponseWriter, r *http.Request) {
@@ -395,7 +429,7 @@ func (h Handler) permissionUsersExisting(w http.ResponseWriter, r *http.Request)
 		diskOut(w, map[string]any{"code": 1, "msg": "获取已有权限用户失败"})
 		return
 	}
-	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"users": users}})
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"users": diskPermissionUsers(users)}})
 }
 
 func (h Handler) permissionDepartment(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +466,7 @@ func (h Handler) permissionDepartmentsExisting(w http.ResponseWriter, r *http.Re
 		diskOut(w, map[string]any{"code": 1, "msg": "获取已有权限部门失败"})
 		return
 	}
-	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"departments": items}})
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"departments": diskPermissionDepartments(items)}})
 }
 
 func (h Handler) permissionSave(w http.ResponseWriter, r *http.Request) {
@@ -460,24 +494,85 @@ func (h Handler) permissionAdd(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h Handler) serveSharedFile(w http.ResponseWriter, file File, preview bool) {
+func (h Handler) openSharedFile(file File) (*os.File, error) {
 	path, err := h.sharedFilePath(file)
 	if err != nil {
-		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
-		return
+		return nil, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
-		return
+		return nil, err
 	}
-	defer f.Close()
+	return f, nil
+}
+
+func (h Handler) serveOpenedSharedFile(w http.ResponseWriter, r *http.Request, f *os.File, file File, preview bool) {
 	if preview {
 		w.Header().Set("Content-Disposition", "inline; filename=\""+filepath.Base(file.OriginalName)+"\"")
 	} else {
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+filepath.Base(file.OriginalName)+"\"")
 	}
-	http.ServeContent(w, nil, filepath.Base(file.OriginalName), time.Time{}, f)
+	http.ServeContent(w, r, filepath.Base(file.OriginalName), time.Time{}, f)
+}
+
+func (h Handler) serveSharedFile(w http.ResponseWriter, r *http.Request, file File, preview bool) {
+	f, err := h.openSharedFile(file)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
+		return
+	}
+	defer f.Close()
+	h.serveOpenedSharedFile(w, r, f, file, preview)
+}
+
+func diskPermissionUsers(users []PermissionUser) []map[string]any {
+	out := make([]map[string]any, 0, len(users))
+	for _, user := range users {
+		out = append(out, map[string]any{
+			"id": user.ID, "username": user.Username, "name": user.Name, "permission_level": user.PermissionLevel,
+			"department": map[string]any{"id": user.DepartmentID, "title": user.Department},
+		})
+	}
+	return out
+}
+
+func diskPermissionDepartments(departments []PermissionDepartment) []map[string]any {
+	out := make([]map[string]any, 0, len(departments))
+	for _, department := range departments {
+		out = append(out, map[string]any{"id": department.ID, "name": department.Name, "title": department.Name, "permission_level": department.PermissionLevel})
+	}
+	return out
+}
+
+func diskSharePreviewData(file File, code, previewURL string) map[string]any {
+	name := file.OriginalName
+	if name == "" {
+		name = file.Name
+	}
+	data := map[string]any{
+		"id": file.ID, "file_id": file.ID, "name": name, "preview_type": file.FileType,
+		"file_type": file.FileType, "file_size": file.FileSize, "url": previewURL, "download_url": previewURL,
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pdf":
+		data["type"] = "pdf"
+	case ".txt", ".md", ".csv", ".log":
+		data["type"] = "text"
+	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".svg", ".webp":
+		data["type"] = "image"
+		data["thumbnail_url"] = nil
+		data["use_thumbnail"] = false
+	case ".mp3", ".wav", ".flac", ".aac", ".ogg", ".wma":
+		data["type"] = "audio"
+	case ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mkv", ".webm":
+		data["type"] = "video"
+	case ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2":
+		data["type"] = "archive"
+	default:
+		data["type"] = "onlyoffice"
+		data["editor_url"] = "/disk/onlyoffice/editor/" + strconv.FormatInt(file.ID, 10) + "/?share_code=" + code
+	}
+	return data
 }
 
 func (h Handler) sharedFilePath(file File) (string, error) {

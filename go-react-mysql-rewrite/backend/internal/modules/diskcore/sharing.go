@@ -17,6 +17,7 @@ type ShareStore interface {
 	AuthorizeExternalShare(context.Context, string, string, string, string) (Share, error)
 	ListShareFolder(context.Context, Share, *int64) (Listing, error)
 	DownloadShareFile(context.Context, Share, int64, bool) (File, error)
+	RecordShareDownload(context.Context, Share, int64) error
 	RecordShareAction(context.Context, Share, string) (bool, error)
 	SetPublic(context.Context, int64, string, int64, bool) error
 	SetUserPermissions(context.Context, int64, string, int64, []PermissionInput) error

@@ -72,16 +72,18 @@ type PermissionInput struct {
 }
 
 type PermissionUser struct {
-	ID           int64  `json:"id"`
-	Username     string `json:"username"`
-	Name         string `json:"name"`
-	DepartmentID int64  `json:"-"`
-	Department   string `json:"department"`
+	ID              int64  `json:"id"`
+	Username        string `json:"username"`
+	Name            string `json:"name"`
+	DepartmentID    int64  `json:"-"`
+	Department      string `json:"-"`
+	PermissionLevel int    `json:"permission_level"`
 }
 
 type PermissionDepartment struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	PermissionLevel int    `json:"permission_level"`
 }
 type Listing struct {
 	Folders []Folder `json:"folders"`
