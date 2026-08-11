@@ -3,6 +3,7 @@ package diskcore
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeStore struct {
@@ -303,6 +305,52 @@ func TestSharedFilePathIsConfinedToUploadRoot(t *testing.T) {
 	}
 	if _, err := h.sharedFilePath(File{FilePath: filepath.Join(root, "..", "outside.pdf")}); err == nil {
 		t.Fatal("expected path outside upload root to be rejected")
+	}
+}
+
+func TestSharedFilePathRejectsSymbolicLinkInsideUploadRoot(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "7", "quote.pdf")
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "7", "shared.pdf")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+
+	h := NewHandler(&fakeStore{}, WithUploadRoot(root))
+	if _, err := h.sharedFilePath(File{FilePath: link}); err == nil {
+		t.Fatal("expected symbolic link to be rejected")
+	}
+}
+
+type diskTestFileInfo struct{ mode fs.FileMode }
+
+func (i diskTestFileInfo) Name() string       { return "test" }
+func (i diskTestFileInfo) Size() int64        { return 0 }
+func (i diskTestFileInfo) Mode() fs.FileMode  { return i.mode }
+func (i diskTestFileInfo) ModTime() time.Time { return time.Time{} }
+func (i diskTestFileInfo) IsDir() bool        { return i.mode.IsDir() }
+func (i diskTestFileInfo) Sys() any           { return nil }
+
+func TestDiskPathContainsSymbolicLinkDetectsNestedLink(t *testing.T) {
+	root := filepath.Join("C:", "uploads")
+	path := filepath.Join(root, "7", "shared.pdf")
+	seen, err := diskPathContainsSymbolicLink(root, path, func(candidate string) (os.FileInfo, error) {
+		if candidate == path {
+			return diskTestFileInfo{mode: os.ModeSymlink}, nil
+		}
+		return diskTestFileInfo{mode: os.ModeDir}, nil
+	})
+	if err != nil {
+		t.Fatalf("symbolic link check returned error: %v", err)
+	}
+	if !seen {
+		t.Fatal("expected nested symbolic link to be detected")
 	}
 }
 

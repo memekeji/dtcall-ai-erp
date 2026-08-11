@@ -593,6 +593,13 @@ func (h Handler) sharedFilePath(file File) (string, error) {
 	if !diskPathWithinRoot(root, path) {
 		return "", errors.New("shared file path is outside upload root")
 	}
+	containsLink, err := diskPathContainsSymbolicLink(root, path, os.Lstat)
+	if err != nil {
+		return "", err
+	}
+	if containsLink {
+		return "", errors.New("shared file path contains a symbolic link")
+	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return "", err
@@ -610,6 +617,28 @@ func (h Handler) sharedFilePath(file File) (string, error) {
 func diskPathWithinRoot(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func diskPathContainsSymbolicLink(root, path string, lstat func(string) (os.FileInfo, error)) (bool, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false, err
+	}
+	current := root
+	for _, component := range strings.Split(rel, string(filepath.Separator)) {
+		if component == "" || component == "." {
+			continue
+		}
+		current = filepath.Join(current, component)
+		info, err := lstat(current)
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func diskPermissionTarget(r *http.Request) (string, int64, bool) {
