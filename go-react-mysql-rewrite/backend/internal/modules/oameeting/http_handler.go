@@ -402,19 +402,13 @@ func (h Handler) receiveParsedAudio(r *http.Request, field, prefix string) (stri
 	return h.storeAudio(file, prefix, ext)
 }
 func (h Handler) storeAudio(source io.Reader, prefix, extension string) (string, error) {
-	root, err := filepath.Abs(h.uploadRoot)
+	directory, err := h.audioStorageDirectory()
 	if err != nil {
 		return "", err
 	}
 	relative := filepath.ToSlash(filepath.Join("meeting_recordings", prefix+audioStorageName(extension)))
-	absolute := filepath.Join(root, filepath.FromSlash(relative))
-	if !withinRoot(root, absolute) {
-		return "", errors.New("audio path outside root")
-	}
-	if err = os.MkdirAll(filepath.Dir(absolute), 0755); err != nil {
-		return "", err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(absolute), ".upload-*")
+	absolute := filepath.Join(directory, filepath.Base(filepath.FromSlash(relative)))
+	temporary, err := os.CreateTemp(directory, ".upload-*")
 	if err != nil {
 		return "", err
 	}
@@ -436,6 +430,34 @@ func (h Handler) storeAudio(source io.Reader, prefix, extension string) (string,
 		return "", err
 	}
 	return relative, nil
+}
+
+func (h Handler) audioStorageDirectory() (string, error) {
+	root, err := filepath.Abs(h.uploadRoot)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return "", err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	directory := filepath.Join(root, "meeting_recordings")
+	if info, err := os.Lstat(directory); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("audio storage symlink is not allowed")
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		return "", err
+	}
+	resolvedDirectory, err := filepath.EvalSymlinks(directory)
+	if err != nil || !withinRoot(resolvedRoot, resolvedDirectory) {
+		return "", errors.New("audio path outside root")
+	}
+	return resolvedDirectory, nil
 }
 func audioStorageName(extension string) string {
 	bytes := make([]byte, 16)

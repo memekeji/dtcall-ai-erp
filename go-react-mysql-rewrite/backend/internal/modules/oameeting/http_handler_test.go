@@ -182,6 +182,37 @@ func TestMeetingAudioRejectsUnsupportedFilesAndConfinesDownloads(t *testing.T) {
 	}
 }
 
+func TestMeetingAudioUploadRejectsSymlinkedStorageDirectory(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(root, "meeting_recordings")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("当前平台不允许创建测试符号链接: %v", err)
+	}
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithUploadRoot(root), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	response := multipartRequest(mux, "/oa/upload/audio/", "file", "recording.mp3", []byte("audio"), nil)
+	if !strings.Contains(response.Body.String(), `"code":1`) {
+		t.Fatalf("符号链接存储目录不应接受上传: %s", response.Body.String())
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("上传文件越过媒体根目录: entries=%v err=%v", entries, err)
+	}
+}
+
+func TestMeetingAudioStorageDirectoryResolvesInsideMediaRoot(t *testing.T) {
+	root := t.TempDir()
+	directory, err := NewHandler(&fakeStore{}, WithUploadRoot(root)).audioStorageDirectory()
+	if err != nil {
+		t.Fatalf("解析录音存储目录失败: %v", err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil || !withinRoot(resolvedRoot, directory) {
+		t.Fatalf("录音存储目录越出媒体根目录: %q", directory)
+	}
+}
+
 func multipartRequest(mux *http.ServeMux, path, field, filename string, data []byte, values map[string]string) *httptest.ResponseRecorder {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
