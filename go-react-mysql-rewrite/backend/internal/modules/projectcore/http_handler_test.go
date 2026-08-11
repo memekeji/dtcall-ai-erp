@@ -161,6 +161,16 @@ func TestProjectRequiresUserAndMandatoryFields(t *testing.T) {
 	}
 }
 
+func TestProjectScopeIncludesUsersInTheProjectDepartment(t *testing.T) {
+	where, args := projectScope(8, Filter{})
+	if !strings.Contains(where, "scope_member.did=p.department_id") {
+		t.Fatalf("department visibility missing from scope: %s", where)
+	}
+	if len(args) != 4 || args[3] != int64(8) {
+		t.Fatalf("unexpected scope arguments: %#v", args)
+	}
+}
+
 func TestProjectDocumentUploadRoute(t *testing.T) {
 	root := t.TempDir()
 	var body bytes.Buffer

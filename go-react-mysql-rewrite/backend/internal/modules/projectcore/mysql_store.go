@@ -113,7 +113,7 @@ func (s MySQLStore) Delete(ctx context.Context, userID, id int64) error {
 	return nil
 }
 func projectScope(userID int64, filter Filter) (string, []any) {
-	where, args := " WHERE p.delete_time IS NULL AND (p.creator_id=? OR p.manager_id=? OR EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id=p.id AND pm.user_id=?))", []any{userID, userID, userID}
+	where, args := " WHERE p.delete_time IS NULL AND (p.creator_id=? OR p.manager_id=? OR EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id=p.id AND pm.user_id=?) OR EXISTS (SELECT 1 FROM mimu_admin scope_member WHERE scope_member.id=? AND scope_member.did=p.department_id))", []any{userID, userID, userID, userID}
 	if filter.Status > 0 {
 		where += " AND p.status=?"
 		args = append(args, filter.Status)
