@@ -1,6 +1,9 @@
 package aicore
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 func Recognize(text string, intents []IntentRule, emotions []EmotionRule, compliance []ComplianceRule) RecognitionResult {
 	text = strings.TrimSpace(text)
@@ -41,8 +44,14 @@ func Recognize(text string, intents []IntentRule, emotions []EmotionRule, compli
 		if !rule.IsActive {
 			continue
 		}
-		hit := rule.RuleType == "required_content" && !containsAny(text, splitTerms(rule.Content))
-		if rule.RuleType != "required_content" {
+		hit := false
+		switch rule.RuleType {
+		case "required_content":
+			hit = !containsAny(text, splitTerms(rule.Content))
+		case "forbidden_content", "warning_content":
+			pattern, err := regexp.Compile(rule.Content)
+			hit = err == nil && pattern.MatchString(text)
+		default:
 			hit = containsAny(text, splitTerms(rule.Content))
 		}
 		if hit {

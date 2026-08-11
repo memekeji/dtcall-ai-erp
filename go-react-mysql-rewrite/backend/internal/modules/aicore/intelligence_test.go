@@ -15,6 +15,13 @@ func TestRecognizeUsesConfiguredRules(t *testing.T) {
 	}
 }
 
+func TestRecognizeUsesRegexForForbiddenAndWarningRules(t *testing.T) {
+	result := Recognize("身份证 123456789012345678，存在风险风险", nil, nil, []ComplianceRule{{ID: 1, RuleType: "forbidden_content", Content: `身份证\s*\d{18}`, Action: "block", IsActive: true}, {ID: 2, RuleType: "warning_content", Content: `风险`, Action: "warn", IsActive: true}})
+	if len(result.Compliance) != 2 || result.Compliance[0].RuleID != 1 || result.Compliance[1].RuleID != 2 {
+		t.Fatalf("unexpected regex matches: %#v", result.Compliance)
+	}
+}
+
 type intelligenceStore struct{ MySQLStore }
 
 func (intelligenceStore) ListIntentRules(context.Context) ([]IntentRule, error) {
