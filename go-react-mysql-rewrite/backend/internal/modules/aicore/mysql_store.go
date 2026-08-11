@@ -276,11 +276,19 @@ func (s MySQLStore) CreateWorkflowAuditLog(ctx context.Context, item WorkflowAud
 }
 
 func (s MySQLStore) ListWorkflowAuditLogs(ctx context.Context, userID int64, resourceType, resourceID string, limit int) ([]WorkflowAuditLog, error) {
+	return s.QueryWorkflowAuditLogs(ctx, WorkflowAuditLogQuery{UserID: userID, ResourceType: resourceType, ResourceID: resourceID, Limit: limit})
+}
+
+func (s MySQLStore) QueryWorkflowAuditLogs(ctx context.Context, auditQuery WorkflowAuditLogQuery) ([]WorkflowAuditLog, error) {
+	userID := auditQuery.UserID
+	resourceType := auditQuery.ResourceType
+	resourceID := auditQuery.ResourceID
+	limit := auditQuery.Limit
 	if limit < 1 || limit > 500 {
 		limit = 100
 	}
 	query := `SELECT id,COALESCE(user_id,0),operation_type,resource_type,resource_id,details,COALESCE(ip_address,''),DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s') FROM ai_workflow_audit_log WHERE 1=1`
-	args := make([]any, 0, 3)
+	args := make([]any, 0, 5)
 	if userID > 0 {
 		query += ` AND user_id=?`
 		args = append(args, userID)
@@ -292,6 +300,14 @@ func (s MySQLStore) ListWorkflowAuditLogs(ctx context.Context, userID int64, res
 	if strings.TrimSpace(resourceID) != "" {
 		query += ` AND resource_id=?`
 		args = append(args, resourceID)
+	}
+	if auditQuery.StartTime != nil {
+		query += ` AND created_at>=?`
+		args = append(args, *auditQuery.StartTime)
+	}
+	if auditQuery.EndTime != nil {
+		query += ` AND created_at<=?`
+		args = append(args, *auditQuery.EndTime)
 	}
 	query += ` ORDER BY created_at DESC,id DESC LIMIT ?`
 	args = append(args, limit)

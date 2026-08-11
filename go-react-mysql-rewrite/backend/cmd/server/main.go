@@ -218,10 +218,29 @@ func main() {
 		return session.AdminID, ok
 	}), projectcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	projectBaseHandler := projectbase.NewHandler(projectbase.NewMySQLStore(mysqlDB))
-	aiCoreHandler := aicore.NewHandler(aicore.NewMySQLStore(mysqlDB), aicore.WithCurrentUser(func(request *http.Request) (int64, bool) {
-		session, ok := auth.SessionFromContext(request.Context())
-		return session.AdminID, ok
-	}))
+	aiCoreHandler := aicore.NewHandler(
+		aicore.NewMySQLStore(mysqlDB),
+		aicore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+		aicore.WithAuditLogAdministrator(func(request *http.Request) bool {
+			session, ok := auth.SessionFromContext(request.Context())
+			if !ok {
+				return false
+			}
+			codes, err := permissionRepository.ListCodes(request.Context(), session.AdminID)
+			if err != nil {
+				return false
+			}
+			for _, code := range codes {
+				if code == "*" {
+					return true
+				}
+			}
+			return false
+		}),
+	)
 	customerSourceHandler := customercore.NewSourceHandler(customercore.NewSourceMySQLStore(mysqlDB))
 	customerGradeHandler := customercore.NewGradeHandler(customercore.NewGradeMySQLStore(mysqlDB))
 	customerIntentHandler := customercore.NewIntentHandler(customercore.NewIntentMySQLStore(mysqlDB))

@@ -10,12 +10,16 @@ import (
 type Handler struct {
 	store         Store
 	currentUser   func(*http.Request) (int64, bool)
+	auditLogAdmin func(*http.Request) bool
 	apiKeyLimiter *apiKeyRateLimiter
 }
 type Option func(*Handler)
 
 func WithCurrentUser(fn func(*http.Request) (int64, bool)) Option {
 	return func(h *Handler) { h.currentUser = fn }
+}
+func WithAuditLogAdministrator(fn func(*http.Request) bool) Option {
+	return func(h *Handler) { h.auditLogAdmin = fn }
 }
 func NewHandler(store Store, options ...Option) Handler {
 	h := Handler{store: store, apiKeyLimiter: newAPIKeyRateLimiter()}

@@ -155,16 +155,59 @@ func (h Handler) contentSecurity(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) auditLogs(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
+	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	store, ok := h.store.(WorkflowAuditStore)
-	if !ok || h.actor(r) == 0 {
-		reply(w, nil, "", map[string]any{"status": "success", "logs": []any{}})
+	actor := h.actor(r)
+	if actor < 1 {
+		apiKeyAuthError(w, http.StatusUnauthorized, "登录已过期")
 		return
 	}
-	items, err := store.ListWorkflowAuditLogs(r.Context(), h.actor(r), strings.TrimSpace(r.URL.Query().Get("resource_type")), strings.TrimSpace(r.URL.Query().Get("resource_id")), limit)
+	startTime, err := parseAuditLogTime(r.URL.Query().Get("start_time"))
+	if err != nil {
+		apiKeyAuthError(w, http.StatusBadRequest, "start_time必须是ISO 8601时间")
+		return
+	}
+	endTime, err := parseAuditLogTime(r.URL.Query().Get("end_time"))
+	if err != nil {
+		apiKeyAuthError(w, http.StatusBadRequest, "end_time必须是ISO 8601时间")
+		return
+	}
+	userID := actor
+	if h.auditLogAdmin != nil && h.auditLogAdmin(r) {
+		userID = 0
+	}
+	query := WorkflowAuditLogQuery{
+		UserID:       userID,
+		ResourceType: strings.TrimSpace(r.URL.Query().Get("resource_type")),
+		ResourceID:   strings.TrimSpace(r.URL.Query().Get("resource_id")),
+		StartTime:    startTime,
+		EndTime:      endTime,
+		Limit:        limit,
+	}
+	store, ok := h.store.(WorkflowAuditQueryStore)
+	if !ok {
+		reply(w, reqError("审计日志存储不可用"), "", nil)
+		return
+	}
+	items, err := store.QueryWorkflowAuditLogs(r.Context(), query)
 	reply(w, err, "查询审计日志失败", map[string]any{"status": "success", "logs": items})
+}
+
+func parseAuditLogTime(value string) (*time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err == nil {
+		return &parsed, nil
+	}
+	parsed, err = time.ParseInLocation("2006-01-02T15:04:05", value, time.Local)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
 }
 
 func (h Handler) modelList(w http.ResponseWriter, r *http.Request) {

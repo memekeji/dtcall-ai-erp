@@ -104,6 +104,21 @@ type WorkflowAuditStore interface {
 	ListWorkflowAuditLogs(context.Context, int64, string, string, int) ([]WorkflowAuditLog, error)
 }
 
+// WorkflowAuditLogQuery represents the filters accepted by the audit-log API.
+// A zero UserID deliberately means an authorized administrator is reading all logs.
+type WorkflowAuditLogQuery struct {
+	UserID       int64
+	ResourceType string
+	ResourceID   string
+	StartTime    *time.Time
+	EndTime      *time.Time
+	Limit        int
+}
+
+type WorkflowAuditQueryStore interface {
+	QueryWorkflowAuditLogs(context.Context, WorkflowAuditLogQuery) ([]WorkflowAuditLog, error)
+}
+
 type APIKey struct {
 	KeyID       string     `json:"key_id"`
 	KeyHash     string     `json:"-"`
