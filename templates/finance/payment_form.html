@@ -206,6 +206,30 @@ layui.use(["form", "upload", "layer"], function () {
         }
     }
 
+    function syncBusinessCustomer(sourceType, sourceId) {
+        if (!sourceId || sourceId === "0") {
+            return;
+        }
+        $.getJSON('/api/common/business-context/', {
+            source_type: sourceType,
+            source_id: sourceId
+        }).done(function (res) {
+            if (res.code !== 0 || !res.data) {
+                return;
+            }
+            const customerId = String(res.data.customer.id);
+            const customerField = $('select[name="customer_id"]');
+            if (!customerField.val() || customerField.val() === "0") {
+                customerField.val(customerId);
+                form.render('select');
+            }
+            if (sourceType === 'customer_order' && !$('input[name="amount"]').val() && res.data.order) {
+                $('input[name="amount"]').val(res.data.order.amount);
+            }
+            updateRelationPreview();
+        });
+    }
+
     form.on("select(relationChange)", function (data) {
         if (data.elem.name === "order_id") {
             const customerId = $(data.elem).find("option:selected").data("customer-id");
@@ -213,6 +237,7 @@ layui.use(["form", "upload", "layer"], function () {
                 $('select[name="customer_id"]').val(String(customerId));
                 form.render("select");
             }
+            syncBusinessCustomer('customer_order', data.value);
         }
         if (data.elem.name === "project_id") {
             const customerId = $(data.elem).find("option:selected").data("customer-id");
@@ -220,6 +245,7 @@ layui.use(["form", "upload", "layer"], function () {
                 $('select[name="customer_id"]').val(String(customerId));
                 form.render("select");
             }
+            syncBusinessCustomer('project', data.value);
         }
         updateRelationPreview();
     });

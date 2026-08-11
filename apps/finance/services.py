@@ -1020,18 +1020,26 @@ class IncomeService:
     @staticmethod
     def create_income(data: Dict) -> Income:
         with transaction.atomic():
+            invoice_id = int(data.get("invoice_id") or 0)
+            amount = Decimal(str(data.get("amount") or 0))
+            invoice = Invoice.objects.select_for_update().filter(id=invoice_id).first()
+            if not invoice:
+                raise ValueError("关联发票不存在")
+            received_amount = (
+                Income.objects.filter(invoice_id=invoice.id).aggregate(total=Sum("amount"))["total"]
+                or Decimal("0")
+            )
+            if amount <= 0 or received_amount + amount > invoice.amount:
+                raise ValueError("回款金额超过发票待回款余额")
             income = Income.objects.create(
-                invoice_id=data.get("invoice_id") or 0,
-                amount=Decimal(str(data.get("amount") or 0)),
+                invoice_id=invoice.id,
+                amount=amount,
                 income_date=_normalize_datetime(data.get("income_date")),
                 file_ids=data.get("file_ids", ""),
                 remark=data.get("remark", ""),
                 create_time=int(timezone.now().timestamp()),
             )
-            if income.invoice_id:
-                invoice = Invoice.objects.filter(id=income.invoice_id).first()
-                if invoice:
-                    InvoiceService.refresh_income_status(invoice)
+            InvoiceService.refresh_income_status(invoice)
             BankTransactionService.create_for_income(
                 income, int(data.get("account_id") or 0)
             )
@@ -1119,10 +1127,30 @@ class PaymentService:
         ):
             raise ValueError("至少关联一项业务对象")
 
-        if order_id and not customer_id:
-            from apps.customer.models import CustomerOrder
+        if amount <= 0:
+            raise ValueError("付款金额必须大于0")
 
-            order = CustomerOrder.objects.filter(id=order_id).first()
+        from apps.customer.models import Customer, CustomerOrder
+
+        if customer_id and not Customer.objects.filter(id=customer_id, delete_time=0).exists():
+            raise ValueError("关联客户不存在")
+        order = CustomerOrder.objects.filter(
+            id=order_id,
+            delete_time=0,
+        ).first() if order_id else None
+        if order_id and not order:
+            raise ValueError("关联订单不存在")
+        if order and customer_id and order.customer_id != customer_id:
+            raise ValueError("关联订单不属于所选客户")
+        if order:
+            paid_amount = (
+                Payment.objects.filter(order_id=order.id).aggregate(total=Sum("amount"))["total"]
+                or Decimal("0")
+            )
+            if paid_amount + amount > order.amount:
+                raise ValueError("付款金额超过订单待结算余额")
+
+        if order_id and not customer_id:
             if order and order.customer_id:
                 customer_id = order.customer_id
 

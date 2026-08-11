@@ -10,6 +10,9 @@ from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.finance.forms import (
     AccountsPayableForm,
     AccountsReceivableForm,
+    IncomeForm,
+    InvoiceForm,
+    InvoiceRequestForm,
     PaymentForm,
 )
 from apps.finance.models import (
@@ -37,6 +40,121 @@ TEST_MIDDLEWARE = [
         "apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware",
     }
 ]
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class FinanceBusinessLinkageValidationTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-linkage-user",
+            email="finance-linkage@example.com",
+            password="password123",
+        )
+        self.customer = Customer.objects.create(
+            name="财务关联客户",
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.other_customer = Customer.objects.create(
+            name="财务其他客户",
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.contract = CustomerContract.objects.create(
+            customer=self.customer,
+            contract_number="FINANCE-CT-001",
+            name="财务关联合同",
+            amount="1000.00",
+            sign_date="2026-08-11",
+            create_user=self.user,
+            delete_time=0,
+        )
+        self.order = CustomerOrder.objects.create(
+            customer=self.customer,
+            contract=self.contract,
+            order_number="FINANCE-ORDER-001",
+            product_name="实施服务",
+            amount="1000.00",
+            order_date="2026-08-11",
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+        )
+        self.invoice = Invoice.objects.create(
+            code="FINANCE-INV-001",
+            customer_id=self.customer.id,
+            contract_id=self.contract.id,
+            amount="600.00",
+            admin_id=self.user.id,
+            invoice_title=self.customer.name,
+            create_time=1786406400,
+        )
+
+    def test_invoice_rejects_contract_from_another_customer(self):
+        form = InvoiceForm(
+            data={
+                "code": "FINANCE-INV-002",
+                "customer_id": self.other_customer.id,
+                "contract_id": self.contract.id,
+                "project_id": 0,
+                "amount": "100.00",
+                "invoice_type": 2,
+                "invoice_title": self.other_customer.name,
+            }
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("不属于所选客户", "".join(form.non_field_errors()))
+
+    def test_income_rejects_amount_above_invoice_remaining_balance(self):
+        form = IncomeForm(
+            data={
+                "invoice_id": self.invoice.id,
+                "amount": "600.01",
+                "income_date": "2026-08-11T10:00",
+            }
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("超过发票待回款余额", "".join(form.non_field_errors()))
+
+    def test_invoice_request_rejects_amount_above_order_remaining_balance(self):
+        InvoiceRequest.objects.create(
+            order_id=self.order.id,
+            applicant_id=self.user.id,
+            amount="800.00",
+            invoice_title=self.customer.name,
+            reason="首期申请",
+            status="pending",
+            create_time=1786406400,
+        )
+        form = InvoiceRequestForm(
+            data={
+                "order_id": self.order.id,
+                "amount": "200.01",
+                "invoice_type": 2,
+                "invoice_title": self.customer.name,
+                "reason": "超额申请",
+            }
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("超过订单待开票余额", "".join(form.non_field_errors()))
+
+    def test_payment_rejects_order_customer_mismatch(self):
+        form = PaymentForm(
+            data={
+                "customer_id": self.other_customer.id,
+                "order_id": self.order.id,
+                "amount": "100.00",
+                "payment_date": "2026-08-11T10:00",
+            }
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("订单不属于所选客户", "".join(form.non_field_errors()))
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

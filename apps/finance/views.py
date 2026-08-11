@@ -87,10 +87,31 @@ from .services import (
 )
 from apps.common.utils import timestamp_to_date, safe_int, build_error_response
 from apps.common.constants import ApiResponseCode, CommonConstant
+from apps.common.business_context import BusinessContextError, get_business_context
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.user.models import Admin, SystemConfiguration
 
 logger = logging.getLogger(__name__)
+
+
+def _get_requested_business_context(request, *source_types):
+    """解析财务录入页来源参数，仅返回当前用户可访问的业务快照。"""
+    source_param_aliases = {
+        "customer_order": "order_id",
+        "customer_contract": "contract_id",
+    }
+    for source_type in source_types:
+        source_id = safe_int(
+            request.GET.get(source_param_aliases.get(source_type, f"{source_type}_id")),
+            0,
+        )
+        if not source_id:
+            continue
+        try:
+            return get_business_context(request.user, source_type, source_id)
+        except BusinessContextError:
+            continue
+    return None
 
 
 FINANCE_BANK_IMPORT_ALIAS_CONFIG_KEY = "finance_bank_import_field_aliases"
@@ -1151,6 +1172,37 @@ class InvoiceCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
     template_name = "finance/invoice_form.html"
     success_url = reverse_lazy("finance:invoice_list")
 
+    def get_initial(self):
+        initial = super().get_initial()
+        context = _get_requested_business_context(
+            self.request,
+            "customer_order",
+            "customer_contract",
+            "project",
+            "customer",
+        )
+        if not context:
+            return initial
+
+        customer = context["customer"]
+        initial.update(
+            {
+                "customer_id": customer["id"],
+                "invoice_title": customer["invoice_title"],
+                "invoice_tax": customer["tax_number"],
+                "invoice_phone": customer["contact_mobile"],
+                "invoice_address": customer["address"],
+            }
+        )
+        if context["contract"] and context["contract"]["model"] == "customer_contract":
+            initial["contract_id"] = context["contract"]["id"]
+            initial["amount"] = context["contract"]["amount"]
+        if context["project"]:
+            initial["project_id"] = context["project"]["id"]
+            if not initial.get("amount"):
+                initial["amount"] = context["project"]["budget"]
+        return initial
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         from apps.project.models import Project
@@ -1268,7 +1320,14 @@ class IncomeCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
         initial = super().get_initial()
         invoice_id = safe_int(self.request.GET.get("invoice_id"), 0)
         if invoice_id:
-            initial["invoice_id"] = invoice_id
+            invoice = Invoice.objects.filter(id=invoice_id).first()
+            if invoice:
+                received_amount = (
+                    Income.objects.filter(invoice_id=invoice.id).aggregate(total=Sum("amount"))["total"]
+                    or Decimal("0")
+                )
+                initial["invoice_id"] = invoice.id
+                initial["amount"] = max(invoice.amount - received_amount, Decimal("0"))
         return initial
 
     def get_context_data(self, **kwargs):
@@ -1362,6 +1421,26 @@ class PaymentCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
             value = safe_int(self.request.GET.get(field), 0)
             if value:
                 initial[field] = value
+        context = _get_requested_business_context(
+            self.request,
+            "customer_order",
+            "project",
+            "customer",
+        )
+        if context:
+            initial["customer_id"] = context["customer"]["id"]
+            if context["order"]:
+                initial["order_id"] = context["order"]["id"]
+                paid_amount = (
+                    Payment.objects.filter(order_id=context["order"]["id"]).aggregate(total=Sum("amount"))["total"]
+                    or Decimal("0")
+                )
+                initial["amount"] = max(
+                    Decimal(context["order"]["amount"]) - paid_amount,
+                    Decimal("0"),
+                )
+            if context["project"]:
+                initial["project_id"] = context["project"]["id"]
         return initial
 
     def get_context_data(self, **kwargs):
@@ -2257,13 +2336,22 @@ class InvoiceRequestCreateView(LoginRequiredMixin, FinancePermissionMixin, Creat
         initial = super().get_initial()
         order_id = safe_int(self.request.GET.get("order_id"), 0)
         if order_id:
-            order = CustomerOrder.objects.select_related("customer").filter(id=order_id).first()
-            if order:
+            context = _get_requested_business_context(self.request, "customer_order")
+            order = CustomerOrder.objects.select_related("customer").filter(id=order_id, delete_time=0).first()
+            if order and context:
+                requested_amount = (
+                    InvoiceRequest.objects.filter(
+                        order_id=order.id,
+                        status__in=["pending", "approved", "invoiced"],
+                    ).aggregate(total=Sum("amount"))["total"]
+                    or Decimal("0")
+                )
                 initial.update(
                     {
                         "order_id": order.id,
-                        "amount": order.amount,
-                        "invoice_title": order.customer.name if order.customer_id else "",
+                        "amount": max(order.amount - requested_amount, Decimal("0")),
+                        "invoice_title": context["customer"]["invoice_title"],
+                        "tax_number": context["customer"]["tax_number"],
                     }
                 )
         return initial

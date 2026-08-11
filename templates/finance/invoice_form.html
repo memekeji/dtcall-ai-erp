@@ -65,7 +65,7 @@
                     <div class="layui-form-item">
                         <label class="layui-form-label">合同</label>
                         <div class="layui-input-block">
-                            <select name="contract_id">
+                            <select name="contract_id" lay-filter="invoiceContract">
                                 <option value="0">不关联合同</option>
                                 {% for contract in contracts %}
                                 <option value="{{ contract.id }}" {% if form.contract_id.value|stringformat:"s" == contract.id|stringformat:"s" %}selected{% endif %}>
@@ -78,7 +78,7 @@
                     <div class="layui-form-item">
                         <label class="layui-form-label">项目</label>
                         <div class="layui-input-block">
-                            <select name="project_id">
+                            <select name="project_id" lay-filter="invoiceProject">
                                 <option value="0">不关联项目</option>
                                 {% for project in projects %}
                                 <option value="{{ project.id }}" {% if form.project_id.value|stringformat:"s" == project.id|stringformat:"s" %}selected{% endif %}>
@@ -136,8 +136,9 @@
 
 {% block script %}
 <script>
-layui.use(["form"], function () {
+layui.use(["form", "layer"], function () {
     const form = layui.form;
+    const layer = layui.layer;
     const $ = layui.$;
 
     function updateCustomerPreview() {
@@ -145,7 +146,53 @@ layui.use(["form"], function () {
         $("#customerPreview").text(option.val() && option.val() !== "0" ? option.text() : "未选择客户");
     }
 
+    function fillEmptyField(name, value) {
+        const field = $('[name="' + name + '"]');
+        if (field.length && !field.val() && value) {
+            field.val(value);
+        }
+    }
+
+    function applyBusinessContext(sourceType, sourceId) {
+        if (!sourceId || sourceId === "0") {
+            return;
+        }
+        $.getJSON('/api/common/business-context/', {
+            source_type: sourceType,
+            source_id: sourceId
+        }).done(function (res) {
+            if (res.code !== 0 || !res.data) {
+                layer.msg(res.msg || '关联信息加载失败', {icon: 2});
+                return;
+            }
+            const data = res.data;
+            $('select[name="customer_id"]').val(String(data.customer.id));
+            fillEmptyField('invoice_title', data.customer.invoice_title);
+            fillEmptyField('invoice_tax', data.customer.tax_number);
+            fillEmptyField('invoice_phone', data.customer.contact_mobile);
+            fillEmptyField('invoice_address', data.customer.address);
+            if (data.contract && data.contract.model === 'customer_contract') {
+                $('select[name="contract_id"]').val(String(data.contract.id));
+                fillEmptyField('amount', data.contract.amount);
+            }
+            if (data.project) {
+                $('select[name="project_id"]').val(String(data.project.id));
+                fillEmptyField('amount', data.project.budget);
+            }
+            form.render('select');
+            updateCustomerPreview();
+        }).fail(function () {
+            layer.msg('关联信息加载失败，请稍后重试', {icon: 2});
+        });
+    }
+
     form.on("select(invoiceCustomer)", updateCustomerPreview);
+    form.on("select(invoiceContract)", function (data) {
+        applyBusinessContext('customer_contract', data.value);
+    });
+    form.on("select(invoiceProject)", function (data) {
+        applyBusinessContext('project', data.value);
+    });
     form.render();
     updateCustomerPreview();
 });

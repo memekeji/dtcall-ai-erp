@@ -7,10 +7,10 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, Sum
 
 from apps.contract.models import Supplier
-from apps.customer.models import Customer
+from apps.customer.models import Customer, CustomerContract, CustomerOrder
 
 from .models import (
     Expense,
@@ -193,7 +193,47 @@ class InvoiceForm(forms.ModelForm):
         customer_id = self.cleaned_data.get("customer_id") or 0
         if customer_id <= 0:
             raise ValidationError("请选择关联客户")
+        if not Customer.objects.filter(id=customer_id, delete_time=0).exists():
+            raise ValidationError("关联客户不存在")
         return customer_id
+
+    def clean(self):
+        cleaned_data = super().clean()
+        customer_id = cleaned_data.get("customer_id") or 0
+        contract_id = cleaned_data.get("contract_id") or 0
+        project_id = cleaned_data.get("project_id") or 0
+        amount = cleaned_data.get("amount") or Decimal("0")
+
+        contract = None
+        if contract_id:
+            contract = CustomerContract.objects.filter(
+                id=contract_id,
+                delete_time=0,
+            ).first()
+            if not contract:
+                raise ValidationError("关联合同不存在")
+            if customer_id and contract.customer_id != customer_id:
+                raise ValidationError("关联合同不属于所选客户")
+
+        if project_id:
+            from apps.project.models import Project
+
+            project = Project.objects.filter(id=project_id, delete_time__isnull=True).first()
+            if not project:
+                raise ValidationError("关联项目不存在")
+            if customer_id and project.customer_id != customer_id:
+                raise ValidationError("关联项目不属于所选客户")
+            if contract and project.contract_id and project.contract_id != contract.id:
+                raise ValidationError("关联项目与合同不一致")
+
+        if contract and amount > 0:
+            invoices = Invoice.objects.filter(contract_id=contract.id)
+            if self.instance and self.instance.pk:
+                invoices = invoices.exclude(pk=self.instance.pk)
+            issued_amount = invoices.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if issued_amount + amount > contract.amount:
+                raise ValidationError("发票金额超过合同待开票余额")
+        return cleaned_data
 
 
 class IncomeForm(forms.ModelForm):
@@ -232,6 +272,21 @@ class IncomeForm(forms.ModelForm):
         if amount <= 0:
             raise ValidationError("回款金额必须大于0")
         return amount
+
+    def clean(self):
+        cleaned_data = super().clean()
+        invoice_id = cleaned_data.get("invoice_id") or 0
+        amount = cleaned_data.get("amount") or Decimal("0")
+        invoice = Invoice.objects.filter(id=invoice_id).first()
+        if not invoice:
+            raise ValidationError("关联发票不存在")
+        incomes = Income.objects.filter(invoice_id=invoice.id)
+        if self.instance and self.instance.pk:
+            incomes = incomes.exclude(pk=self.instance.pk)
+        received_amount = incomes.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        if received_amount + amount > invoice.amount:
+            raise ValidationError("回款金额超过发票待回款余额")
+        return cleaned_data
 
 
 class PaymentForm(forms.ModelForm):
@@ -328,6 +383,24 @@ class PaymentForm(forms.ModelForm):
         ]
         if not any(value for value in relation_values if value):
             raise ValidationError("至少关联一项业务对象")
+
+        order_id = cleaned_data.get("order_id") or 0
+        customer_id = cleaned_data.get("customer_id") or 0
+        project_id = cleaned_data.get("project_id") or 0
+        if customer_id and not Customer.objects.filter(id=customer_id, delete_time=0).exists():
+            raise ValidationError("关联客户不存在")
+        if order_id:
+            order = CustomerOrder.objects.filter(id=order_id, delete_time=0).first()
+            if not order:
+                raise ValidationError("关联订单不存在")
+            if customer_id and order.customer_id != customer_id:
+                raise ValidationError("关联订单不属于所选客户")
+            if project_id:
+                from apps.project.models import Project
+
+                project = Project.objects.filter(id=project_id, delete_time__isnull=True).first()
+                if not project or project.customer_id != order.customer_id:
+                    raise ValidationError("关联项目与订单客户不一致")
         return cleaned_data
 
 
@@ -379,7 +452,27 @@ class InvoiceRequestForm(forms.ModelForm):
         order_id = self.cleaned_data.get("order_id") or 0
         if order_id <= 0:
             raise ValidationError("请选择关联订单")
+        if not CustomerOrder.objects.filter(id=order_id, delete_time=0).exists():
+            raise ValidationError("关联订单不存在")
         return order_id
+
+    def clean(self):
+        cleaned_data = super().clean()
+        order_id = cleaned_data.get("order_id") or 0
+        amount = cleaned_data.get("amount") or Decimal("0")
+        order = CustomerOrder.objects.filter(id=order_id, delete_time=0).first()
+        if not order:
+            return cleaned_data
+        requests = InvoiceRequest.objects.filter(
+            order_id=order.id,
+            status__in=["pending", "approved", "invoiced"],
+        )
+        if self.instance and self.instance.pk:
+            requests = requests.exclude(pk=self.instance.pk)
+        requested_amount = requests.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        if requested_amount + amount > order.amount:
+            raise ValidationError("开票金额超过订单待开票余额")
+        return cleaned_data
 
 
 class OrderFinanceRecordForm(forms.ModelForm):
