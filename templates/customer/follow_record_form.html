@@ -182,12 +182,13 @@
     <script>
         // 检查layui是否加载
         if (typeof layui !== 'undefined') {
-            layui.use(['form', 'laydate', 'layer', 'upload'], function () {
+            layui.use(['form', 'laydate', 'layer', 'upload', 'jquery'], function () {
                 // 检查每个模块是否加载成功
                 var form = layui.form;
                 var laydate = layui.laydate;
                 var layer = layui.layer;
                 var upload = layui.upload;
+                var $ = layui.$ || layui.jquery;
                 
                 // 日期选择器
                 if (laydate && typeof laydate.render === 'function') {
@@ -209,11 +210,14 @@
                         // 使用固定的跟进记录创建URL，避免路径问题
                         var url = '/customer/followup/create/';
                         
-                        if (typeof $ !== 'undefined' && typeof $.ajax === 'function') {
+                        if (typeof $.ajax === 'function') {
                             $.ajax({
                                 type: 'POST',
                                 url: url,
                                 data: data && data.field ? data.field : {},
+                                headers: {
+                                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+                                },
                                 beforeSend: function() {
                                     // 显示加载动画
                                     if (layer && typeof layer.load === 'function') {
@@ -233,13 +237,13 @@
                                         
                                         setTimeout(function () {
                                             if (window && window.parent) {
-                                                if (window.parent.layer && typeof window.parent.layer.closeAll === 'function') {
-                                                    window.parent.layer.closeAll();
-                                                }
-                                                if (window.parent.layui && window.parent.layui.table && typeof window.parent.layui.table.reload === 'function') {
-                                                    window.parent.layui.table.reload('followRecordTable');
+                                                if (window.parent.layer && typeof window.parent.layer.getFrameIndex === 'function') {
+                                                    var frameIndex = window.parent.layer.getFrameIndex(window.name);
+                                                    window.parent.layer.close(frameIndex);
+                                                    return;
                                                 }
                                             }
+                                            window.location.reload();
                                         }, 1000);
                                     } else {
                                         if (layer && typeof layer.msg === 'function') {

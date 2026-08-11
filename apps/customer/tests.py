@@ -26,6 +26,7 @@ from apps.customer.models import (
     CustomerIntent,
     CustomerOrder,
     CustomerSource,
+    FollowRecord,
     FollowField,
     OrderField,
     SpiderTask,
@@ -2557,6 +2558,111 @@ class CustomerOrderUpdateTests(TestCase):
         self.assertEqual(self.order.product_name, '更新后的产品')
         self.assertEqual(str(self.order.amount), '1288.50')
         self.assertEqual(self.order.status, 'delivered')
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerPopupSubmissionTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-popup-user',
+            email='customer-popup@example.com',
+            password='password123',
+            name='客户弹窗测试员',
+        )
+        self.client.force_login(self.user)
+
+    def customer_form_data(self, name):
+        return {
+            'name': name,
+            'customer_source': '',
+            'grade_id': '',
+            'industry_id': '0',
+            'services_id': '',
+            'province': '',
+            'city': '',
+            'district': '',
+            'town': '',
+            'address': '',
+            'content': '',
+            'market': '',
+            'remark': '',
+            'tax_bank': '',
+            'tax_banksn': '',
+            'tax_num': '',
+            'tax_mobile': '',
+            'tax_address': '',
+            'contacts-TOTAL_FORMS': '0',
+            'contacts-INITIAL_FORMS': '0',
+            'contacts-MIN_NUM_FORMS': '0',
+            'contacts-MAX_NUM_FORMS': '1000',
+        }
+
+    def test_customer_create_returns_json_for_popup_submission(self):
+        response = self.client.post(
+            reverse('customer:customer_create'),
+            self.customer_form_data('弹窗新建客户'),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            HTTP_USER_AGENT='test-client',
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(payload['data']['customer_id'], Customer.objects.get(name='弹窗新建客户').id)
+
+    def test_customer_update_returns_json_for_popup_submission(self):
+        customer = Customer.objects.create(
+            name='弹窗编辑前客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        response = self.client.post(
+            reverse('customer:customer_edit', args=[customer.id]),
+            self.customer_form_data('弹窗编辑后客户'),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            HTTP_USER_AGENT='test-client',
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['code'], 0)
+        customer.refresh_from_db()
+        self.assertEqual(customer.name, '弹窗编辑后客户')
+
+    def test_follow_record_create_accepts_detail_popup_submission(self):
+        customer = Customer.objects.create(
+            name='跟进弹窗客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        response = self.client.post(
+            reverse('customer:follow_record_create'),
+            {
+                'customer_id': str(customer.id),
+                'follow_type': 'other',
+                'content': '确认报价范围和下次沟通安排',
+            },
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['status'], 'success')
+        self.assertTrue(
+            FollowRecord.objects.filter(
+                customer=customer,
+                content='确认报价范围和下次沟通安排',
+                follow_user=self.user,
+            ).exists()
+        )
+
+    def test_follow_record_form_loads_a_jquery_instance_for_submission(self):
+        template = get_template('customer/follow_record_form.html')
+        content = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn("'jquery'", content)
+        self.assertIn('var $ = layui.$ || layui.jquery;', content)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

@@ -1157,9 +1157,16 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
                 action='创建客户',
                 content=f'成功创建客户: {self.object.name}',
                 ip_address=self.request.META.get('REMOTE_ADDR'),
-                user_agent=self.request.META.get('HTTP_USER_AGENT')
+                user_agent=self.request.META.get('HTTP_USER_AGENT', '')
             )
         
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 0,
+                'msg': '客户添加成功',
+                'data': {'customer_id': self.object.id},
+            })
+
         messages.success(self.request, '客户添加成功！')
         # 直接使用reverse生成URL进行重定向，确保重定向正确执行
         from django.urls import reverse
@@ -1242,6 +1249,12 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
                 logger.error(f"创建项目记录失败: {e}")
     
     def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 1,
+                'msg': '表单验证失败，请检查输入信息',
+                'errors': form.errors.get_json_data(),
+            }, status=400)
         messages.error(self.request, '表单验证失败，请检查输入信息')
         return super().form_invalid(form)
     
@@ -1353,15 +1366,28 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
                 action='更新客户',
                 content=f'成功更新客户: {self.object.name}',
                 ip_address=self.request.META.get('REMOTE_ADDR'),
-                user_agent=self.request.META.get('HTTP_USER_AGENT')
+                user_agent=self.request.META.get('HTTP_USER_AGENT', '')
             )
         
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 0,
+                'msg': '客户信息更新成功',
+                'data': {'customer_id': self.object.id},
+            })
+
         messages.success(self.request, '客户信息更新成功！')
         # 直接使用reverse生成URL进行重定向，确保重定向正确执行
         from django.urls import reverse
         return HttpResponseRedirect(reverse('customer:customer_list'))
     
     def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 1,
+                'msg': '表单验证失败，请检查输入信息',
+                'errors': form.errors.get_json_data(),
+            }, status=400)
         messages.error(self.request, '表单验证失败，请检查输入信息')
         return super().form_invalid(form)
     

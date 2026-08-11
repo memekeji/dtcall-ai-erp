@@ -630,7 +630,7 @@
                             <!-- 提交按钮 -->
                             <div class="layui-form-item">
                                 <div class="layui-input-block">
-                                    <button type="submit" class="layui-btn">保存</button>
+                                    <button type="submit" class="layui-btn" lay-submit lay-filter="customerForm">保存</button>
                                     <button type="button" class="layui-btn layui-btn-primary" onclick="closePopup()">返回</button>
                                 </div>
                             </div>
@@ -807,8 +807,9 @@
         }
         
         // 在layui加载完成后执行初始化
-        layui.use(['form'], function() {
+        layui.use(['form', 'jquery'], function() {
             var form = layui.form;
+            var $ = layui.$ || layui.jquery;
             var contactIndex = {{ contact_formset.total_form_count|default:0 }};
             
             // 初始化函数
@@ -1009,6 +1010,45 @@
             
             // 加载员工列表
             loadEmployees();
+
+            form.on('submit(customerForm)', function() {
+                var customerForm = document.getElementById('customerForm');
+                if (!customerForm || !$) {
+                    return false;
+                }
+
+                $.ajax({
+                    type: 'POST',
+                    url: customerForm.action || window.location.pathname,
+                    data: new FormData(customerForm),
+                    processData: false,
+                    contentType: false,
+                    headers: {'X-Requested-With': 'XMLHttpRequest'},
+                    success: function(res) {
+                        if (!res || res.code !== 0) {
+                            layer.msg((res && res.msg) || '保存失败，请检查表单内容', {icon: 2});
+                            return;
+                        }
+
+                        layer.msg(res.msg || '客户添加成功', {icon: 1, time: 600}, function() {
+                            if (window.parent && window.parent !== window && window.parent.layer) {
+                                if (window.parent.layui && window.parent.layui.table) {
+                                    window.parent.layui.table.reload('customerTable');
+                                }
+                                var index = window.parent.layer.getFrameIndex(window.name);
+                                window.parent.layer.close(index);
+                                return;
+                            }
+                            window.location.href = '/customer/list/';
+                        });
+                    },
+                    error: function(xhr) {
+                        var response = xhr.responseJSON || {};
+                        layer.msg(response.msg || '保存失败，请稍后重试', {icon: 2});
+                    }
+                });
+                return false;
+            });
         });
 
         document.addEventListener('input', function(event) {
