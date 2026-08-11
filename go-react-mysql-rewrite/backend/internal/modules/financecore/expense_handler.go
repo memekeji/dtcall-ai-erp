@@ -68,6 +68,10 @@ func (h Handler) save(w http.ResponseWriter, r *http.Request) {
 	out(w, map[string]any{"code": 0})
 }
 func (h Handler) del(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.uid(r); !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
 	id := r.PathValue("id")
 	if id == "" {
 		id = r.FormValue("id")

@@ -70,3 +70,14 @@ func TestExpenseLegacyReimbursementRoutes(t *testing.T) {
 		t.Fatalf("legacy delete=%d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestExpenseDeleteRequiresLogin(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/finance/expense/del/1/", nil))
+	if !strings.Contains(response.Body.String(), `"code":401`) || store.deleted != 0 {
+		t.Fatalf("unauthenticated delete=%s deleted=%d", response.Body.String(), store.deleted)
+	}
+}
