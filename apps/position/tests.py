@@ -47,6 +47,7 @@ class PositionFormTests(TestCase):
         self.assertNotIn('class="department-selector"', content)
         self.assertIn('if (!isEditMode.value || !formData.position_id) return;', content)
         self.assertIn('const url = isEditMode.value', content)
+        self.assertIn('padding: 0 12px 12px;', content)
         self.assertEqual(
             response.context['department_options'],
             [{'id': self.active_department.id, 'name': '客户服务部'}],
