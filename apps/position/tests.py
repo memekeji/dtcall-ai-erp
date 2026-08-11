@@ -40,7 +40,11 @@ class PositionFormTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn('const departmentOptions =', content)
-        self.assertIn('请选择部门', content)
+        self.assertIn('const departmentListUrl = "/system/department/department-list-api/"', content)
+        self.assertIn('class="department-picker"', content)
+        self.assertIn('loadDepartments();', content)
+        self.assertIn('搜索并选择部门', content)
+        self.assertNotIn('class="department-selector"', content)
         self.assertEqual(
             response.context['department_options'],
             [{'id': self.active_department.id, 'name': '客户服务部'}],
