@@ -10,9 +10,21 @@ import (
 
 func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /approval/pending/api/", h.pending)
-	mux.HandleFunc("GET /approval/{id}/records/", h.records)
+	// A prefix handler avoids ServeMux ambiguity with the legacy
+	// /approval/approval_type/ route while retaining /approval/{id}/records/.
+	mux.HandleFunc("GET /approval/", h.recordsRouter)
 	mux.HandleFunc("POST /approval/api/{id}/action/", h.action)
 	mux.HandleFunc("POST /oa/approval/submit/{id}/", h.legacyAction)
+}
+
+func (h Handler) recordsRouter(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/approval/"), "/"), "/")
+	if len(parts) != 2 || parts[1] != "records" {
+		http.NotFound(w, r)
+		return
+	}
+	r.SetPathValue("id", parts[0])
+	h.records(w, r)
 }
 
 func (h Handler) user(r *http.Request) (int64, bool) {

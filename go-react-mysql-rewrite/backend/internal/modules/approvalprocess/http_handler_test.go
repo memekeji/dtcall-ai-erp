@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"dtcall-rewrite/backend/internal/modules/approvaltype"
 )
 
 type fakeStore struct {
@@ -88,5 +90,30 @@ func TestApprovalProcessRejectsUnauthenticatedAndUnsupportedActions(t *testing.T
 	mux.ServeHTTP(invalid, req)
 	if invalid.Code != http.StatusOK || !strings.Contains(invalid.Body.String(), "不支持的审批操作") {
 		t.Fatalf("unexpected validation result: %d %s", invalid.Code, invalid.Body.String())
+	}
+}
+
+type approvalTypeRouteStore struct{}
+
+func (approvalTypeRouteStore) List(context.Context, approvaltype.Filter) ([]approvaltype.Type, int, error) {
+	return []approvaltype.Type{}, 0, nil
+}
+func (approvalTypeRouteStore) Create(context.Context, approvaltype.Input) (approvaltype.Type, error) {
+	return approvaltype.Type{}, nil
+}
+func (approvalTypeRouteStore) Update(context.Context, int64, approvaltype.Input) error { return nil }
+func (approvalTypeRouteStore) Delete(context.Context, int64) error                     { return nil }
+
+func TestApprovalRecordsRouteCoexistsWithApprovalTypeRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	approvaltype.NewHandler(approvalTypeRouteStore{}).Register(mux)
+	NewHandler(&fakeStore{records: []Record{{ID: 2, ApprovalID: 12, StepName: "部门负责人"}}}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+
+	for _, path := range []string{"/approval/12/records/", "/approval/approval_type/"} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":0`) {
+			t.Fatalf("route %s failed: %d %s", path, recorder.Code, recorder.Body.String())
+		}
 	}
 }
