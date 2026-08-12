@@ -3,6 +3,7 @@
 import hashlib
 
 from django.db import migrations, models
+from django.db.migrations.operations.models import CreateModel
 
 
 LEGACY_FIELD_EVIDENCE_CONSTRAINT = "spider_evidence_field_uniq"
@@ -136,22 +137,22 @@ def remove_field_value_constraint_if_present(apps, schema_editor):
     )
 
 
-def create_enterprise_identity_lock_if_missing(apps, schema_editor):
-    enterprise_identity_lock = apps.get_model("spider", "EnterpriseIdentityLock")
-    if table_exists(schema_editor, enterprise_identity_lock._meta.db_table):
-        return
-    schema_editor.create_model(enterprise_identity_lock)
+class CreateModelIfMissing(CreateModel):
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = to_state.apps.get_model(app_label, self.name)
+        if table_exists(schema_editor, model._meta.db_table):
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
 
-
-def remove_enterprise_identity_lock_if_present(apps, schema_editor):
-    enterprise_identity_lock = apps.get_model("spider", "EnterpriseIdentityLock")
-    if not table_exists(schema_editor, enterprise_identity_lock._meta.db_table):
-        return
-    schema_editor.delete_model(enterprise_identity_lock)
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        model = from_state.apps.get_model(app_label, self.name)
+        if not table_exists(schema_editor, model._meta.db_table):
+            return
+        super().database_backwards(app_label, schema_editor, from_state, to_state)
 
 
 def enterprise_identity_lock_model_operation():
-    return migrations.CreateModel(
+    return CreateModelIfMissing(
         name="EnterpriseIdentityLock",
         fields=[
             (
@@ -297,13 +298,5 @@ class Migration(migrations.Migration):
                 ),
             ],
         ),
-        migrations.SeparateDatabaseAndState(
-            database_operations=[
-                migrations.RunPython(
-                    create_enterprise_identity_lock_if_missing,
-                    remove_enterprise_identity_lock_if_present,
-                ),
-            ],
-            state_operations=[enterprise_identity_lock_model_operation()],
-        ),
+        enterprise_identity_lock_model_operation(),
     ]
