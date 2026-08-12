@@ -61,6 +61,24 @@ describe("MessageConsole", () => {
     expect(screen.getByText("今天发货")).toBeInTheDocument();
   });
 
+  it("uploads an attachment to the active conversation and renders its download link", async () => {
+    const fetchMock = vi.fn((path: string, options?: RequestInit) => {
+      if (path === "/message/conversations/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: [{ id: 7, conversation_type: "direct", name: "采购沟通", member_count: 2, unread_count: 0 }] }) });
+      if (path === "/message/conversations/7/messages/upload/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: { id: 12, conversation: 7, content: "报价单.pdf", message_type: "file", metadata: { file_name: "报价单.pdf", file_url: "/message/conversations/7/attachments/quotation.pdf/" }, sender: { id: 9, name: "我" } } }) });
+      if (path === "/message/conversations/7/messages/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: [] }) });
+      if (path === "/message/conversations/7/read/") return Promise.resolve({ ok: true, json: async () => ({ code: 0, data: { read_count: 0 } }) });
+      if (path.startsWith("/message/unread-count/")) return Promise.resolve({ ok: true, json: async () => ({ unread_count: 0 }) });
+      return Promise.resolve({ ok: true, json: async () => ({ count: 0, results: [] }) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MessageConsole />);
+    fireEvent.click(await screen.findByRole("button", { name: "采购沟通" }));
+    const input = await screen.findByLabelText("发送会话附件");
+    fireEvent.change(input, { target: { files: [new File(["quotation"], "报价单.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/message/conversations/7/messages/upload/", expect.objectContaining({ method: "POST", body: expect.any(FormData) })));
+    expect(await screen.findByRole("link", { name: "报价单.pdf" })).toHaveAttribute("href", "/message/conversations/7/attachments/quotation.pdf/");
+  });
+
   it("receives a new collaboration message from the conversation stream", async () => {
     class MockEventSource {
       static instances: MockEventSource[] = [];

@@ -18,7 +18,8 @@ type Message = {
 };
 type ListResponse = { count: number; results: Message[] };
 type Conversation = { id: number; conversation_type: "direct" | "group"; name: string; member_count: number; unread_count: number; last_message_at?: string };
-type ConversationMessage = { id: number; conversation: number; content: string; message_type: string; sender: Sender | null; created_at?: string };
+type ConversationAttachment = { file_name?: string; file_url?: string; file_size?: number; content_type?: string };
+type ConversationMessage = { id: number; conversation: number; content: string; message_type: string; sender: Sender | null; created_at?: string; metadata?: ConversationAttachment };
 type ReadFilter = "" | "true" | "false";
 
 const categoryTypes = [["announcement", "公告通知"], ["approval", "审批通知"], ["task", "任务通知"], ["system", "系统通知"], ["comment", "评论回复"]] as const;
@@ -132,6 +133,18 @@ export function MessageConsole() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "发送消息失败"); }
   }
 
+  async function uploadConversationAttachment(file: File | undefined) {
+    if (!activeConversationID || !file) return;
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      const response = await api<LegacyResponse<ConversationMessage>>(`/message/conversations/${activeConversationID}/messages/upload/`, { method: "POST", body: form });
+      if (response.code !== 0 || !response.data) throw new Error("发送附件失败");
+      setConversationMessages((current) => upsert(current, response.data!, (item) => item.id));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "发送附件失败"); }
+  }
+
+  const renderConversationMessage = (item: ConversationMessage) => <p key={item.id}><strong>{item.sender?.name || item.sender?.username || "系统"}</strong> {item.message_type === "file" || item.message_type === "image" ? <a href={item.metadata?.file_url || "#"} download>{item.metadata?.file_name || item.content}</a> : item.content}<small>{formatDate(item.created_at || "")}</small></p>;
   return <div className="resource-page">
     <div className="resource-heading">
       <div><p className="eyebrow">消息中心</p><h1 className="page-title">站内消息</h1><span className="resource-count">当前 {count} 条</span></div>
@@ -155,7 +168,7 @@ export function MessageConsole() {
         <td className="table-actions">{item.is_read ? <Check size={17} aria-label="已读" /> : <button type="button" className="table-icon" title="标为已读" onClick={() => void markRead(item)}><MailOpen size={16} aria-hidden="true" /></button>}</td>
       </tr>) : <tr><td className="empty-cell" colSpan={7}>{loading ? "正在加载..." : "暂无消息"}</td></tr>}
     </tbody></table></div>
-	<section className="data-frame"><div className="resource-heading"><h2>沟通会话</h2></div><div className="tool-row"><label className="status-select"><span className="sr-only">会话类型</span><select aria-label="会话类型" value={conversationType} onChange={(event) => setConversationType(event.target.value as "direct" | "group")}><option value="direct">单聊</option><option value="group">群聊</option></select></label>{conversationType === "group" ? <input aria-label="群聊名称" value={conversationName} onChange={(event) => setConversationName(event.target.value)} placeholder="群聊名称" /> : null}<input aria-label="会话成员 ID" value={memberIDs} onChange={(event) => setMemberIDs(event.target.value)} placeholder="成员 ID，以逗号分隔" /><button type="button" className="secondary-command" onClick={() => void createConversation()}>创建会话</button></div><div className="detail-editor"><div>{conversations.length ? conversations.map((item) => <button type="button" key={item.id} className="secondary-command" onClick={() => setActiveConversationID(item.id)}>{item.name || (item.conversation_type === "direct" ? "单聊" : "未命名群聊")}{item.unread_count ? ` (${item.unread_count})` : ""}</button>) : <span className="empty-state">暂无沟通会话</span>}</div>{activeConversationID ? <div><div className="resource-heading"><h3>{conversations.find((item) => item.id === activeConversationID)?.name || "会话消息"}</h3></div><div className="message-thread">{conversationMessages.length ? conversationMessages.map((item) => <p key={item.id}><strong>{item.sender?.name || item.sender?.username || "系统"}</strong> {item.content}<small>{formatDate(item.created_at || "")}</small></p>) : <p className="empty-state">暂无会话消息</p>}</div><div className="tool-row"><input aria-label="会话消息" value={conversationContent} onChange={(event) => setConversationContent(event.target.value)} placeholder="输入消息" /><button type="button" className="primary-command" onClick={() => void sendConversationMessage()}>发送会话消息</button></div></div> : null}</div></section>
+	<section className="data-frame"><div className="resource-heading"><h2>沟通会话</h2></div><div className="tool-row"><label className="status-select"><span className="sr-only">会话类型</span><select aria-label="会话类型" value={conversationType} onChange={(event) => setConversationType(event.target.value as "direct" | "group")}><option value="direct">单聊</option><option value="group">群聊</option></select></label>{conversationType === "group" ? <input aria-label="群聊名称" value={conversationName} onChange={(event) => setConversationName(event.target.value)} placeholder="群聊名称" /> : null}<input aria-label="会话成员 ID" value={memberIDs} onChange={(event) => setMemberIDs(event.target.value)} placeholder="成员 ID，以逗号分隔" /><button type="button" className="secondary-command" onClick={() => void createConversation()}>创建会话</button></div><div className="detail-editor"><div>{conversations.length ? conversations.map((item) => <button type="button" key={item.id} className="secondary-command" onClick={() => setActiveConversationID(item.id)}>{item.name || (item.conversation_type === "direct" ? "单聊" : "未命名群聊")}{item.unread_count ? ` (${item.unread_count})` : ""}</button>) : <span className="empty-state">暂无沟通会话</span>}</div>{activeConversationID ? <div><div className="resource-heading"><h3>{conversations.find((item) => item.id === activeConversationID)?.name || "会话消息"}</h3></div><div className="message-thread">{conversationMessages.length ? conversationMessages.map(renderConversationMessage) : <p className="empty-state">暂无会话消息</p>}</div><div className="tool-row"><input aria-label="会话消息" value={conversationContent} onChange={(event) => setConversationContent(event.target.value)} placeholder="输入消息" /><label className="secondary-command">附件<input aria-label="发送会话附件" type="file" className="sr-only" onChange={(event) => void uploadConversationAttachment(event.target.files?.[0])} /></label><button type="button" className="primary-command" onClick={() => void sendConversationMessage()}>发送会话消息</button></div></div> : null}</div></section>
   </div>;
 }
 
