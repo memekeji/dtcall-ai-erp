@@ -3,6 +3,7 @@ package contractcore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -125,6 +126,94 @@ func (s MySQLStore) GetContract(ctx context.Context, id int64) (Contract, error)
 	return item, err
 }
 
+func (s MySQLStore) CreateAIReview(ctx context.Context, review ContractAIReview) (ContractAIReview, error) {
+	contractInfo, err := json.Marshal(review.ContractInfo)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	clauses, err := json.Marshal(review.ClauseReviews)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	conclusion, err := json.Marshal(review.Conclusion)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	crossCheck, err := json.Marshal(review.CrossCheck)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	result, err := s.db.ExecContext(ctx, "UPDATE contract_ai_review SET is_latest=0 WHERE contract_id=? AND is_latest=1", review.ContractID)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	_ = result
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(review_version),0)+1 FROM contract_ai_review WHERE contract_id=?", review.ContractID).Scan(&review.ReviewVersion); err != nil {
+		return ContractAIReview{}, err
+	}
+	result, err = s.db.ExecContext(ctx, "INSERT INTO contract_ai_review (contract_id,review_version,review_type,overall_risk_level,overall_summary,contract_info,clause_reviews,review_conclusion,final_recommendation,data_cross_check,is_latest,reviewed_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,NOW(6))", review.ContractID, review.ReviewVersion, review.ReviewType, review.RiskLevel, review.Summary, contractInfo, clauses, conclusion, review.Recommendation, crossCheck)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	review.ID, err = result.LastInsertId()
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT DATE_FORMAT(reviewed_at,'%Y-%m-%d %H:%i:%s') FROM contract_ai_review WHERE id=?", review.ID).Scan(&review.CreatedAt); err != nil {
+		return ContractAIReview{}, err
+	}
+	return review, nil
+}
+
+func (s MySQLStore) ListAIReviews(ctx context.Context, contractID int64) ([]ContractAIReview, error) {
+	rows, err := s.db.QueryContext(ctx, contractReviewSelect+" WHERE contract_id=? ORDER BY reviewed_at DESC,id DESC", contractID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ContractAIReview{}
+	for rows.Next() {
+		item, err := scanAIReview(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s MySQLStore) GetAIReview(ctx context.Context, id int64) (ContractAIReview, error) {
+	item, err := scanAIReview(s.db.QueryRowContext(ctx, contractReviewSelect+" WHERE id=?", id))
+	if err == sql.ErrNoRows {
+		return ContractAIReview{}, ErrNotFound
+	}
+	return item, err
+}
+
+type contractReviewScanner interface{ Scan(...any) error }
+
+func scanAIReview(scanner contractReviewScanner) (ContractAIReview, error) {
+	var item ContractAIReview
+	var contractInfo, clauses, conclusion, crossCheck []byte
+	err := scanner.Scan(&item.ID, &item.ContractID, &item.ReviewVersion, &item.ReviewType, &item.RiskLevel, &item.Summary, &contractInfo, &clauses, &conclusion, &item.Recommendation, &crossCheck, &item.CreatedAt)
+	if err != nil {
+		return ContractAIReview{}, err
+	}
+	if json.Unmarshal(contractInfo, &item.ContractInfo) != nil {
+		item.ContractInfo = map[string]any{}
+	}
+	if json.Unmarshal(clauses, &item.ClauseReviews) != nil {
+		item.ClauseReviews = []map[string]any{}
+	}
+	if json.Unmarshal(conclusion, &item.Conclusion) != nil {
+		item.Conclusion = []map[string]any{}
+	}
+	if json.Unmarshal(crossCheck, &item.CrossCheck) != nil {
+		item.CrossCheck = []map[string]any{}
+	}
+	return item, nil
+}
+
 func contractAffected(result sql.Result, err error) error {
 	if err != nil {
 		return err
@@ -137,8 +226,10 @@ func contractAffected(result sql.Result, err error) error {
 }
 
 const contractSelect = "SELECT id,code,name,customer_id,customer,cate_id,types,CAST(cost AS CHAR),CASE WHEN sign_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(sign_time),'%Y-%m-%d') ELSE '' END,CASE WHEN start_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(start_time),'%Y-%m-%d') ELSE '' END,CASE WHEN end_time>0 THEN DATE_FORMAT(FROM_UNIXTIME(end_time),'%Y-%m-%d') ELSE '' END,is_tax,CAST(tax AS CHAR),content,remark,check_status,archive_time,stop_time,void_time,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') FROM mimu_contract"
+const contractReviewSelect = "SELECT id,contract_id,review_version,review_type,overall_risk_level,overall_summary,contract_info,clause_reviews,review_conclusion,final_recommendation,data_cross_check,DATE_FORMAT(reviewed_at,'%Y-%m-%d %H:%i:%s') FROM contract_ai_review"
 
 var _ ContractStore = MySQLStore{}
 var _ ContractDetailStore = MySQLStore{}
 var _ ContractPatchStore = MySQLStore{}
 var _ ContractLifecycleStore = MySQLStore{}
+var _ ContractAIReviewStore = MySQLStore{}
