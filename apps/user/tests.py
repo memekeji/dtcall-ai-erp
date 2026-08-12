@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 
 from django.core.management import call_command
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -11,6 +12,15 @@ from apps.department.models import Department
 from apps.user.forms import EmployeeForm
 from apps.user.models.position import Position
 from apps.user.utils.date_utils import format_legacy_date
+
+
+TEST_MIDDLEWARE = [
+    middleware for middleware in settings.MIDDLEWARE
+    if middleware not in {
+        'apps.system.middleware.permission_middleware.PermissionMiddleware',
+        'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
+    }
+]
 
 
 class PermissionInitializationPerformanceTests(TestCase):
@@ -32,6 +42,7 @@ class LegacyEmployeeDateUtilsTests(SimpleTestCase):
         self.assertEqual(format_legacy_date(0), '')
 
 
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class EmployeeEntryDateFormTests(TestCase):
     def setUp(self):
         self.department = Department.objects.create(
@@ -78,3 +89,105 @@ class EmployeeEntryDateFormTests(TestCase):
         response = self.client.get(reverse('user:admin_list'))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['data'][0]['entry_time'], '2026-08-10')
+
+    def test_edit_keeps_browser_date_value_valid(self):
+        employee = EmployeeForm(data={
+            'username': 'employee-edit-date-test',
+            'password': 'secure-password',
+            'name': '编辑日期员工',
+            'email': '',
+            'mobile': '13900139000',
+            'sex': '1',
+            'did': str(self.department.id),
+            'type': '正式员工',
+            'job_number': 'EDITDATE001',
+            'status': '1',
+            'entry_time': '2018-05-03',
+            'position_id': str(self.position.id),
+            'pid': '0',
+            'sip_account': '1001',
+            'sip_password': '',
+            'desc': '',
+        })
+        self.assertTrue(employee.is_valid(), employee.errors)
+        employee = employee.save()
+
+        form = EmployeeForm(
+            data={
+                'username': employee.username,
+                'password': '',
+                'name': '编辑后员工',
+                'email': 'employee@example.com',
+                'mobile': employee.mobile,
+                'sex': '1',
+                'did': str(self.department.id),
+                'type': '正式员工',
+                'job_number': employee.job_number,
+                'status': '1',
+                'entry_time': '2018-05-03',
+                'position_id': str(self.position.id),
+                'pid': '0',
+                'sip_account': '1001',
+                'sip_password': '',
+                'desc': '日期不应导致编辑失败',
+            },
+            instance=employee,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        updated = form.save()
+        self.assertEqual(updated.entry_time, 20180503)
+        self.assertEqual(updated.name, '编辑后员工')
+
+    def test_update_endpoint_accepts_existing_browser_date(self):
+        employee_form = EmployeeForm(data={
+            'username': 'employee-update-endpoint',
+            'password': 'secure-password',
+            'name': '接口编辑员工',
+            'email': '',
+            'mobile': '13700137000',
+            'sex': '1',
+            'did': str(self.department.id),
+            'type': '正式员工',
+            'job_number': 'ENDPOINT001',
+            'status': '1',
+            'entry_time': '2018-05-03',
+            'position_id': str(self.position.id),
+            'pid': '0',
+            'sip_account': '1001',
+            'sip_password': '',
+            'desc': '',
+        })
+        self.assertTrue(employee_form.is_valid(), employee_form.errors)
+        employee = employee_form.save()
+        self.client.force_login(employee)
+
+        response = self.client.post(
+            reverse('user:employee_update', args=[employee.id]),
+            {
+                'username': employee.username,
+                'password': '',
+                'name': '接口编辑后员工',
+                'email': 'employee@example.com',
+                'mobile': employee.mobile,
+                'sex': '1',
+                'did': str(self.department.id),
+                'secondary_departments': [],
+                'type': '正式员工',
+                'job_number': employee.job_number,
+                'status': '1',
+                'entry_time': '2018-05-03',
+                'position_id': str(self.position.id),
+                'pid': '0',
+                'sip_account': '1001',
+                'sip_password': '',
+                'desc': '接口提交成功',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        employee.refresh_from_db()
+        self.assertEqual(employee.entry_time, 20180503)
+        self.assertEqual(employee.name, '接口编辑后员工')

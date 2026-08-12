@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from django import forms
 from .models.admin import Admin
 from apps.department.models import Department
@@ -7,16 +9,12 @@ from apps.user.utils.date_utils import date_to_legacy_date, legacy_date_to_date
 
 
 class EmployeeForm(forms.ModelForm):
-    entry_time = forms.DateField(
-        input_formats=['%Y-%m-%d', '%Y%m%d'],
-        widget=forms.DateInput(
-            format='%Y-%m-%d',
-            attrs={
-                'class': 'layui-input',
-                'placeholder': '请输入入职日期',
-                'autocomplete': 'off',
-            },
-        ),
+    entry_time = forms.CharField(
+        widget=forms.TextInput(attrs={
+            'class': 'layui-input',
+            'placeholder': 'YYYY-MM-DD',
+            'autocomplete': 'off',
+        }),
         label='入职日期',
     )
 
@@ -200,7 +198,13 @@ class EmployeeForm(forms.ModelForm):
         return instance
 
     def clean_entry_time(self):
-        return date_to_legacy_date(self.cleaned_data['entry_time'])
+        value = str(self.cleaned_data['entry_time'] or '').strip()
+        for date_format in ('%Y-%m-%d', '%Y/%m/%d', '%Y%m%d'):
+            try:
+                return date_to_legacy_date(datetime.strptime(value, date_format).date())
+            except ValueError:
+                continue
+        raise forms.ValidationError('请输入有效的入职日期，格式为 YYYY-MM-DD')
 
     def clean_did(self):
         did = self.cleaned_data.get('did')

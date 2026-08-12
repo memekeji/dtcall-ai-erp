@@ -420,63 +420,9 @@
                             $('#slidePanelWrapper').addClass('active');
                             $('body').addClass('slide-panel-open');
                             
-                            // 等待DOM加载完成后初始化组件
+                            // 表单已由服务端提供完整选项；只渲染控件，避免重建后丢失当前值。
                             setTimeout(function() {
-                                // 重新初始化layui表单
                                 layui.form.render();
-                                // 初始化Select2组件
-                                if (window.initSelect2Components) {
-                                    window.initSelect2Components();
-                                } else {
-                                    // 如果函数未暴露，尝试直接调用
-                                    var iframe = document.createElement('iframe');
-                                    iframe.style.display = 'none';
-                                    document.body.appendChild(iframe);
-                                    iframe.contentWindow.$ = $;
-                                    iframe.contentWindow.jQuery = $;
-                                    iframe.contentWindow.layui = layui;
-                                    // 直接在当前窗口初始化Select2
-                                    $('select[name="did"], select[name="position_id"], select[name="pid"], select[name="secondary_departments"], select[name="type"], select[name="is_staff"], select[name="status"], select[name="sex"]').select2({
-                                        theme: 'bootstrap-5',
-                                        placeholder: '请选择',
-                                        allowClear: true,
-                                        width: '100%'
-                                    });
-                                    document.body.removeChild(iframe);
-                                }
-                                // 加载员工数据到主管选择框
-                                $.ajax({
-                                    url: '/user/admin/list/',
-                                    type: 'GET',
-                                    data: {
-                                        limit: 1000,
-                                        status: 1
-                                    },
-                                    success: function(response) {
-                                        if (response.code === 0 && response.data && response.data.length > 0) {
-                                            var managerSelect = $('select[name="pid"]');
-                                            managerSelect.html('');
-                                            managerSelect.append('<option value="">请选择上级主管</option>');
-                                            $.each(response.data, function(index, employee) {
-                                                var displayText = employee.name;
-                                                if (employee.job_number) {
-                                                    displayText += ' (' + employee.job_number + ')';
-                                                }
-                                                if (employee.department_name) {
-                                                    displayText += ' - ' + employee.department_name;
-                                                }
-                                                managerSelect.append('<option value="' + employee.id + '">' + displayText + '</option>');
-                                            });
-                                            // 重新初始化Select2
-                                            managerSelect.select2({
-                                                theme: 'bootstrap-5',
-                                                placeholder: '请选择上级主管',
-                                                allowClear: true,
-                                                width: '100%'
-                                            });
-                                        }
-                                    }
-                                });
                             }, 200);
                         }
                     });
@@ -657,63 +603,9 @@
                     $('#slidePanelWrapper').addClass('active');
                     $('body').addClass('slide-panel-open');
                     
-                    // 等待DOM加载完成后初始化组件
+                    // 表单已由服务端提供完整选项；只渲染控件，避免重建后丢失当前值。
                     setTimeout(function() {
-                        // 重新初始化layui表单
                         layui.form.render();
-                        // 初始化Select2组件
-                        if (window.initSelect2Components) {
-                            window.initSelect2Components();
-                        } else {
-                            // 如果函数未暴露，尝试直接调用
-                            var iframe = document.createElement('iframe');
-                            iframe.style.display = 'none';
-                            document.body.appendChild(iframe);
-                            iframe.contentWindow.$ = $;
-                            iframe.contentWindow.jQuery = $;
-                            iframe.contentWindow.layui = layui;
-                            // 直接在当前窗口初始化Select2
-                            $('select[name="did"], select[name="position_id"], select[name="pid"], select[name="secondary_departments"], select[name="type"], select[name="is_staff"], select[name="status"], select[name="sex"]').select2({
-                                theme: 'bootstrap-5',
-                                placeholder: '请选择',
-                                allowClear: true,
-                                width: '100%'
-                            });
-                            document.body.removeChild(iframe);
-                        }
-                        // 加载员工数据到主管选择框
-                        $.ajax({
-                            url: '/user/admin/list/',
-                            type: 'GET',
-                            data: {
-                                limit: 1000,
-                                status: 1
-                            },
-                            success: function(response) {
-                                if (response.code === 0 && response.data && response.data.length > 0) {
-                                    var managerSelect = $('select[name="pid"]');
-                                    managerSelect.html('');
-                                    managerSelect.append('<option value="">请选择上级主管</option>');
-                                    $.each(response.data, function(index, employee) {
-                                        var displayText = employee.name;
-                                        if (employee.job_number) {
-                                            displayText += ' (' + employee.job_number + ')';
-                                        }
-                                        if (employee.department_name) {
-                                            displayText += ' - ' + employee.department_name;
-                                        }
-                                        managerSelect.append('<option value="' + employee.id + '">' + displayText + '</option>');
-                                    });
-                                    // 重新初始化Select2
-                                    managerSelect.select2({
-                                        theme: 'bootstrap-5',
-                                        placeholder: '请选择上级主管',
-                                        allowClear: true,
-                                        width: '100%'
-                                    });
-                                }
-                            }
-                        });
                     }, 200);
                 }
             });
