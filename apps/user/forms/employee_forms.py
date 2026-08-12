@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from apps.department.models import Department
 from apps.user.models.position import Position
 from apps.user.models import Admin, EmployeeFile, EmployeeTransfer, EmployeeDimission, RewardPunishment, EmployeeCare, EmployeeContract
-from apps.user.utils.date_utils import date_to_legacy_date, legacy_date_to_date
+from apps.user.utils.date_utils import legacy_date_to_date, parse_employee_date
 
 User = get_user_model()
 
@@ -223,13 +223,10 @@ class EmployeeForm(forms.ModelForm):
         return cleaned_data
 
     def clean_entry_time(self):
-        value = str(self.cleaned_data['entry_time'] or '').strip()
-        for date_format in ('%Y-%m-%d', '%Y/%m/%d', '%Y%m%d'):
-            try:
-                return date_to_legacy_date(datetime.strptime(value, date_format).date())
-            except ValueError:
-                continue
-        raise forms.ValidationError('请输入有效的入职日期，格式为 YYYY-MM-DD')
+        try:
+            return parse_employee_date(self.cleaned_data['entry_time'])
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc))
 
     def save(self, commit=True):
         user = super().save(commit=False)

@@ -418,12 +418,15 @@ class EmployeeListAPIView(CustomLoginRequiredMixin, View):
                 'last_login_time': format_legacy_datetime(emp.last_login_time),
             })
 
-        return JsonResponse({
+        response = JsonResponse({
             'code': 0,
             'msg': 'success',
             'count': total,
             'data': data
         })
+        response['Cache-Control'] = 'no-store, max-age=0'
+        response['Pragma'] = 'no-cache'
+        return response
 
 
 # 专项管理功能视图

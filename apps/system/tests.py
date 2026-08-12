@@ -19,7 +19,7 @@ from apps.system.views.database_setup_views import database_setup_view
 from apps.system.models import ServiceCategory, ServiceProvider
 from apps.system.menu_config import system_menus
 from apps.system.context_processors import system_version, get_permission_from_src
-from apps.system.update_center_service import perform_online_update
+from apps.system.update_center_service import perform_online_update, run_healthcheck
 from apps.system.views.service_config_views import ServiceConfigFormView
 from apps.user.config.permission_nodes import PERMISSION_NODES, get_all_permission_codenames
 from apps.user.models import Menu, SystemModule
@@ -788,6 +788,30 @@ class MenuOrderAPIViewTests(TestCase):
 
 
 class UpdateCenterServiceTests(TestCase):
+    @patch('apps.system.update_center_service.requests.get')
+    def test_healthcheck_rejects_a_running_build_that_does_not_match_release(self, mock_get):
+        mock_get.return_value = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            headers={'content-type': 'application/json'},
+            json=lambda: {
+                'status': 'healthy',
+                'version': '2026.08.12.7',
+                'commit': 'old-build',
+            },
+        )
+
+        result = run_healthcheck(
+            url='http://health.test/',
+            timeout_seconds=1,
+            interval_seconds=0,
+            expected_version='2026.08.12.7',
+            expected_build='new-build',
+        )
+
+        self.assertFalse(result['success'])
+        self.assertIn('运行构建不匹配', result['error'])
+
     @patch('apps.system.update_center_service.finalize_staged_release')
     @patch('apps.system.update_center_service.extract_release_package')
     @patch('apps.system.update_center_service.verify_release_package')

@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from scripts.build_release_zip import is_python_release_file, shell_scripts
 
@@ -37,6 +38,13 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
             with self.subTest(script=name):
                 self.assertIn('bootstrap_update_agent.sh', scripts[name])
                 self.assertNotIn('import_release_package', scripts[name])
+
+    def test_release_builder_includes_a_build_identity_file(self):
+        source = Path(__file__).with_name('build_release_zip.py').read_text(
+            encoding='utf-8'
+        )
+
+        self.assertIn("write_text(stage / 'BUILD', args.build.strip() + '\\n')", source)
 
 
 if __name__ == '__main__':

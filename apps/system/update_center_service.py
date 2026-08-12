@@ -34,6 +34,11 @@ def get_current_version() -> str:
 
 
 def get_current_commit() -> str:
+    build_file = BASE_DIR / "BUILD"
+    if build_file.exists():
+        build = build_file.read_text(encoding="utf-8").strip()
+        if build:
+            return build
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -506,6 +511,8 @@ def run_healthcheck(
     url: Optional[str] = None,
     timeout_seconds: Optional[int] = None,
     interval_seconds: int = 3,
+    expected_version: Optional[str] = None,
+    expected_build: Optional[str] = None,
 ) -> dict[str, Any]:
     health_url = url or DEFAULT_HEALTHCHECK_URL
     timeout_limit = timeout_seconds or DEFAULT_HEALTHCHECK_TIMEOUT
@@ -516,8 +523,22 @@ def run_healthcheck(
             response = requests.get(health_url, timeout=8)
             payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
             if response.ok and payload.get("status") in {"healthy", "degraded"}:
-                return {"success": True, "url": health_url, "payload": payload}
-            last_error = f"HTTP {response.status_code}"
+                actual_version = normalize_version(payload.get("version"))
+                actual_build = str(payload.get("commit") or "").strip()
+                if expected_version and actual_version != normalize_version(expected_version):
+                    last_error = (
+                        f"运行版本不匹配: 期望 {expected_version}，实际 "
+                        f"{payload.get('version') or 'unknown'}"
+                    )
+                elif expected_build and actual_build != expected_build.strip():
+                    last_error = (
+                        f"运行构建不匹配: 期望 {expected_build}，实际 "
+                        f"{actual_build or 'unknown'}"
+                    )
+                else:
+                    return {"success": True, "url": health_url, "payload": payload}
+            else:
+                last_error = f"HTTP {response.status_code}"
         except Exception as exc:
             last_error = str(exc)
         import time
@@ -648,7 +669,10 @@ def finalize_staged_release(
             compose_result["rollback_restore"] = restore_result
         return compose_result
 
-    health_result = run_healthcheck()
+    health_result = run_healthcheck(
+        expected_version=version,
+        expected_build=str(manifest.get("build") or "").strip() or None,
+    )
     if not health_result.get("success"):
         if previous_target:
             rollback_current_symlink(previous_target)

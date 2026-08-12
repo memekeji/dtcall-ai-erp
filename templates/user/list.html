@@ -367,7 +367,8 @@
             // 渲染员工表格
             table.render({
                 elem: '#employeeTable',
-                url: '/user/admin/list/',
+                url: '/user/admin/list/?_=' + Date.now(),
+                cache: false,
                 page: true,
                 cols: [[
                     { field: 'id', title: 'ID', width: 80 },

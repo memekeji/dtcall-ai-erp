@@ -5,7 +5,7 @@ from .models.admin import Admin
 from apps.department.models import Department
 from apps.user.models.position import Position
 from django.contrib.auth.models import Group
-from apps.user.utils.date_utils import date_to_legacy_date, legacy_date_to_date
+from apps.user.utils.date_utils import legacy_date_to_date, parse_employee_date
 
 
 class EmployeeForm(forms.ModelForm):
@@ -166,7 +166,7 @@ class EmployeeForm(forms.ModelForm):
             from django.contrib.auth.hashers import make_password
             instance.pwd = make_password(self.cleaned_data['pwd'])
 
-        # clean_entry_time already normalizes the browser date to YYYYMMDD.
+        # clean_entry_time normalizes browser dates and legacy values to UTC Unix seconds.
         instance.entry_time = self.cleaned_data['entry_time']
 
         # 更新position_name字段为对应Position模型的title
@@ -199,13 +199,10 @@ class EmployeeForm(forms.ModelForm):
         return instance
 
     def clean_entry_time(self):
-        value = str(self.cleaned_data['entry_time'] or '').strip()
-        for date_format in ('%Y-%m-%d', '%Y/%m/%d', '%Y%m%d'):
-            try:
-                return date_to_legacy_date(datetime.strptime(value, date_format).date())
-            except ValueError:
-                continue
-        raise forms.ValidationError('请输入有效的入职日期，格式为 YYYY-MM-DD')
+        try:
+            return parse_employee_date(self.cleaned_data['entry_time'])
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc))
 
     def clean_did(self):
         did = self.cleaned_data.get('did')

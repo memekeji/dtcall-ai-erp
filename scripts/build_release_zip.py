@@ -113,6 +113,7 @@ def build_package(args: argparse.Namespace) -> Path:
         stage = Path(temporary)
         copy_project(stage)
         write_text(stage / 'VERSION', version + '\n')
+        write_text(stage / 'BUILD', args.build.strip() + '\n')
         write_text(stage / 'compose' / 'docker-compose.yml', compose_content(args.compose_file))
         write_text(stage / 'compose' / '.env.example', args.env_example.read_text(encoding='utf-8'))
 
