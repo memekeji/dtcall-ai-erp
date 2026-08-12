@@ -229,6 +229,10 @@ func (h Handler) download(w http.ResponseWriter, r *http.Request) {
 		out(w, 409, map[string]any{"code": 1, "msg": "备份校验失败，禁止下载"})
 		return
 	}
+	if !safePath(h.backupDir, item.FilePath) {
+		out(w, 409, map[string]any{"code": 1, "msg": "备份路径不安全，禁止下载"})
+		return
+	}
 	opened, err := os.Open(item.FilePath)
 	if err != nil {
 		notFound(w)
