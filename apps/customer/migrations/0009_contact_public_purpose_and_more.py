@@ -4,6 +4,56 @@ import django.db.models.deletion
 from django.db import migrations, models
 from django.db.models.functions import Coalesce, Length, Substr, Trim
 from django.db.models.lookups import GreaterThan
+from django.db.migrations.operations.fields import AddField
+from django.db.migrations.operations.models import AddConstraint
+
+
+def column_exists(schema_editor, table_name, column_name):
+    with schema_editor.connection.cursor() as cursor:
+        columns = schema_editor.connection.introspection.get_table_description(
+            cursor, table_name
+        )
+    converter = schema_editor.connection.introspection.identifier_converter
+    target = converter(column_name)
+    return any(converter(column.name) == target for column in columns)
+
+
+def constraint_exists(schema_editor, table_name, constraint_name):
+    with schema_editor.connection.cursor() as cursor:
+        constraints = schema_editor.connection.introspection.get_constraints(
+            cursor, table_name
+        )
+    return constraint_name in constraints
+
+
+class AddFieldIfMissing(AddField):
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = to_state.apps.get_model(app_label, self.model_name)
+        field = model._meta.get_field(self.name)
+        if column_exists(schema_editor, model._meta.db_table, field.column):
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        model = from_state.apps.get_model(app_label, self.model_name)
+        field = model._meta.get_field(self.name)
+        if not column_exists(schema_editor, model._meta.db_table, field.column):
+            return
+        super().database_backwards(app_label, schema_editor, from_state, to_state)
+
+
+class AddConstraintIfMissing(AddConstraint):
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = to_state.apps.get_model(app_label, self.model_name)
+        if constraint_exists(schema_editor, model._meta.db_table, self.constraint.name):
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        model = from_state.apps.get_model(app_label, self.model_name)
+        if not constraint_exists(schema_editor, model._meta.db_table, self.constraint.name):
+            return
+        super().database_backwards(app_label, schema_editor, from_state, to_state)
 
 
 def mark_legacy_missing_channels(apps, schema_editor):
@@ -38,14 +88,14 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="contact",
             name="public_purpose",
             field=models.CharField(
                 blank=True, max_length=255, verbose_name="公开业务用途"
             ),
         ),
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="contact",
             name="source_enterprise_contact",
             field=models.OneToOneField(
@@ -57,19 +107,19 @@ class Migration(migrations.Migration):
                 verbose_name="来源企业联系人",
             ),
         ),
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="contact",
             name="source_observed_at",
             field=models.DateTimeField(
                 blank=True, null=True, verbose_name="来源采集时间"
             ),
         ),
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="contact",
             name="source_url",
             field=models.URLField(blank=True, max_length=1000, verbose_name="来源 URL"),
         ),
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="contact",
             name="source_verification_status",
             field=models.CharField(
@@ -88,7 +138,7 @@ class Migration(migrations.Migration):
             name="phone",
             field=models.CharField(blank=True, max_length=100, verbose_name="联系电话"),
         ),
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="contact",
             name="legacy_missing_channel",
             field=models.BooleanField(
@@ -101,7 +151,7 @@ class Migration(migrations.Migration):
             mark_legacy_missing_channels,
             truncate_phone_for_0008,
         ),
-        migrations.AddConstraint(
+        AddConstraintIfMissing(
             model_name="contact",
             constraint=models.CheckConstraint(
                 condition=(

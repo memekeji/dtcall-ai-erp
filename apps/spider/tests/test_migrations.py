@@ -11,6 +11,9 @@ migration = importlib.import_module(
 normalized_credit_code_migration = importlib.import_module(
     "apps.spider.migrations.0004_enterpriseprofile_normalized_credit_code"
 )
+customer_contact_migration = importlib.import_module(
+    "apps.customer.migrations.0009_contact_public_purpose_and_more"
+)
 
 
 class LegacyConstraintMigrationTests(SimpleTestCase):
@@ -131,3 +134,43 @@ class NormalizedCreditCodeMigrationTests(SimpleTestCase):
         operation.database_forwards("spider", schema_editor, MagicMock(), to_state)
 
         schema_editor.add_field.assert_not_called()
+
+
+class CustomerContactMigrationTests(SimpleTestCase):
+    def test_add_field_skips_existing_column_from_partial_migration(self):
+        contact = MagicMock()
+        contact._meta.db_table = "customer_contact"
+        public_purpose = MagicMock()
+        public_purpose.column = "public_purpose"
+        contact._meta.get_field.return_value = public_purpose
+        to_state = MagicMock()
+        to_state.apps.get_model.return_value = contact
+        schema_editor = MagicMock()
+        cursor = MagicMock()
+        schema_editor.connection.cursor.return_value.__enter__.return_value = cursor
+        schema_editor.connection.introspection.get_table_description.return_value = [
+            SimpleNamespace(name="public_purpose"),
+        ]
+        schema_editor.connection.introspection.identifier_converter.side_effect = str
+
+        operation = customer_contact_migration.Migration.operations[0]
+        operation.database_forwards("customer", schema_editor, MagicMock(), to_state)
+
+        schema_editor.add_field.assert_not_called()
+
+    def test_add_constraint_skips_existing_constraint_from_partial_migration(self):
+        contact = MagicMock()
+        contact._meta.db_table = "customer_contact"
+        to_state = MagicMock()
+        to_state.apps.get_model.return_value = contact
+        schema_editor = MagicMock()
+        cursor = MagicMock()
+        schema_editor.connection.cursor.return_value.__enter__.return_value = cursor
+        schema_editor.connection.introspection.get_constraints.return_value = {
+            "customer_contact_phone_or_email": {"check": True},
+        }
+
+        operation = customer_contact_migration.Migration.operations[-1]
+        operation.database_forwards("customer", schema_editor, MagicMock(), to_state)
+
+        schema_editor.add_constraint.assert_not_called()
