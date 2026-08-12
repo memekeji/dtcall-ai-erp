@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -340,7 +341,18 @@ func safePath(root, path string) bool {
 	return err == nil && strings.HasPrefix(absolute, base+string(os.PathSeparator))
 }
 func defaultDump(path string) error {
-	return os.WriteFile(path, []byte("-- DTCall MySQL backup placeholder\n"), 0600)
+	command := exec.Command("mysqldump", "--single-transaction", "--routines", "--events", "--databases", os.Getenv("MYSQL_DATABASE"))
+	command.Env = append(os.Environ(), "MYSQL_PWD="+os.Getenv("MYSQL_PASSWORD"))
+	if host := os.Getenv("MYSQL_HOST"); host != "" { command.Args = append(command.Args, "--host="+host) }
+	if port := os.Getenv("MYSQL_PORT"); port != "" { command.Args = append(command.Args, "--port="+port) }
+	if user := os.Getenv("MYSQL_USER"); user != "" { command.Args = append(command.Args, "--user="+user) }
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil { return err }
+	command.Stdout = file
+	err = command.Run()
+	closeErr := file.Close()
+	if err != nil { _ = os.Remove(path); return err }
+	return closeErr
 }
 func osWrite(path, body string) error { return os.WriteFile(path, []byte(body), 0600) }
 func writeTestFile(t interface {
