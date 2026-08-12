@@ -1469,12 +1469,10 @@ def version_info_api(request):
 def update_backup_api(request):
     """Create a pre-update database backup."""
     from apps.system.update_agent import dispatch_update_action
-    from apps.system.version_service import backup_database
     try:
         result = dispatch_update_action('backup')
-        if result is None:
-            result = backup_database()
-        return JsonResponse(result, json_dumps_params={'ensure_ascii': False})
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
+        return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('backup_database failed: %s', e)
         return JsonResponse({'success': False, 'error': str(e)}, status=500)
@@ -1491,7 +1489,6 @@ def update_execute_api(request):
     """
     import json as _json
     from apps.system.update_agent import dispatch_update_action
-    from apps.system.version_service import perform_update
 
     target = None
     try:
@@ -1502,9 +1499,7 @@ def update_execute_api(request):
 
     try:
         result = dispatch_update_action('online-update', {'target_version': target})
-        if result is None:
-            result = perform_update(target_version=target)
-        status_code = 200 if result.get('success') else 500
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_update failed: %s', e)
@@ -1523,7 +1518,7 @@ def update_import_package_api(request):
 
     try:
         from apps.system.update_agent import dispatch_update_action
-        from apps.system.version_service import perform_offline_import, save_uploaded_package
+        from apps.system.version_service import save_uploaded_package
     except Exception as e:
         logger.exception('offline update service import failed')
         return JsonResponse({'success': False, 'error': f'离线更新服务未正确加载，请重启服务后重试: {e}'}, status=500)
@@ -1550,11 +1545,9 @@ def update_import_package_api(request):
 
     try:
         result = dispatch_update_action('offline-import', {'zip_path': zip_path})
-        if result is None:
-            result = perform_offline_import(zip_path)
         if uploaded_from:
             result['uploaded_from'] = uploaded_from
-        status_code = 200 if result.get('success') else 500
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_offline_import failed: %s', e)
@@ -1567,12 +1560,9 @@ def update_import_package_api(request):
 def update_rollback_api(request):
     """Rollback to the version saved before the last update."""
     from apps.system.update_agent import dispatch_update_action
-    from apps.system.version_service import perform_rollback
     try:
         result = dispatch_update_action('rollback')
-        if result is None:
-            result = perform_rollback()
-        status_code = 200 if result.get('success') else 500
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_rollback failed: %s', e)

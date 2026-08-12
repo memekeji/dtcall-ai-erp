@@ -6,6 +6,16 @@ from django.test import SimpleTestCase, override_settings
 
 
 class UpdateAgentTests(SimpleTestCase):
+    @patch.dict('os.environ', {'DTCALL_UPDATE_AGENT_URL': ''}, clear=False)
+    def test_dispatch_fails_closed_when_agent_is_not_configured(self):
+        from apps.system.update_agent import dispatch_update_action
+
+        result = dispatch_update_action('offline-import', {'zip_path': '/app/runtime/updater/uploads/release.zip'})
+
+        self.assertFalse(result['success'])
+        self.assertEqual(result['error_code'], 'update_agent_unavailable')
+        self.assertIn('UPDATE_BOOTSTRAP.md', result['error'])
+
     @override_settings(SECRET_KEY='test-update-agent-secret')
     @patch.dict('os.environ', {'DTCALL_UPDATE_AGENT_URL': 'http://update-agent:9010'}, clear=False)
     @patch('apps.system.update_agent.requests.post')
@@ -29,6 +39,19 @@ class UpdateAgentTests(SimpleTestCase):
             headers={'X-DTCall-Update-Agent-Token': 'test-update-agent-secret'},
             timeout=900,
         )
+
+    @patch.dict('os.environ', {'DTCALL_UPDATE_AGENT_URL': 'http://update-agent:9010'}, clear=False)
+    @patch('apps.system.update_agent.requests.post')
+    def test_dispatch_preserves_agent_business_error(self, mock_post):
+        from apps.system.update_agent import dispatch_update_action
+
+        response = Mock()
+        response.json.return_value = {'success': False, 'error': '更新包校验失败'}
+        mock_post.return_value = response
+
+        result = dispatch_update_action('offline-import', {'zip_path': '/app/runtime/updater/uploads/release.zip'})
+
+        self.assertEqual(result, {'success': False, 'error': '更新包校验失败'})
 
     @patch('apps.system.update_agent.perform_offline_import')
     def test_agent_executes_offline_import_locally(self, mock_import):
