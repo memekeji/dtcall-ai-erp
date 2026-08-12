@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.build_release_zip import is_python_release_file
+from scripts.build_release_zip import is_python_release_file, shell_scripts
 
 
 class PythonReleaseFileSelectionTests(unittest.TestCase):
@@ -29,6 +29,14 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         for path in included_paths:
             with self.subTest(path=path):
                 self.assertTrue(is_python_release_file(path))
+
+    def test_generated_install_and_update_scripts_use_privileged_agent(self):
+        scripts = shell_scripts()
+
+        for name in ('install.sh', 'update.sh'):
+            with self.subTest(script=name):
+                self.assertIn('bootstrap_update_agent.sh', scripts[name])
+                self.assertNotIn('import_release_package', scripts[name])
 
 
 if __name__ == '__main__':

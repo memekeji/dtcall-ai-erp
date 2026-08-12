@@ -1,12 +1,23 @@
 # 首次启用页面更新
 
-旧版部署的 Web 容器没有宿主发布目录和 Docker 权限，首次升级不能直接通过页面导入离线包。请在 Linux 宿主机执行一次以下命令，之后页面内的离线导入、在线更新和回滚都会由内部更新代理执行。
+新部署直接使用发布包中的 Compose 配置启动，`update-agent` 会随项目自动创建。Web 容器不会挂载宿主发布目录，也不会访问 Docker Socket；只有内部更新代理拥有执行升级所需的权限。
+
+旧版部署只需在 Linux 宿主机执行下面一条命令。命令会从 ZIP 中直接取出引导脚本，不需要先手动解压：
 
 ```bash
-unzip -q dtcall-release-<version>-linux-x86_64.zip -d /tmp/dtcall-release
-sudo DTCALL_DEPLOY_ROOT=/opt/dtcall \
-  /tmp/dtcall-release/scripts/bootstrap_update_agent.sh \
-  /path/to/dtcall-release-<version>-linux-x86_64.zip
+PACKAGE=/path/to/dtcall-release-<version>-linux-x86_64.zip
+unzip -p "$PACKAGE" scripts/bootstrap_update_agent.sh | \
+  sudo env DTCALL_DEPLOY_ROOT=/opt/dtcall \
+    DTCALL_UPDATE_ENV_FILE=/opt/dtcall/.env \
+    DTCALL_COMPOSE_PROJECT_NAME=dtcall \
+    bash -s -- "$PACKAGE"
 ```
 
-脚本默认复用 `/opt/dtcall/.env`，并使用 Compose 项目名 `dtcall`。环境文件或项目名不同的部署，可设置 `DTCALL_UPDATE_ENV_FILE` 或 `DTCALL_COMPOSE_PROJECT_NAME` 后再执行。
+将 `<version>` 替换为实际版本号，并将 `PACKAGE` 改为服务器上的实际 ZIP 路径。脚本会校验 ZIP 路径、版本目录和文件校验清单；重复执行同一个包是安全的，不会覆盖已有版本内容。
+
+如果当前部署目录和默认值一致，生产环境只需要替换包路径即可：
+
+```bash
+PACKAGE=/root/dtcall-release-<version>-linux-x86_64.zip
+unzip -p "$PACKAGE" scripts/bootstrap_update_agent.sh | sudo bash -s -- "$PACKAGE"
+```

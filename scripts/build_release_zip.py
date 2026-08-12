@@ -90,8 +90,8 @@ def compose_content(path: Path) -> str:
 
 def shell_scripts() -> dict[str, str]:
     return {
-        'install.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\npackage="${1:?usage: install.sh PACKAGE.zip}"\nexec "$(dirname "$0")/update.sh" "$package"\n',
-        'update.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\npackage="${1:?usage: update.sh PACKAGE.zip}"\nroot="$(cd "$(dirname "$0")/.." && pwd)"\npython "$root/manage.py" import_release_package "$package"\n',
+        'install.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\npackage="${1:?usage: install.sh PACKAGE.zip}"\nexec bash "$(dirname "$0")/bootstrap_update_agent.sh" "$package"\n',
+        'update.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\npackage="${1:?usage: update.sh PACKAGE.zip}"\nexec bash "$(dirname "$0")/bootstrap_update_agent.sh" "$package"\n',
         'rollback.sh': '#!/usr/bin/env bash\nset -euo pipefail\nroot="$(cd "$(dirname "$0")/.." && pwd)"\npython "$root/manage.py" rollback_update\n',
     }
 

@@ -328,6 +328,8 @@ ONLYOFFICE_CALLBACK_BASE_URL=https://erp.example.com
 docker compose up -d
 ```
 
+该命令会同时启动内部 `update-agent`。它只在 Docker 内网访问宿主发布目录和 Docker Socket，Web 服务不具备这些权限；完成首次部署后，后续在线或离线升级均可在系统页面完成。
+
 启用 ONLYOFFICE 时，先设置 `ONLYOFFICE_JWT_SECRET`，再使用唯一的 override 命令：
 
 ```bash

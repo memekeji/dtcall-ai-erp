@@ -101,6 +101,14 @@ services:
       - ${DTCALL_DEPLOY_ROOT:-/opt/dtcall}:/opt/dtcall
       - updater_data:/app/runtime/updater
       - /var/run/docker.sock:/var/run/docker.sock
+    expose:
+      - '9010'
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:9010/health", timeout=3)']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     restart: unless-stopped
 
   collectstatic:
@@ -128,6 +136,8 @@ services:
       ONLYOFFICE_CALLBACK_BASE_URL: ${ONLYOFFICE_CALLBACK_BASE_URL:-}
     depends_on:
       <<: *app-depends-on
+      update-agent:
+        condition: service_healthy
     volumes:
       - media_data:/app/media
       - staticfiles:/app/staticfiles

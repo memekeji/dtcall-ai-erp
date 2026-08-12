@@ -38,6 +38,12 @@ class Command(BaseCommand):
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_GET(self):
+                if self.path == "/health":
+                    self.send_json(200, {"status": "ok"})
+                    return
+                self.send_json(404, {"success": False, "error": "更新代理接口不存在"})
+
             def do_POST(self):
                 token = self.headers.get(UPDATE_AGENT_TOKEN_HEADER, "")
                 if not hmac.compare_digest(token, expected_token):
