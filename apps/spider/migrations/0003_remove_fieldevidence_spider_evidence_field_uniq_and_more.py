@@ -29,6 +29,10 @@ def column_exists(schema_editor, table_name, column_name):
     return any(converter(column.name) == target for column in columns)
 
 
+def table_exists(schema_editor, table_name):
+    return table_name in schema_editor.connection.introspection.table_names()
+
+
 def field_value_hash_field():
     return models.CharField(
         default="",
@@ -129,6 +133,65 @@ def remove_field_value_constraint_if_present(apps, schema_editor):
             fields=("profile", "document", "field_name", "field_value_hash"),
             name=FIELD_VALUE_CONSTRAINT,
         ),
+    )
+
+
+def create_enterprise_identity_lock_if_missing(apps, schema_editor):
+    enterprise_identity_lock = apps.get_model("spider", "EnterpriseIdentityLock")
+    if table_exists(schema_editor, enterprise_identity_lock._meta.db_table):
+        return
+    schema_editor.create_model(enterprise_identity_lock)
+
+
+def remove_enterprise_identity_lock_if_present(apps, schema_editor):
+    enterprise_identity_lock = apps.get_model("spider", "EnterpriseIdentityLock")
+    if not table_exists(schema_editor, enterprise_identity_lock._meta.db_table):
+        return
+    schema_editor.delete_model(enterprise_identity_lock)
+
+
+def enterprise_identity_lock_model_operation():
+    return migrations.CreateModel(
+        name="EnterpriseIdentityLock",
+        fields=[
+            (
+                "id",
+                models.BigAutoField(
+                    auto_created=True,
+                    primary_key=True,
+                    serialize=False,
+                    verbose_name="ID",
+                ),
+            ),
+            (
+                "created_at",
+                models.DateTimeField(
+                    auto_now_add=True,
+                    verbose_name="创建时间",
+                ),
+            ),
+            (
+                "updated_at",
+                models.DateTimeField(auto_now=True, verbose_name="更新时间"),
+            ),
+            (
+                "identity_hash",
+                models.CharField(
+                    editable=False,
+                    max_length=64,
+                    unique=True,
+                    verbose_name="企业身份哈希",
+                ),
+            ),
+            (
+                "identity_key",
+                models.CharField(max_length=512, verbose_name="企业身份键"),
+            ),
+        ],
+        options={
+            "verbose_name": "企业身份锁",
+            "verbose_name_plural": "企业身份锁",
+        },
     )
 
 
@@ -234,46 +297,13 @@ class Migration(migrations.Migration):
                 ),
             ],
         ),
-        migrations.CreateModel(
-            name="EnterpriseIdentityLock",
-            fields=[
-                (
-                    "id",
-                    models.BigAutoField(
-                        auto_created=True,
-                        primary_key=True,
-                        serialize=False,
-                        verbose_name="ID",
-                    ),
-                ),
-                (
-                    "created_at",
-                    models.DateTimeField(
-                        auto_now_add=True,
-                        verbose_name="创建时间",
-                    ),
-                ),
-                (
-                    "updated_at",
-                    models.DateTimeField(auto_now=True, verbose_name="更新时间"),
-                ),
-                (
-                    "identity_hash",
-                    models.CharField(
-                        editable=False,
-                        max_length=64,
-                        unique=True,
-                        verbose_name="企业身份哈希",
-                    ),
-                ),
-                (
-                    "identity_key",
-                    models.CharField(max_length=512, verbose_name="企业身份键"),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(
+                    create_enterprise_identity_lock_if_missing,
+                    remove_enterprise_identity_lock_if_present,
                 ),
             ],
-            options={
-                "verbose_name": "企业身份锁",
-                "verbose_name_plural": "企业身份锁",
-            },
+            state_operations=[enterprise_identity_lock_model_operation()],
         ),
     ]

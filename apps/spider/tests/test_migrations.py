@@ -90,3 +90,17 @@ class LegacyConstraintMigrationTests(SimpleTestCase):
         migration.add_field_value_constraint_if_missing(apps, schema_editor)
 
         schema_editor.add_constraint.assert_not_called()
+
+    def test_create_enterprise_identity_lock_skips_existing_table_from_partial_migration(self):
+        enterprise_identity_lock = MagicMock()
+        enterprise_identity_lock._meta.db_table = "spider_enterpriseidentitylock"
+        apps = MagicMock()
+        apps.get_model.return_value = enterprise_identity_lock
+        schema_editor = MagicMock()
+        schema_editor.connection.introspection.table_names.return_value = [
+            "spider_enterpriseidentitylock",
+        ]
+
+        migration.create_enterprise_identity_lock_if_missing(apps, schema_editor)
+
+        schema_editor.create_model.assert_not_called()
