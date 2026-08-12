@@ -184,8 +184,12 @@ rsync -a \\
 # Bash: application .env files can contain non-Shell metadata or Windows CRLF.
 
 cd "$project_root"
-backup_result="$($python_bin manage.py shell -c 'from apps.system.update_center_service import backup_database; result = backup_database(); assert result.get("success"), result; print(result.get("file"))' 2>&1)" \\
-    || fail "database backup failed: $backup_result"
+if backup_result="$($python_bin manage.py shell -c 'from apps.system.update_center_service import backup_database; result = backup_database(); assert result.get("success"), result; print(result.get("file"))' 2>&1)"; then
+    backup_status="completed"
+else
+    backup_status="failed"
+    echo "Warning: database backup failed; continuing with deployment: $backup_result" >&2
+fi
 
 rsync -a --delete \\
     --exclude '.env' --exclude 'media/' --exclude 'runtime/' \\
@@ -213,7 +217,7 @@ fi
 
 echo "DTCall ${version} (${build}) deployed successfully"
 echo "Source backup: ${backup_dir}/application"
-echo "Database backup: ${backup_result##*$'\\n'}"
+echo "Database backup (${backup_status}): ${backup_result##*$'\\n'}"
 echo "$reload_status"
 ''',
     }

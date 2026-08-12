@@ -249,6 +249,46 @@ def backup_database() -> dict[str, Any]:
         shutil.copy2(str(db_path), str(filepath))
         return {"success": True, "file": str(filepath), "size_bytes": filepath.stat().st_size}
 
+    if "mysql" in engine:
+        filepath = backup_dir / f"pre_update_backup_{version}_{timestamp}.sql"
+        env = os.environ.copy()
+        env["MYSQL_PWD"] = db_settings.get("PASSWORD", "")
+        try:
+            result = subprocess.run(
+                [
+                    "mysqldump",
+                    "--single-transaction",
+                    "--quick",
+                    "--routines",
+                    "--events",
+                    "--triggers",
+                    f"--host={db_settings.get('HOST') or 'localhost'}",
+                    f"--port={db_settings.get('PORT') or 3306}",
+                    f"--user={db_settings.get('USER') or 'root'}",
+                    f"--result-file={filepath}",
+                    db_settings.get("NAME", "dtcall"),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env=env,
+            )
+            if result.returncode == 0 and filepath.is_file():
+                return {
+                    "success": True,
+                    "file": str(filepath),
+                    "size_bytes": filepath.stat().st_size,
+                }
+            if filepath.exists():
+                filepath.unlink()
+            return {"success": False, "error": result.stderr.strip() or "mysqldump failed"}
+        except FileNotFoundError:
+            return {"success": False, "error": "mysqldump not found"}
+        except Exception as exc:
+            if filepath.exists():
+                filepath.unlink()
+            return {"success": False, "error": str(exc)}
+
     return {"success": False, "error": f"Unsupported engine: {engine}"}
 
 

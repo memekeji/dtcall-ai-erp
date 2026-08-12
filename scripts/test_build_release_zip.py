@@ -69,6 +69,13 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertNotIn('source "$normalized_env_file"', script)
         self.assertNotIn("tr -d '\\r' < \"$env_file\"", script)
 
+    def test_generated_baota_update_script_does_not_block_migrations_on_backup_failure(self):
+        script = shell_scripts()['baota_update.sh']
+
+        self.assertIn('Warning: database backup failed; continuing with deployment', script)
+        self.assertIn('if backup_result=', script)
+        self.assertNotIn('|| fail "database backup failed: $backup_result"', script)
+
     def test_release_builder_includes_baota_update_script(self):
         source = Path(__file__).with_name('build_release_zip.py').read_text(
             encoding='utf-8'

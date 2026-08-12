@@ -67,6 +67,46 @@ class UpdateAgentTests(SimpleTestCase):
         mock_import.assert_called_once_with('/app/runtime/updater/uploads/dtcall-release.zip')
 
 
+class PreUpdateDatabaseBackupTests(SimpleTestCase):
+    @override_settings(
+        DATABASES={
+            'default': {
+                'ENGINE': 'django.db.backends.mysql',
+                'NAME': 'erp51mimu',
+                'USER': 'erp51mimu',
+                'PASSWORD': 'test-password',
+                'HOST': '127.0.0.1',
+                'PORT': '3306',
+            }
+        }
+    )
+    @patch('apps.system.update_center_service.subprocess.run')
+    @patch('apps.system.update_center_service.BASE_DIR')
+    def test_backup_database_uses_mysqldump_for_mysql_engine(self, mock_base_dir, mock_run):
+        from apps.system.update_center_service import backup_database
+
+        with tempfile.TemporaryDirectory() as temporary:
+            mock_base_dir.__truediv__.side_effect = Path(temporary).__truediv__
+
+            def write_dump(command, **_kwargs):
+                output = next(item.split('=', 1)[1] for item in command if item.startswith('--result-file='))
+                Path(output).write_bytes(b'-- MySQL dump\n')
+                return Mock(returncode=0, stderr='')
+
+            mock_run.side_effect = write_dump
+
+            result = backup_database()
+
+        self.assertTrue(result['success'])
+        command = mock_run.call_args.args[0]
+        self.assertEqual(command[0], 'mysqldump')
+        self.assertIn('--single-transaction', command)
+        self.assertIn('--host=127.0.0.1', command)
+        self.assertIn('--port=3306', command)
+        self.assertEqual(command[-1], 'erp51mimu')
+        self.assertEqual(mock_run.call_args.kwargs['env']['MYSQL_PWD'], 'test-password')
+
+
 class UpdateComposeCommandTests(SimpleTestCase):
     @patch.dict('os.environ', {'DTCALL_UPDATE_AGENT_SERVICE': 'update-agent'}, clear=False)
     @patch('apps.system.update_center_service.subprocess.run')
