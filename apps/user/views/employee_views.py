@@ -20,13 +20,42 @@ from apps.user.forms import EmployeeForm
 from apps.user.forms.employee_forms import (
     RewardPunishmentForm, EmployeeCareForm, EmployeeContractForm
 )
-from apps.user.utils.date_utils import format_legacy_date
+from apps.user.utils.date_utils import date_to_legacy_date, format_legacy_date
 
 # 导入user应用中的统一数据模型
 from apps.user.models import (
     EmployeeFile, EmployeeTransfer, EmployeeDimission,
     RewardPunishment, EmployeeCare, EmployeeContract
 )
+
+
+def normalize_employee_entry_time(data):
+    """Normalize browser date strings before any legacy integer field is bound."""
+    if data is None:
+        return data
+
+    value = str(data.get('entry_time') or '').strip()
+    if not value or value.isdigit():
+        return data
+
+    for date_format in ('%Y-%m-%d', '%Y/%m/%d'):
+        try:
+            normalized = data.copy()
+            normalized['entry_time'] = str(date_to_legacy_date(datetime.strptime(value, date_format).date()))
+            return normalized
+        except ValueError:
+            continue
+    return data
+
+
+class EmployeeFormDataMixin:
+    """Apply legacy-date normalization on every employee create/update request."""
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        if self.request.method in ('POST', 'PUT'):
+            kwargs['data'] = normalize_employee_entry_time(kwargs.get('data'))
+        return kwargs
 
 
 class EmployeeListView(CustomLoginRequiredMixin, ListView):
@@ -152,7 +181,7 @@ class EmployeeDetailView(CustomLoginRequiredMixin, DetailView):
         return context
 
 
-class EmployeeCreateView(CustomLoginRequiredMixin, CreateView):
+class EmployeeCreateView(EmployeeFormDataMixin, CustomLoginRequiredMixin, CreateView):
     """员工创建视图 - 整合AdminCreateView功能"""
     model = Admin
     form_class = EmployeeForm
@@ -176,7 +205,7 @@ class EmployeeCreateView(CustomLoginRequiredMixin, CreateView):
         })
 
 
-class EmployeeUpdateView(CustomLoginRequiredMixin, UpdateView):
+class EmployeeUpdateView(EmployeeFormDataMixin, CustomLoginRequiredMixin, UpdateView):
     """员工更新视图 - 整合AdminUpdateView功能"""
     model = Admin
     form_class = EmployeeForm

@@ -380,6 +380,17 @@
             // 构建FormData对象
             var formData = new FormData(employeeForm);
 
+            // Admin.entry_time is a legacy integer field. Normalize the date before
+            // submission so cached or alternate employee endpoints receive YYYYMMDD.
+            var entryTime = String(formData.get('entry_time') || '').trim();
+            var entryTimeMatch = entryTime.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
+            if (entryTimeMatch) {
+                formData.set(
+                    'entry_time',
+                    entryTimeMatch[1] + entryTimeMatch[2].padStart(2, '0') + entryTimeMatch[3].padStart(2, '0')
+                );
+            }
+
             // 弹窗复用和旧版 Layui 控件偶尔会回传显示文字而非 option 的数值。
             // 在请求离开页面前恢复为 Admin 模型需要的整数 ID，服务端仍会再次校验。
             var textValueMap = {

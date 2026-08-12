@@ -166,7 +166,8 @@ class EmployeeForm(forms.ModelForm):
             from django.contrib.auth.hashers import make_password
             instance.pwd = make_password(self.cleaned_data['pwd'])
 
-        instance.entry_time = date_to_legacy_date(self.cleaned_data['entry_time'])
+        # clean_entry_time already normalizes the browser date to YYYYMMDD.
+        instance.entry_time = self.cleaned_data['entry_time']
 
         # 更新position_name字段为对应Position模型的title
         if self.cleaned_data.get('position_id'):

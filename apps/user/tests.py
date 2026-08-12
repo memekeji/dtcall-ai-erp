@@ -11,6 +11,7 @@ from django.urls import reverse
 
 from apps.department.models import Department
 from apps.user.forms import EmployeeForm
+from apps.user.views.employee_views import normalize_employee_entry_time
 from apps.user.models.position import Position
 from apps.user.utils.date_utils import format_legacy_date
 
@@ -41,6 +42,16 @@ class LegacyEmployeeDateUtilsTests(SimpleTestCase):
         self.assertEqual(format_legacy_date(timestamp), '2026-08-10')
         self.assertEqual(format_legacy_date(timestamp * 1000), '2026-08-10')
         self.assertEqual(format_legacy_date(0), '')
+
+    def test_normalizes_browser_date_before_form_binding(self):
+        self.assertEqual(
+            normalize_employee_entry_time({'entry_time': '2026-08-12'})['entry_time'],
+            '20260812',
+        )
+        self.assertEqual(
+            normalize_employee_entry_time({'entry_time': '20260812'})['entry_time'],
+            '20260812',
+        )
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -307,3 +318,9 @@ class EmployeePanelTemplateTests(SimpleTestCase):
         self.assertIn('function loadEmployeeForm(url, title)', template)
         self.assertIn("$('#slidePanelContent').load(url", template)
         self.assertNotIn('.employee-form-container', template)
+
+    def test_employee_form_normalizes_browser_date_before_submit(self):
+        template = (Path(__file__).resolve().parents[2] / 'templates' / 'user' / 'form.html').read_text(encoding='utf-8')
+
+        self.assertIn("formData.set(\n                    'entry_time'", template)
+        self.assertIn("entryTimeMatch[1] + entryTimeMatch[2].padStart(2, '0')", template)
