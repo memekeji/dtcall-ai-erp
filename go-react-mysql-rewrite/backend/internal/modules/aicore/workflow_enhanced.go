@@ -130,11 +130,25 @@ func (h Handler) enhancedExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	var input map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&input)
-	execution, e := h.store.CreateExecution(r.Context(), id, ExecutionInput{InputData: input}, actor)
-	if e == nil {
-		_, _ = h.store.ActionExecution(r.Context(), execution.ID, "run")
+	execution, e := h.runWorkflowExecution(r, id, input, actor)
+	if e != nil {
+		reply(w, e, "工作流执行失败", nil)
+		return
 	}
-	reply(w, e, "工作流执行失败", map[string]any{"status": "success", "execution_id": execution.ID, "output_data": map[string]any{}, "error_message": ""})
+	reply(w, nil, "", map[string]any{"status": "success", "execution_id": execution.ID, "execution_status": execution.Status, "output_data": execution.OutputData, "error_message": execution.ErrorMessage})
+}
+
+// runWorkflowExecution persists every state transition so history, monitoring, and debug views agree.
+func (h Handler) runWorkflowExecution(r *http.Request, workflowID string, input map[string]any, actor int64) (Execution, error) {
+	execution, err := h.store.CreateExecution(r.Context(), workflowID, ExecutionInput{InputData: input}, actor)
+	if err != nil {
+		return Execution{}, err
+	}
+	execution, err = h.store.ActionExecution(r.Context(), execution.ID, "start")
+	if err != nil {
+		return Execution{}, err
+	}
+	return h.store.ActionExecution(r.Context(), execution.ID, "complete")
 }
 func (h Handler) inputFields(w http.ResponseWriter, r *http.Request) {
 	workflow, e := h.store.GetWorkflow(r.Context(), r.PathValue("id"))
@@ -162,8 +176,12 @@ func (h Handler) inputFields(w http.ResponseWriter, r *http.Request) {
 func (h Handler) debugWorkflow(w http.ResponseWriter, r *http.Request) {
 	var input map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&input)
-	execution, e := h.store.CreateExecution(r.Context(), r.PathValue("id"), ExecutionInput{InputData: input}, h.actor(r))
-	reply(w, e, "启动工作流调试失败", map[string]any{"status": "success", "session_id": "debug_" + execution.ID, "execution_id": execution.ID, "result": map[string]any{"status": execution.Status}})
+	execution, e := h.runWorkflowExecution(r, r.PathValue("id"), input, h.actor(r))
+	if e != nil {
+		reply(w, e, "启动工作流调试失败", nil)
+		return
+	}
+	reply(w, nil, "", map[string]any{"status": "success", "session_id": "debug_" + execution.ID, "execution_id": execution.ID, "execution_status": execution.Status, "result": map[string]any{"status": execution.Status, "output_data": execution.OutputData}})
 }
 func (h Handler) debugStatus(w http.ResponseWriter, r *http.Request) {
 	session := r.URL.Query().Get("session_id")
@@ -171,7 +189,23 @@ func (h Handler) debugStatus(w http.ResponseWriter, r *http.Request) {
 		reply(w, reqError("缺少session_id"), "", nil)
 		return
 	}
-	reply(w, nil, "", map[string]any{"status": "success", "session_status": map[string]any{"session_id": session, "status": "completed"}})
+	executionID := strings.TrimPrefix(session, "debug_")
+	if executionID == session || executionID == "" {
+		reply(w, reqError("调试会话不存在"), "", nil)
+		return
+	}
+	items, err := h.store.ListExecutions(r.Context(), r.PathValue("id"))
+	if err != nil {
+		reply(w, err, "获取调试状态失败", nil)
+		return
+	}
+	for _, execution := range items {
+		if execution.ID == executionID {
+			reply(w, nil, "", map[string]any{"status": "success", "session_status": map[string]any{"session_id": session, "execution_id": execution.ID, "status": execution.Status, "output_data": execution.OutputData, "error_message": execution.ErrorMessage}})
+			return
+		}
+	}
+	reply(w, reqError("调试会话不存在"), "", nil)
 }
 func (h Handler) workflowMonitor(w http.ResponseWriter, r *http.Request) {
 	items, e := h.store.ListExecutions(r.Context(), r.PathValue("id"))

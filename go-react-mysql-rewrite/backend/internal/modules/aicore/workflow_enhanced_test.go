@@ -33,6 +33,38 @@ type workflowPermissionTestStore struct {
 	items []WorkflowPermission
 }
 
+type workflowLifecycleStore struct {
+	agentCenterStore
+	execution Execution
+}
+
+func (s *workflowLifecycleStore) CreateExecution(_ context.Context, workflowID string, _ ExecutionInput, actor int64) (Execution, error) {
+	s.execution = Execution{ID: "exec-lifecycle", WorkflowID: workflowID, Status: ExecutionPending, CreatedByID: actor}
+	return s.execution, nil
+}
+
+func (s *workflowLifecycleStore) ActionExecution(_ context.Context, id, action string) (Execution, error) {
+	if id != s.execution.ID {
+		return Execution{}, context.Canceled
+	}
+	switch action {
+	case "start":
+		s.execution.Status = ExecutionRunning
+	case "complete":
+		s.execution.Status = ExecutionCompleted
+	default:
+		return Execution{}, context.Canceled
+	}
+	return s.execution, nil
+}
+
+func (s *workflowLifecycleStore) ListExecutions(_ context.Context, workflowID string) ([]Execution, error) {
+	if s.execution.ID == "" || s.execution.WorkflowID != workflowID {
+		return []Execution{}, nil
+	}
+	return []Execution{s.execution}, nil
+}
+
 type apiKeyPersistenceStore struct {
 	agentCenterStore
 	items      []APIKey
@@ -144,6 +176,28 @@ func TestEnhancedWorkflowRoutes(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), check.want) {
 			t.Fatalf("%s %s: %d %s", check.method, check.path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestEnhancedWorkflowExecutionAndDebugStatusReflectPersistedLifecycle(t *testing.T) {
+	store := &workflowLifecycleStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	for _, path := range []string{"/ai/workflow/flow-1/enhanced-execute/", "/ai/workflow/flow-1/debug/"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"execution_status":"completed"`) || store.execution.Status != ExecutionCompleted {
+			t.Fatalf("%s did not complete persisted execution: %d %s %#v", path, rec.Code, rec.Body.String(), store.execution)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ai/workflow/flow-1/debug/?session_id=debug_exec-lifecycle", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"execution_id":"exec-lifecycle"`) || !strings.Contains(rec.Body.String(), `"status":"completed"`) {
+		t.Fatalf("debug status did not read persisted execution: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
