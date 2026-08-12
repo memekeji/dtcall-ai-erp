@@ -30,6 +30,13 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "存储配置管理" })).toBeInTheDocument();
   });
 
+  it("renders the service configuration page for the service-config hash", async () => {
+    window.location.hash = "#service-config";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ code: 0, data: [] }) }));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "服务配置管理" })).toBeInTheDocument();
+  });
+
   it("renders the personal disk page for the disk hash", async () => {
     window.location.hash = "#disk";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
