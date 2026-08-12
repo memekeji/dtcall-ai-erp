@@ -2,9 +2,36 @@ import re
 from urllib.parse import urlsplit
 
 from django.db import migrations, models
+from django.db.migrations.operations.fields import AddField
 
 
 _COMPANY_PUNCTUATION = re.compile(r"[\s\-—_·•,，.。()（）\[\]【】]+")
+
+
+def column_exists(schema_editor, table_name, column_name):
+    with schema_editor.connection.cursor() as cursor:
+        columns = schema_editor.connection.introspection.get_table_description(
+            cursor, table_name
+        )
+    converter = schema_editor.connection.introspection.identifier_converter
+    target = converter(column_name)
+    return any(converter(column.name) == target for column in columns)
+
+
+class AddFieldIfMissing(AddField):
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = to_state.apps.get_model(app_label, self.model_name)
+        field = model._meta.get_field(self.name)
+        if column_exists(schema_editor, model._meta.db_table, field.column):
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        model = from_state.apps.get_model(app_label, self.model_name)
+        field = model._meta.get_field(self.name)
+        if not column_exists(schema_editor, model._meta.db_table, field.column):
+            return
+        super().database_backwards(app_label, schema_editor, from_state, to_state)
 
 
 def _normalize_name(value):
@@ -60,7 +87,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
+        AddFieldIfMissing(
             model_name="enterpriseprofile",
             name="normalized_credit_code",
             field=models.CharField(

@@ -8,6 +8,9 @@ from django.test import SimpleTestCase
 migration = importlib.import_module(
     "apps.spider.migrations.0003_remove_fieldevidence_spider_evidence_field_uniq_and_more"
 )
+normalized_credit_code_migration = importlib.import_module(
+    "apps.spider.migrations.0004_enterpriseprofile_normalized_credit_code"
+)
 
 
 class LegacyConstraintMigrationTests(SimpleTestCase):
@@ -105,3 +108,26 @@ class LegacyConstraintMigrationTests(SimpleTestCase):
         operation.database_forwards("spider", schema_editor, MagicMock(), to_state)
 
         schema_editor.create_model.assert_not_called()
+
+
+class NormalizedCreditCodeMigrationTests(SimpleTestCase):
+    def test_add_field_skips_existing_column_from_partial_migration(self):
+        enterprise_profile = MagicMock()
+        enterprise_profile._meta.db_table = "spider_enterpriseprofile"
+        normalized_credit_code = MagicMock()
+        normalized_credit_code.column = "normalized_credit_code"
+        enterprise_profile._meta.get_field.return_value = normalized_credit_code
+        to_state = MagicMock()
+        to_state.apps.get_model.return_value = enterprise_profile
+        schema_editor = MagicMock()
+        cursor = MagicMock()
+        schema_editor.connection.cursor.return_value.__enter__.return_value = cursor
+        schema_editor.connection.introspection.get_table_description.return_value = [
+            SimpleNamespace(name="normalized_credit_code"),
+        ]
+        schema_editor.connection.introspection.identifier_converter.side_effect = str
+
+        operation = normalized_credit_code_migration.Migration.operations[0]
+        operation.database_forwards("spider", schema_editor, MagicMock(), to_state)
+
+        schema_editor.add_field.assert_not_called()
