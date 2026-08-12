@@ -180,9 +180,14 @@ rsync -a \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     "$project_root/" "$backup_dir/application/"
 
+# Baota users commonly upload .env from Windows. Source a temporary LF copy so
+# CRLF line endings cannot abort the deployment before migrations run.
+normalized_env_file="$staging_dir/baota.env"
+tr -d '\\r' < "$env_file" > "$normalized_env_file" \\
+    || fail "could not normalize environment file: $env_file"
 set -a
 # shellcheck disable=SC1090
-source "$env_file"
+source "$normalized_env_file"
 set +a
 
 cd "$project_root"
