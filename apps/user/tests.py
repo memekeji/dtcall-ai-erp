@@ -139,6 +139,55 @@ class EmployeeEntryDateFormTests(TestCase):
         self.assertEqual(updated.entry_time, 20180503)
         self.assertEqual(updated.name, '编辑后员工')
 
+    def test_edit_accepts_compatible_display_values_from_reused_panel(self):
+        manager_form = EmployeeForm(data={
+            'username': 'employee-manager',
+            'password': 'secure-password',
+            'name': '测试主管',
+            'email': '',
+            'mobile': '13600136000',
+            'sex': '1',
+            'did': str(self.department.id),
+            'type': '正式员工',
+            'job_number': 'MANAGER001',
+            'status': '1',
+            'entry_time': '2018-05-03',
+            'position_id': str(self.position.id),
+            'pid': '0',
+            'sip_account': '',
+            'sip_password': '',
+            'desc': '',
+        })
+        self.assertTrue(manager_form.is_valid(), manager_form.errors)
+        manager = manager_form.save()
+
+        employee_form = EmployeeForm(data={
+            'username': 'employee-display-values',
+            'password': 'secure-password',
+            'name': '显示值编辑员工',
+            'email': '',
+            'mobile': '13500135000',
+            'sex': '男',
+            'did': self.department.name,
+            'type': '正式员工',
+            'job_number': 'DISPLAY001',
+            'status': '正常',
+            'entry_time': '2018-05-03',
+            'position_id': self.position.title,
+            'pid': manager.name,
+            'sip_account': '',
+            'sip_password': '',
+            'desc': '',
+        })
+
+        self.assertTrue(employee_form.is_valid(), employee_form.errors)
+        employee = employee_form.save()
+        self.assertEqual(employee.sex, 1)
+        self.assertEqual(employee.did, self.department.id)
+        self.assertEqual(employee.position_id, self.position.id)
+        self.assertEqual(employee.pid, manager.id)
+        self.assertEqual(employee.status, 1)
+
     def test_update_endpoint_accepts_existing_browser_date(self):
         employee_form = EmployeeForm(data={
             'username': 'employee-update-endpoint',
@@ -191,3 +240,60 @@ class EmployeeEntryDateFormTests(TestCase):
         employee.refresh_from_db()
         self.assertEqual(employee.entry_time, 20180503)
         self.assertEqual(employee.name, '接口编辑后员工')
+
+    def test_update_endpoint_accepts_display_values_from_employee_panel(self):
+        employee_form = EmployeeForm(data={
+            'username': 'employee-display-endpoint',
+            'password': 'secure-password',
+            'name': '面板编辑员工',
+            'email': '',
+            'mobile': '13600136001',
+            'sex': '1',
+            'did': str(self.department.id),
+            'type': '正式员工',
+            'job_number': 'PANEL001',
+            'status': '1',
+            'entry_time': '2018-05-03',
+            'position_id': str(self.position.id),
+            'pid': '0',
+            'sip_account': '',
+            'sip_password': '',
+            'desc': '',
+        })
+        self.assertTrue(employee_form.is_valid(), employee_form.errors)
+        employee = employee_form.save()
+        self.client.force_login(employee)
+
+        response = self.client.post(
+            reverse('user:employee_update', args=[employee.id]),
+            {
+                'username': employee.username,
+                'password': '',
+                'name': '面板编辑成功',
+                'email': 'employee@example.com',
+                'mobile': employee.mobile,
+                'sex': '男',
+                'did': self.department.name,
+                'secondary_departments': [],
+                'type': '正式员工',
+                'job_number': employee.job_number,
+                'status': '正常',
+                'entry_time': '2018-05-03',
+                'position_id': self.position.title,
+                'pid': '请选择上级主管',
+                'sip_account': '1001',
+                'sip_password': '',
+                'desc': '兼容弹窗显示值',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        employee.refresh_from_db()
+        self.assertEqual(employee.name, '面板编辑成功')
+        self.assertEqual(employee.sex, 1)
+        self.assertEqual(employee.did, self.department.id)
+        self.assertEqual(employee.position_id, self.position.id)
+        self.assertEqual(employee.pid, 0)
+        self.assertEqual(employee.status, 1)

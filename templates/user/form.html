@@ -379,6 +379,32 @@
             
             // 构建FormData对象
             var formData = new FormData(employeeForm);
+
+            // 弹窗复用和旧版 Layui 控件偶尔会回传显示文字而非 option 的数值。
+            // 在请求离开页面前恢复为 Admin 模型需要的整数 ID，服务端仍会再次校验。
+            var textValueMap = {
+                sex: {'男': '1', '女': '2'},
+                status: {'正常': '1', '禁止登录': '0', '禁用': '0', '待入职': '-1', '离职': '2'},
+                pid: {'请选择上级主管': '0'}
+            };
+            ['sex', 'did', 'position_id', 'pid', 'status'].forEach(function(fieldName) {
+                var rawValue = formData.get(fieldName);
+                var value = rawValue === null ? '' : String(rawValue).trim();
+                if (/^-?\d+$/.test(value)) {
+                    return;
+                }
+                var select = employeeForm.querySelector('select[name="' + fieldName + '"]');
+                var options = select ? select.options : [];
+                for (var index = 0; index < options.length; index += 1) {
+                    if (String(options[index].text).trim() === value && /^-?\d+$/.test(options[index].value)) {
+                        formData.set(fieldName, options[index].value);
+                        return;
+                    }
+                }
+                if (textValueMap[fieldName] && textValueMap[fieldName][value] !== undefined) {
+                    formData.set(fieldName, textValueMap[fieldName][value]);
+                }
+            });
             
             // 发送AJAX请求
             var xhr = new XMLHttpRequest();
@@ -409,8 +435,18 @@
                             // 保存失败
                             layui.use('layer', function(layer) {
                                 layer.msg(res.msg || '保存失败', {icon: 2});
-                                // 显示表单错误
+                                // 显示字段错误，并把首个错误定位到对应控件。
                                 if (res.form_errors) {
+                                    var fieldLabels = {
+                                        sex: '性别',
+                                        did: '主部门',
+                                        secondary_departments: '次要部门',
+                                        position_id: '岗位职称',
+                                        pid: '上级主管',
+                                        status: '状态',
+                                        entry_time: '入职日期'
+                                    };
+                                    var firstError = null;
                                     for (var field in res.form_errors) {
                                         // 查找对应的输入元素
                                         var inputElement = employeeForm.querySelector('[name="' + field + '"]');
@@ -420,9 +456,14 @@
                                             // 添加新的错误样式
                                             inputElement.classList.add('layui-form-danger');
                                             // 显示错误提示
-                                            var errorMsg = res.form_errors[field].join(', ');
-                                            layer.tips(errorMsg, inputElement, {tips: 1});
+                                            var errorMsg = (fieldLabels[field] ? fieldLabels[field] + '：' : '') + res.form_errors[field].join(', ');
+                                            if (!firstError) {
+                                                firstError = {message: errorMsg, element: inputElement};
+                                            }
                                         }
+                                    }
+                                    if (firstError) {
+                                        layer.tips(firstError.message, firstError.element, {tips: 1});
                                     }
                                 }
                             });

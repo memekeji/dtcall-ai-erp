@@ -2,6 +2,7 @@
 员工人事管理表单
 """
 from datetime import datetime
+from typing import Any
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -60,7 +61,63 @@ class EmployeeForm(forms.ModelForm):
             'desc': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入备注信息', 'rows': 4}),
         }
 
+    @classmethod
+    def normalize_display_values(cls, data: Any):
+        """Convert compatible UI display values into the integer values stored by Admin.
+
+        Layui normally submits the native select value.  Some previously rendered
+        employee panels, however, submit the visible label after the panel is
+        reused.  Admin stores these values as integers, so normalize them before
+        Django's integer fields validate the request.
+        """
+        if data is None:
+            return data
+
+        normalized = data.copy()
+
+        def set_if_resolved(field, value):
+            if value not in (None, ''):
+                normalized[field] = str(value)
+
+        raw_sex = str(normalized.get('sex', '')).strip()
+        set_if_resolved('sex', {'男': 1, '女': 2}.get(raw_sex))
+
+        raw_status = str(normalized.get('status', '')).strip()
+        set_if_resolved('status', {
+            '正常': 1,
+            '禁止登录': 0,
+            '禁用': 0,
+            '待入职': -1,
+            '离职': 2,
+        }.get(raw_status))
+
+        raw_department = str(normalized.get('did', '')).strip()
+        if raw_department and not raw_department.lstrip('-').isdigit():
+            departments = Department.objects.filter(status=1, name=raw_department).only('id')[:2]
+            if len(departments) == 1:
+                set_if_resolved('did', departments[0].id)
+
+        raw_position = str(normalized.get('position_id', '')).strip()
+        if raw_position and not raw_position.lstrip('-').isdigit():
+            positions = Position.objects.filter(status=1, title=raw_position).only('id')[:2]
+            if len(positions) == 1:
+                set_if_resolved('position_id', positions[0].id)
+
+        raw_manager = str(normalized.get('pid', '')).strip()
+        if raw_manager in {'', '请选择上级主管'}:
+            normalized['pid'] = '0'
+        elif not raw_manager.lstrip('-').isdigit():
+            managers = Admin.objects.filter(status=1, name=raw_manager).only('id')[:2]
+            if len(managers) == 1:
+                set_if_resolved('pid', managers[0].id)
+
+        return normalized
+
     def __init__(self, *args, **kwargs):
+        if args:
+            args = (self.normalize_display_values(args[0]), *args[1:])
+        elif kwargs.get('data') is not None:
+            kwargs['data'] = self.normalize_display_values(kwargs['data'])
         super().__init__(*args, **kwargs)
         # 设置部门选择框的选项
         departments = Department.objects.filter(status=1).order_by('name')
@@ -103,6 +160,16 @@ class EmployeeForm(forms.ModelForm):
             (2, '离职'),
         ]
         self.fields['status'].required = True  # 状态必填
+
+        # IntegerField 的默认“输入整数”无法说明是哪一个下拉字段出错。
+        for field_name, field_label in {
+            'sex': '性别',
+            'did': '主部门',
+            'position_id': '岗位职称',
+            'pid': '上级主管',
+            'status': '状态',
+        }.items():
+            self.fields[field_name].error_messages['invalid'] = f'请选择有效的{field_label}'
 
         # 设置其他必填字段
         self.fields['username'].required = True  # 登录账号必填
