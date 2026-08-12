@@ -98,6 +98,30 @@ func (s MySQLStore) ReportTransactions(ctx context.Context, filter TransactionFi
 	return out, nil
 }
 
+func (s MySQLStore) ReportValuation(ctx context.Context, warehouseID int64) (ValuationReport, error) {
+	query := "SELECT v.id,i.code,i.name,w.name,COALESCE(l.name,''),v.batch_number,v.quantity,v.locked_quantity,v.available_quantity,v.unit_cost,v.total_cost,COALESCE(DATE_FORMAT(v.expiry_date,'%Y-%m-%d'),'') FROM inventory_inventory v JOIN inventory_item i ON i.id=v.item_id JOIN inventory_warehouse w ON w.id=v.warehouse_id LEFT JOIN inventory_warehouse_location l ON l.id=v.location_id WHERE v.quantity>0"
+	args := []any{}
+	if warehouseID > 0 {
+		query += " AND v.warehouse_id=?"
+		args = append(args, warehouseID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY i.code,w.code,v.batch_number", args...)
+	if err != nil {
+		return ValuationReport{}, err
+	}
+	defer rows.Close()
+	out := ValuationReport{Batches: []ValuationBatch{}}
+	for rows.Next() {
+		var batch ValuationBatch
+		if err := rows.Scan(&batch.InventoryID, &batch.ItemCode, &batch.ItemName, &batch.WarehouseName, &batch.LocationName, &batch.BatchNumber, &batch.Quantity, &batch.LockedQuantity, &batch.AvailableQuantity, &batch.UnitCost, &batch.TotalCost, &batch.ExpiryDate); err != nil {
+			return ValuationReport{}, err
+		}
+		out.TotalValue += batch.TotalCost
+		out.Batches = append(out.Batches, batch)
+	}
+	return out, rows.Err()
+}
+
 func balanceWhere(filter BalanceFilter) (string, []any) {
 	clauses, args := []string{}, []any{}
 	add := func(condition string, value any) { clauses, args = append(clauses, condition), append(args, value) }

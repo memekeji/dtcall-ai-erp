@@ -28,6 +28,9 @@ func (s *fakeStore) ReportSummary(context.Context, BalanceFilter) (ReportSummary
 func (s *fakeStore) ReportTransactions(context.Context, TransactionFilter) (TransactionReport, error) {
 	return TransactionReport{TotalIn: 12, Transactions: []Transaction{}}, nil
 }
+func (s *fakeStore) ReportValuation(_ context.Context, warehouseID int64) (ValuationReport, error) {
+	return ValuationReport{TotalValue: 240, Batches: []ValuationBatch{{InventoryID: 3, WarehouseName: "主仓", TotalCost: 240}}}, nil
+}
 
 func TestHandlerListsBalancesAndTransactions(t *testing.T) {
 	store := &fakeStore{}
@@ -50,7 +53,7 @@ func TestHandlerListsBalancesAndTransactions(t *testing.T) {
 func TestHandlerServesLegacyInventoryReports(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(&fakeStore{}).Register(mux)
-	for _, path := range []string{"/inventory/api/report/summary/?warehouse_id=2", "/inventory/api/report/transaction/?transaction_type=stock_in"} {
+	for _, path := range []string{"/inventory/api/report/summary/?warehouse_id=2", "/inventory/api/report/transaction/?transaction_type=stock_in", "/inventory/api/report/valuation/?warehouse_id=2"} {
 		r := httptest.NewRecorder()
 		mux.ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, nil))
 		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"code":0`) {

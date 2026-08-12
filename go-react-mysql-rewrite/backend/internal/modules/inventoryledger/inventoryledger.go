@@ -46,6 +46,28 @@ type TransactionReport struct {
 	Transactions []Transaction `json:"transactions"`
 }
 
+// ValuationReport is the batch-level inventory valuation returned by the
+// legacy /inventory/api/report/valuation/ endpoint.
+type ValuationReport struct {
+	TotalValue float64          `json:"total_value"`
+	Batches    []ValuationBatch `json:"batches"`
+}
+
+type ValuationBatch struct {
+	InventoryID       int64   `json:"inventory_id"`
+	ItemCode          string  `json:"item_code"`
+	ItemName          string  `json:"item_name"`
+	WarehouseName     string  `json:"warehouse_name"`
+	LocationName      string  `json:"location_name"`
+	BatchNumber       string  `json:"batch_number"`
+	Quantity          float64 `json:"quantity"`
+	LockedQuantity    float64 `json:"locked_quantity"`
+	AvailableQuantity float64 `json:"available_quantity"`
+	UnitCost          float64 `json:"unit_cost"`
+	TotalCost         float64 `json:"total_cost"`
+	ExpiryDate        string  `json:"expiry_date"`
+}
+
 type Transaction struct {
 	ID                     int64   `json:"id"`
 	TransactionType        string  `json:"transaction_type"`
@@ -80,6 +102,7 @@ type Store interface {
 	ListTransactions(context.Context, TransactionFilter) ([]Transaction, error)
 	ReportSummary(context.Context, BalanceFilter) (ReportSummary, error)
 	ReportTransactions(context.Context, TransactionFilter) (TransactionReport, error)
+	ReportValuation(context.Context, int64) (ValuationReport, error)
 }
 
 func balanceStatusDisplay(status string) string {
