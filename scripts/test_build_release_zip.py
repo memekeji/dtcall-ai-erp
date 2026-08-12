@@ -39,6 +39,23 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
                 self.assertIn('bootstrap_update_agent.sh', scripts[name])
                 self.assertNotIn('import_release_package', scripts[name])
 
+    def test_generated_baota_update_script_applies_migrations_before_reload(self):
+        scripts = shell_scripts()
+
+        script = scripts['baota_update.sh']
+
+        self.assertIn('manage.py migrate --noinput', script)
+        self.assertIn('manage.py collectstatic --noinput', script)
+        self.assertIn('kill -HUP', script)
+        self.assertNotIn('docker compose', script)
+
+    def test_release_builder_includes_baota_update_script(self):
+        source = Path(__file__).with_name('build_release_zip.py').read_text(
+            encoding='utf-8'
+        )
+
+        self.assertIn("'baota_update.sh'", source)
+
     def test_release_builder_includes_a_build_identity_file(self):
         source = Path(__file__).with_name('build_release_zip.py').read_text(
             encoding='utf-8'

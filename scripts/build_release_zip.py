@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a Docker-compatible DTCall offline update ZIP from committed files."""
+"""Build a DTCall offline update ZIP from committed files."""
 
 from __future__ import annotations
 
@@ -93,6 +93,105 @@ def shell_scripts() -> dict[str, str]:
         'install.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\npackage="${1:?usage: install.sh PACKAGE.zip}"\nexec bash "$(dirname "$0")/bootstrap_update_agent.sh" "$package"\n',
         'update.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\npackage="${1:?usage: update.sh PACKAGE.zip}"\nexec bash "$(dirname "$0")/bootstrap_update_agent.sh" "$package"\n',
         'rollback.sh': '#!/usr/bin/env bash\nset -euo pipefail\nroot="$(cd "$(dirname "$0")/.." && pwd)"\npython "$root/manage.py" rollback_update\n',
+        'baota_update.sh': '''#!/usr/bin/env bash
+set -euo pipefail
+
+package="${1:?usage: baota_update.sh PACKAGE.zip}"
+project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/erp51mimu}"
+python_bin="${DTCALL_BAOTA_PYTHON:-/www/server/pyporject_evn/dtcall/bin/python}"
+env_file="${DTCALL_BAOTA_ENV_FILE:-${project_root}/.env}"
+backup_root="${DTCALL_BAOTA_BACKUP_ROOT:-${project_root}/../dtcall-update-backups}"
+
+fail() {
+    echo "Baota update failed: $*" >&2
+    exit 1
+}
+
+[[ "${EUID}" -eq 0 ]] || fail "please run this script as root in the Baota terminal"
+command -v unzip >/dev/null 2>&1 || fail "unzip is required"
+command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required"
+command -v rsync >/dev/null 2>&1 || fail "rsync is required"
+[[ "$project_root" = /* ]] || fail "DTCALL_BAOTA_PROJECT_ROOT must be an absolute path"
+[[ -d "$project_root" && -f "$project_root/manage.py" ]] || fail "invalid project root: $project_root"
+[[ -x "$python_bin" ]] || fail "Python environment not found: $python_bin"
+[[ -f "$package" ]] || fail "release package not found: $package"
+[[ -f "$env_file" ]] || fail "environment file not found: $env_file"
+
+if [[ "$package" != /* ]]; then
+    package="$(cd "$(dirname "$package")" && pwd)/$(basename "$package")"
+fi
+
+while IFS= read -r entry; do
+    case "$entry" in
+        /*|../*|*/../*|*/..)
+            fail "unsafe ZIP member path: $entry"
+            ;;
+    esac
+done < <(unzip -Z1 "$package")
+
+staging_dir="$(mktemp -d)"
+cleanup() {
+    rm -rf "$staging_dir"
+}
+trap cleanup EXIT
+unzip -q "$package" -d "$staging_dir"
+
+[[ -f "$staging_dir/VERSION" ]] || fail "release package is missing VERSION"
+[[ -f "$staging_dir/BUILD" ]] || fail "release package is missing BUILD"
+[[ -f "$staging_dir/checksums.sha256" ]] || fail "release package is missing checksums.sha256"
+(cd "$staging_dir" && sha256sum -c checksums.sha256 --quiet) || fail "release package checksum validation failed"
+
+version="$(tr -d '\\r\\n' < "$staging_dir/VERSION")"
+build="$(tr -d '\\r\\n' < "$staging_dir/BUILD")"
+[[ -n "$version" && -n "$build" ]] || fail "release VERSION or BUILD is empty"
+
+timestamp="$(date +%Y%m%d_%H%M%S)"
+backup_dir="${backup_root}/${timestamp}_${version}"
+mkdir -p "$backup_dir"
+
+# Preserve mutable deployment data and retain a source snapshot before replacement.
+rsync -a \\
+    --exclude '.env' --exclude 'media/' --exclude 'runtime/' \\
+    --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
+    "$project_root/" "$backup_dir/application/"
+
+set -a
+# shellcheck disable=SC1090
+source "$env_file"
+set +a
+
+cd "$project_root"
+backup_result="$($python_bin manage.py shell -c 'from apps.system.update_center_service import backup_database; result = backup_database(); assert result.get("success"), result; print(result.get("file"))' 2>&1)" \\
+    || fail "database backup failed: $backup_result"
+
+rsync -a --delete \\
+    --exclude '.env' --exclude 'media/' --exclude 'runtime/' \\
+    --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
+    --exclude '.git/' "$staging_dir/" "$project_root/"
+
+$python_bin manage.py migrate --noinput
+$python_bin manage.py collectstatic --noinput
+
+department_migrations="$($python_bin manage.py showmigrations department --plan)"
+grep -Eq '\\[X\\].*0003_department_normalized_name_unique' <<<"$department_migrations" \\
+    || fail "department migration 0003_department_normalized_name_unique is not applied"
+employee_migrations="$($python_bin manage.py showmigrations user --plan)"
+grep -Eq '\\[X\\].*0004_normalize_admin_legacy_timestamps' <<<"$employee_migrations" \\
+    || fail "employee migration 0004_normalize_admin_legacy_timestamps is not applied"
+
+gunicorn_pid="$(pgrep -o -f 'gunicorn.*dtcall\\.wsgi:application' || true)"
+if [[ -n "$gunicorn_pid" ]]; then
+    kill -HUP "$gunicorn_pid"
+    reload_status="Gunicorn master ${gunicorn_pid} reloaded"
+else
+    reload_status="Gunicorn process not found; restart this Baota Python project once from the panel"
+fi
+
+echo "DTCall ${version} (${build}) deployed successfully"
+echo "Source backup: ${backup_dir}/application"
+echo "Database backup: ${backup_result##*$'\\n'}"
+echo "$reload_status"
+''',
     }
 
 

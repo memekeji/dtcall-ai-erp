@@ -2,10 +2,11 @@
 
 ## 1. 总体结构
 
-当前方案已经切换为：
+当前方案支持两类部署：
 
 - 官网 `https://www.dtcall.cn` 作为唯一更新中心
-- 客户部署环境为 Linux + Docker Compose
+- Linux + Docker Compose 部署
+- 宝塔面板 + Gunicorn 原地部署
 - 发布物为 Docker 离线 ZIP 包
 - 更新方式支持：
   - 在线检测 + 在线升级
@@ -183,7 +184,55 @@ unzip -p "$PACKAGE" scripts/bootstrap_update_agent.sh | sudo bash -s -- "$PACKAG
 ./scripts/update.sh /opt/dtcall/downloads/dtcall-release-1.0.1-linux-x86_64.zip
 ```
 
-## 8. 回滚与业务连续性
+## 8. 宝塔 Gunicorn 部署更新
+
+宝塔 Python 项目不是 Docker Compose 部署，网页进程不应直接覆盖正在运行的应用代码或重载自身进程。因此请将 ZIP 上传到服务器后，在宝塔终端以 root 执行包内脚本：
+
+```bash
+PACKAGE=/www/wwwroot/erp51mimu/dtcall-release-<version>-linux-x86_64.zip
+unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
+```
+
+默认约定与当前生产环境一致：
+
+- 项目目录：`/www/wwwroot/erp51mimu`
+- Python 环境：`/www/server/pyporject_evn/dtcall/bin/python`
+- 配置文件：`/www/wwwroot/erp51mimu/.env`
+
+部署路径不同可在同一条命令前覆盖配置：
+
+```bash
+DTCALL_BAOTA_PROJECT_ROOT=/www/wwwroot/erp51mimu \
+DTCALL_BAOTA_PYTHON=/www/server/pyporject_evn/dtcall/bin/python \
+DTCALL_BAOTA_ENV_FILE=/www/wwwroot/erp51mimu/.env \
+unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
+```
+
+该脚本会校验 ZIP 完整性，备份应用文件和数据库，保留 `.env`、`media`、`runtime`、`staticfiles`、`logs`，随后执行：
+
+```bash
+python manage.py migrate --noinput
+python manage.py collectstatic --noinput
+```
+
+它还会强制确认 `department.0003_department_normalized_name_unique` 与 `user.0004_normalize_admin_legacy_timestamps` 已应用，并向 Gunicorn 主进程发送平滑重载。若无法识别 Gunicorn 进程，脚本会明确提示在宝塔项目面板重启一次。
+
+对于当前已经出现 `Unknown column 'department_department.normalized_name'` 的环境，先直接执行：
+
+```bash
+cd /www/wwwroot/erp51mimu
+/www/server/pyporject_evn/dtcall/bin/python manage.py migrate --noinput
+```
+
+然后从宝塔面板重启 Python 项目。验证命令：
+
+```bash
+/www/server/pyporject_evn/dtcall/bin/python manage.py showmigrations department
+```
+
+输出中必须有 `[X] 0003_department_normalized_name_unique`。
+
+## 9. 回滚与业务连续性
 
 为保证数据不丢失和业务连续性，当前方案已经实现：
 
@@ -206,7 +255,7 @@ python manage.py rollback_update
 ./scripts/rollback.sh
 ```
 
-## 9. 生产建议
+## 10. 生产建议
 
 建议生产环境统一约定：
 
@@ -219,7 +268,7 @@ python manage.py rollback_update
 
 同时建议在 Compose 中将数据库、媒体、运行时文件全部挂载到 shared 目录，不要写在版本目录内部。
 
-## 10. 当前限制
+## 11. 当前限制
 
 当前代码已经完成更新中心主链路，但仍建议你在正式交付前保证以下事项：
 
@@ -227,3 +276,4 @@ python manage.py rollback_update
 - 官网后台发布数据必须维护准确
 - ZIP 包内的 Compose 文件必须与生产挂载路径一致
 - Docker 镜像需要提前构建并可被 `docker save` 导出
+- 宝塔部署应使用 `baota_update.sh`，不能使用 Docker 的网页更新代理流程
