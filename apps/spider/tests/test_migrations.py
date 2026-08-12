@@ -1,4 +1,5 @@
 import importlib
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from django.test import SimpleTestCase
@@ -10,6 +11,40 @@ migration = importlib.import_module(
 
 
 class LegacyConstraintMigrationTests(SimpleTestCase):
+    def test_column_exists_returns_true_for_partially_applied_field_value_hash(self):
+        schema_editor = MagicMock()
+        cursor = MagicMock()
+        schema_editor.connection.cursor.return_value.__enter__.return_value = cursor
+        schema_editor.connection.introspection.get_table_description.return_value = [
+            SimpleNamespace(name="field_value_hash"),
+        ]
+        schema_editor.connection.introspection.identifier_converter.side_effect = str
+
+        self.assertTrue(
+            migration.column_exists(
+                schema_editor,
+                "spider_fieldevidence",
+                "field_value_hash",
+            )
+        )
+
+    def test_add_field_skips_existing_column_from_partially_applied_migration(self):
+        field_evidence = MagicMock()
+        field_evidence._meta.db_table = "spider_fieldevidence"
+        apps = MagicMock()
+        apps.get_model.return_value = field_evidence
+        schema_editor = MagicMock()
+        cursor = MagicMock()
+        schema_editor.connection.cursor.return_value.__enter__.return_value = cursor
+        schema_editor.connection.introspection.get_table_description.return_value = [
+            SimpleNamespace(name="field_value_hash"),
+        ]
+        schema_editor.connection.introspection.identifier_converter.side_effect = str
+
+        migration.add_field_value_hash_if_missing(apps, schema_editor)
+
+        schema_editor.add_field.assert_not_called()
+
     def test_constraint_exists_returns_false_when_legacy_mysql_index_is_absent(self):
         schema_editor = MagicMock()
         cursor = MagicMock()

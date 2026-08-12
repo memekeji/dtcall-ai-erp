@@ -6,6 +6,7 @@ from django.db import migrations, models
 
 
 LEGACY_FIELD_EVIDENCE_CONSTRAINT = "spider_evidence_field_uniq"
+FIELD_VALUE_HASH = "field_value_hash"
 
 
 def constraint_exists(schema_editor, table_name, constraint_name):
@@ -15,6 +16,51 @@ def constraint_exists(schema_editor, table_name, constraint_name):
             cursor, table_name
         )
     return constraint_name in constraints
+
+
+def column_exists(schema_editor, table_name, column_name):
+    with schema_editor.connection.cursor() as cursor:
+        columns = schema_editor.connection.introspection.get_table_description(
+            cursor, table_name
+        )
+    converter = schema_editor.connection.introspection.identifier_converter
+    target = converter(column_name)
+    return any(converter(column.name) == target for column in columns)
+
+
+def field_value_hash_field():
+    return models.CharField(
+        default="",
+        editable=False,
+        max_length=64,
+        verbose_name="\u5b57\u6bb5\u503c\u54c8\u5e0c",
+    )
+
+
+def add_field_value_hash_if_missing(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    if column_exists(
+        schema_editor,
+        field_evidence._meta.db_table,
+        FIELD_VALUE_HASH,
+    ):
+        return
+    field = field_value_hash_field()
+    field.set_attributes_from_name(FIELD_VALUE_HASH)
+    schema_editor.add_field(field_evidence, field)
+
+
+def remove_field_value_hash(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    if not column_exists(
+        schema_editor,
+        field_evidence._meta.db_table,
+        FIELD_VALUE_HASH,
+    ):
+        return
+    field = field_value_hash_field()
+    field.set_attributes_from_name(FIELD_VALUE_HASH)
+    schema_editor.remove_field(field_evidence, field)
 
 
 def remove_legacy_field_evidence_constraint(apps, schema_editor):
@@ -111,16 +157,21 @@ class Migration(migrations.Migration):
                 ),
             ],
         ),
-        migrations.AddField(
-            model_name="fieldevidence",
-            name="field_value_hash",
-            field=models.CharField(
-                default="",
-                editable=False,
-                max_length=64,
-                verbose_name="字段值哈希",
-            ),
-            preserve_default=False,
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(
+                    add_field_value_hash_if_missing,
+                    remove_field_value_hash,
+                ),
+            ],
+            state_operations=[
+                migrations.AddField(
+                    model_name="fieldevidence",
+                    name=FIELD_VALUE_HASH,
+                    field=field_value_hash_field(),
+                    preserve_default=False,
+                ),
+            ],
         ),
         migrations.RunPython(
             backfill_field_value_hash,
