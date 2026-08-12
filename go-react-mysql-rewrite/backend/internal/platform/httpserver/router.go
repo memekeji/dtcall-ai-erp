@@ -25,6 +25,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/hrbp"
 	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventorycost"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
@@ -71,6 +72,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/projectbase"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/serviceconfig"
 	"dtcall-rewrite/backend/internal/modules/spidercore"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/supplychaincore"
@@ -117,6 +119,7 @@ type routerOptions struct {
 	oaScheduleHandler                     *oaschedule.Handler
 	oaMeetingHandler                      *oameeting.Handler
 	inventoryCategoryHandler              *inventorycategory.Handler
+	inventoryCostHandler                  *inventorycost.Handler
 	inventoryAlertHandler                 *inventoryalert.Handler
 	inventoryItemHandler                  *inventoryitem.Handler
 	inventoryLedgerHandler                *inventoryledger.Handler
@@ -164,6 +167,7 @@ type routerOptions struct {
 	homeHandler                           *home.Handler
 	commonHandler                         *common.Handler
 	systemConfigHandler                   *systemconfig.Handler
+	serviceConfigHandler                  *serviceconfig.Handler
 	storageConfigHandler                  *storageconfig.Handler
 	workRecordHandler                     *workrecord.Handler
 	workReportHandler                     *workreport.Handler
@@ -266,6 +270,9 @@ func WithOAMeetingHandler(handler oameeting.Handler) RouterOption {
 }
 func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
+}
+func WithInventoryCostHandler(handler inventorycost.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryCostHandler = &handler }
 }
 func WithInventoryAlertHandler(handler inventoryalert.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryAlertHandler = &handler }
@@ -408,6 +415,9 @@ func WithCommonHandler(handler common.Handler) RouterOption {
 func WithSystemConfigHandler(handler systemconfig.Handler) RouterOption {
 	return func(options *routerOptions) { options.systemConfigHandler = &handler }
 }
+func WithServiceConfigHandler(handler serviceconfig.Handler) RouterOption {
+	return func(options *routerOptions) { options.serviceConfigHandler = &handler }
+}
 func WithStorageConfigHandler(handler storageconfig.Handler) RouterOption {
 	return func(o *routerOptions) { o.storageConfigHandler = &handler }
 }
@@ -534,6 +544,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.inventoryCategoryHandler != nil {
 		options.inventoryCategoryHandler.Register(mux)
+	}
+	if options.inventoryCostHandler != nil {
+		options.inventoryCostHandler.Register(mux)
 	}
 	if options.inventoryAlertHandler != nil {
 		options.inventoryAlertHandler.Register(mux)
@@ -675,6 +688,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.systemConfigHandler != nil {
 		options.systemConfigHandler.Register(mux)
+	}
+	if options.serviceConfigHandler != nil {
+		options.serviceConfigHandler.Register(mux)
 	}
 	if options.storageConfigHandler != nil {
 		options.storageConfigHandler.Register(mux)

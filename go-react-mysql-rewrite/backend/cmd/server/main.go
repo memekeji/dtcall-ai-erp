@@ -32,6 +32,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/hrbp"
 	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
+	"dtcall-rewrite/backend/internal/modules/inventorycost"
 	"dtcall-rewrite/backend/internal/modules/inventoryitem"
 	"dtcall-rewrite/backend/internal/modules/inventoryledger"
 	"dtcall-rewrite/backend/internal/modules/inventorylocation"
@@ -78,6 +79,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/projectbase"
 	"dtcall-rewrite/backend/internal/modules/projectcore"
 	"dtcall-rewrite/backend/internal/modules/role"
+	"dtcall-rewrite/backend/internal/modules/serviceconfig"
 	"dtcall-rewrite/backend/internal/modules/spidercore"
 	"dtcall-rewrite/backend/internal/modules/storageconfig"
 	"dtcall-rewrite/backend/internal/modules/supplychaincore"
@@ -274,6 +276,10 @@ func main() {
 		}),
 	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryCostHandler := inventorycost.NewHandler(inventorycost.NewMySQLStore(mysqlDB), inventorycost.WithActor(func(r *http.Request) (int64, bool) {
+		s, ok := auth.SessionFromContext(r.Context())
+		return s.AdminID, ok
+	}))
 	inventoryAlertHandler := inventoryalert.NewHandler(inventoryalert.NewMySQLStore(mysqlDB))
 	inventoryItemHandler := inventoryitem.NewHandler(inventoryitem.NewMySQLStore(mysqlDB))
 	inventoryLedgerHandler := inventoryledger.NewHandler(inventoryledger.NewMySQLStore(mysqlDB))
@@ -407,6 +413,7 @@ func main() {
 	homeHandler := home.NewHandler(home.NewMySQLStore(mysqlDB), sessionReader, permissionRepository, menuPermissions)
 	commonHandler := common.NewHandler()
 	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
+	serviceConfigHandler := serviceconfig.NewHandler(serviceconfig.NewMySQLStore(mysqlDB), serviceconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
@@ -454,6 +461,7 @@ func main() {
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithOAMeetingHandler(oaMeetingHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryCostHandler(inventoryCostHandler),
 			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
 			httpserver.WithInventoryLedgerHandler(inventoryLedgerHandler),
@@ -503,6 +511,7 @@ func main() {
 			httpserver.WithHomeHandler(homeHandler),
 			httpserver.WithCommonHandler(commonHandler),
 			httpserver.WithSystemConfigHandler(systemConfigHandler),
+			httpserver.WithServiceConfigHandler(serviceConfigHandler),
 			httpserver.WithStorageConfigHandler(storageConfigHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
