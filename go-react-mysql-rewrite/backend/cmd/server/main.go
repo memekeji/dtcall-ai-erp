@@ -51,6 +51,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/messagecore"
 	"dtcall-rewrite/backend/internal/modules/oameeting"
 	"dtcall-rewrite/backend/internal/modules/oaschedule"
+	"dtcall-rewrite/backend/internal/modules/officecore"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/payrollcore"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
@@ -415,6 +416,14 @@ func main() {
 	commonHandler := common.NewHandler()
 	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
 	serviceConfigHandler := serviceconfig.NewHandler(serviceconfig.NewMySQLStore(mysqlDB), serviceconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	officeHandler := officecore.NewHandler(
+		officecore.NewMySQLStore(mysqlDB),
+		officecore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)),
+		officecore.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	backupHandler := backupcore.NewHandler(backupcore.NewMySQLStore(mysqlDB), backupcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), backupcore.WithBackupDir(filepath.Join(cfg.MediaRoot, "backups")))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
@@ -462,6 +471,7 @@ func main() {
 			httpserver.WithCRMInteractionHandler(crmInteractionHandler),
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithOAMeetingHandler(oaMeetingHandler),
+			httpserver.WithOfficeHandler(officeHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryCostHandler(inventoryCostHandler),
 			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),

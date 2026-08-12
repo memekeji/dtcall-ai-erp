@@ -44,6 +44,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/messagecore"
 	"dtcall-rewrite/backend/internal/modules/oameeting"
 	"dtcall-rewrite/backend/internal/modules/oaschedule"
+	"dtcall-rewrite/backend/internal/modules/officecore"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/payrollcore"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
@@ -119,6 +120,7 @@ type routerOptions struct {
 	crmInteractionHandler                 *crminteraction.Handler
 	oaScheduleHandler                     *oaschedule.Handler
 	oaMeetingHandler                      *oameeting.Handler
+	officeHandler                         *officecore.Handler
 	inventoryCategoryHandler              *inventorycategory.Handler
 	inventoryCostHandler                  *inventorycost.Handler
 	inventoryAlertHandler                 *inventoryalert.Handler
@@ -269,6 +271,9 @@ func WithOAScheduleHandler(handler oaschedule.Handler) RouterOption {
 }
 func WithOAMeetingHandler(handler oameeting.Handler) RouterOption {
 	return func(options *routerOptions) { options.oaMeetingHandler = &handler }
+}
+func WithOfficeHandler(handler officecore.Handler) RouterOption {
+	return func(options *routerOptions) { options.officeHandler = &handler }
 }
 func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
@@ -546,6 +551,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.oaMeetingHandler != nil {
 		options.oaMeetingHandler.Register(mux)
+	}
+	if options.officeHandler != nil {
+		options.officeHandler.Register(mux)
 	}
 	if options.inventoryCategoryHandler != nil {
 		options.inventoryCategoryHandler.Register(mux)
