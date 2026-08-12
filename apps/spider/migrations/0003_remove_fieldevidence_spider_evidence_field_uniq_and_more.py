@@ -5,6 +5,52 @@ import hashlib
 from django.db import migrations, models
 
 
+LEGACY_FIELD_EVIDENCE_CONSTRAINT = "spider_evidence_field_uniq"
+
+
+def constraint_exists(schema_editor, table_name, constraint_name):
+    """Support databases created before the legacy index was introduced."""
+    with schema_editor.connection.cursor() as cursor:
+        constraints = schema_editor.connection.introspection.get_constraints(
+            cursor, table_name
+        )
+    return constraint_name in constraints
+
+
+def remove_legacy_field_evidence_constraint(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    if not constraint_exists(
+        schema_editor,
+        field_evidence._meta.db_table,
+        LEGACY_FIELD_EVIDENCE_CONSTRAINT,
+    ):
+        return
+    schema_editor.remove_constraint(
+        field_evidence,
+        models.UniqueConstraint(
+            fields=("profile", "document", "field_name"),
+            name=LEGACY_FIELD_EVIDENCE_CONSTRAINT,
+        ),
+    )
+
+
+def restore_legacy_field_evidence_constraint(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    if constraint_exists(
+        schema_editor,
+        field_evidence._meta.db_table,
+        LEGACY_FIELD_EVIDENCE_CONSTRAINT,
+    ):
+        return
+    schema_editor.add_constraint(
+        field_evidence,
+        models.UniqueConstraint(
+            fields=("profile", "document", "field_name"),
+            name=LEGACY_FIELD_EVIDENCE_CONSTRAINT,
+        ),
+    )
+
+
 def backfill_field_value_hash(apps, schema_editor):
     field_evidence = apps.get_model("spider", "FieldEvidence")
     for evidence in field_evidence.objects.iterator():
@@ -51,9 +97,19 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name="fieldevidence",
-            name="spider_evidence_field_uniq",
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(
+                    remove_legacy_field_evidence_constraint,
+                    restore_legacy_field_evidence_constraint,
+                ),
+            ],
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name="fieldevidence",
+                    name=LEGACY_FIELD_EVIDENCE_CONSTRAINT,
+                ),
+            ],
         ),
         migrations.AddField(
             model_name="fieldevidence",
