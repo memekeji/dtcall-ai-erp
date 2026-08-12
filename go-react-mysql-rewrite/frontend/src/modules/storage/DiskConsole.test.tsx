@@ -24,3 +24,25 @@ describe("DiskConsole file actions", () => {
     expect(fetchMock).toHaveBeenCalledWith("/disk/file/rename/4/", expect.objectContaining({ method: "POST" }));
   });
 });
+
+describe("DiskConsole advanced views", () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it("opens the favorites view and restores a recycled file", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes("/recycle/")) return { ok: true, json: async () => ({ code: 0, data: { deleted_folders: [], deleted_files: [{ id: 7, name: "已删除方案.docx", file_type: "document", file_size: 24, updated_at: "2026-08-12" }] } }) };
+      if (path.includes("/restore/")) return { ok: true, json: async () => ({ code: 0, msg: "文件已恢复" }) };
+      if (path.includes("/starred/")) return { ok: true, json: async () => ({ code: 0, data: { starred_files: [{ id: 4, name: "报价单.pdf", file_type: "document", file_size: 1024, updated_at: "2026-08-12" }] } }) };
+      return { ok: true, json: async () => ({ code: 0, data: { folders: [], files: [] } }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DiskConsole />);
+    await screen.findByText("暂无文件");
+    fireEvent.click(screen.getByRole("tab", { name: "收藏" }));
+    expect(await screen.findByText("报价单.pdf")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "回收站" }));
+    fireEvent.click(await screen.findByRole("button", { name: "恢复已删除方案.docx" }));
+    expect(fetchMock).toHaveBeenCalledWith("/disk/file/restore/7/", expect.objectContaining({ method: "POST" }));
+  });
+});

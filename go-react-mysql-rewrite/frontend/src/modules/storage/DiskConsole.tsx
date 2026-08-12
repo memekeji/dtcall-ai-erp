@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { CircleAlert, File, Folder, FolderPlus, MoveRight, Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { CircleAlert, File, Folder, FolderPlus, MoveRight, Pencil, RefreshCw, RotateCcw, Star, Trash2, Upload, X } from "lucide-react";
 import { api, formPost, type LegacyResponse } from "../../shared/api/client";
 
 type FolderItem = { id: number; name: string; parent_id: number | null; updated_at: string };
 type FileItem = { id: number; name: string; file_type: string; file_size: number; updated_at: string };
 type DiskItem = FileItem | FolderItem;
 type Listing = { folders: FolderItem[]; files: FileItem[] };
+type View = "files" | "starred" | "recycle";
 
 export function DiskConsole() {
   const [data, setData] = useState<Listing>({ folders: [], files: [] });
@@ -15,19 +16,24 @@ export function DiskConsole() {
   const [creating, setCreating] = useState(false);
   const [moving, setMoving] = useState<DiskItem | null>(null);
   const [renaming, setRenaming] = useState<DiskItem | null>(null);
+  const [view, setView] = useState<View>("files");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await api<LegacyResponse<Listing>>("/disk/personal/data/");
+      const path = view === "files" ? "/disk/personal/data/" : view === "starred" ? "/disk/starred/" : "/disk/recycle/";
+      const response = await api<LegacyResponse<Listing | { starred_files: FileItem[] } | { deleted_folders: FolderItem[]; deleted_files: FileItem[] }>>(path);
       if (response.code !== 0) throw new Error(response.msg ?? "文件加载失败");
-      setData(response.data ?? { folders: [], files: [] });
+      const payload = response.data;
+      if (view === "starred") setData({ folders: [], files: (payload as { starred_files?: FileItem[] })?.starred_files ?? [] });
+      else if (view === "recycle") setData({ folders: (payload as { deleted_folders?: FolderItem[] })?.deleted_folders ?? [], files: (payload as { deleted_files?: FileItem[] })?.deleted_files ?? [] });
+      else setData((payload as Listing) ?? { folders: [], files: [] });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "文件加载失败");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [view]);
   useEffect(() => { void load(); }, [load]);
 
   async function create(values: Record<string, string>) {
@@ -62,6 +68,14 @@ export function DiskConsole() {
     const response = await api<LegacyResponse<unknown>>("/disk/upload/", { method: "POST", body: form });
     if (response.code === 0) { setNotice(response.msg ?? "文件上传成功"); await load(); } else setError(response.msg ?? "上传失败");
   }
+  async function restore(kind: "file" | "folder", id: number) {
+    try { const response = await api<LegacyResponse<unknown>>(`/disk/${kind}/restore/${id}/`, { method: "POST" }); if (response.code !== 0) throw new Error(response.msg ?? "恢复失败"); setNotice(response.msg ?? "恢复成功"); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "恢复失败"); }
+  }
+  async function star(id: number) {
+    try { const response = await api<LegacyResponse<unknown>>(`/disk/file/star/${id}/`, { method: "POST" }); if (response.code !== 0) throw new Error(response.msg ?? "收藏失败"); setNotice(response.msg ?? "收藏成功"); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "收藏失败"); }
+  }
 
   const items = [...data.folders, ...data.files];
   return <div className="resource-page">
@@ -70,10 +84,11 @@ export function DiskConsole() {
       <label className="icon-button" title="上传文件"><Upload size={17} /><input aria-label="上传文件" hidden type="file" onChange={(event) => void upload(event.target.files?.[0])} /></label>
       <button type="button" className="icon-button" aria-label="刷新列表" title="刷新列表" onClick={() => void load()}><RefreshCw size={17} /></button>
     </div></div>
+    <div className="tool-row" role="tablist" aria-label="网盘视图"><button type="button" role="tab" aria-selected={view === "files"} className={view === "files" ? "primary-command" : "secondary-command"} onClick={() => setView("files")}>文件</button><button type="button" role="tab" aria-selected={view === "starred"} className={view === "starred" ? "primary-command" : "secondary-command"} onClick={() => setView("starred")}><Star size={15} />收藏</button><button type="button" role="tab" aria-selected={view === "recycle"} className={view === "recycle" ? "primary-command" : "secondary-command"} onClick={() => setView("recycle")}><Trash2 size={15} />回收站</button></div>
     {notice ? <div className="notice" role="status">{notice}</div> : null}
     {error ? <div className="error-state" role="alert"><CircleAlert size={18} /><span>{error}</span></div> : null}
     <div className="data-frame"><table><thead><tr><th>名称</th><th>类型</th><th>大小</th><th>更新时间</th><th aria-label="操作" /></tr></thead><tbody>
-      {items.length ? items.map((item) => <DiskRow key={`${isFile(item) ? "f" : "d"}-${item.id}`} item={item} onMove={setMoving} onRename={setRenaming} onDelete={remove} />) : <tr><td colSpan={5} className="empty-cell">{loading ? "正在加载..." : "暂无文件"}</td></tr>}
+      {items.length ? items.map((item) => <DiskRow key={`${isFile(item) ? "f" : "d"}-${item.id}`} item={item} recycle={view === "recycle"} onMove={setMoving} onRename={setRenaming} onDelete={remove} onRestore={restore} onStar={star} />) : <tr><td colSpan={5} className="empty-cell">{loading ? "正在加载..." : view === "recycle" ? "回收站为空" : "暂无文件"}</td></tr>}
     </tbody></table></div>
     {creating ? <FolderDialog onClose={() => setCreating(false)} onSave={create} /> : null}
     {moving ? <MoveDialog folders={data.folders} onClose={() => setMoving(null)} onSave={move} /> : null}
@@ -81,12 +96,10 @@ export function DiskConsole() {
   </div>;
 }
 
-function DiskRow({ item, onMove, onRename, onDelete }: { item: DiskItem; onMove: (item: DiskItem) => void; onRename: (item: DiskItem) => void; onDelete: (kind: "file" | "folder", id: number) => void }) {
+function DiskRow({ item, recycle, onMove, onRename, onDelete, onRestore, onStar }: { item: DiskItem; recycle: boolean; onMove: (item: DiskItem) => void; onRename: (item: DiskItem) => void; onDelete: (kind: "file" | "folder", id: number) => void; onRestore: (kind: "file" | "folder", id: number) => void; onStar: (id: number) => void }) {
   const file = isFile(item);
   return <tr><td><strong>{file ? <File size={16} /> : <Folder size={16} />} {item.name}</strong></td><td>{file ? item.file_type : "文件夹"}</td><td>{file ? formatSize(item.file_size) : "-"}</td><td>{item.updated_at || "-"}</td><td className="table-actions">
-    <button type="button" className="table-icon" title="重命名" aria-label={`重命名${item.name}`} onClick={() => onRename(item)}><Pencil size={15} /></button>
-    <button type="button" className="table-icon" title="移动" aria-label={`移动${item.name}`} onClick={() => onMove(item)}><MoveRight size={15} /></button>
-    <button type="button" className="table-icon danger" title="删除" aria-label={`删除${item.name}`} onClick={() => onDelete(file ? "file" : "folder", item.id)}><Trash2 size={15} /></button>
+    {recycle ? <button type="button" className="table-icon" title="恢复" aria-label={`恢复${item.name}`} onClick={() => void onRestore(file ? "file" : "folder", item.id)}><RotateCcw size={15} /></button> : <><button type="button" className="table-icon" title="重命名" aria-label={`重命名${item.name}`} onClick={() => onRename(item)}><Pencil size={15} /></button><button type="button" className="table-icon" title="移动" aria-label={`移动${item.name}`} onClick={() => onMove(item)}><MoveRight size={15} /></button>{file ? <button type="button" className="table-icon" title="收藏" aria-label={`收藏${item.name}`} onClick={() => void onStar(item.id)}><Star size={15} /></button> : null}<button type="button" className="table-icon danger" title="删除" aria-label={`删除${item.name}`} onClick={() => void onDelete(file ? "file" : "folder", item.id)}><Trash2 size={15} /></button></>}
   </td></tr>;
 }
 
