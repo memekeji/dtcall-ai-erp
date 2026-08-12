@@ -1,8 +1,10 @@
 import time
+import json
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, Mock, patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.http import HttpResponse
@@ -12,10 +14,12 @@ from django.urls import reverse
 
 from apps.system.middleware.database_setup_middleware import DatabaseSetupMiddleware
 from apps.system.middleware.operation_log_middleware import OperationLogMiddleware
+from apps.system.middleware.permission_middleware import PermissionMiddleware
 from apps.system.middleware.session_middleware import SessionMiddleware
 from apps.system import database_setup
 from apps.system.database_setup import build_database_config, test_database_config
 from apps.system.views.database_setup_views import database_setup_view
+from apps.system.views import update_health_api
 from apps.system.models import ServiceCategory, ServiceProvider
 from apps.system.menu_config import system_menus
 from apps.system.context_processors import system_version, get_permission_from_src
@@ -788,6 +792,47 @@ class MenuOrderAPIViewTests(TestCase):
 
 
 class UpdateCenterServiceTests(TestCase):
+    @patch('apps.system.version_service.get_system_health')
+    def test_anonymous_release_health_endpoint_is_available_to_update_agent(
+        self, mock_get_system_health
+    ):
+        mock_get_system_health.return_value = {
+            'status': 'healthy',
+            'version': '2026.08.12.9',
+            'commit': 'test-build',
+        }
+        request = RequestFactory().get('/system/version/health/')
+        request.user = AnonymousUser()
+
+        response = PermissionMiddleware(update_health_api)(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {
+            'status': 'healthy',
+            'version': '2026.08.12.9',
+            'commit': 'test-build',
+        })
+
+    @patch('apps.system.update_center_service.requests.get')
+    def test_healthcheck_uses_web_service_by_default_inside_docker(self, mock_get):
+        mock_get.return_value = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            headers={'content-type': 'application/json'},
+            json=lambda: {
+                'status': 'healthy',
+                'version': '2026.08.12.9',
+                'commit': 'test-build',
+            },
+        )
+
+        result = run_healthcheck(timeout_seconds=1, interval_seconds=0)
+
+        self.assertTrue(result['success'])
+        mock_get.assert_called_once_with(
+            'http://web:8000/system/version/health/', timeout=8
+        )
+
     @patch('apps.system.update_center_service.requests.get')
     def test_healthcheck_rejects_a_running_build_that_does_not_match_release(self, mock_get):
         mock_get.return_value = SimpleNamespace(

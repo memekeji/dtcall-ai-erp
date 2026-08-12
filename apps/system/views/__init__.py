@@ -1569,16 +1569,20 @@ def update_rollback_api(request):
         return JsonResponse({'success': False, 'error': str(e)}, status=500)
 
 
-@login_required
 @require_http_methods(['GET'])
 def update_health_api(request):
-    """Health check endpoint."""
+    """Deployment health check used only by the internal update agent."""
     from apps.system.version_service import get_system_health
     try:
         health = get_system_health()
-        return JsonResponse(health, json_dumps_params={'ensure_ascii': False})
-    except Exception as e:
-        return JsonResponse({'status': 'error', 'error': str(e)}, status=500)
+        # Keep this unauthenticated endpoint free of deployment and database details.
+        return JsonResponse({
+            'status': health.get('status', 'degraded'),
+            'version': health.get('version', ''),
+            'commit': health.get('commit', ''),
+        }, json_dumps_params={'ensure_ascii': False})
+    except Exception:
+        return JsonResponse({'status': 'degraded', 'version': '', 'commit': ''}, status=503)
 
 # 导入行政办公相关视图
 from apps.system.views.admin_office_views import *

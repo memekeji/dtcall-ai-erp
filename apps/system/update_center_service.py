@@ -23,7 +23,8 @@ DEFAULT_UPDATE_CENTER = "https://www.dtcall.cn"
 DEFAULT_UPDATE_CHANNEL = os.environ.get("DTCALL_UPDATE_CHANNEL", "stable")
 DEFAULT_UPDATE_PLATFORM = os.environ.get("DTCALL_UPDATE_PLATFORM", "linux-docker-x64")
 DEFAULT_DEPLOY_ROOT = Path(os.environ.get("DTCALL_DEPLOY_ROOT", "/opt/dtcall"))
-DEFAULT_HEALTHCHECK_URL = os.environ.get("DTCALL_UPDATE_HEALTHCHECK_URL", "http://127.0.0.1:8000/system/version/health/")
+# The update agent runs in its own container, so localhost is not the web service.
+DEFAULT_HEALTHCHECK_URL = os.environ.get("DTCALL_UPDATE_HEALTHCHECK_URL", "http://web:8000/system/version/health/")
 DEFAULT_HEALTHCHECK_TIMEOUT = int(os.environ.get("DTCALL_UPDATE_HEALTHCHECK_TIMEOUT", "60"))
 
 

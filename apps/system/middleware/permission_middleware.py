@@ -72,6 +72,7 @@ class PermissionMiddleware:
         skip_urls = [
             '/user/login/', '/user/logout/', '/user/login-submit/',
             '/static/', '/media/', '/favicon.ico', '/captcha/',
+            '/system/version/health/',
             '/admin/', '/home/main/', '/home/dashboard/',
             '/home/quick-menus/', '/home/menu-usage/',
             '/get-new-captcha/', '/api/common/', '/setup/database/',
