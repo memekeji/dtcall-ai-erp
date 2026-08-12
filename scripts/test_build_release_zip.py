@@ -49,6 +49,13 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('kill -HUP', script)
         self.assertNotIn('docker compose', script)
 
+    def test_generated_baota_update_script_uses_python_zip_extraction(self):
+        script = shell_scripts()['baota_update.sh']
+
+        self.assertIn('zipfile.ZipFile', script)
+        self.assertNotIn('sha256sum -c checksums.sha256', script)
+        self.assertNotIn('unzip -q "$package"', script)
+
     def test_release_builder_includes_baota_update_script(self):
         source = Path(__file__).with_name('build_release_zip.py').read_text(
             encoding='utf-8'

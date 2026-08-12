@@ -108,8 +108,6 @@ fail() {
 }
 
 [[ "${EUID}" -eq 0 ]] || fail "please run this script as root in the Baota terminal"
-command -v unzip >/dev/null 2>&1 || fail "unzip is required"
-command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required"
 command -v rsync >/dev/null 2>&1 || fail "rsync is required"
 [[ "$project_root" = /* ]] || fail "DTCALL_BAOTA_PROJECT_ROOT must be an absolute path"
 [[ -d "$project_root" && -f "$project_root/manage.py" ]] || fail "invalid project root: $project_root"
@@ -117,29 +115,56 @@ command -v rsync >/dev/null 2>&1 || fail "rsync is required"
 [[ -f "$package" ]] || fail "release package not found: $package"
 [[ -f "$env_file" ]] || fail "environment file not found: $env_file"
 
-if [[ "$package" != /* ]]; then
-    package="$(cd "$(dirname "$package")" && pwd)/$(basename "$package")"
-fi
-
-while IFS= read -r entry; do
-    case "$entry" in
-        /*|../*|*/../*|*/..)
-            fail "unsafe ZIP member path: $entry"
-            ;;
-    esac
-done < <(unzip -Z1 "$package")
-
 staging_dir="$(mktemp -d)"
 cleanup() {
     rm -rf "$staging_dir"
 }
 trap cleanup EXIT
-unzip -q "$package" -d "$staging_dir"
 
-[[ -f "$staging_dir/VERSION" ]] || fail "release package is missing VERSION"
-[[ -f "$staging_dir/BUILD" ]] || fail "release package is missing BUILD"
-[[ -f "$staging_dir/checksums.sha256" ]] || fail "release package is missing checksums.sha256"
-(cd "$staging_dir" && sha256sum -c checksums.sha256 --quiet) || fail "release package checksum validation failed"
+# Use Python's ZIP implementation so UTF-8 Chinese asset paths retain their names.
+"$python_bin" - "$package" "$staging_dir" <<'PY' || fail "release package validation failed"
+import hashlib
+import pathlib
+import sys
+import zipfile
+
+package = pathlib.Path(sys.argv[1]).resolve()
+destination = pathlib.Path(sys.argv[2]).resolve()
+
+try:
+    with zipfile.ZipFile(package) as archive:
+        members = archive.infolist()
+        for member in members:
+            member_path = pathlib.PurePosixPath(member.filename)
+            if member_path.is_absolute() or ".." in member_path.parts:
+                raise ValueError(f"unsafe ZIP member path: {member.filename}")
+            target = (destination / pathlib.Path(*member_path.parts)).resolve()
+            if target != destination and destination not in target.parents:
+                raise ValueError(f"unsafe ZIP member path: {member.filename}")
+        archive.extractall(destination)
+
+    manifest_path = destination / "checksums.sha256"
+    if not (destination / "VERSION").is_file():
+        raise ValueError("release package is missing VERSION")
+    if not (destination / "BUILD").is_file():
+        raise ValueError("release package is missing BUILD")
+    if not manifest_path.is_file():
+        raise ValueError("release package is missing checksums.sha256")
+
+    for line in manifest_path.read_text(encoding="utf-8").splitlines():
+        if not line:
+            continue
+        expected, relative = line.split("  ", 1)
+        file_path = (destination / pathlib.PurePosixPath(relative)).resolve()
+        if destination not in file_path.parents or not file_path.is_file():
+            raise ValueError(f"release package checksum entry is missing: {relative}")
+        digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
+        if digest != expected:
+            raise ValueError(f"release package checksum mismatch: {relative}")
+except (OSError, ValueError, zipfile.BadZipFile) as exc:
+    print(exc, file=sys.stderr)
+    sys.exit(1)
+PY
 
 version="$(tr -d '\\r\\n' < "$staging_dir/VERSION")"
 build="$(tr -d '\\r\\n' < "$staging_dir/BUILD")"
