@@ -180,15 +180,8 @@ rsync -a \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     "$project_root/" "$backup_dir/application/"
 
-# Baota users commonly upload .env from Windows. Source a temporary LF copy so
-# CRLF line endings cannot abort the deployment before migrations run.
-normalized_env_file="$staging_dir/baota.env"
-tr -d '\\r' < "$env_file" > "$normalized_env_file" \\
-    || fail "could not normalize environment file: $env_file"
-set -a
-# shellcheck disable=SC1090
-source "$normalized_env_file"
-set +a
+# Django loads .env using its own KEY=VALUE parser. Do not source this file in
+# Bash: application .env files can contain non-Shell metadata or Windows CRLF.
 
 cd "$project_root"
 backup_result="$($python_bin manage.py shell -c 'from apps.system.update_center_service import backup_database; result = backup_database(); assert result.get("success"), result; print(result.get("file"))' 2>&1)" \\

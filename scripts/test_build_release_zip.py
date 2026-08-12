@@ -61,12 +61,13 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertNotIn('sha256sum -c checksums.sha256', script)
         self.assertNotIn('unzip -q "$package"', script)
 
-    def test_generated_baota_update_script_normalizes_crlf_environment_files(self):
+    def test_generated_baota_update_script_does_not_source_dotenv_file(self):
         script = shell_scripts()['baota_update.sh']
 
-        self.assertIn("tr -d '\\r' < \"$env_file\"", script)
-        self.assertIn('source "$normalized_env_file"', script)
+        self.assertIn('Django loads .env using its own KEY=VALUE parser', script)
         self.assertNotIn('source "$env_file"', script)
+        self.assertNotIn('source "$normalized_env_file"', script)
+        self.assertNotIn("tr -d '\\r' < \"$env_file\"", script)
 
     def test_release_builder_includes_baota_update_script(self):
         source = Path(__file__).with_name('build_release_zip.py').read_text(
