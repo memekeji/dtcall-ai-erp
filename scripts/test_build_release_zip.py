@@ -44,7 +44,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
 
         script = scripts['baota_update.sh']
 
-        self.assertIn('manage.py migrate --noinput', script)
+        self.assertIn('manage.py migrate --fake-initial --noinput', script)
         self.assertIn('manage.py collectstatic --noinput', script)
         self.assertIn('manage.py check --deploy', script)
         self.assertIn('kill -HUP', script)
