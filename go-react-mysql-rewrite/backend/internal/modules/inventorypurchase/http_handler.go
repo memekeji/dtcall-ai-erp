@@ -16,6 +16,7 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /inventory/api/purchase/", h.create)
 	m.HandleFunc("GET /inventory/api/purchase/{id}/", h.get)
 	m.HandleFunc("POST /inventory/api/purchase/{id}/review/", h.review)
+	m.HandleFunc("POST /inventory/api/purchase/{id}/check/", h.review)
 	m.HandleFunc("POST /inventory/api/purchase/{id}/receive/", h.receive)
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
