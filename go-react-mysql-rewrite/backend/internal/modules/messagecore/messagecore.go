@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"time"
 )
 
@@ -298,12 +299,20 @@ type Handler struct {
 	currentUser CurrentUser
 	streamEvery time.Duration
 	hub         *conversationHub
+	uploadRoot  string
 }
 
 type Option func(*Handler)
 
 func WithAuthorizer(value Authorizer) Option   { return func(h *Handler) { h.authorizer = value } }
 func WithCurrentUser(value CurrentUser) Option { return func(h *Handler) { h.currentUser = value } }
+func WithUploadRoot(value string) Option {
+	return func(h *Handler) {
+		if value != "" {
+			h.uploadRoot = value
+		}
+	}
+}
 func WithConversationStreamInterval(value time.Duration) Option {
 	return func(h *Handler) {
 		if value > 0 {
@@ -313,7 +322,7 @@ func WithConversationStreamInterval(value time.Duration) Option {
 }
 
 func NewHandler(store Store, options ...Option) Handler {
-	handler := Handler{store: store, streamEvery: 2 * time.Second, hub: newConversationHub()}
+	handler := Handler{store: store, streamEvery: 2 * time.Second, hub: newConversationHub(), uploadRoot: filepath.Join("media", "message")}
 	for _, option := range options {
 		option(&handler)
 	}

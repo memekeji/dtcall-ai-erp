@@ -1,14 +1,22 @@
 package messagecore
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const maxConversationAttachmentSize int64 = 50 * 1024 * 1024
 
 func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/ws/message/conversations/", h.conversationWebSocket)
@@ -40,7 +48,8 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "POST /message/conversations/groups", h.createGroupConversation)
 	h.handle(mux, "GET /message/conversations/{id}/messages/", h.listConversationMessages)
 	h.handle(mux, "GET /message/conversations/{id}/stream/", h.conversationStream)
-	h.handle(mux, "POST /message/conversations/{id}/messages/", h.sendConversationMessage)
+	h.handle(mux, "POST /message/conversations/{id}/messages/", h.postConversationMessage)
+	h.handle(mux, "GET /message/conversations/{id}/attachments/{name}/", h.downloadConversationAttachment)
 	h.handle(mux, "POST /message/conversations/{id}/read/", h.markConversationRead)
 	h.handle(mux, "POST /message/conversations/{id}/members/", h.addConversationMembers)
 	h.handle(mux, "DELETE /message/conversations/{id}/members/{user_id}/", h.removeConversationMember)
@@ -617,6 +626,260 @@ func (h Handler) sendConversationMessage(writer http.ResponseWriter, request *ht
 		return
 	}
 	conversationOut(writer, 0, "发送成功", item)
+}
+
+func (h Handler) postConversationMessage(writer http.ResponseWriter, request *http.Request) {
+	if strings.HasSuffix(request.URL.Path, "/messages/upload/") {
+		h.uploadConversationAttachment(writer, request)
+		return
+	}
+	h.sendConversationMessage(writer, request)
+}
+
+func (h Handler) uploadConversationAttachment(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	conversationID, valid := conversationID(request)
+	if !loggedIn {
+		conversationOut(writer, http.StatusUnauthorized, "登录已过期", nil)
+		return
+	}
+	if !valid {
+		conversationOut(writer, http.StatusBadRequest, "会话不存在", nil)
+		return
+	}
+	request.Body = http.MaxBytesReader(writer, request.Body, maxConversationAttachmentSize+1)
+	if err := request.ParseMultipartForm(1 << 20); err != nil {
+		conversationOut(writer, http.StatusBadRequest, "附件表单错误或文件超过50MB", nil)
+		return
+	}
+	if request.MultipartForm != nil {
+		defer request.MultipartForm.RemoveAll()
+	}
+	file, header, err := request.FormFile("file")
+	if err != nil {
+		conversationOut(writer, http.StatusBadRequest, "请选择要发送的文件", nil)
+		return
+	}
+	defer file.Close()
+	name := safeAttachmentName(header.Filename)
+	if name == "" {
+		conversationOut(writer, http.StatusBadRequest, "文件名无效", nil)
+		return
+	}
+	relativePath, size, err := h.saveConversationAttachment(conversationID, filepath.Ext(name), file)
+	if err != nil {
+		if errors.Is(err, errAttachmentTooLarge) {
+			conversationOut(writer, http.StatusBadRequest, "文件大小不能超过50MB", nil)
+			return
+		}
+		conversationOut(writer, 1, "附件保存失败", nil)
+		return
+	}
+	storedName := filepath.Base(filepath.FromSlash(relativePath))
+	contentType := safeAttachmentContentType(header.Header.Get("Content-Type"), name)
+	messageType := "file"
+	if isPreviewableImage(name) {
+		messageType = "image"
+	}
+	metadata, _ := json.Marshal(map[string]any{
+		"file_name":    name,
+		"file_path":    relativePath,
+		"file_size":    size,
+		"content_type": contentType,
+		"file_url":     fmt.Sprintf("/message/conversations/%d/attachments/%s/", conversationID, storedName),
+	})
+	item, err := h.store.SendConversationMessage(request.Context(), userID, conversationID, ConversationMessageInput{Content: name, MessageType: messageType, Metadata: metadata})
+	if err != nil {
+		_ = os.Remove(filepath.Join(h.uploadRoot, filepath.FromSlash(relativePath)))
+		conversationOut(writer, http.StatusForbidden, "您不是该会话成员", nil)
+		return
+	}
+	conversationOut(writer, 0, "发送成功", item)
+}
+
+func (h Handler) downloadConversationAttachment(writer http.ResponseWriter, request *http.Request) {
+	userID, loggedIn := h.userID(request)
+	conversationID, valid := conversationID(request)
+	name := filepath.Base(request.PathValue("name"))
+	if !loggedIn {
+		conversationOut(writer, http.StatusUnauthorized, "登录已过期", nil)
+		return
+	}
+	if !valid || name == "." || name == "" || name != request.PathValue("name") {
+		conversationOut(writer, http.StatusBadRequest, "附件不存在", nil)
+		return
+	}
+	messages, err := h.store.ListConversationMessages(request.Context(), userID, conversationID)
+	if err != nil {
+		conversationOut(writer, http.StatusForbidden, "您不是该会话成员", nil)
+		return
+	}
+	var attachment map[string]any
+	for _, item := range messages {
+		metadata := map[string]any{}
+		if json.Unmarshal(item.Metadata, &metadata) != nil {
+			continue
+		}
+		filePath, _ := metadata["file_path"].(string)
+		if filepath.Base(filepath.FromSlash(filePath)) == name {
+			attachment = metadata
+			break
+		}
+	}
+	if attachment == nil {
+		conversationOut(writer, http.StatusNotFound, "附件不存在", nil)
+		return
+	}
+	relativePath, _ := attachment["file_path"].(string)
+	path, err := h.safeConversationAttachmentPath(relativePath)
+	if err != nil {
+		conversationOut(writer, http.StatusNotFound, "附件不存在", nil)
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		conversationOut(writer, http.StatusNotFound, "附件不存在", nil)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		conversationOut(writer, http.StatusNotFound, "附件不存在", nil)
+		return
+	}
+	originalName, _ := attachment["file_name"].(string)
+	originalName = safeAttachmentName(originalName)
+	if originalName == "" {
+		originalName = "attachment" + filepath.Ext(name)
+	}
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	writer.Header().Set("Content-Type", safeAttachmentContentType("", originalName))
+	writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": originalName}))
+	http.ServeContent(writer, request, originalName, info.ModTime(), file)
+}
+
+var errAttachmentTooLarge = errors.New("conversation attachment too large")
+
+func (h Handler) saveConversationAttachment(conversationID int64, extension string, source io.Reader) (string, int64, error) {
+	directory, err := h.conversationAttachmentDirectory(conversationID)
+	if err != nil {
+		return "", 0, err
+	}
+	name := randomAttachmentName(extension)
+	relativePath := filepath.ToSlash(filepath.Join("conversations", strconv.FormatInt(conversationID, 10), name))
+	temporary, err := os.CreateTemp(directory, ".upload-*")
+	if err != nil {
+		return "", 0, err
+	}
+	temporaryName := temporary.Name()
+	size, copyErr := io.Copy(temporary, io.LimitReader(source, maxConversationAttachmentSize+1))
+	closeErr := temporary.Close()
+	if copyErr != nil || closeErr != nil || size > maxConversationAttachmentSize {
+		_ = os.Remove(temporaryName)
+		if copyErr != nil {
+			return "", 0, copyErr
+		}
+		if closeErr != nil {
+			return "", 0, closeErr
+		}
+		return "", 0, errAttachmentTooLarge
+	}
+	if err := os.Rename(temporaryName, filepath.Join(directory, name)); err != nil {
+		_ = os.Remove(temporaryName)
+		return "", 0, err
+	}
+	return relativePath, size, nil
+}
+
+func (h Handler) conversationAttachmentDirectory(conversationID int64) (string, error) {
+	root, err := filepath.Abs(h.uploadRoot)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return "", err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	directory := filepath.Join(root, "conversations", strconv.FormatInt(conversationID, 10))
+	if info, err := os.Lstat(directory); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("attachment directory symlink is not allowed")
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		return "", err
+	}
+	resolvedDirectory, err := filepath.EvalSymlinks(directory)
+	if err != nil || !pathWithinUploadRoot(resolvedRoot, resolvedDirectory) {
+		return "", errors.New("attachment path outside upload root")
+	}
+	return resolvedDirectory, nil
+}
+
+func (h Handler) safeConversationAttachmentPath(relativePath string) (string, error) {
+	root, err := filepath.Abs(h.uploadRoot)
+	if err != nil {
+		return "", err
+	}
+	value := filepath.Clean(filepath.FromSlash(strings.TrimSpace(relativePath)))
+	if value == "." || filepath.IsAbs(value) || filepath.VolumeName(value) != "" {
+		return "", errors.New("invalid attachment path")
+	}
+	path := filepath.Join(root, value)
+	if !pathWithinUploadRoot(root, path) {
+		return "", errors.New("attachment path outside upload root")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	if err != nil || !pathWithinUploadRoot(resolvedRoot, resolvedPath) {
+		return "", errors.New("attachment path outside upload root")
+	}
+	return resolvedPath, nil
+}
+
+func pathWithinUploadRoot(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
+}
+
+func safeAttachmentName(value string) string {
+	value = strings.ReplaceAll(filepath.Base(strings.TrimSpace(value)), "\x00", "")
+	if value == "." || value == "" || len(value) > 255 {
+		return ""
+	}
+	return value
+}
+
+func randomAttachmentName(extension string) string {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err == nil {
+		return fmt.Sprintf("%x%s", bytes, strings.ToLower(extension))
+	}
+	return strconv.FormatInt(time.Now().UnixNano(), 10) + strings.ToLower(extension)
+}
+
+func safeAttachmentContentType(value, name string) string {
+	if isPreviewableImage(name) {
+		if guessed := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); guessed != "" {
+			return guessed
+		}
+	}
+	return "application/octet-stream"
+}
+
+func isPreviewableImage(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
 }
 
 func (h Handler) markConversationRead(writer http.ResponseWriter, request *http.Request) {

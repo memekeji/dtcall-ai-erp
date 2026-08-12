@@ -1,9 +1,14 @@
 package messagecore
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +110,8 @@ type fakeStore struct {
 	conversationInput    ConversationInput
 	sentConversationID   int64
 	sentContent          string
+	sentMessageType      string
+	sentMetadata         json.RawMessage
 	conversationReadID   int64
 	pinnedConversationID int64
 	pinned               bool
@@ -205,8 +212,8 @@ func (s *fakeStore) ListConversationMessages(_ context.Context, _ int64, _ int64
 	return s.conversationMessages, nil
 }
 func (s *fakeStore) SendConversationMessage(_ context.Context, _ int64, conversationID int64, input ConversationMessageInput) (ConversationMessage, error) {
-	s.sentConversationID, s.sentContent = conversationID, input.Content
-	return ConversationMessage{ID: 11, ConversationID: conversationID, Content: input.Content, MessageType: input.MessageType}, nil
+	s.sentConversationID, s.sentContent, s.sentMessageType, s.sentMetadata = conversationID, input.Content, input.MessageType, input.Metadata
+	return ConversationMessage{ID: 11, ConversationID: conversationID, Content: input.Content, MessageType: input.MessageType, Metadata: input.Metadata}, nil
 }
 func (s *fakeStore) MarkConversationRead(_ context.Context, _ int64, conversationID int64) (int, error) {
 	s.conversationReadID = conversationID
@@ -298,6 +305,50 @@ func TestConversationAPIsCreateSendAndMarkReadForCurrentMember(t *testing.T) {
 	}
 	if store.conversationInput.ConversationType != "direct" || len(store.conversationInput.MemberIDs) != 1 || store.sentConversationID != 7 || store.sentContent != "今天发货" || store.conversationReadID != 7 {
 		t.Fatalf("conversation actions were not passed to store: %#v, conversation=%d content=%q read=%d", store.conversationInput, store.sentConversationID, store.sentContent, store.conversationReadID)
+	}
+}
+
+func TestConversationAttachmentUploadStoresSafeMetadataAndSendsFileMessage(t *testing.T) {
+	store := &fakeStore{}
+	root := t.TempDir()
+	mux := http.NewServeMux()
+	NewHandler(store, WithUploadRoot(root), WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	part, err := writer.CreateFormFile("file", `..\\报价单.pdf`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("quotation")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/message/conversations/7/messages/upload/", body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("附件上传状态错误: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if store.sentConversationID != 7 || store.sentMessageType != "file" || store.sentContent != "报价单.pdf" {
+		t.Fatalf("附件未按文件消息发送: %#v", store)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(store.sentMetadata, &metadata); err != nil {
+		t.Fatalf("附件元数据无效: %v", err)
+	}
+	if metadata["file_name"] != "报价单.pdf" || metadata["file_size"] != float64(len("quotation")) {
+		t.Fatalf("附件元数据不完整: %#v", metadata)
+	}
+	filePath, _ := metadata["file_path"].(string)
+	if filePath == "" || filepath.IsAbs(filePath) || filepath.Base(filePath) == "报价单.pdf" {
+		t.Fatalf("附件路径不安全: %q", filePath)
+	}
+	if saved, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(filePath))); err != nil || string(saved) != "quotation" {
+		t.Fatalf("附件未安全落盘: %v %q", err, saved)
 	}
 }
 
