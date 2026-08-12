@@ -173,6 +173,22 @@ export function HRBPConsole() {
     if (response.code) throw new Error(response.msg || "操作失败");
     return response;
   };
+  const uploadResumes = async (
+    positionID: number,
+    values: Record<string, FormDataEntryValue>,
+    files: File[],
+  ) => {
+    const body = new FormData();
+    body.set("candidate_name", String(values.candidate_name || ""));
+    body.set("candidate_phone", String(values.phone || ""));
+    body.set("candidate_email", String(values.email || ""));
+    files.forEach((file) => body.append("resume_files", file));
+    const response = await api<LegacyResponse<unknown>>(
+      `/hrbp/api/positions/${positionID}/resumes/upload/`,
+      { method: "POST", body },
+    );
+    if (response.code) throw new Error(response.msg || "简历上传失败");
+  };
   const review = async (candidate: Pipeline, action: "approve" | "reject") => {
     try {
       await post(`/hrbp/api/pipelines/${candidate.id}/review/`, {
@@ -692,6 +708,16 @@ export function HRBPConsole() {
               setError(cause instanceof Error ? cause.message : "保存失败");
             }
           }}
+          uploaded={async (positionID, values, files) => {
+            try {
+              await uploadResumes(positionID, values, files);
+              setNotice(`简历上传成功，已登记 ${files.length} 份候选人简历`);
+              setDialog("");
+              await load();
+            } catch (cause) {
+              setError(cause instanceof Error ? cause.message : "简历上传失败");
+            }
+          }}
         />
       ) : null}
     </div>
@@ -758,6 +784,7 @@ function RecruitmentDialog({
   pipelines,
   close,
   saved,
+  uploaded,
 }: {
   type:
     | "position"
@@ -775,7 +802,13 @@ function RecruitmentDialog({
     body: Record<string, unknown>,
     message: string,
   ) => Promise<void>;
+  uploaded: (
+    positionID: number,
+    values: Record<string, FormDataEntryValue>,
+    files: File[],
+  ) => Promise<void>;
 }) {
+  const [resumeFiles, setResumeFiles] = useState<File[]>([]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -789,6 +822,8 @@ function RecruitmentDialog({
         },
         "岗位已创建",
       );
+    if (type === "candidate" && resumeFiles.length)
+      return void uploaded(Number(values.position_id), values, resumeFiles);
     if (type === "candidate")
       return void saved(
         "/hrbp/api/candidates/",
@@ -895,7 +930,23 @@ function RecruitmentDialog({
               <Field name="candidate_name" label="候选人姓名" required />
               <Field name="phone" label="联系电话" />
               <Field name="email" label="邮箱" type="email" />
-              <Field name="file_name" label="简历文件名" required />
+              <label className="form-field">
+                <span>选择简历附件</span>
+                <input
+                  aria-label="选择简历附件"
+                  type="file"
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                  multiple
+                  onChange={(event) =>
+                    setResumeFiles(Array.from(event.currentTarget.files || []))
+                  }
+                />
+              </label>
+              <Field
+                name="file_name"
+                label="简历文件名"
+                required={resumeFiles.length === 0}
+              />
               <Field name="file_path" label="文件路径" />
             </>
           ) : null}
