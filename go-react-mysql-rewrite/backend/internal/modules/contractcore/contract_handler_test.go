@@ -27,6 +27,8 @@ type fakeContractStore struct {
 	purchasePatchID    int64
 	purchaseDeleted    int64
 	purchaseAction     ContractAction
+	review             ContractAIReview
+	reviews            []ContractAIReview
 }
 
 func (s *fakeContractStore) TransitionContract(_ context.Context, action ContractAction) error {
@@ -80,6 +82,31 @@ func (s *fakeContractStore) GetContract(_ context.Context, id int64) (Contract, 
 		}
 	}
 	return Contract{}, ErrNotFound
+}
+func (s *fakeContractStore) CreateAIReview(_ context.Context, review ContractAIReview) (ContractAIReview, error) {
+	review.ID = int64(len(s.reviews) + 1)
+	review.ReviewVersion = len(s.reviews) + 1
+	review.CreatedAt = "2026-08-12 10:00"
+	s.review = review
+	s.reviews = append(s.reviews, review)
+	return review, nil
+}
+func (s *fakeContractStore) ListAIReviews(_ context.Context, contractID int64) ([]ContractAIReview, error) {
+	items := []ContractAIReview{}
+	for _, review := range s.reviews {
+		if review.ContractID == contractID {
+			items = append(items, review)
+		}
+	}
+	return items, nil
+}
+func (s *fakeContractStore) GetAIReview(_ context.Context, id int64) (ContractAIReview, error) {
+	for _, review := range s.reviews {
+		if review.ID == id {
+			return review, nil
+		}
+	}
+	return ContractAIReview{}, ErrNotFound
 }
 func (s *fakeContractStore) ListPurchases(_ context.Context, filter PurchaseFilter) ([]Purchase, int, error) {
 	s.purchaseFilter = filter
@@ -400,5 +427,41 @@ func TestContractLegacyExportRoutesReturnDownloadResponse(t *testing.T) {
 		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(response.Body.String(), "HT-2026-001") {
 			t.Fatalf("unexpected export response for %s: %d %#v %s", path, response.Code, response.Header(), response.Body.String())
 		}
+	}
+}
+
+func TestContractAIReviewCompatibilityRoutesPersistAndExposeReview(t *testing.T) {
+	store := &fakeContractStore{items: []Contract{{ID: 4, Name: "年度服务合同", Customer: "北京客户", Cost: "128000.00", Content: "付款应在验收后120日完成，违约责任由乙方承担。"}}}
+	mux := http.NewServeMux()
+	NewHandler(store).Register(mux)
+
+	risk := httptest.NewRecorder()
+	mux.ServeHTTP(risk, httptest.NewRequest(http.MethodGet, "/contract/api/ai/risk-analysis/4/", nil))
+	if risk.Code != http.StatusOK || !strings.Contains(risk.Body.String(), "high") || !strings.Contains(risk.Body.String(), "付款") {
+		t.Fatalf("unexpected risk analysis: %d %s", risk.Code, risk.Body.String())
+	}
+
+	preview := httptest.NewRecorder()
+	mux.ServeHTTP(preview, httptest.NewRequest(http.MethodPost, "/contract/ai/review/preview/4/", strings.NewReader(`{"our_role":"甲方"}`)))
+	if preview.Code != http.StatusOK || !strings.Contains(preview.Body.String(), "预评估完成") || !strings.Contains(preview.Body.String(), "data_cross_check") {
+		t.Fatalf("unexpected preview: %d %s", preview.Code, preview.Body.String())
+	}
+
+	review := httptest.NewRecorder()
+	mux.ServeHTTP(review, httptest.NewRequest(http.MethodPost, "/contract/ai/review/4/", strings.NewReader(`{"our_role":"甲方"}`)))
+	if review.Code != http.StatusOK || !strings.Contains(review.Body.String(), "审查完成") || store.review.ID == 0 || store.review.ContractID != 4 {
+		t.Fatalf("unexpected review response: %d %s %#v", review.Code, review.Body.String(), store.review)
+	}
+
+	history := httptest.NewRecorder()
+	mux.ServeHTTP(history, httptest.NewRequest(http.MethodGet, "/contract/ai/review/history/4/", nil))
+	if history.Code != http.StatusOK || !strings.Contains(history.Body.String(), "年度服务合同") {
+		t.Fatalf("unexpected history: %d %s", history.Code, history.Body.String())
+	}
+
+	status := httptest.NewRecorder()
+	mux.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/contract/ai/review/status/1/", nil))
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), "completed") || !strings.Contains(status.Body.String(), "detail_ready") {
+		t.Fatalf("unexpected status: %d %s", status.Code, status.Body.String())
 	}
 }

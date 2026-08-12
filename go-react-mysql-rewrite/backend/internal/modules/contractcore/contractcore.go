@@ -79,6 +79,25 @@ type ContractAction struct {
 type ContractLifecycleStore interface {
 	TransitionContract(context.Context, ContractAction) error
 }
+type ContractAIReview struct {
+	ID             int64            `json:"id"`
+	ContractID     int64            `json:"contract_id"`
+	ReviewVersion  int              `json:"review_version"`
+	ReviewType     string           `json:"review_type"`
+	RiskLevel      string           `json:"overall_risk_level"`
+	Summary        string           `json:"overall_summary"`
+	ContractInfo   map[string]any   `json:"contract_info"`
+	ClauseReviews  []map[string]any `json:"clause_reviews"`
+	Conclusion     []map[string]any `json:"review_conclusion"`
+	Recommendation string           `json:"final_recommendation"`
+	CrossCheck     []map[string]any `json:"data_cross_check"`
+	CreatedAt      string           `json:"reviewed_at"`
+}
+type ContractAIReviewStore interface {
+	CreateAIReview(context.Context, ContractAIReview) (ContractAIReview, error)
+	ListAIReviews(context.Context, int64) ([]ContractAIReview, error)
+	GetAIReview(context.Context, int64) (ContractAIReview, error)
+}
 type Purchase struct {
 	ID, CategoryID, ProjectID, Types, CheckStatus, ApprovalID int64
 	Name, Code, Category, ProjectName, Amount                 string
@@ -115,6 +134,7 @@ type Handler struct {
 	details       ContractDetailStore
 	contractPatch ContractPatchStore
 	lifecycle     ContractLifecycleStore
+	reviews       ContractAIReviewStore
 	purchases     PurchaseStore
 	purchasePatch PurchasePatchStore
 	currentUser   func(*http.Request) (int64, bool)
@@ -139,6 +159,9 @@ func NewHandler(s Store, options ...Option) Handler {
 	}
 	if lifecycle, ok := s.(ContractLifecycleStore); ok {
 		h.lifecycle = lifecycle
+	}
+	if reviews, ok := s.(ContractAIReviewStore); ok {
+		h.reviews = reviews
 	}
 	if purchases, ok := s.(PurchaseStore); ok {
 		h.purchases = purchases

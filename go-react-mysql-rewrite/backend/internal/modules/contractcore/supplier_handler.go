@@ -22,6 +22,9 @@ func (h Handler) Register(m *http.ServeMux) {
 		h.registerLifecycle(m)
 		h.registerApprovalActions(m)
 	}
+	if h.details != nil && h.reviews != nil {
+		h.registerAIReview(m)
+	}
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	x, n, e := h.store.List(r.Context(), strings.TrimSpace(r.URL.Query().Get("search")))
