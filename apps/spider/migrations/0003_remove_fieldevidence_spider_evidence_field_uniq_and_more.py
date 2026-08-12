@@ -6,6 +6,7 @@ from django.db import migrations, models
 
 
 LEGACY_FIELD_EVIDENCE_CONSTRAINT = "spider_evidence_field_uniq"
+FIELD_VALUE_CONSTRAINT = "spider_evidence_value_uniq"
 FIELD_VALUE_HASH = "field_value_hash"
 
 
@@ -97,6 +98,40 @@ def restore_legacy_field_evidence_constraint(apps, schema_editor):
     )
 
 
+def add_field_value_constraint_if_missing(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    if constraint_exists(
+        schema_editor,
+        field_evidence._meta.db_table,
+        FIELD_VALUE_CONSTRAINT,
+    ):
+        return
+    schema_editor.add_constraint(
+        field_evidence,
+        models.UniqueConstraint(
+            fields=("profile", "document", "field_name", "field_value_hash"),
+            name=FIELD_VALUE_CONSTRAINT,
+        ),
+    )
+
+
+def remove_field_value_constraint_if_present(apps, schema_editor):
+    field_evidence = apps.get_model("spider", "FieldEvidence")
+    if not constraint_exists(
+        schema_editor,
+        field_evidence._meta.db_table,
+        FIELD_VALUE_CONSTRAINT,
+    ):
+        return
+    schema_editor.remove_constraint(
+        field_evidence,
+        models.UniqueConstraint(
+            fields=("profile", "document", "field_name", "field_value_hash"),
+            name=FIELD_VALUE_CONSTRAINT,
+        ),
+    )
+
+
 def backfill_field_value_hash(apps, schema_editor):
     field_evidence = apps.get_model("spider", "FieldEvidence")
     for evidence in field_evidence.objects.iterator():
@@ -177,17 +212,27 @@ class Migration(migrations.Migration):
             backfill_field_value_hash,
             deduplicate_field_values,
         ),
-        migrations.AddConstraint(
-            model_name="fieldevidence",
-            constraint=models.UniqueConstraint(
-                fields=(
-                    "profile",
-                    "document",
-                    "field_name",
-                    "field_value_hash",
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(
+                    add_field_value_constraint_if_missing,
+                    remove_field_value_constraint_if_present,
                 ),
-                name="spider_evidence_value_uniq",
-            ),
+            ],
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="fieldevidence",
+                    constraint=models.UniqueConstraint(
+                        fields=(
+                            "profile",
+                            "document",
+                            "field_name",
+                            "field_value_hash",
+                        ),
+                        name=FIELD_VALUE_CONSTRAINT,
+                    ),
+                ),
+            ],
         ),
         migrations.CreateModel(
             name="EnterpriseIdentityLock",

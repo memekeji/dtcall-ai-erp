@@ -74,3 +74,19 @@ class LegacyConstraintMigrationTests(SimpleTestCase):
                 "spider_evidence_field_uniq",
             )
         )
+
+    def test_add_field_value_constraint_skips_existing_index_from_partial_migration(self):
+        field_evidence = MagicMock()
+        field_evidence._meta.db_table = "spider_fieldevidence"
+        apps = MagicMock()
+        apps.get_model.return_value = field_evidence
+        schema_editor = MagicMock()
+        cursor = MagicMock()
+        schema_editor.connection.cursor.return_value.__enter__.return_value = cursor
+        schema_editor.connection.introspection.get_constraints.return_value = {
+            "spider_evidence_value_uniq": {"unique": True},
+        }
+
+        migration.add_field_value_constraint_if_missing(apps, schema_editor)
+
+        schema_editor.add_constraint.assert_not_called()
