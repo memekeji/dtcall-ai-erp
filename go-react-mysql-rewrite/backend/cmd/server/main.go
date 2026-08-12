@@ -17,6 +17,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/approvalprocess"
 	"dtcall-rewrite/backend/internal/modules/approvalrequest"
 	"dtcall-rewrite/backend/internal/modules/approvaltype"
+	"dtcall-rewrite/backend/internal/modules/backupcore"
 	"dtcall-rewrite/backend/internal/modules/common"
 	"dtcall-rewrite/backend/internal/modules/contractcore"
 	"dtcall-rewrite/backend/internal/modules/crmcommercial"
@@ -414,6 +415,7 @@ func main() {
 	commonHandler := common.NewHandler()
 	systemConfigHandler := systemconfig.NewHandler(systemconfig.NewMySQLStore(mysqlDB), systemconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), systemconfig.WithMedia(cfg.MediaRoot, cfg.MediaURL))
 	serviceConfigHandler := serviceconfig.NewHandler(serviceconfig.NewMySQLStore(mysqlDB), serviceconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	backupHandler := backupcore.NewHandler(backupcore.NewMySQLStore(mysqlDB), backupcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), backupcore.WithBackupDir(filepath.Join(cfg.MediaRoot, "backups")))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 
 	server := &http.Server{
@@ -512,6 +514,7 @@ func main() {
 			httpserver.WithCommonHandler(commonHandler),
 			httpserver.WithSystemConfigHandler(systemConfigHandler),
 			httpserver.WithServiceConfigHandler(serviceConfigHandler),
+			httpserver.WithBackupHandler(backupHandler),
 			httpserver.WithStorageConfigHandler(storageConfigHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
