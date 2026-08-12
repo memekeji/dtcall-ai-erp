@@ -1,0 +1,17 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { InventoryReportsConsole } from "./InventoryReportsConsole";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("loads inventory summary and transaction reports", async () => {
+  const fetchMock = vi.fn((path: string) => Promise.resolve({ ok: true, json: async () => path.startsWith("/inventory/api/report/summary/")
+    ? { code: 0, data: { total_items: 2, total_quantity: 15, total_value: 300, by_category: [{ name: "原料", quantity: 15, value: 300 }], by_warehouse: [{ name: "主仓", quantity: 15, value: 300 }] } }
+    : { code: 0, data: { total_in: 20, total_out: 5, transactions: [{ id: 1, transaction_type_display: "入库", transaction_code: "IN-001", item_name: "铝板", warehouse_name: "主仓", quantity: 20, create_time: "2026-08-12" }] } } }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<InventoryReportsConsole />);
+  expect(await screen.findByText("库存汇总报表")).toBeInTheDocument();
+  expect(await screen.findByText("原料")).toBeInTheDocument();
+  expect(await screen.findByText("流水报表")).toBeInTheDocument();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/inventory/api/report/transaction/", expect.anything()));
+});
