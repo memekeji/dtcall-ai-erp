@@ -22,15 +22,30 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _parse_env_assignment(line):
+    line = line.strip()
+    if not line or line.startswith('#'):
+        return None
+    if line.startswith('export '):
+        line = line[7:].lstrip()
+    if '=' not in line:
+        return None
+    key, value = line.split('=', 1)
+    key = key.strip()
+    if not key or not key.replace('_', 'a').isalnum() or key[0].isdigit():
+        return None
+    return key, value.strip().strip('"').strip("'")
+
+
 def _load_env_file():
     env_path = BASE_DIR / '.env'
     if not env_path.exists():
         return
     for line in env_path.read_text(encoding='utf-8').splitlines():
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
+        assignment = _parse_env_assignment(line)
+        if assignment is None:
             continue
-        key, value = line.split('=', 1)
+        key, value = assignment
         _set_env_from_file(key, value)
 
 

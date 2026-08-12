@@ -601,6 +601,16 @@ class InfrastructureContractTests(SimpleTestCase):
 
 
 class DatabaseConfigurationTests(SimpleTestCase):
+    def test_env_file_parser_accepts_shell_export_assignment(self):
+        from dtcall import settings as dtcall_settings
+
+        self.assertEqual(
+            dtcall_settings._parse_env_assignment(
+                'export DJANGO_SECRET_KEY="production-secret"'
+            ),
+            ('DJANGO_SECRET_KEY', 'production-secret'),
+        )
+
     def test_missing_secret_key_is_rejected_outside_testing(self):
         from dtcall import settings as dtcall_settings
 

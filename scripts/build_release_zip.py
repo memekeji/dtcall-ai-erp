@@ -196,6 +196,7 @@ rsync -a --delete \\
 
 $python_bin manage.py migrate --noinput
 $python_bin manage.py collectstatic --noinput
+$python_bin manage.py check --deploy
 
 department_migrations="$($python_bin manage.py showmigrations department --plan)"
 grep -Eq '\\[X\\].*0003_department_normalized_name_unique' <<<"$department_migrations" \\

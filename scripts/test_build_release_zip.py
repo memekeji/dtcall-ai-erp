@@ -46,7 +46,12 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
 
         self.assertIn('manage.py migrate --noinput', script)
         self.assertIn('manage.py collectstatic --noinput', script)
+        self.assertIn('manage.py check --deploy', script)
         self.assertIn('kill -HUP', script)
+        self.assertLess(
+            script.index('manage.py check --deploy'),
+            script.index('kill -HUP'),
+        )
         self.assertNotIn('docker compose', script)
 
     def test_generated_baota_update_script_uses_python_zip_extraction(self):
