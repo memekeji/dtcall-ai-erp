@@ -28,6 +28,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /inventory/api/transfer/{id}/", h.get)
 	mux.HandleFunc("POST /inventory/api/transfer/{id}/check/", h.check)
 	mux.HandleFunc("POST /inventory/api/transfer/{id}/execute/", h.execute)
+	mux.HandleFunc("POST /inventory/api/transfer/{id}/cancel/", h.cancel)
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	status, _ := strconv.Atoi(r.URL.Query().Get("status"))
@@ -72,6 +73,9 @@ func (h Handler) check(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) execute(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, "调拨完成", func(id, actor int64) error { return h.store.Execute(r.Context(), id, actor) })
+}
+func (h Handler) cancel(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, "调拨单已取消", func(id, actor int64) error { return h.store.Cancel(r.Context(), id, actor) })
 }
 func (h Handler) transition(w http.ResponseWriter, r *http.Request, msg string, fn func(int64, int64) error) {
 	id, ok := pathID(r)

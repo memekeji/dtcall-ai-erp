@@ -9,8 +9,8 @@ import (
 )
 
 type fakeStore struct {
-	created           Input
-	checked, executed int64
+	created                      Input
+	checked, executed, cancelled int64
 }
 
 func (s *fakeStore) List(context.Context, ListFilter) ([]Order, error) {
@@ -25,6 +25,7 @@ func (s *fakeStore) Create(_ context.Context, input Input) (int64, error) {
 }
 func (s *fakeStore) Check(_ context.Context, id, _ int64) error   { s.checked = id; return nil }
 func (s *fakeStore) Execute(_ context.Context, id, _ int64) error { s.executed = id; return nil }
+func (s *fakeStore) Cancel(_ context.Context, id, _ int64) error  { s.cancelled = id; return nil }
 
 func TestHandlerSupportsTransferLifecycle(t *testing.T) {
 	store := &fakeStore{}
@@ -43,7 +44,8 @@ func TestHandlerSupportsTransferLifecycle(t *testing.T) {
 	}
 	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/inventory/api/transfer/8/check/", nil))
 	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/inventory/api/transfer/8/execute/", nil))
-	if store.checked != 8 || store.executed != 8 {
-		t.Fatal(store.checked, store.executed)
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/inventory/api/transfer/8/cancel/", nil))
+	if store.checked != 8 || store.executed != 8 || store.cancelled != 8 {
+		t.Fatal(store.checked, store.executed, store.cancelled)
 	}
 }

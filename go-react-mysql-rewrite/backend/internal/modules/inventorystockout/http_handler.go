@@ -29,6 +29,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /inventory/api/stockout/{id}/", h.update)
 	mux.HandleFunc("POST /inventory/api/stockout/{id}/check/", h.check)
 	mux.HandleFunc("POST /inventory/api/stockout/{id}/stock/", h.stock)
+	mux.HandleFunc("POST /inventory/api/stockout/{id}/cancel/", h.cancel)
 }
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	status, _ := strconv.Atoi(r.URL.Query().Get("status"))
@@ -86,6 +87,9 @@ func (h Handler) check(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) stock(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, "出库成功", func(id, actor int64) error { return h.store.Stock(r.Context(), id, actor) })
+}
+func (h Handler) cancel(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, "出库单已取消", func(id, actor int64) error { return h.store.Cancel(r.Context(), id, actor) })
 }
 func (h Handler) transition(w http.ResponseWriter, r *http.Request, msg string, fn func(int64, int64) error) {
 	id, ok := pathID(r)

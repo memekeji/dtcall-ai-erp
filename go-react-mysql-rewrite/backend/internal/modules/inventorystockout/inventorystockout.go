@@ -68,6 +68,7 @@ type Store interface {
 	Update(context.Context, int64, Input) error
 	Check(context.Context, int64, int64) error
 	Stock(context.Context, int64, int64) error
+	Cancel(context.Context, int64, int64) error
 }
 
 func typeDisplay(value string) string {

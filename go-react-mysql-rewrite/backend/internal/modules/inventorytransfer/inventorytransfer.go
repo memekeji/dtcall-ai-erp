@@ -33,4 +33,5 @@ type Store interface {
 	Create(context.Context, Input) (int64, error)
 	Check(context.Context, int64, int64) error
 	Execute(context.Context, int64, int64) error
+	Cancel(context.Context, int64, int64) error
 }

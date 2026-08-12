@@ -168,6 +168,17 @@ func (s MySQLStore) Execute(ctx context.Context, id, actor int64) error {
 	}
 	return tx.Commit()
 }
+func (s MySQLStore) Cancel(ctx context.Context, id, _ int64) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE inventory_stock_transfer SET status=5 WHERE id=? AND status IN (1,2)", id)
+	if err != nil {
+		return err
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return ErrInvalidStatus
+	}
+	return nil
+}
 func nilID(v int64) any {
 	if v == 0 {
 		return nil

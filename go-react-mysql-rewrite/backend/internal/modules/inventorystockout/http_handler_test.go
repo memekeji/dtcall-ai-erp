@@ -9,8 +9,8 @@ import (
 )
 
 type fakeStore struct {
-	created, updated Input
-	checked, stocked int64
+	created, updated            Input
+	checked, stocked, cancelled int64
 }
 
 func (s *fakeStore) List(context.Context, ListFilter) ([]Order, error) {
@@ -27,8 +27,9 @@ func (s *fakeStore) Update(_ context.Context, _ int64, input Input) error {
 	s.updated = input
 	return nil
 }
-func (s *fakeStore) Check(_ context.Context, id, _ int64) error { s.checked = id; return nil }
-func (s *fakeStore) Stock(_ context.Context, id, _ int64) error { s.stocked = id; return nil }
+func (s *fakeStore) Check(_ context.Context, id, _ int64) error  { s.checked = id; return nil }
+func (s *fakeStore) Stock(_ context.Context, id, _ int64) error  { s.stocked = id; return nil }
+func (s *fakeStore) Cancel(_ context.Context, id, _ int64) error { s.cancelled = id; return nil }
 
 func TestHandlerSupportsStockOutLifecycle(t *testing.T) {
 	store := &fakeStore{}
@@ -58,8 +59,10 @@ func TestHandlerSupportsStockOutLifecycle(t *testing.T) {
 	mux.ServeHTTP(checked, httptest.NewRequest(http.MethodPost, "/inventory/api/stockout/8/check/", nil))
 	stocked := httptest.NewRecorder()
 	mux.ServeHTTP(stocked, httptest.NewRequest(http.MethodPost, "/inventory/api/stockout/8/stock/", nil))
-	if store.checked != 8 || store.stocked != 8 {
-		t.Fatal(store.checked, store.stocked)
+	cancelled := httptest.NewRecorder()
+	mux.ServeHTTP(cancelled, httptest.NewRequest(http.MethodPost, "/inventory/api/stockout/8/cancel/", nil))
+	if store.checked != 8 || store.stocked != 8 || store.cancelled != 8 {
+		t.Fatal(store.checked, store.stocked, store.cancelled)
 	}
 }
 
