@@ -22,6 +22,7 @@ type fakeStore struct {
 	shareDownloads                                     int
 	shareDownloadCharges                               int
 	shareFile                                          File
+	previewFile                                        File
 	permissionUsers                                    []PermissionUser
 	permissionDepartments                              []PermissionDepartment
 	itemShares                                         []Share
@@ -75,6 +76,9 @@ func (s *fakeStore) ToggleStar(context.Context, int64, int64) (bool, error) {
 }
 func (s *fakeStore) ClearRecycle(context.Context, int64) (RecycleCounts, error) {
 	return RecycleCounts{}, nil
+}
+func (s *fakeStore) PreviewFile(context.Context, int64, int64) (File, error) {
+	return s.previewFile, nil
 }
 func (s *fakeStore) ListShared(context.Context, int64, *int64) (Listing, error) {
 	return Listing{Folders: []Folder{}, Files: []File{}}, nil
@@ -468,5 +472,35 @@ func TestPermissionResponsesUsePythonCompatibleFields(t *testing.T) {
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), field) {
 			t.Fatalf("permission response=%d %s", response.Code, response.Body.String())
 		}
+	}
+}
+
+func TestFilePreviewReturnsTextContentForOwnedFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.md")
+	if err := os.WriteFile(path, []byte("# project notes\nhello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{previewFile: File{ID: 4, Name: "notes.md", OriginalName: "notes.md", FilePath: path}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true }), WithUploadRoot(root)).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/file/preview/4/", nil))
+	for _, expected := range []string{`"code":0`, `"type":"text"`, `# project notes`, `"file_id":4`} {
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), expected) {
+			t.Fatalf("preview response=%d body=%s", response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestFilePreviewRejectsUnauthenticatedRequest(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/disk/file/preview/4/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":401`) {
+		t.Fatalf("preview response=%d body=%s", response.Code, response.Body.String())
 	}
 }

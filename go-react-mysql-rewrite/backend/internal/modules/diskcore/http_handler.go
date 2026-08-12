@@ -2,6 +2,7 @@ package diskcore
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -30,7 +31,108 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /disk/folder/restore/{id}/", h.restoreFolder)
 	m.HandleFunc("POST /disk/file/star/{id}/", h.toggleStar)
 	m.HandleFunc("POST /disk/recycle/clear/", h.clearRecycle)
+	m.HandleFunc("GET /disk/file/preview/{id}/", h.filePreview)
 	h.registerSharing(m)
+}
+
+func (h Handler) filePreview(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(r)
+	if !ok {
+		diskOut(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	fileID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	store, supported := h.store.(PreviewStore)
+	if !supported || err != nil || fileID < 1 {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在或无权限"})
+		return
+	}
+	file, err := store.PreviewFile(r.Context(), userID, fileID)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在或无权限"})
+		return
+	}
+	opened, err := h.openSharedFile(file)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件不存在"})
+		return
+	}
+	defer opened.Close()
+	data, err := diskPreviewData(file, opened)
+	if err != nil {
+		diskOut(w, map[string]any{"code": 1, "msg": "文件预览失败"})
+		return
+	}
+	diskOut(w, map[string]any{"code": 0, "msg": "success", "data": data})
+}
+
+func diskPreviewData(file File, opened *os.File) (map[string]any, error) {
+	name := file.OriginalName
+	if name == "" {
+		name = file.Name
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	data := map[string]any{"file_id": file.ID, "id": file.ID, "name": name, "file_ext": ext}
+	downloadURL := "/disk/download/" + strconv.FormatInt(file.ID, 10) + "/"
+	switch {
+	case diskTextPreviewExtension(ext):
+		const maxTextPreviewBytes = 2_000_000
+		content, err := io.ReadAll(io.LimitReader(opened, maxTextPreviewBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		truncated := len(content) > maxTextPreviewBytes
+		if truncated {
+			content = content[:maxTextPreviewBytes]
+		}
+		data["type"] = "text"
+		data["content"] = string(content)
+		data["encoding"] = "utf-8"
+		data["truncated"] = truncated
+	case diskImagePreviewExtension(ext):
+		data["type"] = "image"
+		data["url"] = downloadURL
+		data["thumbnail_url"] = nil
+		data["use_thumbnail"] = false
+	case ext == ".pdf":
+		data["type"] = "pdf"
+		data["url"] = downloadURL
+	case diskAudioPreviewExtension(ext):
+		data["type"] = "audio"
+		data["url"] = downloadURL
+	case diskVideoPreviewExtension(ext):
+		data["type"] = "video"
+		data["url"] = downloadURL
+	case diskOfficePreviewExtension(ext):
+		data["type"] = "onlyoffice"
+		data["editor_url"] = "/disk/onlyoffice/editor/" + strconv.FormatInt(file.ID, 10) + "/"
+		data["download_url"] = downloadURL
+	case diskArchivePreviewExtension(ext):
+		data["type"] = "archive"
+		data["content"] = "压缩包内容预览暂不可用，请下载后查看"
+	default:
+		return nil, errors.New("unsupported preview type")
+	}
+	return data, nil
+}
+
+func diskTextPreviewExtension(ext string) bool {
+	return strings.Contains(" .txt .csv .json .xml .html .css .js .py .java .cpp .c .h .md .markdown .ini .conf .log .yaml .yml .bat .sh .ps1 .rb .php .swift .kt .go .rs .ts", " "+ext+" ")
+}
+func diskImagePreviewExtension(ext string) bool {
+	return strings.Contains(" .jpg .jpeg .png .gif .bmp .webp .svg .ico .jfif .tiff .tif .psd .eps .ai", " "+ext+" ")
+}
+func diskOfficePreviewExtension(ext string) bool {
+	return strings.Contains(" .doc .docx .xls .xlsx .ppt .pptx .odt .ods .odp", " "+ext+" ")
+}
+func diskAudioPreviewExtension(ext string) bool {
+	return strings.Contains(" .mp3 .wav .ogg .flac .aac .wma .m4a .aiff .mid .midi", " "+ext+" ")
+}
+func diskVideoPreviewExtension(ext string) bool {
+	return strings.Contains(" .mp4 .avi .mov .wmv .flv .webm .mkv .mpeg .mpg .3gp", " "+ext+" ")
+}
+func diskArchivePreviewExtension(ext string) bool {
+	return strings.Contains(" .zip .rar .7z .tar .gz .bz2 .xz .tgz .tbz2", " "+ext+" ")
 }
 func (h Handler) user(r *http.Request) (int64, bool) {
 	if h.currentUser == nil {

@@ -221,6 +221,18 @@ func (s MySQLStore) Upload(c context.Context, u int64, v UploadInput) (File, err
 	id, e := r.LastInsertId()
 	return File{ID: id, Name: v.Name}, e
 }
+func (s MySQLStore) PreviewFile(c context.Context, u, id int64) (File, error) {
+	var item File
+	err := s.db.QueryRowContext(c, `SELECT id,name,original_name,file_type,file_size,file_path,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s') FROM disk_file WHERE id=? AND owner_id=? AND delete_time IS NULL`, id, u).
+		Scan(&item.ID, &item.Name, &item.OriginalName, &item.FileType, &item.FileSize, &item.FilePath, &item.UpdatedAt)
+	if err != nil {
+		return File{}, err
+	}
+	if _, err = s.db.ExecContext(c, `UPDATE disk_file SET view_count=view_count+1,preview_count=preview_count+1,last_preview_time=NOW(6),update_time=NOW(6) WHERE id=? AND owner_id=? AND delete_time IS NULL`, id, u); err != nil {
+		return File{}, err
+	}
+	return item, nil
+}
 func (s MySQLStore) MoveFile(c context.Context, u, id int64, target *int64) error {
 	return diskAffected(s.db.ExecContext(c, "UPDATE disk_file SET folder_id=?,update_time=NOW(6) WHERE id=? AND owner_id=? AND delete_time IS NULL", target, id, u))
 }

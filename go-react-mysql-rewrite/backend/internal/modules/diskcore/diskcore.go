@@ -133,6 +133,12 @@ type Store interface {
 	ClearRecycle(context.Context, int64) (RecycleCounts, error)
 }
 type CurrentUser func(*http.Request) (int64, bool)
+
+// PreviewStore is intentionally separate from Store so lightweight disk stores
+// can continue to serve file listings without exposing file-system paths.
+type PreviewStore interface {
+	PreviewFile(context.Context, int64, int64) (File, error)
+}
 type Handler struct {
 	store       Store
 	currentUser CurrentUser
