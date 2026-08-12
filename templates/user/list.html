@@ -406,26 +406,7 @@
                         }
                     });
                 } else if (obj.event === 'edit') {
-                    $('#panelTitle').text('编辑员工 - ' + data.name);
-                    $('#slidePanelContent').load('/user/employee/update/' + data.id + '/', function(response, status, xhr) {
-                        if (status === 'success') {
-                            // 提取表单内容 - 匹配form.html的实际结构
-                            var formContent = $(response).find('.employee-form-container').html();
-                            if (formContent) {
-                                $('#slidePanelContent').html(formContent);
-                            }
-                            
-                            // 显示弹窗
-                            $('#slidePanelOverlay').addClass('active');
-                            $('#slidePanelWrapper').addClass('active');
-                            $('body').addClass('slide-panel-open');
-                            
-                            // 表单已由服务端提供完整选项；只渲染控件，避免重建后丢失当前值。
-                            setTimeout(function() {
-                                layui.form.render();
-                            }, 200);
-                        }
-                    });
+                    loadEmployeeForm('/user/employee/update/' + data.id + '/', '编辑员工 - ' + data.name);
                 } else if (obj.event === 'resetPwd') {
                     // 先关闭可能打开的侧边弹窗
                     closePanel();
@@ -574,13 +555,24 @@
 
         // 加载员工编辑页面
         function loadEmployeeEdit(employeeId) {
-            $.get('/user/employee/update/' + employeeId + '/', function(response) {
-                // 提取表单内容
-                var formContent = $(response).find('.layui-container > .layui-row').html();
-                if (formContent) {
-                    $('#slidePanelContent').html(formContent);
+            loadEmployeeForm('/user/employee/update/' + employeeId + '/', '编辑员工');
+        }
+
+        function loadEmployeeForm(url, title) {
+            $('#panelTitle').text(title);
+            $('#slidePanelContent').load(url, function(response, status) {
+                if (status !== 'success') {
+                    layer.msg('员工表单加载失败，请重试');
+                    return;
                 }
-                layui.form.render();
+
+                // .load() 已将服务端渲染的表单和脚本放入面板；二次抽取会丢失编辑值和事件绑定。
+                $('#slidePanelOverlay').addClass('active');
+                $('#slidePanelWrapper').addClass('active');
+                $('body').addClass('slide-panel-open');
+                setTimeout(function() {
+                    layui.form.render();
+                }, 0);
             });
         }
         
@@ -589,26 +581,7 @@
         
         // 添加员工按钮
         $('#addBtn').click(function() {
-            $('#panelTitle').text('添加员工');
-            $('#slidePanelContent').load('/user/employee/create/', function(response, status, xhr) {
-                if (status === 'success') {
-                    // 提取表单内容 - 匹配form.html的实际结构
-                    var formContent = $(response).find('.employee-form-container').html();
-                    if (formContent) {
-                        $('#slidePanelContent').html(formContent);
-                    }
-                    
-                    // 显示弹窗
-                    $('#slidePanelOverlay').addClass('active');
-                    $('#slidePanelWrapper').addClass('active');
-                    $('body').addClass('slide-panel-open');
-                    
-                    // 表单已由服务端提供完整选项；只渲染控件，避免重建后丢失当前值。
-                    setTimeout(function() {
-                        layui.form.render();
-                    }, 200);
-                }
-            });
+            loadEmployeeForm('/user/employee/create/', '添加员工');
         });
 
             // 批量导入按钮

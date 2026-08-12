@@ -1,5 +1,6 @@
 from io import StringIO
 from datetime import datetime, timezone
+from pathlib import Path
 
 from django.core.management import call_command
 from django.db import connection
@@ -297,3 +298,12 @@ class EmployeeEntryDateFormTests(TestCase):
         self.assertEqual(employee.position_id, self.position.id)
         self.assertEqual(employee.pid, 0)
         self.assertEqual(employee.status, 1)
+
+
+class EmployeePanelTemplateTests(SimpleTestCase):
+    def test_employee_panel_loads_server_rendered_form_without_replacing_it(self):
+        template = (Path(__file__).resolve().parents[2] / 'templates' / 'user' / 'list.html').read_text(encoding='utf-8')
+
+        self.assertIn('function loadEmployeeForm(url, title)', template)
+        self.assertIn("$('#slidePanelContent').load(url", template)
+        self.assertNotIn('.employee-form-container', template)
