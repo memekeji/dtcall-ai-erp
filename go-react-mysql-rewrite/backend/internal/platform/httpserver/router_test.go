@@ -135,6 +135,7 @@ func (stockOutStore) Create(context.Context, inventorystockout.Input) (int64, er
 func (stockOutStore) Update(context.Context, int64, inventorystockout.Input) error   { return nil }
 func (stockOutStore) Check(context.Context, int64, int64) error                      { return nil }
 func (stockOutStore) Stock(context.Context, int64, int64) error                      { return nil }
+func (stockOutStore) Cancel(context.Context, int64, int64) error                     { return nil }
 
 type contactStore struct{}
 
