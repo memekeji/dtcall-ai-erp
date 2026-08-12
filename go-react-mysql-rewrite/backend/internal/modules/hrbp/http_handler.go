@@ -44,9 +44,7 @@ func NewHandler(store Store, options ...Option) Handler {
 }
 
 func (h Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /hrbp/", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/#hrbp", http.StatusTemporaryRedirect)
-	})
+	mux.HandleFunc("/hrbp/", h.legacyRouter)
 	api := h.requireUser
 	mux.HandleFunc("GET /hrbp/api/dashboard/", api(h.dashboard))
 	mux.HandleFunc("GET /hrbp/api/positions/", api(h.positions))
@@ -91,6 +89,76 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /hrbp/api/auto-rules/{id}/execute/", api(h.executeAutoRule))
 	mux.HandleFunc("GET /hrbp/api/onboarding/", api(h.onboarding))
 	mux.HandleFunc("POST /hrbp/api/onboarding/", api(h.saveOnboarding))
+}
+
+// legacyRouter keeps source Django URLs usable while all interactive screens live
+// in the React console. Actions are delegated to the same authenticated handlers.
+func (h Handler) legacyRouter(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/hrbp/")
+	if !strings.HasPrefix(path, "api/") {
+		api := h.requireUser
+		switch {
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "screening/") && strings.HasSuffix(path, "/approve/"):
+			api(h.legacyReview("approve"))(w, r)
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "screening/") && strings.HasSuffix(path, "/reject/"):
+			api(h.legacyReview("reject"))(w, r)
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "pipeline/") && strings.HasSuffix(path, "/advance/"):
+			api(h.legacyAdvance)(w, r)
+			return
+		case r.Method == http.MethodGet:
+			http.Redirect(w, r, "/#hrbp", http.StatusTemporaryRedirect)
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+func (h Handler) legacyReview(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/hrbp/screening/"), "/"), "/")
+		if len(parts) != 2 {
+			fail(w, "审批参数无效")
+			return
+		}
+		pipelineID, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || pipelineID < 1 {
+			fail(w, "审批参数无效")
+			return
+		}
+		var body struct {
+			Comment string `json:"comment"`
+		}
+		if decode(r, &body) != nil {
+			fail(w, "审批参数无效")
+			return
+		}
+		value, err := h.store.ReviewPipeline(r.Context(), pipelineID, action, body.Comment, h.actor(r))
+		reply(w, value, err)
+	}
+}
+
+func (h Handler) legacyAdvance(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/hrbp/pipeline/"), "/"), "/")
+	if len(parts) != 2 {
+		fail(w, "推进阶段无效")
+		return
+	}
+	pipelineID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || pipelineID < 1 {
+		fail(w, "推进阶段无效")
+		return
+	}
+	var body struct {
+		TargetStage string `json:"target_stage"`
+	}
+	if decode(r, &body) != nil || strings.TrimSpace(body.TargetStage) == "" {
+		fail(w, "推进阶段无效")
+		return
+	}
+	value, err := h.store.AdvancePipeline(r.Context(), pipelineID, strings.TrimSpace(body.TargetStage), h.actor(r))
+	reply(w, value, err)
 }
 
 func (h Handler) requireUser(next http.HandlerFunc) http.HandlerFunc {

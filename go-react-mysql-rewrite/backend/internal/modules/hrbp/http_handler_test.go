@@ -20,6 +20,7 @@ type fakeStore struct {
 	candidate   CandidateInput
 	report      ResumeReport
 	reviewed    string
+	advanced    string
 }
 
 func (s *fakeStore) Dashboard(context.Context) (Dashboard, error) {
@@ -61,6 +62,7 @@ func (s *fakeStore) ReviewPipeline(_ context.Context, id int64, action, comment 
 	return ApplyReview(Pipeline{ID: id, CurrentStage: StageHRReview, Active: true}, action, comment, reviewerID)
 }
 func (s *fakeStore) AdvancePipeline(_ context.Context, id int64, stage string, _ int64) (Pipeline, error) {
+	s.advanced = stage
 	return Pipeline{ID: id, CurrentStage: stage, Active: true}, nil
 }
 func (s *fakeStore) ListInterviews(context.Context) ([]Interview, error) { return []Interview{}, nil }
@@ -304,10 +306,37 @@ func TestHandlerRejectsUnauthenticatedAPIAccess(t *testing.T) {
 func TestHandlerRedirectsLegacyPage(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(&fakeStore{}).Register(mux)
-	response := httptest.NewRecorder()
-	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/hrbp/", nil))
-	if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#hrbp" {
-		t.Fatal(response.Result())
+	for _, path := range []string{
+		"/hrbp/", "/hrbp/dashboard/", "/hrbp/positions/", "/hrbp/position/1/",
+		"/hrbp/position/1/batch-reports/", "/hrbp/screening/", "/hrbp/pipeline/1/",
+		"/hrbp/interviews/", "/hrbp/exams/", "/hrbp/question-banks/", "/hrbp/onboarding/",
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#hrbp" {
+			t.Fatalf("legacy page %s: %#v", path, response.Result())
+		}
+	}
+}
+
+func TestHandlerMapsLegacyScreeningAndPipelineActions(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/hrbp/screening/2/approve/", strings.NewReader(`{"comment":"通过"}`)),
+		httptest.NewRequest(http.MethodPost, "/hrbp/screening/2/reject/", strings.NewReader(`{"comment":"不匹配"}`)),
+		httptest.NewRequest(http.MethodPost, "/hrbp/pipeline/2/advance/", strings.NewReader(`{"target_stage":"interview"}`)),
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("legacy action %s: %d %s", request.URL.Path, response.Code, response.Body.String())
+		}
+	}
+	if store.reviewed != "reject" || store.advanced != "interview" {
+		t.Fatalf("legacy actions were not forwarded: review=%q advance=%q", store.reviewed, store.advanced)
 	}
 }
 
