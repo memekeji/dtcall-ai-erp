@@ -147,7 +147,7 @@
             <h2>{{ employee.name }} <span class="badge {% if employee.status == 1 %}status-normal{% elif employee.status == 0 %}status-disabled{% else %}status-resigned{% endif %}">
                 {% if employee.status == 1 %}正常{% elif employee.status == 0 %}禁止登录{% else %}离职{% endif %}
             </span></h2>
-            <p>工号: {{ employee.job_number }} | 岗位: {{ employee.position_name }} | 主部门: {{ employee.department.name }}</p>
+            <p>工号: {{ employee.job_number|default:'-' }} | 岗位: {{ employee.position_name|default:'-' }} | 主部门: {{ primary_department.name|default:'未设置' }}</p>
         </div>
     </div>
 
@@ -163,24 +163,24 @@
             <tr><td>性别</td><td>{% if employee.sex == 1 %}男{% elif employee.sex == 2 %}女{% else %}未知{% endif %}</td></tr>
             <tr><td>手机号码</td><td>{{ employee.mobile }}</td></tr>
             <tr><td>电子邮箱</td><td>{{ employee.email }}</td></tr>
-            <tr><td>入职日期</td><td>{{ employee.entry_time|date:'Y-m-d' }}</td></tr>
-            <tr><td>最后登录时间</td><td>{{ employee.last_login_time|date:'Y-m-d H:i:s' }}</td></tr>
+            <tr><td>入职日期</td><td>{{ entry_time_display }}</td></tr>
+            <tr><td>最后登录时间</td><td>{{ last_login_time_display }}</td></tr>
         </table>
     </div>
 
     <div class="info-section">
         <h3>组织信息</h3>
         <table class="info-table">
-            <tr><td>主部门</td><td>{{ employee.department.name }}</td></tr>
+            <tr><td>主部门</td><td>{{ primary_department.name|default:'未设置' }}</td></tr>
             <tr><td>次要部门</td><td>
                 {% for dept in employee.secondary_departments.all %}
-                    {{ dept.name }}{% if not forloop.last %}, {% endif %}
+                    {% if dept.title %}{{ dept.title }}{% else %}{{ dept.name }}{% endif %}{% if not forloop.last %}, {% endif %}
                 {% empty %}
                     无
                 {% endfor %}
             </td></tr>
             <tr><td>岗位职称</td><td>{{ employee.position_name }}</td></tr>
-            <tr><td>上级主管</td><td>{{ employee.pid.name|default:'无' }}</td></tr>
+            <tr><td>上级主管</td><td>{{ manager.name|default:'无' }}</td></tr>
             <tr><td>身份类型</td><td>
                 {% if employee.is_staff == 1 %}企业员工{% elif employee.is_staff == 2 %}劳务派遣{% else %}兼职员工{% endif %}
             </td></tr>

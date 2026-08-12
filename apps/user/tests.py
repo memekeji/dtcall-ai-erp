@@ -13,7 +13,8 @@ from apps.department.models import Department
 from apps.user.forms import EmployeeForm
 from apps.user.views.employee_views import normalize_employee_entry_time
 from apps.user.models.position import Position
-from apps.user.utils.date_utils import format_legacy_date
+from apps.user.models.department import Department as UserDepartment
+from apps.user.utils.date_utils import format_legacy_date, format_legacy_datetime
 
 
 TEST_MIDDLEWARE = [
@@ -42,6 +43,13 @@ class LegacyEmployeeDateUtilsTests(SimpleTestCase):
         self.assertEqual(format_legacy_date(timestamp), '2026-08-10')
         self.assertEqual(format_legacy_date(timestamp * 1000), '2026-08-10')
         self.assertEqual(format_legacy_date(0), '')
+
+        self.assertEqual(format_legacy_datetime(timestamp), '2026-08-10 00:00:00')
+        self.assertEqual(
+            format_legacy_datetime(timestamp * 1000), '2026-08-10 00:00:00'
+        )
+        self.assertEqual(format_legacy_datetime(20260810), '')
+        self.assertEqual(format_legacy_datetime(0), '')
 
     def test_normalizes_browser_date_before_form_binding(self):
         self.assertEqual(
@@ -101,6 +109,80 @@ class EmployeeEntryDateFormTests(TestCase):
         response = self.client.get(reverse('user:admin_list'))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['data'][0]['entry_time'], '2026-08-10')
+
+    def test_list_and_detail_render_legacy_employee_dates_and_relations(self):
+        manager = EmployeeForm(data={
+            'username': 'employee-detail-manager',
+            'password': 'secure-password',
+            'name': '详情测试主管',
+            'email': '',
+            'mobile': '13600138000',
+            'sex': '1',
+            'did': str(self.department.id),
+            'type': '正式员工',
+            'job_number': 'DETAILMGR001',
+            'status': '1',
+            'entry_time': '2026-08-01',
+            'position_id': str(self.position.id),
+            'pid': '0',
+            'sip_account': '',
+            'sip_password': '',
+            'desc': '',
+        })
+        self.assertTrue(manager.is_valid(), manager.errors)
+        manager = manager.save()
+
+        employee = EmployeeForm(data={
+            'username': 'employee-detail-test',
+            'password': 'secure-password',
+            'name': '详情测试员工',
+            'email': '',
+            'mobile': '13800138001',
+            'sex': '1',
+            'did': str(self.department.id),
+            'type': '正式员工',
+            'job_number': 'DETAIL001',
+            'status': '1',
+            'entry_time': '2026-08-12',
+            'position_id': str(self.position.id),
+            'pid': str(manager.id),
+            'sip_account': '',
+            'sip_password': '',
+            'desc': '',
+        })
+        self.assertTrue(employee.is_valid(), employee.errors)
+        employee = employee.save()
+        employee.last_login_time = int(datetime(
+            2026, 8, 12, 8, 30, tzinfo=timezone.utc).timestamp())
+        employee.save(update_fields=['last_login_time'])
+
+        secondary_department = UserDepartment.objects.create(
+            title='详情测试次部门',
+            status=1,
+        )
+        employee.secondary_departments.add(secondary_department)
+        employee.is_superuser = True
+        employee.save(update_fields=['is_superuser'])
+        self.client.force_login(employee)
+
+        list_response = self.client.get(reverse('user:admin_list'))
+        self.assertEqual(list_response.status_code, 200)
+        list_item = next(
+            item for item in list_response.json()['data']
+            if item['id'] == employee.id
+        )
+        self.assertEqual(list_item['entry_time'], '2026-08-12')
+        self.assertNotIn('1970-', list_item['entry_time'])
+
+        detail_response = self.client.get(
+            reverse('user:employee_detail', args=[employee.id])
+        )
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertContains(detail_response, '2026-08-12')
+        self.assertContains(detail_response, '2026-08-12 16:30:00')
+        self.assertContains(detail_response, self.department.name)
+        self.assertContains(detail_response, secondary_department.title)
+        self.assertContains(detail_response, manager.name)
 
     def test_edit_keeps_browser_date_value_valid(self):
         employee = EmployeeForm(data={
