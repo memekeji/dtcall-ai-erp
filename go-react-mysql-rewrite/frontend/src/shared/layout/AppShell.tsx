@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowLeftRight, BadgeCheck, Bell, Bot, Boxes, BriefcaseBusiness, Building2, CalendarDays, CircleAlert, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Mail, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "disk" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "ai" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-scheduling" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-confirmations" | "production-data" | "production-data-pipeline" | "production-monitoring" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "crm-interactions" | "crm-commercial" | "payroll" | "supply-forecast" | "marketing" | "spider" | "hrbp" | "supply-chain" | "oa-meetings" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "disk" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "finance" | "ai" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-scheduling" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-confirmations" | "production-data" | "production-data-pipeline" | "production-monitoring" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockins" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-sales" | "inventory-alerts" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "crm-interactions" | "crm-commercial" | "payroll" | "supply-forecast" | "marketing" | "spider" | "hrbp" | "supply-chain" | "oa-meetings" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -24,6 +24,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "tasks", label: "任务与工时", icon: ListChecks },
   { page: "projects", label: "项目管理", icon: BriefcaseBusiness },
   { page: "contracts", label: "销售合同", icon: FileText },
+  { page: "finance", label: "财务单据", icon: FileText },
   { page: "ai", label: "智能工作台", icon: Bot },
   { page: "production-plans", label: "生产计划", icon: Factory },
   { page: "production-tasks", label: "生产工单", icon: ClipboardCheck },
@@ -48,6 +49,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "production-material-scrap", label: "生产报废", icon: CircleAlert },
   { page: "inventory-balances", label: "库存查询", icon: Boxes },
   { page: "inventory-transactions", label: "库存流水", icon: Boxes },
+  { page: "inventory-stockins", label: "入库管理", icon: Truck },
   { page: "inventory-stockouts", label: "出库管理", icon: Truck },
   { page: "inventory-transfers", label: "库存调拨", icon: ArrowLeftRight },
   { page: "inventory-stockchecks", label: "库存盘点", icon: ClipboardCheck },
