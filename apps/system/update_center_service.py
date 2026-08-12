@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -507,6 +508,116 @@ def run_compose_up(version: Optional[str] = None, root: Optional[Path] = None, t
     return {"success": False, "error": last_error or "启动 Docker Compose 失败"}
 
 
+def _compose_command_prefix(compose_file: Path) -> tuple[list[str], list[str]]:
+    project_name = os.environ.get("DTCALL_COMPOSE_PROJECT_NAME", "dtcall").strip() or "dtcall"
+    compose_args = ["--project-name", project_name, "-f", str(compose_file)]
+    env_file = _compose_env_file()
+    if env_file:
+        compose_args = ["--env-file", str(env_file), *compose_args]
+
+    for command_prefix in (["docker", "compose"], ["docker-compose"]):
+        try:
+            result = subprocess.run(
+                [*command_prefix, "version"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except FileNotFoundError:
+            continue
+        if result.returncode == 0:
+            return command_prefix, compose_args
+    raise RuntimeError("Docker Compose 不可用")
+
+
+def verify_running_release(
+    version: str,
+    build: str,
+    timeout_seconds: int = 120,
+    interval_seconds: int = 2,
+) -> dict[str, Any]:
+    """Verify that the running web container is built from the staged release."""
+    compose_file = compose_file_for_release(version)
+    if not compose_file.exists():
+        return {"success": False, "error": f"docker-compose.yml 不存在: {compose_file}"}
+
+    try:
+        command_prefix, compose_args = _compose_command_prefix(compose_file)
+    except RuntimeError as exc:
+        return {"success": False, "error": str(exc)}
+
+    deadline = time.monotonic() + timeout_seconds
+    container_id = ""
+    while time.monotonic() < deadline:
+        result = subprocess.run(
+            [*command_prefix, *compose_args, "ps", "-q", "web"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        container_id = result.stdout.strip()
+        if container_id:
+            status = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}}", container_id],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if status.returncode == 0 and status.stdout.strip() == "true":
+                break
+        time.sleep(interval_seconds)
+    else:
+        return {"success": False, "error": "Web 服务未在规定时间内启动"}
+
+    def execute_in_web(*command: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [*command_prefix, *compose_args, "exec", "-T", "web", *command],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    running_version = execute_in_web("cat", "/app/VERSION")
+    if running_version.returncode != 0:
+        return {"success": False, "error": "无法读取运行中 Web 容器的 VERSION"}
+    if normalize_version(running_version.stdout) != normalize_version(version):
+        return {
+            "success": False,
+            "error": f"运行版本不匹配: 期望 {version}，实际 {running_version.stdout.strip() or 'unknown'}",
+        }
+
+    running_build = execute_in_web("cat", "/app/BUILD")
+    if running_build.returncode != 0:
+        return {"success": False, "error": "无法读取运行中 Web 容器的 BUILD"}
+    if running_build.stdout.strip() != build.strip():
+        return {
+            "success": False,
+            "error": f"运行构建不匹配: 期望 {build}，实际 {running_build.stdout.strip() or 'unknown'}",
+        }
+
+    migration_status = execute_in_web(
+        "python", "manage.py", "showmigrations", "user", "--plan"
+    )
+    if migration_status.returncode != 0:
+        return {"success": False, "error": "无法检查员工数据迁移状态"}
+    migration_name = "0004_normalize_admin_legacy_timestamps"
+    if not any(
+        migration_name in line and "[X]" in line
+        for line in migration_status.stdout.splitlines()
+    ):
+        return {
+            "success": False,
+            "error": f"员工时间迁移 {migration_name} 尚未应用",
+        }
+
+    return {
+        "success": True,
+        "version": normalize_version(version),
+        "build": build.strip(),
+        "employee_timestamp_migration_applied": True,
+    }
+
+
 def run_healthcheck(
     url: Optional[str] = None,
     timeout_seconds: Optional[int] = None,
@@ -669,9 +780,12 @@ def finalize_staged_release(
             compose_result["rollback_restore"] = restore_result
         return compose_result
 
-    health_result = run_healthcheck(
-        expected_version=version,
-        expected_build=str(manifest.get("build") or "").strip() or None,
+    expected_build = str(manifest.get("build") or "").strip()
+    if not expected_build:
+        return {"success": False, "error": "更新包缺少 build 标识"}
+    health_result = verify_running_release(
+        version=version,
+        build=expected_build,
     )
     if not health_result.get("success"):
         if previous_target:

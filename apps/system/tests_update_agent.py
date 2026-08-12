@@ -97,3 +97,41 @@ class UpdateComposeCommandTests(SimpleTestCase):
         self.assertIn('dtcall', command)
         self.assertIn('web', command)
         self.assertNotIn('update-agent', command)
+
+
+class RunningReleaseVerificationTests(SimpleTestCase):
+    @patch('apps.system.update_center_service.time.sleep')
+    @patch('apps.system.update_center_service.subprocess.run')
+    def test_verifies_web_container_build_and_employee_timestamp_migration(
+        self, mock_run, _mock_sleep
+    ):
+        from apps.system.update_center_service import verify_running_release
+
+        mock_run.side_effect = [
+            Mock(returncode=0, stdout='Docker Compose version v2\n', stderr=''),
+            Mock(returncode=0, stdout='container-id\n', stderr=''),
+            Mock(returncode=0, stdout='true\n', stderr=''),
+            Mock(returncode=0, stdout='2026.08.12.8\n', stderr=''),
+            Mock(returncode=0, stdout='expected-build\n', stderr=''),
+            Mock(
+                returncode=0,
+                stdout='[X]  user.0004_normalize_admin_legacy_timestamps\n',
+                stderr='',
+            ),
+        ]
+
+        with patch(
+            'apps.system.update_center_service.compose_file_for_release',
+            return_value=Path(__file__),
+        ):
+            result = verify_running_release(
+                version='2026.08.12.8',
+                build='expected-build',
+                timeout_seconds=1,
+                interval_seconds=0,
+            )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['version'], '2026.08.12.8')
+        self.assertEqual(result['build'], 'expected-build')
+        self.assertTrue(result['employee_timestamp_migration_applied'])

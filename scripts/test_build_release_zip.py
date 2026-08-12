@@ -46,6 +46,17 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
 
         self.assertIn("write_text(stage / 'BUILD', args.build.strip() + '\\n')", source)
 
+    def test_bootstrap_agent_verifies_running_release_identity_and_migration(self):
+        source = Path(__file__).with_name('bootstrap_update_agent.sh').read_text(
+            encoding='utf-8'
+        )
+
+        self.assertIn('release package is missing BUILD', source)
+        self.assertIn('verify_running_release', source)
+        self.assertIn('/app/VERSION', source)
+        self.assertIn('/app/BUILD', source)
+        self.assertIn('0004_normalize_admin_legacy_timestamps', source)
+
 
 if __name__ == '__main__':
     unittest.main()
