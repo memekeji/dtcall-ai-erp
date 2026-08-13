@@ -48,7 +48,7 @@ func (s MySQLStore) ListBasicData(ctx context.Context, kind, search string) ([]B
 	if err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table.table+where, args...).Scan(&count); err != nil {
 		return nil, 0, err
 	}
-	query := basicListQuery(kind, table) + where + " ORDER BY sort_order," + table.nameColumn + ",id"
+	query := basicListQuery(kind, table) + where + " ORDER BY " + basicDataOrder(kind, table.nameColumn)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
@@ -72,7 +72,7 @@ func (s MySQLStore) ChildrenBasicData(ctx context.Context, kind string, parentID
 	if !table.parent {
 		return []BasicData{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, basicListQuery(kind, table)+" WHERE parent_id=? AND is_active=1 ORDER BY sort_order,"+table.nameColumn+",id", parentID)
+	rows, err := s.db.QueryContext(ctx, basicListQuery(kind, table)+" WHERE parent_id=? AND is_active=1 ORDER BY "+basicDataOrder(kind, table.nameColumn), parentID)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +98,12 @@ func basicListQuery(kind string, table basicDataTable) string {
 		return "SELECT i.id,i.name,i.code,'',0,COALESCE(i.category_id,0),COALESCE(i.supplier_id,0),COALESCE(c.name,''),COALESCE(s.name,''),i.specification,i.unit,COALESCE(CAST(i.reference_price AS CHAR),''),0,i.description,'','',0,i.is_active,DATE_FORMAT(i.created_at,'%Y-%m-%d %H:%i:%s') FROM basedata_purchase_item i LEFT JOIN basedata_purchase_category c ON c.id=i.category_id LEFT JOIN basedata_supplier s ON s.id=i.supplier_id"
 	}
 	return "SELECT id,name,code,'',COALESCE(parent_id,0),0,0,'','', '', '', '',0,description,'',COALESCE(template_path,''),sort_order,is_active,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') FROM " + table.table
+}
+func basicDataOrder(kind, nameColumn string) string {
+	if kind == "product" || kind == "services" || kind == "purchase_item" {
+		return nameColumn + ",id"
+	}
+	return "sort_order," + nameColumn + ",id"
 }
 func scanBasicData(rows *sql.Rows, kind string, item *BasicData) error {
 	return rows.Scan(&item.ID, &item.Name, &item.Code, &item.Title, &item.ParentID, &item.CategoryID, &item.SupplierID, &item.Category, &item.Supplier, &item.Specification, &item.Unit, &item.Price, &item.Duration, &item.Description, &item.Requirements, &item.TemplatePath, &item.SortOrder, &item.Active, &item.CreatedAt)
