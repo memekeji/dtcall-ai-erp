@@ -93,3 +93,17 @@ func TestLegacyRoutesRegisterMeetingSealAndDocumentActions(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentDetailSupportsOriginalLegacyPath(t *testing.T) {
+	h := NewHandler(&fakeStore{}, WithCurrentUser(currentUser))
+	mux := http.NewServeMux()
+	h.Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/system/admin_office/document/1/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("旧公文详情路由返回 %d: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "制度") {
+		t.Fatalf("旧公文详情路由未返回详情: %s", response.Body.String())
+	}
+}

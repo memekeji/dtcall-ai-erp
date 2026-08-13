@@ -22,6 +22,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"document_category/", h.listCategories)
 	mux.HandleFunc("POST "+base+"document_category/{rest...}", h.categoryAction)
 	mux.HandleFunc("GET "+base+"document/", h.listDocuments)
+	mux.HandleFunc("GET "+base+"document/{id}/", h.documentDetail)
 	mux.HandleFunc("GET "+base+"document/detail/{id}/", h.documentDetail)
 	mux.HandleFunc("POST "+base+"document/{rest...}", h.documentAction)
 }
