@@ -115,6 +115,16 @@ func TestCRMInteractionsValidationAndAuthentication(t *testing.T) {
 	}
 }
 
+func TestCRMInteractionsLegacyCallPageRedirectsToReactConsole(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/customer/callrecord/", nil))
+	if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#crm-interactions" {
+		t.Fatalf("unexpected call page redirect: %d %q", response.Code, response.Header().Get("Location"))
+	}
+}
+
 func postForm(mux *http.ServeMux, path string, values url.Values) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))

@@ -10,6 +10,7 @@ import (
 )
 
 func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /customer/callrecord/", h.callPage)
 	mux.HandleFunc("GET /customer/contact/list/data/", h.contacts)
 	mux.HandleFunc("POST /customer/contact/{rest...}", h.contactPost)
 	mux.HandleFunc("GET /customer/followup/data/", h.follows)
@@ -17,6 +18,14 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /customer/callrecord/data/", h.calls)
 	mux.HandleFunc("POST /customer/callrecord/{rest...}", h.callPost)
 	mux.HandleFunc("POST /customer/call/status/update/", h.updateCallStatus)
+}
+
+func (h Handler) callPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.user(r); !ok {
+		unauthenticated(w)
+		return
+	}
+	http.Redirect(w, r, "/#crm-interactions", http.StatusTemporaryRedirect)
 }
 func (h Handler) contactPost(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/customer/contact/")
