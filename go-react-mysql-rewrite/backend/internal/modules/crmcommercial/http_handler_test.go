@@ -70,3 +70,13 @@ func TestCommercialRoutesAcceptFormPostPayload(t *testing.T) {
 		t.Fatalf("form action: %s %#v", result.Body.String(), store)
 	}
 }
+
+func TestCRMActivityTaskLegacyPageRedirectsToCommercialConsole(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&handlerStore{}).Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/customer/crm/activities-tasks/?overdue=1", nil))
+	if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#crm-commercial" {
+		t.Fatalf("unexpected activity center redirect: %d %q", response.Code, response.Header().Get("Location"))
+	}
+}

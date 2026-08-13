@@ -25,8 +25,12 @@ type Handler struct{ store Store }
 
 func NewHandler(store Store) Handler { return Handler{store} }
 func (h Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /customer/crm/activities-tasks/", h.activityTaskCenter)
 	mux.HandleFunc("/customer/crm/opportunities/", h.opportunityRoutes)
 	mux.HandleFunc("/customer/crm/quotes/", h.quoteRoutes)
+}
+func (h Handler) activityTaskCenter(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/#crm-commercial", http.StatusTemporaryRedirect)
 }
 func (h Handler) opportunityRoutes(w http.ResponseWriter, r *http.Request) {
 	tail := strings.Trim(strings.TrimPrefix(r.URL.Path, "/customer/crm/opportunities/"), "/")
