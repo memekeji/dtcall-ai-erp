@@ -8,6 +8,7 @@ import (
 )
 
 func (h Handler) Register(m *http.ServeMux) {
+	h.registerBasicData(m)
 	m.HandleFunc("GET /contract/supplier/datalist/", h.list)
 	m.HandleFunc("POST /contract/supplier/add/", h.save)
 	m.HandleFunc("POST /contract/supplier/edit/{id}/", h.save)

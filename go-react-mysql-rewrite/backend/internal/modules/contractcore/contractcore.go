@@ -138,6 +138,43 @@ type Handler struct {
 	purchases     PurchaseStore
 	purchasePatch PurchasePatchStore
 	currentUser   func(*http.Request) (int64, bool)
+	basicData     BasicDataStore
+}
+
+type BasicData struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Code          string `json:"code"`
+	Title         string `json:"title,omitempty"`
+	ParentID      int64  `json:"parent_id,omitempty"`
+	CategoryID    int64  `json:"category_id,omitempty"`
+	SupplierID    int64  `json:"supplier_id,omitempty"`
+	Category      string `json:"category,omitempty"`
+	Supplier      string `json:"supplier,omitempty"`
+	Specification string `json:"specification,omitempty"`
+	Unit          string `json:"unit,omitempty"`
+	Price         string `json:"price,omitempty"`
+	Duration      int64  `json:"duration,omitempty"`
+	Description   string `json:"description,omitempty"`
+	Requirements  string `json:"requirements,omitempty"`
+	TemplatePath  string `json:"template_path,omitempty"`
+	SortOrder     int64  `json:"sort_order"`
+	Active        bool   `json:"is_active"`
+	CreatedAt     string `json:"created_at,omitempty"`
+}
+type BasicDataInput struct {
+	Name, Code, Title                                                   string
+	ParentID, CategoryID, SupplierID                                    int64
+	Specification, Unit, Price, Description, Requirements, TemplatePath string
+	Duration, SortOrder                                                 int64
+	Active                                                              bool
+}
+type BasicDataStore interface {
+	ListBasicData(context.Context, string, string) ([]BasicData, int, error)
+	ChildrenBasicData(context.Context, string, int64) ([]BasicData, error)
+	CreateBasicData(context.Context, string, BasicDataInput) (BasicData, error)
+	UpdateBasicData(context.Context, string, int64, BasicDataInput) error
+	DeleteBasicData(context.Context, string, int64) error
 }
 
 type Option func(*Handler)
@@ -148,6 +185,9 @@ func WithCurrentUser(currentUser func(*http.Request) (int64, bool)) Option {
 
 func NewHandler(s Store, options ...Option) Handler {
 	h := Handler{store: s}
+	if basic, ok := s.(BasicDataStore); ok {
+		h.basicData = basic
+	}
 	if contracts, ok := s.(ContractStore); ok {
 		h.contracts = contracts
 	}
