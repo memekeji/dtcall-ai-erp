@@ -340,6 +340,27 @@ func TestHandlerMapsLegacyScreeningAndPipelineActions(t *testing.T) {
 	}
 }
 
+func TestHandlerMapsLegacyManagementFormActions(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/hrbp/position/create/", strings.NewReader(`{"title":"Go工程师","department_id":1,"location":"上海","description":"负责服务端","requirements":"三年经验"}`)),
+		httptest.NewRequest(http.MethodPost, "/hrbp/position/1/update/", strings.NewReader(`{"title":"资深Go工程师","department_id":1,"location":"上海","description":"负责服务端","requirements":"五年经验"}`)),
+		httptest.NewRequest(http.MethodPost, "/hrbp/exam/create/", strings.NewReader(`{"title":"Go考核","duration_minutes":60}`)),
+		httptest.NewRequest(http.MethodPost, "/hrbp/exam/4/edit/", strings.NewReader(`{"title":"高级Go考核","duration_minutes":90}`)),
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":0`) {
+			t.Fatalf("legacy management action %s: %d %s", request.URL.Path, response.Code, response.Body.String())
+		}
+	}
+	if store.position.Title != "Go工程师" || store.updated.Title != "资深Go工程师" || store.updatedExam.Title != "高级Go考核" {
+		t.Fatalf("legacy handlers not delegated: %#v %#v %#v", store.position, store.updated, store.updatedExam)
+	}
+}
+
 func TestHandlerExposesPositionDetailEndpoint(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
