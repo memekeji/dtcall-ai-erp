@@ -2,6 +2,7 @@ package customerprofile
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,16 @@ type fakeStore struct {
 	filter            Filter
 	userID, deletedID int64
 	created, updated  Input
+	publicItems       []Customer
+	abandonedItems    []Customer
+	sharedIDs         []int64
+	setSharedIDs      []int64
+	claimedID         int64
+	discardedID       int64
+	restoredID        int64
+	cleanedDays       int
+	autoMovedDays     int
+	progress          ImportProgress
 }
 
 func (s *fakeStore) List(_ context.Context, userID int64, filter Filter) ([]Customer, int, error) {
@@ -31,6 +42,48 @@ func (s *fakeStore) Update(_ context.Context, userID, id int64, input Input) err
 func (s *fakeStore) MoveToPublic(_ context.Context, userID, id int64) error {
 	s.userID, s.deletedID = userID, id
 	return nil
+}
+
+func (s *fakeStore) ListPublic(_ context.Context, filter Filter) ([]Customer, int, error) {
+	s.filter = filter
+	return s.publicItems, len(s.publicItems), nil
+}
+func (s *fakeStore) ListAbandoned(_ context.Context, filter Filter) ([]Customer, int, error) {
+	s.filter = filter
+	return s.abandonedItems, len(s.abandonedItems), nil
+}
+func (s *fakeStore) SharedEmployees(_ context.Context, _ int64, _ int64) ([]int64, error) {
+	return s.sharedIDs, nil
+}
+func (s *fakeStore) SetSharedEmployees(_ context.Context, userID, _ int64, ids []int64) error {
+	s.userID, s.setSharedIDs = userID, ids
+	return nil
+}
+func (s *fakeStore) ClaimPublic(_ context.Context, userID, id int64) error {
+	s.userID, s.claimedID = userID, id
+	return nil
+}
+func (s *fakeStore) Discard(_ context.Context, userID, id int64) error {
+	s.userID, s.discardedID = userID, id
+	return nil
+}
+func (s *fakeStore) Restore(_ context.Context, userID, id int64) error {
+	s.userID, s.restoredID = userID, id
+	return nil
+}
+func (s *fakeStore) CleanAbandoned(_ context.Context, days int) (int, error) {
+	s.cleanedDays = days
+	return 3, nil
+}
+func (s *fakeStore) AutoMoveToPublic(_ context.Context, days int) (int, error) {
+	s.autoMovedDays = days
+	return 2, nil
+}
+func (s *fakeStore) ImportProgress(_ context.Context, taskID string) (ImportProgress, error) {
+	if taskID != "task-1" {
+		return ImportProgress{}, errors.New("not found")
+	}
+	return s.progress, nil
 }
 
 func TestCustomerProfileRoutesListCreateEditAndMoveToPublic(t *testing.T) {
@@ -89,5 +142,71 @@ func TestCustomerProfileRequiresCurrentUserAndName(t *testing.T) {
 	mux.ServeHTTP(invalid, httptest.NewRequest(http.MethodPost, "/customer/create/", nil))
 	if invalid.Code != http.StatusOK || !strings.Contains(invalid.Body.String(), `"code":1`) {
 		t.Fatalf("unexpected validation: %d %s", invalid.Code, invalid.Body.String())
+	}
+}
+
+func TestCustomerProfilePublicPoolSharingAndLifecycleRoutes(t *testing.T) {
+	store := &fakeStore{
+		publicItems:    []Customer{{ID: 7, Name: "公海客户", Grade: "A类", Source: "展会", ContactName: "李经理", ContactPhone: "13800138000"}},
+		abandonedItems: []Customer{{ID: 8, Name: "废弃客户", DiscardTime: "2026-07-29 09:00:00"}},
+		sharedIDs:      []int64{3, 9},
+		progress:       ImportProgress{TaskID: "task-1", Status: "completed", Percent: 100, Message: "导入完成", Total: 2, Success: 2},
+	}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+
+	public := httptest.NewRecorder()
+	mux.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/customer/public/list/data/?search=%E5%85%AC%E6%B5%B7&page=2&limit=10", nil))
+	if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), "公海客户") || !strings.Contains(public.Body.String(), `"grade":"A类"`) || !strings.Contains(public.Body.String(), `"source":"展会"`) || store.filter.Search != "公海" || store.filter.Page != 2 {
+		t.Fatalf("unexpected public list: %d %s %#v", public.Code, public.Body.String(), store.filter)
+	}
+
+	abandoned := httptest.NewRecorder()
+	mux.ServeHTTP(abandoned, httptest.NewRequest(http.MethodGet, "/customer/abandoned/list/data/?search=%E5%BA%9F%E5%BC%83", nil))
+	if abandoned.Code != http.StatusOK || !strings.Contains(abandoned.Body.String(), "废弃客户") {
+		t.Fatalf("unexpected abandoned list: %d %s", abandoned.Code, abandoned.Body.String())
+	}
+
+	shared := httptest.NewRecorder()
+	mux.ServeHTTP(shared, httptest.NewRequest(http.MethodGet, "/customer/get_shared_employees/7/", nil))
+	if shared.Code != http.StatusOK || shared.Body.String() != "[3,9]\n" {
+		t.Fatalf("unexpected shared users: %d %s", shared.Code, shared.Body.String())
+	}
+
+	setShare := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/customer/set_customer_share/7/", strings.NewReader("user_ids%5B%5D=3&user_ids%5B%5D=9&user_ids%5B%5D=bad"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(setShare, request)
+	if setShare.Code != http.StatusOK || len(store.setSharedIDs) != 2 || store.setSharedIDs[1] != 9 {
+		t.Fatalf("unexpected share mutation: %d %s %#v", setShare.Code, setShare.Body.String(), store.setSharedIDs)
+	}
+
+	for _, requestPath := range []string{"/customer/public/claim/7/", "/customer/discard/7/", "/customer/restore/8/", "/customer/clean_abandoned/?days=45", "/customer/auto_move_to_public/?days=31"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, requestPath, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":0`) {
+			t.Fatalf("unexpected lifecycle route %s: %d %s", requestPath, response.Code, response.Body.String())
+		}
+	}
+	if store.claimedID != 7 || store.discardedID != 7 || store.restoredID != 8 || store.cleanedDays != 45 || store.autoMovedDays != 31 {
+		t.Fatalf("lifecycle calls missing: %#v", store)
+	}
+
+	progress := httptest.NewRecorder()
+	mux.ServeHTTP(progress, httptest.NewRequest(http.MethodGet, "/customer/import/progress/?task_id=task-1", nil))
+	if progress.Code != http.StatusOK || !strings.Contains(progress.Body.String(), `"percent":100`) || !strings.Contains(progress.Body.String(), `"success":2`) {
+		t.Fatalf("unexpected import progress: %d %s", progress.Code, progress.Body.String())
+	}
+}
+
+func TestCustomerProfilePublicAndAbandonedListsRequireCurrentUser(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	for _, requestPath := range []string{"/customer/public/list/data/", "/customer/abandoned/list/data/"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, requestPath, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":401`) {
+			t.Fatalf("expected authentication for %s: %d %s", requestPath, response.Code, response.Body.String())
+		}
 	}
 }
