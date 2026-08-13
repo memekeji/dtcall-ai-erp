@@ -15,6 +15,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
+	"dtcall-rewrite/backend/internal/modules/officeassets"
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
@@ -300,6 +301,78 @@ func TestRouterMountsAdminOfficeHandler(t *testing.T) {
 		t.Fatalf("expected admin-office route to be mounted, got %d", response.Code)
 	}
 }
+
+func TestRouterMountsOfficeAssetsHandlerWithoutAdminOfficeRouteConflict(t *testing.T) {
+	router := NewRouter(testConfig{}, WithOfficeAssetsHandler(officeassets.NewHandler(officeAssetsStore{}, officeassets.WithCurrentUser(func(*http.Request) (int64, bool) { return 1, true }))))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/system/admin_office/asset/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected office-assets route to be mounted, got %d", response.Code)
+	}
+}
+
+type officeAssetsStore struct{}
+
+func (officeAssetsStore) ListCategories(context.Context, officeassets.ListQuery) (officeassets.Page[officeassets.Category], error) {
+	return officeassets.Page[officeassets.Category]{}, nil
+}
+func (officeAssetsStore) SaveCategory(context.Context, officeassets.Category) (officeassets.Category, error) {
+	return officeassets.Category{}, nil
+}
+func (officeAssetsStore) DeleteCategory(context.Context, int64) error { return nil }
+func (officeAssetsStore) ListBrands(context.Context, officeassets.ListQuery) (officeassets.Page[officeassets.Brand], error) {
+	return officeassets.Page[officeassets.Brand]{}, nil
+}
+func (officeAssetsStore) SaveBrand(context.Context, officeassets.Brand) (officeassets.Brand, error) {
+	return officeassets.Brand{}, nil
+}
+func (officeAssetsStore) DeleteBrand(context.Context, int64) error             { return nil }
+func (officeAssetsStore) NextAssetNumber(context.Context, int) (string, error) { return "", nil }
+func (officeAssetsStore) ListAssets(context.Context) ([]officeassets.Asset, error) {
+	return []officeassets.Asset{}, nil
+}
+func (officeAssetsStore) SaveAsset(context.Context, officeassets.Asset) (officeassets.Asset, error) {
+	return officeassets.Asset{}, nil
+}
+func (officeAssetsStore) DeleteAsset(context.Context, int64) error { return nil }
+func (officeAssetsStore) ListRepairs(context.Context) ([]officeassets.Repair, error) {
+	return []officeassets.Repair{}, nil
+}
+func (officeAssetsStore) SaveRepair(context.Context, officeassets.Repair) (officeassets.Repair, error) {
+	return officeassets.Repair{}, nil
+}
+func (officeAssetsStore) CompleteRepair(context.Context, int64) (officeassets.Repair, error) {
+	return officeassets.Repair{}, nil
+}
+func (officeAssetsStore) DeleteRepair(context.Context, int64) error { return nil }
+func (officeAssetsStore) ListVehicles(context.Context) ([]officeassets.Vehicle, error) {
+	return []officeassets.Vehicle{}, nil
+}
+func (officeAssetsStore) SaveVehicle(context.Context, officeassets.Vehicle) (officeassets.Vehicle, error) {
+	return officeassets.Vehicle{}, nil
+}
+func (officeAssetsStore) DeleteVehicle(context.Context, int64) error { return nil }
+func (officeAssetsStore) ListMaintenance(context.Context) ([]officeassets.VehicleMaintenance, error) {
+	return []officeassets.VehicleMaintenance{}, nil
+}
+func (officeAssetsStore) SaveMaintenance(context.Context, officeassets.VehicleMaintenance) (officeassets.VehicleMaintenance, error) {
+	return officeassets.VehicleMaintenance{}, nil
+}
+func (officeAssetsStore) DeleteMaintenance(context.Context, int64) error { return nil }
+func (officeAssetsStore) ListFees(context.Context) ([]officeassets.VehicleFee, error) {
+	return []officeassets.VehicleFee{}, nil
+}
+func (officeAssetsStore) SaveFee(context.Context, officeassets.VehicleFee) (officeassets.VehicleFee, error) {
+	return officeassets.VehicleFee{}, nil
+}
+func (officeAssetsStore) DeleteFee(context.Context, int64) error { return nil }
+func (officeAssetsStore) ListOil(context.Context) ([]officeassets.VehicleOil, error) {
+	return []officeassets.VehicleOil{}, nil
+}
+func (officeAssetsStore) SaveOil(context.Context, officeassets.VehicleOil) (officeassets.VehicleOil, error) {
+	return officeassets.VehicleOil{}, nil
+}
+func (officeAssetsStore) DeleteOil(context.Context, int64) error { return nil }
 
 type adminOfficeStore struct{}
 

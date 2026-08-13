@@ -55,6 +55,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/messagecore"
 	"dtcall-rewrite/backend/internal/modules/oameeting"
 	"dtcall-rewrite/backend/internal/modules/oaschedule"
+	"dtcall-rewrite/backend/internal/modules/officeassets"
 	"dtcall-rewrite/backend/internal/modules/officecore"
 	"dtcall-rewrite/backend/internal/modules/operationlog"
 	"dtcall-rewrite/backend/internal/modules/payrollcore"
@@ -460,6 +461,13 @@ func main() {
 			return err == nil && scope.CanViewAll
 		}),
 	)
+	officeAssetsHandler := officeassets.NewHandler(
+		officeassets.NewMySQLStore(mysqlDB),
+		officeassets.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
 	backupHandler := backupcore.NewHandler(backupcore.NewMySQLStore(mysqlDB), backupcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), backupcore.WithBackupDir(filepath.Join(cfg.MediaRoot, "backups")))
 	systemTaskHandler := systemtask.NewHandler(systemtask.NewMySQLStore(mysqlDB), systemtask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
@@ -511,6 +519,7 @@ func main() {
 			httpserver.WithOAMeetingHandler(oaMeetingHandler),
 			httpserver.WithOfficeHandler(officeHandler),
 			httpserver.WithAdminOfficeHandler(adminOfficeHandler),
+			httpserver.WithOfficeAssetsHandler(officeAssetsHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryAccountingHandler(inventoryAccountingHandler),
 			httpserver.WithInventoryCostHandler(inventoryCostHandler),
