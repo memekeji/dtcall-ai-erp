@@ -72,9 +72,9 @@ func (s MySQLStore) Create(ctx context.Context, userID int64, input Input) (Lead
 }
 func (s MySQLStore) Update(ctx context.Context, userID, id int64, input Input) (Lead, error) {
 	where, args := scopedWhere(userID)
-	args = append([]any{input.CompanyName, input.ContactName, input.Position, input.Phone, input.Email, input.Source, input.SourceDetail, input.Industry, input.CompanySize, input.ProductInterest, input.Score, input.NextFollowAt}, args...)
+	args = append([]any{input.CompanyName, input.ContactName, input.Position, input.Phone, input.Email, input.Source, input.SourceDetail, input.Industry, input.CompanySize, input.ProductInterest, input.Score, nullableTime(input.NextFollowAt)}, args...)
 	args = append(args, id)
-	result, err := s.db.ExecContext(ctx, `UPDATE crm_lead l SET company_name=?,contact_name=?,position=?,phone=?,email=?,source=?,source_detail=?,industry=?,company_size=?,product_interest=?,score=?,next_follow_at=NULLIF(?,'')`+where+" AND l.id=?", args...)
+	result, err := s.db.ExecContext(ctx, `UPDATE crm_lead l SET company_name=?,contact_name=?,position=?,phone=?,email=?,source=?,source_detail=?,industry=?,company_size=?,product_interest=?,score=?,next_follow_at=?`+where+" AND l.id=?", args...)
 	if err != nil {
 		return Lead{}, err
 	}
@@ -270,6 +270,12 @@ func nullableID(id int64) any {
 	return id
 }
 func nullString(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
+}
+func nullableTime(value string) any {
 	if strings.TrimSpace(value) == "" {
 		return nil
 	}
