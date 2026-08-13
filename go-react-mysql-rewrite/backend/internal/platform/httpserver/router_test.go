@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"dtcall-rewrite/backend/internal/modules/crmleads"
+	"dtcall-rewrite/backend/internal/modules/inventoryaccounting"
+	"dtcall-rewrite/backend/internal/modules/inventorycost"
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
 	"dtcall-rewrite/backend/internal/modules/messagecore"
@@ -249,6 +252,75 @@ func (messageStore) UnreadCount(context.Context, int64) (int, error) { return 0,
 func (messageStore) ListConversations(context.Context, int64) ([]messagecore.Conversation, error) {
 	return []messagecore.Conversation{}, nil
 }
+
+func TestRouterMountsInventoryCostHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithInventoryCostHandler(inventorycost.NewHandler(costStore{})))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/inventory/api/cost-adjustment/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected cost-adjustment route to be mounted, got %d", response.Code)
+	}
+}
+
+func TestRouterMountsInventoryAccountingHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithInventoryAccountingHandler(inventoryaccounting.NewHandler(accountingStore{})))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/inventory/api/accounting-profile/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected accounting profile route to be mounted, got %d", response.Code)
+	}
+}
+
+type accountingStore struct{}
+
+func (accountingStore) Get(context.Context) (inventoryaccounting.Profile, []inventoryaccounting.Account, error) {
+	return inventoryaccounting.Profile{}, []inventoryaccounting.Account{}, nil
+}
+func (accountingStore) Save(context.Context, inventoryaccounting.Input) error { return nil }
+
+func TestRouterMountsCRMLeadHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithCRMLeadHandler(crmleads.NewHandler(routerLeadStore{}, crmleads.WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true }))))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/customer/crm/leads/data/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected CRM lead route to be mounted, got %d", response.Code)
+	}
+}
+
+type routerLeadStore struct{}
+
+func (routerLeadStore) List(context.Context, int64, crmleads.Filter) ([]crmleads.Lead, int, error) {
+	return []crmleads.Lead{}, 0, nil
+}
+func (routerLeadStore) Get(context.Context, int64, int64) (crmleads.Lead, error) {
+	return crmleads.Lead{}, nil
+}
+func (routerLeadStore) Create(context.Context, int64, crmleads.Input) (crmleads.Lead, error) {
+	return crmleads.Lead{}, nil
+}
+func (routerLeadStore) Update(context.Context, int64, int64, crmleads.Input) (crmleads.Lead, error) {
+	return crmleads.Lead{}, nil
+}
+func (routerLeadStore) Duplicates(context.Context, int64, int64) ([]crmleads.Lead, error) {
+	return []crmleads.Lead{}, nil
+}
+func (routerLeadStore) Assign(context.Context, int64, []int64, int64, int64) ([]crmleads.ActionResult, error) {
+	return []crmleads.ActionResult{}, nil
+}
+func (routerLeadStore) Invalidate(context.Context, int64, []int64, string) ([]crmleads.ActionResult, error) {
+	return []crmleads.ActionResult{}, nil
+}
+func (routerLeadStore) Convert(context.Context, int64, int64) (crmleads.Conversion, error) {
+	return crmleads.Conversion{}, nil
+}
+
+type costStore struct{}
+
+func (costStore) List(context.Context) ([]inventorycost.Adjustment, error) {
+	return []inventorycost.Adjustment{}, nil
+}
+func (costStore) Create(context.Context, inventorycost.Input, int64) (int64, error) { return 0, nil }
+func (costStore) Approve(context.Context, int64, int64) error                       { return nil }
 func (messageStore) CreateConversation(context.Context, int64, messagecore.ConversationInput) (messagecore.Conversation, error) {
 	return messagecore.Conversation{}, nil
 }

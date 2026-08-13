@@ -32,6 +32,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/hrbp"
+	"dtcall-rewrite/backend/internal/modules/inventoryaccounting"
 	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventorycost"
@@ -45,6 +46,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
+	"dtcall-rewrite/backend/internal/modules/invoicerequest"
 	"dtcall-rewrite/backend/internal/modules/legacyproduction"
 	"dtcall-rewrite/backend/internal/modules/marketingcore"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
@@ -279,6 +281,7 @@ func main() {
 		}),
 	)
 	inventoryCategoryHandler := inventorycategory.NewHandler(inventorycategory.NewMySQLStore(mysqlDB))
+	inventoryAccountingHandler := inventoryaccounting.NewHandler(inventoryaccounting.NewMySQLStore(mysqlDB))
 	inventoryCostHandler := inventorycost.NewHandler(inventorycost.NewMySQLStore(mysqlDB), inventorycost.WithActor(func(r *http.Request) (int64, bool) {
 		s, ok := auth.SessionFromContext(r.Context())
 		return s.AdminID, ok
@@ -356,6 +359,13 @@ func main() {
 	financeExpenseHandler := financecore.NewHandler(
 		financecore.NewMySQLStore(mysqlDB),
 		financecore.WithUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+	)
+	invoiceRequestHandler := invoicerequest.NewHandler(
+		invoicerequest.NewMySQLStore(mysqlDB),
+		invoicerequest.WithUser(func(request *http.Request) (int64, bool) {
 			session, ok := auth.SessionFromContext(request.Context())
 			return session.AdminID, ok
 		}),
@@ -481,6 +491,7 @@ func main() {
 			httpserver.WithOAMeetingHandler(oaMeetingHandler),
 			httpserver.WithOfficeHandler(officeHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
+			httpserver.WithInventoryAccountingHandler(inventoryAccountingHandler),
 			httpserver.WithInventoryCostHandler(inventoryCostHandler),
 			httpserver.WithInventoryAlertHandler(inventoryAlertHandler),
 			httpserver.WithInventoryItemHandler(inventoryItemHandler),
@@ -517,6 +528,7 @@ func main() {
 			httpserver.WithApprovalRequestHandler(approvalRequestHandler),
 			httpserver.WithApprovalProcessHandler(approvalProcessHandler),
 			httpserver.WithFinanceExpenseHandler(financeExpenseHandler),
+			httpserver.WithInvoiceRequestHandler(invoiceRequestHandler),
 			httpserver.WithPayrollHandler(payrollHandler),
 			httpserver.WithSupplyForecastHandler(supplyForecastHandler),
 			httpserver.WithSupplyChainHandler(supplyChainHandler),

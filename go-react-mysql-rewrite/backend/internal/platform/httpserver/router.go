@@ -25,6 +25,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/financecore"
 	"dtcall-rewrite/backend/internal/modules/home"
 	"dtcall-rewrite/backend/internal/modules/hrbp"
+	"dtcall-rewrite/backend/internal/modules/inventoryaccounting"
 	"dtcall-rewrite/backend/internal/modules/inventoryalert"
 	"dtcall-rewrite/backend/internal/modules/inventorycategory"
 	"dtcall-rewrite/backend/internal/modules/inventorycost"
@@ -38,6 +39,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/inventorystockout"
 	"dtcall-rewrite/backend/internal/modules/inventorytransfer"
 	"dtcall-rewrite/backend/internal/modules/inventorywarehouse"
+	"dtcall-rewrite/backend/internal/modules/invoicerequest"
 	"dtcall-rewrite/backend/internal/modules/legacyproduction"
 	"dtcall-rewrite/backend/internal/modules/marketingcore"
 	"dtcall-rewrite/backend/internal/modules/meetingminutes"
@@ -123,6 +125,7 @@ type routerOptions struct {
 	oaMeetingHandler                      *oameeting.Handler
 	officeHandler                         *officecore.Handler
 	inventoryCategoryHandler              *inventorycategory.Handler
+	inventoryAccountingHandler            *inventoryaccounting.Handler
 	inventoryCostHandler                  *inventorycost.Handler
 	inventoryAlertHandler                 *inventoryalert.Handler
 	inventoryItemHandler                  *inventoryitem.Handler
@@ -159,6 +162,7 @@ type routerOptions struct {
 	approvalRequestHandler                *approvalrequest.Handler
 	approvalProcessHandler                *approvalprocess.Handler
 	financeExpenseHandler                 *financecore.Handler
+	invoiceRequestHandler                 *invoicerequest.Handler
 	payrollHandler                        *payrollcore.Handler
 	supplyForecastHandler                 *supplyforecast.Handler
 	supplyChainHandler                    *supplychaincore.Handler
@@ -280,6 +284,9 @@ func WithOfficeHandler(handler officecore.Handler) RouterOption {
 func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
 }
+func WithInventoryAccountingHandler(handler inventoryaccounting.Handler) RouterOption {
+	return func(options *routerOptions) { options.inventoryAccountingHandler = &handler }
+}
 func WithInventoryCostHandler(handler inventorycost.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCostHandler = &handler }
 }
@@ -387,6 +394,9 @@ func WithApprovalProcessHandler(handler approvalprocess.Handler) RouterOption {
 }
 func WithFinanceExpenseHandler(handler financecore.Handler) RouterOption {
 	return func(options *routerOptions) { options.financeExpenseHandler = &handler }
+}
+func WithInvoiceRequestHandler(handler invoicerequest.Handler) RouterOption {
+	return func(options *routerOptions) { options.invoiceRequestHandler = &handler }
 }
 func WithPayrollHandler(handler payrollcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.payrollHandler = &handler }
@@ -563,6 +573,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	if options.inventoryCategoryHandler != nil {
 		options.inventoryCategoryHandler.Register(mux)
 	}
+	if options.inventoryAccountingHandler != nil {
+		options.inventoryAccountingHandler.Register(mux)
+	}
 	if options.inventoryCostHandler != nil {
 		options.inventoryCostHandler.Register(mux)
 	}
@@ -670,6 +683,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.financeExpenseHandler != nil {
 		options.financeExpenseHandler.Register(mux)
+	}
+	if options.invoiceRequestHandler != nil {
+		options.invoiceRequestHandler.Register(mux)
 	}
 	if options.payrollHandler != nil {
 		options.payrollHandler.Register(mux)

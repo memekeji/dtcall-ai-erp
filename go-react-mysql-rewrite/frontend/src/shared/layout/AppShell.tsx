@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { ArrowLeftRight, BadgeCheck, Bell, Bot, Boxes, BriefcaseBusiness, Building2, CalendarDays, CircleAlert, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Mail, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, Users, Workflow } from "lucide-react";
+import { ArrowLeftRight, BadgeCheck, Bell, Bot, Boxes, BriefcaseBusiness, Building2, CalendarDays, CircleAlert, ClipboardCheck, ContactRound, Database, Factory, FileText, Gauge, ListChecks, Mail, Newspaper, NotebookPen, ShieldCheck, Tags, Truck, UserRoundCheck, Users, Workflow } from "lucide-react";
 
-export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "service-config" | "backups" | "disk" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "purchase-contracts" | "finance" | "ai" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-scheduling" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-confirmations" | "production-data" | "production-data-pipeline" | "production-monitoring" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockins" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-purchases" | "inventory-sales" | "inventory-alerts" | "inventory-reports" | "inventory-cost-adjustments" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "crm-interactions" | "crm-commercial" | "payroll" | "supply-forecast" | "marketing" | "spider" | "hrbp" | "supply-chain" | "oa-meetings" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
+export type AppPage = "home" | "employee" | "department" | "position" | "role" | "storage" | "service-config" | "backups" | "disk" | "enterprise" | "personal-dashboard" | "work-calendar" | "messages" | "tasks" | "projects" | "contracts" | "purchase-contracts" | "finance" | "invoice-requests" | "ai" | "production-process-routes" | "production-plans" | "production-tasks" | "production-procedures" | "production-equipment" | "production-boms" | "production-quality" | "production-completion" | "production-product-receipts" | "production-statistics" | "production-scheduling" | "production-line-day-plans" | "production-material-requests" | "production-order-changes" | "production-material-confirmations" | "production-data" | "production-data-pipeline" | "production-monitoring" | "production-material-issue" | "production-material-return" | "production-material-scrap" | "inventory-balances" | "inventory-transactions" | "inventory-stockins" | "inventory-stockouts" | "inventory-transfers" | "inventory-stockchecks" | "inventory-purchases" | "inventory-sales" | "inventory-alerts" | "inventory-reports" | "inventory-cost-adjustments" | "inventory-accounting-profile" | "customer-sources" | "customer-grades" | "customer-intents" | "customers" | "crm-leads" | "crm-interactions" | "crm-commercial" | "payroll" | "supply-forecast" | "marketing" | "spider" | "hrbp" | "supply-chain" | "oa-meetings" | "oa-schedules" | "inventory-categories" | "inventory-warehouses" | "inventory-locations" | "inventory-items" | "approval-types" | "approval-flows" | "approval-requests" | "approval-pending" | "expenses" | "suppliers" | "personal-notes" | "personal-tasks" | "personal-contacts" | "work-records" | "work-reports" | "personal-notices" | "company-news" | "meeting-minutes";
 
 interface AppShellProps {
   children: ReactNode;
@@ -28,6 +28,7 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "contracts", label: "销售合同", icon: FileText },
   { page: "purchase-contracts", label: "采购合同", icon: FileText },
   { page: "finance", label: "财务单据", icon: FileText },
+  { page: "invoice-requests", label: "开票申请", icon: FileText },
   { page: "ai", label: "智能工作台", icon: Bot },
   { page: "production-plans", label: "生产计划", icon: Factory },
   { page: "production-tasks", label: "生产工单", icon: ClipboardCheck },
@@ -61,10 +62,12 @@ const navigation: Array<{ page: AppPage; label: string; icon: typeof Gauge }> = 
   { page: "inventory-alerts", label: "库存预警", icon: CircleAlert },
   { page: "inventory-reports", label: "库存报表", icon: Gauge },
   { page: "inventory-cost-adjustments", label: "成本调整", icon: ArrowLeftRight },
+  { page: "inventory-accounting-profile", label: "库存会计配置", icon: Gauge },
   { page: "customer-sources", label: "客户来源", icon: ContactRound },
   { page: "customer-grades", label: "客户等级", icon: Tags },
   { page: "customer-intents", label: "客户意向", icon: Tags },
   { page: "customers", label: "客户档案", icon: ContactRound },
+  { page: "crm-leads", label: "销售线索", icon: UserRoundCheck },
   { page: "crm-interactions", label: "客户互动", icon: ContactRound },
   { page: "crm-commercial", label: "商机与报价", icon: BriefcaseBusiness },
 	{ page: "payroll", label: "薪酬管理", icon: BadgeCheck },
