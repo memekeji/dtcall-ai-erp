@@ -15,6 +15,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/contractcore"
 	"dtcall-rewrite/backend/internal/modules/crmcommercial"
 	"dtcall-rewrite/backend/internal/modules/crminteraction"
+	"dtcall-rewrite/backend/internal/modules/crmleads"
 	"dtcall-rewrite/backend/internal/modules/customercore"
 	"dtcall-rewrite/backend/internal/modules/customerprofile"
 	"dtcall-rewrite/backend/internal/modules/department"
@@ -166,6 +167,7 @@ type routerOptions struct {
 	hrbpHandler                           *hrbp.Handler
 	contractSupplierHandler               *contractcore.Handler
 	crmCommercialHandler                  *crmcommercial.Handler
+	crmLeadHandler                        *crmleads.Handler
 	inventoryLocationHandler              *inventorylocation.Handler
 	homeHandler                           *home.Handler
 	commonHandler                         *common.Handler
@@ -409,6 +411,9 @@ func WithContractSupplierHandler(handler contractcore.Handler) RouterOption {
 }
 func WithCRMCommercialHandler(handler crmcommercial.Handler) RouterOption {
 	return func(options *routerOptions) { options.crmCommercialHandler = &handler }
+}
+func WithCRMLeadHandler(handler crmleads.Handler) RouterOption {
+	return func(options *routerOptions) { options.crmLeadHandler = &handler }
 }
 func WithInventoryLocationHandler(handler inventorylocation.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryLocationHandler = &handler }
@@ -689,6 +694,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.crmCommercialHandler != nil {
 		options.crmCommercialHandler.Register(mux)
+	}
+	if options.crmLeadHandler != nil {
+		options.crmLeadHandler.Register(mux)
 	}
 	if options.inventoryLocationHandler != nil {
 		options.inventoryLocationHandler.Register(mux)
