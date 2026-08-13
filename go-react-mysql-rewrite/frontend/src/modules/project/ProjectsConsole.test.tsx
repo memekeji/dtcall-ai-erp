@@ -37,4 +37,17 @@ describe("ProjectsConsole", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除项目" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/project/7/delete/", expect.objectContaining({ method: "POST" })));
   });
+
+  it("loads the legacy project risk prediction when a project is opened", async () => {
+    const item = { id: 7, name: "华东交付", code: "PRJ20260729001", description: "实施与验收", status: 2, status_display: "进行中", priority: 3, priority_display: "高", progress: 45, category_id: 3, category_name: "软件实施", customer_id: 11, customer_name: "杭州数科", manager_id: 9, manager_name: "张三", start_date: "2026-07-01", end_date: "2026-08-31", budget: "120000.00", actual_cost: "34000.00", task_total: 3, task_completed: 1 };
+    const fetchMock = vi.fn(async (path: string) => ({ ok: true, json: async () => path.includes("datalist") ? { code: 0, count: 1, data: [item] } : path.includes("risk-prediction") ? { code: 0, data: { risk_level: "high", risk_score: 78, summary: "存在逾期任务", key_risks: ["里程碑延期"], suggestions: ["立即复核"] } } : path.includes(`/detail/${item.id}/`) ? { code: 0, data: { project: item, members: [] } } : { code: 0, data: [] } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProjectsConsole />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看项目详情" }));
+    expect(await screen.findByText("风险分析")).toBeInTheDocument();
+    expect(screen.getByText("高风险")).toBeInTheDocument();
+    expect(screen.getByText("里程碑延期")).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/project/api/ai/risk-prediction/7/", expect.objectContaining({ credentials: "include" })));
+  });
 });
