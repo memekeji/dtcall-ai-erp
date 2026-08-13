@@ -212,6 +212,30 @@ func TestDiskCoreRoutesListUploadFolderMoveAndDelete(t *testing.T) {
 	}
 }
 
+func TestDiskCoreLegacyOnlyOfficeMediaAndAIEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "brief.txt")
+	if err := os.WriteFile(path, []byte("项目交付计划\n第一阶段完成需求确认。"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{previewFile: File{ID: 4, Name: "brief.txt", OriginalName: "brief.txt", FileType: "document", FilePath: path}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithUploadRoot(dir), WithCurrentUser(func(*http.Request) (int64, bool) { return 7, true })).Register(mux)
+	for _, test := range []struct{ method, path, want string }{
+		{http.MethodGet, "/disk/onlyoffice/editor/4/", "onlyofficeConfigUrl"},
+		{http.MethodGet, "/disk/onlyoffice/config/4/", "document"},
+		{http.MethodGet, "/disk/onlyoffice/document/4/", "项目交付计划"},
+		{http.MethodGet, "/disk/download/4/", "项目交付计划"},
+		{http.MethodPost, "/disk/ai/analyze/4/", "summary"},
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), test.want) {
+			t.Fatalf("%s %s: %d %s", test.method, test.path, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestDiskCoreLegacyPersonalSearchRecycleAndItemRoutes(t *testing.T) {
 	store := &fakeStore{}
 	mux := http.NewServeMux()

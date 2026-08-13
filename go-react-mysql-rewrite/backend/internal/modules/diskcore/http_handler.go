@@ -32,6 +32,7 @@ func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /disk/file/star/{id}/", h.toggleStar)
 	m.HandleFunc("POST /disk/recycle/clear/", h.clearRecycle)
 	m.HandleFunc("GET /disk/file/preview/{id}/", h.filePreview)
+	h.registerLegacyPreviewRoutes(m)
 	h.registerSharing(m)
 }
 
