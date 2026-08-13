@@ -16,7 +16,12 @@ from django.test import RequestFactory
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from apps.contract.models import Contract, ContractAIReview, ContractLegalConsultRecord
+from apps.contract.models import (
+    Contract,
+    ContractAIReview,
+    ContractLegalConsultRecord,
+    ProductCategory,
+)
 from apps.contract.ai_review_views import (
     ai_review_page,
     ai_review_history_page,
@@ -292,6 +297,39 @@ class ContractScanUploadTests(TestCase):
         self.assertIn('$.ajax', html)
         self.assertIn('return false;', html)
         self.assertNotIn('return true;', html)
+
+    def test_product_category_add_prefills_an_automatic_code(self):
+        response = self.client.get(reverse('contract:product_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="PC-')
+        self.assertNotContains(response, 'name="code" required')
+
+    def test_product_category_add_generates_code_when_client_submits_blank_value(self):
+        response = self.client.post(
+            reverse('contract:product_category_add'),
+            {
+                'name': '云计算代理',
+                'code': '',
+                'parent': '',
+                'description': '云服务产品分类',
+                'sort_order': '0',
+                'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        category = ProductCategory.objects.get(name='云计算代理')
+        self.assertRegex(category.code, r'^PC-\d{8}-[0-9A-F]{12}$')
+
+    def test_product_category_preserves_user_supplied_code(self):
+        category = ProductCategory.objects.create(
+            name='指定代码分类', code='CLOUD-AGENT'
+        )
+
+        self.assertEqual(category.code, 'CLOUD-AGENT')
 
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(

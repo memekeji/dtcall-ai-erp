@@ -113,6 +113,8 @@ class ProductCategoryForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # The server generates a code when this optional input is left blank.
+        self.fields['code'].required = False
         current_parent_id = self.instance.parent_id if self.instance and self.instance.pk else None
         self.fields['parent'].queryset = _active_queryset(ProductCategory, current_parent_id)
         self.fields['parent'].empty_label = "无上级分类"

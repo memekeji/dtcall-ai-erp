@@ -1,3 +1,6 @@
+import secrets
+from datetime import date
+
 from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator
@@ -7,6 +10,11 @@ from django.contrib.auth import get_user_model
 def get_user_model_lazy():
     """延迟获取用户模型，避免循环导入"""
     return get_user_model()
+
+
+def generate_product_category_code():
+    """Return a readable, collision-resistant product category code."""
+    return f"PC-{date.today():%Y%m%d}-{secrets.token_hex(6).upper()}"
 
 
 class ContractCategory(models.Model):
@@ -87,6 +95,11 @@ class ProductCategory(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            self.code = generate_product_category_code()
+        super().save(*args, **kwargs)
 
 
 class ServiceCategory(models.Model):

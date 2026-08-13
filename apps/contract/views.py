@@ -1971,6 +1971,12 @@ class ProductCategoryAddView(BasicDataCreateView):
     log_label = '产品分类'
     save_error_message = '保存失败，请检查产品分类信息后重试'
 
+    def get(self, request):
+        from .models import generate_product_category_code
+
+        form = self.form_class(initial={'code': generate_product_category_code()})
+        return render(request, self.template_name, {'form': form, 'object': None})
+
 
 class ProductCategoryEditView(BasicDataUpdateView):
     model = ProductCategory
