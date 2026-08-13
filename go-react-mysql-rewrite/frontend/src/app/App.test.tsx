@@ -79,6 +79,7 @@ describe("App", () => {
     ["#customer-grades", "客户等级管理"],
     ["#customer-intents", "客户意向管理"],
     ["#customers", "客户档案"],
+	["#inventory-accounting-profile", "库存会计配置"],
 	["#crm-leads", "销售线索"],
 	["#crm-interactions", "客户互动记录"],
 	["#crm-commercial", "商机与报价"],
