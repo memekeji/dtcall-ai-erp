@@ -196,7 +196,7 @@ rsync -a --delete \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     --exclude '.git/' "$staging_dir/" "$project_root/"
 
-$python_bin manage.py migrate --fake-initial --noinput
+$python_bin manage.py migrate_idempotent --noinput
 $python_bin manage.py collectstatic --noinput
 $python_bin manage.py check --deploy
 
