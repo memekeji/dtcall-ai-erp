@@ -36,10 +36,12 @@ type ExpenseApprovalStore interface {
 }
 type User func(*http.Request) (int64, bool)
 type Handler struct {
-	s         Store
-	u         User
-	documents DocumentStore
-	approvals ExpenseApprovalStore
+	s               Store
+	u               User
+	documents       DocumentStore
+	approvals       ExpenseApprovalStore
+	bank            BankStore
+	statisticsStore FinanceStatisticsStore
 }
 
 func WithUser(u User) func(*Handler) { return func(h *Handler) { h.u = u } }
@@ -50,6 +52,12 @@ func NewHandler(s Store, o ...func(*Handler)) Handler {
 	}
 	if approvals, ok := s.(ExpenseApprovalStore); ok {
 		h.approvals = approvals
+	}
+	if bank, ok := s.(BankStore); ok {
+		h.bank = bank
+	}
+	if statistics, ok := s.(FinanceStatisticsStore); ok {
+		h.statisticsStore = statistics
 	}
 	for _, x := range o {
 		x(&h)

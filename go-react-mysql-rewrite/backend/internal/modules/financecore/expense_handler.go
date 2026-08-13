@@ -28,6 +28,9 @@ func (h Handler) Register(m *http.ServeMux) {
 	if h.documents != nil {
 		h.registerDocuments(m)
 	}
+	if h.bank != nil || h.statisticsStore != nil {
+		h.registerBank(m)
+	}
 }
 func (h Handler) uid(r *http.Request) (int64, bool) {
 	if h.u == nil {
