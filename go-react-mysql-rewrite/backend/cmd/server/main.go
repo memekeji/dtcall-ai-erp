@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dtcall-rewrite/backend/internal/auth"
+	"dtcall-rewrite/backend/internal/modules/adminoffice"
 	"dtcall-rewrite/backend/internal/modules/aicore"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
 	"dtcall-rewrite/backend/internal/modules/approvalprocess"
@@ -444,6 +445,21 @@ func main() {
 			return session.AdminID, ok
 		}),
 	)
+	adminOfficeHandler := adminoffice.NewHandler(
+		adminoffice.NewMySQLStore(mysqlDB),
+		adminoffice.WithCurrentUser(func(request *http.Request) (int64, bool) {
+			session, ok := auth.SessionFromContext(request.Context())
+			return session.AdminID, ok
+		}),
+		adminoffice.WithIsAdmin(func(request *http.Request) bool {
+			session, ok := auth.SessionFromContext(request.Context())
+			if !ok {
+				return false
+			}
+			scope, err := dataScopeRepository.Get(request.Context(), session.AdminID)
+			return err == nil && scope.CanViewAll
+		}),
+	)
 	backupHandler := backupcore.NewHandler(backupcore.NewMySQLStore(mysqlDB), backupcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), backupcore.WithBackupDir(filepath.Join(cfg.MediaRoot, "backups")))
 	systemTaskHandler := systemtask.NewHandler(systemtask.NewMySQLStore(mysqlDB), systemtask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
@@ -494,6 +510,7 @@ func main() {
 			httpserver.WithOAScheduleHandler(oaScheduleHandler),
 			httpserver.WithOAMeetingHandler(oaMeetingHandler),
 			httpserver.WithOfficeHandler(officeHandler),
+			httpserver.WithAdminOfficeHandler(adminOfficeHandler),
 			httpserver.WithInventoryCategoryHandler(inventoryCategoryHandler),
 			httpserver.WithInventoryAccountingHandler(inventoryAccountingHandler),
 			httpserver.WithInventoryCostHandler(inventoryCostHandler),

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"dtcall-rewrite/backend/internal/modules"
+	"dtcall-rewrite/backend/internal/modules/adminoffice"
 	"dtcall-rewrite/backend/internal/modules/aicore"
 	"dtcall-rewrite/backend/internal/modules/approvalflow"
 	"dtcall-rewrite/backend/internal/modules/approvalprocess"
@@ -126,6 +127,7 @@ type routerOptions struct {
 	oaScheduleHandler                     *oaschedule.Handler
 	oaMeetingHandler                      *oameeting.Handler
 	officeHandler                         *officecore.Handler
+	adminOfficeHandler                    *adminoffice.Handler
 	inventoryCategoryHandler              *inventorycategory.Handler
 	inventoryAccountingHandler            *inventoryaccounting.Handler
 	inventoryCostHandler                  *inventorycost.Handler
@@ -284,6 +286,9 @@ func WithOAMeetingHandler(handler oameeting.Handler) RouterOption {
 }
 func WithOfficeHandler(handler officecore.Handler) RouterOption {
 	return func(options *routerOptions) { options.officeHandler = &handler }
+}
+func WithAdminOfficeHandler(handler adminoffice.Handler) RouterOption {
+	return func(options *routerOptions) { options.adminOfficeHandler = &handler }
 }
 func WithInventoryCategoryHandler(handler inventorycategory.Handler) RouterOption {
 	return func(options *routerOptions) { options.inventoryCategoryHandler = &handler }
@@ -579,6 +584,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.officeHandler != nil {
 		options.officeHandler.Register(mux)
+	}
+	if options.adminOfficeHandler != nil {
+		options.adminOfficeHandler.Register(mux)
 	}
 	if options.inventoryCategoryHandler != nil {
 		options.inventoryCategoryHandler.Register(mux)
