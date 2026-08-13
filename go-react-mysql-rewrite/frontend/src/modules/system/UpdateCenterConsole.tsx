@@ -1,0 +1,15 @@
+import { useEffect, useState } from "react";
+import { CircleAlert, Download, HeartPulse, History, RefreshCw, Upload } from "lucide-react";
+import { api } from "../../shared/api/client";
+
+type Info = { current_version: string; current_commit: string; current_branch: string; latest_version: string; update_available: boolean; release_notes: string; can_rollback: boolean; checked_at: string };
+
+export function UpdateCenterConsole() {
+  const [info, setInfo] = useState<Info | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const load = async () => { try { setError(""); const response = await api<{ success: boolean; data: Info }>("/system/version/info/"); if (!response.success) throw new Error("版本信息加载失败"); setInfo(response.data); } catch (cause) { setError(cause instanceof Error ? cause.message : "版本信息加载失败"); } };
+  useEffect(() => { void load(); }, []);
+  const action = async (path: string, label: string) => { try { setError(""); const result = await api<{ success: boolean; error?: string; message?: string }>(path, { method: "POST" }); if (!result.success) throw new Error(result.error || "操作未完成"); setNotice(result.message || `${label}已提交`); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : `${label}失败`); } };
+  return <div className="resource-page"><div className="resource-heading"><div><p className="eyebrow">系统运维</p><h1 className="page-title">版本更新中心</h1></div><button type="button" className="icon-button" title="刷新版本信息" onClick={() => void load()}><RefreshCw size={17} /></button></div>{notice ? <div className="notice" role="status">{notice}</div> : null}{error ? <div className="error-state" role="alert"><CircleAlert size={17} />{error}</div> : null}<section className="data-frame"><h2>版本状态</h2><div className="summary-strip"><span>当前版本 {info?.current_version || "-"}</span><span>最新版本 {info?.latest_version || "-"}</span><span>{info?.update_available ? "有可用更新" : "已是最新"}</span></div><table><tbody><tr><th>构建标识</th><td>{info?.current_commit || "-"}</td></tr><tr><th>构建分支</th><td>{info?.current_branch || "-"}</td></tr><tr><th>发行说明</th><td>{info?.release_notes || "暂无"}</td></tr></tbody></table></section><section className="data-frame"><h2>受管更新操作</h2><div className="table-actions"><button type="button" className="secondary-command" onClick={() => void action("/system/version/health/", "健康检查")}><HeartPulse size={16} />健康检查</button><button type="button" className="secondary-command" onClick={() => void action("/system/version/backup/", "更新前备份")}><Download size={16} />创建更新前备份</button><button type="button" className="primary-command" onClick={() => void action("/system/version/update/", "在线更新")}><RefreshCw size={16} />执行在线更新</button><button type="button" className="secondary-command" onClick={() => void action("/system/version/import-package/", "离线更新")}><Upload size={16} />导入离线更新包</button><button type="button" className="secondary-command" disabled={!info?.can_rollback} onClick={() => void action("/system/version/rollback/", "版本回滚")}><History size={16} />回滚上个版本</button></div></section></div>;
+}
