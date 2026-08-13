@@ -8,7 +8,12 @@ import (
 	"testing"
 )
 
-type fakeStore struct{ campaign Campaign }
+type fakeStore struct {
+	campaign     Campaign
+	created      CampaignInput
+	lastAction   string
+	lastActionID int64
+}
 
 func (f *fakeStore) Dashboard(context.Context) (Dashboard, error) {
 	return Dashboard{Campaigns: []Campaign{f.campaign}, Credentials: []Credential{}}, nil
@@ -28,10 +33,13 @@ func (f *fakeStore) TestSend(context.Context, int64, TestSendInput) (Credential,
 func (f *fakeStore) ListCampaigns(context.Context) ([]Campaign, error) {
 	return []Campaign{f.campaign}, nil
 }
-func (f *fakeStore) CreateCampaign(context.Context, CampaignInput, int64) (Campaign, error) {
+func (f *fakeStore) CreateCampaign(_ context.Context, input CampaignInput, _ int64) (Campaign, error) {
+	f.created = input
 	return Campaign{ID: 2, Status: CampaignDraft}, nil
 }
-func (f *fakeStore) Action(context.Context, int64, string, int64) (Campaign, error) {
+func (f *fakeStore) Action(_ context.Context, id int64, action string, _ int64) (Campaign, error) {
+	f.lastActionID = id
+	f.lastAction = action
 	f.campaign.Status = CampaignRunning
 	return f.campaign, nil
 }
@@ -89,5 +97,44 @@ func TestHandlerRedirectsLegacyMarketingPage(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/marketing/", nil))
 	if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != "/#marketing" {
 		t.Fatalf("unexpected redirect: %d %q", response.Code, response.Header().Get("Location"))
+	}
+}
+
+func TestHandlerRedirectsLegacyCRMPagesToReactWorkspaces(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}).Register(mux)
+	for path, target := range map[string]string{
+		"/customer/crm/workbench/":        "/#crm-commercial",
+		"/customer/crm/dashboard/":        "/#crm-commercial",
+		"/customer/crm/forecast/":         "/#crm-commercial",
+		"/customer/crm/customer-success/": "/#marketing",
+		"/customer/crm/campaigns/":        "/#marketing",
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusTemporaryRedirect || response.Header().Get("Location") != target {
+			t.Fatalf("%s: got %d %q, want redirect to %q", path, response.Code, response.Header().Get("Location"), target)
+		}
+	}
+}
+
+func TestHandlerMapsLegacyCampaignCommandsToMarketingLifecycle(t *testing.T) {
+	store := &fakeStore{campaign: Campaign{ID: 7, Status: CampaignDraft}}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 9, true })).Register(mux)
+	create := httptest.NewRecorder()
+	mux.ServeHTTP(create, httptest.NewRequest(http.MethodPost, "/customer/crm/campaigns/create/", strings.NewReader(`{"name":"新品","channel":"sms","content_template":"您好","objective":"触达"}`)))
+	if create.Code != http.StatusCreated || store.created.Steps[0].Channel != ChannelSMS || store.created.Steps[0].TemplateBody != "您好" {
+		t.Fatalf("legacy create not mapped: %d %#v", create.Code, store.created)
+	}
+	for path, action := range map[string]string{
+		"/customer/crm/campaigns/7/audience/": "validate",
+		"/customer/crm/campaigns/7/queue/":    "start",
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
+		if response.Code != http.StatusOK || store.lastActionID != 7 || store.lastAction != action {
+			t.Fatalf("%s: got %d action=%q id=%d", path, response.Code, store.lastAction, store.lastActionID)
+		}
 	}
 }
