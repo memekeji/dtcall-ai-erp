@@ -196,13 +196,17 @@ rsync -a --delete \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     --exclude '.git/' "$staging_dir/" "$project_root/"
 
-$python_bin manage.py migrate_idempotent --noinput
+# Repair the explicitly verified department schema drift before anything else.
+# This command never scans or changes migrations from other applications.
+$python_bin manage.py repair_department_schema
+$python_bin manage.py repair_department_schema --check
 $python_bin manage.py collectstatic --noinput
 $python_bin manage.py check --deploy
 
 department_migrations="$($python_bin manage.py showmigrations department --plan)"
 grep -Eq '\\[X\\].*0003_department_normalized_name_unique' <<<"$department_migrations" \\
     || fail "department migration 0003_department_normalized_name_unique is not applied"
+$python_bin manage.py repair_department_schema --check
 employee_migrations="$($python_bin manage.py showmigrations user --plan)"
 grep -Eq '\\[X\\].*0004_normalize_admin_legacy_timestamps' <<<"$employee_migrations" \\
     || fail "employee migration 0004_normalize_admin_legacy_timestamps is not applied"

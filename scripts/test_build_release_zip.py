@@ -39,12 +39,14 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
                 self.assertIn('bootstrap_update_agent.sh', scripts[name])
                 self.assertNotIn('import_release_package', scripts[name])
 
-    def test_generated_baota_update_script_applies_migrations_before_reload(self):
+    def test_generated_baota_update_script_repairs_department_schema_before_reload(self):
         scripts = shell_scripts()
 
         script = scripts['baota_update.sh']
 
-        self.assertIn('manage.py migrate_idempotent --noinput', script)
+        self.assertIn('manage.py repair_department_schema', script)
+        self.assertIn('manage.py repair_department_schema --check', script)
+        self.assertNotIn('manage.py migrate_idempotent --noinput', script)
         self.assertIn('manage.py collectstatic --noinput', script)
         self.assertIn('manage.py check --deploy', script)
         self.assertIn('kill -HUP', script)
