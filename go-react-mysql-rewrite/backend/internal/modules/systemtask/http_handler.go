@@ -24,10 +24,10 @@ func NewHandler(store Store, options ...Option) Handler {
 }
 
 func (h Handler) Register(mux *http.ServeMux) {
-	h.reg(mux, "GET /system/task/{$}", "user.view_system_task", h.list)
-	h.reg(mux, "POST /system/task/add/", "user.add_system_task", h.save)
-	h.reg(mux, "GET /system/task/{id}/", "user.view_system_task", h.detail)
-	mux.HandleFunc("GET /system/task/{id}/runs/", h.runs)
+	h.reg(mux, "GET /system/task/{$}", "system.view_systemtask", h.list)
+	h.reg(mux, "POST /system/task/add/", "system.add_systemtask", h.save)
+	h.reg(mux, "GET /system/task/{id}/", "system.view_systemtask", h.detail)
+	h.reg(mux, "GET /system/task/{id}/runs/", "system.view_systemtask", h.runs)
 	mux.HandleFunc("POST /system/task/{rest...}", h.action)
 }
 func (h Handler) reg(mux *http.ServeMux, pattern, permission string, next http.HandlerFunc) {
@@ -57,11 +57,11 @@ func (h Handler) action(w http.ResponseWriter, r *http.Request) {
 	r.SetPathValue("id", parts[0])
 	switch parts[1] {
 	case "edit":
-		h.authorized("user.change_system_task", h.save).ServeHTTP(w, r)
+		h.authorized("system.change_systemtask", h.save).ServeHTTP(w, r)
 	case "toggle":
-		h.authorized("user.change_system_task", h.toggle).ServeHTTP(w, r)
+		h.authorized("system.change_systemtask", h.toggle).ServeHTTP(w, r)
 	case "trigger":
-		h.authorized("user.run_system_task", h.trigger).ServeHTTP(w, r)
+		h.authorized("system.change_systemtask", h.trigger).ServeHTTP(w, r)
 	default:
 		http.NotFound(w, r)
 	}

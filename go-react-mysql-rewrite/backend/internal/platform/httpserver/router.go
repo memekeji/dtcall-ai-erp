@@ -83,6 +83,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/supplychaincore"
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/systemtask"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/updatecore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
@@ -179,6 +180,7 @@ type routerOptions struct {
 	systemConfigHandler                   *systemconfig.Handler
 	serviceConfigHandler                  *serviceconfig.Handler
 	backupHandler                         *backupcore.Handler
+	systemTaskHandler                     *systemtask.Handler
 	storageConfigHandler                  *storageconfig.Handler
 	updateHandler                         *updatecore.Handler
 	workRecordHandler                     *workrecord.Handler
@@ -444,6 +446,9 @@ func WithServiceConfigHandler(handler serviceconfig.Handler) RouterOption {
 }
 func WithBackupHandler(handler backupcore.Handler) RouterOption {
 	return func(options *routerOptions) { options.backupHandler = &handler }
+}
+func WithSystemTaskHandler(handler systemtask.Handler) RouterOption {
+	return func(options *routerOptions) { options.systemTaskHandler = &handler }
 }
 func WithStorageConfigHandler(handler storageconfig.Handler) RouterOption {
 	return func(o *routerOptions) { o.storageConfigHandler = &handler }
@@ -736,6 +741,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.backupHandler != nil {
 		options.backupHandler.Register(mux)
+	}
+	if options.systemTaskHandler != nil {
+		options.systemTaskHandler.Register(mux)
 	}
 	if options.storageConfigHandler != nil {
 		options.storageConfigHandler.Register(mux)

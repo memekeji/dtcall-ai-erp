@@ -90,6 +90,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/supplychaincore"
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
+	"dtcall-rewrite/backend/internal/modules/systemtask"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/updatecore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
@@ -444,6 +445,7 @@ func main() {
 		}),
 	)
 	backupHandler := backupcore.NewHandler(backupcore.NewMySQLStore(mysqlDB), backupcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), backupcore.WithBackupDir(filepath.Join(cfg.MediaRoot, "backups")))
+	systemTaskHandler := systemtask.NewHandler(systemtask.NewMySQLStore(mysqlDB), systemtask.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
 	updateHandler := updatecore.NewHandler(updatecore.NewRuntimeStore())
 
@@ -548,6 +550,7 @@ func main() {
 			httpserver.WithSystemConfigHandler(systemConfigHandler),
 			httpserver.WithServiceConfigHandler(serviceConfigHandler),
 			httpserver.WithBackupHandler(backupHandler),
+			httpserver.WithSystemTaskHandler(systemTaskHandler),
 			httpserver.WithStorageConfigHandler(storageConfigHandler),
 			httpserver.WithUpdateHandler(updateHandler),
 		),

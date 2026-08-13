@@ -17,6 +17,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personalcontact"
 	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
+	"dtcall-rewrite/backend/internal/modules/systemtask"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
 	"dtcall-rewrite/backend/internal/modules/updatecore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
@@ -279,6 +280,36 @@ func TestRouterMountsUpdateHandler(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected update info route, got %d", response.Code)
 	}
+}
+
+func TestRouterMountsSystemTaskHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithSystemTaskHandler(systemtask.NewHandler(systemTaskStore{})))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/system/task/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected system task route to be mounted, got %d", response.Code)
+	}
+}
+
+type systemTaskStore struct{}
+
+func (systemTaskStore) List(context.Context, systemtask.Query) (systemtask.Page, error) {
+	return systemtask.Page{Items: []systemtask.Task{}}, nil
+}
+func (systemTaskStore) Get(context.Context, int64) (systemtask.Task, error) {
+	return systemtask.Task{}, nil
+}
+func (systemTaskStore) Save(context.Context, systemtask.Task) (systemtask.Task, error) {
+	return systemtask.Task{}, nil
+}
+func (systemTaskStore) Toggle(context.Context, int64) (systemtask.Task, error) {
+	return systemtask.Task{}, nil
+}
+func (systemTaskStore) Trigger(context.Context, int64, time.Time) (systemtask.Run, error) {
+	return systemtask.Run{}, nil
+}
+func (systemTaskStore) ListRuns(context.Context, int64) ([]systemtask.Run, error) {
+	return []systemtask.Run{}, nil
 }
 
 type updateStore struct{}

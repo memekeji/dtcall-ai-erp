@@ -16,6 +16,13 @@ type memoryStore struct {
 	runs  []Run
 }
 
+type recordingAuthorizer struct{ permissions []string }
+
+func (a *recordingAuthorizer) Require(permission string, next http.Handler) http.Handler {
+	a.permissions = append(a.permissions, permission)
+	return next
+}
+
 func (s *memoryStore) List(_ context.Context, query Query) (Page, error) {
 	items := make([]Task, 0, len(s.items))
 	for _, item := range s.items {
@@ -172,5 +179,19 @@ func TestHandlerRejectsIncompleteTask(t *testing.T) {
 	w := request(t, mux, http.MethodPost, "/system/task/add/", url.Values{"name": {"缺少计划"}})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandlerUsesDjangoSystemTaskPermissions(t *testing.T) {
+	auth := &recordingAuthorizer{}
+	mux := http.NewServeMux()
+	NewHandler(&memoryStore{items: []Task{{ID: 1, Name: "同步", Command: "sync", CronExpression: "* * * * *", Status: "inactive"}}}, WithAuthorizer(auth)).Register(mux)
+	request(t, mux, http.MethodPost, "/system/task/1/edit/", url.Values{"name": {"同步"}, "command": {"sync"}, "cron_expression": {"* * * * *"}, "status": {"inactive"}})
+	request(t, mux, http.MethodPost, "/system/task/1/toggle/", nil)
+	got := strings.Join(auth.permissions, ",")
+	for _, want := range []string{"system.view_systemtask", "system.add_systemtask", "system.change_systemtask"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing permission %q in %q", want, got)
+		}
 	}
 }
