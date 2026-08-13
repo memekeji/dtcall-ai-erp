@@ -98,6 +98,19 @@ func (h Handler) legacyRouter(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(path, "api/") {
 		api := h.requireUser
 		switch {
+		case r.Method == http.MethodPost && path == "position/create/":
+			api(h.createPosition)(w, r)
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "position/") && strings.HasSuffix(path, "/update/"):
+			if setLegacyID(r, path, "position", "/update/") {
+				api(h.updatePosition)(w, r)
+			} else {
+				fail(w, "岗位参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && path == "screening/batch-approve/":
+			api(h.review)(w, r)
+			return
 		case r.Method == http.MethodPost && strings.HasPrefix(path, "screening/") && strings.HasSuffix(path, "/approve/"):
 			api(h.legacyReview("approve"))(w, r)
 			return
@@ -107,12 +120,97 @@ func (h Handler) legacyRouter(w http.ResponseWriter, r *http.Request) {
 		case r.Method == http.MethodPost && strings.HasPrefix(path, "pipeline/") && strings.HasSuffix(path, "/advance/"):
 			api(h.legacyAdvance)(w, r)
 			return
+		case r.Method == http.MethodPost && path == "exam/create/", r.Method == http.MethodPost && path == "exam/create-drawer/":
+			api(h.createExam)(w, r)
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "exam/") && strings.HasSuffix(path, "/edit/"):
+			if setLegacyID(r, path, "exam", "/edit/") {
+				api(h.updateExam)(w, r)
+			} else {
+				fail(w, "考核参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "exam-result/") && strings.HasSuffix(path, "/review/"):
+			if setLegacyID(r, path, "exam-result", "/review/") {
+				api(h.reviewExam)(w, r)
+			} else {
+				fail(w, "考核审批参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "onboarding/") && strings.HasSuffix(path, "/manage/"):
+			if setLegacyID(r, path, "onboarding", "/manage/") {
+				api(h.saveOnboarding)(w, r)
+			} else {
+				fail(w, "入职参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && path == "config/update/":
+			api(h.updatePipelineConfig)(w, r)
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "exam/question/") && strings.HasSuffix(path, "/update/"):
+			if setLegacyID(r, path, "exam/question", "/update/") {
+				api(h.updateQuestion)(w, r)
+			} else {
+				fail(w, "题目参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "exam/question/") && strings.HasSuffix(path, "/delete/"):
+			if setLegacyID(r, path, "exam/question", "/delete/") {
+				api(h.deleteQuestion)(w, r)
+			} else {
+				fail(w, "题目参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "question-bank/") && strings.HasSuffix(path, "/edit/"):
+			if setLegacyID(r, path, "question-bank", "/edit/") {
+				api(h.updateQuestionBank)(w, r)
+			} else {
+				fail(w, "题库参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "question-bank/") && strings.HasSuffix(path, "/delete/"):
+			if setLegacyID(r, path, "question-bank", "/delete/") {
+				api(h.deleteQuestionBank)(w, r)
+			} else {
+				fail(w, "题库参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && path == "question-bank/create/":
+			api(h.createQuestionBank)(w, r)
+			return
+		case r.Method == http.MethodPost && path == "auto-rule/create/":
+			api(h.createAutoRule)(w, r)
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "auto-rule/") && strings.HasSuffix(path, "/edit/"):
+			if setLegacyID(r, path, "auto-rule", "/edit/") {
+				api(h.updateAutoRule)(w, r)
+			} else {
+				fail(w, "自动组卷规则参数无效")
+			}
+			return
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "auto-generate/") && strings.HasSuffix(path, "/execute/"):
+			if setLegacyID(r, path, "auto-generate", "/execute/") {
+				api(h.executeAutoRule)(w, r)
+			} else {
+				fail(w, "组卷参数无效")
+			}
+			return
 		case r.Method == http.MethodGet:
 			http.Redirect(w, r, "/#hrbp", http.StatusTemporaryRedirect)
 			return
 		}
 	}
 	http.NotFound(w, r)
+}
+
+func setLegacyID(r *http.Request, path, prefix, suffix string) bool {
+	value := strings.TrimPrefix(strings.TrimSuffix(path, suffix), prefix+"/")
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id < 1 {
+		return false
+	}
+	r.SetPathValue("id", strconv.FormatInt(id, 10))
+	return true
 }
 
 func (h Handler) legacyReview(action string) http.HandlerFunc {
