@@ -664,6 +664,8 @@ func (h Handler) apiGet(w http.ResponseWriter, r *http.Request) {
 		h.stats(w, r)
 	case len(parts) == 3 && parts[0] == "ai" && parts[1] == "risk-prediction":
 		h.riskPrediction(w, r)
+	case len(parts) == 3 && parts[0] == "ai" && parts[1] == "progress-analysis":
+		h.riskPrediction(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -688,7 +690,15 @@ func (h Handler) stats(w http.ResponseWriter, r *http.Request) {
 }
 func (h Handler) riskPrediction(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.user(r)
-	projectID, err := strconv.ParseInt(strings.TrimPrefix(strings.Trim(r.URL.Path, "/"), "project/api/ai/risk-prediction/"), 10, 64)
+	path := strings.TrimPrefix(strings.Trim(r.URL.Path, "/"), "project/api/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	var projectID int64
+	var err error
+	if len(parts) == 3 && parts[0] == "ai" && (parts[1] == "risk-prediction" || parts[1] == "progress-analysis") {
+		projectID, err = strconv.ParseInt(parts[2], 10, 64)
+	} else {
+		err = fmt.Errorf("invalid project risk path")
+	}
 	if !ok {
 		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
 		return

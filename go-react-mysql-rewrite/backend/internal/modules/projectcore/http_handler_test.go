@@ -195,6 +195,18 @@ func TestProjectRiskPredictionPersistsAndReturnsSnapshot(t *testing.T) {
 	}
 }
 
+func TestLegacyProjectProgressAnalysisForwardsToRiskPrediction(t *testing.T) {
+	store := &fakeStore{}
+	mux := http.NewServeMux()
+	NewHandler(store, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/project/api/ai/progress-analysis/4/", nil))
+	if response.Code != http.StatusOK || store.userID != 8 || !strings.Contains(response.Body.String(), `"risk_level":"medium"`) {
+		t.Fatalf("legacy progress analysis response=%d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestProjectStatsActionReturnsProjectAggregates(t *testing.T) {
 	store := &fakeStore{}
 	mux := http.NewServeMux()
