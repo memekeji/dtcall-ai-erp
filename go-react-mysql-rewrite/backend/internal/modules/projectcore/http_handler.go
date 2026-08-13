@@ -35,6 +35,10 @@ func (h Handler) Register(mux *http.ServeMux) {
 	h.handle(mux, "DELETE /api/project/comments/{id}/", "project.change_project", h.deleteComment)
 	h.handle(mux, "GET /project/", "project.view_project", h.read)
 	h.handle(mux, "GET /project/detail/{id}/", "project.view_project", h.detail)
+	h.handle(mux, "GET /project/ai/progress-analysis/", "project.view_project", h.riskWorkbench)
+	h.handle(mux, "GET /project/ai/progress-analysis/{id}/", "project.view_project", h.riskWorkbench)
+	h.handle(mux, "GET /project/ai/risk-prediction/", "project.view_project", h.riskWorkbench)
+	h.handle(mux, "GET /project/ai/risk-prediction/{id}/", "project.view_project", h.riskWorkbench)
 	h.handle(mux, "GET /project/api/{path...}", "project.view_project", h.apiGet)
 	h.handle(mux, "POST /project/api/{path...}", "project.change_project", h.apiPost)
 	h.handle(mux, "PUT /project/api/{path...}", "project.change_project", h.apiPut)
@@ -642,6 +646,20 @@ func (h Handler) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out(w, map[string]any{"code": 0, "msg": "success", "data": map[string]any{"project": item, "members": members}})
+}
+
+func (h Handler) riskWorkbench(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.user(r); !ok {
+		out(w, map[string]any{"code": 401, "msg": "登录已过期"})
+		return
+	}
+	location := "/#projects"
+	if id := r.PathValue("id"); id != "" {
+		if projectID, err := strconv.ParseInt(id, 10, 64); err == nil && projectID > 0 {
+			location += "?project_id=" + strconv.FormatInt(projectID, 10)
+		}
+	}
+	http.Redirect(w, r, location, http.StatusFound)
 }
 
 func apiPathParts(r *http.Request) []string {

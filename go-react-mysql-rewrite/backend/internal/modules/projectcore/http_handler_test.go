@@ -207,6 +207,23 @@ func TestLegacyProjectProgressAnalysisForwardsToRiskPrediction(t *testing.T) {
 	}
 }
 
+func TestProjectRiskPredictionLegacyPagesRedirectToReactWorkbench(t *testing.T) {
+	mux := http.NewServeMux()
+	NewHandler(&fakeStore{}, WithCurrentUser(func(*http.Request) (int64, bool) { return 8, true })).Register(mux)
+	for _, route := range []struct{ path, location string }{
+		{"/project/ai/progress-analysis/", "/#projects"},
+		{"/project/ai/progress-analysis/4/", "/#projects?project_id=4"},
+		{"/project/ai/risk-prediction/", "/#projects"},
+		{"/project/ai/risk-prediction/4/", "/#projects?project_id=4"},
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, route.path, nil))
+		if response.Code != http.StatusFound || response.Header().Get("Location") != route.location {
+			t.Fatalf("%s: %d %q", route.path, response.Code, response.Header().Get("Location"))
+		}
+	}
+}
+
 func TestProjectStatsActionReturnsProjectAggregates(t *testing.T) {
 	store := &fakeStore{}
 	mux := http.NewServeMux()
