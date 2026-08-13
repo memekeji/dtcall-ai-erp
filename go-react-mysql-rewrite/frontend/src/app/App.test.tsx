@@ -87,6 +87,7 @@ describe("App", () => {
     ["#marketing", "营销工作台"],
     ["#update-center", "版本更新中心"],
     ["#system-tasks", "定时任务"],
+    ["#admin-office", "行政办公"],
     ["#oa-schedules", "工作日程"],
     ["#inventory-categories", "库存类别"],
     ["#inventory-warehouses", "仓库管理"],
