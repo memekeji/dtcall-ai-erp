@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"dtcall-rewrite/backend/internal/modules/adminoffice"
 	"dtcall-rewrite/backend/internal/modules/crmleads"
 	"dtcall-rewrite/backend/internal/modules/inventoryaccounting"
 	"dtcall-rewrite/backend/internal/modules/inventorycost"
@@ -289,6 +290,72 @@ func TestRouterMountsSystemTaskHandler(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected system task route to be mounted, got %d", response.Code)
 	}
+}
+
+func TestRouterMountsAdminOfficeHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithAdminOfficeHandler(adminoffice.NewHandler(adminOfficeStore{}, adminoffice.WithCurrentUser(func(*http.Request) (int64, bool) { return 1, true }))))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/system/admin_office/meeting_room/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected admin-office route to be mounted, got %d", response.Code)
+	}
+}
+
+type adminOfficeStore struct{}
+
+func (adminOfficeStore) ListRooms(context.Context) ([]adminoffice.Room, error) {
+	return []adminoffice.Room{}, nil
+}
+func (adminOfficeStore) SaveRoom(context.Context, adminoffice.Room) (adminoffice.Room, error) {
+	return adminoffice.Room{}, nil
+}
+func (adminOfficeStore) DeleteRoom(context.Context, int64) error { return nil }
+func (adminOfficeStore) ListReservations(context.Context, int64, bool) ([]adminoffice.Reservation, error) {
+	return []adminoffice.Reservation{}, nil
+}
+func (adminOfficeStore) SaveReservation(context.Context, int64, adminoffice.ReservationInput) (adminoffice.Reservation, error) {
+	return adminoffice.Reservation{}, nil
+}
+func (adminOfficeStore) DeleteReservation(context.Context, int64, int64, bool) error { return nil }
+func (adminOfficeStore) DecideReservation(context.Context, int64, int64, string) (adminoffice.Reservation, error) {
+	return adminoffice.Reservation{}, nil
+}
+func (adminOfficeStore) ListSeals(context.Context) ([]adminoffice.Seal, error) {
+	return []adminoffice.Seal{}, nil
+}
+func (adminOfficeStore) SaveSeal(context.Context, adminoffice.Seal) (adminoffice.Seal, error) {
+	return adminoffice.Seal{}, nil
+}
+func (adminOfficeStore) DeleteSeal(context.Context, int64) error { return nil }
+func (adminOfficeStore) ListSealApplications(context.Context, int64, bool) ([]adminoffice.SealApplication, error) {
+	return []adminoffice.SealApplication{}, nil
+}
+func (adminOfficeStore) SaveSealApplication(context.Context, int64, adminoffice.SealApplicationInput) (adminoffice.SealApplication, error) {
+	return adminoffice.SealApplication{}, nil
+}
+func (adminOfficeStore) DeleteSealApplication(context.Context, int64, int64, bool) error { return nil }
+func (adminOfficeStore) DecideSealApplication(context.Context, int64, int64, string, string) (adminoffice.SealApplication, error) {
+	return adminoffice.SealApplication{}, nil
+}
+func (adminOfficeStore) ListCategories(context.Context) ([]adminoffice.DocumentCategory, error) {
+	return []adminoffice.DocumentCategory{}, nil
+}
+func (adminOfficeStore) SaveCategory(context.Context, adminoffice.DocumentCategory) (adminoffice.DocumentCategory, error) {
+	return adminoffice.DocumentCategory{}, nil
+}
+func (adminOfficeStore) DeleteCategory(context.Context, int64) error { return nil }
+func (adminOfficeStore) ListDocuments(context.Context, int64, bool) ([]adminoffice.Document, error) {
+	return []adminoffice.Document{}, nil
+}
+func (adminOfficeStore) GetDocument(context.Context, int64, int64, bool) (adminoffice.Document, error) {
+	return adminoffice.Document{}, nil
+}
+func (adminOfficeStore) SaveDocument(context.Context, int64, adminoffice.DocumentInput) (adminoffice.Document, error) {
+	return adminoffice.Document{}, nil
+}
+func (adminOfficeStore) DeleteDocument(context.Context, int64, int64, bool) error { return nil }
+func (adminOfficeStore) DecideDocument(context.Context, int64, int64, string, string) (adminoffice.Document, error) {
+	return adminoffice.Document{}, nil
 }
 
 type systemTaskStore struct{}
