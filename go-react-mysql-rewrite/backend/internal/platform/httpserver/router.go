@@ -84,6 +84,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
+	"dtcall-rewrite/backend/internal/modules/updatecore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 )
@@ -179,6 +180,7 @@ type routerOptions struct {
 	serviceConfigHandler                  *serviceconfig.Handler
 	backupHandler                         *backupcore.Handler
 	storageConfigHandler                  *storageconfig.Handler
+	updateHandler                         *updatecore.Handler
 	workRecordHandler                     *workrecord.Handler
 	workReportHandler                     *workreport.Handler
 }
@@ -445,6 +447,9 @@ func WithBackupHandler(handler backupcore.Handler) RouterOption {
 }
 func WithStorageConfigHandler(handler storageconfig.Handler) RouterOption {
 	return func(o *routerOptions) { o.storageConfigHandler = &handler }
+}
+func WithUpdateHandler(handler updatecore.Handler) RouterOption {
+	return func(o *routerOptions) { o.updateHandler = &handler }
 }
 func WithWorkRecordHandler(handler workrecord.Handler) RouterOption {
 	return func(options *routerOptions) { options.workRecordHandler = &handler }
@@ -734,6 +739,9 @@ func NewRouter(cfg RuntimeConfig, opts ...RouterOption) http.Handler {
 	}
 	if options.storageConfigHandler != nil {
 		options.storageConfigHandler.Register(mux)
+	}
+	if options.updateHandler != nil {
+		options.updateHandler.Register(mux)
 	}
 	if options.workRecordHandler != nil {
 		options.workRecordHandler.Register(mux)

@@ -18,6 +18,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/personaldashboard"
 	"dtcall-rewrite/backend/internal/modules/personalnotice"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
+	"dtcall-rewrite/backend/internal/modules/updatecore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 )
@@ -269,6 +270,25 @@ func TestRouterMountsInventoryAccountingHandler(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected accounting profile route to be mounted, got %d", response.Code)
 	}
+}
+
+func TestRouterMountsUpdateHandler(t *testing.T) {
+	router := NewRouter(testConfig{}, WithUpdateHandler(updatecore.NewHandler(updateStore{})))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/system/version/info/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected update info route, got %d", response.Code)
+	}
+}
+
+type updateStore struct{}
+
+func (updateStore) Info(context.Context) (updatecore.Info, error) { return updatecore.Info{}, nil }
+func (updateStore) Health(context.Context) (updatecore.Health, error) {
+	return updatecore.Health{}, nil
+}
+func (updateStore) Act(context.Context, string, updatecore.ActionInput) (updatecore.ActionResult, error) {
+	return updatecore.ActionResult{Success: true}, nil
 }
 
 type accountingStore struct{}

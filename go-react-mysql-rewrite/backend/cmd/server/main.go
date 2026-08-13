@@ -91,6 +91,7 @@ import (
 	"dtcall-rewrite/backend/internal/modules/supplyforecast"
 	"dtcall-rewrite/backend/internal/modules/systemconfig"
 	"dtcall-rewrite/backend/internal/modules/taskcore"
+	"dtcall-rewrite/backend/internal/modules/updatecore"
 	"dtcall-rewrite/backend/internal/modules/workrecord"
 	"dtcall-rewrite/backend/internal/modules/workreport"
 	"dtcall-rewrite/backend/internal/platform/config"
@@ -444,6 +445,7 @@ func main() {
 	)
 	backupHandler := backupcore.NewHandler(backupcore.NewMySQLStore(mysqlDB), backupcore.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)), backupcore.WithBackupDir(filepath.Join(cfg.MediaRoot, "backups")))
 	storageConfigHandler := storageconfig.NewHandler(storageconfig.NewMySQLStore(mysqlDB), storageconfig.WithAuthorizer(auth.NewPermissionAuthorizer(sessionReader, permissionRepository)))
+	updateHandler := updatecore.NewHandler(updatecore.NewRuntimeStore())
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr(),
@@ -547,6 +549,7 @@ func main() {
 			httpserver.WithServiceConfigHandler(serviceConfigHandler),
 			httpserver.WithBackupHandler(backupHandler),
 			httpserver.WithStorageConfigHandler(storageConfigHandler),
+			httpserver.WithUpdateHandler(updateHandler),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
