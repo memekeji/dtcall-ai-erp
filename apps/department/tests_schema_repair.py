@@ -2,12 +2,14 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from django.test import SimpleTestCase
+from unittest.mock import patch
 
 from apps.department.schema_repair import (
     DepartmentSchemaRepairError,
     inspect_department_schema,
     repair_department_schema,
 )
+from apps.system.management.commands.repair_department_schema import Command
 
 
 def make_model():
@@ -74,3 +76,18 @@ class DepartmentSchemaRepairTests(SimpleTestCase):
 
         with self.assertRaises(DepartmentSchemaRepairError):
             repair_department_schema(connection, model=make_model())
+
+    @patch("apps.system.management.commands.repair_department_schema.repair_department_schema")
+    @patch("apps.system.management.commands.repair_department_schema.MigrationRecorder")
+    def test_command_records_only_the_verified_department_migration(
+        self, recorder_class, repair
+    ):
+        repair.return_value = SimpleNamespace(complete=True, column_present=True, constraint_present=True)
+        recorder = recorder_class.return_value
+        recorder.applied_migrations.return_value = set()
+
+        Command().handle(database="default", check=False, record_migration=True)
+
+        recorder.record_applied.assert_called_once_with(
+            "department", "0003_department_normalized_name_unique"
+        )

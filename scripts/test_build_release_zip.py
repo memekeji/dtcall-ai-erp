@@ -45,6 +45,9 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         script = scripts['baota_update.sh']
 
         self.assertIn('manage.py repair_department_schema', script)
+        self.assertIn(
+            'manage.py repair_department_schema --record-migration', script
+        )
         self.assertIn('manage.py repair_department_schema --check', script)
         self.assertNotIn('manage.py migrate_idempotent --noinput', script)
         self.assertIn('manage.py collectstatic --noinput', script)

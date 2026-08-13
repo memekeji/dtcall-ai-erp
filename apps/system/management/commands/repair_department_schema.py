@@ -2,6 +2,7 @@
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
+from django.db.migrations.recorder import MigrationRecorder
 
 from apps.department.schema_repair import (
     DepartmentSchemaRepairError,
@@ -16,6 +17,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--database", default="default")
         parser.add_argument("--check", action="store_true")
+        parser.add_argument("--record-migration", action="store_true")
 
     def handle(self, *args, **options):
         connection = connections[options["database"]]
@@ -30,6 +32,15 @@ class Command(BaseCommand):
             status = repair_department_schema(connection)
         except DepartmentSchemaRepairError as exc:
             raise CommandError(str(exc)) from exc
+
+        if options["record_migration"]:
+            recorder = MigrationRecorder(connection)
+            if ("department", "0003_department_normalized_name_unique") not in (
+                recorder.applied_migrations()
+            ):
+                recorder.record_applied(
+                    "department", "0003_department_normalized_name_unique"
+                )
 
         self.stdout.write(
             self.style.SUCCESS(

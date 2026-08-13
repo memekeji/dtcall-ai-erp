@@ -198,7 +198,7 @@ rsync -a --delete \\
 
 # Repair the explicitly verified department schema drift before anything else.
 # This command never scans or changes migrations from other applications.
-$python_bin manage.py repair_department_schema
+$python_bin manage.py repair_department_schema --record-migration
 $python_bin manage.py repair_department_schema --check
 $python_bin manage.py collectstatic --noinput
 $python_bin manage.py check --deploy
