@@ -205,4 +205,134 @@ func (s MySQLStore) QuoteAction(ctx context.Context, id int64, action string, ve
 	return q, Conversion{orderID, contractID, fmt.Sprintf("SO-%d", orderID), fmt.Sprintf("CT-%d", contractID)}, nil
 }
 
+func (s MySQLStore) ActivityTaskCenter(ctx context.Context, filter TaskFilter) (ActivityTaskCenter, error) {
+	center := ActivityTaskCenter{}
+	where, args := "", []any{}
+	if filter.Status != "" {
+		where, args = " AND status=?", append(args, filter.Status)
+	}
+	if filter.Overdue {
+		where += " AND status IN ('pending','in_progress') AND due_at < NOW(6)"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,title,description,status,priority,due_at,completed_at,result,customer_id,opportunity_id
+		FROM crm_sales_task WHERE deleted_at IS NULL`+where+` ORDER BY due_at IS NULL,due_at,id LIMIT 100`, args...)
+	if err != nil {
+		return center, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item SalesTask
+		if err = rows.Scan(&item.ID, &item.Title, &item.Description, &item.Status, &item.Priority, &item.DueAt, &item.CompletedAt, &item.Result, &item.CustomerID, &item.OpportunityID); err != nil {
+			return center, err
+		}
+		center.Tasks = append(center.Tasks, item)
+	}
+	if err = rows.Err(); err != nil {
+		return center, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT id,activity_type,subject,content,occurred_at,duration_minutes,customer_id,opportunity_id
+		FROM crm_sales_activity WHERE deleted_at IS NULL ORDER BY occurred_at DESC,id DESC LIMIT 100`)
+	if err != nil {
+		return center, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item SalesActivity
+		if err = rows.Scan(&item.ID, &item.ActivityType, &item.Subject, &item.Content, &item.OccurredAt, &item.DurationMinutes, &item.CustomerID, &item.OpportunityID); err != nil {
+			return center, err
+		}
+		center.Activities = append(center.Activities, item)
+	}
+	if err = rows.Err(); err != nil {
+		return center, err
+	}
+	center.Opportunities, err = s.ListOpportunities(ctx)
+	if len(center.Opportunities) > 100 {
+		center.Opportunities = center.Opportunities[:100]
+	}
+	return center, err
+}
+
+func (s MySQLStore) CreateActivity(ctx context.Context, in ActivityInput) (SalesActivity, error) {
+	if err := ValidateActivityInput(in); err != nil {
+		return SalesActivity{}, err
+	}
+	occurredAt, err := parseOptionalTime(in.OccurredAt)
+	if err != nil {
+		return SalesActivity{}, err
+	}
+	if occurredAt == nil {
+		now := time.Now()
+		occurredAt = &now
+	}
+	var customerID int64
+	if err = s.db.QueryRowContext(ctx, "SELECT customer_id FROM crm_opportunity WHERE id=?", in.OpportunityID).Scan(&customerID); err != nil {
+		return SalesActivity{}, err
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO crm_sales_activity(activity_type,subject,content,occurred_at,duration_minutes,customer_id,opportunity_id)
+		VALUES(?,?,?,?,?,?,?)`, in.ActivityType, in.Subject, in.Content, occurredAt, in.DurationMinutes, customerID, in.OpportunityID)
+	if err != nil {
+		return SalesActivity{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return SalesActivity{}, err
+	}
+	return SalesActivity{ID: id, ActivityType: in.ActivityType, Subject: in.Subject, Content: in.Content, OccurredAt: *occurredAt, DurationMinutes: in.DurationMinutes, CustomerID: customerID, OpportunityID: in.OpportunityID}, nil
+}
+
+func (s MySQLStore) CreateTask(ctx context.Context, in TaskInput) (SalesTask, error) {
+	if in.Priority == "" {
+		in.Priority = "normal"
+	}
+	if err := ValidateTaskInput(in); err != nil {
+		return SalesTask{}, err
+	}
+	dueAt, err := parseOptionalTime(in.DueAt)
+	if err != nil {
+		return SalesTask{}, err
+	}
+	var customerID int64
+	if err = s.db.QueryRowContext(ctx, "SELECT customer_id FROM crm_opportunity WHERE id=?", in.OpportunityID).Scan(&customerID); err != nil {
+		return SalesTask{}, err
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO crm_sales_task(title,description,priority,due_at,customer_id,opportunity_id)
+		VALUES(?,?,?,?,?,?)`, in.Title, in.Description, in.Priority, dueAt, customerID, in.OpportunityID)
+	if err != nil {
+		return SalesTask{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return SalesTask{}, err
+	}
+	return SalesTask{ID: id, Title: in.Title, Description: in.Description, Status: TaskPending, Priority: in.Priority, DueAt: dueAt, CustomerID: customerID, OpportunityID: in.OpportunityID}, nil
+}
+
+func (s MySQLStore) CompleteTask(ctx context.Context, id int64, result string) (SalesTask, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return SalesTask{}, err
+	}
+	defer tx.Rollback()
+	var task SalesTask
+	if err = tx.QueryRowContext(ctx, `SELECT id,title,description,status,priority,due_at,completed_at,result,customer_id,opportunity_id
+		FROM crm_sales_task WHERE id=? AND deleted_at IS NULL FOR UPDATE`, id).Scan(&task.ID, &task.Title, &task.Description, &task.Status, &task.Priority, &task.DueAt, &task.CompletedAt, &task.Result, &task.CustomerID, &task.OpportunityID); err != nil {
+		return SalesTask{}, err
+	}
+	if task.Status == TaskCancelled {
+		return SalesTask{}, errors.New("已取消任务不能完成")
+	}
+	if task.Status != TaskCompleted {
+		now := time.Now()
+		if _, err = tx.ExecContext(ctx, "UPDATE crm_sales_task SET status=?,completed_at=?,result=?,updated_at=NOW(6) WHERE id=?", TaskCompleted, now, result, id); err != nil {
+			return SalesTask{}, err
+		}
+		task.Status, task.CompletedAt, task.Result = TaskCompleted, &now, result
+	}
+	if err = tx.Commit(); err != nil {
+		return SalesTask{}, err
+	}
+	return task, nil
+}
+
 var _ Store = MySQLStore{}

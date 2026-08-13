@@ -20,17 +20,99 @@ type Store interface {
 	CreateQuote(context.Context, QuoteInput) (Quote, error)
 	SaveQuoteLine(context.Context, int64, QuoteLineInput) (QuoteLine, error)
 	QuoteAction(context.Context, int64, string, int64, string) (Quote, Conversion, error)
+	ActivityTaskCenter(context.Context, TaskFilter) (ActivityTaskCenter, error)
+	CreateActivity(context.Context, ActivityInput) (SalesActivity, error)
+	CreateTask(context.Context, TaskInput) (SalesTask, error)
+	CompleteTask(context.Context, int64, string) (SalesTask, error)
 }
 type Handler struct{ store Store }
 
 func NewHandler(store Store) Handler { return Handler{store} }
 func (h Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /customer/crm/activities-tasks/", h.activityTaskCenter)
+	mux.HandleFunc("POST /customer/crm/activities/", h.createActivity)
+	mux.HandleFunc("POST /customer/crm/tasks/", h.createTask)
+	mux.HandleFunc("POST /customer/crm/tasks/{id}/complete/", h.completeTask)
 	mux.HandleFunc("/customer/crm/opportunities/", h.opportunityRoutes)
 	mux.HandleFunc("/customer/crm/quotes/", h.quoteRoutes)
 }
 func (h Handler) activityTaskCenter(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/#crm-commercial", http.StatusTemporaryRedirect)
+	filter := TaskFilter{Status: strings.TrimSpace(r.URL.Query().Get("status")), Overdue: r.URL.Query().Get("overdue") == "1"}
+	if filter.Status != "" && !contains(taskStatuses(), filter.Status) {
+		fail(w, "任务状态无效")
+		return
+	}
+	center, err := h.store.ActivityTaskCenter(r.Context(), filter)
+	if err != nil {
+		fail(w, err.Error())
+		return
+	}
+	center.TaskStatuses, center.ActivityTypes = taskStatuses(), activityTypeList()
+	respond(w, center, nil)
+}
+func (h Handler) createActivity(w http.ResponseWriter, r *http.Request) {
+	var input ActivityInput
+	if err := decode(r, &input); err != nil {
+		fail(w, "活动数据格式不正确")
+		return
+	}
+	input.Subject, input.ActivityType = strings.TrimSpace(input.Subject), strings.TrimSpace(input.ActivityType)
+	if err := ValidateActivityInput(input); err != nil {
+		fail(w, err.Error())
+		return
+	}
+	if _, err := parseOptionalTime(input.OccurredAt); err != nil {
+		fail(w, "发生时间格式不正确")
+		return
+	}
+	item, err := h.store.CreateActivity(r.Context(), input)
+	if err != nil {
+		fail(w, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	output(w, map[string]any{"code": 0, "message": "活动已记录", "data": map[string]int64{"id": item.ID}})
+}
+func (h Handler) createTask(w http.ResponseWriter, r *http.Request) {
+	var input TaskInput
+	if err := decode(r, &input); err != nil {
+		fail(w, "任务数据格式不正确")
+		return
+	}
+	input.Title, input.Priority = strings.TrimSpace(input.Title), strings.TrimSpace(input.Priority)
+	if input.Priority == "" {
+		input.Priority = "normal"
+	}
+	if err := ValidateTaskInput(input); err != nil {
+		fail(w, err.Error())
+		return
+	}
+	if _, err := parseOptionalTime(input.DueAt); err != nil {
+		fail(w, "截止时间格式不正确")
+		return
+	}
+	item, err := h.store.CreateTask(r.Context(), input)
+	if err != nil {
+		fail(w, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	output(w, map[string]any{"code": 0, "message": "任务已创建", "data": map[string]int64{"id": item.ID}})
+}
+func (h Handler) completeTask(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Result string `json:"result"`
+	}
+	if err := decode(r, &input); err != nil {
+		fail(w, "任务数据格式不正确")
+		return
+	}
+	item, err := h.store.CompleteTask(r.Context(), id(r), strings.TrimSpace(input.Result))
+	if err != nil {
+		fail(w, err.Error())
+		return
+	}
+	output(w, map[string]any{"code": 0, "message": "任务已完成", "data": map[string]any{"id": item.ID, "status": item.Status}})
 }
 func (h Handler) opportunityRoutes(w http.ResponseWriter, r *http.Request) {
 	tail := strings.Trim(strings.TrimPrefix(r.URL.Path, "/customer/crm/opportunities/"), "/")
@@ -168,6 +250,14 @@ func (h Handler) quoteAction(action string) http.HandlerFunc {
 	}
 }
 func id(r *http.Request) int64 { value, _ := strconv.ParseInt(r.PathValue("id"), 10, 64); return value }
+func contains(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
 func decode(r *http.Request, target any) error {
 	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		return json.NewDecoder(r.Body).Decode(target)

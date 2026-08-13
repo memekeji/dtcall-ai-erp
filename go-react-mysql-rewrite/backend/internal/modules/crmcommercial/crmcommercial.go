@@ -8,6 +8,113 @@ import (
 )
 
 const (
+	TaskPending    = "pending"
+	TaskInProgress = "in_progress"
+	TaskCompleted  = "completed"
+	TaskCancelled  = "cancelled"
+)
+
+var activityTypes = map[string]bool{"phone": true, "email": true, "meeting": true, "visit": true, "chat": true, "note": true}
+var taskPriorities = map[string]bool{"low": true, "normal": true, "high": true, "urgent": true}
+
+type SalesActivity struct {
+	ID              int64     `json:"id"`
+	ActivityType    string    `json:"activity_type"`
+	Subject         string    `json:"subject"`
+	Content         string    `json:"content"`
+	OccurredAt      time.Time `json:"occurred_at"`
+	DurationMinutes int       `json:"duration_minutes"`
+	CustomerID      int64     `json:"customer_id"`
+	OpportunityID   int64     `json:"opportunity_id"`
+}
+type ActivityInput struct {
+	OpportunityID   int64  `json:"opportunity_id"`
+	ActivityType    string `json:"activity_type"`
+	Subject         string `json:"subject"`
+	Content         string `json:"content"`
+	OccurredAt      string `json:"occurred_at"`
+	DurationMinutes int    `json:"duration_minutes"`
+}
+type SalesTask struct {
+	ID            int64      `json:"id"`
+	Title         string     `json:"title"`
+	Description   string     `json:"description"`
+	Status        string     `json:"status"`
+	Priority      string     `json:"priority"`
+	DueAt         *time.Time `json:"due_at,omitempty"`
+	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	Result        string     `json:"result"`
+	CustomerID    int64      `json:"customer_id"`
+	OpportunityID int64      `json:"opportunity_id"`
+}
+type TaskInput struct {
+	OpportunityID int64  `json:"opportunity_id"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	Priority      string `json:"priority"`
+	DueAt         string `json:"due_at"`
+}
+type TaskFilter struct {
+	Status  string
+	Overdue bool
+}
+type ActivityTaskCenter struct {
+	Tasks         []SalesTask     `json:"tasks"`
+	Activities    []SalesActivity `json:"activities"`
+	Opportunities []Opportunity   `json:"opportunities"`
+	TaskStatuses  []string        `json:"task_statuses"`
+	ActivityTypes []string        `json:"activity_types"`
+}
+
+func ValidateActivityInput(in ActivityInput) error {
+	if in.OpportunityID < 1 {
+		return errors.New("商机必填")
+	}
+	if !activityTypes[in.ActivityType] {
+		return errors.New("活动类型无效")
+	}
+	if in.Subject == "" {
+		return errors.New("活动主题不能为空")
+	}
+	if in.DurationMinutes < 0 {
+		return errors.New("活动时长不能小于零")
+	}
+	return nil
+}
+func ValidateTaskInput(in TaskInput) error {
+	if in.OpportunityID < 1 {
+		return errors.New("商机必填")
+	}
+	if in.Title == "" {
+		return errors.New("任务标题不能为空")
+	}
+	if in.Priority == "" {
+		in.Priority = "normal"
+	}
+	if !taskPriorities[in.Priority] {
+		return errors.New("任务优先级无效")
+	}
+	return nil
+}
+func parseOptionalTime(value string) (*time.Time, error) {
+	if value == "" {
+		return nil, nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return &parsed, nil
+		}
+	}
+	return nil, errors.New("时间格式不正确")
+}
+func taskStatuses() []string {
+	return []string{TaskPending, TaskInProgress, TaskCompleted, TaskCancelled}
+}
+func activityTypeList() []string {
+	return []string{"phone", "email", "meeting", "visit", "chat", "note"}
+}
+
+const (
 	QuoteDraft     = "draft"
 	QuoteSubmitted = "submitted"
 	QuoteApproved  = "approved"

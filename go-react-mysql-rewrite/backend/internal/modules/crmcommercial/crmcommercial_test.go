@@ -1,6 +1,9 @@
 package crmcommercial
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestQuoteLifecycleRequiresVersionAndIsIdempotentAfterConversion(t *testing.T) {
 	quote := Quote{ID: 9, Status: QuoteDraft, Version: 2, TotalAmount: "120.00"}
@@ -33,5 +36,15 @@ func TestOpportunityRejectsBackwardClosedStageAndQuoteLineAmount(t *testing.T) {
 	}
 	if _, err := NewQuoteLine(QuoteLineInput{ProductName: "A", Quantity: "2", UnitPrice: "10", DiscountRate: "1.1"}); err == nil {
 		t.Fatal("discount above one must be rejected")
+	}
+}
+
+func TestActivityTaskInputValidationAcceptsLegacyISODateTime(t *testing.T) {
+	value, err := parseOptionalTime("2026-08-13T09:30:00")
+	if err != nil || value == nil || value.Format("2006-01-02 15:04") != "2026-08-13 09:30" {
+		t.Fatalf("legacy ISO datetime: %v %v", value, err)
+	}
+	if _, err = parseOptionalTime(time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatalf("rfc3339 datetime: %v", err)
 	}
 }
