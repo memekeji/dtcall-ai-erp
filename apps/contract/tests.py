@@ -456,6 +456,30 @@ class ContractScanUploadTests(TestCase):
         self.assertIn('contentType: false', html)
         self.assertNotIn('data: data.field', html)
 
+    def test_product_form_lists_categories_managed_by_product_category_page(self):
+        category = ProductCategory.objects.create(
+            name='云资源', code='PC-CLOUD-RESOURCE'
+        )
+
+        legacy_category = ProductCate.objects.get(pk=category.legacy_cate_id)
+        self.assertEqual(legacy_category.title, '云资源')
+        self.assertEqual(legacy_category.status, 1)
+
+        response = self.client.get(reverse('contract:product_add'))
+        self.assertContains(response, f'value="{legacy_category.id}">云资源</option>')
+
+        category.name = '云资源服务'
+        category.is_active = False
+        category.save()
+        legacy_category.refresh_from_db()
+        self.assertEqual(legacy_category.title, '云资源服务')
+        self.assertEqual(legacy_category.status, 0)
+
+        inactive_response = self.client.get(reverse('contract:product_add'))
+        self.assertNotContains(
+            inactive_response, f'value="{legacy_category.id}">云资源服务</option>'
+        )
+
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(
             code='HT-20260613-002',
