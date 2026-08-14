@@ -10585,7 +10585,7 @@ class AIProductAdapterTests(SimpleTestCase):
             unit='套',
             price=Decimal('199.00'),
             remark='',
-            cate_id=None,
+            category_id=None,
             admin_id=7,
             delete_time=None,
             save=MagicMock(),

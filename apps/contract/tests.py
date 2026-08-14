@@ -21,7 +21,6 @@ from apps.contract.models import (
     ContractAIReview,
     ContractLegalConsultRecord,
     Product,
-    ProductCate,
     ProductCategory,
 )
 from apps.contract.ai_review_views import (
@@ -371,14 +370,16 @@ class ContractScanUploadTests(TestCase):
         self.assertNotContains(response, 'name="code" required')
 
     def test_product_add_generates_code_and_saves_all_fields(self):
-        category = ProductCate.objects.create(title='云产品')
+        category = ProductCategory.objects.create(
+            name='云产品', code='PC-CLOUD-PRODUCT'
+        )
 
         response = self.client.post(
             reverse('contract:product_add'),
             {
                 'name': '云主机',
                 'code': '',
-                'cate': str(category.id),
+                'category': str(category.id),
                 'specs': '8核16G',
                 'unit': '台',
                 'price': '299.50',
@@ -391,7 +392,7 @@ class ContractScanUploadTests(TestCase):
         self.assertEqual(response.json()['code'], 0)
         product = Product.objects.get(name='云主机')
         self.assertRegex(product.code, r'^PR-\d{8}-[0-9A-F]{12}$')
-        self.assertEqual(product.cate_id, category.id)
+        self.assertEqual(product.category_id, category.id)
         self.assertEqual(product.specs, '8核16G')
         self.assertEqual(product.unit, '台')
         self.assertEqual(str(product.price), '299.50')
@@ -399,11 +400,13 @@ class ContractScanUploadTests(TestCase):
         self.assertEqual(product.admin_id, self.user.id)
 
     def test_product_manual_code_saves_and_reads_back_for_editing(self):
-        category = ProductCate.objects.create(title='软件产品')
+        category = ProductCategory.objects.create(
+            name='软件产品', code='PC-SOFTWARE-PRODUCT'
+        )
         payload = {
             'name': '协同办公套件',
             'code': 'OFFICE-SUITE-001',
-            'cate': str(category.id),
+            'category': str(category.id),
             'specs': '企业版',
             'unit': '套',
             'price': '1688.00',
@@ -461,23 +464,17 @@ class ContractScanUploadTests(TestCase):
             name='云资源', code='PC-CLOUD-RESOURCE'
         )
 
-        legacy_category = ProductCate.objects.get(pk=category.legacy_cate_id)
-        self.assertEqual(legacy_category.title, '云资源')
-        self.assertEqual(legacy_category.status, 1)
-
         response = self.client.get(reverse('contract:product_add'))
-        self.assertContains(response, f'value="{legacy_category.id}">云资源</option>')
+        self.assertContains(response, 'name="category"')
+        self.assertContains(response, f'value="{category.id}">云资源</option>')
 
         category.name = '云资源服务'
         category.is_active = False
         category.save()
-        legacy_category.refresh_from_db()
-        self.assertEqual(legacy_category.title, '云资源服务')
-        self.assertEqual(legacy_category.status, 0)
 
         inactive_response = self.client.get(reverse('contract:product_add'))
         self.assertNotContains(
-            inactive_response, f'value="{legacy_category.id}">云资源服务</option>'
+            inactive_response, f'value="{category.id}">云资源服务</option>'
         )
 
     def test_sales_contract_list_exposes_scan_preview_state(self):

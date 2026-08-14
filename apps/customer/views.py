@@ -3314,8 +3314,10 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                 contracts = customer.contracts.filter(delete_time=0)
                 
                 # 获取产品分类和产品数据
-                from apps.contract.models import ProductCate
-                product_categories = ProductCate.objects.filter(status=1).prefetch_related('product_set')
+                from apps.contract.models import ProductCategory
+                product_categories = ProductCategory.objects.filter(
+                    is_active=True
+                ).prefetch_related('products')
                 
                 # 获取所有启用的自定义订单字段
                 from apps.customer.models import OrderField

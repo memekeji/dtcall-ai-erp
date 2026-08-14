@@ -3,7 +3,6 @@ from django.contrib.auth import get_user_model
 from .models import (
     Contract,
     Product,
-    ProductCate,
     ContractCategory,
     ProductCategory,
     ServiceCategory,
@@ -443,7 +442,7 @@ class ProductForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = [
-            'name', 'code', 'cate', 'specs', 'unit',
+            'name', 'code', 'category', 'specs', 'unit',
             'price', 'remark'
         ]
         widgets = {
@@ -455,7 +454,7 @@ class ProductForm(forms.ModelForm):
                 attrs={
                     'class': 'layui-input',
                     'placeholder': '自动生成，可修改'}),
-            'cate': forms.Select(
+            'category': forms.Select(
                 attrs={
                     'class': 'layui-input'}),
             'specs': forms.TextInput(
@@ -481,33 +480,13 @@ class ProductForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['code'].required = False
-        current_cate_id = self.instance.cate_id if self.instance and self.instance.pk else None
-        self.fields['cate'].queryset = _active_queryset(ProductCate, current_cate_id).order_by('title')
+        current_category_id = self.instance.category_id if self.instance and self.instance.pk else None
+        self.fields['category'].queryset = _active_queryset(
+            ProductCategory, current_category_id
+        ).order_by('sort_order', 'name')
 
     def clean_code(self):
         code = (self.cleaned_data.get('code') or '').strip()
         if code and Product.objects.exclude(pk=self.instance.pk).filter(code=code).exists():
             raise forms.ValidationError('该产品编码已存在，请使用其他编码。')
         return code
-
-
-class LegacyProductCateForm(forms.ModelForm):
-    class Meta:
-        model = ProductCate
-        fields = ['title', 'pid', 'status']
-        widgets = {
-            'title': forms.TextInput(
-                attrs={
-                    'class': 'layui-input',
-                    'placeholder': '请输入分类名称'}),
-            'pid': forms.Select(
-                attrs={
-                    'class': 'layui-input'}),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        current_pid = self.instance.pid_id if self.instance and self.instance.pk else None
-        queryset = _active_queryset(ProductCate, current_pid).filter(pid__isnull=True).order_by('title')
-        self.fields['pid'].queryset = queryset
-        self.fields['pid'].empty_label = "无父分类"

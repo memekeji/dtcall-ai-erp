@@ -30,7 +30,7 @@ class SupplyChainRealAITests(TestCase):
             pass
 
     def setUp(self):
-        from apps.contract.models import Product, ProductCate, Supplier
+        from apps.contract.models import Product, ProductCategory, Supplier
         from apps.inventory.models import Inventory, InventoryCategory, InventoryItem, Warehouse
         from apps.production.models import BOM, BOMItem, ProductionPlan
         from apps.supply_chain.models import (
@@ -55,9 +55,11 @@ class SupplyChainRealAITests(TestCase):
         self.user.save(update_fields=["is_superuser", "is_staff", "status"])
         self.client.force_login(self.user)
 
-        self.product_category = ProductCate.objects.create(title="耳机")
+        self.product_category = ProductCategory.objects.create(
+            name="耳机", code="PC-SUPPLY-AI-REAL"
+        )
         self.product = Product.objects.create(
-            name="蓝牙耳机", code="PROD-AI-REAL", cate=self.product_category,
+            name="蓝牙耳机", code="PROD-AI-REAL", category=self.product_category,
             price=Decimal("99.00"), admin=self.user,
         )
         self.supplier = Supplier.objects.create(
@@ -270,7 +272,7 @@ class SupplyChainAIIntegrationTests(TestCase):
             pass
 
     def setUp(self):
-        from apps.contract.models import Product, ProductCate, Supplier
+        from apps.contract.models import Product, ProductCategory, Supplier
         from apps.inventory.models import InventoryCategory, InventoryItem
         from apps.production.models import BOM, BOMItem, ProductionPlan
         from apps.supply_chain.models import (
@@ -293,9 +295,11 @@ class SupplyChainAIIntegrationTests(TestCase):
             contact_person="钱七", contact_phone="13600136000",
             contact_email="int-supplier@example.com",
         )
-        self.product_category = ProductCate.objects.create(title="耳机")
+        self.product_category = ProductCategory.objects.create(
+            name="耳机", code="PC-SUPPLY-AI-INTEGRATION"
+        )
         self.product = Product.objects.create(
-            name="AI蓝牙耳机", code="PROD-INT-001", cate=self.product_category,
+            name="AI蓝牙耳机", code="PROD-INT-001", category=self.product_category,
             price=Decimal("99.00"), admin=self.user,
         )
         self.inventory_item = InventoryItem.objects.create(

@@ -81,13 +81,6 @@ class ProductCategory(models.Model):
     """产品分类 - 从basedata迁移"""
     name = models.CharField(max_length=100, verbose_name='分类名称')
     code = models.CharField(max_length=50, unique=True, verbose_name='分类代码')
-    legacy_cate = models.OneToOneField(
-        'ProductCate',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='source_product_category',
-        verbose_name='关联旧产品分类')
     parent = models.ForeignKey(
         'self',
         on_delete=models.CASCADE,
@@ -112,36 +105,6 @@ class ProductCategory(models.Model):
         if not self.code:
             self.code = generate_product_category_code()
         super().save(*args, **kwargs)
-        self._sync_legacy_category()
-
-    def _sync_legacy_category(self):
-        legacy_category = None
-        if self.legacy_cate_id:
-            legacy_category = ProductCate.objects.filter(pk=self.legacy_cate_id).first()
-
-        if legacy_category is None:
-            legacy_category = ProductCate.objects.create(
-                title=self.name,
-                status=1 if self.is_active else 0,
-            )
-            type(self).objects.filter(pk=self.pk).update(
-                legacy_cate_id=legacy_category.pk
-            )
-            self.legacy_cate_id = legacy_category.pk
-            return
-
-        legacy_category.title = self.name
-        legacy_category.status = 1 if self.is_active else 0
-        if self.is_active and legacy_category.delete_time is not None:
-            legacy_category.delete_time = None
-        legacy_category.save(
-            update_fields=['title', 'status', 'delete_time', 'update_time']
-        )
-
-    def delete(self, *args, **kwargs):
-        if self.legacy_cate_id:
-            ProductCate.objects.filter(pk=self.legacy_cate_id).update(status=0)
-        return super().delete(*args, **kwargs)
 
 
 class ServiceCategory(models.Model):
@@ -427,10 +390,11 @@ class Contract(models.Model):
 class Product(models.Model):
     name = models.CharField(max_length=100, verbose_name='产品名称', default='')
     code = models.CharField(max_length=50, verbose_name='产品编码', default='')
-    cate = models.ForeignKey(
-        'ProductCate',
+    category = models.ForeignKey(
+        ProductCategory,
         on_delete=models.SET_NULL,
         null=True,
+        related_name='products',
         verbose_name='产品分类')
     specs = models.CharField(max_length=100, blank=True, verbose_name='产品规格')
     unit = models.CharField(max_length=20, blank=True, verbose_name='单位')

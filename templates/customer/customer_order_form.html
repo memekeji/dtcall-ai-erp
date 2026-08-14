@@ -107,7 +107,7 @@
                                                 <option value="">请选择产品</option>
                                                 {% for category in product_categories %}
                                                 <optgroup label="{{ category.name }}">
-                                                    {% for product in category.product_set.all %}
+                                                    {% for product in category.products.all %}
                                                     <option value="{{ product.id }}" 
                                                             {% if form.product_id.value == product.id|stringformat:'s' %}selected{% endif %}
                                                             data-name="{{ product.name }}" 

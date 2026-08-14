@@ -553,7 +553,7 @@ class Command(BaseCommand):
         from apps.contract.models import (
             ContractCategory, ProductCategory, ServiceCategory,
             Service, Supplier, PurchaseCategory, PurchaseItem,
-            ContractCate, Contract, Product, ProductCate, Services
+            ContractCate, Contract, Product, Services
         )
 
         # 合同分类
@@ -565,9 +565,13 @@ class Command(BaseCommand):
 
         # 产品分类
         pc_names = ['软件产品', '硬件产品', '服务产品', '耗材配件']
-        for name in pc_names:
-            ProductCate.objects.get_or_create(title=name, defaults={'status': 1})
-        product_cates = list(ProductCate.objects.all())
+        product_cates = []
+        for index, name in enumerate(pc_names, start=1):
+            category, _ = ProductCategory.objects.get_or_create(
+                name=name,
+                defaults={'code': f'PC-SEED-{index:03d}', 'is_active': True},
+            )
+            product_cates.append(category)
 
         # 产品
         products_data = [
@@ -582,7 +586,7 @@ class Command(BaseCommand):
             Product.objects.get_or_create(
                 name=name, defaults={
                     'code': code,
-                    'cate': random.choice(product_cates) if product_cates else None,
+                    'category': random.choice(product_cates) if product_cates else None,
                     'unit': random.choice(['套', '台', '个', '年']),
                     'price': Decimal(str(random.randint(5000, 500000))),
                     'admin': admin_user,

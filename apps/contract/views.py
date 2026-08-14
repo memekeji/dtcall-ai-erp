@@ -5,7 +5,7 @@ from .forms import (
 from .models import (
     ContractCategory, ProductCategory, ServiceCategory,
     Product, Service, Supplier, PurchaseCategory, PurchaseItem,
-    ContractCate, ProductCate
+    ContractCate
 )
 from django.shortcuts import render, get_object_or_404
 from django.urls import reverse
@@ -58,8 +58,6 @@ def _filter_active(queryset):
         return queryset.filter(delete_time=CommonConstant.DELETE_TIME_ZERO)
     if model == ContractCate:
         return queryset.filter(delete_time=CommonConstant.DELETE_TIME_ZERO, status=1)
-    if model == ProductCate:
-        return queryset.filter(delete_time__isnull=True, status=1)
     if hasattr(model, 'delete_time'):
         return queryset.filter(delete_time__isnull=True)
     if hasattr(model, 'is_active'):
@@ -795,14 +793,14 @@ class ServiceCategoryViewSet(viewsets.ModelViewSet):
 
 
 class ProductSerializer(serializers.ModelSerializer):
-    category_name = serializers.CharField(source='cate.title', read_only=True)
+    category_name = serializers.CharField(source='category.name', read_only=True)
 
     class Meta:
         model = Product
         fields = [
             'id',
             'code',
-            'cate',
+            'category',
             'category_name',
             'name',
             'specs',
@@ -931,7 +929,7 @@ class ProductView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         params = _get_request_params(request)
-        queryset = Product.objects.select_related('cate').filter(delete_time__isnull=True)
+        queryset = Product.objects.select_related('category').filter(delete_time__isnull=True)
 
         search = params.get('search') or params.get('keywords')
         if search:
@@ -940,8 +938,8 @@ class ProductView(LoginRequiredMixin, View):
                 Q(code__icontains=search)
             )
 
-        if 'cate_id' in params:
-            queryset = queryset.filter(cate_id=params['cate_id'])
+        if 'category_id' in params:
+            queryset = queryset.filter(category_id=params['category_id'])
 
         page = safe_int(params.get('page'), 1)
         limit = safe_int(params.get('limit'), CommonConstant.DEFAULT_PAGE_SIZE)
@@ -956,7 +954,7 @@ class ProductView(LoginRequiredMixin, View):
                 'id': product.id,
                 'name': product.name or '',
                 'code': product.code or '',
-                'category': product.cate.title if product.cate else '',
+                'category': product.category.name if product.category else '',
                 'specification': product.specs or '',
                 'unit': product.unit or '',
                 'price': str(product.price) if product.price else '0',
