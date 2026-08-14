@@ -331,6 +331,25 @@ class ContractScanUploadTests(TestCase):
 
         self.assertEqual(category.code, 'CLOUD-AGENT')
 
+    def test_product_category_validation_response_names_the_invalid_field(self):
+        response = self.client.post(
+            reverse('contract:product_category_add'),
+            {
+                'name': '超长代码分类',
+                'code': 'X' * 51,
+                'parent': '',
+                'description': '',
+                'sort_order': '0',
+                'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        payload = response.json()
+        self.assertEqual(payload['code'], 1)
+        self.assertIn('code', payload['errors'])
+        self.assertIn('分类代码：', payload['msg'])
+
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(
             code='HT-20260613-002',

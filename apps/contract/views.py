@@ -256,7 +256,18 @@ class BasicDataCreateView(LoginRequiredMixin, View):
 
     def _save_form(self, form):
         if not form.is_valid():
-            return JsonResponse({'code': 1, 'msg': '表单验证失败', 'errors': form.errors})
+            details = []
+            for field_name, errors in form.errors.items():
+                field = form.fields.get(field_name)
+                label = field.label if field else '表单'
+                details.extend(f'{label}：{error}' for error in errors)
+            return JsonResponse(
+                {
+                    'code': 1,
+                    'msg': '；'.join(details) or '表单验证失败',
+                    'errors': form.errors,
+                }
+            )
         try:
             form.save()
             return JsonResponse({'code': 0, 'msg': '保存成功'})
