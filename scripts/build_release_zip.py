@@ -196,6 +196,10 @@ rsync -a --delete \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     --exclude '.git/' "$staging_dir/" "$project_root/"
 
+# Apply only the release application's migrations. Other applications retain
+# their existing dedicated deployment repair flows below.
+$python_bin manage.py migrate contract --noinput
+
 # Repair the explicitly verified department schema drift before anything else.
 # This command never scans or changes migrations from other applications.
 $python_bin manage.py repair_department_schema --record-migration
