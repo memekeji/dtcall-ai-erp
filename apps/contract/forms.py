@@ -454,7 +454,7 @@ class ProductForm(forms.ModelForm):
             'code': forms.TextInput(
                 attrs={
                     'class': 'layui-input',
-                    'placeholder': '请输入产品编码'}),
+                    'placeholder': '自动生成，可修改'}),
             'cate': forms.Select(
                 attrs={
                     'class': 'layui-input'}),
@@ -480,8 +480,15 @@ class ProductForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['code'].required = False
         current_cate_id = self.instance.cate_id if self.instance and self.instance.pk else None
         self.fields['cate'].queryset = _active_queryset(ProductCate, current_cate_id).order_by('title')
+
+    def clean_code(self):
+        code = (self.cleaned_data.get('code') or '').strip()
+        if code and Product.objects.exclude(pk=self.instance.pk).filter(code=code).exists():
+            raise forms.ValidationError('该产品编码已存在，请使用其他编码。')
+        return code
 
 
 class LegacyProductCateForm(forms.ModelForm):

@@ -20,6 +20,8 @@ from apps.contract.models import (
     Contract,
     ContractAIReview,
     ContractLegalConsultRecord,
+    Product,
+    ProductCate,
     ProductCategory,
 )
 from apps.contract.ai_review_views import (
@@ -359,6 +361,100 @@ class ContractScanUploadTests(TestCase):
         self.assertEqual(payload['code'], 1)
         self.assertIn('code', payload['errors'])
         self.assertIn('分类代码：', payload['msg'])
+
+    def test_product_add_prefills_an_editable_automatic_code(self):
+        response = self.client.get(reverse('contract:product_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="PR-')
+        self.assertContains(response, '自动生成，可修改')
+        self.assertNotContains(response, 'name="code" required')
+
+    def test_product_add_generates_code_and_saves_all_fields(self):
+        category = ProductCate.objects.create(title='云产品')
+
+        response = self.client.post(
+            reverse('contract:product_add'),
+            {
+                'name': '云主机',
+                'code': '',
+                'cate': str(category.id),
+                'specs': '8核16G',
+                'unit': '台',
+                'price': '299.50',
+                'remark': '按月销售',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        product = Product.objects.get(name='云主机')
+        self.assertRegex(product.code, r'^PR-\d{8}-[0-9A-F]{12}$')
+        self.assertEqual(product.cate_id, category.id)
+        self.assertEqual(product.specs, '8核16G')
+        self.assertEqual(product.unit, '台')
+        self.assertEqual(str(product.price), '299.50')
+        self.assertEqual(product.remark, '按月销售')
+        self.assertEqual(product.admin_id, self.user.id)
+
+    def test_product_manual_code_saves_and_reads_back_for_editing(self):
+        category = ProductCate.objects.create(title='软件产品')
+        payload = {
+            'name': '协同办公套件',
+            'code': 'OFFICE-SUITE-001',
+            'cate': str(category.id),
+            'specs': '企业版',
+            'unit': '套',
+            'price': '1688.00',
+            'remark': '年度订阅',
+        }
+
+        response = self.client.post(
+            reverse('contract:product_add'),
+            payload,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        product = Product.objects.get(code=payload['code'])
+        edit_response = self.client.get(
+            reverse('contract:product_edit', kwargs={'id': product.id})
+        )
+        self.assertEqual(edit_response.status_code, 200)
+        self.assertContains(edit_response, 'value="OFFICE-SUITE-001"')
+        self.assertContains(edit_response, 'value="1688.00"')
+
+        payload.update({'name': '协同办公套件 Pro', 'price': '1888.00'})
+        update_response = self.client.post(
+            reverse('contract:product_edit', kwargs={'id': product.id}),
+            payload,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(update_response.json()['code'], 0)
+        product.refresh_from_db()
+        self.assertEqual(product.name, '协同办公套件 Pro')
+        self.assertEqual(str(product.price), '1888.00')
+
+        list_response = self.client.get(
+            reverse('contract:product_datalist'),
+            {'page': 1, 'limit': 20},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        list_item = next(item for item in list_response.json()['data'] if item['id'] == product.id)
+        self.assertEqual(list_item['code'], 'OFFICE-SUITE-001')
+        self.assertEqual(list_item['category'], '软件产品')
+        self.assertEqual(list_item['price'], '1888.00')
+
+    def test_product_form_serializes_the_native_form_on_submit(self):
+        response = self.client.get(reverse('contract:product_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn('new FormData(this)', html)
+        self.assertIn('processData: false', html)
+        self.assertIn('contentType: false', html)
+        self.assertNotIn('data: data.field', html)
 
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(

@@ -252,9 +252,9 @@ class BasicDataCreateView(LoginRequiredMixin, View):
 
     def post(self, request):
         form = self.form_class(request.POST)
-        return self._save_form(form)
+        return self._save_form(form, request)
 
-    def _save_form(self, form):
+    def _save_form(self, form, request=None):
         if not form.is_valid():
             details = []
             for field_name, errors in form.errors.items():
@@ -290,7 +290,7 @@ class BasicDataUpdateView(BasicDataCreateView):
     def post(self, request, id):
         obj = self.get_object(id)
         form = self.form_class(request.POST, instance=obj)
-        return self._save_form(form)
+        return self._save_form(form, request)
 
 
 def _parse_json_request(request):
@@ -979,13 +979,19 @@ class ProductAddView(BasicDataCreateView):
     log_label = '产品'
     save_error_message = '保存失败，请检查产品信息后重试'
 
-    def _save_form(self, form):
+    def get(self, request):
+        from .models import generate_product_code
+
+        form = self.form_class(initial={'code': generate_product_code()})
+        return render(request, self.template_name, {'form': form, 'object': None})
+
+    def _save_form(self, form, request=None):
         if not form.is_valid():
-            return JsonResponse({'code': 1, 'msg': '表单验证失败', 'errors': form.errors})
+            return super()._save_form(form, request)
 
         try:
             obj = form.save(commit=False)
-            if hasattr(obj, 'admin_id') and getattr(obj, 'admin_id', None) in [None, 0, '']:
+            if request and request.user.is_authenticated and not obj.admin_id:
                 obj.admin = request.user
             obj.save()
             return JsonResponse({'code': 0, 'msg': '保存成功'})

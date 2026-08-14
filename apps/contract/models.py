@@ -17,6 +17,11 @@ def generate_product_category_code():
     return f"PC-{date.today():%Y%m%d}-{secrets.token_hex(6).upper()}"
 
 
+def generate_product_code():
+    """Return a readable, collision-resistant product code."""
+    return f"PR-{date.today():%Y%m%d}-{secrets.token_hex(6).upper()}"
+
+
 class ContractCategory(models.Model):
     """合同分类 - 从basedata迁移"""
     name = models.CharField(max_length=100, verbose_name='分类名称')
@@ -415,6 +420,14 @@ class Product(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            code = generate_product_code()
+            while type(self).objects.exclude(pk=self.pk).filter(code=code).exists():
+                code = generate_product_code()
+            self.code = code
+        super().save(*args, **kwargs)
 
 
 class ProductCate(models.Model):
