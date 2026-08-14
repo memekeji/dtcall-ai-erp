@@ -305,6 +305,16 @@ class ContractScanUploadTests(TestCase):
         self.assertContains(response, 'value="PC-')
         self.assertNotContains(response, 'name="code" required')
 
+    def test_product_category_form_serializes_the_native_form_on_submit(self):
+        response = self.client.get(reverse('contract:product_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn("new FormData(this)", html)
+        self.assertIn('processData: false', html)
+        self.assertIn('contentType: false', html)
+        self.assertNotIn('data: data.field', html)
+
     def test_product_category_add_generates_code_when_client_submits_blank_value(self):
         response = self.client.post(
             reverse('contract:product_category_add'),
