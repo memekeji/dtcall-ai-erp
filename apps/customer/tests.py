@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.template.loader import get_template
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -43,6 +43,15 @@ TEST_MIDDLEWARE = [
         'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
     }
 ]
+
+
+class CustomerOrderTemplateTests(SimpleTestCase):
+    def test_customer_order_form_uses_layui_jquery_for_submit(self):
+        """订单保存回调必须使用 Layui 注入的 jQuery，避免原生表单误提交。"""
+        template = get_template('customer/customer_order_form.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn('var $ = layui.$ || layui.jquery;', source)
 
 
 class ContactFormCompatibilityTests(TestCase):
