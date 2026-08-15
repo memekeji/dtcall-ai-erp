@@ -9,7 +9,8 @@ from .models import (
     Service,
     Supplier,
     PurchaseCategory,
-    PurchaseItem)
+    PurchaseItem,
+    generate_basic_data_code)
 
 User = get_user_model()
 
@@ -211,6 +212,9 @@ class ServiceForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['code'].required = False
+        if not self.is_bound and not self.instance.pk:
+            self.initial.setdefault('code', generate_basic_data_code('SV'))
         current_category_id = self.instance.category_id if self.instance and self.instance.pk else None
         self.fields['category'].queryset = _active_queryset(ServiceCategory, current_category_id)
         self.fields['category'].empty_label = "请选择服务分类"
@@ -245,6 +249,12 @@ class SupplierForm(forms.ModelForm):
             'credit_level': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '信用等级'}),
             'business_scope': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入经营范围', 'rows': 3}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['code'].required = False
+        if not self.is_bound and not self.instance.pk:
+            self.initial.setdefault('code', generate_basic_data_code('SUP'))
 
 
 class PurchaseCategoryForm(forms.ModelForm):
@@ -282,6 +292,9 @@ class PurchaseCategoryForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['code'].required = False
+        if not self.is_bound and not self.instance.pk:
+            self.initial.setdefault('code', generate_basic_data_code('PURC-CAT'))
         current_parent_id = self.instance.parent_id if self.instance and self.instance.pk else None
         self.fields['parent'].queryset = _active_queryset(PurchaseCategory, current_parent_id)
         self.fields['parent'].empty_label = "无上级分类"
@@ -337,6 +350,9 @@ class PurchaseItemForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['code'].required = False
+        if not self.is_bound and not self.instance.pk:
+            self.initial.setdefault('code', generate_basic_data_code('PURC-ITEM'))
         current_category_id = self.instance.category_id if self.instance and self.instance.pk else None
         current_supplier_id = self.instance.supplier_id if self.instance and self.instance.pk else None
         self.fields['category'].queryset = _active_queryset(PurchaseCategory, current_category_id)

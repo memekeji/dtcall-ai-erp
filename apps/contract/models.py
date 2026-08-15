@@ -22,6 +22,22 @@ def generate_product_code():
     return f"PR-{date.today():%Y%m%d}-{secrets.token_hex(6).upper()}"
 
 
+def generate_basic_data_code(prefix):
+    """Return a readable code for contract basic data records."""
+    return f"{prefix}-{date.today():%Y%m%d}-{secrets.token_hex(6).upper()}"
+
+
+def generate_unique_basic_data_code(model, prefix, instance=None):
+    """Generate a code that is not already used by the given model."""
+    while True:
+        code = generate_basic_data_code(prefix)
+        queryset = model.objects.filter(code=code)
+        if instance is not None and instance.pk:
+            queryset = queryset.exclude(pk=instance.pk)
+        if not queryset.exists():
+            return code
+
+
 class ContractCategory(models.Model):
     """合同分类 - 从basedata迁移"""
     name = models.CharField(max_length=100, verbose_name='分类名称')
@@ -164,6 +180,12 @@ class Service(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        self.code = (self.code or '').strip()
+        if not self.code:
+            self.code = generate_unique_basic_data_code(type(self), 'SV', self)
+        super().save(*args, **kwargs)
+
 
 class Supplier(models.Model):
     """供应商列表 - 从basedata迁移"""
@@ -194,6 +216,12 @@ class Supplier(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        self.code = (self.code or '').strip()
+        if not self.code:
+            self.code = generate_unique_basic_data_code(type(self), 'SUP', self)
+        super().save(*args, **kwargs)
+
 
 class PurchaseCategory(models.Model):
     """采购品分类 - 从basedata迁移"""
@@ -218,6 +246,12 @@ class PurchaseCategory(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or '').strip()
+        if not self.code:
+            self.code = generate_unique_basic_data_code(type(self), 'PURC-CAT', self)
+        super().save(*args, **kwargs)
 
 
 class PurchaseItem(models.Model):
@@ -254,6 +288,12 @@ class PurchaseItem(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or '').strip()
+        if not self.code:
+            self.code = generate_unique_basic_data_code(type(self), 'PURC-ITEM', self)
+        super().save(*args, **kwargs)
 
 
 class ContractCate(models.Model):

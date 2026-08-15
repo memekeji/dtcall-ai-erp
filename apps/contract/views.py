@@ -242,11 +242,16 @@ class BasicDataCreateView(LoginRequiredMixin, View):
     form_class = None
     template_name = ''
     log_label = '基础数据'
+    page_title = '基础数据'
     save_error_message = '保存失败，请检查信息后重试'
 
     def get(self, request):
         form = self.form_class()
-        return render(request, self.template_name, {'form': form, 'object': None})
+        return render(
+            request,
+            self.template_name,
+            {'form': form, 'object': None, 'page_title': self.page_title},
+        )
 
     def post(self, request):
         form = self.form_class(request.POST)
@@ -283,7 +288,11 @@ class BasicDataUpdateView(BasicDataCreateView):
     def get(self, request, id):
         obj = self.get_object(id)
         form = self.form_class(instance=obj)
-        return render(request, self.template_name, {'form': form, 'object': obj})
+        return render(
+            request,
+            self.template_name,
+            {'form': form, 'object': obj, 'page_title': self.page_title},
+        )
 
     def post(self, request, id):
         obj = self.get_object(id)
@@ -822,6 +831,7 @@ class ServiceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Service
+        extra_kwargs = {'code': {'required': False, 'allow_blank': True}}
         fields = [
             'id',
             'code',
@@ -845,6 +855,7 @@ class ServiceViewSet(viewsets.ModelViewSet):
 class SupplierSerializer(serializers.ModelSerializer):
     class Meta:
         model = Supplier
+        extra_kwargs = {'code': {'required': False, 'allow_blank': True}}
         fields = [
             'id',
             'name',
@@ -870,6 +881,7 @@ class SupplierViewSet(viewsets.ModelViewSet):
 class PurchaseCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseCategory
+        extra_kwargs = {'code': {'required': False, 'allow_blank': True}}
         fields = [
             'id',
             'name',
@@ -889,6 +901,7 @@ class PurchaseCategoryViewSet(viewsets.ModelViewSet):
 class PurchaseItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseItem
+        extra_kwargs = {'code': {'required': False, 'allow_blank': True}}
         fields = [
             'id',
             'name',
@@ -1066,6 +1079,7 @@ class ServicesAddView(BasicDataCreateView):
     form_class = ServiceForm
     template_name = 'contract/service_form.html'
     log_label = '服务'
+    page_title = '新增服务'
     save_error_message = '保存失败，请检查服务信息后重试'
 
 
@@ -1074,6 +1088,7 @@ class ServicesDetailView(BasicDataUpdateView):
     form_class = ServiceForm
     template_name = 'contract/service_form.html'
     log_label = '服务'
+    page_title = '编辑服务'
     save_error_message = '保存失败，请检查服务信息后重试'
 
 
@@ -2067,6 +2082,7 @@ class SupplierAddView(BasicDataCreateView):
     form_class = SupplierForm
     template_name = 'contract/supplier_form.html'
     log_label = '供应商'
+    page_title = '新增供应商'
     save_error_message = '保存失败，请检查供应商信息后重试'
 
 
@@ -2075,6 +2091,7 @@ class SupplierEditView(BasicDataUpdateView):
     form_class = SupplierForm
     template_name = 'contract/supplier_form.html'
     log_label = '供应商'
+    page_title = '编辑供应商'
     save_error_message = '保存失败，请检查供应商信息后重试'
 
 
@@ -2103,6 +2120,7 @@ class PurchaseCategoryAddView(BasicDataCreateView):
     form_class = PurchaseCategoryForm
     template_name = 'contract/purchase_category_form.html'
     log_label = '采购分类'
+    page_title = '新增采购分类'
     save_error_message = '保存失败，请检查采购分类信息后重试'
 
 
@@ -2111,6 +2129,7 @@ class PurchaseCategoryEditView(BasicDataUpdateView):
     form_class = PurchaseCategoryForm
     template_name = 'contract/purchase_category_form.html'
     log_label = '采购分类'
+    page_title = '编辑采购分类'
     save_error_message = '保存失败，请检查采购分类信息后重试'
 
 
@@ -2144,6 +2163,7 @@ class PurchaseItemAddView(BasicDataCreateView):
     form_class = PurchaseItemForm
     template_name = 'contract/purchase_item_form.html'
     log_label = '采购项目'
+    page_title = '新增采购项目'
     save_error_message = '保存失败，请检查采购项目信息后重试'
 
 
@@ -2152,6 +2172,7 @@ class PurchaseItemEditView(BasicDataUpdateView):
     form_class = PurchaseItemForm
     template_name = 'contract/purchase_item_form.html'
     log_label = '采购项目'
+    page_title = '编辑采购项目'
     save_error_message = '保存失败，请检查采购项目信息后重试'
 
 

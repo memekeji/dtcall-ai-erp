@@ -22,6 +22,22 @@ from apps.contract.models import (
     ContractLegalConsultRecord,
     Product,
     ProductCategory,
+    PurchaseCategory,
+    PurchaseItem,
+    Service,
+    Supplier,
+)
+from apps.contract.forms import (
+    PurchaseCategoryForm,
+    PurchaseItemForm,
+    ServiceForm,
+    SupplierForm,
+)
+from apps.contract.views import (
+    PurchaseCategorySerializer,
+    PurchaseItemSerializer,
+    ServiceSerializer,
+    SupplierSerializer,
 )
 from apps.contract.ai_review_views import (
     ai_review_page,
@@ -298,6 +314,133 @@ class ContractScanUploadTests(TestCase):
         self.assertIn('$.ajax', html)
         self.assertIn('return false;', html)
         self.assertNotIn('return true;', html)
+
+    def test_purchase_category_add_prefills_editable_automatic_code(self):
+        response = self.client.get(reverse('contract:purchase_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="PURC-CAT-')
+        self.assertNotContains(response, 'name="code" required')
+
+    def test_purchase_category_code_is_generated_and_custom_code_is_preserved(self):
+        response = self.client.post(
+            reverse('contract:purchase_category_add'),
+            {'name': '办公用品', 'code': '', 'parent': '', 'sort_order': '0', 'is_active': 'on'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        category = PurchaseCategory.objects.get(name='办公用品')
+        self.assertRegex(category.code, r'^PURC-CAT-\d{8}-[0-9A-F]{12}$')
+
+        custom = PurchaseCategory.objects.create(name='定制分类', code='PURCHASE-CUSTOM')
+        self.assertEqual(custom.code, 'PURCHASE-CUSTOM')
+
+    def test_purchase_item_form_reads_active_purchase_categories(self):
+        category = PurchaseCategory.objects.create(name='生产物料', code='PURCHASE-MATERIAL')
+        form = PurchaseItemForm()
+
+        self.assertIn(category, form.fields['category'].queryset)
+
+    def test_four_basic_data_forms_allow_server_generated_codes(self):
+        for form_class in (PurchaseCategoryForm, PurchaseItemForm, SupplierForm, ServiceForm):
+            form = form_class()
+            self.assertFalse(form.fields['code'].required, form_class.__name__)
+            self.assertTrue(form.initial['code'], form_class.__name__)
+
+    def test_basic_data_models_generate_codes_when_posted_without_code(self):
+        category = PurchaseCategory.objects.create(name='耗材')
+        supplier = Supplier.objects.create(
+            name='测试供应商', contact_person='联系人', contact_phone='13800000000'
+        )
+        item = PurchaseItem.objects.create(name='打印纸', category=category)
+        service = Service.objects.create(name='安装服务')
+
+        self.assertRegex(category.code, r'^PURC-CAT-\d{8}-[0-9A-F]{12}$')
+        self.assertRegex(supplier.code, r'^SUP-\d{8}-[0-9A-F]{12}$')
+        self.assertRegex(item.code, r'^PURC-ITEM-\d{8}-[0-9A-F]{12}$')
+        self.assertRegex(service.code, r'^SV-\d{8}-[0-9A-F]{12}$')
+
+    def test_basic_data_create_views_save_all_four_forms(self):
+        category_response = self.client.post(
+            reverse('contract:purchase_category_add'),
+            {'name': '办公耗材', 'code': 'OFFICE-SUPPLIES', 'parent': '', 'sort_order': '0', 'is_active': 'on'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(category_response.json()['code'], 0)
+        category = PurchaseCategory.objects.get(code='OFFICE-SUPPLIES')
+
+        supplier_response = self.client.post(
+            reverse('contract:supplier_add'),
+            {
+                'name': '华东供应商', 'code': '', 'contact_person': '张三',
+                'contact_phone': '13800000000', 'contact_email': '', 'address': '',
+                'tax_number': '', 'bank_account': '', 'bank_name': '',
+                'credit_level': '', 'business_scope': '', 'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(supplier_response.json()['code'], 0)
+        supplier = Supplier.objects.get(name='华东供应商')
+
+        item_response = self.client.post(
+            reverse('contract:purchase_item_add'),
+            {
+                'name': 'A4打印纸', 'code': '', 'category': category.id,
+                'specification': '80g', 'unit': '包', 'reference_price': '25.50',
+                'supplier': supplier.id, 'description': '办公耗材', 'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(item_response.json()['code'], 0)
+
+        service_response = self.client.post(
+            reverse('contract:service_add'),
+            {
+                'name': '设备安装', 'code': '', 'category': '', 'unit': '次',
+                'price': '100.00', 'duration': '1', 'description': '安装服务',
+                'requirements': '现场具备电源', 'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(service_response.json()['code'], 0)
+        self.assertTrue(Service.objects.filter(name='设备安装').exists())
+
+    def test_basic_data_edit_views_prefill_existing_values(self):
+        category = PurchaseCategory.objects.create(name='编辑分类', code='EDIT-CATEGORY')
+        supplier = Supplier.objects.create(
+            name='编辑供应商', code='EDIT-SUPPLIER', contact_person='李四', contact_phone='13900000000'
+        )
+        item = PurchaseItem.objects.create(
+            name='编辑采购项目', code='EDIT-ITEM', category=category, supplier=supplier
+        )
+        service = Service.objects.create(name='编辑服务', code='EDIT-SERVICE')
+
+        for url, expected in (
+            (reverse('contract:purchase_category_edit', args=[category.id]), '编辑分类'),
+            (reverse('contract:supplier_edit', args=[supplier.id]), '编辑供应商'),
+            (reverse('contract:purchase_item_edit', args=[item.id]), '编辑采购项目'),
+            (reverse('contract:service_edit', args=[service.id]), '编辑服务'),
+        ):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, expected)
+
+    def test_basic_data_api_serializers_allow_generated_codes(self):
+        category = PurchaseCategory.objects.create(name='接口分类')
+
+        payloads = (
+            (PurchaseCategorySerializer, {'name': '接口分类二'}),
+            (SupplierSerializer, {
+                'name': '接口供应商', 'contact_person': '王五', 'contact_phone': '13700000000',
+            }),
+            (PurchaseItemSerializer, {'name': '接口采购项目', 'category': category.id}),
+            (ServiceSerializer, {'name': '接口服务'}),
+        )
+
+        for serializer_class, payload in payloads:
+            serializer = serializer_class(data=payload)
+            self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_product_category_add_prefills_an_automatic_code(self):
         response = self.client.get(reverse('contract:product_category_add'))
