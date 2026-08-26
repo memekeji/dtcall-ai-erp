@@ -12,6 +12,7 @@ from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.finance.forms import (
     AccountsPayableForm,
     AccountsReceivableForm,
+    InvoiceForm,
     PaymentForm,
 )
 from apps.finance.models import (
@@ -135,6 +136,39 @@ class FinanceCounterpartySelectionFormTests(TestCase):
         self.assertEqual(form.fields["supplier_id"].widget.attrs.get("lay-search"), "")
         self.assertIn("可搜索供应商", str(form["supplier_id"]))
         self.assertEqual(form.save(commit=False).supplier_id, self.supplier.id)
+
+
+class FinanceInvoiceFormTests(TestCase):
+    def test_invoice_supplemental_fields_are_optional(self):
+        form = InvoiceForm()
+
+        for field_name in (
+            "invoice_phone",
+            "invoice_address",
+            "invoice_bank",
+            "invoice_account",
+            "remark",
+        ):
+            with self.subTest(field_name=field_name):
+                self.assertFalse(form.fields[field_name].required)
+
+        form = InvoiceForm(data={
+            "code": "INV-OPTIONAL-001",
+            "customer_id": "1",
+            "contract_id": "0",
+            "project_id": "0",
+            "amount": "100.00",
+            "invoice_type": "1",
+            "invoice_title": "测试公司",
+            "invoice_tax": "91330000000000000X",
+            "invoice_phone": "",
+            "invoice_address": "",
+            "invoice_bank": "",
+            "invoice_account": "",
+            "remark": "",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

@@ -122,6 +122,14 @@ class ExpenseForm(forms.ModelForm):
 class InvoiceForm(forms.ModelForm):
     """发票表单"""
 
+    SUPPLEMENTAL_FIELDS = (
+        "invoice_phone",
+        "invoice_address",
+        "invoice_bank",
+        "invoice_account",
+        "remark",
+    )
+
     class Meta:
         model = Invoice
         fields = [
@@ -182,6 +190,11 @@ class InvoiceForm(forms.ModelForm):
             ),
             "remark": forms.Textarea(attrs={"class": "layui-textarea", "rows": 3}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field_name in self.SUPPLEMENTAL_FIELDS:
+            self.fields[field_name].required = False
 
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
