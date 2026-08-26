@@ -928,19 +928,35 @@ class InvoiceService:
 
     @staticmethod
     def issue_invoice(invoice_id: int, user) -> Tuple[bool, str]:
-        try:
-            invoice = Invoice.objects.get(id=invoice_id)
-        except Invoice.DoesNotExist:
-            return False, "发票不存在"
+        with transaction.atomic():
+            try:
+                invoice = Invoice.objects.select_for_update().get(id=invoice_id)
+            except Invoice.DoesNotExist:
+                return False, "发票不存在"
 
-        if invoice.open_status == FinanceStatus.INVOICE_OPEN_STATUS_DONE:
-            return False, "发票已开具"
+            if invoice.open_status != FinanceStatus.INVOICE_OPEN_STATUS_NOT:
+                return False, "当前状态不允许开票"
 
-        invoice.open_status = FinanceStatus.INVOICE_OPEN_STATUS_DONE
-        invoice.open_admin_id = getattr(user, "id", 0) or 0
-        invoice.open_time = int(timezone.now().timestamp())
-        invoice.save(update_fields=["open_status", "open_admin_id", "open_time"])
-        return True, "开票成功"
+            invoice.open_status = FinanceStatus.INVOICE_OPEN_STATUS_DONE
+            invoice.open_admin_id = getattr(user, "id", 0) or 0
+            invoice.open_time = int(timezone.now().timestamp())
+            invoice.save(update_fields=["open_status", "open_admin_id", "open_time"])
+            return True, "开票成功"
+
+    @staticmethod
+    def void_invoice(invoice_id: int) -> Tuple[bool, str]:
+        with transaction.atomic():
+            try:
+                invoice = Invoice.objects.select_for_update().get(id=invoice_id)
+            except Invoice.DoesNotExist:
+                return False, "发票不存在"
+
+            if invoice.open_status != FinanceStatus.INVOICE_OPEN_STATUS_DONE:
+                return False, "只有已开票的发票可以作废"
+
+            invoice.open_status = FinanceStatus.INVOICE_OPEN_STATUS_VOID
+            invoice.save(update_fields=["open_status"])
+            return True, "发票已作废"
 
     @staticmethod
     def refresh_income_status(invoice: Invoice) -> Invoice:

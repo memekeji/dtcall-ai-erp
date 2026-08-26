@@ -1132,6 +1132,32 @@ class InvoiceListView(LoginRequiredMixin, FinancePermissionMixin, View):
             return build_error_response(f"获取数据失败: {str(e)}")
 
 
+class InvoiceStatusView(LoginRequiredMixin, FinancePermissionMixin, View):
+    """变更发票开票状态。"""
+
+    login_url = "/user/login/"
+    permission_required = "finance.change_invoice"
+
+    def post(self, request):
+        try:
+            payload = json.loads(request.body or "{}")
+            invoice_id = safe_int(payload.get("id"), 0)
+            action = payload.get("action")
+            if not invoice_id or action not in {"issue", "void"}:
+                return build_error_response("参数不完整或操作无效")
+
+            if action == "issue":
+                success, message = InvoiceService.issue_invoice(invoice_id, request.user)
+            else:
+                success, message = InvoiceService.void_invoice(invoice_id)
+            return JsonResponse({"code": 0 if success else 1, "msg": message})
+        except json.JSONDecodeError:
+            return build_error_response("无效的JSON数据")
+        except Exception as e:
+            logger.error(f"变更发票状态失败: {str(e)}", exc_info=True)
+            return build_error_response("变更发票状态失败")
+
+
 class ReceiveInvoiceListView(LoginRequiredMixin, View):
     """收票列表"""
 

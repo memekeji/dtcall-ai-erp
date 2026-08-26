@@ -86,6 +86,7 @@ urlpatterns = [
     path(
         "invoice/edit/<int:pk>/", views.InvoiceUpdateView.as_view(), name="invoice_edit"
     ),
+    path("invoice/status/", views.InvoiceStatusView.as_view(), name="invoice_status"),
     path("invoice/view/<int:id>/", views.invoice_detail, name="invoice_detail"),
     path("invoice/del/", views.InvoiceDeleteView.as_view(), name="invoice_del"),
     # 发票统计

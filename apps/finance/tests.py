@@ -275,6 +275,69 @@ class FinanceInvoiceRequestWorkflowTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class FinanceInvoiceStatusWorkflowTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-invoice-status-user",
+            email="finance-invoice-status@example.com",
+            password="password123",
+            name="发票状态测试员",
+            is_superuser=True,
+        )
+        self.client.force_login(
+            self.user, backend="apps.user.auth_backend.AdminAuthBackend"
+        )
+        self.invoice = Invoice.objects.create(
+            code="INV-STATUS-001",
+            amount=Decimal("100.00"),
+            invoice_title="状态测试发票",
+            create_time=1751875200,
+        )
+
+    def test_invoice_status_endpoint_issues_invoice(self):
+        response = self.client.post(
+            "/finance/invoice/status/",
+            data=json.dumps({"id": self.invoice.id, "action": "issue"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["code"], 0)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.open_status, 1)
+        self.assertEqual(self.invoice.open_admin_id, self.user.id)
+        self.assertGreater(self.invoice.open_time, 0)
+
+    def test_invoice_status_endpoint_voids_issued_invoice_only(self):
+        self.invoice.open_status = 1
+        self.invoice.open_time = 1751875200
+        self.invoice.save(update_fields=["open_status", "open_time"])
+
+        response = self.client.post(
+            "/finance/invoice/status/",
+            data=json.dumps({"id": self.invoice.id, "action": "void"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["code"], 0)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.open_status, 2)
+
+    def test_invoice_status_endpoint_rejects_invalid_transition(self):
+        response = self.client.post(
+            "/finance/invoice/status/",
+            data=json.dumps({"id": self.invoice.id, "action": "void"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["code"], 1)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.open_status, 0)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class FinancePaymentAndExpenseWorkflowTests(TestCase):
     def setUp(self):
         self.media_root = tempfile.mkdtemp(prefix="dtcall-finance-payment-")
