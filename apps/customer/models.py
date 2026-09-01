@@ -231,6 +231,7 @@ class Customer(models.Model):
         max_length=255,
         default='',
         blank=True,
+        unique=True,
         verbose_name='客户名称')
 
     customer_source = models.ForeignKey(
@@ -343,7 +344,6 @@ class Customer(models.Model):
         verbose_name = '客户表'
         verbose_name_plural = verbose_name
         indexes = [
-            models.Index(fields=['name'], name='idx_customer_name'),
             models.Index(
                 fields=['create_time'],
                 name='idx_customer_create_time'),
@@ -363,6 +363,11 @@ class Customer(models.Model):
 
     def __str__(self):
         return self.name or f'客户#{self.id}'
+
+    def save(self, *args, **kwargs):
+        # Treat leading/trailing whitespace as input noise before enforcing uniqueness.
+        self.name = (self.name or '').strip()
+        return super().save(*args, **kwargs)
 
     @property
     def is_deleted(self):

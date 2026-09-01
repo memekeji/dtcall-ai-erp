@@ -17,7 +17,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Prefetch, Q, Count
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
 from django.shortcuts import render, get_object_or_404, redirect
@@ -1124,7 +1124,14 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
             # 设置归属时间为当前时间
             form.instance.belong_time = int(timezone.now().timestamp())
             
-            self.object = form.save()
+            try:
+                with transaction.atomic():
+                    self.object = form.save()
+            except IntegrityError:
+                if Customer.objects.filter(name=form.cleaned_data.get('name')).exists():
+                    form.add_error('name', '客户名称已存在')
+                    return self.form_invalid(form)
+                raise
             
             # 处理主要联系人的单选逻辑
             primary_contact_value = self.request.POST.get('primary_contact')
@@ -1345,7 +1352,14 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
         contact_formset = context['contact_formset']
         
         with transaction.atomic():
-            self.object = form.save()
+            try:
+                with transaction.atomic():
+                    self.object = form.save()
+            except IntegrityError:
+                if Customer.objects.filter(name=form.cleaned_data.get('name')).exclude(pk=self.object.pk).exists():
+                    form.add_error('name', '客户名称已存在')
+                    return self.form_invalid(form)
+                raise
             
             # 处理主要联系人的单选逻辑
             primary_contact_value = self.request.POST.get('primary_contact')

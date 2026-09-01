@@ -11,7 +11,7 @@ from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.template.loader import get_template
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -2993,6 +2993,85 @@ class CustomerPopupSubmissionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(field, response.context['follow_fields'])
         self.assertIn('预算范围', response.content.decode())
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerDuplicatePreventionTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-duplicate-user',
+            email='customer-duplicate@example.com',
+            password='password123',
+            name='客户去重测试员',
+        )
+        self.client.force_login(self.user)
+
+    def customer_form_data(self, name):
+        return {
+            'name': name,
+            'customer_source': '',
+            'grade_id': '',
+            'industry_id': '0',
+            'services_id': '',
+            'province': '',
+            'city': '',
+            'district': '',
+            'town': '',
+            'address': '',
+            'content': '',
+            'market': '',
+            'remark': '',
+            'tax_bank': '',
+            'tax_banksn': '',
+            'tax_num': '',
+            'tax_mobile': '',
+            'tax_address': '',
+            'contacts-TOTAL_FORMS': '0',
+            'contacts-INITIAL_FORMS': '0',
+            'contacts-MIN_NUM_FORMS': '0',
+            'contacts-MAX_NUM_FORMS': '1000',
+        }
+
+    def test_regular_customer_form_rejects_an_existing_name(self):
+        Customer.objects.create(name='不可重复客户')
+
+        response = self.client.post(
+            reverse('customer:customer_create'),
+            self.customer_form_data('不可重复客户'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            '客户名称已存在',
+            response.context['form'].errors['name'],
+        )
+        self.assertEqual(Customer.objects.filter(name='不可重复客户').count(), 1)
+
+    def test_popup_customer_form_rejects_an_existing_name(self):
+        Customer.objects.create(name='弹窗不可重复客户')
+
+        response = self.client.post(
+            reverse('customer:customer_create'),
+            self.customer_form_data('弹窗不可重复客户'),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['code'], 1)
+        self.assertEqual(Customer.objects.filter(name='弹窗不可重复客户').count(), 1)
+
+    def test_database_rejects_duplicate_names_even_when_validation_is_bypassed(self):
+        Customer.objects.create(name='数据库唯一客户')
+
+        with self.assertRaises(IntegrityError):
+            Customer.objects.create(name='数据库唯一客户')
+
+    def test_customer_name_is_trimmed_before_database_uniqueness_is_checked(self):
+        customer = Customer.objects.create(name='  首尾空格客户  ')
+
+        self.assertEqual(customer.name, '首尾空格客户')
+        with self.assertRaises(IntegrityError):
+            Customer.objects.create(name='首尾空格客户')
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

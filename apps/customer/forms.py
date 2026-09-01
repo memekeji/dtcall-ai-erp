@@ -116,7 +116,8 @@ class CustomerForm(forms.ModelForm):
         }
 
     def clean_name(self):
-        name = self.cleaned_data.get('name')
+        name = (self.cleaned_data.get('name') or '').strip()
+        self.cleaned_data['name'] = name
         # 排除当前编辑的客户（如果是更新操作）
         instance = getattr(self, 'instance', None)
         if instance and instance.pk:

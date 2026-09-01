@@ -1011,10 +1011,17 @@
             // 加载员工列表
             loadEmployees();
 
+            var submitInProgress = false;
             form.on('submit(customerForm)', function() {
                 var customerForm = document.getElementById('customerForm');
-                if (!customerForm || !$) {
+                var submitButton = customerForm && customerForm.querySelector('button[type="submit"]');
+                if (!customerForm || !$ || submitInProgress) {
                     return false;
+                }
+                submitInProgress = true;
+                if (submitButton) {
+                    submitButton.disabled = true;
+                    submitButton.classList.add('layui-btn-disabled');
                 }
 
                 $.ajax({
@@ -1027,6 +1034,11 @@
                     success: function(res) {
                         if (!res || res.code !== 0) {
                             layer.msg((res && res.msg) || '保存失败，请检查表单内容', {icon: 2});
+                            submitInProgress = false;
+                            if (submitButton) {
+                                submitButton.disabled = false;
+                                submitButton.classList.remove('layui-btn-disabled');
+                            }
                             return;
                         }
 
@@ -1045,6 +1057,11 @@
                     error: function(xhr) {
                         var response = xhr.responseJSON || {};
                         layer.msg(response.msg || '保存失败，请稍后重试', {icon: 2});
+                        submitInProgress = false;
+                        if (submitButton) {
+                            submitButton.disabled = false;
+                            submitButton.classList.remove('layui-btn-disabled');
+                        }
                     }
                 });
                 return false;
