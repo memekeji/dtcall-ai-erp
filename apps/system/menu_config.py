@@ -1027,12 +1027,20 @@ system_menus = {
         "sort": 97,
         "status": 1
     },
+    1231: {
+        "id": 1231,
+        "title": "服务分类",
+        "src": "/contract/servicecategory/",
+        "pid_id": 1690,
+        "sort": 98,
+        "status": 1
+    },
     1221: {
         "id": 1221,
         "title": "供应商管理",
         "src": "/contract/supplier/",
         "pid_id": 1690,
-        "sort": 98,
+        "sort": 99,
         "status": 1
     },
     1222: {
@@ -1040,7 +1048,7 @@ system_menus = {
         "title": "采购分类",
         "src": "/contract/purchasecategory/",
         "pid_id": 1690,
-        "sort": 99,
+        "sort": 100,
         "status": 1
     },
     1223: {
@@ -1048,7 +1056,7 @@ system_menus = {
         "title": "采购项目",
         "src": "/contract/purchaseitem/",
         "pid_id": 1690,
-        "sort": 100,
+        "sort": 101,
         "status": 1
     },
     # ── AI 合同审查 ──

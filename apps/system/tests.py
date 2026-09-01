@@ -623,6 +623,7 @@ class MenuPermissionMappingTests(TestCase):
             '/inventory/check/': 'view_stock_check',
             '/inventory/purchase/': 'view_purchase_order',
             '/inventory/sales/': 'view_sales_order',
+            '/contract/servicecategory/': 'view_service',
         }
 
         for src, expected in cases.items():
@@ -673,6 +674,9 @@ class MenuPermissionMappingTests(TestCase):
         self.assertEqual(system_menus[1218]['pid_id'], 1690)
         self.assertEqual(system_menus[1219]['pid_id'], 1690)
         self.assertEqual(system_menus[1220]['pid_id'], 1690)
+        self.assertEqual(system_menus[1231]['title'], '服务分类')
+        self.assertEqual(system_menus[1231]['src'], '/contract/servicecategory/')
+        self.assertEqual(system_menus[1231]['pid_id'], 1690)
         self.assertEqual(system_menus[1221]['pid_id'], 1690)
         self.assertEqual(system_menus[1222]['pid_id'], 1690)
         self.assertEqual(system_menus[1223]['pid_id'], 1690)

@@ -26,6 +26,7 @@ from apps.contract.models import (
     PurchaseItem,
     Service,
     Supplier,
+    ServiceCategory,
 )
 from apps.contract.forms import (
     PurchaseCategoryForm,
@@ -314,6 +315,32 @@ class ContractScanUploadTests(TestCase):
         self.assertIn('$.ajax', html)
         self.assertIn('return false;', html)
         self.assertNotIn('return true;', html)
+
+    def test_service_category_management_and_service_form_are_connected(self):
+        category_response = self.client.post(
+            reverse('contract:service_category_add'),
+            {
+                'name': '技术服务',
+                'code': 'SERVICE-TECH',
+                'parent': '',
+                'description': '',
+                'sort_order': '0',
+                'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(category_response.status_code, 200)
+        self.assertEqual(category_response.json()['code'], 0)
+        category = ServiceCategory.objects.get(code='SERVICE-TECH')
+
+        management_response = self.client.get(reverse('contract:service_category_list'))
+        self.assertEqual(management_response.status_code, 200)
+        self.assertContains(management_response, '服务分类管理')
+
+        service_response = self.client.get(reverse('contract:service_add'))
+        self.assertEqual(service_response.status_code, 200)
+        self.assertContains(service_response, f'value="{category.id}">技术服务</option>')
 
     def test_purchase_category_add_prefills_editable_automatic_code(self):
         response = self.client.get(reverse('contract:purchase_category_add'))
