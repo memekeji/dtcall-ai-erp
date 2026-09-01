@@ -1289,6 +1289,9 @@ def convert_accepted_quote(quote_id, *, actor):
                 'auto_generated': True,
             },
         )
+        from apps.finance.services import FinanceLinkageService
+
+        FinanceLinkageService.ensure_customer_order_account(order)
         _audit_quote(
             quote=quote, actor=actor, action='quote_converted',
             after_data={

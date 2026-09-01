@@ -160,6 +160,7 @@ class Income(models.Model):
     """回款记录"""
 
     invoice_id = models.BigIntegerField(default=0, verbose_name="关联发票ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="关联销售订单ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="到账金额"
     )
@@ -940,7 +941,7 @@ class OrderFinanceRecord(models.Model):
         ("overdue", "逾期"),
     ]
 
-    order_id = models.IntegerField(default=0, verbose_name="关联订单ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="关联订单ID")
     total_amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="订单总金额"
     )
@@ -1105,7 +1106,7 @@ class AccountsReceivable(models.Model):
 
     code = models.CharField(max_length=100, default="", verbose_name="应收编号")
     customer_id = models.IntegerField(default=0, verbose_name="客户ID")
-    order_id = models.IntegerField(default=0, verbose_name="订单ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="订单ID")
     invoice_id = models.BigIntegerField(default=0, verbose_name="发票ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="应收金额"
@@ -1149,6 +1150,7 @@ class AccountsPayable(models.Model):
 
     code = models.CharField(max_length=100, default="", verbose_name="应付编号")
     supplier_id = models.IntegerField(default=0, verbose_name="供应商ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="订单ID")
     expense_id = models.BigIntegerField(default=0, verbose_name="报销ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="应付金额"

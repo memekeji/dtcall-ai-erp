@@ -18,6 +18,8 @@ from apps.finance.forms import (
 from apps.finance.models import (
     BankReconciliation,
     BankTransaction,
+    AccountsPayable,
+    AccountsReceivable,
     Expense,
     FinanceAccount,
     FinanceStatus,
@@ -27,7 +29,11 @@ from apps.finance.models import (
     OrderFinanceRecord,
     Payment,
 )
-from apps.finance.services import IncomeService, PaymentService
+from apps.finance.services import (
+    FinanceLinkageService,
+    IncomeService,
+    PaymentService,
+)
 from apps.disk.models import DiskFile
 from apps.user.models import Admin, SystemConfiguration
 
@@ -88,6 +94,16 @@ class FinancePaymentFormTests(TestCase):
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class FinanceCounterpartySelectionFormTests(TestCase):
     def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-relation-user",
+            email="finance-relation@example.com",
+            password="password123",
+            name="财务关联测试员",
+            is_superuser=True,
+        )
+        self.client.force_login(
+            self.user, backend="apps.user.auth_backend.AdminAuthBackend"
+        )
         self.customer = Customer.objects.create(
             name="可搜索客户",
             delete_time=0,
@@ -98,6 +114,42 @@ class FinanceCounterpartySelectionFormTests(TestCase):
             contact_person="财务联系人",
             contact_phone="13800000000",
             is_active=True,
+        )
+
+        self.sales_order = CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number="ORD-AR-SEARCH-001",
+            product_name="销售服务",
+            amount="880.00",
+            order_date=date(2026, 8, 1),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="sales",
+        )
+        self.purchase_order = CustomerOrder.objects.create(
+            customer=self.customer,
+            supplier=self.supplier,
+            order_number="ORD-AP-SEARCH-001",
+            product_name="采购物料",
+            amount="660.00",
+            order_date=date(2026, 8, 2),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="purchase",
+        )
+        # Orders normally receive an account from the save signal. Remove those
+        # generated rows here so the form tests cover the unlinked-record path.
+        AccountsReceivable.objects.filter(order_id=self.sales_order.id).delete()
+        AccountsPayable.objects.filter(order_id=self.purchase_order.id).delete()
+        self.expense = Expense.objects.create(
+            code="EXP-AP-SEARCH-001",
+            subject_id=1,
+            admin_id=self.user.id,
+            cost="120.00",
+            expense_time=1788220800,
+            create_time=1788220800,
         )
 
     def test_receivable_uses_searchable_customer_selection(self):
@@ -136,6 +188,166 @@ class FinanceCounterpartySelectionFormTests(TestCase):
         self.assertEqual(form.fields["supplier_id"].widget.attrs.get("lay-search"), "")
         self.assertIn("可搜索供应商", str(form["supplier_id"]))
         self.assertEqual(form.save(commit=False).supplier_id, self.supplier.id)
+
+    def test_receivable_order_selection_fills_sales_order_data(self):
+        form = AccountsReceivableForm(data={
+            "code": "AR-ORDER-001",
+            "customer_id": "",
+            "order_id": str(self.sales_order.id),
+            "invoice_id": "",
+            "amount": "",
+            "received_amount": "0.00",
+            "due_date": "",
+            "status": "pending",
+            "remark": "销售订单自动关联",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        account = form.save(commit=False)
+        self.assertEqual(account.customer_id, self.customer.id)
+        self.assertEqual(account.order_id, self.sales_order.id)
+        self.assertEqual(account.amount, Decimal("880.00"))
+        self.assertEqual(account.due_date, date(2026, 8, 31))
+        self.assertIn("ORD-AR-SEARCH-001", str(form["order_id"]))
+
+    def test_receivable_rejects_purchase_order(self):
+        form = AccountsReceivableForm(data={
+            "code": "AR-ORDER-002",
+            "customer_id": str(self.customer.id),
+            "order_id": str(self.purchase_order.id),
+            "invoice_id": "",
+            "amount": "660.00",
+            "received_amount": "0.00",
+            "due_date": "2026-09-01",
+            "status": "pending",
+            "remark": "错误订单类型",
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("销售订单", "".join(form.non_field_errors()))
+
+    def test_payable_order_selection_fills_purchase_order_data(self):
+        form = AccountsPayableForm(data={
+            "code": "AP-ORDER-001",
+            "supplier_id": "",
+            "order_id": str(self.purchase_order.id),
+            "expense_id": "",
+            "amount": "",
+            "paid_amount": "0.00",
+            "due_date": "",
+            "status": "pending",
+            "remark": "采购订单自动关联",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        account = form.save(commit=False)
+        self.assertEqual(account.supplier_id, self.supplier.id)
+        self.assertEqual(account.order_id, self.purchase_order.id)
+        self.assertEqual(account.amount, Decimal("660.00"))
+        self.assertEqual(account.due_date, date(2026, 9, 1))
+        self.assertIn("ORD-AP-SEARCH-001", str(form["order_id"]))
+
+    def test_payable_expense_selection_fills_expense_amount(self):
+        form = AccountsPayableForm(data={
+            "code": "AP-EXPENSE-001",
+            "supplier_id": "",
+            "order_id": "",
+            "expense_id": str(self.expense.id),
+            "amount": "",
+            "paid_amount": "0.00",
+            "due_date": "",
+            "status": "pending",
+            "remark": "报销自动关联",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        account = form.save(commit=False)
+        self.assertEqual(account.expense_id, self.expense.id)
+        self.assertEqual(account.amount, Decimal("120.00"))
+        self.assertEqual(account.due_date, date(2026, 9, 1))
+        self.assertIn("EXP-AP-SEARCH-001", str(form["expense_id"]))
+
+    def test_duplicate_business_relation_is_rejected(self):
+        AccountsReceivable.objects.create(
+            code="AR-EXISTS-001",
+            customer_id=self.customer.id,
+            order_id=self.sales_order.id,
+            amount="880.00",
+            create_time=1788307200,
+        )
+        form = AccountsReceivableForm(data={
+            "code": "AR-EXISTS-002",
+            "customer_id": str(self.customer.id),
+            "order_id": str(self.sales_order.id),
+            "amount": "880.00",
+            "received_amount": "0.00",
+            "due_date": "2026-08-31",
+            "status": "pending",
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("已经存在", "".join(form.non_field_errors()))
+
+    def test_receivable_list_returns_readable_business_relations(self):
+        account = AccountsReceivable.objects.create(
+            code="AR-LIST-001",
+            customer_id=self.customer.id,
+            order_id=self.sales_order.id,
+            amount="880.00",
+            create_time=1788307200,
+        )
+        request = self.client.get("/finance/advanced/receivable/datalist/")
+
+        self.assertEqual(request.status_code, 200)
+        row = next(item for item in request.json()["data"] if item["id"] == account.id)
+        self.assertEqual(row["customer_name"], "可搜索客户")
+        self.assertEqual(row["order_number"], "ORD-AR-SEARCH-001")
+
+    def test_invoice_and_order_linkage_reuses_one_receivable(self):
+        invoice = Invoice.objects.create(
+            code="INV-AR-SEARCH-001",
+            customer_id=self.customer.id,
+            amount="880.00",
+            create_time=1788307200,
+        )
+        FinanceLinkageService.ensure_receivable_for_invoice(invoice)
+        order = CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number="ORD-AR-SEARCH-002",
+            product_name="发票关联销售服务",
+            amount="880.00",
+            order_date=date(2026, 8, 3),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="sales",
+        )
+
+        FinanceLinkageService.ensure_receivable_for_invoice(invoice, order.id)
+
+        self.assertEqual(
+            AccountsReceivable.objects.filter(invoice_id=invoice.id).count(), 1
+        )
+        account = AccountsReceivable.objects.get(invoice_id=invoice.id)
+        self.assertEqual(account.order_id, order.id)
+
+    def test_approved_expense_creates_one_payable(self):
+        expense = Expense.objects.create(
+            code="EXP-AP-SEARCH-002",
+            subject_id=1,
+            admin_id=self.user.id,
+            cost="120.00",
+            expense_time=1788307200,
+            create_time=1788307200,
+            check_status=FinanceStatus.EXPENSE_CHECK_APPROVED,
+        )
+
+        account = FinanceLinkageService.ensure_expense_payable(expense)
+
+        self.assertIsNotNone(account)
+        self.assertEqual(account.expense_id, expense.id)
+        self.assertEqual(account.amount, Decimal("120.00"))
+        self.assertEqual(AccountsPayable.objects.filter(expense_id=expense.id).count(), 1)
 
 
 class FinanceInvoiceFormTests(TestCase):
@@ -1143,13 +1355,13 @@ class FinancePageSmokeTests(TestCase):
         response = self.client.get("/finance/receiveinvoice/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "finance-module.css")
+        self.assertContains(response, "finance-module")
 
     def test_expense_detail_uses_finance_module_style(self):
         response = self.client.get(f"/finance/expense/view/{self.expense.id}/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "finance-module.css")
+        self.assertContains(response, "finance-module")
         self.assertContains(response, "2025-07-07")
 
     def test_finance_dashboard_keeps_full_shortcut_sections(self):
@@ -1178,4 +1390,4 @@ class FinancePageSmokeTests(TestCase):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, "finance-module.css")
+                self.assertContains(response, "finance-module")

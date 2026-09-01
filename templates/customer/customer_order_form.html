@@ -87,6 +87,33 @@
                             <div class="layui-row layui-col-space15">
                                 <div class="layui-col-md6">
                                     <div class="layui-form-item">
+                                        <label class="layui-form-label required-field">订单类型</label>
+                                        <div class="layui-input-block">
+                                            <select name="order_type" id="orderType" lay-verify="required" lay-filter="orderType">
+                                                <option value="sales" selected>销售订单</option>
+                                                <option value="purchase">采购订单</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="layui-col-md6 purchase-only" id="supplierRow" style="display: none;">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label required-field">供应商</label>
+                                        <div class="layui-input-block">
+                                            <select name="supplier_id" id="supplierId" lay-search="">
+                                                <option value="">请选择供应商</option>
+                                                {% for supplier in suppliers %}
+                                                <option value="{{ supplier.id }}">{{ supplier.name }}{% if supplier.code %}（{{ supplier.code }}）{% endif %}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="layui-row layui-col-space15">
+                                <div class="layui-col-md6">
+                                    <div class="layui-form-item">
                                         <label class="layui-form-label required-field">订单编号</label>
                                         <div class="layui-input-block">
                                             <input type="text" name="order_number" 
@@ -352,6 +379,14 @@
                         $('input[name="amount"]').val(productPrice);
                     }
                 }
+            });
+
+            form.on('select(orderType)', function(data) {
+                var isPurchase = data.value === 'purchase';
+                $('#supplierRow').toggle(isPurchase);
+                if (!isPurchase) $('#supplierId').val('');
+                $('#supplierId').attr('lay-verify', isPurchase ? 'required' : '');
+                form.render('select');
             });
             
             // 表单验证

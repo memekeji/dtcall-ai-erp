@@ -80,6 +80,10 @@ def sync_business_record(approval):
     except (AttributeError, ObjectDoesNotExist):
         return None
     _sync_legacy_fields(record, approval)
+    if approval.business_type == 'reimbursement' and approval.status == 2:
+        from apps.finance.services import FinanceLinkageService
+
+        FinanceLinkageService.ensure_expense_payable(record)
     return record
 
 

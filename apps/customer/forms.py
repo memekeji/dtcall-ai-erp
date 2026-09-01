@@ -216,7 +216,7 @@ class CustomerOrderForm(forms.ModelForm):
     class Meta:
         model = CustomerOrder
         fields = [
-            'customer', 'order_number', 'product_name', 'amount',
+            'customer', 'supplier', 'order_number', 'order_type', 'product_name', 'amount',
             'order_date', 'status', 'description', 'remark'
         ]
         widgets = {
@@ -227,6 +227,8 @@ class CustomerOrderForm(forms.ModelForm):
                 attrs={
                     'class': 'layui-input',
                     'placeholder': '请输入订单编号'}),
+            'order_type': forms.Select(attrs={'class': 'layui-input'}),
+            'supplier': forms.Select(attrs={'class': 'layui-input', 'lay-search': ''}),
             'product_name': forms.TextInput(
                 attrs={
                     'class': 'layui-input',
@@ -270,6 +272,12 @@ class CustomerOrderForm(forms.ModelForm):
         if exists:
             raise forms.ValidationError('订单编号已存在')
         return order_number
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get('order_type') == 'purchase' and not cleaned_data.get('supplier'):
+            self.add_error('supplier', '采购订单必须选择供应商')
+        return cleaned_data
 
 
 class CustomerContractForm(forms.ModelForm):

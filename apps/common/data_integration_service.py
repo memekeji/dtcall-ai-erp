@@ -5,6 +5,7 @@ import logging
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.project.models import Project
 from apps.finance.models import OrderFinanceRecord, Invoice
+from apps.finance.services import FinanceLinkageService
 
 logger = logging.getLogger(__name__)
 
@@ -73,13 +74,7 @@ class DataIntegrationService:
                 **order_data
             )
 
-            # 自动创建财务记录
-            finance_record = OrderFinanceRecord.objects.create(
-                order_id=order.id,
-                total_amount=order.amount,
-                paid_amount=0,
-                payment_status='pending'
-            )
+            finance_record = FinanceLinkageService.ensure_customer_order_account(order)[0]
 
             logger.info(f"创建订单{order.order_number}并关联财务记录")
             return order, finance_record
@@ -204,20 +199,12 @@ class DataIntegrationService:
         确保订单、财务记录和发票数据的一致性
         """
         try:
-            # 查找没有财务记录的订单
             orders_without_finance = CustomerOrder.objects.filter(
-                ~Q(id__in=OrderFinanceRecord.objects.values_list(
-                    'order_id', flat=True))
+                ~Q(id__in=OrderFinanceRecord.objects.values_list('order_id', flat=True))
             )
-
             for order in orders_without_finance:
-                OrderFinanceRecord.objects.create(
-                    order_id=order.id,
-                    total_amount=order.amount,
-                    paid_amount=0,
-                    payment_status='pending'
-                )
-                logger.info(f"为订单{order.order_number}创建缺失的财务记录")
+                FinanceLinkageService.ensure_customer_order_account(order)
+                logger.info(f"为订单{order.order_number}创建缺失的财务账款")
 
             # 更新订单的财务状态
             for order in CustomerOrder.objects.all():

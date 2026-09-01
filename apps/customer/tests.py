@@ -1,6 +1,8 @@
 import os
 import json
 from importlib import import_module
+from datetime import date
+from decimal import Decimal
 from unittest.mock import patch
 
 from requests.exceptions import ConnectionError
@@ -15,7 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
-from apps.contract.models import Contract
+from apps.contract.models import Contract, Supplier
 from apps.customer.forms import ContactForm, ContactFormSet
 from apps.customer.models import (
     CallRecord,
@@ -34,6 +36,8 @@ from apps.customer.models import (
 )
 from apps.project.models import Project
 from apps.user.models import Admin
+from apps.finance.models import AccountsPayable, AccountsReceivable, Income, Payment
+from apps.finance.services import IncomeService, PaymentService
 
 
 TEST_MIDDLEWARE = [
@@ -52,6 +56,14 @@ class CustomerOrderTemplateTests(SimpleTestCase):
         source = template.origin.loader.get_contents(template.origin)
 
         self.assertIn('var $ = layui.$ || layui.jquery;', source)
+
+    def test_customer_order_form_exposes_purchase_and_sales_types(self):
+        template = get_template('customer/customer_order_form.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn('name="order_type"', source)
+        self.assertIn('value="sales"', source)
+        self.assertIn('value="purchase"', source)
 
 
 class ContactFormCompatibilityTests(TestCase):
@@ -2677,6 +2689,178 @@ class CustomerOrderUpdateTests(TestCase):
         self.assertEqual(self.order.product_name, '更新后的产品')
         self.assertEqual(str(self.order.amount), '1288.50')
         self.assertEqual(self.order.status, 'delivered')
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerOrderFinanceLinkageTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='customer-order-finance-user',
+            email='customer-order-finance@example.com',
+            password='password123',
+            name='订单财务联动测试员',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='订单财务客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.supplier = Supplier.objects.create(
+            name='订单财务供应商',
+            code='SUP-ORDER-FINANCE',
+            contact_person='采购联系人',
+            contact_phone='13800000000',
+            is_active=True,
+        )
+
+    def post_order(self, **overrides):
+        data = {
+            'customer_id': str(self.customer.id),
+            'order_number': 'ORD-FINANCE-001',
+            'product_name': '订单联动产品',
+            'amount': '1888.00',
+            'order_date': '2026-09-01',
+            'status': 'confirmed',
+            'order_type': 'sales',
+            'description': '',
+            'remark': '',
+        }
+        data.update(overrides)
+        return self.client.post(
+            reverse('customer:customer_order_create'),
+            data,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+    def test_sales_order_creates_and_updates_one_receivable(self):
+        response = self.post_order()
+
+        self.assertEqual(response.status_code, 200)
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-001')
+        receivable = AccountsReceivable.objects.get(order_id=order.id)
+        self.assertEqual(order.order_type, 'sales')
+        self.assertEqual(receivable.customer_id, self.customer.id)
+        self.assertEqual(receivable.amount, Decimal('1888.00'))
+        self.assertEqual(receivable.due_date, date(2026, 10, 1))
+
+        response = self.client.post(
+            reverse('customer:customer_order_edit', args=[order.id]),
+            {
+                'order_number': order.order_number,
+                'product_name': order.product_name,
+                'amount': '2000.00',
+                'order_date': '2026-09-02',
+                'status': 'confirmed',
+                'order_type': 'sales',
+                'description': '',
+                'remark': '',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(AccountsReceivable.objects.filter(order_id=order.id).count(), 1)
+        receivable.refresh_from_db()
+        self.assertEqual(receivable.amount, Decimal('2000.00'))
+        self.assertEqual(receivable.due_date, date(2026, 10, 2))
+
+    def test_purchase_order_creates_payable_for_selected_supplier(self):
+        response = self.post_order(
+            order_number='ORD-FINANCE-PURCHASE-001',
+            order_type='purchase',
+            supplier_id=str(self.supplier.id),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-PURCHASE-001')
+        payable = AccountsPayable.objects.get(order_id=order.id)
+        self.assertEqual(order.order_type, 'purchase')
+        self.assertEqual(payable.supplier_id, self.supplier.id)
+        self.assertEqual(payable.amount, Decimal('1888.00'))
+        self.assertEqual(payable.due_date, date(2026, 10, 1))
+
+    def test_purchase_order_requires_supplier(self):
+        response = self.post_order(
+            order_number='ORD-FINANCE-MISSING-SUPPLIER',
+            order_type='purchase',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'error')
+        self.assertFalse(CustomerOrder.objects.filter(
+            order_number='ORD-FINANCE-MISSING-SUPPLIER'
+        ).exists())
+
+    def test_sales_order_income_updates_receivable_and_delete_recalculates(self):
+        self.post_order()
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-001')
+
+        income = IncomeService.create_income({
+            'order_id': order.id,
+            'amount': '600.00',
+            'income_date': '2026-09-02',
+            'remark': '订单回款',
+        })
+
+        receivable = AccountsReceivable.objects.get(order_id=order.id)
+        self.assertEqual(receivable.received_amount, Decimal('600.00'))
+        self.assertEqual(receivable.status, 'partial')
+
+        IncomeService.delete_income(income)
+        receivable.refresh_from_db()
+        self.assertEqual(receivable.received_amount, Decimal('0.00'))
+        self.assertEqual(receivable.status, 'pending')
+
+    def test_purchase_order_payment_updates_payable_and_delete_recalculates(self):
+        self.post_order(
+            order_number='ORD-FINANCE-PURCHASE-002',
+            order_type='purchase',
+            supplier_id=str(self.supplier.id),
+        )
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-PURCHASE-002')
+
+        payment = PaymentService.create_payment({
+            'order_id': order.id,
+            'amount': '700.00',
+            'payment_date': '2026-09-02',
+            'remark': '订单付款',
+        }, self.user)
+
+        payable = AccountsPayable.objects.get(order_id=order.id)
+        self.assertEqual(payable.paid_amount, Decimal('700.00'))
+        self.assertEqual(payable.status, 'partial')
+
+        payment.delete()
+        from apps.finance.services import FinanceLinkageService
+
+        FinanceLinkageService.apply_payment_to_order(Payment(order_id=order.id))
+        payable.refresh_from_db()
+        self.assertEqual(payable.paid_amount, Decimal('0.00'))
+        self.assertEqual(payable.status, 'pending')
+
+    def test_order_payment_endpoint_writes_the_correct_finance_record(self):
+        self.post_order()
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-001')
+
+        response = self.client.post(
+            reverse('customer:customer_order_payment', args=[order.id]),
+            {
+                'amount': '300.00',
+                'payment_method': 'bank',
+                'payment_date': '2026-09-03',
+                'remark': '页面收款',
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'success')
+        self.assertEqual(Income.objects.filter(order_id=order.id).count(), 1)
+        self.assertEqual(
+            AccountsReceivable.objects.get(order_id=order.id).received_amount,
+            Decimal('300.00'),
+        )
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

@@ -619,6 +619,11 @@ class FollowRecord(models.Model):
 
 class CustomerOrder(models.Model):
     """客户订单模型"""
+    ORDER_TYPE_CHOICES = [
+        ('sales', '销售订单'),
+        ('purchase', '采购订单'),
+    ]
+
     STATUS_CHOICES = [
         ('pending', '待处理'),
         ('confirmed', '已确认'),
@@ -647,6 +652,13 @@ class CustomerOrder(models.Model):
         on_delete=models.CASCADE,
         related_name='orders',
         verbose_name='关联客户')
+    supplier = models.ForeignKey(
+        'contract.Supplier',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='customer_orders',
+        verbose_name='关联供应商')
     contract = models.ForeignKey(
         'CustomerContract',
         on_delete=models.SET_NULL,
@@ -655,6 +667,11 @@ class CustomerOrder(models.Model):
         verbose_name='关联合同')
     order_number = models.CharField(
         max_length=100, unique=True, verbose_name='订单编号')
+    order_type = models.CharField(
+        max_length=20,
+        choices=ORDER_TYPE_CHOICES,
+        default='sales',
+        verbose_name='订单类型')
     product_name = models.CharField(max_length=255, verbose_name='产品名称')
     amount = models.DecimalField(
         max_digits=15,

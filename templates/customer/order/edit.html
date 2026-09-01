@@ -186,6 +186,28 @@
             <h2 class="order-editor__section-heading"><i class="layui-icon layui-icon-form"></i>订单信息</h2>
             <div class="order-editor__grid">
                 <div class="layui-form-item">
+                    <label class="layui-form-label" for="order_type">订单类型 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <select id="order_type" name="order_type" lay-verify="required" lay-filter="orderType">
+                            <option value="sales" {% if order.order_type == 'sales' %}selected{% endif %}>销售订单</option>
+                            <option value="purchase" {% if order.order_type == 'purchase' %}selected{% endif %}>采购订单</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="layui-form-item" id="supplierRow" {% if order.order_type != 'purchase' %}style="display: none;"{% endif %}>
+                    <label class="layui-form-label" for="supplier">供应商 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <select id="supplier" name="supplier" lay-search="">
+                            <option value="">请选择供应商</option>
+                            {% for supplier in suppliers %}
+                            <option value="{{ supplier.id }}" {% if order.supplier_id == supplier.id %}selected{% endif %}>{{ supplier.name }}{% if supplier.code %}（{{ supplier.code }}）{% endif %}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
                     <label class="layui-form-label" for="product_name">产品名称 <span class="layui-red">*</span></label>
                     <div class="layui-input-block">
                         <input id="product_name" type="text" name="product_name" value="{{ order.product_name }}" placeholder="请输入产品名称" lay-verify="required" autocomplete="off" class="layui-input">
@@ -294,8 +316,17 @@
 layui.use(['form', 'laydate'], function() {
     var form = layui.form;
     var laydate = layui.laydate;
+    var $ = layui.$ || layui.jquery;
 
     laydate.render({ elem: '#order_date', type: 'date' });
+
+    form.on('select(orderType)', function(data) {
+        var isPurchase = data.value === 'purchase';
+        $('#supplierRow').toggle(isPurchase);
+        if (!isPurchase) $('#supplier').val('');
+        $('#supplier').attr('lay-verify', isPurchase ? 'required' : '');
+        form.render('select');
+    });
 
     form.on('submit(submitForm)', function(data) {
         var index = layer.load(1);

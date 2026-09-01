@@ -87,6 +87,7 @@ from .services import (
 )
 from apps.common.utils import timestamp_to_date, safe_int, build_error_response
 from apps.common.constants import ApiResponseCode, CommonConstant
+from apps.contract.models import Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.user.models import Admin, SystemConfiguration
 
@@ -477,6 +478,7 @@ def serialize_income(income):
     return {
         "id": income.id,
         "invoice_id": income.invoice_id,
+        "order_id": income.order_id,
         "invoice_code": invoice_code,
         "invoice_title": invoice_title,
         "customer_name": customer_name,
@@ -1254,6 +1256,7 @@ class IncomeListView(LoginRequiredMixin, FinancePermissionMixin, View):
                     {
                         "id": income.id,
                         "invoice_id": income.invoice_id,
+                        "order_id": income.order_id,
                         "invoice_code": invoice.code if invoice else "",
                         "invoice_title": invoice.invoice_title if invoice else "",
                         "amount": float(income.amount),
@@ -1293,8 +1296,11 @@ class IncomeCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
     def get_initial(self):
         initial = super().get_initial()
         invoice_id = safe_int(self.request.GET.get("invoice_id"), 0)
+        order_id = safe_int(self.request.GET.get("order_id"), 0)
         if invoice_id:
             initial["invoice_id"] = invoice_id
+        if order_id:
+            initial["order_id"] = order_id
         return initial
 
     def get_context_data(self, **kwargs):
@@ -1542,9 +1548,11 @@ ADVANCED_FINANCE_CONFIG = {
         "fields": [
             "id",
             "code",
-            "customer_id",
-            "order_id",
-            "invoice_id",
+            "customer_name",
+            "order_number",
+            "invoice_code",
+            "contract_name",
+            "project_name",
             "amount",
             "received_amount",
             "remaining_amount",
@@ -1566,8 +1574,11 @@ ADVANCED_FINANCE_CONFIG = {
         "fields": [
             "id",
             "code",
-            "supplier_id",
-            "expense_id",
+            "supplier_name",
+            "order_number",
+            "expense_code",
+            "contract_name",
+            "project_name",
             "amount",
             "paid_amount",
             "remaining_amount",
@@ -1900,6 +1911,20 @@ def get_advanced_config(module):
 
 
 def format_advanced_value(obj, field):
+    if field == "customer_name":
+        return getattr(obj, "_customer_name", "")
+    if field == "supplier_name":
+        return getattr(obj, "_supplier_name", "")
+    if field == "order_number":
+        return getattr(obj, "_order_number", "")
+    if field == "invoice_code":
+        return getattr(obj, "_invoice_code", "")
+    if field == "expense_code":
+        return getattr(obj, "_expense_code", "")
+    if field == "contract_name":
+        return getattr(obj, "_contract_name", "")
+    if field == "project_name":
+        return getattr(obj, "_project_name", "")
     if field == "account_name":
         return (
             obj.account.name if getattr(obj, "account_id", None) and obj.account else ""
@@ -1958,11 +1983,119 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                 query = Q()
                 for field in self.config["search_fields"]:
                     query |= Q(**{f"{field}__icontains": keyword})
+                if self.module == "receivable":
+                    query |= (
+                        Q(customer_id__in=Customer.objects.filter(name__icontains=keyword).values("id"))
+                        | Q(order_id__in=CustomerOrder.objects.filter(order_number__icontains=keyword).values("id"))
+                        | Q(invoice_id__in=Invoice.objects.filter(code__icontains=keyword).values("id"))
+                    )
+                elif self.module == "payable":
+                    query |= (
+                        Q(supplier_id__in=Supplier.objects.filter(name__icontains=keyword).values("id"))
+                        | Q(order_id__in=CustomerOrder.objects.filter(order_number__icontains=keyword).values("id"))
+                        | Q(expense_id__in=Expense.objects.filter(code__icontains=keyword).values("id"))
+                    )
                 queryset = queryset.filter(query)
             paginator = Paginator(queryset, limit)
             page_obj = paginator.get_page(page)
+            objects = list(page_obj)
+            if self.module == "receivable":
+                customer_ids = {obj.customer_id for obj in objects if obj.customer_id}
+                order_ids = {obj.order_id for obj in objects if obj.order_id}
+                invoice_ids = {obj.invoice_id for obj in objects if obj.invoice_id}
+                customers = {
+                    customer.id: customer.name
+                    for customer in Customer.objects.filter(
+                        id__in=customer_ids, delete_time=0
+                    )
+                }
+                orders = {
+                    order.id: order
+                    for order in CustomerOrder.objects.filter(id__in=order_ids)
+                }
+                invoices = {
+                    invoice.id: invoice
+                    for invoice in Invoice.objects.filter(id__in=invoice_ids)
+                }
+                contract_ids = {
+                    relation.contract_id
+                    for relation in list(orders.values()) + list(invoices.values())
+                    if relation.contract_id
+                }
+                contracts = {
+                    contract.id: contract.name
+                    for contract in CustomerContract.objects.filter(id__in=contract_ids)
+                }
+                project_ids = {
+                    invoice.project_id for invoice in invoices.values() if invoice.project_id
+                }
+                from apps.project.models import Project
+
+                projects = {
+                    project.id: project.name
+                    for project in Project.objects.filter(id__in=project_ids)
+                }
+                for obj in objects:
+                    invoice = invoices.get(obj.invoice_id)
+                    order = orders.get(obj.order_id)
+                    obj._customer_name = customers.get(obj.customer_id, "")
+                    obj._order_number = order.order_number if order else ""
+                    obj._invoice_code = invoice.code if invoice else ""
+                    obj._contract_name = contracts.get(
+                        (invoice.contract_id if invoice else 0)
+                        or (order.contract_id if order else 0),
+                        "",
+                    )
+                    obj._project_name = projects.get(invoice.project_id, "") if invoice else ""
+            elif self.module == "payable":
+                supplier_ids = {obj.supplier_id for obj in objects if obj.supplier_id}
+                order_ids = {obj.order_id for obj in objects if obj.order_id}
+                expense_ids = {obj.expense_id for obj in objects if obj.expense_id}
+                suppliers = {
+                    supplier.id: supplier.name
+                    for supplier in Supplier.objects.filter(id__in=supplier_ids)
+                }
+                orders = {
+                    order.id: order
+                    for order in CustomerOrder.objects.filter(id__in=order_ids)
+                }
+                expenses = {
+                    expense.id: expense.code
+                    for expense in Expense.objects.filter(id__in=expense_ids)
+                }
+                contract_ids = {
+                    order.contract_id for order in orders.values() if order.contract_id
+                }
+                contracts = {
+                    contract.id: contract.name
+                    for contract in CustomerContract.objects.filter(id__in=contract_ids)
+                }
+                project_ids = {
+                    expense.project_id for expense in Expense.objects.filter(
+                        id__in=expense_ids
+                    ) if expense.project_id
+                }
+                from apps.project.models import Project
+
+                projects = {
+                    project.id: project.name
+                    for project in Project.objects.filter(id__in=project_ids)
+                }
+                expense_projects = {
+                    expense.id: expense.project_id
+                    for expense in Expense.objects.filter(id__in=expense_ids)
+                }
+                for obj in objects:
+                    order = orders.get(obj.order_id)
+                    obj._supplier_name = suppliers.get(obj.supplier_id, "")
+                    obj._order_number = order.order_number if order else ""
+                    obj._expense_code = expenses.get(obj.expense_id, "")
+                    obj._contract_name = contracts.get(order.contract_id, "") if order else ""
+                    obj._project_name = projects.get(
+                        expense_projects.get(obj.expense_id, 0), ""
+                    )
             data = []
-            for obj in page_obj:
+            for obj in objects:
                 row = {
                     field: format_advanced_value(obj, field)
                     for field in self.config["fields"]

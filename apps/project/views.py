@@ -746,7 +746,9 @@ class ProjectAddView(LoginRequiredMixin, View):
             else:
                 try:
                     from apps.customer.models import CustomerOrder
-                    CustomerOrder.objects.create(
+                    from apps.finance.services import FinanceLinkageService
+
+                    order = CustomerOrder.objects.create(
                         customer_id=project.customer_id,
                         order_number=f"PO-{project.code}-{int(time.time())}",
                         product_name=project.name,
@@ -757,6 +759,7 @@ class ProjectAddView(LoginRequiredMixin, View):
                         create_user_id=user.id,
                         auto_generated=True,
                     )
+                    FinanceLinkageService.ensure_customer_order_account(order)
                 except Exception as e:
                     logger.error(f"创建客户订单记录失败: {e}")
 

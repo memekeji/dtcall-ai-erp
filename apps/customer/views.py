@@ -3245,7 +3245,7 @@ class CustomerOrderListView(LoginRequiredMixin, ListView):
     context_object_name = 'orders'
 
     def get_queryset(self):
-        return CustomerOrder.objects.select_related('customer').filter(
+        return CustomerOrder.objects.select_related('customer', 'supplier').filter(
             customer__in=customer_scope(self.request.user),
             delete_time=0,
         )
@@ -3260,12 +3260,22 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
             orders = CustomerOrder.objects.filter(
                 customer__in=customer_scope(request.user),
                 delete_time=0,
-            ).select_related('customer').order_by('-create_time')
+            ).select_related('customer', 'supplier').order_by('-create_time')
             
             # 处理搜索
             search = request.GET.get('search', '')
             if search:
-                orders = orders.filter(Q(order_number__icontains=search) | Q(customer__name__icontains=search))
+                orders = orders.filter(
+                    Q(order_number__icontains=search)
+                    | Q(customer__name__icontains=search)
+                    | Q(supplier__name__icontains=search)
+                )
+            order_type = request.GET.get('order_type')
+            if order_type in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                orders = orders.filter(order_type=order_type)
+            status = request.GET.get('status')
+            if status in dict(CustomerOrder.STATUS_CHOICES):
+                orders = orders.filter(status=status)
             
             # 分页
             page = int(request.GET.get('page', 1))
@@ -3282,6 +3292,9 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
                     'id': order.id,
                     'order_number': order.order_number,
                     'customer_name': order.customer.name,
+                    'supplier_name': order.supplier.name if order.supplier else '',
+                    'order_type': order.order_type,
+                    'order_type_display': order.get_order_type_display(),
                     'product_name': order.product_name,
                     'amount': str(order.amount),
                     'status': order.status,
@@ -3305,6 +3318,8 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
     
     def get(self, request):
+        from apps.contract.models import Supplier
+
         customer_id = request.GET.get('customer_id')
         if customer_id:
             try:
@@ -3338,6 +3353,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                     'customer': customer,
                     'contracts': contracts,
                     'product_categories': product_categories,
+                    'suppliers': Supplier.objects.filter(is_active=True).order_by('name', 'id'),
                     'default_order_number': default_order_number,
                     'order_fields': order_fields,
                     'existing_values': existing_values,
@@ -3354,6 +3370,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
         
         return render(request, 'customer/customer_order_form.html', {
             'existing_values': existing_values,
+            'suppliers': Supplier.objects.filter(is_active=True).order_by('name', 'id'),
             'now': now  # 传递当前时间到模板
         })
     
@@ -3365,6 +3382,8 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             amount = request.POST.get('amount')
             order_date = request.POST.get('order_date')
             status = request.POST.get('status')
+            order_type = request.POST.get('order_type', 'sales')
+            supplier_id = request.POST.get('supplier_id')
             contract_id = request.POST.get('contract_id')  # 新增合同关联
             description = request.POST.get('description', '')
             remark = request.POST.get('remark', '')
@@ -3386,6 +3405,17 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             
             if missing_fields:
                 return JsonResponse({'status': 'error', 'message': f'必填字段不能为空: {", ".join(missing_fields)}'})
+
+            if order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                return JsonResponse({'status': 'error', 'message': '订单类型无效'})
+
+            supplier = None
+            if order_type == 'purchase':
+                from apps.contract.models import Supplier
+
+                supplier = Supplier.objects.filter(id=supplier_id, is_active=True).first()
+                if not supplier:
+                    return JsonResponse({'status': 'error', 'message': '采购订单必须选择有效供应商'})
             
             customer = get_scoped_customer(request.user, id=customer_id)
             
@@ -3397,19 +3427,25 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                 except:
                     pass
             
-            # 创建订单
-            order = CustomerOrder.objects.create(
-                customer=customer,
-                contract=contract,
-                order_number=order_number,
-                product_name=product_name,
-                amount=amount,
-                order_date=order_date,
-                status=status,
-                description=description,
-                remark=remark,
-                create_user=request.user
-            )
+            # 订单和自动账款必须同时成功，不能留下未同步订单。
+            from apps.finance.services import FinanceLinkageService
+
+            with transaction.atomic():
+                order = CustomerOrder.objects.create(
+                    customer=customer,
+                    contract=contract,
+                    supplier=supplier,
+                    order_number=order_number,
+                    order_type=order_type,
+                    product_name=product_name,
+                    amount=amount,
+                    order_date=order_date,
+                    status=status,
+                    description=description,
+                    remark=remark,
+                    create_user=request.user
+                )
+                FinanceLinkageService.ensure_customer_order_account(order)
             
             # 处理自定义字段值
             from apps.customer.models import OrderField
@@ -3500,9 +3536,16 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
     redirect_field_name = 'next'
     model = CustomerOrder
     template_name = 'customer/order/edit.html'
-    fields = ['product_name', 'amount', 'order_date', 'status', 'description', 'remark']
+    fields = ['order_type', 'supplier', 'product_name', 'amount', 'order_date', 'status', 'description', 'remark']
     context_object_name = 'order'
     success_url = reverse_lazy('customer:customer_order_list')
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        # Keep older clients that do not know about order types editable.
+        form.fields['order_type'].required = False
+        form.fields['order_type'].initial = self.object.order_type
+        return form
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -3513,12 +3556,50 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
         context['custom_field_values'] = {}
         for custom_value in self.object.custom_fields.all():
             context['custom_field_values'][custom_value.field_id] = custom_value.value
+        from apps.contract.models import Supplier
+        context['suppliers'] = Supplier.objects.filter(is_active=True).order_by('name', 'id')
         return context
     
     def form_valid(self, form):
-        with transaction.atomic():
-            self.object = form.save()
-            self._replace_custom_field_values()
+        order_type = form.cleaned_data.get('order_type') or self.object.order_type
+        supplier = form.cleaned_data.get('supplier')
+        if 'supplier' not in self.request.POST:
+            supplier = self.object.supplier
+        form.cleaned_data['order_type'] = order_type
+        form.cleaned_data['supplier'] = supplier
+        form.instance.order_type = order_type
+        form.instance.supplier = supplier
+        if order_type == 'purchase' and not supplier:
+            form.add_error('supplier', '采购订单必须选择供应商')
+            return self.form_invalid(form)
+        previous_type = CustomerOrder.objects.only('order_type').get(pk=self.object.pk).order_type
+        if previous_type != order_type:
+            from apps.finance.models import AccountsPayable, AccountsReceivable
+
+            if (
+                    order_type == 'purchase'
+                and AccountsReceivable.objects.filter(order_id=self.object.id).exclude(received_amount=0).exists()
+            ):
+                form.add_error('order_type', '订单已有收款记录，不能改为采购订单')
+                return self.form_invalid(form)
+            if (
+                    order_type == 'sales'
+                and AccountsPayable.objects.filter(order_id=self.object.id).exclude(paid_amount=0).exists()
+            ):
+                form.add_error('order_type', '订单已有付款记录，不能改为销售订单')
+                return self.form_invalid(form)
+        if order_type == 'sales':
+            form.instance.supplier = None
+        try:
+            with transaction.atomic():
+                self.object = form.save()
+                from apps.finance.services import FinanceLinkageService
+
+                FinanceLinkageService.ensure_customer_order_account(self.object)
+                self._replace_custom_field_values()
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
 
         if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({
@@ -3576,16 +3657,39 @@ class CustomerOrderDetailView(LoginRequiredMixin, DetailView):
     template_name = 'customer/order/detail.html'
     context_object_name = 'order'
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if self.object.order_type == 'purchase':
+            from apps.finance.models import AccountsPayable
+
+            context['finance_account'] = AccountsPayable.objects.filter(
+                order_id=self.object.id
+            ).first()
+            context['finance_account_type'] = 'payable'
+        else:
+            from apps.finance.models import AccountsReceivable
+
+            context['finance_account'] = AccountsReceivable.objects.filter(
+                order_id=self.object.id
+            ).first()
+            context['finance_account_type'] = 'receivable'
+        return context
+
 
 class CustomerOrderPaymentView(LoginRequiredMixin, View):
-    """订单收款视图"""
+    """订单收款/付款视图，按订单类型写入对应财务记录。"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
 
     def post(self, request, pk):
         try:
             # 获取订单对象
-            order = get_object_or_404(CustomerOrder, pk=pk)
+            order = get_object_or_404(
+                CustomerOrder,
+                pk=pk,
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            )
             
             # 获取请求数据
             amount = request.POST.get('amount')
@@ -3598,11 +3702,11 @@ class CustomerOrderPaymentView(LoginRequiredMixin, View):
                 return JsonResponse({'status': 'error', 'message': '收款金额不能为空'})
             
             try:
-                amount = float(amount)
+                amount = Decimal(str(amount))
                 if amount <= 0:
-                    return JsonResponse({'status': 'error', 'message': '收款金额必须大于0'})
-            except ValueError:
-                return JsonResponse({'status': 'error', 'message': '收款金额格式不正确'})
+                    return JsonResponse({'status': 'error', 'message': '金额必须大于0'})
+            except (InvalidOperation, ValueError):
+                return JsonResponse({'status': 'error', 'message': '金额格式不正确'})
             
             if not payment_method:
                 return JsonResponse({'status': 'error', 'message': '请选择付款方式'})
@@ -3610,26 +3714,40 @@ class CustomerOrderPaymentView(LoginRequiredMixin, View):
             if not payment_date:
                 return JsonResponse({'status': 'error', 'message': '请选择收款日期'})
             
-            # 使用事务处理收款操作
             with transaction.atomic():
-                # 更新订单状态和收款信息
-                # 根据模型中的字段进行更新
-                order.finance_status = 'synced'  # 更新为已同步状态
-                
-                # 记录收款信息到备注中
+                payment_date_value = parse_datetime(payment_date)
+                if payment_date_value is None:
+                    try:
+                        payment_date_value = datetime.strptime(payment_date, '%Y-%m-%d')
+                    except ValueError:
+                        return JsonResponse({'status': 'error', 'message': '日期格式不正确'})
+                finance_remark = f'收付款方式：{payment_method}'
                 if remark:
-                    current_remark = order.remark or ''
-                    payment_info = f"\n--- 收款信息 ---\n收款金额: {amount}\n付款方式: {payment_method}\n收款日期: {payment_date}\n备注: {remark}\n--- 收款信息结束 ---".strip()
-                    order.remark = current_remark + ("\n" if current_remark else "") + payment_info
-                
-                # 更新订单状态为已完成
-                order.status = 'completed'
-                order.save()
-                
-                # 这里可以根据实际需求添加更复杂的业务逻辑
-                # 例如创建收款记录、更新财务系统等
-                
-            return JsonResponse({'status': 'success', 'message': '收款操作成功'})
+                    finance_remark += f'；{remark}'
+                if order.order_type == 'purchase':
+                    from apps.finance.services import PaymentService
+
+                    PaymentService.create_payment({
+                        'order_id': order.id,
+                        'customer_id': order.customer_id,
+                        'amount': amount,
+                        'payment_date': payment_date_value,
+                        'remark': finance_remark,
+                    }, request.user)
+                    message = '付款操作成功'
+                else:
+                    from apps.finance.services import IncomeService
+
+                    IncomeService.create_income({
+                        'order_id': order.id,
+                        'amount': amount,
+                        'income_date': payment_date_value,
+                        'remark': finance_remark,
+                    })
+                    message = '收款操作成功'
+            return JsonResponse({'status': 'success', 'message': message})
+        except ValueError as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc)})
         except Exception as e:
             logger.error(f"订单收款失败 (订单ID: {pk}): {str(e)}")
             return JsonResponse({'status': 'error', 'message': '收款操作失败，请稍后重试'})

@@ -245,7 +245,7 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
         }
 
     def allowed_income_fields(self):
-        return {'invoice_id', 'amount', 'income_date', 'file_ids', 'remark'}
+        return {'invoice_id', 'order_id', 'amount', 'income_date', 'file_ids', 'remark'}
 
     def allowed_order_record_fields(self):
         return {'order_id', 'total_amount', 'paid_amount', 'payment_status', 'due_date', 'remark'}
@@ -372,6 +372,8 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
             for field, value in (changes or {}).items():
                 if field == 'invoice_id':
                     payload[field] = int(value) if value not in (None, '') else 0
+                elif field == 'order_id':
+                    payload[field] = int(value) if value not in (None, '') else 0
                 elif field == 'amount':
                     payload[field] = Decimal(str(value))
                 elif field == 'income_date':
@@ -383,6 +385,7 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
 
         if not partial:
             payload.setdefault('invoice_id', 0)
+            payload.setdefault('order_id', 0)
             payload.setdefault('file_ids', '')
             payload.setdefault('remark', '')
             payload.setdefault('create_time', int(timezone.now().timestamp()))

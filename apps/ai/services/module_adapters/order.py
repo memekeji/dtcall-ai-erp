@@ -25,6 +25,8 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
     allowed_update_fields = {
         'customer_id',
         'contract_id',
+        'supplier_id',
+        'order_type',
         'order_number',
         'product_name',
         'amount',
@@ -50,6 +52,11 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
                     'success': False,
                     'message': f'订单创建缺少必填字段: {", ".join(missing_fields)}',
                 }
+            order_type = action.changes.get('order_type', 'sales')
+            if order_type not in {'sales', 'purchase'}:
+                return {'success': False, 'message': '订单类型无效'}
+            if order_type == 'purchase' and not action.changes.get('supplier_id'):
+                return {'success': False, 'message': '采购订单必须选择供应商'}
             return {'success': True}
 
         if action.operation == 'delete':
@@ -66,6 +73,8 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
                 'success': False,
                 'message': f'订单更新包含不允许的字段: {", ".join(invalid_fields)}',
             }
+        if 'order_type' in action.changes and action.changes['order_type'] not in {'sales', 'purchase'}:
+            return {'success': False, 'message': '订单类型无效'}
         return {'success': True}
 
     def preview(self, action, user):
@@ -145,20 +154,16 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
 
         if action.operation == 'create':
             normalized_payload = self._normalize_create_payload(action.changes, user, resolve_relations=True)
+            if not normalized_payload['success']:
+                return normalized_payload
             payload = normalized_payload['payload']
             from apps.customer.models import CustomerOrder
-            from apps.finance.models import OrderFinanceRecord
+            from apps.finance.services import FinanceLinkageService
 
             with transaction.atomic():
                 self._assert_order_number_unique(payload['order_number'])
                 order = CustomerOrder.objects.create(**payload)
-                finance_record = OrderFinanceRecord.objects.create(
-                    order_id=order.id,
-                    total_amount=order.amount,
-                    payment_status='pending',
-                    create_time=int(timezone.now().timestamp()),
-                    remark='AI创建订单自动生成',
-                )
+                finance_record = FinanceLinkageService.ensure_customer_order_account(order)[0]
 
             return {
                 'success': True,
@@ -214,6 +219,7 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
 
         update_fields = []
         payload = normalized_changes['payload']
+        requested_order_type = payload.get('order_type', order.order_type)
         if 'customer_id' in payload:
             customer = self._get_customer_for_create(payload.pop('customer_id'), user)
             order.customer = customer
@@ -221,14 +227,34 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
         if 'contract_id' in payload:
             order.contract = self._get_contract_or_none(payload.pop('contract_id'))
             update_fields.append('contract')
+        if 'supplier_id' in payload:
+            from apps.contract.models import Supplier
+
+            supplier_id = payload.pop('supplier_id')
+            if requested_order_type == 'sales':
+                order.supplier = None
+            else:
+                try:
+                    order.supplier = self._get_supplier_or_none(supplier_id)
+                except Supplier.DoesNotExist:
+                    return {'success': False, 'message': '供应商不存在或已停用'}
+            update_fields.append('supplier')
         if 'order_number' in payload and payload['order_number'] != getattr(order, 'order_number', ''):
             self._assert_order_number_unique(payload['order_number'], exclude_id=getattr(order, 'id', None))
 
         for field, value in payload.items():
             setattr(order, field, value)
             update_fields.append(field)
+        if order.order_type == 'purchase' and not order.supplier_id:
+            return {'success': False, 'message': '采购订单必须选择供应商'}
+        if order.order_type == 'sales':
+            order.supplier = None
+            update_fields.append('supplier')
         update_fields.append('update_time')
         order.save(update_fields=sorted(set(update_fields)))
+        from apps.finance.services import FinanceLinkageService
+
+        FinanceLinkageService.ensure_customer_order_account(order)
         return {'success': True, 'message': 'updated', 'change_set': preview['change_set']}
 
     def _check_permission(self, action, user):
@@ -251,7 +277,10 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
         payload = dict(normalized['payload'])
         customer_id = payload.get('customer_id')
         contract_id = payload.get('contract_id')
+        supplier_id = payload.get('supplier_id')
         if resolve_relations:
+            from apps.contract.models import Supplier
+
             try:
                 customer = self._get_customer_for_create(customer_id, user)
             except Exception:
@@ -259,9 +288,22 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
 
             payload.pop('customer_id', None)
             payload.pop('contract_id', None)
+            payload.pop('supplier_id', None)
+            order_type = payload.get('order_type') or 'sales'
+            try:
+                contract = self._get_contract_or_none(contract_id)
+                supplier = (
+                    self._get_supplier_or_none(supplier_id)
+                    if order_type == 'purchase'
+                    else None
+                )
+            except Supplier.DoesNotExist:
+                return {'success': False, 'message': '供应商不存在或已停用'}
             payload.update({
                 'customer': customer,
-                'contract': self._get_contract_or_none(contract_id),
+                'contract': contract,
+                'supplier': supplier,
+                'order_type': order_type,
                 'create_user': user,
                 'finance_status': payload.get('finance_status') or 'synced',
                 'invoice_request_status': payload.get('invoice_request_status') or 'none',
@@ -270,6 +312,7 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
         else:
             payload.update({
                 'contract_id': contract_id,
+                'supplier_id': supplier_id,
                 'create_user_id': getattr(user, 'id', 0) or 0,
                 'finance_status': payload.get('finance_status') or 'synced',
                 'invoice_request_status': payload.get('invoice_request_status') or 'none',
@@ -282,7 +325,7 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
         payload = {}
         try:
             for field, value in (changes or {}).items():
-                if field in {'customer_id', 'contract_id'}:
+                if field in {'customer_id', 'contract_id', 'supplier_id'}:
                     payload[field] = int(value) if value not in (None, '') else None
                 elif field == 'amount':
                     payload[field] = self._parse_decimal(value)
@@ -299,6 +342,8 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
             'id': getattr(order, 'id', None),
             'customer_id': getattr(order, 'customer_id', None),
             'contract_id': getattr(order, 'contract_id', None),
+            'supplier_id': getattr(order, 'supplier_id', None),
+            'order_type': getattr(order, 'order_type', 'sales'),
             'order_number': getattr(order, 'order_number', ''),
             'product_name': getattr(order, 'product_name', ''),
             'amount': getattr(order, 'amount', None),
@@ -349,6 +394,13 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
         from apps.customer.models import CustomerContract
 
         return CustomerContract.objects.get(id=contract_id, delete_time=0)
+
+    def _get_supplier_or_none(self, supplier_id):
+        if not supplier_id:
+            return None
+        from apps.contract.models import Supplier
+
+        return Supplier.objects.get(id=supplier_id, is_active=True)
 
     def _get_order_for_action(self, order_id, user):
         from apps.customer.models import CustomerOrder
