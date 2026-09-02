@@ -9,15 +9,18 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, Sum
 
-from apps.contract.models import Supplier
-from apps.customer.models import Customer, CustomerOrder
+from apps.contract.models import Purchase, Supplier
+from apps.customer.models import Customer, CustomerContract, CustomerOrder
+from apps.inventory.models import PurchaseOrder
+from apps.project.models import Project
 
 from .models import (
     Expense,
     Invoice,
     Income,
+    InvoiceVerifyRecord,
     Payment,
     InvoiceRequest,
     OrderFinanceRecord,
@@ -38,6 +41,7 @@ from .models import (
     CashFlowPlan,
     FinancialRatio,
     ExpenseAccrual,
+    FinanceStatus,
 )
 
 
@@ -88,6 +92,11 @@ def _relation_meta(options, **keys):
 class ExpenseForm(forms.ModelForm):
     """报销表单"""
 
+    project_id = OptionalRelationChoiceField(
+        queryset=Project.objects.none(), required=False, empty_label="不关联项目",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+
     expense_time_input = forms.DateField(
         required=False,
         input_formats=["%Y-%m-%d"],
@@ -133,6 +142,11 @@ class ExpenseForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        project_query = Q(delete_time__isnull=True)
+        if self.instance and self.instance.project_id:
+            project_query |= Q(id=self.instance.project_id)
+        self.fields["project_id"].queryset = Project.objects.filter(project_query).order_by("-id")
+        self.fields["project_id"].label_from_instance = lambda item: item.name
         if self.instance and self.instance.pk and self.instance.expense_time:
             from datetime import datetime
 
@@ -160,6 +174,19 @@ class ExpenseForm(forms.ModelForm):
 
 class InvoiceForm(forms.ModelForm):
     """发票表单"""
+
+    customer_id = OptionalRelationChoiceField(
+        queryset=Customer.objects.none(), required=True, empty_label="请选择客户",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    contract_id = OptionalRelationChoiceField(
+        queryset=CustomerContract.objects.none(), required=False, empty_label="不关联合同",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    project_id = OptionalRelationChoiceField(
+        queryset=Project.objects.none(), required=False, empty_label="不关联项目",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
 
     SUPPLEMENTAL_FIELDS = (
         "invoice_phone",
@@ -232,6 +259,33 @@ class InvoiceForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        customer_query = Q(delete_time=0)
+        if self.instance and self.instance.customer_id:
+            customer_query |= Q(id=self.instance.customer_id)
+        self.fields["customer_id"].queryset = Customer.objects.filter(
+            customer_query
+        ).order_by("name", "id")
+        self.fields["customer_id"].label_from_instance = lambda customer: customer.name
+
+        contract_query = Q(delete_time=0)
+        if self.instance and self.instance.contract_id:
+            contract_query |= Q(id=self.instance.contract_id)
+        self.fields["contract_id"].queryset = CustomerContract.objects.filter(
+            contract_query
+        ).select_related("customer").order_by("-sign_date", "-id")
+        self.fields["contract_id"].label_from_instance = lambda contract: (
+            f"{contract.contract_number} / {contract.customer.name if contract.customer_id else '未关联客户'}"
+        )
+
+        project_query = Q(delete_time__isnull=True)
+        if self.instance and self.instance.project_id:
+            project_query |= Q(id=self.instance.project_id)
+        self.fields["project_id"].queryset = Project.objects.filter(
+            project_query
+        ).select_related("customer").order_by("-id")
+        self.fields["project_id"].label_from_instance = lambda project: (
+            f"{project.name} / {project.customer.name if project.customer_id else '未关联客户'}"
+        )
         for field_name in self.SUPPLEMENTAL_FIELDS:
             self.fields[field_name].required = False
 
@@ -242,16 +296,56 @@ class InvoiceForm(forms.ModelForm):
         return amount
 
     def clean_customer_id(self):
-        customer_id = self.cleaned_data.get("customer_id") or 0
-        if customer_id <= 0:
+        customer = self.cleaned_data.get("customer_id")
+        if not customer:
             raise ValidationError("请选择关联客户")
-        return customer_id
+        return customer.id
+
+    def clean_contract_id(self):
+        contract = self.cleaned_data.get("contract_id")
+        return contract.id if contract else 0
+
+    def clean_project_id(self):
+        project = self.cleaned_data.get("project_id")
+        return project.id if project else 0
+
+    def clean(self):
+        cleaned_data = super().clean()
+        customer_id = cleaned_data.get("customer_id") or 0
+        contract = CustomerContract.objects.filter(
+            id=cleaned_data.get("contract_id") or 0
+        ).first()
+        project = Project.objects.filter(id=cleaned_data.get("project_id") or 0).first()
+        if contract and contract.customer_id and contract.customer_id != customer_id:
+            raise ValidationError("所选合同客户与发票客户不一致")
+        if project and project.customer_id and project.customer_id != customer_id:
+            raise ValidationError("所选项目客户与发票客户不一致")
+        if contract and project and project.contract_id and project.contract_id != contract.id:
+            raise ValidationError("所选项目与合同不一致")
+        if self.instance and self.instance.pk:
+            paid_amount = Income.objects.filter(invoice_id=self.instance.pk).exclude(
+                pk=getattr(self.instance, "_editing_income_id", 0)
+            ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if cleaned_data.get("amount") and cleaned_data["amount"] < paid_amount:
+                raise ValidationError("发票金额不能小于已到账金额")
+        return cleaned_data
 
 
 class IncomeForm(forms.ModelForm):
     """回款表单"""
 
-    account_id = forms.IntegerField(required=False)
+    invoice_id = OptionalRelationChoiceField(
+        queryset=Invoice.objects.none(), required=False, empty_label="请选择发票",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    order_id = OptionalRelationChoiceField(
+        queryset=CustomerOrder.objects.none(), required=False, empty_label="不直接关联订单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    account_id = OptionalRelationChoiceField(
+        queryset=FinanceAccount.objects.none(), required=False, empty_label="不登记银行流水",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
 
     class Meta:
         model = Income
@@ -280,6 +374,84 @@ class IncomeForm(forms.ModelForm):
             "remark": forms.Textarea(attrs={"class": "layui-textarea", "rows": 3}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        invoice_query = ~Q(enter_status=FinanceStatus.ENTER_STATUS_FULL)
+        if self.instance and self.instance.invoice_id:
+            invoice_query |= Q(id=self.instance.invoice_id)
+        self.fields["invoice_id"].queryset = Invoice.objects.filter(invoice_query).order_by(
+            "-create_time", "-id"
+        )
+        self.fields["invoice_id"].label_from_instance = lambda item: (
+            f"{item.code or '#' + str(item.id)} / {item.invoice_title or '未填写抬头'} / ¥{item.amount}"
+        )
+        order_query = Q(order_type="sales", delete_time=0)
+        if self.instance and self.instance.order_id:
+            order_query |= Q(id=self.instance.order_id)
+        self.fields["order_id"].queryset = CustomerOrder.objects.filter(
+            order_query
+        ).select_related("customer").order_by("-order_date", "-id")
+        self.fields["order_id"].label_from_instance = lambda item: (
+            f"{item.order_number} / {item.customer.name if item.customer_id else '未关联客户'} / ¥{item.amount}"
+        )
+        account_query = Q(status="active")
+        if self.instance and self.instance.pk:
+            account_query |= Q(id=BankTransaction.objects.filter(
+                related_type="income", related_id=self.instance.pk
+            ).values_list("account_id", flat=True).first() or 0)
+        self.fields["account_id"].queryset = FinanceAccount.objects.filter(account_query).order_by("id")
+        self.fields["account_id"].label_from_instance = lambda item: (
+            f"{item.name}{' / ' + item.bank_name if item.bank_name else ''}"
+        )
+
+    def _relation_id(self, name):
+        relation = self.cleaned_data.get(name)
+        return relation.id if relation else 0
+
+    def clean_invoice_id(self):
+        return self._relation_id("invoice_id")
+
+    def clean_order_id(self):
+        return self._relation_id("order_id")
+
+    def clean_account_id(self):
+        return self._relation_id("account_id")
+
+    def clean(self):
+        cleaned_data = super().clean()
+        invoice = Invoice.objects.filter(id=cleaned_data.get("invoice_id") or 0).first()
+        order = CustomerOrder.objects.filter(id=cleaned_data.get("order_id") or 0).first()
+        if invoice and order and invoice.customer_id != order.customer_id:
+            raise ValidationError("所选发票与销售订单客户不一致")
+        if invoice:
+            linked_order_id = AccountsReceivable.objects.filter(
+                invoice_id=invoice.id
+            ).values_list("order_id", flat=True).first() or InvoiceRequest.objects.filter(
+                invoice_id=invoice.id
+            ).values_list("order_id", flat=True).first() or 0
+            if linked_order_id:
+                if order and order.id != linked_order_id:
+                    raise ValidationError("所选发票与销售订单不一致")
+                order = CustomerOrder.objects.filter(
+                    id=linked_order_id, order_type="sales", delete_time=0
+                ).first()
+                if order:
+                    cleaned_data["order_id"] = order.id
+        amount = cleaned_data.get("amount") or Decimal("0")
+        if invoice:
+            paid = Income.objects.filter(invoice_id=invoice.id).exclude(
+                pk=self.instance.pk if self.instance and self.instance.pk else 0
+            ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if amount > invoice.amount - paid:
+                raise ValidationError("回款金额不能超过发票剩余待回款")
+        if order:
+            received = Income.objects.filter(order_id=order.id).exclude(
+                pk=self.instance.pk if self.instance and self.instance.pk else 0
+            ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if amount > order.amount - received:
+                raise ValidationError("回款金额不能超过销售订单剩余应收")
+        return cleaned_data
+
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
         if amount <= 0:
@@ -290,12 +462,34 @@ class IncomeForm(forms.ModelForm):
 class PaymentForm(forms.ModelForm):
     """付款表单"""
 
-    account_id = forms.IntegerField(required=False)
-    customer_id = forms.IntegerField(required=False)
-    order_id = forms.IntegerField(required=False)
-    purchase_order_id = forms.IntegerField(required=False)
-    purchase_contract_id = forms.IntegerField(required=False)
-    project_id = forms.IntegerField(required=False)
+    expense_id = OptionalRelationChoiceField(
+        queryset=Expense.objects.none(), required=False, empty_label="不关联报销",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    account_id = OptionalRelationChoiceField(
+        queryset=FinanceAccount.objects.none(), required=False, empty_label="不登记账户流水",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    customer_id = OptionalRelationChoiceField(
+        queryset=Customer.objects.none(), required=False, empty_label="仅关联客户",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    order_id = OptionalRelationChoiceField(
+        queryset=CustomerOrder.objects.none(), required=False, empty_label="不关联客户订单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    purchase_order_id = OptionalRelationChoiceField(
+        queryset=PurchaseOrder.objects.none(), required=False, empty_label="不关联采购订单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    purchase_contract_id = OptionalRelationChoiceField(
+        queryset=Purchase.objects.none(), required=False, empty_label="不关联采购合同",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    project_id = OptionalRelationChoiceField(
+        queryset=Project.objects.none(), required=False, empty_label="不关联项目",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
 
     class Meta:
         model = Payment
@@ -352,16 +546,103 @@ class PaymentForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        relation_fields = [
-            "expense_id",
-            "customer_id",
-            "order_id",
-            "purchase_order_id",
-            "purchase_contract_id",
-            "project_id",
-        ]
-        for field_name in relation_fields + ["file_ids"]:
+        selected = {
+            name: getattr(self.instance, name, 0) if self.instance and self.instance.pk else 0
+            for name in (
+                "expense_id", "customer_id", "order_id", "purchase_order_id",
+                "purchase_contract_id", "project_id",
+            )
+        }
+        expense_query = Q(check_status=FinanceStatus.EXPENSE_CHECK_APPROVED)
+        if selected["expense_id"]:
+            expense_query |= Q(id=selected["expense_id"])
+        self.fields["expense_id"].queryset = Expense.objects.filter(expense_query).order_by(
+            "-create_time", "-id"
+        )
+        self.fields["expense_id"].label_from_instance = lambda item: (
+            f"{item.code or '#' + str(item.id)} / ¥{item.cost}"
+        )
+        account_query = Q(status="active")
+        if self.instance and self.instance.pk:
+            account_query |= Q(id=BankTransaction.objects.filter(
+                related_type="payment", related_id=self.instance.pk
+            ).values_list("account_id", flat=True).first() or 0)
+        self.fields["account_id"].queryset = FinanceAccount.objects.filter(account_query).order_by("id")
+        self.fields["account_id"].label_from_instance = lambda item: (
+            f"{item.name}{' / ' + item.bank_name if item.bank_name else ''}"
+        )
+        customer_query = Q(delete_time=0)
+        if selected["customer_id"]:
+            customer_query |= Q(id=selected["customer_id"])
+        self.fields["customer_id"].queryset = Customer.objects.filter(customer_query).order_by("name", "id")
+        self.fields["customer_id"].label_from_instance = lambda item: item.name
+
+        order_query = Q(order_type="purchase", delete_time=0)
+        if selected["order_id"]:
+            order_query |= Q(id=selected["order_id"])
+        self.fields["order_id"].queryset = CustomerOrder.objects.filter(
+            order_query
+        ).select_related("customer", "supplier").order_by("-order_date", "-id")
+        self.fields["order_id"].label_from_instance = lambda item: (
+            f"{item.order_number} / {item.supplier.name if item.supplier_id else '未关联供应商'} / ¥{item.amount}"
+        )
+
+        purchase_order_query = Q(status__in=[1, 2, 3, 4])
+        if selected["purchase_order_id"]:
+            purchase_order_query |= Q(id=selected["purchase_order_id"])
+        self.fields["purchase_order_id"].queryset = PurchaseOrder.objects.filter(
+            purchase_order_query
+        ).select_related("supplier").order_by("-order_date", "-id")
+        self.fields["purchase_order_id"].label_from_instance = lambda item: (
+            f"{item.code} / {item.supplier.name} / ¥{item.total_amount}"
+        )
+
+        contract_query = Q(delete_time__isnull=True)
+        if selected["purchase_contract_id"]:
+            contract_query |= Q(id=selected["purchase_contract_id"])
+        self.fields["purchase_contract_id"].queryset = Purchase.objects.filter(
+            contract_query
+        ).order_by("-sign_time", "-id")
+        self.fields["purchase_contract_id"].label_from_instance = lambda item: (
+            f"{item.code or item.name} / ¥{item.amount}"
+        )
+
+        project_query = Q(delete_time__isnull=True)
+        if selected["project_id"]:
+            project_query |= Q(id=selected["project_id"])
+        self.fields["project_id"].queryset = Project.objects.filter(project_query).order_by("-id")
+        self.fields["project_id"].label_from_instance = lambda item: item.name
+
+        for field_name in [
+            "expense_id", "customer_id", "order_id", "purchase_order_id",
+            "purchase_contract_id", "project_id", "file_ids",
+        ]:
             self.fields[field_name].required = False
+
+    def _relation_id(self, name):
+        relation = self.cleaned_data.get(name)
+        return relation.id if relation else 0
+
+    def clean_expense_id(self):
+        return self._relation_id("expense_id")
+
+    def clean_account_id(self):
+        return self._relation_id("account_id")
+
+    def clean_customer_id(self):
+        return self._relation_id("customer_id")
+
+    def clean_order_id(self):
+        return self._relation_id("order_id")
+
+    def clean_purchase_order_id(self):
+        return self._relation_id("purchase_order_id")
+
+    def clean_purchase_contract_id(self):
+        return self._relation_id("purchase_contract_id")
+
+    def clean_project_id(self):
+        return self._relation_id("project_id")
 
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
@@ -381,11 +662,37 @@ class PaymentForm(forms.ModelForm):
         ]
         if not any(value for value in relation_values if value):
             raise ValidationError("至少关联一项业务对象")
+        order = CustomerOrder.objects.filter(id=cleaned_data.get("order_id") or 0).first()
+        customer = Customer.objects.filter(id=cleaned_data.get("customer_id") or 0).first()
+        purchase_order = PurchaseOrder.objects.filter(
+            id=cleaned_data.get("purchase_order_id") or 0
+        ).first()
+        purchase_contract = Purchase.objects.filter(
+            id=cleaned_data.get("purchase_contract_id") or 0
+        ).first()
+        project = Project.objects.filter(id=cleaned_data.get("project_id") or 0).first()
+        if order:
+            if order.order_type != "purchase":
+                raise ValidationError("销售订单请登记回款，不能登记付款")
+            if customer and order.customer_id != customer.id:
+                raise ValidationError("所选客户与采购订单客户不一致")
+            if purchase_order and order.supplier_id and purchase_order.supplier_id != order.supplier_id:
+                raise ValidationError("采购订单与客户采购订单供应商不一致")
+        if purchase_contract and project and purchase_contract.project_id:
+            if purchase_contract.project_id != project.id:
+                raise ValidationError("采购合同与项目不一致")
+        if project and customer and project.customer_id and project.customer_id != customer.id:
+            raise ValidationError("所选项目与客户不一致")
         return cleaned_data
 
 
 class InvoiceRequestForm(forms.ModelForm):
     """开票申请表单"""
+
+    order_id = OptionalRelationChoiceField(
+        queryset=CustomerOrder.objects.none(), required=True, empty_label="请选择销售订单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
 
     class Meta:
         model = InvoiceRequest
@@ -422,6 +729,18 @@ class InvoiceRequestForm(forms.ModelForm):
             "remark": forms.Textarea(attrs={"class": "layui-textarea", "rows": 2}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        order_query = Q(order_type="sales", delete_time=0)
+        if self.instance and self.instance.order_id:
+            order_query |= Q(id=self.instance.order_id)
+        self.fields["order_id"].queryset = CustomerOrder.objects.filter(
+            order_query
+        ).select_related("customer").order_by("-order_date", "-id")
+        self.fields["order_id"].label_from_instance = lambda item: (
+            f"{item.order_number} / {item.customer.name if item.customer_id else '未关联客户'} / ¥{item.amount}"
+        )
+
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
         if amount <= 0:
@@ -437,6 +756,11 @@ class InvoiceRequestForm(forms.ModelForm):
 
 class OrderFinanceRecordForm(forms.ModelForm):
     """订单财务记录表单"""
+
+    order_id = OptionalRelationChoiceField(
+        queryset=CustomerOrder.objects.none(), required=True, empty_label="请选择订单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
 
     class Meta:
         model = OrderFinanceRecord
@@ -470,6 +794,25 @@ class OrderFinanceRecordForm(forms.ModelForm):
             "due_date": forms.DateInput(attrs={"class": "layui-input", "type": "date"}),
             "remark": forms.Textarea(attrs={"class": "layui-textarea", "rows": 2}),
         }
+
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        order_query = Q(delete_time=0)
+        if self.instance and self.instance.order_id:
+            order_query |= Q(id=self.instance.order_id)
+        self.fields["order_id"].queryset = CustomerOrder.objects.filter(
+            order_query
+        ).select_related("customer").order_by("-order_date", "-id")
+        self.fields["order_id"].label_from_instance = lambda item: (
+            f"{item.order_number} / {item.customer.name if item.customer_id else '未关联客户'} / ¥{item.amount}"
+        )
+
+    def clean_order_id(self):
+        order = self.cleaned_data.get("order_id")
+        if not order:
+            raise ValidationError("请选择关联订单")
+        return order.id
 
 
 class FinanceAccountForm(forms.ModelForm):
@@ -653,24 +996,14 @@ class AccountsReceivableForm(forms.ModelForm):
         sales_orders = list(self.fields["order_id"].queryset)
         invoices = list(self.fields["invoice_id"].queryset)
         self.fields["order_id"].widget.attrs["data-relation-meta"] = json.dumps(
-            _relation_meta(
-                sales_orders,
-                customer_id="customer_id",
-                amount="amount",
-                due_date="order_date",
-            ),
+            _relation_meta(sales_orders, customer_id="customer_id", amount="amount", due_date="order_date"),
             ensure_ascii=False,
         ).replace("<", "\\u003c")
         self.fields["invoice_id"].widget.attrs["data-relation-meta"] = json.dumps(
-            _relation_meta(
-                invoices,
-                customer_id="customer_id",
-                amount="amount",
-                due_date="create_time",
-            ),
+            _relation_meta(invoices, customer_id="customer_id", amount="amount", due_date="create_time"),
             ensure_ascii=False,
         ).replace("<", "\\u003c")
-        for field_name in ("amount", "due_date"):
+        for field_name in ("amount", "received_amount", "due_date"):
             self.fields[field_name].required = False
 
     def clean_customer_id(self):
@@ -729,7 +1062,31 @@ class AccountsReceivableForm(forms.ModelForm):
             order_id=order.id
         ).exclude(pk=self.instance.pk if self.instance.pk else 0).exists():
             raise ValidationError("该销售订单已经存在应收账款")
+        if invoice and AccountsReceivable.objects.filter(
+            invoice_id=invoice.id
+        ).exclude(pk=self.instance.pk if self.instance.pk else 0).exists():
+            raise ValidationError("该发票已经存在应收账款")
         amount = cleaned_data.get("amount") or Decimal("0")
+        linked_receipts = None
+        if order:
+            linked_receipts = Income.objects.filter(order_id=order.id).aggregate(
+                total=Sum("amount")
+            )["total"] or Decimal("0")
+        if invoice:
+            invoice_receipts = Income.objects.filter(invoice_id=invoice.id).aggregate(
+                total=Sum("amount")
+            )["total"] or Decimal("0")
+            verified_receipts = InvoiceVerifyRecord.objects.filter(
+                invoice_id=invoice.id
+            ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            invoice_receipts += verified_receipts
+            linked_receipts = max(linked_receipts or Decimal("0"), invoice_receipts)
+        if linked_receipts is not None:
+            cleaned_data["received_amount"] = min(linked_receipts, amount)
+            cleaned_data["status"] = (
+                "settled" if linked_receipts >= amount
+                else "partial" if linked_receipts > 0 else "pending"
+            )
         received_amount = cleaned_data.get("received_amount") or Decimal("0")
         if amount <= 0:
             raise ValidationError("应收金额必须大于0")
@@ -758,6 +1115,20 @@ class AccountsPayableForm(forms.ModelForm):
         label="采购订单",
         widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
     )
+    purchase_order_id = OptionalRelationChoiceField(
+        queryset=PurchaseOrder.objects.none(),
+        required=False,
+        empty_label="请选择库存采购单",
+        label="库存采购单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    purchase_contract_id = OptionalRelationChoiceField(
+        queryset=Purchase.objects.none(),
+        required=False,
+        empty_label="请选择采购合同",
+        label="采购合同",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
     expense_id = OptionalRelationChoiceField(
         queryset=Expense.objects.none(),
         required=False,
@@ -772,6 +1143,8 @@ class AccountsPayableForm(forms.ModelForm):
             "code",
             "supplier_id",
             "order_id",
+            "purchase_order_id",
+            "purchase_contract_id",
             "expense_id",
             "amount",
             "paid_amount",
@@ -810,6 +1183,30 @@ class AccountsPayableForm(forms.ModelForm):
         self.fields["order_id"].label_from_instance = lambda order: (
             f"{order.order_number} / {order.supplier.name if order.supplier_id else '未关联供应商'} / ¥{order.amount}"
         )
+        selected_purchase_order_id = self.data.get("purchase_order_id") if self.is_bound else None
+        purchase_order_query = Q(status__in=[1, 2, 3, 4])
+        if selected_purchase_order_id or (self.instance and self.instance.purchase_order_id):
+            purchase_order_query |= Q(
+                id=selected_purchase_order_id or self.instance.purchase_order_id
+            )
+        self.fields["purchase_order_id"].queryset = PurchaseOrder.objects.filter(
+            purchase_order_query
+        ).select_related("supplier").order_by("-order_date", "-id")
+        self.fields["purchase_order_id"].label_from_instance = lambda purchase_order: (
+            f"{purchase_order.code} / {purchase_order.supplier.name} / ¥{purchase_order.total_amount}"
+        )
+        selected_purchase_contract_id = self.data.get("purchase_contract_id") if self.is_bound else None
+        purchase_contract_query = Q(delete_time__isnull=True)
+        if selected_purchase_contract_id or (self.instance and self.instance.purchase_contract_id):
+            purchase_contract_query |= Q(
+                id=selected_purchase_contract_id or self.instance.purchase_contract_id
+            )
+        self.fields["purchase_contract_id"].queryset = Purchase.objects.filter(
+            purchase_contract_query
+        ).order_by("-sign_time", "-id")
+        self.fields["purchase_contract_id"].label_from_instance = lambda contract: (
+            f"{contract.code or contract.name} / ¥{contract.amount}"
+        )
         selected_expense_id = self.data.get("expense_id") if self.is_bound else None
         expense_query = Q()
         if selected_expense_id or (self.instance and self.instance.expense_id):
@@ -821,6 +1218,8 @@ class AccountsPayableForm(forms.ModelForm):
             f"{expense.code or '#' + str(expense.id)} / ¥{expense.cost}"
         )
         purchase_orders = list(self.fields["order_id"].queryset)
+        inventory_purchase_orders = list(self.fields["purchase_order_id"].queryset)
+        purchase_contracts = list(self.fields["purchase_contract_id"].queryset)
         expenses = list(self.fields["expense_id"].queryset)
         self.fields["order_id"].widget.attrs["data-relation-meta"] = json.dumps(
             _relation_meta(
@@ -839,7 +1238,24 @@ class AccountsPayableForm(forms.ModelForm):
             ),
             ensure_ascii=False,
         ).replace("<", "\\u003c")
-        for field_name in ("amount", "due_date"):
+        self.fields["purchase_order_id"].widget.attrs["data-relation-meta"] = json.dumps(
+            _relation_meta(
+                inventory_purchase_orders,
+                supplier_id="supplier_id",
+                amount="total_amount",
+                due_date="order_date",
+            ),
+            ensure_ascii=False,
+        ).replace("<", "\\u003c")
+        self.fields["purchase_contract_id"].widget.attrs["data-relation-meta"] = json.dumps(
+            _relation_meta(
+                purchase_contracts,
+                amount="amount",
+                due_date="sign_time",
+            ),
+            ensure_ascii=False,
+        ).replace("<", "\\u003c")
+        for field_name in ("amount", "due_date", "paid_amount"):
             self.fields[field_name].required = False
 
     def clean_supplier_id(self):
@@ -850,6 +1266,14 @@ class AccountsPayableForm(forms.ModelForm):
         order = self.cleaned_data.get("order_id")
         return order.id if order else 0
 
+    def clean_purchase_order_id(self):
+        purchase_order = self.cleaned_data.get("purchase_order_id")
+        return purchase_order.id if purchase_order else 0
+
+    def clean_purchase_contract_id(self):
+        contract = self.cleaned_data.get("purchase_contract_id")
+        return contract.id if contract else 0
+
     def clean_expense_id(self):
         expense = self.cleaned_data.get("expense_id")
         return expense.id if expense else 0
@@ -859,12 +1283,18 @@ class AccountsPayableForm(forms.ModelForm):
         order = CustomerOrder.objects.filter(
             id=cleaned_data.get("order_id") or 0, delete_time=0
         ).first()
+        purchase_order = PurchaseOrder.objects.filter(
+            id=cleaned_data.get("purchase_order_id") or 0
+        ).select_related("supplier").first()
+        purchase_contract = Purchase.objects.filter(
+            id=cleaned_data.get("purchase_contract_id") or 0
+        ).first()
         expense = Expense.objects.filter(id=cleaned_data.get("expense_id") or 0).first()
         supplier_id = cleaned_data.get("supplier_id") or 0
         if order and order.order_type != "purchase":
             raise ValidationError("应付账款只能关联采购订单")
-        if order and expense:
-            raise ValidationError("采购订单和报销记录只能选择一个")
+        if sum(bool(value) for value in (order, purchase_order, purchase_contract, expense)) > 1:
+            raise ValidationError("库存采购单、采购订单、采购合同和报销记录只能选择一个")
         if order:
             if supplier_id and supplier_id != order.supplier_id:
                 raise ValidationError("所选供应商与采购订单供应商不一致")
@@ -873,20 +1303,59 @@ class AccountsPayableForm(forms.ModelForm):
             cleaned_data["supplier_id"] = order.supplier_id
             cleaned_data["amount"] = order.amount
             cleaned_data["due_date"] = _date_after(order.order_date)
+        if purchase_order:
+            if purchase_order.status in (5, 6):
+                raise ValidationError("库存采购单已取消或中止，不能登记应付")
+            if supplier_id and supplier_id != purchase_order.supplier_id:
+                raise ValidationError("所选供应商与库存采购单供应商不一致")
+            if not purchase_order.supplier_id:
+                raise ValidationError("库存采购单未关联供应商")
+            cleaned_data["supplier_id"] = purchase_order.supplier_id
+            cleaned_data["amount"] = purchase_order.total_amount
+            cleaned_data["due_date"] = _date_after(purchase_order.order_date)
+        if purchase_contract:
+            cleaned_data["amount"] = purchase_contract.amount
+            cleaned_data["due_date"] = _date_after(purchase_contract.sign_time)
         if expense:
             cleaned_data["amount"] = expense.cost
             cleaned_data["due_date"] = _timestamp_date(expense.expense_time)
-        if not supplier_id and not order and not expense:
-            raise ValidationError("请选择供应商或关联采购订单/报销记录")
+        if not supplier_id and not order and not purchase_order and not purchase_contract and not expense:
+            raise ValidationError("请选择供应商或关联采购订单/库存采购单/采购合同/报销记录")
         if order and AccountsPayable.objects.filter(
             order_id=order.id
         ).exclude(pk=self.instance.pk if self.instance.pk else 0).exists():
             raise ValidationError("该采购订单已经存在应付账款")
+        if purchase_order and AccountsPayable.objects.filter(
+            purchase_order_id=purchase_order.id
+        ).exclude(pk=self.instance.pk if self.instance.pk else 0).exists():
+            raise ValidationError("该库存采购单已经存在应付账款")
+        if purchase_contract and AccountsPayable.objects.filter(
+            purchase_contract_id=purchase_contract.id
+        ).exclude(pk=self.instance.pk if self.instance.pk else 0).exists():
+            raise ValidationError("该采购合同已经存在应付账款")
         if expense and AccountsPayable.objects.filter(
             expense_id=expense.id
         ).exclude(pk=self.instance.pk if self.instance.pk else 0).exists():
             raise ValidationError("该报销记录已经存在应付账款")
         amount = cleaned_data.get("amount") or Decimal("0")
+        linked_payments = None
+        if order:
+            linked_payments = Payment.objects.filter(order_id=order.id)
+        elif purchase_order:
+            linked_payments = Payment.objects.filter(purchase_order_id=purchase_order.id)
+        elif purchase_contract:
+            linked_payments = Payment.objects.filter(
+                purchase_contract_id=purchase_contract.id
+            )
+        elif expense:
+            linked_payments = Payment.objects.filter(expense_id=expense.id)
+        if linked_payments is not None:
+            paid_amount = linked_payments.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            cleaned_data["paid_amount"] = paid_amount
+            cleaned_data["status"] = (
+                "settled" if paid_amount >= amount
+                else "partial" if paid_amount > 0 else "pending"
+            )
         paid_amount = cleaned_data.get("paid_amount") or Decimal("0")
         if amount <= 0:
             raise ValidationError("应付金额必须大于0")

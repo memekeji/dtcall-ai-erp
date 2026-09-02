@@ -1151,6 +1151,12 @@ class AccountsPayable(models.Model):
     code = models.CharField(max_length=100, default="", verbose_name="应付编号")
     supplier_id = models.IntegerField(default=0, verbose_name="供应商ID")
     order_id = models.IntegerField(default=0, db_index=True, verbose_name="订单ID")
+    purchase_order_id = models.BigIntegerField(
+        default=0, db_index=True, verbose_name="关联库存采购单ID"
+    )
+    purchase_contract_id = models.BigIntegerField(
+        default=0, db_index=True, verbose_name="关联采购合同ID"
+    )
     expense_id = models.BigIntegerField(default=0, verbose_name="报销ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="应付金额"

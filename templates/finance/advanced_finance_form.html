@@ -92,6 +92,8 @@ layui.use(["form"], function () {
     applyRelation("invoice_id", "customer_id", {customer_id: "customer_id", amount: "amount", due_date: "due_date"});
     {% elif module == "payable" %}
     applyRelation("order_id", "supplier_id", {supplier_id: "supplier_id", amount: "amount", due_date: "due_date"});
+    applyRelation("purchase_order_id", "supplier_id", {supplier_id: "supplier_id", amount: "amount", due_date: "due_date"});
+    applyRelation("purchase_contract_id", "supplier_id", {amount: "amount", due_date: "due_date"});
     applyRelation("expense_id", "supplier_id", {amount: "amount", due_date: "due_date"});
     {% endif %}
 });

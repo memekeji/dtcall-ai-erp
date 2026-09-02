@@ -7,8 +7,9 @@ from decimal import Decimal
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from apps.contract.models import Supplier
+from apps.contract.models import Purchase, Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
+from apps.inventory.models import PurchaseOrder
 from apps.finance.forms import (
     AccountsPayableForm,
     AccountsReceivableForm,
@@ -351,6 +352,20 @@ class FinanceCounterpartySelectionFormTests(TestCase):
 
 
 class FinanceInvoiceFormTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-invoice-form-user",
+            email="finance-invoice-form@example.com",
+            password="password123",
+            name="发票表单测试员",
+        )
+        self.customer = Customer.objects.create(
+            name="发票客户",
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
     def test_invoice_supplemental_fields_are_optional(self):
         form = InvoiceForm()
 
@@ -366,7 +381,7 @@ class FinanceInvoiceFormTests(TestCase):
 
         form = InvoiceForm(data={
             "code": "INV-OPTIONAL-001",
-            "customer_id": "1",
+            "customer_id": str(self.customer.id),
             "contract_id": "0",
             "project_id": "0",
             "amount": "100.00",
@@ -381,6 +396,268 @@ class FinanceInvoiceFormTests(TestCase):
         })
 
         self.assertTrue(form.is_valid(), form.errors)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class FinanceLinkageIntegrityTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-integrity-user",
+            email="finance-integrity@example.com",
+            password="password123",
+            name="财务一致性测试员",
+            is_superuser=True,
+        )
+        self.customer = Customer.objects.create(
+            name="一致性客户",
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.other_customer = Customer.objects.create(
+            name="其他客户",
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.sales_order = CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number="ORD-INTEGRITY-SALES",
+            product_name="销售业务",
+            amount="1000.00",
+            order_date=date(2026, 8, 1),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="sales",
+        )
+        self.invoice = Invoice.objects.create(
+            code="INV-INTEGRITY-001",
+            customer_id=self.customer.id,
+            amount="1000.00",
+            admin_id=self.user.id,
+            invoice_type=2,
+            invoice_title=self.customer.name,
+            create_time=1788220800,
+        )
+        AccountsReceivable.objects.filter(order_id=self.sales_order.id).delete()
+
+    def test_invoice_form_rejects_mismatched_customer_and_contract(self):
+        from apps.customer.models import CustomerContract
+
+        contract = CustomerContract.objects.create(
+            customer=self.other_customer,
+            contract_number="HT-INTEGRITY-001",
+            name="其他客户合同",
+            amount="1000.00",
+            sign_date=date(2026, 8, 1),
+            create_user=self.user,
+            delete_time=0,
+        )
+        form = InvoiceForm(data={
+            "code": "INV-INTEGRITY-002",
+            "customer_id": str(self.customer.id),
+            "contract_id": str(contract.id),
+            "project_id": "0",
+            "amount": "100.00",
+            "invoice_type": "2",
+            "invoice_title": "一致性客户",
+            "invoice_tax": "",
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("合同客户", "".join(form.non_field_errors()))
+
+    def test_income_cannot_exceed_invoice_remaining_amount(self):
+        IncomeService.create_income({
+            "invoice_id": self.invoice.id,
+            "amount": "700.00",
+            "income_date": datetime(2026, 8, 2, 10, 0),
+        })
+
+        with self.assertRaisesMessage(ValueError, "发票剩余待回款"):
+            IncomeService.create_income({
+                "invoice_id": self.invoice.id,
+                "amount": "400.00",
+                "income_date": datetime(2026, 8, 3, 10, 0),
+            })
+
+    def test_income_rejects_invoice_and_order_from_different_customers(self):
+        other_order = CustomerOrder.objects.create(
+            customer=self.other_customer,
+            order_number="ORD-INTEGRITY-OTHER",
+            product_name="其他业务",
+            amount="1000.00",
+            order_date=date(2026, 8, 1),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="sales",
+        )
+
+        with self.assertRaisesMessage(ValueError, "发票与销售订单客户不一致"):
+            IncomeService.create_income({
+                "invoice_id": self.invoice.id,
+                "order_id": other_order.id,
+                "amount": "100.00",
+                "income_date": datetime(2026, 8, 2, 10, 0),
+            })
+
+    def test_verify_rejects_duplicate_invoice_allocation(self):
+        income = IncomeService.create_income({
+            "amount": "600.00",
+            "income_date": datetime(2026, 8, 2, 10, 0),
+        })
+        ok, message = IncomeService.verify_income(
+            income.id, [{"invoice_id": self.invoice.id, "amount": "600.00"}]
+        )
+        self.assertTrue(ok, message)
+
+        ok, message = IncomeService.verify_income(
+            income.id, [{"invoice_id": self.invoice.id, "amount": "1.00"}]
+        )
+        self.assertFalse(ok)
+        self.assertIn("已经核销", message)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.enter_amount, Decimal("600.00"))
+
+    def test_payment_cannot_exceed_purchase_order_remaining_amount(self):
+        supplier = Supplier.objects.create(
+            name="一致性供应商", code="SUP-INTEGRITY-001", is_active=True
+        )
+        purchase_order = CustomerOrder.objects.create(
+            customer=self.customer,
+            supplier=supplier,
+            order_number="ORD-INTEGRITY-PURCHASE",
+            product_name="采购业务",
+            amount="300.00",
+            order_date=date(2026, 8, 1),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="purchase",
+        )
+        PaymentService.create_payment(
+            {
+                "order_id": purchase_order.id,
+                "amount": "200.00",
+                "payment_date": datetime(2026, 8, 2, 10, 0),
+            },
+            self.user,
+        )
+        with self.assertRaisesMessage(ValueError, "采购订单剩余应付"):
+            PaymentService.create_payment(
+                {
+                    "order_id": purchase_order.id,
+                    "amount": "101.00",
+                    "payment_date": datetime(2026, 8, 3, 10, 0),
+                },
+                self.user,
+            )
+
+    def test_payment_form_uses_business_selectors(self):
+        form = PaymentForm()
+        for field_name in (
+            "customer_id",
+            "order_id",
+            "purchase_order_id",
+            "purchase_contract_id",
+            "project_id",
+        ):
+            self.assertEqual(form.fields[field_name].widget.__class__.__name__, "Select")
+
+    def test_inventory_purchase_order_payment_updates_payable(self):
+        supplier = Supplier.objects.create(
+            name="库存采购供应商", code="SUP-INVENTORY-FINANCE-001",
+            contact_person="联系人", contact_phone="13800000000",
+        )
+        purchase_order = PurchaseOrder.objects.create(
+            code="PO-FINANCE-001",
+            supplier=supplier,
+            total_amount="500.00",
+            order_date=date(2026, 8, 1),
+            creator=self.user,
+        )
+        payable = FinanceLinkageService.ensure_purchase_order_payable(purchase_order)
+        self.assertEqual(payable.purchase_order_id, purchase_order.id)
+        self.assertEqual(payable.amount, Decimal("500.00"))
+
+        payment = PaymentService.create_payment(
+            {
+                "purchase_order_id": purchase_order.id,
+                "amount": "200.00",
+                "payment_date": datetime(2026, 8, 2, 10, 0),
+            },
+            self.user,
+        )
+        payable.refresh_from_db()
+        self.assertEqual(payable.paid_amount, Decimal("200.00"))
+        self.assertEqual(payable.status, "partial")
+
+        payment.delete()
+        FinanceLinkageService.apply_payment_to_purchase_order(payment)
+        payable.refresh_from_db()
+        self.assertEqual(payable.paid_amount, Decimal("0.00"))
+        self.assertEqual(payable.status, "pending")
+
+    def test_payable_form_uses_inventory_purchase_order_and_prefills_amount(self):
+        supplier = Supplier.objects.create(
+            name="应付选择供应商", code="SUP-PAYABLE-FORM-001",
+            contact_person="联系人", contact_phone="13800000000",
+        )
+        purchase_order = PurchaseOrder.objects.create(
+            code="PO-PAYABLE-FORM-001",
+            supplier=supplier,
+            total_amount="760.00",
+            order_date=date(2026, 8, 1),
+            creator=self.user,
+        )
+        form = AccountsPayableForm(data={
+            "code": "AP-PO-FORM-001",
+            "supplier_id": "",
+            "order_id": "",
+            "purchase_order_id": str(purchase_order.id),
+            "expense_id": "",
+            "amount": "",
+            "paid_amount": "0.00",
+            "due_date": "",
+            "status": "pending",
+            "remark": "库存采购应付",
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        payable = form.save(commit=False)
+        self.assertEqual(payable.purchase_order_id, purchase_order.id)
+        self.assertEqual(payable.supplier_id, supplier.id)
+        self.assertEqual(payable.amount, Decimal("760.00"))
+
+    def test_purchase_contract_payment_updates_payable(self):
+        purchase_contract = Purchase.objects.create(
+            name="采购合同付款测试",
+            code="PURCHASE-CONTRACT-FINANCE-001",
+            amount="420.00",
+            sign_time=date(2026, 8, 1),
+            start_time=date(2026, 8, 1),
+            end_time=date(2026, 9, 1),
+            admin=self.user,
+        )
+        payable = FinanceLinkageService.ensure_purchase_contract_payable(
+            purchase_contract
+        )
+        self.assertEqual(payable.purchase_contract_id, purchase_contract.id)
+        self.assertEqual(payable.amount, Decimal("420.00"))
+
+        payment = PaymentService.create_payment(
+            {
+                "purchase_contract_id": purchase_contract.id,
+                "amount": "120.00",
+                "payment_date": datetime(2026, 8, 2, 10, 0),
+            },
+            self.user,
+        )
+        payable.refresh_from_db()
+        self.assertEqual(payable.paid_amount, Decimal("120.00"))
+        self.assertEqual(payable.status, "partial")
+
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

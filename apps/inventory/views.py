@@ -1674,6 +1674,9 @@ class PurchaseOrderView(InventoryMixin):
             order.total_quantity = total_quantity
             order.total_amount = total_amount
             order.save(update_fields=['total_quantity', 'total_amount'])
+            from apps.finance.services import FinanceLinkageService
+
+            FinanceLinkageService.ensure_purchase_order_payable(order)
             return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': order.id}})
         except (KeyError, ValueError, TypeError) as exc:
             return JsonResponse({'code': 1, 'msg': str(exc)})

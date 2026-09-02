@@ -1195,6 +1195,7 @@ class InvoiceCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
         if not self.object.create_time:
             self.object.create_time = int(time.time())
         self.object.save()
+        FinanceLinkageService.sync_invoice(self.object)
         return HttpResponseRedirect(self.get_success_url())
 
 
@@ -1216,6 +1217,11 @@ class InvoiceUpdateView(LoginRequiredMixin, FinancePermissionMixin, UpdateView):
         context["contracts"] = CustomerContract.objects.order_by("-id")[:200]
         context["projects"] = Project.objects.order_by("-id")[:200]
         return context
+
+    def form_valid(self, form):
+        self.object = form.save()
+        FinanceLinkageService.sync_invoice(self.object)
+        return HttpResponseRedirect(self.get_success_url())
 
 
 class IncomeListView(LoginRequiredMixin, FinancePermissionMixin, View):
@@ -1249,9 +1255,14 @@ class IncomeListView(LoginRequiredMixin, FinancePermissionMixin, View):
             paginator = Paginator(queryset, limit)
             page_obj = paginator.get_page(page)
 
+            invoice_ids = {income.invoice_id for income in page_obj if income.invoice_id}
+            invoices = {
+                invoice.id: invoice
+                for invoice in Invoice.objects.filter(id__in=invoice_ids)
+            }
             data = []
             for income in page_obj:
-                invoice = Invoice.objects.filter(id=income.invoice_id).first()
+                invoice = invoices.get(income.invoice_id)
                 data.append(
                     {
                         "id": income.id,
@@ -1301,6 +1312,10 @@ class IncomeCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
             initial["invoice_id"] = invoice_id
         if order_id:
             initial["order_id"] = order_id
+        elif invoice_id:
+            linked_order_id = FinanceLinkageService.resolve_invoice_order_id(invoice_id)
+            if linked_order_id:
+                initial["order_id"] = linked_order_id
         return initial
 
     def get_context_data(self, **kwargs):
@@ -1308,6 +1323,9 @@ class IncomeCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
         context["invoices"] = Invoice.objects.exclude(
             enter_status=FinanceStatus.ENTER_STATUS_FULL
         ).order_by("-create_time")[:200]
+        context["orders"] = CustomerOrder.objects.filter(
+            order_type="sales", delete_time=0
+        ).select_related("customer").order_by("-order_date", "-id")[:200]
         context["accounts"] = FinanceAccount.objects.filter(status="active").order_by("id")
         return context
 
@@ -1973,6 +1991,9 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
 
     def get_datalist(self, request):
         try:
+            from apps.contract.models import Purchase
+            from apps.inventory.models import PurchaseOrder
+
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
             keyword = request.GET.get("keyword", "").strip()
@@ -1993,6 +2014,8 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                     query |= (
                         Q(supplier_id__in=Supplier.objects.filter(name__icontains=keyword).values("id"))
                         | Q(order_id__in=CustomerOrder.objects.filter(order_number__icontains=keyword).values("id"))
+                        | Q(purchase_order_id__in=PurchaseOrder.objects.filter(code__icontains=keyword).values("id"))
+                        | Q(purchase_contract_id__in=Purchase.objects.filter(code__icontains=keyword).values("id"))
                         | Q(expense_id__in=Expense.objects.filter(code__icontains=keyword).values("id"))
                     )
                 queryset = queryset.filter(query)
@@ -2050,6 +2073,13 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
             elif self.module == "payable":
                 supplier_ids = {obj.supplier_id for obj in objects if obj.supplier_id}
                 order_ids = {obj.order_id for obj in objects if obj.order_id}
+                purchase_order_ids = {
+                    obj.purchase_order_id for obj in objects if obj.purchase_order_id
+                }
+                purchase_contract_ids = {
+                    obj.purchase_contract_id
+                    for obj in objects if obj.purchase_contract_id
+                }
                 expense_ids = {obj.expense_id for obj in objects if obj.expense_id}
                 suppliers = {
                     supplier.id: supplier.name
@@ -2058,6 +2088,14 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                 orders = {
                     order.id: order
                     for order in CustomerOrder.objects.filter(id__in=order_ids)
+                }
+                purchase_orders = {
+                    order.id: order
+                    for order in PurchaseOrder.objects.filter(id__in=purchase_order_ids)
+                }
+                purchase_contracts = {
+                    contract.id: contract
+                    for contract in Purchase.objects.filter(id__in=purchase_contract_ids)
                 }
                 expenses = {
                     expense.id: expense.code
@@ -2087,10 +2125,19 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                 }
                 for obj in objects:
                     order = orders.get(obj.order_id)
+                    purchase_order = purchase_orders.get(obj.purchase_order_id)
+                    purchase_contract = purchase_contracts.get(obj.purchase_contract_id)
                     obj._supplier_name = suppliers.get(obj.supplier_id, "")
-                    obj._order_number = order.order_number if order else ""
+                    obj._order_number = (
+                        order.order_number if order
+                        else purchase_order.code if purchase_order else ""
+                    )
                     obj._expense_code = expenses.get(obj.expense_id, "")
-                    obj._contract_name = contracts.get(order.contract_id, "") if order else ""
+                    obj._contract_name = (
+                        contracts.get(order.contract_id, "") if order
+                        else purchase_contract.code or purchase_contract.name
+                        if purchase_contract else ""
+                    )
                     obj._project_name = projects.get(
                         expense_projects.get(obj.expense_id, 0), ""
                     )
@@ -2884,6 +2931,8 @@ class PaymentDeleteView(LoginRequiredMixin, View):
             expense_id = obj.expense_id
             payment_id = obj.id
             order_id = obj.order_id
+            purchase_order_id = obj.purchase_order_id
+            purchase_contract_id = obj.purchase_contract_id
             BankTransactionService.delete_related_transaction("payment", payment_id)
             obj.delete()
             has_payment = Payment.objects.filter(expense_id=expense_id).exists()
@@ -2895,6 +2944,20 @@ class PaymentDeleteView(LoginRequiredMixin, View):
                 )
             if order_id:
                 FinanceLinkageService.apply_payment_to_order(Payment(order_id=order_id))
+            if purchase_order_id:
+                from apps.inventory.models import PurchaseOrder
+
+                purchase_order = PurchaseOrder.objects.filter(id=purchase_order_id).first()
+                if purchase_order:
+                    FinanceLinkageService.ensure_purchase_order_payable(purchase_order)
+            if purchase_contract_id:
+                from apps.contract.models import Purchase
+
+                purchase_contract = Purchase.objects.filter(id=purchase_contract_id).first()
+                if purchase_contract:
+                    FinanceLinkageService.ensure_purchase_contract_payable(
+                        purchase_contract
+                    )
 
             return JsonResponse({"code": 0, "msg": "删除成功"})
         except json.JSONDecodeError:
