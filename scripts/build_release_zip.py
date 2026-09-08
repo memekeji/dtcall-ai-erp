@@ -200,7 +200,11 @@ rsync -a --delete \\
 # cross-module schema. The customer order migration depends on contract 0011.
 $python_bin manage.py migrate contract --noinput
 $python_bin manage.py migrate customer --noinput
+# A previous release may have created approval_id before its migration record
+# was written. Verify the complete MySQL structure before recording 0007.
+$python_bin manage.py repair_finance_expense_schema --record-migration
 $python_bin manage.py migrate finance --noinput
+$python_bin manage.py repair_finance_expense_schema --check
 
 # Repair the explicitly verified department schema drift before anything else.
 # This command never scans or changes migrations from other applications.
@@ -222,6 +226,8 @@ grep -Eq '\\[X\\].*0010_customerorder_order_type_and_supplier' <<<"$customer_mig
 grep -Eq '\\[X\\].*0011_customer_name_unique' <<<"$customer_migrations" \\
     || fail "customer migration 0011_customer_name_unique is not applied"
 finance_migrations="$($python_bin manage.py showmigrations finance --plan)"
+grep -Eq '\\[X\\].*0007_expense_approval' <<<"$finance_migrations" \\
+    || fail "finance migration 0007_expense_approval is not applied"
 grep -Eq '\\[X\\].*0011_accountspayable_purchase_contract_id' <<<"$finance_migrations" \\
     || fail "finance migration 0011_accountspayable_purchase_contract_id is not applied"
 

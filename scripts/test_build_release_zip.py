@@ -51,7 +51,11 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('manage.py repair_department_schema --check', script)
         self.assertIn('manage.py migrate contract --noinput', script)
         self.assertIn('manage.py migrate customer --noinput', script)
+        self.assertIn(
+            'manage.py repair_finance_expense_schema --record-migration', script
+        )
         self.assertIn('manage.py migrate finance --noinput', script)
+        self.assertIn('manage.py repair_finance_expense_schema --check', script)
         self.assertNotIn('manage.py migrate_idempotent --noinput', script)
         self.assertIn('manage.py collectstatic --noinput', script)
         self.assertIn('manage.py check --deploy', script)
@@ -62,6 +66,10 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         )
         self.assertLess(
             script.index('manage.py migrate customer --noinput'),
+            script.index('manage.py repair_finance_expense_schema --record-migration'),
+        )
+        self.assertLess(
+            script.index('manage.py repair_finance_expense_schema --record-migration'),
             script.index('manage.py migrate finance --noinput'),
         )
         self.assertLess(
@@ -70,6 +78,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         )
         self.assertIn('0010_customerorder_order_type_and_supplier', script)
         self.assertIn('0011_customer_name_unique', script)
+        self.assertIn('0007_expense_approval', script)
         self.assertIn('0011_accountspayable_purchase_contract_id', script)
         self.assertLess(
             script.index('manage.py check --deploy'),
