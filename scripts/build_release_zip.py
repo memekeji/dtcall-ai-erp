@@ -219,6 +219,8 @@ grep -Eq '\\[X\\].*0004_normalize_admin_legacy_timestamps' <<<"$employee_migrati
 customer_migrations="$($python_bin manage.py showmigrations customer --plan)"
 grep -Eq '\\[X\\].*0010_customerorder_order_type_and_supplier' <<<"$customer_migrations" \\
     || fail "customer migration 0010_customerorder_order_type_and_supplier is not applied"
+grep -Eq '\\[X\\].*0011_customer_name_unique' <<<"$customer_migrations" \\
+    || fail "customer migration 0011_customer_name_unique is not applied"
 finance_migrations="$($python_bin manage.py showmigrations finance --plan)"
 grep -Eq '\\[X\\].*0011_accountspayable_purchase_contract_id' <<<"$finance_migrations" \\
     || fail "finance migration 0011_accountspayable_purchase_contract_id is not applied"

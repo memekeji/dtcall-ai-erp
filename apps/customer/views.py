@@ -13,11 +13,13 @@ from datetime import datetime, timedelta, date
 from urllib.parse import urlsplit, urlunsplit
 
 # Django核心导入
+from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import IntegrityError, models, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Prefetch, Q, Count
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
 from django.shortcuts import render, get_object_or_404, redirect
@@ -3111,6 +3113,87 @@ def restore_customer(request, customer_id):
     except Exception as e:
         logger.error(f'恢复客户失败: {str(e)}')
         return JsonResponse({'status': 'error', 'msg': f'操作失败: {str(e)}'})
+
+
+@login_required
+@require_POST
+def permanently_delete_customer(request, customer_id):
+    """Permanently delete one discarded customer after explicit confirmation."""
+    if not (
+        getattr(request.user, 'is_superuser', False)
+        or request.user.has_perm('user.permanently_delete_customer')
+    ):
+        return JsonResponse({'status': 'error', 'msg': '没有彻底删除客户的权限'}, status=403)
+
+    try:
+        with transaction.atomic():
+            customer = Customer.objects.select_for_update().filter(
+                pk=customer_id,
+                delete_time=0,
+                discard_time__gt=0,
+            ).first()
+            if not customer:
+                return JsonResponse(
+                    {'status': 'error', 'msg': '只能彻底删除未被删除的废弃客户'},
+                    status=404,
+                )
+
+            confirm_name = str(request.POST.get('confirm_name', '')).strip()
+            if confirm_name != customer.name:
+                return JsonResponse(
+                    {'status': 'error', 'msg': '客户名称确认不匹配，未执行删除'},
+                    status=400,
+                )
+
+            # Legacy modules store customer_id as an integer instead of a real
+            # FK. Refuse deletion when those records exist so no orphaned data is
+            # left behind; normal FK relations are handled by Django's collector.
+            legacy_references = []
+            for model in django_apps.get_models():
+                if not model._meta.managed or model._meta.db_table == Customer._meta.db_table:
+                    continue
+                for field in model._meta.concrete_fields:
+                    if field.name != 'customer_id' or field.is_relation:
+                        continue
+                    count = model._base_manager.filter(customer_id=customer.id).count()
+                    if count:
+                        legacy_references.append(
+                            f'{model._meta.verbose_name} {count} 条'
+                        )
+
+            if legacy_references:
+                return JsonResponse(
+                    {
+                        'status': 'error',
+                        'msg': (
+                            '该客户仍存在业务关联，无法彻底删除：'
+                            + '、'.join(legacy_references)
+                        ),
+                    },
+                    status=409,
+                )
+
+            customer_name = customer.name
+            customer.delete()
+            SystemLog.objects.create(
+                user=request.user,
+                log_type='delete',
+                module='客户管理',
+                action='彻底删除客户',
+                content=f'永久删除客户 "{customer_name}"（ID: {customer_id}）',
+                ip_address=request.META.get('REMOTE_ADDR', '0.0.0.0'),
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+            )
+
+        return JsonResponse({'status': 'success', 'msg': '客户已彻底删除'})
+    except ProtectedError:
+        return JsonResponse(
+            {'status': 'error', 'msg': '该客户仍被受保护的业务记录引用，无法彻底删除'},
+            status=409,
+        )
+    except Exception as e:
+        logger.error(f'彻底删除客户失败: {str(e)}', exc_info=True)
+        return JsonResponse({'status': 'error', 'msg': f'彻底删除失败: {str(e)}'}, status=500)
 
 # 废弃客户清理视图
 @login_required

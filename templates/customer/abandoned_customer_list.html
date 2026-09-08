@@ -44,6 +44,7 @@
     <script type="text/html" id="barDemo">
         <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="restore">恢复</a>
         <a class="layui-btn layui-btn-xs" lay-event="detail">详情</a>
+        <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="permanentDelete">彻底删除</a>
     </script>
 
     <script src="/static/layui/layui.js"></script>
@@ -67,7 +68,7 @@
                     {field: 'address', title: '地址', width: 200},
                     {field: 'discard_time', title: '废弃时间', width: 160},
                     {field: 'create_time', title: '创建时间', width: 160},
-                    {title: '操作', width: 150, fixed: 'right', align: 'center', toolbar: '#barDemo'}
+                    {title: '操作', width: 250, fixed: 'right', align: 'center', toolbar: '#barDemo'}
                 ]],
                 page: true,
                 limits: [10, 20, 50],
@@ -126,6 +127,35 @@
                         break;
                     case 'detail':
                         openRightPopup('客户详情', '{% url "customer:customer_detail" 0 %}'.replace('0', data.id));
+                        break;
+                    case 'permanentDelete':
+                        layer.prompt({
+                            title: '请输入客户名称确认永久删除：' + data.name,
+                            formType: 0,
+                            placeholder: data.name
+                        }, function(value, index) {
+                            if (value.trim() !== data.name) {
+                                layer.msg('输入的客户名称不匹配，未执行删除', {icon: 2});
+                                return;
+                            }
+                            var xhr = new XMLHttpRequest();
+                            xhr.open('POST', '{% url "customer:permanently_delete_customer" 0 %}'.replace('0', data.id), true);
+                            xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+                            xhr.setRequestHeader('X-CSRFToken', document.getElementsByName('csrfmiddlewaretoken')[0].value);
+                            xhr.onreadystatechange = function() {
+                                if (xhr.readyState !== 4) return;
+                                var res = {};
+                                try { res = JSON.parse(xhr.responseText); } catch (e) {}
+                                if (xhr.status === 200 && res.status === 'success') {
+                                    layer.msg(res.msg, {icon: 1});
+                                    table.reload('customerTable');
+                                } else {
+                                    layer.msg(res.msg || '彻底删除失败', {icon: 2});
+                                }
+                            };
+                            xhr.send('confirm_name=' + encodeURIComponent(value.trim()));
+                            layer.close(index);
+                        });
                         break;
                 }
             });

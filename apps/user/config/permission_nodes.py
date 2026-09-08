@@ -793,6 +793,7 @@ PERMISSION_NODES = {
                     {'codename': 'view_abandoned_customer', 'name': '菜单查看'},
                     {'codename': 'view_abandoned_customer_detail', 'name': '查看废弃客户'},
                     {'codename': 'restore_customer', 'name': '恢复客户'},
+                    {'codename': 'permanently_delete_customer', 'name': '彻底删除客户'},
                 ]
             },
             'customer_order': {

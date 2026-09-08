@@ -69,6 +69,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
             script.index('manage.py repair_department_schema'),
         )
         self.assertIn('0010_customerorder_order_type_and_supplier', script)
+        self.assertIn('0011_customer_name_unique', script)
         self.assertIn('0011_accountspayable_purchase_contract_id', script)
         self.assertLess(
             script.index('manage.py check --deploy'),

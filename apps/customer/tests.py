@@ -3073,6 +3073,43 @@ class CustomerDuplicatePreventionTests(TestCase):
         with self.assertRaises(IntegrityError):
             Customer.objects.create(name='首尾空格客户')
 
+    def test_permanent_delete_requires_discarded_customer_and_name_confirmation(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        customer = Customer.objects.create(
+            name='待彻底删除客户',
+            discard_time=1700000000,
+        )
+
+        mismatch = self.client.post(
+            reverse('customer:permanently_delete_customer', args=[customer.id]),
+            {'confirm_name': '错误名称'},
+        )
+        self.assertEqual(mismatch.status_code, 400)
+        self.assertTrue(Customer.objects.filter(pk=customer.id).exists())
+
+        response = self.client.post(
+            reverse('customer:permanently_delete_customer', args=[customer.id]),
+            {'confirm_name': customer.name},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'success')
+        self.assertFalse(Customer.objects.filter(pk=customer.id).exists())
+
+    def test_permanent_delete_rejects_an_active_customer(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        customer = Customer.objects.create(name='仍在使用客户')
+
+        response = self.client.post(
+            reverse('customer:permanently_delete_customer', args=[customer.id]),
+            {'confirm_name': customer.name},
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(Customer.objects.filter(pk=customer.id).exists())
+
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerAutoCreateOptionTests(TestCase):

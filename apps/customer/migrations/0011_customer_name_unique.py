@@ -1,27 +1,47 @@
 from django.db import migrations, models
 
 
+def _duplicate_customer_name(name, customer_id, used_names):
+    """Return a deterministic unique name without discarding the duplicate row."""
+    serial = 0
+    while True:
+        marker = f'（历史重复-{customer_id}'
+        if serial:
+            marker += f'-{serial}'
+        marker += '）'
+        candidate = f'{name[:255 - len(marker)].rstrip()}{marker}'
+        if candidate not in used_names:
+            return candidate
+        serial += 1
+
+
 def validate_customer_names_before_unique_index(apps, schema_editor):
     Customer = apps.get_model('customer', 'Customer')
-    # Normalize legacy input noise before the index is created. The migration
-    # aborts transactionally if normalization would collapse two customers.
-    for customer in Customer.objects.exclude(name='').iterator():
-        normalized_name = (customer.name or '').strip()
-        if customer.name != normalized_name:
-            Customer.objects.filter(pk=customer.pk).update(name=normalized_name)
-
-    duplicates = list(
-        Customer.objects.values('name')
-        .annotate(total=models.Count('id'))
-        .filter(total__gt=1)
-        .values_list('name', flat=True)[:10]
+    # Normalize legacy input noise before the index is created. Keep every
+    # customer and its relations, but make historical duplicates distinguishable
+    # instead of asking production operators to delete business data manually.
+    rows = list(
+        Customer.objects.values('id', 'name', 'delete_time').order_by('id')
     )
-    if duplicates:
-        names = '、'.join(str(name) for name in duplicates)
-        raise RuntimeError(
-            '客户名称存在重复，无法启用唯一约束。请先合并或删除重复客户：'
-            f'{names}'
-        )
+    grouped = {}
+    for row in rows:
+        normalized_name = (row['name'] or '').strip()
+        if row['name'] != normalized_name:
+            Customer.objects.filter(pk=row['id']).update(name=normalized_name)
+        row['name'] = normalized_name
+        grouped.setdefault(normalized_name, []).append(row)
+
+    used_names = set(grouped)
+    for name, customers in grouped.items():
+        if len(customers) < 2:
+            continue
+        customers.sort(key=lambda row: (bool(row['delete_time']), row['id']))
+        for duplicate in customers[1:]:
+            replacement = _duplicate_customer_name(
+                name, duplicate['id'], used_names
+            )
+            Customer.objects.filter(pk=duplicate['id']).update(name=replacement)
+            used_names.add(replacement)
 
 
 class Migration(migrations.Migration):

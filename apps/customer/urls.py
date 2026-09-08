@@ -11,6 +11,9 @@ customer_detail_view.permission_required = (
     'user.view_customer_detail',
     'user.view_public_customer_detail',
 )
+views.permanently_delete_customer.permission_required = (
+    'user.permanently_delete_customer'
+)
 urlpatterns = [
     # B2B 销售线索中心
     path('crm/leads/', crm_views.crm_lead_list, name='crm_lead_list'),
@@ -493,6 +496,10 @@ urlpatterns = [
         'restore/<int:customer_id>/',
         views.restore_customer,
         name='restore_customer'),
+    path(
+        'abandoned/<int:customer_id>/permanent-delete/',
+        views.permanently_delete_customer,
+        name='permanently_delete_customer'),
 
     # 废弃客户清理
     path(
