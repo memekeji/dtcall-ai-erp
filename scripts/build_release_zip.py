@@ -196,9 +196,11 @@ rsync -a --delete \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     --exclude '.git/' "$staging_dir/" "$project_root/"
 
-# Apply only the release application's migrations. Other applications retain
-# their existing dedicated deployment repair flows below.
+# Apply the release application's migrations that are required by the current
+# cross-module schema. The customer order migration depends on contract 0011.
 $python_bin manage.py migrate contract --noinput
+$python_bin manage.py migrate customer --noinput
+$python_bin manage.py migrate finance --noinput
 
 # Repair the explicitly verified department schema drift before anything else.
 # This command never scans or changes migrations from other applications.
@@ -214,6 +216,12 @@ $python_bin manage.py repair_department_schema --check
 employee_migrations="$($python_bin manage.py showmigrations user --plan)"
 grep -Eq '\\[X\\].*0004_normalize_admin_legacy_timestamps' <<<"$employee_migrations" \\
     || fail "employee migration 0004_normalize_admin_legacy_timestamps is not applied"
+customer_migrations="$($python_bin manage.py showmigrations customer --plan)"
+grep -Eq '\\[X\\].*0010_customerorder_order_type_and_supplier' <<<"$customer_migrations" \\
+    || fail "customer migration 0010_customerorder_order_type_and_supplier is not applied"
+finance_migrations="$($python_bin manage.py showmigrations finance --plan)"
+grep -Eq '\\[X\\].*0011_accountspayable_purchase_contract_id' <<<"$finance_migrations" \\
+    || fail "finance migration 0011_accountspayable_purchase_contract_id is not applied"
 
 gunicorn_pid="$(pgrep -o -f 'gunicorn.*dtcall\\.wsgi:application' || true)"
 if [[ -n "$gunicorn_pid" ]]; then
