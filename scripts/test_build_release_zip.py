@@ -78,6 +78,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         )
         self.assertIn('0010_customerorder_order_type_and_supplier', script)
         self.assertIn('0011_customer_name_unique', script)
+        self.assertIn('0012_customerorder_expiry_date_and_more', script)
         self.assertIn('0007_expense_approval', script)
         self.assertIn('0011_accountspayable_purchase_contract_id', script)
         self.assertLess(

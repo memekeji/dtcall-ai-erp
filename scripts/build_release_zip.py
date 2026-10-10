@@ -225,6 +225,8 @@ grep -Eq '\\[X\\].*0010_customerorder_order_type_and_supplier' <<<"$customer_mig
     || fail "customer migration 0010_customerorder_order_type_and_supplier is not applied"
 grep -Eq '\\[X\\].*0011_customer_name_unique' <<<"$customer_migrations" \\
     || fail "customer migration 0011_customer_name_unique is not applied"
+grep -Eq '\\[X\\].*0012_customerorder_expiry_date_and_more' <<<"$customer_migrations" \\
+    || fail "customer migration 0012_customerorder_expiry_date_and_more is not applied"
 finance_migrations="$($python_bin manage.py showmigrations finance --plan)"
 grep -Eq '\\[X\\].*0007_expense_approval' <<<"$finance_migrations" \\
     || fail "finance migration 0007_expense_approval is not applied"
@@ -271,7 +273,17 @@ def build_package(args: argparse.Namespace) -> Path:
         notes = ''
         if args.release_notes_file:
             notes = args.release_notes_file.read_text(encoding='utf-8')
-        write_text(stage / 'release-notes.md', notes or f'# DTCall {version}\n\nBuild: {args.build}\n')
+        write_text(
+            stage / 'release-notes.md',
+            notes or (
+                f'# DTCall {version}\n\n'
+                f'Build: {args.build}\n\n'
+                '## 部署说明\n\n'
+                '上传并解压不会自动执行数据库迁移。宝塔 Gunicorn 部署必须执行包内 '
+                '`scripts/baota_update.sh`，或在项目目录运行 `python manage.py migrate --noinput`，'
+                '确认 `customer.0012_customerorder_expiry_date_and_more` 显示 `[X]` 后再重启 Web。\n'
+            ),
+        )
 
         images = []
         for image_archive in args.image_archive:

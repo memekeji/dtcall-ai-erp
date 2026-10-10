@@ -208,23 +208,29 @@ DTCALL_BAOTA_ENV_FILE=/www/wwwroot/erp51mimu/.env \
 unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
 ```
 
-该脚本会校验 ZIP 完整性，备份应用文件和数据库，保留 `.env`、`media`、`runtime`、`staticfiles`、`logs`，随后执行：
+仅上传并解压 ZIP 不会执行数据库迁移。该脚本会校验 ZIP 完整性，备份应用文件和数据库，保留 `.env`、`media`、`runtime`、`staticfiles`、`logs`，随后执行：
 
 ```bash
 python manage.py migrate --noinput
 python manage.py collectstatic --noinput
 ```
 
-它还会强制确认 `department.0003_department_normalized_name_unique` 与 `user.0004_normalize_admin_legacy_timestamps` 已应用，并向 Gunicorn 主进程发送平滑重载。若无法识别 Gunicorn 进程，脚本会明确提示在宝塔项目面板重启一次。
+它还会强制确认 `customer.0012_customerorder_expiry_date_and_more`、`department.0003_department_normalized_name_unique` 与 `user.0004_normalize_admin_legacy_timestamps` 已应用，并向 Gunicorn 主进程发送平滑重载。若无法识别 Gunicorn 进程，脚本会明确提示在宝塔项目面板重启一次。
 
-对于当前已经出现 `Unknown column 'department_department.normalized_name'` 的环境，先直接执行：
+对于当前已经出现 `Unknown column 'mimu_customer_order.expiry_date'` 或 `Unknown column 'department_department.normalized_name'` 的环境，先直接执行：
 
 ```bash
 cd /www/wwwroot/erp51mimu
 /www/server/pyporject_evn/dtcall/bin/python manage.py migrate --noinput
 ```
 
-然后从宝塔面板重启 Python 项目。验证命令：
+然后验证订单迁移：
+
+```bash
+/www/server/pyporject_evn/dtcall/bin/python manage.py showmigrations customer
+```
+
+输出中必须有 `[X] 0012_customerorder_expiry_date_and_more`。确认后从宝塔面板重启 Python 项目。验证部门迁移命令：
 
 ```bash
 /www/server/pyporject_evn/dtcall/bin/python manage.py showmigrations department
