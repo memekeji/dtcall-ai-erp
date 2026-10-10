@@ -1,7 +1,7 @@
 import os
 import json
 from importlib import import_module
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -15,6 +15,7 @@ from django.db import IntegrityError, connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.contract.models import Contract, Supplier
@@ -28,6 +29,7 @@ from apps.customer.models import (
     CustomerContract,
     CustomerIntent,
     CustomerOrder,
+    CustomerOrderReminder,
     CustomerSource,
     FollowRecord,
     FollowField,
@@ -64,6 +66,15 @@ class CustomerOrderTemplateTests(SimpleTestCase):
         self.assertIn('name="order_type"', source)
         self.assertIn('value="sales"', source)
         self.assertIn('value="purchase"', source)
+
+    def test_order_list_escapes_layui_template_syntax(self):
+        template = get_template('customer/order/list.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn('{% verbatim %}', source)
+        self.assertIn("{{# if(d.order_type === 'purchase'){ }}", source)
+        self.assertIn('lay-filter="orderSearch"', source)
+        self.assertIn("$('#searchForm').on('submit'", source)
 
 
 class ContactFormCompatibilityTests(TestCase):
@@ -2689,6 +2700,178 @@ class CustomerOrderUpdateTests(TestCase):
         self.assertEqual(self.order.product_name, '更新后的产品')
         self.assertEqual(str(self.order.amount), '1288.50')
         self.assertEqual(self.order.status, 'delivered')
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class CustomerOrderExpiryReminderTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='order-expiry-owner',
+            email='owner@example.com',
+            password='password123',
+            name='订单归属员工',
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='订单到期客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        self.contact = Contact.objects.create(
+            customer=self.customer,
+            contact_person='客户联系人',
+            phone='13800138000',
+            email='customer@example.com',
+            is_primary=True,
+        )
+
+    def create_order(self, *, number, expiry_date, channels=None):
+        return CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number=number,
+            product_name='续费服务',
+            amount='1200.00',
+            order_date=expiry_date - timedelta(days=30),
+            expiry_date=expiry_date,
+            remind_before_days=7,
+            reminder_channels=channels or [],
+            status='processing',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+    def test_due_reminder_notifies_owner_once(self):
+        from apps.customer.crm.customer_success import process_order_expiry_reminders
+
+        today = date(2026, 10, 9)
+        order = self.create_order(number='EXPIRY-001', expiry_date=today + timedelta(days=7))
+
+        first = process_order_expiry_reminders(as_of=today)
+        second = process_order_expiry_reminders(as_of=today)
+
+        self.assertEqual(first['accepted'], 1)
+        self.assertEqual(second['attempted'], 0)
+        reminder = CustomerOrderReminder.objects.get(order=order, channel='employee')
+        self.assertEqual(reminder.status, 'accepted')
+        self.assertTrue(reminder.provider_message_id.startswith('message:'))
+
+    def test_expired_order_notifies_owner_and_customer_opt_out_is_suppressed(self):
+        from apps.crm.models import ContactChannelPreference
+        from apps.customer.crm.customer_success import process_order_expiry_reminders
+
+        today = date(2026, 10, 9)
+        upcoming = self.create_order(
+            number='EXPIRY-EMAIL',
+            expiry_date=today + timedelta(days=7),
+            channels=['email'],
+        )
+        expired = self.create_order(number='EXPIRY-OLD', expiry_date=today - timedelta(days=1))
+        ContactChannelPreference.objects.create(
+            contact=self.contact,
+            channel='email',
+            status='opted_out',
+            reason='客户退订',
+            changed_by=self.user,
+        )
+
+        result = process_order_expiry_reminders(as_of=today)
+
+        self.assertEqual(result['accepted'], 2)
+        self.assertEqual(result['suppressed'], 1)
+        self.assertEqual(
+            CustomerOrderReminder.objects.get(order=upcoming, channel='email').status,
+            'suppressed',
+        )
+        self.assertEqual(
+            CustomerOrderReminder.objects.get(order=expired, trigger='expired').status,
+            'accepted',
+        )
+
+    def test_list_filters_upcoming_and_recently_expired_orders(self):
+        now = timezone.now()
+        today = timezone.localdate(now) if timezone.is_aware(now) else now.date()
+        upcoming = self.create_order(number='EXPIRY-SOON', expiry_date=today + timedelta(days=5))
+        self.create_order(number='EXPIRY-LATER', expiry_date=today + timedelta(days=40))
+
+        response = self.client.get(
+            reverse('customer:customer_order_list_data'),
+            {'expiry_scope': 'expiring_7'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 1)
+        self.assertEqual(response.json()['data'][0]['id'], upcoming.id)
+        self.assertEqual(response.json()['data'][0]['days_remaining'], 5)
+
+    def test_order_create_saves_expiry_settings_and_rejects_invalid_date(self):
+        valid = self.client.post(
+            reverse('customer:customer_order_create'),
+            {
+                'customer_id': self.customer.id,
+                'order_number': 'EXPIRY-CREATE',
+                'product_name': '服务',
+                'amount': '100.00',
+                'order_date': '2026-10-01',
+                'expiry_date': '2026-12-31',
+                'remind_before_days': '15',
+                'reminder_channels': ['email', 'sms'],
+                'status': 'confirmed',
+                'order_type': 'sales',
+            },
+        )
+        invalid = self.client.post(
+            reverse('customer:customer_order_create'),
+            {
+                'customer_id': self.customer.id,
+                'order_number': 'EXPIRY-INVALID',
+                'product_name': '服务',
+                'amount': '100.00',
+                'order_date': '2026-10-01',
+                'expiry_date': '2026-09-30',
+                'remind_before_days': '7',
+                'status': 'confirmed',
+                'order_type': 'sales',
+            },
+        )
+
+        self.assertEqual(valid.json()['status'], 'success')
+        order = CustomerOrder.objects.get(order_number='EXPIRY-CREATE')
+        self.assertEqual(order.expiry_date, date(2026, 12, 31))
+        self.assertEqual(order.remind_before_days, 15)
+        self.assertEqual(order.reminder_channels, ['email', 'sms'])
+        self.assertEqual(invalid.json()['status'], 'error')
+        self.assertFalse(CustomerOrder.objects.filter(order_number='EXPIRY-INVALID').exists())
+
+    def test_legacy_order_update_preserves_reminder_settings(self):
+        order = self.create_order(
+            number='EXPIRY-LEGACY-EDIT',
+            expiry_date=date(2026, 12, 31),
+            channels=['email'],
+        )
+        order.remind_before_days = 30
+        order.save(update_fields=['remind_before_days'])
+
+        response = self.client.post(
+            reverse('customer:customer_order_edit', args=[order.id]),
+            {
+                'order_number': order.order_number,
+                'product_name': order.product_name,
+                'amount': str(order.amount),
+                'order_date': order.order_date.isoformat(),
+                'status': order.status,
+                'order_type': order.order_type,
+                'description': '',
+                'remark': '',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.expiry_date, date(2026, 12, 31))
+        self.assertEqual(order.remind_before_days, 30)
+        self.assertEqual(order.reminder_channels, ['email'])
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

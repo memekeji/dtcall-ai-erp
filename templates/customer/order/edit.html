@@ -5,6 +5,9 @@
 
 {% block content %}
 <style>
+    body { height: auto; }
+    body.iframe-body { overflow-y: auto; }
+
     .order-editor {
         max-width: 1180px;
         margin: 18px auto 28px;
@@ -138,6 +141,7 @@
 
     @media (max-width: 760px) {
         .order-editor { margin: 0; }
+        body:not(.iframe-body) .order-editor { padding-bottom: 180px; }
         .order-editor__header { align-items: flex-start; padding: 16px; }
         .order-editor__context { grid-template-columns: 1fr; }
         .order-editor__context-item { padding: 12px 16px; border-right: 0; border-bottom: 1px solid #e8eef6; }
@@ -243,6 +247,31 @@
                         <input id="order_date" type="text" name="order_date" value="{{ order.order_date|date:'Y-m-d' }}" lay-verify="required" autocomplete="off" class="layui-input">
                     </div>
                 </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="expiry_date">到期日期</label>
+                    <div class="layui-input-block">
+                        <input id="expiry_date" type="text" name="expiry_date" value="{{ order.expiry_date|date:'Y-m-d' }}" autocomplete="off" class="layui-input" placeholder="请选择到期日期">
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="remind_before_days">提前提醒</label>
+                    <div class="layui-input-block">
+                        <input id="remind_before_days" type="number" name="remind_before_days" value="{{ order.remind_before_days }}" min="0" max="365" step="1" class="layui-input">
+                    </div>
+                    <div class="order-editor__hint">归属员工始终接收站内提醒。</div>
+                </div>
+
+                <div class="layui-form-item is-full">
+                    <label class="layui-form-label">提醒客户</label>
+                    <div class="layui-input-block">
+                        <input type="hidden" name="reminder_channels_present" value="1">
+                        <input type="checkbox" name="reminder_channels" value="email" title="邮件" {% if 'email' in order.reminder_channels %}checked{% endif %}>
+                        <input type="checkbox" name="reminder_channels" value="sms" title="短信" {% if 'sms' in order.reminder_channels %}checked{% endif %}>
+                    </div>
+                    <div class="order-editor__hint">仅销售订单；需联系人资料和已验证渠道凭证。</div>
+                </div>
             </div>
         </section>
 
@@ -319,6 +348,7 @@ layui.use(['form', 'laydate'], function() {
     var $ = layui.$ || layui.jquery;
 
     laydate.render({ elem: '#order_date', type: 'date' });
+    laydate.render({ elem: '#expiry_date', type: 'date' });
 
     form.on('select(orderType)', function(data) {
         var isPurchase = data.value === 'purchase';

@@ -518,6 +518,16 @@
                         <div class="info-value">{{ order.order_date|date:'Y-m-d'|default:"-" }}</div>
                     </div>
                     <div class="info-row">
+                        <div class="info-label">到期日期</div>
+                        <div class="info-value">{{ order.expiry_date|date:'Y-m-d'|default:"-" }}</div>
+                    </div>
+                    <div class="info-row">
+                        <div class="info-label">提醒设置</div>
+                        <div class="info-value">
+                            {% if order.expiry_date %}提前 {{ order.remind_before_days }} 天；站内消息{% if 'email' in order.reminder_channels %}、邮件{% endif %}{% if 'sms' in order.reminder_channels %}、短信{% endif %}{% else %}-{% endif %}
+                        </div>
+                    </div>
+                    <div class="info-row">
                         <div class="info-label">关联合同</div>
                         <div class="info-value">
                             {% if order.contract %}
@@ -575,6 +585,24 @@
             </div>
         </section>
     </div>
+
+    {% if expiry_reminders %}
+    <section class="detail-card notes-card">
+        <div class="detail-card-header">
+            <h2 class="detail-card-title"><i class="layui-icon layui-icon-notice"></i> 到期提醒记录</h2>
+        </div>
+        <div class="detail-card-body">
+            <div class="info-list">
+                {% for reminder in expiry_reminders %}
+                <div class="info-row">
+                    <div class="info-label">{{ reminder.scheduled_date|date:'Y-m-d' }}</div>
+                    <div class="info-value">{{ reminder.get_trigger_display }} · {{ reminder.get_channel_display }} · {{ reminder.get_status_display }}{% if reminder.error %}（{{ reminder.error }}）{% endif %}</div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+    {% endif %}
 
     <section class="detail-card notes-card">
         <div class="detail-card-header">

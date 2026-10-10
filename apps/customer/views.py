@@ -25,7 +25,7 @@ from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.http import require_POST
 from django.views.generic import (
     View, ListView, CreateView, DetailView, 
@@ -64,6 +64,7 @@ from .crm.permissions import (
 from .crm.services import opportunity_risk_signals
 
 logger = logging.getLogger(__name__)
+ORDER_REMINDER_CHANNELS = frozenset({'email', 'sms'})
 CUSTOMER_FORMULA_TOKEN_PATTERN = re.compile(r'\{([a-zA-Z0-9_]+)\}')
 CUSTOMER_LIST_COLUMN_CONFIG_KEY_TEMPLATE = 'customer_list_columns_user_{user_id}'
 CUSTOMER_SAFE_FORMULA_OPERATORS = {
@@ -3332,6 +3333,31 @@ class AbandonedCustomerListDataView(LoginRequiredMixin, View):
         except Exception as e:
             return JsonResponse({'code': 1, 'msg': f'获取失败: {str(e)}'})
 
+def _order_expiry_settings(
+        data, *, order_date, get_channels, current_expiry=None,
+        current_days=7, current_channels=None):
+    expiry_text = str(data.get('expiry_date') or '').strip()
+    expiry_date = parse_date(expiry_text) if 'expiry_date' in data and expiry_text else current_expiry
+    if expiry_text and expiry_date is None:
+        raise ValueError('到期日期格式错误')
+    if expiry_date and expiry_date < order_date:
+        raise ValueError('到期日期不能早于订单日期')
+    try:
+        remind_before_days = int(data.get('remind_before_days', current_days))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('提前提醒天数必须是整数') from exc
+    if not 0 <= remind_before_days <= 365:
+        raise ValueError('提前提醒天数必须在 0 至 365 天之间')
+    channels = (
+        list(dict.fromkeys(get_channels()))
+        if 'reminder_channels_present' in data or 'reminder_channels' in data
+        else list(current_channels or [])
+    )
+    if any(channel not in ORDER_REMINDER_CHANNELS for channel in channels):
+        raise ValueError('客户提醒方式无效')
+    return expiry_date, remind_before_days, channels
+
+
 # 客户订单管理视图
 class CustomerOrderListView(LoginRequiredMixin, ListView):
     """客户订单列表视图"""
@@ -3373,6 +3399,15 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
             status = request.GET.get('status')
             if status in dict(CustomerOrder.STATUS_CHOICES):
                 orders = orders.filter(status=status)
+            expiry_scope = request.GET.get('expiry_scope')
+            now = timezone.now()
+            today = timezone.localdate(now) if timezone.is_aware(now) else now.date()
+            if expiry_scope == 'expiring_7':
+                orders = orders.filter(expiry_date__range=(today, today + timedelta(days=7))).order_by('expiry_date', 'id')
+            elif expiry_scope == 'expiring_30':
+                orders = orders.filter(expiry_date__range=(today, today + timedelta(days=30))).order_by('expiry_date', 'id')
+            elif expiry_scope == 'expired_30':
+                orders = orders.filter(expiry_date__range=(today - timedelta(days=30), today - timedelta(days=1))).order_by('-expiry_date', '-id')
             
             # 分页
             page = int(request.GET.get('page', 1))
@@ -3397,6 +3432,8 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
                     'status': order.status,
                     'status_display': order.get_status_display(),
                     'order_date': order.order_date.strftime('%Y-%m-%d') if order.order_date else '',
+                    'expiry_date': order.expiry_date.strftime('%Y-%m-%d') if order.expiry_date else '',
+                    'days_remaining': (order.expiry_date - today).days if order.expiry_date else None,
                     'create_time': order.create_time.strftime('%Y-%m-%d %H:%M:%S')
                 })
             
@@ -3515,6 +3552,14 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                     return JsonResponse({'status': 'error', 'message': '采购订单必须选择有效供应商'})
             
             customer = get_scoped_customer(request.user, id=customer_id)
+            parsed_order_date = parse_date(order_date)
+            if parsed_order_date is None:
+                return JsonResponse({'status': 'error', 'message': '订单日期格式错误'})
+            expiry_date, remind_before_days, reminder_channels = _order_expiry_settings(
+                request.POST,
+                order_date=parsed_order_date,
+                get_channels=lambda: request.POST.getlist('reminder_channels'),
+            )
             
             # 获取关联合同（如果选择了）
             contract = None
@@ -3536,7 +3581,10 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                     order_type=order_type,
                     product_name=product_name,
                     amount=amount,
-                    order_date=order_date,
+                    order_date=parsed_order_date,
+                    expiry_date=expiry_date,
+                    remind_before_days=remind_before_days,
+                    reminder_channels=reminder_channels,
                     status=status,
                     description=description,
                     remark=remark,
@@ -3633,7 +3681,10 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
     redirect_field_name = 'next'
     model = CustomerOrder
     template_name = 'customer/order/edit.html'
-    fields = ['order_type', 'supplier', 'product_name', 'amount', 'order_date', 'status', 'description', 'remark']
+    fields = [
+        'order_type', 'supplier', 'product_name', 'amount', 'order_date',
+        'expiry_date', 'remind_before_days', 'status', 'description', 'remark',
+    ]
     context_object_name = 'order'
     success_url = reverse_lazy('customer:customer_order_list')
 
@@ -3642,6 +3693,8 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
         # Keep older clients that do not know about order types editable.
         form.fields['order_type'].required = False
         form.fields['order_type'].initial = self.object.order_type
+        form.fields['remind_before_days'].required = False
+        form.fields['remind_before_days'].initial = self.object.remind_before_days
         return form
     
     def get_context_data(self, **kwargs):
@@ -3658,6 +3711,24 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
         return context
     
     def form_valid(self, form):
+        stored_order = CustomerOrder.objects.only(
+            'order_type', 'expiry_date', 'remind_before_days', 'reminder_channels'
+        ).get(pk=self.object.pk)
+        try:
+            expiry_date, remind_before_days, reminder_channels = _order_expiry_settings(
+                self.request.POST,
+                order_date=form.cleaned_data['order_date'],
+                get_channels=lambda: self.request.POST.getlist('reminder_channels'),
+                current_expiry=stored_order.expiry_date,
+                current_days=stored_order.remind_before_days,
+                current_channels=stored_order.reminder_channels,
+            )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+        form.instance.expiry_date = expiry_date
+        form.instance.remind_before_days = remind_before_days
+        form.instance.reminder_channels = reminder_channels
         order_type = form.cleaned_data.get('order_type') or self.object.order_type
         supplier = form.cleaned_data.get('supplier')
         if 'supplier' not in self.request.POST:
@@ -3669,7 +3740,7 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
         if order_type == 'purchase' and not supplier:
             form.add_error('supplier', '采购订单必须选择供应商')
             return self.form_invalid(form)
-        previous_type = CustomerOrder.objects.only('order_type').get(pk=self.object.pk).order_type
+        previous_type = stored_order.order_type
         if previous_type != order_type:
             from apps.finance.models import AccountsPayable, AccountsReceivable
 
@@ -3770,6 +3841,7 @@ class CustomerOrderDetailView(LoginRequiredMixin, DetailView):
                 order_id=self.object.id
             ).first()
             context['finance_account_type'] = 'receivable'
+        context['expiry_reminders'] = self.object.expiry_reminders.all()[:20]
         return context
 
 

@@ -218,7 +218,7 @@ class CustomerOrderForm(forms.ModelForm):
         model = CustomerOrder
         fields = [
             'customer', 'supplier', 'order_number', 'order_type', 'product_name', 'amount',
-            'order_date', 'status', 'description', 'remark'
+            'order_date', 'expiry_date', 'remind_before_days', 'status', 'description', 'remark'
         ]
         widgets = {
             'customer': forms.Select(
@@ -240,6 +240,10 @@ class CustomerOrderForm(forms.ModelForm):
                     'placeholder': '请输入订单金额',
                     'step': '0.01'}),
             'order_date': forms.DateInput(
+                attrs={
+                    'class': 'layui-input',
+                    'type': 'date'}),
+            'expiry_date': forms.DateInput(
                 attrs={
                     'class': 'layui-input',
                     'type': 'date'}),

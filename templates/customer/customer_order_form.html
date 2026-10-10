@@ -226,6 +226,33 @@
                                             {% endif %}
                                         </div>
                                     </div>
+
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label">到期日期</label>
+                                        <div class="layui-input-block">
+                                            <input type="text" name="expiry_date" value="{{ form.expiry_date.value|date:'Y-m-d'|default:'' }}"
+                                                   class="layui-input" id="expiryDate" placeholder="请选择到期日期">
+                                        </div>
+                                    </div>
+
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label">提前提醒</label>
+                                        <div class="layui-input-inline">
+                                            <input type="number" name="remind_before_days" value="{{ form.remind_before_days.value|default:7 }}"
+                                                   class="layui-input" min="0" max="365" step="1">
+                                        </div>
+                                        <div class="layui-form-mid layui-word-aux">天；归属员工始终接收站内提醒</div>
+                                    </div>
+
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label">提醒客户</label>
+                                        <div class="layui-input-block">
+                                            <input type="hidden" name="reminder_channels_present" value="1">
+                                            <input type="checkbox" name="reminder_channels" value="email" title="邮件">
+                                            <input type="checkbox" name="reminder_channels" value="sms" title="短信">
+                                            <div class="layui-form-mid layui-word-aux">仅销售订单；需联系人资料和已验证渠道凭证</div>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                             
@@ -362,6 +389,7 @@
                 format: 'yyyy-MM-dd',
                 value: '{{ form.order_date.value|date:"Y-m-d"|default:now|date:"Y-m-d" }}'
             });
+            laydate.render({ elem: '#expiryDate', type: 'date', format: 'yyyy-MM-dd' });
             
             // 初始化自定义字段的日期选择器
             // 自定义字段初始化通过服务器端渲染完成

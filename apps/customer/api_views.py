@@ -6,6 +6,7 @@ from django.views.generic import View
 from django.http import JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.db import transaction
 from django.db.models import Sum
 from rest_framework.views import APIView
@@ -213,6 +214,9 @@ class CustomerOrdersAPIView(LoginRequiredMixin, View):
                     'supplier_id': order.supplier_id or 0,
                     'supplier_name': order.supplier.name if order.supplier else '',
                     'order_date': order.order_date.strftime('%Y-%m-%d'),
+                    'expiry_date': order.expiry_date.strftime('%Y-%m-%d') if order.expiry_date else '',
+                    'remind_before_days': order.remind_before_days,
+                    'reminder_channels': order.reminder_channels,
                     'amount': str(order.amount),
                     'status': order.get_status_display(),
                     'product_name': order.product_name,
@@ -515,6 +519,21 @@ class CustomerOrderAddAPIView(LoginRequiredMixin, View):
                     return JsonResponse({'code': 1, 'msg': '采购订单必须选择有效供应商'}, json_dumps_params={'ensure_ascii': False})
 
             with transaction.atomic():
+                parsed_order_date = parse_date(str(data['order_date']))
+                expiry_text = str(data.get('expiry_date') or '').strip()
+                expiry_date = parse_date(expiry_text) if expiry_text else None
+                if parsed_order_date is None or (expiry_text and expiry_date is None) or (expiry_date and expiry_date < parsed_order_date):
+                    return JsonResponse({'code': 1, 'msg': '订单日期或到期日期无效'}, json_dumps_params={'ensure_ascii': False})
+                try:
+                    remind_before_days = int(data.get('remind_before_days', 7))
+                except (TypeError, ValueError):
+                    return JsonResponse({'code': 1, 'msg': '提前提醒天数必须是整数'}, json_dumps_params={'ensure_ascii': False})
+                raw_channels = data.get('reminder_channels') or []
+                if not isinstance(raw_channels, list):
+                    return JsonResponse({'code': 1, 'msg': '订单提醒设置无效'}, json_dumps_params={'ensure_ascii': False})
+                channels = list(dict.fromkeys(raw_channels))
+                if not 0 <= remind_before_days <= 365 or any(channel not in {'email', 'sms'} for channel in channels):
+                    return JsonResponse({'code': 1, 'msg': '订单提醒设置无效'}, json_dumps_params={'ensure_ascii': False})
                 order = CustomerOrder.objects.create(
                     customer=customer,
                     contract=contract,
@@ -523,7 +542,10 @@ class CustomerOrderAddAPIView(LoginRequiredMixin, View):
                     order_type=order_type,
                     product_name=data['product_name'],
                     amount=data['amount'],
-                    order_date=data['order_date'],
+                    order_date=parsed_order_date,
+                    expiry_date=expiry_date,
+                    remind_before_days=remind_before_days,
+                    reminder_channels=channels,
                     status=data.get('status', 'pending'),
                     description=data.get('description', ''),
                     create_user=request.user,
