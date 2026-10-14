@@ -1976,7 +1976,7 @@ class ContractCategoryEditView(BasicDataUpdateView):
 
 class ProductCategoryView(BasicDataListView):
     model = ProductCategory
-    template_name = 'contract/product_category_list.html'
+    template_name = 'contract/category_management_list.html'
     page_title = '产品分类管理'
     add_button_label = '添加分类'
     list_url_name = 'contract:product_category_datalist'
@@ -2018,7 +2018,7 @@ class ProductCategoryEditView(BasicDataUpdateView):
 
 class ServiceCategoryView(BasicDataListView):
     model = ServiceCategory
-    template_name = 'contract/service_category_list.html'
+    template_name = 'contract/category_management_list.html'
     page_title = '服务分类管理'
     add_button_label = '添加分类'
     list_url_name = 'contract:service_category_datalist'
@@ -2097,7 +2097,7 @@ class SupplierEditView(BasicDataUpdateView):
 
 class PurchaseCategoryView(BasicDataListView):
     model = PurchaseCategory
-    template_name = 'contract/purchase_category_list.html'
+    template_name = 'contract/category_management_list.html'
     page_title = '采购分类管理'
     add_button_label = '添加分类'
     list_url_name = 'contract:purchase_category_datalist'
