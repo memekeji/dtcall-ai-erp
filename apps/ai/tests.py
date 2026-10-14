@@ -13080,6 +13080,13 @@ class AIModelConfigValidateViewTests(SimpleTestCase):
 
 
 class STTServiceSelectionTests(SimpleTestCase):
+    def test_free_service_uses_django_settings_for_defaults(self):
+        from apps.ai.utils.stt_service import FreeSTTService
+
+        service = FreeSTTService()
+
+        self.assertEqual(service.service_type, 'local')
+
     @patch('apps.ai.utils.stt_service.STTServiceFactory.create_service')
     @patch('apps.ai.utils.stt_service.get_configured_stt_service')
     @patch('apps.ai.utils.stt_service.os.path.exists', return_value=True)

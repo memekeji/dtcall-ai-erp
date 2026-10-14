@@ -8,6 +8,7 @@ import logging
 import json
 from typing import Optional, Dict, Any
 import requests
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
 

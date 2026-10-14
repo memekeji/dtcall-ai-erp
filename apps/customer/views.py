@@ -6310,38 +6310,6 @@ def update_call_status(request):
         logger.error(f'更新通话状态失败: {str(e)}')
         return JsonResponse({'code': 1, 'msg': f'更新通话状态失败: {str(e)}'})
 
-# 跟进字段管理视图
-@login_required
-def follow_field_list(request):
-    """跟进字段列表"""
-    from django.shortcuts import render
-    
-    # 准备上下文，使用静态URL路径
-    context = {
-        'page_title': '跟进字段管理',
-        'list_url': '/customer/follow/field/list/data/',
-        'add_url': '/customer/follow/field/form/',
-        'edit_url': '/customer/follow/field/form/{id}/',
-        'delete_url': '/customer/follow/field/delete/{id}/'
-    }
-    
-    return render(request, 'customer/follow_field_list.html', context)
-
-@login_required
-def follow_field_form(request, pk=None):
-    """跟进字段表单"""
-    from apps.common.views_utils import generic_form_view
-    from .models import FollowField
-    from .forms import FollowFieldForm
-    return generic_form_view(
-        request,
-        FollowField,
-        FollowFieldForm,
-        'customer/follow_field_form.html',
-        'customer:follow_field_list',
-        pk
-    )
-
 @login_required
 def follow_field_list_data(request):
     """跟进字段列表数据API"""
@@ -6505,38 +6473,6 @@ def order_field_delete(request, pk):
         return JsonResponse({'code': 1, 'msg': '字段不存在'})
     except Exception as e:
         return JsonResponse({'code': 1, 'msg': f'删除失败: {str(e)}'})
-
-@login_required
-def order_field_list(request):
-    """订单字段列表"""
-    from django.shortcuts import render
-    
-    # 准备上下文，使用静态URL路径
-    context = {
-        'page_title': '订单字段管理',
-        'list_url': '/customer/order/field/list/data/',
-        'add_url': '/customer/order/field/form/',
-        'edit_url': '/customer/order/field/form/{id}/',
-        'delete_url': '/customer/order/field/delete/{id}/'
-    }
-    
-    return render(request, 'customer/order_field_list.html', context)
-
-@login_required
-def order_field_form(request, pk=None):
-    """订单字段表单"""
-    from apps.common.views_utils import generic_form_view
-    from .models import OrderField
-    from .forms import OrderFieldForm
-    return generic_form_view(
-        request,
-        OrderField,
-        OrderFieldForm,
-        'customer/order_field_form.html',
-        'customer:order_field_list',
-        pk
-    )
-
 
 @login_required
 def follow_field_sync(request):
