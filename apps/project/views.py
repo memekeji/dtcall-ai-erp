@@ -74,7 +74,13 @@ def _resolve_project_file_path(relative_path):
 
     absolute_path = os.path.realpath(os.path.join(settings.MEDIA_ROOT, normalized_path))
     media_root = os.path.realpath(settings.MEDIA_ROOT)
-    if not absolute_path.startswith(media_root):
+    try:
+        within_media_root = os.path.commonpath(
+            [absolute_path, media_root]
+        ) == media_root
+    except ValueError:
+        within_media_root = False
+    if not within_media_root:
         raise Http404('文件不存在')
     if not os.path.exists(absolute_path):
         raise Http404('文件不存在')

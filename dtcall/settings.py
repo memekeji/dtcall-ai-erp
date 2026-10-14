@@ -107,7 +107,7 @@ def _resolve_secret_key(value):
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = _env_bool('DEBUG', True)
+DEBUG = _env_bool('DEBUG', False)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # 使用环境变量存储 SECRET_KEY，生产环境必须设置此环境变量

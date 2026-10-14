@@ -89,7 +89,13 @@ def validate_file_path_security(file_path, media_root):
         real_path = os.path.realpath(file_path)
         real_media_root = os.path.realpath(media_root)
 
-        if not real_path.startswith(real_media_root):
+        try:
+            within_media_root = os.path.commonpath(
+                [real_path, real_media_root]
+            ) == real_media_root
+        except ValueError:
+            within_media_root = False
+        if not within_media_root:
             return False, '文件路径超出允许范围'
 
         if os.path.islink(file_path):
@@ -478,7 +484,13 @@ class BaseDiskView(LoginRequiredMixin, View):
         media_root = os.path.abspath(settings.MEDIA_ROOT)
         full_path = os.path.abspath(os.path.join(media_root, file_path))
 
-        if not full_path.startswith(media_root):
+        try:
+            within_media_root = os.path.commonpath(
+                [full_path, media_root]
+            ) == media_root
+        except ValueError:
+            within_media_root = False
+        if not within_media_root:
             return False
 
         if not os.path.exists(full_path):

@@ -51,7 +51,15 @@ class LocalStorageBackend(StorageBackend):
             settings.MEDIA_ROOT, 'uploads')
 
     def _get_full_path(self, name):
-        return os.path.join(self.base_path, name)
+        base_path = os.path.realpath(self.base_path)
+        full_path = os.path.realpath(os.path.join(base_path, str(name or '')))
+        try:
+            within_base = os.path.commonpath([full_path, base_path]) == base_path
+        except ValueError:
+            within_base = False
+        if not within_base:
+            raise ValueError('文件路径超出本地存储目录')
+        return full_path
 
     def save(self, name, content):
         full_path = self._get_full_path(name)

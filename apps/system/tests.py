@@ -1,5 +1,8 @@
 import time
 import json
+import tempfile
+import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, Mock, patch
 
@@ -23,7 +26,13 @@ from apps.system.views import update_health_api
 from apps.system.models import ServiceCategory, ServiceProvider
 from apps.system.menu_config import system_menus
 from apps.system.context_processors import system_version, get_permission_from_src
-from apps.system.update_center_service import perform_online_update, run_healthcheck
+from apps.system.update_center_service import (
+    extract_release_package,
+    perform_online_update,
+    release_dir,
+    run_healthcheck,
+    validate_release_manifest,
+)
 from apps.system.views.service_config_views import ServiceConfigFormView
 from apps.user.config.permission_nodes import PERMISSION_NODES, get_all_permission_codenames
 from apps.user.models import Menu, SystemModule
@@ -796,6 +805,56 @@ class MenuOrderAPIViewTests(TestCase):
 
 
 class UpdateCenterServiceTests(TestCase):
+    def test_release_version_cannot_escape_release_root(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with self.assertRaises(ValueError):
+                release_dir('../outside', root=Path(temp_dir))
+
+    def test_release_manifest_requires_safe_version(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            staging = Path(temp_dir)
+            (staging / 'compose').mkdir()
+            (staging / 'compose' / 'docker-compose.yml').write_text('services: {}')
+
+            result = validate_release_manifest(
+                {'version': '../outside'}, staging
+            )
+
+            self.assertFalse(result['success'])
+    @patch('apps.system.update_center_service.updater_runtime_root')
+    def test_release_package_rejects_zip_path_traversal(self, mock_runtime_root):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime_root = Path(temp_dir)
+            mock_runtime_root.return_value = runtime_root
+            package = runtime_root / 'malicious.zip'
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr('../outside.txt', 'must not be extracted')
+
+            result = extract_release_package(package)
+
+            self.assertFalse(result['success'])
+            self.assertFalse((runtime_root / 'outside.txt').exists())
+
+    @patch('apps.system.update_center_service.updater_runtime_root')
+    def test_release_package_extracts_nested_files(self, mock_runtime_root):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime_root = Path(temp_dir)
+            mock_runtime_root.return_value = runtime_root
+            package = runtime_root / 'release.zip'
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr('compose/docker-compose.yml', 'services: {}')
+
+            result = extract_release_package(package)
+
+            self.assertTrue(result['success'])
+            self.assertEqual(
+                (
+                    Path(result['staging_dir'])
+                    / 'compose' / 'docker-compose.yml'
+                ).read_text(),
+                'services: {}',
+            )
+
     @patch('apps.system.version_service.get_system_health')
     def test_anonymous_release_health_endpoint_is_available_to_update_agent(
         self, mock_get_system_health

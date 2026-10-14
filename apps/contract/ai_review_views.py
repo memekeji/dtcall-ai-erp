@@ -6,7 +6,6 @@ import threading
 
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
 from django.shortcuts import get_object_or_404
 
 from .models import Contract, ContractAIReview, ContractDiffRecord, ContractLegalConsultRecord
@@ -714,7 +713,6 @@ def ai_contract_review_status_api(request, review_id):
 # ── 文件上传解析 ──────────────────────────────────
 
 @login_required
-@csrf_exempt
 def ai_contract_file_parse_api(request):
     """上传合同文件并解析为文本"""
     if request.method != "POST":

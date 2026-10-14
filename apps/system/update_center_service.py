@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -70,6 +71,10 @@ def get_current_branch() -> str:
 
 def normalize_version(value: str) -> str:
     return str(value or "").strip().lower().lstrip("v")
+
+
+def _is_safe_release_version(value: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,63}", value)) and value not in {".", ".."}
 
 
 def version_parts(value: str) -> list[int]:
@@ -391,7 +396,32 @@ def extract_release_package(package_path: str | Path) -> dict[str, Any]:
     target.mkdir(parents=True, exist_ok=True)
     try:
         with zipfile.ZipFile(path, "r") as archive:
-            archive.extractall(target)
+            target_root = target.resolve()
+            for member in archive.infolist():
+                member_name = member.filename.replace('\\', '/')
+                if not member_name or member_name.startswith('/'):
+                    raise ValueError('更新包包含非法绝对路径')
+                relative_path = Path(member_name)
+                if relative_path.drive:
+                    raise ValueError('更新包包含非法驱动器路径')
+                destination = (target_root / relative_path).resolve()
+                try:
+                    within_target = os.path.commonpath(
+                        [str(destination), str(target_root)]
+                    ) == str(target_root)
+                except ValueError:
+                    within_target = False
+                if not within_target:
+                    raise ValueError('更新包包含路径穿越项')
+                mode = (member.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    raise ValueError('更新包不允许包含符号链接')
+                if member.is_dir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                    continue
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member, 'r') as source, destination.open('wb') as output:
+                    shutil.copyfileobj(source, output)
     except Exception as exc:
         return {"success": False, "error": f"解压更新包失败: {exc}"}
     return {"success": True, "staging_dir": str(target)}
@@ -425,8 +455,11 @@ def ensure_deploy_layout(root: Optional[Path] = None) -> dict[str, str]:
 
 
 def release_dir(version: str, root: Optional[Path] = None) -> Path:
+    normalized_version = normalize_version(version)
+    if not _is_safe_release_version(normalized_version):
+        raise ValueError("版本号格式非法")
     layout = ensure_deploy_layout(root=root)
-    return Path(layout["releases"]) / normalize_version(version)
+    return Path(layout["releases"]) / normalized_version
 
 
 def current_release_target(root: Optional[Path] = None) -> Optional[str]:
@@ -442,6 +475,9 @@ def current_release_target(root: Optional[Path] = None) -> Optional[str]:
 
 def stage_release_to_version_dir(staging_dir: str | Path, version: str, root: Optional[Path] = None) -> dict[str, Any]:
     target_dir = release_dir(version, root=root)
+    current_target = current_release_target(root=root)
+    if current_target and Path(current_target).resolve() == target_dir.resolve():
+        return {"success": False, "error": "不能覆盖当前正在运行的版本目录"}
     if target_dir.exists():
         shutil.rmtree(target_dir)
     shutil.copytree(str(staging_dir), str(target_dir))
@@ -749,8 +785,8 @@ def perform_online_update(target_version: Optional[str] = None) -> dict[str, Any
 
 def validate_release_manifest(manifest: dict[str, Any], staging_dir: str | Path) -> dict[str, Any]:
     version = normalize_version(manifest.get("version"))
-    if not version:
-        return {"success": False, "error": "manifest 缺少 version"}
+    if not _is_safe_release_version(version):
+        return {"success": False, "error": "manifest version 格式非法"}
     compose_file = Path(staging_dir) / "compose" / "docker-compose.yml"
     if not compose_file.exists():
         return {"success": False, "error": "更新包缺少 compose/docker-compose.yml"}

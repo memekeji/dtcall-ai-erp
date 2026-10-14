@@ -1042,7 +1042,13 @@ def _resolve_minutes_preview_path(minutes):
     relative_path = _get_minutes_preview_relative_path(minutes)
     absolute_path = os.path.realpath(os.path.join(settings.MEDIA_ROOT, relative_path))
     media_root = os.path.realpath(settings.MEDIA_ROOT)
-    if not absolute_path.startswith(media_root):
+    try:
+        within_media_root = os.path.commonpath(
+            [absolute_path, media_root]
+        ) == media_root
+    except ValueError:
+        within_media_root = False
+    if not within_media_root:
         raise ValueError('会议纪要预览路径非法')
     return relative_path.replace('\\', '/'), absolute_path
 
