@@ -98,6 +98,7 @@ $RECYCLE.BIN/
 
 # Frontend
 frontend/node_modules/
+go-react-mysql-rewrite/node_modules/
 frontend/dist/
 frontend/.nuxt/
 
