@@ -6900,17 +6900,7 @@ class CustomerContractListView(LoginRequiredMixin, View):
             return HttpResponse('<p style="text-align: center; color: #999; padding: 20px;">获取合同列表失败</p>')
 
 
-from django.shortcuts import render, get_object_or_404
-from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
-from django.db.models import Q
-from django.utils import timezone
 from django.core.paginator import Paginator
-from datetime import datetime
-import json
-
-from .models import CustomerSource, CustomerGrade, CustomerIntent, FollowField, OrderField
-from .forms import CustomerSourceForm, CustomerGradeForm, CustomerIntentForm, FollowFieldForm, OrderFieldForm
 from apps.common.views_utils import generic_list_view, generic_form_view
 
 
