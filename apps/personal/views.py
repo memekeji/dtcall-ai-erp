@@ -418,7 +418,6 @@ def dashboard(request):
     }
 
     context = {
-        'today_schedules': today_schedules,
         'pending_tasks': pending_tasks,
         'recent_notes': recent_notes,
         'stats': stats,

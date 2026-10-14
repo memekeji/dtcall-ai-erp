@@ -40,3 +40,27 @@ class LoginSubmitTests(TestCase):
         self.assertEqual(payload['data']['redirect_url'], '/home/main/')
         self.assertEqual(self.client.session.get('_auth_user_id'), str(user.id))
         self.assertEqual(self.client.session.get('admin_id'), user.id)
+
+    @patch('apps.user.views.admin_views.verify_captcha', return_value=True)
+    def test_legacy_login_view_tracks_ip_attempts_key(self, _mock_verify_captcha):
+        password_hash = make_password('LoginPass123!')
+        user = get_user_model().objects.create(
+            username='legacy_login_tester',
+            email='legacy_login_tester@example.com',
+            name='Legacy Login Tester',
+            pwd=password_hash,
+            password=password_hash,
+            status=1,
+            is_active=True,
+            thumb='',
+        )
+
+        response = self.client.post('/user/login/', {
+            'username': user.username,
+            'password': 'LoginPass123!',
+            'captcha': 'ok',
+            'captcha_key': 'mock-key',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)

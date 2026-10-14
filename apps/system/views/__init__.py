@@ -640,7 +640,7 @@ def log_list(request):
     from django.core.paginator import Paginator
     from django.db.models import Q
     from datetime import datetime
-    from apps.user.models import SystemLog, Admin
+    from apps.user.models import SystemLog
     
     # 获取查询参数
     search = request.GET.get('search', '')

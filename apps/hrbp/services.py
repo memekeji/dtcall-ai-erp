@@ -6,7 +6,6 @@ import json
 import logging
 from datetime import datetime
 from django.utils import timezone
-from django.utils import timezone
 import requests
 from apps.ai.utils.ai_client import AIClient
 from apps.ai.models import AIModelConfig
@@ -326,7 +325,7 @@ class RecruitmentPipelineService:
     @classmethod
     def advance_stage(cls, pipeline, operator=None, auto_advance=False):
         """推进到下一阶段，根据配置决定执行方式"""
-        from .models import PipelineStageLog
+        from .models import CandidatePipeline, PipelineStageLog
 
         current_idx = cls.STAGE_ORDER.index(pipeline.current_stage) if pipeline.current_stage in cls.STAGE_ORDER else -1
         if current_idx < 0 or current_idx >= len(cls.STAGE_ORDER) - 1:

@@ -13,7 +13,7 @@ from django.http import Http404
 from django.views import View
 from rest_framework import serializers, viewsets
 from django.core.paginator import Paginator
-from .models import Contract, Product, Purchase
+from .models import Contract, Purchase
 from django.http import JsonResponse, HttpResponse
 from django.utils import timezone
 from django.db.models import Q

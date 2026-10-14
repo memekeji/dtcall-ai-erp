@@ -13,12 +13,12 @@ from django.views import View
 from django.http import FileResponse, Http404, JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import signing
-from django.db.models import Q, Count
+from django.db.models import Count
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.urls import reverse
-from .models import Project, Task, ProjectDocument, ProjectCategory
+from .models import Project, Task, ProjectDocument
 from .comment_mentions import get_project_comment_candidate_users
 from apps.disk.services import onlyoffice as onlyoffice_service
 from django.contrib.auth import get_user_model

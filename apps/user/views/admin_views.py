@@ -433,6 +433,7 @@ def login_view(request):
         
         # 构造缓存键
         login_attempts_key = f'login_attempts:{client_ip}:{username}'
+        ip_attempts_key = f'login_ip_attempts:{client_ip}'
         login_lock_key = f'login_lock:{client_ip}:{username}'
         
         # 检查账户是否被锁定

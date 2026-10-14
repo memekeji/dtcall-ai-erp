@@ -37,3 +37,8 @@ class PersonalReportListLayoutTests(TestCase):
         self.assertIn('placeholder="搜索汇报标题"', content)
         self.assertIn('新增汇报', content)
         self.assertIn('<table class="layui-table">', content)
+
+    def test_personal_dashboard_renders_without_removed_schedule_context(self):
+        response = self.client.get(reverse('personal:dashboard'))
+
+        self.assertEqual(response.status_code, 200)
