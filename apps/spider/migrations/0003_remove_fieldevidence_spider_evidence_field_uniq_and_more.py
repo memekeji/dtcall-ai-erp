@@ -111,13 +111,19 @@ def add_field_value_constraint_if_missing(apps, schema_editor):
         FIELD_VALUE_CONSTRAINT,
     ):
         return
-    schema_editor.add_constraint(
-        field_evidence,
-        models.UniqueConstraint(
-            fields=("profile", "document", "field_name", "field_value_hash"),
-            name=FIELD_VALUE_CONSTRAINT,
-        ),
+    constraint = models.UniqueConstraint(
+        fields=("profile", "document", "field_name", "field_value_hash"),
+        name=FIELD_VALUE_CONSTRAINT,
     )
+    # SQLite rebuilds the table from the historical model metadata. The
+    # state constraint is added after this RunPython step, so include it in
+    # the temporary model metadata while rebuilding the existing table.
+    original_constraints = field_evidence._meta.constraints
+    field_evidence._meta.constraints = [*original_constraints, constraint]
+    try:
+        schema_editor.add_constraint(field_evidence, constraint)
+    finally:
+        field_evidence._meta.constraints = original_constraints
 
 
 def remove_field_value_constraint_if_present(apps, schema_editor):

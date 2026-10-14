@@ -373,7 +373,9 @@ def _validate_initial_admin(values):
     _validate_initial_admin_fields(values)
 
     username = values['ADMIN_USERNAME']
-    if has_initial_admin():
+    # The cached setup status can outlive a test database flush or an external
+    # administrator change. Creation must validate against the current table.
+    if _admin_queryset().exists():
         raise ValueError('系统已存在可用管理员账号，无需重复创建。')
     if _user_exists(username):
         raise ValueError('管理员账号已存在，请更换用户名')

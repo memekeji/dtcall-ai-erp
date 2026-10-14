@@ -373,9 +373,13 @@
                 {% if enterprise_profile %}
                 <div class="layui-card">
                     <div class="layui-card-header">
-                        <div class="section-title">企业工商档案</div>
+                        <div class="section-title">企业全景档案</div>
                     </div>
                     <div class="layui-card-body">
+                        <div class="layui-row layui-col-space15">
+                            <div class="layui-col-md6"><strong>企业完整度：</strong>{% widthratio enterprise_profile.completeness 1 100 %}%</div>
+                            <div class="layui-col-md6"><strong>档案可信度：</strong>{% widthratio enterprise_profile.confidence 1 100 %}%</div>
+                        </div>
                         <div class="layui-row layui-col-space15">
                             <div class="layui-col-md6">
                                 <table class="layui-table" lay-size="sm">
@@ -433,6 +437,22 @@
                             </tbody>
                         </table>
                         {% endif %}
+                        <h4>企业档案来源证据</h4>
+                        <table class="layui-table" lay-size="sm">
+                            <thead><tr><th>字段</th><th>证据内容</th><th>来源</th><th>采集时间</th></tr></thead>
+                            <tbody>
+                                {% for evidence in enterprise_evidence %}
+                                <tr>
+                                    <td>{{ evidence.field_name }}</td>
+                                    <td>{{ evidence.evidence_snippet|default:evidence.field_value }}</td>
+                                    <td>{% if evidence.document.source_url %}<a href="{{ evidence.document.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未提供{% endif %}</td>
+                                    <td>{{ evidence.observed_at|date:"Y-m-d H:i" }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr><td colspan="4">暂无企业档案来源证据</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
                 {% endif %}

@@ -1458,7 +1458,14 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
     redirect_field_name = 'next'
     
     def get_queryset(self):
-        return customer_scope(self.request.user)
+        queryset = Customer.objects.filter(delete_time=0)
+        private_customers = customer_scope(self.request.user, queryset)
+        public_customers = visible_customer_queryset(
+            self.request.user,
+            queryset.filter(belong_uid=0, discard_time=0),
+            require_detail_permission=True,
+        ).distinct()
+        return private_customers | public_customers
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1527,6 +1534,9 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
                 EnterpriseWebsiteResolution,
             )
             profile = context['enterprise_profile']
+            context['enterprise_evidence'] = profile.field_evidence.select_related(
+                'document',
+            ).order_by('-is_current', '-observed_at', 'id')[:100]
             filings = EnterpriseFiling.objects.filter(profile=profile).prefetch_related(
                 'extra_field_rows',
             )
@@ -1583,6 +1593,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
             }
         else:
             context['enterprise_records'] = {}
+            context['enterprise_evidence'] = []
         context['contacts'] = self.object.contacts.all()
         context['follow_records'] = self.object.follow_records.all()[:10]  # 最近10条跟进记录
         context['orders'] = self.object.orders.filter(delete_time=0)[:5]  # 最近5个订单
@@ -1946,12 +1957,19 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
+            from apps.customer.access import count_unique_public_contacts
+            from apps.spider.models import (
+                EnterpriseContact,
+                EnterpriseProfile,
+                EnterpriseTender,
+            )
+
             # 公海客户：没有归属人且未废弃的客户
             queryset = Customer.objects.filter(
                 delete_time=0,
                 belong_uid=0,
                 discard_time=0,
-            ).select_related('customer_source').prefetch_related(
+            ).select_related('customer_source', 'enterprise_profile').prefetch_related(
                 Prefetch(
                     'contacts',
                     queryset=Contact.objects.order_by('-is_primary', 'id'),
@@ -1982,7 +2000,35 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                 grade.id: grade.title
                 for grade in CustomerGrade.objects.filter(id__in=grade_ids)
             }
-
+            customer_ids = [customer.id for customer in paginated_queryset]
+            profiles = {
+                profile.customer_id: profile
+                for profile in EnterpriseProfile.objects.filter(
+                    customer_id__in=customer_ids
+                )
+            }
+            profile_ids = [profile.id for profile in profiles.values()]
+            contact_rows = {}
+            for profile_id, phone, email, name, position in (
+                EnterpriseContact.objects.filter(
+                    profile_id__in=profile_ids,
+                    verification_status=EnterpriseContact.VerificationStatus.VERIFIED,
+                ).values_list("profile_id", "phone", "email", "name", "position")
+            ):
+                contact_rows.setdefault(profile_id, []).append(
+                    (phone, email, name, position)
+                )
+            signal_keys = {}
+            for profile_id, project, tender_date, purchaser, bidder in (
+                EnterpriseTender.objects.filter(profile_id__in=profile_ids)
+                .values_list(
+                    "profile_id", "project_name", "tender_date", "purchaser",
+                    "winning_bidder",
+                )
+            ):
+                signal_keys.setdefault(profile_id, set()).add(
+                    (project, tender_date, purchaser, bidder)
+                )
             data = []
             for customer in paginated_queryset:
                 # 获取客户等级名称
@@ -1996,6 +2042,11 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                 primary_contact = contacts[0] if contacts else None
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 contact_phone = primary_contact.phone if primary_contact else ''
+                profile = profiles.get(customer.id)
+                dossier_url = (
+                    reverse("spider:enterprise_dossier", args=[customer.id])
+                    if profile else ""
+                )
                 
                 data.append({
                     'id': customer.id,
@@ -2010,6 +2061,18 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                     'content': customer.content[:50] + '...' if customer.content and len(customer.content) > 50 else customer.content,
                     'contact_name': contact_name,
                     'contact_phone': contact_phone,
+                    'dossier_completeness': float(profile.completeness) if profile else 0,
+                    'dossier_confidence': float(profile.confidence) if profile else 0,
+                    'verified_contact_count': (
+                        count_unique_public_contacts(contact_rows.get(profile.id, []))
+                        if profile else 0
+                    ),
+                    'business_signal_count': len(signal_keys.get(profile.id, ())) if profile else 0,
+                    'enterprise_dossier_url': dossier_url,
+                    'dossier_last_refreshed_at': (
+                        profile.updated_at.strftime('%Y-%m-%d %H:%M:%S')
+                        if profile else ''
+                    ),
                     'market': customer.market[:50] + '...' if customer.market and len(customer.market) > 50 else customer.market,
                     'remark': customer.remark[:50] + '...' if customer.remark and len(customer.remark) > 50 else customer.remark,
                     'create_time': customer.create_time.strftime('%Y-%m-%d %H:%M:%S') if customer.create_time else '',
@@ -5707,6 +5770,10 @@ class MarketingRobotService:
     def execute(cls, robot_type, request):
         if robot_type not in cls.ROBOTS:
             return {'code': 1, 'msg': '未知营销机器人类型'}
+        if robot_type in {'email_marketing', 'sms_marketing', 'wechat'}:
+            return {'code': 1, 'msg': '该营销活动执行器已停用，请通过营销活动管理执行'}
+        if request is None or not getattr(request, 'user', None):
+            return {'code': 1, 'msg': '执行营销任务需要有效的用户请求'}
         config = cls.get_config().get(robot_type, cls.ROBOTS[robot_type]['fields'])
         validation = cls.validate_robot(robot_type, config)
         if not validation['ready']:
@@ -5718,9 +5785,6 @@ class MarketingRobotService:
         handlers = {
             'customer_service': cls.run_customer_service,
             'telemarketing': cls.run_telemarketing,
-            'email_marketing': cls.run_email_marketing,
-            'sms_marketing': cls.run_sms_marketing,
-            'wechat': cls.run_wechat,
         }
         result = handlers[robot_type](request, config)
         cls.write_log(request, cls.ROBOTS[robot_type]['name'], result['msg'])
@@ -5772,42 +5836,6 @@ class MarketingRobotService:
             )
             created_count += 1
         return {'msg': f'已创建{created_count}个电话营销外呼任务', 'processed_count': created_count}
-
-    @classmethod
-    def run_email_marketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'email')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='email',
-                content=f'邮件营销任务：{config.get("subject", "客户关怀提醒")}；模板：{config.get("template", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个邮件营销任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_sms_marketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'短信营销任务：{config.get("signature", "")} {config.get("template", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个短信营销任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_wechat(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'微信触达任务：{config.get("robot_name", "微信机器人")}；欢迎语：{config.get("welcome_text", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个微信触达任务', 'processed_count': len(customers)}
 
     @classmethod
     def write_log(cls, request, robot_name, content):
