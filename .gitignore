@@ -50,6 +50,7 @@ logs/
 
 # Local test data and browser artifacts
 *.sqlite3
+erp51mimu
 .playwright-cli/
 # Temporary files
 *.tmp
