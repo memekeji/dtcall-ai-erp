@@ -17,6 +17,7 @@ def _render_dashboard(request, template_name, metric_builder):
     context.update(dashboard_filter_context(request.user, filters))
     context.update(
         embedded=request.GET.get("embedded") == "1",
+        dashboard_screen=request.GET.get("screen", "overview"),
         last_updated=timezone.now(),
     )
     return render(request, template_name, context)

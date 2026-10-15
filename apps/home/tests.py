@@ -392,6 +392,26 @@ class DashboardScreenNavigationTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, 'dashboard-embedded')
                 self.assertNotContains(response, '返回总览')
+                self.assertNotContains(response, 'data-bi-filter')
+
+    def test_dashboard_uses_one_filter_and_keeps_screen_when_filtering(self):
+        response = self.client.get(
+            reverse('home:dashboard'),
+            {
+                'screen': 'finance',
+                'start_date': '2026-01-01',
+                'end_date': '2026-01-31',
+                'department': 'all',
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertEqual(content.count('data-bi-filter'), 1)
+        self.assertIn('data-dashboard-screen-input', content)
+        self.assertIn("getCurrentScreen", content)
+        self.assertIn("target.searchParams.set(name, field.value)", content)
+        self.assertIn("currentUrl.searchParams.set('screen', screen)", content)
 
 
 class DigitalHumanTemplateTests(SimpleTestCase):

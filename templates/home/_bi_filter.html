@@ -1,5 +1,6 @@
-<form class="bi-filter-bar" method="get" data-bi-filter>
+<form class="bi-filter-bar{% if dashboard_shell %} dashboard-filter-bar{% endif %}" method="get" data-bi-filter>
     {% if embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+    {% if dashboard_shell %}<input type="hidden" name="screen" value="{{ dashboard_screen|default:'overview' }}" data-dashboard-screen-input>{% endif %}
     <div class="bi-field">
         <label for="bi-start-date">开始日期</label>
         <input class="bi-input" id="bi-start-date" type="date" name="start_date" value="{{ dashboard_filters.start|date:'Y-m-d' }}">

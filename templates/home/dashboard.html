@@ -459,7 +459,7 @@
                 </button>
             </div>
         </div>
-        {% include 'home/_bi_filter.html' %}
+        {% include 'home/_bi_filter.html' with dashboard_shell=True %}
         {% if not has_data %}<div class="bi-empty bi-global-empty" data-empty-state>所选范围暂无总览数据</div>{% endif %}
         <section id="dashboard-overview-panel" class="dashboard-panel" role="tabpanel"
             data-dashboard-panel="overview">
@@ -693,6 +693,28 @@
         document.addEventListener('DOMContentLoaded', function () {
             const tabs = Array.from(document.querySelectorAll('[data-dashboard-target]'));
             const panels = Array.from(document.querySelectorAll('[data-dashboard-panel]'));
+            const filterForm = document.querySelector('.dashboard-filter-bar');
+            const screenInput = filterForm ? filterForm.querySelector('[data-dashboard-screen-input]') : null;
+
+            function getCurrentScreen() {
+                const screen = new URLSearchParams(window.location.search).get('screen');
+                return panels.some(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                }) ? screen : 'overview';
+            }
+
+            function buildDashboardFrameSrc(frame) {
+                const target = new URL(frame.dataset.src, window.location.href);
+                if (filterForm) {
+                    ['start_date', 'end_date', 'department'].forEach(function (name) {
+                        const field = filterForm.elements[name];
+                        if (field && field.value) {
+                            target.searchParams.set(name, field.value);
+                        }
+                    });
+                }
+                return target.pathname + target.search + target.hash;
+            }
 
             function resizeDashboardFrame(frame) {
                 try {
@@ -709,6 +731,11 @@
             }
 
             function activateDashboard(screen) {
+                if (!panels.some(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                })) {
+                    screen = 'overview';
+                }
                 tabs.forEach(function (tab) {
                     const active = tab.dataset.dashboardTarget === screen;
                     tab.classList.toggle('is-active', active);
@@ -722,10 +749,22 @@
                     return panel.dataset.dashboardPanel === screen;
                 });
                 const frame = activePanel ? activePanel.querySelector('iframe[data-src]') : null;
-                if (frame && !frame.getAttribute('src')) {
-                    frame.setAttribute('src', frame.dataset.src);
-                } else if (frame) {
-                    resizeDashboardFrame(frame);
+                if (screenInput) {
+                    screenInput.value = screen;
+                }
+                if (frame) {
+                    const nextSrc = buildDashboardFrameSrc(frame);
+                    if (frame.getAttribute('src') !== nextSrc) {
+                        frame.closest('.dashboard-frame-shell').classList.remove('is-loaded');
+                        frame.setAttribute('src', nextSrc);
+                    } else {
+                        resizeDashboardFrame(frame);
+                    }
+                }
+                const currentUrl = new URL(window.location.href);
+                if (currentUrl.searchParams.get('screen') !== screen) {
+                    currentUrl.searchParams.set('screen', screen);
+                    window.history.replaceState({}, '', currentUrl.pathname + currentUrl.search + currentUrl.hash);
                 }
             }
 
@@ -735,6 +774,17 @@
                     activateDashboard(tab.dataset.dashboardTarget);
                 });
             });
+
+            if (filterForm) {
+                filterForm.addEventListener('submit', function () {
+                    const activeTab = tabs.find(function (tab) {
+                        return tab.classList.contains('is-active');
+                    });
+                    if (screenInput && activeTab) {
+                        screenInput.value = activeTab.dataset.dashboardTarget;
+                    }
+                });
+            }
 
             document.querySelectorAll('.dashboard-frame').forEach(function (frame) {
                 frame.addEventListener('load', function () {
@@ -748,6 +798,8 @@
                     }
                 });
             });
+
+            activateDashboard(getCurrentScreen());
         });
     </script>
 

@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="{% static 'css/font-awesome.min.css' %}"><link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}"><link rel="stylesheet" href="{% static 'css/bi-dashboard.css' %}"><script src="{% static 'js/simple-chart.js' %}"></script></head>
 <body data-bi-shell class="{% if embedded %}dashboard-embedded{% endif %}"><main class="bi-shell">
 <header class="bi-header"><div class="bi-heading"><p class="bi-kicker">FINANCE CONTROL</p><h1 class="bi-title">财务运营驾驶舱</h1><p class="bi-subtitle">收入、支出、现金流与应收风险统一监控</p></div><div class="bi-live">更新于 {{ last_updated|date:'Y-m-d H:i:s' }}{% if not embedded %} · <a class="bi-back" href="{% url 'home:dashboard' %}">返回总览</a>{% endif %}</div></header>
-{% include 'home/_bi_filter.html' %}
+{% if not embedded %}{% include 'home/_bi_filter.html' %}{% endif %}
 {% if not has_data %}<div class="bi-empty bi-global-empty" data-empty-state>所选范围暂无财务流水</div>{% endif %}
 <section class="bi-grid bi-kpis">
 <article class="bi-kpi is-green"><p class="bi-kpi-label">确认收入</p><p class="bi-kpi-value">¥{{ revenue|floatformat:2 }}</p><span class="bi-kpi-delta">{% if revenue_growth == None %}无可比周期{% else %}环比 {{ revenue_growth }}%{% endif %}</span></article>
