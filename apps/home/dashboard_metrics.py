@@ -318,7 +318,6 @@ def build_finance_metrics(user, filters):
         "collection_rate": collection_rate,
         "accounts_receivable": accounts_receivable,
         "finance_warnings": finance_warnings,
-        "has_data": bool(revenue or expense_value or total_receivable),
     }
 
 
@@ -403,7 +402,6 @@ def build_business_metrics(user, filters):
         "ltv": round(ltv, 2) if ltv is not None else None,
         "churn_rate": None,
         "aov": round(aov, 2) if order_count else None,
-        "has_data": bool(total_customers or order_count or contracts.exists()),
     }
 
 
@@ -593,7 +591,6 @@ def build_production_metrics(user, filters):
         "scrap_rate": round(defective / completed_quantity * 100, 1) if completed_quantity else None,
         "customer_complaints": None,
         "production_warnings": warnings,
-        "has_data": bool(plans.exists() or tasks.exists() or equipment.exists()),
     }
 
 

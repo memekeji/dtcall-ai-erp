@@ -115,12 +115,10 @@ class FinanceDashboardMetricTests(TestCase):
         self.assertEqual(metrics["expense"], 200.0)
         self.assertEqual(metrics["net_cash_flow"], 1000.0)
         self.assertIsNone(metrics["gross_profit"])
-        self.assertTrue(metrics["has_data"])
 
     def test_empty_range_reports_empty_state(self):
         metrics = build_finance_metrics(self.user, self._filters())
 
-        self.assertFalse(metrics["has_data"])
         self.assertEqual(json.loads(metrics["income_expense_trend"]["income"]), [0.0])
 
 
@@ -278,11 +276,8 @@ class DashboardPresentationTests(TestCase):
                 self.assertContains(response, "css/bi-dashboard.css")
                 self.assertContains(response, "data-bi-shell")
                 self.assertContains(response, "data-bi-filter")
-                if route_name == "home:dashboard":
-                    self.assertNotContains(response, "data-empty-state")
-                    self.assertNotContains(response, "所选范围暂无总览数据")
-                else:
-                    self.assertContains(response, "data-empty-state")
+                self.assertNotContains(response, "data-empty-state")
+                self.assertNotContains(response, "bi-global-empty")
 
     def test_dashboard_switches_all_four_screens_without_page_navigation(self):
         response = self.client.get(reverse("home:dashboard"))
