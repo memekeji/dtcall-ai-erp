@@ -51,6 +51,40 @@ COMPLETED_ORDER_STATUSES = [
 DASHBOARD_SUMMARY_CACHE_TIMEOUT = 60
 
 
+def _merge_overview_metrics(context, overview_metrics):
+    context.update(overview_metrics)
+    context['system_stats'] = {
+        **context.get('system_stats', {}),
+        **overview_metrics['system_stats'],
+    }
+    card_values = {
+        '总客户数': (
+            context['system_stats']['total_customers'],
+            f"本月新增 {context['system_stats']['new_customers_month']} 个",
+        ),
+        '总合同数': (
+            context['system_stats']['total_contracts'],
+            f"合同额 {_format_dashboard_amount(context['system_stats']['total_contract_amount'])}",
+        ),
+        '客户订单': (
+            context['system_stats']['total_orders'],
+            f"本月新增 {context['system_stats']['new_orders_month']} 单",
+        ),
+        '本月销售额': (
+            _format_dashboard_amount(context['system_stats']['month_sales_amount']),
+            f"待推进订单 {context['system_stats']['pending_orders']} 单",
+        ),
+        '进行中项目': (
+            context['system_stats']['ongoing_projects'],
+            '当前推进项目',
+        ),
+    }
+    for card in context.get('system_stat_cards', []):
+        if card['label'] in card_values:
+            card['value'], card['note'] = card_values[card['label']]
+    return context
+
+
 def _build_menu_tree(
         available_menus,
         user_permissions=None,
@@ -372,6 +406,7 @@ def quick_menu_pin(request):
 @login_required
 def dashboard(request):
     from apps.home.dashboard_metrics import (
+        build_overview_metrics,
         dashboard_filter_context,
         resolve_dashboard_filters,
     )
@@ -409,7 +444,11 @@ def dashboard(request):
 
     is_superuser = getattr(request.user, 'is_superuser', False)
 
-    cache_key = f'dashboard_data_v2_{request.user.id}_{timezone.now().date()}'
+    cache_key = (
+        f'dashboard_data_v2_{request.user.id}_{timezone.now().date()}'
+        f'_{dashboard_filters.start_date}_{dashboard_filters.end_date}'
+        f'_{dashboard_filters.department_id or "all"}'
+    )
 
     cached_dashboard_data = cache.get(cache_key)
 
@@ -1139,6 +1178,10 @@ def dashboard(request):
             )
         ),
     }
+    _merge_overview_metrics(
+        context,
+        build_overview_metrics(request.user, dashboard_filters),
+    )
     cache.set(
         summary_cache_key,
         {

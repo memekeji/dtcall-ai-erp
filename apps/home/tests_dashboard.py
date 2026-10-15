@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.contract.models import Contract
+from apps.customer.models import Customer, CustomerOrder
 from apps.department.models import Department
 from apps.finance.models import Expense, Income
 from apps.home.dashboard_metrics import (
@@ -219,6 +220,50 @@ class DashboardPresentationTests(TestCase):
             is_superuser=True,
         )
         self.client.force_login(self.user)
+
+    def test_overview_filter_changes_all_summary_data(self):
+        included = Customer.objects.create(name="筛选范围客户")
+        excluded = Customer.objects.create(name="范围外客户")
+        Customer.objects.filter(pk=included.pk).update(
+            create_time=datetime(2026, 7, 10),
+        )
+        Customer.objects.filter(pk=excluded.pk).update(
+            create_time=datetime(2026, 8, 10),
+        )
+        included_order = CustomerOrder.objects.create(
+            customer=included,
+            order_number="BI-FILTER-IN",
+            product_name="范围内订单",
+            amount=100,
+            order_date=datetime(2026, 7, 10).date(),
+            status="completed",
+            create_user=self.user,
+        )
+        CustomerOrder.objects.filter(pk=included_order.pk).update(
+            create_time=datetime(2026, 7, 10),
+        )
+        excluded_order = CustomerOrder.objects.create(
+            customer=excluded,
+            order_number="BI-FILTER-OUT",
+            product_name="范围外订单",
+            amount=900,
+            order_date=datetime(2026, 8, 10).date(),
+            status="completed",
+            create_user=self.user,
+        )
+        CustomerOrder.objects.filter(pk=excluded_order.pk).update(
+            create_time=datetime(2026, 8, 10),
+        )
+
+        response = self.client.get(
+            reverse("home:dashboard"),
+            {"start_date": "2026-07-01", "end_date": "2026-07-31"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["system_stats"]["total_customers"], 1)
+        self.assertEqual(response.context["system_stats"]["total_orders"], 1)
+        self.assertEqual(len(response.context["recent_transactions"]), 1)
 
     def test_all_screens_use_shared_bi_shell_filters_and_empty_state(self):
         for route_name in (

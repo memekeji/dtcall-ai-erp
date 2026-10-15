@@ -407,6 +407,110 @@ def build_business_metrics(user, filters):
     }
 
 
+def build_overview_metrics(user, filters):
+    """Build the overview sections from the same date and department scope."""
+    from apps.customer.models import CustomerSource
+    from apps.project.models import Project
+
+    customers = _customer_queryset(user, filters)
+    orders = _order_queryset(user, filters)
+    contracts = _contract_queryset(user, filters)
+    projects = Project.objects.filter(
+        delete_time__isnull=True,
+        create_time__gte=filters.start,
+        create_time__lt=filters.end,
+    )
+    if filters.department_id is not None:
+        projects = projects.filter(department_id=filters.department_id)
+    elif not getattr(user, "is_superuser", False):
+        projects = projects.filter(Q(manager=user) | Q(creator=user)).distinct()
+
+    order_summary = orders.filter(status__in=COMPLETED_ORDER_STATUSES).aggregate(
+        total=Sum("amount"),
+    )
+    source_rows = customers.values("customer_source").annotate(count=Count("id"))
+    source_ids = [row["customer_source"] for row in source_rows if row["customer_source"]]
+    source_names = {
+        source.pk: source.title
+        for source in CustomerSource.objects.filter(pk__in=source_ids)
+    }
+    pie_data = [
+        {"name": source_names.get(row["customer_source"], "未知来源"), "value": row["count"]}
+        for row in source_rows
+        if row["customer_source"]
+    ]
+
+    months = []
+    sales = []
+    for start, end in _month_buckets(filters):
+        amount = orders.filter(
+            status__in=COMPLETED_ORDER_STATUSES,
+            create_time__gte=start,
+            create_time__lt=end,
+        ).aggregate(total=Sum("amount"))["total"] or 0
+        months.append(start.strftime("%Y-%m"))
+        sales.append(float(amount))
+
+    status_class_map = {
+        "confirmed": "bg-blue-100 text-blue-800",
+        "processing": "bg-yellow-100 text-yellow-800",
+        "shipped": "bg-purple-100 text-purple-800",
+        "delivered": "bg-green-100 text-green-800",
+        "completed": "bg-green-100 text-green-800",
+    }
+    recent_transactions = []
+    for order in orders.filter(status__in=COMPLETED_ORDER_STATUSES).select_related("customer").order_by("-create_time")[:10]:
+        recent_transactions.append({
+            "customer_name": order.customer.name if order.customer else "未知客户",
+            "customer_avatar": "/static/img/user-avatar.png",
+            "amount": f"{float(order.amount):,.0f}",
+            "status_class": status_class_map.get(order.status, "bg-gray-100 text-gray-800"),
+            "status_text": order.get_status_display(),
+            "time": order.create_time.strftime("%Y-%m-%d %H:%M") if order.create_time else "-",
+            "detail_url": f"/customer/orders/{order.id}/detail/",
+        })
+
+    colors = ["#165DFF", "#0FC6C2", "#FF7D00", "#F53F3F", "#722ED1"]
+    project_status = [
+        {"name": project.name, "progress": project.progress or 0, "color": colors[index % len(colors)]}
+        for index, project in enumerate(projects.filter(status=2).order_by("-progress")[:5])
+    ]
+    total_sales = float(order_summary["total"] or 0)
+    total_customers = customers.count()
+    total_contracts = contracts.count()
+    total_orders = orders.count()
+    total_projects = projects.count()
+    system_stats = {
+        "total_customers": total_customers,
+        "total_contracts": total_contracts,
+        "new_customers_month": total_customers,
+        "new_contracts_month": total_contracts,
+        "total_orders": total_orders,
+        "new_orders_month": total_orders,
+        "pending_orders": orders.filter(status__in=["pending", "confirmed", "processing"]).count(),
+        "month_sales_amount": total_sales,
+        "total_contract_amount": float(contracts.aggregate(total=Sum("cost"))["total"] or 0),
+        "ongoing_projects": projects.filter(status=2).count(),
+    }
+    return {
+        "total_sales": total_sales,
+        "sales_trend": {
+            "labels": json.dumps(months, ensure_ascii=False),
+            "data": json.dumps(sales),
+            "target": json.dumps([None] * len(months)),
+        },
+        "customer_source": {
+            "labels": json.dumps([item["name"] for item in pie_data], ensure_ascii=False),
+            "data": json.dumps([item["value"] for item in pie_data]),
+        },
+        "project_status": project_status,
+        "total_projects": total_projects,
+        "recent_transactions": recent_transactions,
+        "system_stats": system_stats,
+        "has_data": bool(total_customers or total_contracts or total_orders or total_projects),
+    }
+
+
 def _production_querysets(user, filters):
     from apps.production.models import Equipment, ProductionPlan, ProductionTask
 
@@ -498,6 +602,7 @@ __all__ = (
     "DashboardFilters",
     "build_business_metrics",
     "build_finance_metrics",
+    "build_overview_metrics",
     "build_production_metrics",
     "dashboard_filter_context",
     "resolve_dashboard_filters",
