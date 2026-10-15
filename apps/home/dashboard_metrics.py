@@ -507,7 +507,6 @@ def build_overview_metrics(user, filters):
         "total_projects": total_projects,
         "recent_transactions": recent_transactions,
         "system_stats": system_stats,
-        "has_data": bool(total_customers or total_contracts or total_orders or total_projects),
     }
 
 

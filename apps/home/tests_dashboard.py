@@ -278,7 +278,11 @@ class DashboardPresentationTests(TestCase):
                 self.assertContains(response, "css/bi-dashboard.css")
                 self.assertContains(response, "data-bi-shell")
                 self.assertContains(response, "data-bi-filter")
-                self.assertContains(response, "data-empty-state")
+                if route_name == "home:dashboard":
+                    self.assertNotContains(response, "data-empty-state")
+                    self.assertNotContains(response, "所选范围暂无总览数据")
+                else:
+                    self.assertContains(response, "data-empty-state")
 
     def test_dashboard_switches_all_four_screens_without_page_navigation(self):
         response = self.client.get(reverse("home:dashboard"))

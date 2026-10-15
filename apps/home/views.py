@@ -1169,14 +1169,6 @@ def dashboard(request):
         'last_updated': last_updated,
         'system_stats': system_stats,
         'system_stat_cards': system_stat_cards,
-        'has_data': any(
-            (
-                system_stats.get('total_customers', 0),
-                system_stats.get('total_contracts', 0),
-                system_stats.get('total_orders', 0),
-                total_projects,
-            )
-        ),
     }
     _merge_overview_metrics(
         context,
