@@ -410,6 +410,8 @@ class DashboardScreenNavigationTests(TestCase):
         self.assertEqual(content.count('data-bi-filter'), 1)
         self.assertIn('data-dashboard-screen-input', content)
         self.assertIn("getCurrentScreen", content)
+        self.assertIn("sessionStorage.getItem(dashboardScreenStorageKey)", content)
+        self.assertIn("sessionStorage.setItem(dashboardScreenStorageKey, screen)", content)
         self.assertIn("target.searchParams.set(name, field.value)", content)
         self.assertIn("currentUrl.searchParams.set('screen', screen)", content)
 

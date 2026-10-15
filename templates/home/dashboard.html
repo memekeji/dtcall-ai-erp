@@ -694,12 +694,38 @@
             const panels = Array.from(document.querySelectorAll('[data-dashboard-panel]'));
             const filterForm = document.querySelector('.dashboard-filter-bar');
             const screenInput = filterForm ? filterForm.querySelector('[data-dashboard-screen-input]') : null;
+            const dashboardScreenStorageKey = 'dtcall.dashboard.screen';
+
+            function isValidScreen(screen) {
+                return panels.some(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                });
+            }
+
+            function readStoredScreen() {
+                try {
+                    const storedScreen = sessionStorage.getItem(dashboardScreenStorageKey);
+                    return isValidScreen(storedScreen) ? storedScreen : null;
+                } catch (error) {
+                    return null;
+                }
+            }
+
+            function storeScreen(screen) {
+                try {
+                    sessionStorage.setItem(dashboardScreenStorageKey, screen);
+                } catch (error) {
+                    // Storage may be unavailable in restrictive browser modes.
+                }
+            }
 
             function getCurrentScreen() {
                 const screen = new URLSearchParams(window.location.search).get('screen');
-                return panels.some(function (panel) {
-                    return panel.dataset.dashboardPanel === screen;
-                }) ? screen : 'overview';
+                if (isValidScreen(screen)) {
+                    storeScreen(screen);
+                    return screen;
+                }
+                return readStoredScreen() || 'overview';
             }
 
             function buildDashboardFrameSrc(frame) {
@@ -735,6 +761,7 @@
                 })) {
                     screen = 'overview';
                 }
+                storeScreen(screen);
                 tabs.forEach(function (tab) {
                     const active = tab.dataset.dashboardTarget === screen;
                     tab.classList.toggle('is-active', active);
