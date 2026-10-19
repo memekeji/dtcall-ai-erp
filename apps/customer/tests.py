@@ -3585,3 +3585,14 @@ class CustomerFieldManagementViewTests(TestCase):
         self.assertIn("options.width = 'calc(100vw - 24px)'", customer_base_source)
         self.assertIn("options.height = 'calc(100vh - 24px)'", customer_base_source)
         self.assertIn('getRightPopupOptions(refreshTable)', common_base_source)
+
+    def test_grade_and_source_lists_load_layui_jquery_for_actions(self):
+        for template_name in (
+                'customer/customer_grade_list.html',
+                'customer/customer_source_list.html'):
+            with self.subTest(template_name=template_name):
+                template = get_template(template_name)
+                source = template.origin.loader.get_contents(template.origin)
+
+                self.assertIn("layui.use(['table', 'form', 'layer', 'jquery']", source)
+                self.assertIn('var $ = layui.jquery;', source)
