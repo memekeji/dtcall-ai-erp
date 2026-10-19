@@ -1902,6 +1902,14 @@ class CustomerListCustomFieldValueTests(TestCase):
         self.assertIn('acct-a@example.com', content)
         self.assertIn('custom-list-linked-group', content)
 
+    def test_customer_detail_uses_compact_custom_field_layout(self):
+        template = get_template('customer/customer_detail.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn('custom-field-item--linked', source)
+        self.assertIn('align-items: start;', source)
+        self.assertIn('grid-column: 1 / -1;', source)
+
     def test_customer_detail_displays_public_contact_source_fields(self):
         customer = Customer.objects.create(
             name='公开来源详情客户',

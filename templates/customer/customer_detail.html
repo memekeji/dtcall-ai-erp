@@ -63,63 +63,79 @@
         }
         .custom-field-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 15px;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+            gap: 10px 12px;
+            align-items: start;
         }
         .custom-field-item {
             background: #f8fbff;
             border: 1px solid #e3ecfb;
-            padding: 14px;
-            border-radius: 6px;
+            min-width: 0;
+            align-self: start;
+            padding: 10px 12px;
+            border-radius: 5px;
+            line-height: 1.5;
+        }
+        .custom-field-item--linked {
+            grid-column: 1 / -1;
         }
         .custom-field-label {
             font-weight: bold;
             color: #666;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 8px;
+            min-width: 0;
         }
         .custom-field-value {
             color: #333;
+            min-width: 0;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
         }
         .custom-list-chip-group {
             display: flex;
             flex-wrap: wrap;
-            gap: 8px;
+            gap: 6px;
         }
         .custom-list-chip {
-            padding: 0 10px;
-            height: 26px;
-            line-height: 24px;
-            border-radius: 13px;
+            padding: 0 8px;
+            height: 24px;
+            line-height: 22px;
+            border-radius: 12px;
             border-color: #cfe0ff;
             background: #fff;
             color: #2457a6;
+            font-size: 12px;
         }
         .custom-list-linked-group {
             counter-reset: custom-linked-row;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 6px;
         }
         .custom-list-linked-row {
             counter-increment: custom-linked-row;
             position: relative;
+            display: grid;
+            grid-template-columns: minmax(150px, .7fr) minmax(0, 1.5fr);
+            align-items: start;
+            gap: 10px;
             border: 1px solid #dbe6f7;
-            border-radius: 8px;
+            border-radius: 6px;
             background: #fff;
-            padding: 14px 14px 14px 56px;
-            box-shadow: 0 6px 18px rgba(22, 119, 255, 0.06);
+            padding: 8px 10px 8px 42px;
         }
         .custom-list-linked-row::before {
             content: counter(custom-linked-row);
             position: absolute;
-            left: 14px;
-            top: 14px;
-            width: 28px;
-            height: 28px;
-            line-height: 28px;
+            left: 10px;
+            top: 9px;
+            width: 24px;
+            height: 24px;
+            line-height: 24px;
             text-align: center;
             border-radius: 50%;
             background: rgba(30, 159, 255, 0.12);
@@ -130,36 +146,51 @@
         .custom-list-linked-main {
             display: inline-flex;
             align-items: center;
-            min-height: 30px;
-            padding: 0 12px;
-            border-radius: 15px;
+            min-width: 0;
+            max-width: 100%;
+            min-height: 26px;
+            padding: 0 9px;
+            border-radius: 13px;
             background: #f3f8ff;
             border: 1px solid #d9e7ff;
             font-weight: 600;
             color: #1f2d3d;
-            margin-bottom: 10px;
-            word-break: break-all;
+            margin-bottom: 0;
+            overflow-wrap: anywhere;
         }
         .custom-list-linked-meta {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-            gap: 8px;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 6px;
         }
         .custom-list-linked-meta-item {
             background: #f6f9ff;
             border: 1px solid #e4edfb;
-            border-radius: 8px;
-            padding: 8px 10px;
+            min-width: 0;
+            border-radius: 5px;
+            padding: 6px 8px;
         }
         .custom-list-linked-meta-label {
             display: block;
             color: #6b7a90;
             font-size: 12px;
-            margin-bottom: 4px;
+            margin-bottom: 2px;
         }
         .custom-list-linked-meta-value {
             color: #1f2d3d;
-            word-break: break-all;
+            overflow-wrap: anywhere;
+        }
+        @media screen and (max-width: 767px) {
+            .custom-field-grid {
+                grid-template-columns: 1fr;
+            }
+            .custom-list-linked-row {
+                grid-template-columns: 1fr;
+                gap: 6px;
+            }
+            .custom-list-linked-meta {
+                grid-template-columns: 1fr;
+            }
         }
         .enterprise-records-scroll {
             width: 100%;
@@ -630,7 +661,7 @@
                     <div class="layui-card-body">
                         <div class="custom-field-grid">
                             {% for field in custom_field_values %}
-                            <div class="custom-field-item">
+                            <div class="custom-field-item{% if field.field_type == 'list' and field.related_rows %} custom-field-item--linked{% endif %}">
                                 <div class="custom-field-label">
                                     <span>{{ field.name }}</span>
                                     {% if field.field_type == 'list' and field.list_values %}
