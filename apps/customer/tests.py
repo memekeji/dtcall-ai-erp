@@ -1158,6 +1158,14 @@ class CustomerIntentFormViewTests(TestCase):
         self.assertIn("parent.layer.getFrameIndex", content)
         self.assertIn("parent.layer.close", content)
 
+    def test_intent_sort_input_is_not_competing_with_layui_cell_editor(self):
+        template = get_template('customer/customer_intent_list.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertIn("class=\"layui-input sort-input\"", source)
+        self.assertNotIn("title: '排序', width: 100, edit: 'text'", source)
+        self.assertIn("user-select: text !important;", source)
+
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class CustomerCustomFieldFormViewTests(TestCase):
