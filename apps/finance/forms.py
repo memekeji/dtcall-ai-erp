@@ -322,6 +322,13 @@ class InvoiceForm(forms.ModelForm):
             raise ValidationError("所选项目客户与发票客户不一致")
         if contract and project and project.contract_id and project.contract_id != contract.id:
             raise ValidationError("所选项目与合同不一致")
+        if contract and cleaned_data.get("amount"):
+            invoices = Invoice.objects.filter(contract_id=contract.id)
+            if self.instance and self.instance.pk:
+                invoices = invoices.exclude(pk=self.instance.pk)
+            issued_amount = invoices.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if issued_amount + cleaned_data["amount"] > contract.amount:
+                raise ValidationError("发票金额超过合同待开票余额")
         if self.instance and self.instance.pk:
             paid_amount = Income.objects.filter(invoice_id=self.instance.pk).exclude(
                 pk=getattr(self.instance, "_editing_income_id", 0)
@@ -748,10 +755,28 @@ class InvoiceRequestForm(forms.ModelForm):
         return amount
 
     def clean_order_id(self):
-        order_id = self.cleaned_data.get("order_id") or 0
-        if order_id <= 0:
+        order = self.cleaned_data.get("order_id")
+        if not order:
             raise ValidationError("请选择关联订单")
-        return order_id
+        return order.id
+
+    def clean(self):
+        cleaned_data = super().clean()
+        order_id = cleaned_data.get("order_id") or 0
+        amount = cleaned_data.get("amount") or Decimal("0")
+        order = CustomerOrder.objects.filter(id=order_id, delete_time=0).first()
+        if not order:
+            return cleaned_data
+        requests = InvoiceRequest.objects.filter(
+            order_id=order.id,
+            status__in=["pending", "approved", "invoiced"],
+        )
+        if self.instance and self.instance.pk:
+            requests = requests.exclude(pk=self.instance.pk)
+        requested_amount = requests.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        if requested_amount + amount > order.amount:
+            raise ValidationError("开票金额超过订单待开票余额")
+        return cleaned_data
 
 
 class OrderFinanceRecordForm(forms.ModelForm):
