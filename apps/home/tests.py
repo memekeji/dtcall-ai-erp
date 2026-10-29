@@ -2,6 +2,7 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -202,6 +203,21 @@ class UserQuickMenuViewTests(TestCase):
             '/static/js/home.js?v=20260731-performance',
             content,
         )
+
+    def test_sidebar_menu_icon_does_not_require_a_matching_static_file(self):
+        user = self.create_user(username='missing_icon_user', is_superuser=True)
+        self.create_menu('部门管理', '/department/', sort=1)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse('home:main'))
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn(
+            f"/static/img/icon/{quote('功能节点.png')}",
+            content,
+        )
+        self.assertNotIn(quote('部门管理.png'), content)
 
     def test_menu_tree_does_not_load_parent_menus_one_by_one(self):
         from apps.home.views import _get_menus_for_user
