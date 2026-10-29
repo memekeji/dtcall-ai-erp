@@ -97,7 +97,7 @@ def shell_scripts() -> dict[str, str]:
 set -euo pipefail
 
 package="${1:?usage: baota_update.sh PACKAGE.zip}"
-project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/erp51mimu}"
+project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/dtcall}"
 python_bin="${DTCALL_BAOTA_PYTHON:-/www/server/pyporject_evn/dtcall/bin/python}"
 env_file="${DTCALL_BAOTA_ENV_FILE:-${project_root}/.env}"
 backup_root="${DTCALL_BAOTA_BACKUP_ROOT:-${project_root}/../dtcall-update-backups}"

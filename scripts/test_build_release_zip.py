@@ -87,6 +87,18 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         )
         self.assertNotIn('docker compose', script)
 
+    def test_generated_baota_update_script_targets_the_current_dtcall_project(self):
+        script = shell_scripts()['baota_update.sh']
+
+        self.assertIn(
+            'project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/dtcall}"',
+            script,
+        )
+        self.assertNotIn(
+            'project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/erp51mimu}"',
+            script,
+        )
+
     def test_generated_baota_update_script_uses_python_zip_extraction(self):
         script = shell_scripts()['baota_update.sh']
 

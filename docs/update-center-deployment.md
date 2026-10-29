@@ -189,22 +189,22 @@ unzip -p "$PACKAGE" scripts/bootstrap_update_agent.sh | sudo bash -s -- "$PACKAG
 宝塔 Python 项目不是 Docker Compose 部署，网页进程不应直接覆盖正在运行的应用代码或重载自身进程。因此请将 ZIP 上传到服务器后，在宝塔终端以 root 执行包内脚本：
 
 ```bash
-PACKAGE=/www/wwwroot/erp51mimu/dtcall-release-<version>-linux-x86_64.zip
+PACKAGE=/www/wwwroot/dtcall/dtcall-release-<version>-linux-x86_64.zip
 unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
 ```
 
 默认约定与当前生产环境一致：
 
-- 项目目录：`/www/wwwroot/erp51mimu`
+- 项目目录：`/www/wwwroot/dtcall`
 - Python 环境：`/www/server/pyporject_evn/dtcall/bin/python`
-- 配置文件：`/www/wwwroot/erp51mimu/.env`
+- 配置文件：`/www/wwwroot/dtcall/.env`
 
 部署路径不同可在同一条命令前覆盖配置：
 
 ```bash
-DTCALL_BAOTA_PROJECT_ROOT=/www/wwwroot/erp51mimu \
+DTCALL_BAOTA_PROJECT_ROOT=/www/wwwroot/dtcall \
 DTCALL_BAOTA_PYTHON=/www/server/pyporject_evn/dtcall/bin/python \
-DTCALL_BAOTA_ENV_FILE=/www/wwwroot/erp51mimu/.env \
+DTCALL_BAOTA_ENV_FILE=/www/wwwroot/dtcall/.env \
 unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
 ```
 
@@ -220,7 +220,7 @@ python manage.py collectstatic --noinput
 对于当前已经出现 `Unknown column 'mimu_customer_order.expiry_date'` 或 `Unknown column 'department_department.normalized_name'` 的环境，先直接执行：
 
 ```bash
-cd /www/wwwroot/erp51mimu
+cd /www/wwwroot/dtcall
 /www/server/pyporject_evn/dtcall/bin/python manage.py migrate --noinput
 ```
 
