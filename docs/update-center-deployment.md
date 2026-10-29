@@ -202,10 +202,10 @@ unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
 部署路径不同可在同一条命令前覆盖配置：
 
 ```bash
-DTCALL_BAOTA_PROJECT_ROOT=/www/wwwroot/dtcall \
-DTCALL_BAOTA_PYTHON=/www/server/pyporject_evn/dtcall/bin/python \
-DTCALL_BAOTA_ENV_FILE=/www/wwwroot/dtcall/.env \
-unzip -p "$PACKAGE" scripts/baota_update.sh | bash -s -- "$PACKAGE"
+env DTCALL_BAOTA_PROJECT_ROOT=/www/wwwroot/dtcall \
+    DTCALL_BAOTA_PYTHON=/www/server/pyporject_evn/dtcall/bin/python \
+    DTCALL_BAOTA_ENV_FILE=/www/wwwroot/dtcall/.env \
+    bash -s -- "$PACKAGE" < <(unzip -p "$PACKAGE" scripts/baota_update.sh)
 ```
 
 仅上传并解压 ZIP 不会执行数据库迁移。该脚本会校验 ZIP 完整性，备份应用文件和数据库，保留 `.env`、`media`、`runtime`、`staticfiles`、`logs`，随后执行：
