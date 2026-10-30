@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied
+from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -16,6 +17,7 @@ from apps.home.dashboard_metrics import (
     build_production_metrics,
     resolve_dashboard_filters,
 )
+from apps.home.views import _dashboard_cache_key
 from apps.production.models import ProductionPlan, ProductionProcedure, ProductionTask
 from apps.user.models import Admin
 
@@ -53,6 +55,25 @@ class DashboardFilterTests(TestCase):
         self.assertEqual(filters.start.date().isoformat(), "2026-07-01")
         self.assertEqual(filters.end.date().isoformat(), "2026-07-16")
         self.assertEqual(filters.department_id, 11)
+
+    def test_dashboard_cache_key_isolated_by_database_and_account_generation(self):
+        filters = self._filters_for_cache_key()
+        first = _dashboard_cache_key(
+            self.user,
+            filters,
+            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'erp_a', 'HOST': 'db-a', 'PORT': '3306', 'USER': 'erp'},
+        )
+        second = _dashboard_cache_key(
+            self.user,
+            filters,
+            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'erp_b', 'HOST': 'db-b', 'PORT': '3306', 'USER': 'erp'},
+        )
+        self.assertNotEqual(first, second)
+
+    def _filters_for_cache_key(self):
+        request = self.factory.get('/dashboard/', {'start_date': '2026-07-01', 'end_date': '2026-07-31'})
+        request.user = self.user
+        return resolve_dashboard_filters(request)
 
 
 class FinanceDashboardMetricTests(TestCase):
@@ -262,6 +283,47 @@ class DashboardPresentationTests(TestCase):
         self.assertEqual(response.context["system_stats"]["total_customers"], 1)
         self.assertEqual(response.context["system_stats"]["total_orders"], 1)
         self.assertEqual(len(response.context["recent_transactions"]), 1)
+
+    def test_empty_database_does_not_reuse_another_database_dashboard_cache(self):
+        request = RequestFactory().get(
+            "/dashboard/",
+            {"start_date": "2026-07-01", "end_date": "2026-07-31"},
+        )
+        request.user = self.user
+        filters = resolve_dashboard_filters(request)
+        old_database_key = _dashboard_cache_key(
+            self.user,
+            filters,
+            {
+                "ENGINE": "django.db.backends.mysql",
+                "NAME": "previous_erp",
+                "HOST": "shared-redis-old-database",
+                "PORT": "3306",
+                "USER": "erp",
+            },
+        )
+        cache.set(
+            f"{old_database_key}_summary",
+            {
+                "system_stats": {
+                    "total_customers": 16,
+                    "total_orders": 17,
+                    "month_sales_amount": 259,
+                },
+                "system_stat_cards": [],
+            },
+            60,
+        )
+
+        response = self.client.get(
+            reverse("home:dashboard"),
+            {"start_date": "2026-07-01", "end_date": "2026-07-31"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["system_stats"]["total_customers"], 0)
+        self.assertEqual(response.context["system_stats"]["total_orders"], 0)
+        self.assertEqual(response.context["system_stats"]["month_sales_amount"], 0)
 
     def test_all_screens_use_shared_bi_shell_filters_and_empty_state(self):
         for route_name in (

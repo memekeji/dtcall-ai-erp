@@ -1,8 +1,10 @@
 import logging
 import json
+import hashlib
 
 from django.contrib.auth import logout as auth_logout
 from django.contrib.auth.decorators import login_required
+from django.db import connection
 from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import redirect
@@ -49,6 +51,32 @@ COMPLETED_ORDER_STATUSES = [
 ]
 
 DASHBOARD_SUMMARY_CACHE_TIMEOUT = 60
+
+
+def _dashboard_cache_key(user, filters, database_settings=None):
+    database_settings = database_settings or connection.settings_dict
+    identity = {
+        'alias': connection.alias,
+        'engine': database_settings.get('ENGINE', ''),
+        'name': database_settings.get('NAME', ''),
+        'host': database_settings.get('HOST', ''),
+        'port': database_settings.get('PORT', ''),
+        'user': database_settings.get('USER', ''),
+        'options': database_settings.get('OPTIONS', {}),
+    }
+    database_fingerprint = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, default=str).encode('utf-8')
+    ).hexdigest()[:16]
+    account_created = getattr(user, 'date_joined', None)
+    if account_created is None:
+        account_created = getattr(user, 'create_time', '')
+    account_created = account_created.isoformat() if hasattr(account_created, 'isoformat') else str(account_created)
+    account_fingerprint = hashlib.sha256(account_created.encode('utf-8')).hexdigest()[:8]
+    return (
+        f'dashboard_data_v3_{database_fingerprint}_{user.pk}_{account_fingerprint}_'
+        f'{timezone.now().date()}_{filters.start_date}_{filters.end_date}_'
+        f'{filters.department_id or "all"}'
+    )
 
 
 def _merge_overview_metrics(context, overview_metrics):
@@ -444,11 +472,7 @@ def dashboard(request):
 
     is_superuser = getattr(request.user, 'is_superuser', False)
 
-    cache_key = (
-        f'dashboard_data_v2_{request.user.id}_{timezone.now().date()}'
-        f'_{dashboard_filters.start_date}_{dashboard_filters.end_date}'
-        f'_{dashboard_filters.department_id or "all"}'
-    )
+    cache_key = _dashboard_cache_key(request.user, dashboard_filters)
 
     cached_dashboard_data = cache.get(cache_key)
 
