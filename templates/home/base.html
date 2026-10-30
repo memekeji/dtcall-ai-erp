@@ -164,7 +164,7 @@
             background: linear-gradient(135deg, #ffffff 0%, #f8fcff 52%, #eef7ff 100%) !important;
             border-bottom: 1px solid #e6eff9;
             box-shadow: 0 8px 28px rgba(37, 99, 235, 0.08);
-            overflow: hidden;
+            overflow: visible;
             z-index: 1200;
         }
 
@@ -1967,6 +1967,7 @@
         function toggleUserDropdown(e) {
             e.stopPropagation();
             const dropdown = document.getElementById('userDropdown');
+            if (!dropdown) return;
             dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
         }
 

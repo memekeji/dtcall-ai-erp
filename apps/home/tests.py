@@ -433,6 +433,15 @@ class DashboardScreenNavigationTests(TestCase):
 
 
 class DigitalHumanTemplateTests(SimpleTestCase):
+    def test_user_dropdown_remains_visible_from_header(self):
+        project_root = Path(settings.BASE_DIR)
+        template = (project_root / 'templates' / 'home' / 'base.html').read_text(encoding='utf-8')
+
+        self.assertIn('overflow: visible;', template)
+        self.assertIn('onclick="toggleUserDropdown(event)"', template)
+        self.assertIn('id="userDropdown"', template)
+        self.assertIn('if (!dropdown) return;', template)
+
     def test_cartoon_digital_human_controls_and_asset_are_present(self):
         project_root = Path(settings.BASE_DIR)
         template = (project_root / 'templates' / 'home' / 'base.html').read_text(encoding='utf-8')
