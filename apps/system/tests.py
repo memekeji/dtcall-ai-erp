@@ -137,6 +137,8 @@ class DatabaseSetupAdminInitializationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '管理员账号')
+        self.assertContains(response, 'id="setupSubmitButton"')
+        self.assertContains(response, 'type="button"')
 
     @patch('apps.system.views.database_setup_views.run_base_migrations')
     @patch('apps.system.views.database_setup_views.apply_database_config')

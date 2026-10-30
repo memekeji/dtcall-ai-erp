@@ -437,7 +437,7 @@
                     </div>
 
                     <div class="setup-actions">
-                        <button type="submit" class="layui-btn layui-btn-normal">保存并检查数据库</button>
+                        <button type="button" class="layui-btn layui-btn-normal" id="setupSubmitButton">保存并检查数据库</button>
                         <a class="layui-btn layui-btn-primary" href="/">返回系统</a>
                     </div>
                 </form>
@@ -455,7 +455,8 @@
         var progressTrack = document.getElementById('progressTrack');
         var waterFill = document.getElementById('waterFill');
         var waterRing = document.getElementById('waterRing');
-        var submitButton = setupForm.querySelector('button[type="submit"]');
+        var submitButton = document.getElementById('setupSubmitButton');
+        var setupSubmitting = false;
 
         function addProgressLog(message, isError) {
             var item = document.createElement('li');
@@ -474,8 +475,10 @@
             progressStatus.textContent = status || '';
         }
 
-        setupForm.addEventListener('submit', async function(event) {
+        async function submitSetup(event) {
             event.preventDefault();
+            if (setupSubmitting) return;
+            setupSubmitting = true;
             progressPanel.hidden = false;
             progressLog.replaceChildren();
             waterRing.classList.remove('is-complete');
@@ -486,8 +489,12 @@
             try {
                 var response = await fetch(setupForm.action, {
                     method: 'POST',
+                    credentials: 'same-origin',
                     body: new FormData(setupForm),
-                    headers: {'X-Requested-With': 'XMLHttpRequest'}
+                    headers: {
+                        'Accept': 'application/x-ndjson',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
                 });
                 if (!response.ok || !response.body) {
                     throw new Error('服务器返回异常状态：' + response.status);
@@ -521,6 +528,7 @@
                             addProgressLog(update.status, true);
                             submitButton.disabled = false;
                             submitButton.textContent = '重试初始化';
+                            setupSubmitting = false;
                         }
                     });
                     if (chunk.done) break;
@@ -530,8 +538,12 @@
                 addProgressLog(error.message || String(error), true);
                 submitButton.disabled = false;
                 submitButton.textContent = '重试初始化';
+                setupSubmitting = false;
             }
-        });
+        }
+
+        setupForm.addEventListener('submit', submitSetup);
+        submitButton.addEventListener('click', submitSetup);
 
         layui.use(['form'], function() {
             var form = layui.form;
