@@ -204,6 +204,12 @@ urlpatterns = [
         views.BankReconciliationCompareView.as_view(),
         name="bank_reconciliation_compare",
     ),
+    path(
+        "advanced/receivable/aging/",
+        views.AdvancedFinanceListView.as_view(),
+        {"module": "receivable"},
+        name="receivable_aging",
+    ),
     # 专业财务扩展
     path(
         "advanced/<str:module>/",

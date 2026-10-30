@@ -35,6 +35,7 @@ from apps.finance.services import (
     IncomeService,
     PaymentService,
 )
+from apps.finance.views import build_receivable_aging_context
 from apps.disk.models import DiskFile
 from apps.user.models import Admin, SystemConfiguration
 
@@ -349,6 +350,100 @@ class FinanceCounterpartySelectionFormTests(TestCase):
         self.assertEqual(account.expense_id, expense.id)
         self.assertEqual(account.amount, Decimal("120.00"))
         self.assertEqual(AccountsPayable.objects.filter(expense_id=expense.id).count(), 1)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class ReceivableAgingReportTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username="finance-aging-user",
+            email="finance-aging@example.com",
+            password="password123",
+            is_superuser=True,
+        )
+        self.client.force_login(
+            self.user, backend="apps.user.auth_backend.AdminAuthBackend"
+        )
+        self.customer = Customer.objects.create(
+            name="账龄测试客户", belong_uid=self.user.id, admin_id=self.user.id, delete_time=0
+        )
+        self.order = CustomerOrder.objects.create(
+            customer=self.customer,
+            order_number="ORD-AGING-001",
+            product_name="账龄订单",
+            amount="1000.00",
+            order_date=date(2026, 9, 1),
+            status="confirmed",
+            create_user=self.user,
+            delete_time=0,
+            order_type="sales",
+        )
+        AccountsReceivable.objects.filter(order_id=self.order.id).delete()
+        self.receivable = AccountsReceivable.objects.create(
+            code="AR-AGING-001",
+            customer_id=self.customer.id,
+            order_id=self.order.id,
+            amount=Decimal("1000.00"),
+            received_amount=Decimal("400.00"),
+            due_date=date(2026, 10, 1),
+            status="partial",
+        )
+
+    def test_receipts_are_bucketed_by_arrival_date_and_open_balance_by_report_date(self):
+        Income.objects.create(
+            order_id=self.order.id,
+            amount=Decimal("100.00"),
+            income_date="2026-10-05 10:00:00",
+        )
+        Income.objects.create(
+            order_id=self.order.id,
+            amount=Decimal("300.00"),
+            income_date="2026-10-12 10:00:00",
+        )
+
+        result = build_receivable_aging_context(date(2026, 10, 20))
+
+        self.assertEqual(result["totals"]["over_15"]["outstanding"], Decimal("600.00"))
+        self.assertEqual(result["totals"]["days_1_7"]["received"], Decimal("100.00"))
+        self.assertEqual(result["totals"]["days_8_15"]["received"], Decimal("300.00"))
+        self.assertEqual(result["rows"][0]["bucket"], "over_15")
+
+    def test_receivables_without_due_date_are_visible_but_excluded_from_age_totals(self):
+        AccountsReceivable.objects.create(
+            code="AR-AGING-NODUE",
+            customer_id=self.customer.id,
+            amount=Decimal("250.00"),
+            received_amount=Decimal("0.00"),
+        )
+
+        result = build_receivable_aging_context(date(2026, 10, 20))
+
+        self.assertEqual(result["missing_due_count"], 1)
+        self.assertEqual(result["missing_due_total"], Decimal("250.00"))
+        self.assertEqual(
+            sum((item["outstanding"] for item in result["totals"].values()), Decimal("0")),
+            Decimal("600.00"),
+        )
+
+    def test_aging_page_and_date_bucket_filter_are_available(self):
+        page = self.client.get("/finance/advanced/receivable/aging/")
+        filtered = self.client.get(
+            "/finance/advanced/receivable/datalist/",
+            {"as_of_date": "2026-10-20", "aging_bucket": "over_15"},
+        )
+
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(filtered.json()["count"], 1)
+        self.assertEqual(filtered.json()["data"][0]["aging_bucket_label"], "逾期15天以上")
+
+    def test_invalid_report_date_is_rejected(self):
+        response = self.client.get(
+            "/finance/advanced/receivable/datalist/", {"as_of_date": "not-a-date"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["code"], 1)
 
 
 class FinanceInvoiceFormTests(TestCase):

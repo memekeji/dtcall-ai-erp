@@ -1,0 +1,134 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>应收账龄分析</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/finance-module.css' %}">
+    <style>
+        .aging-filter { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:18px 0; }
+        .aging-filter input { max-width:180px; }
+        .aging-table-wrap { overflow:auto; }
+        .aging-table { width:100%; min-width:1050px; border-collapse:collapse; }
+        .aging-table th,.aging-table td { padding:10px 12px; border-bottom:1px solid #e8edf1; text-align:right; white-space:nowrap; }
+        .aging-table th:first-child,.aging-table td:first-child,
+        .aging-table th:nth-child(2),.aging-table td:nth-child(2),
+        .aging-table th:nth-child(3),.aging-table td:nth-child(3) { text-align:left; }
+        .aging-table th { color:#53616b; background:#f5f8f9; }
+        .aging-cards { display:grid; grid-template-columns:repeat(4,minmax(150px,1fr)); gap:12px; }
+        .aging-card { padding:14px; border:1px solid #e2e9ec; border-radius:6px; background:#fff; }
+        .aging-card-label { color:#53616b; font-size:13px; }
+        .aging-card-value { margin-top:7px; font-size:20px; font-weight:650; color:#183f48; }
+        .aging-card-note { margin-top:5px; color:#718087; font-size:12px; }
+        .aging-alert { margin:14px 0; padding:10px 12px; border-left:3px solid #c88726; background:#fff8e9; color:#674813; }
+        @media (max-width:720px) { .aging-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    </style>
+</head>
+<body>
+<main class="layui-fluid finance-shell">
+    <header class="finance-page-header">
+        <div>
+            <h1 class="finance-page-title">应收账龄分析</h1>
+            <p class="finance-page-subtitle">按到期日查看当前欠款；回款按实际到账日归入账龄区间。</p>
+        </div>
+        <button class="layui-btn layui-btn-primary" type="button" onclick="history.back()"><i class="layui-icon layui-icon-return"></i> 返回应收账款</button>
+    </header>
+    <div class="aging-filter">
+        <label for="asOfDate">统计日期</label>
+        <input class="layui-input" id="asOfDate" type="date" value="{{ today|date:'Y-m-d' }}">
+        <select class="layui-input" id="bucketFilter" aria-label="账龄区间">
+            <option value="">全部区间</option>
+            <option value="not_due">未到期</option>
+            <option value="days_1_7">逾期1-7天</option>
+            <option value="days_8_15">逾期8-15天</option>
+            <option value="over_15">逾期15天以上</option>
+            <option value="missing_due_date">缺少到期日</option>
+        </select>
+        <input class="layui-input" id="keyword" type="search" placeholder="客户、订单号或应收编号">
+        <button class="layui-btn layui-btn-normal" id="searchBtn" type="button"><i class="layui-icon layui-icon-search"></i> 查询</button>
+    </div>
+    <section class="aging-cards" id="agingSummary" aria-live="polite"></section>
+    <div class="aging-alert" id="missingDueAlert" hidden></div>
+    <section class="layui-card finance-card-shell">
+        <div class="aging-table-wrap">
+            <table class="aging-table">
+                <thead><tr>
+                    <th>客户</th><th>订单号</th><th>应收编号</th><th>到期日</th><th>账龄</th>
+                    <th>应收金额</th><th>当前未收</th><th>未到期回款</th><th>逾期1-7天回款</th><th>逾期8-15天回款</th><th>逾期15天以上回款</th>
+                </tr></thead>
+                <tbody id="agingRows"><tr><td colspan="11">正在加载…</td></tr></tbody>
+            </table>
+        </div>
+    </section>
+    <div class="aging-filter" style="justify-content:flex-end">
+        <span id="pageInfo">第1页</span>
+        <button class="layui-btn layui-btn-sm layui-btn-primary" id="prevPage" type="button">上一页</button>
+        <button class="layui-btn layui-btn-sm layui-btn-primary" id="nextPage" type="button">下一页</button>
+    </div>
+</main>
+<script src="{% static 'js/jquery.min.js' %}"></script>
+<script>
+    const agingLabels = {
+        not_due: "未到期", days_1_7: "逾期1-7天", days_8_15: "逾期8-15天", over_15: "逾期15天以上"
+    };
+    const money = value => "¥" + Number(value || 0).toLocaleString("zh-CN", {minimumFractionDigits:2, maximumFractionDigits:2});
+    const esc = value => $("<span>").text(value || "-").html();
+    let currentPage = 1;
+    const pageSize = 100;
+    function loadAging() {
+        const params = new URLSearchParams({
+            page: String(currentPage), limit: String(pageSize), as_of_date: $("#asOfDate").val(),
+            aging_bucket: $("#bucketFilter").val(), keyword: $("#keyword").val().trim()
+        });
+        $.getJSON("{% url 'finance:advanced_finance_datalist' module='receivable' %}?" + params.toString())
+            .done(function (response) {
+                if (response.code !== 0) {
+                    $("#agingRows").html('<tr><td colspan="11">' + esc(response.msg || "读取失败") + '</td></tr>');
+                    return;
+                }
+                const aging = response.aging || {};
+                const totals = aging.totals || {};
+                $("#agingSummary").html(Object.keys(agingLabels).map(key => {
+                    const item = totals[key] || {};
+                    return '<article class="aging-card"><div class="aging-card-label">' + agingLabels[key] + '</div>' +
+                        '<div class="aging-card-value">' + money(item.outstanding) + '</div>' +
+                        '<div class="aging-card-note">当前未收 · 回款 ' + money(item.received) + '</div></article>';
+                }).join(""));
+                const missingCount = aging.missing_due_count || 0;
+                $("#missingDueAlert").prop("hidden", !missingCount).text(
+                    missingCount ? "有 " + missingCount + " 笔应收缺少到期日，未纳入账龄区间；未收金额 " + money(aging.missing_due_total) + "。请先补全到期日。" : ""
+                );
+                const bucketTotals = {};
+                (response.data || []).forEach(row => {
+                    const html = '<tr><td>' + esc(row.customer_name) + '</td><td>' + esc(row.order_number) +
+                        '</td><td>' + esc(row.code) + '</td><td>' + esc(row.due_date) + '</td><td>' +
+                        esc(row.aging_bucket_label) + (row.overdue_days ? '（' + row.overdue_days + '天）' : '') +
+                        '</td><td>' + money(row.amount) + '</td><td>' + money(row.outstanding_amount) +
+                        '</td><td>' + money((row.received_by_bucket || {}).not_due) + '</td><td>' +
+                        money((row.received_by_bucket || {}).days_1_7) + '</td><td>' +
+                        money((row.received_by_bucket || {}).days_8_15) + '</td><td>' +
+                        money((row.received_by_bucket || {}).over_15) + '</td></tr>';
+                    $("#agingRows").append(html);
+                });
+                if (!response.data || !response.data.length) {
+                    $("#agingRows").html('<tr><td colspan="11">没有符合条件的应收记录</td></tr>');
+                }
+                const pageCount = Math.max(1, Math.ceil((response.count || 0) / pageSize));
+                $("#pageInfo").text("第" + currentPage + "页 / 共" + pageCount + "页 · " + (response.count || 0) + "笔");
+                $("#prevPage").prop("disabled", currentPage <= 1);
+                $("#nextPage").prop("disabled", currentPage >= pageCount);
+            })
+            .fail(function () { $("#agingRows").html('<tr><td colspan="11">读取账龄数据失败，请稍后重试</td></tr>'); });
+        $("#agingRows").empty();
+    }
+    $("#searchBtn").on("click", function () { currentPage = 1; loadAging(); });
+    $("#prevPage").on("click", function () { if (currentPage > 1) { currentPage -= 1; loadAging(); } });
+    $("#nextPage").on("click", function () { currentPage += 1; loadAging(); });
+    $("#keyword").on("keydown", event => { if (event.key === "Enter") { currentPage = 1; loadAging(); } });
+    loadAging();
+</script>
+</body>
+</html>

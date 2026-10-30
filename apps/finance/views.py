@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from datetime import date
 from decimal import Decimal
 
 from django.shortcuts import render, get_object_or_404
@@ -68,6 +69,7 @@ from .models import (
     Income,
     Invoice,
     InvoiceRequest,
+    InvoiceVerifyRecord,
     LedgerVoucher,
     OrderFinanceRecord,
     Payment,
@@ -1575,6 +1577,9 @@ class PaymentUpdateView(LoginRequiredMixin, FinancePermissionMixin, UpdateView):
 
 
 class PaymentReceiveListView(LoginRequiredMixin, View):
+            "aging_bucket_label",
+            "overdue_days",
+            "outstanding_amount",
     """收付款列表"""
 
     login_url = "/user/login/"
@@ -1979,6 +1984,9 @@ ADVANCED_FINANCE_CONFIG = {
         "form": FinancialReportForm,
         "fields": [
             "id",
+        if module == "receivable" and request.path.endswith("/aging/"):
+            context = build_receivable_aging_context()
+            return render(request, "finance/receivable_aging.html", context)
             "report_no",
             "report_type_display",
             "period",
@@ -1997,6 +2005,17 @@ ADVANCED_FINANCE_CONFIG = {
         "delete_permission": "finance.delete_financialreport",
         "order_by": "-period",
     },
+            aging_context = None
+            aging_bucket = request.GET.get("aging_bucket", "").strip()
+            as_of_date = timezone.now().date()
+            if self.module == "receivable":
+                raw_as_of_date = request.GET.get("as_of_date", "").strip()
+                if raw_as_of_date:
+                    try:
+                        as_of_date = date.fromisoformat(raw_as_of_date)
+                    except ValueError:
+                        return build_error_response("统计日期格式必须为YYYY-MM-DD")
+                aging_context = build_receivable_aging_context(as_of_date)
 }
 
 
@@ -2019,9 +2038,20 @@ def format_advanced_value(obj, field):
     if field == "expense_code":
         return getattr(obj, "_expense_code", "")
     if field == "contract_name":
+            if aging_context is not None and aging_bucket:
+                aging_ids = [
+                    row["account"].id
+                    for row in aging_context["rows"]
+                    if row["bucket"] == aging_bucket
+                ]
+                queryset = queryset.filter(id__in=aging_ids)
         return getattr(obj, "_contract_name", "")
     if field == "project_name":
         return getattr(obj, "_project_name", "")
+            aging_by_id = {
+                row["account"].id: row
+                for row in (aging_context["rows"] if aging_context is not None else [])
+            }
     if field == "account_name":
         return (
             obj.account.name if getattr(obj, "account_id", None) and obj.account else ""
@@ -2070,6 +2100,13 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
 
     def get_datalist(self, request):
         try:
+                    aging_row = aging_by_id.get(obj.id)
+                    if aging_row:
+                        obj.aging_bucket_label = aging_row["bucket_label"]
+                        obj.overdue_days = max(
+                            (as_of_date - aging_row["due_date"]).days, 0
+                        ) if aging_row["due_date"] else ""
+                        obj.outstanding_amount = aging_row["outstanding"]
             from apps.contract.models import Purchase
             from apps.inventory.models import PurchaseOrder
 
@@ -2148,6 +2185,13 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                         or (order.contract_id if order else 0),
                         "",
                     )
+                if self.module == "receivable":
+                    row["received_by_bucket"] = {
+                        key: float(value)
+                        for key, value in aging_by_id.get(obj.id, {}).get(
+                            "received_by_bucket", {}
+                        ).items()
+                    }
                     obj._project_name = projects.get(invoice.project_id, "") if invoice else ""
             elif self.module == "payable":
                 supplier_ids = {obj.supplier_id for obj in objects if obj.supplier_id}
@@ -2155,6 +2199,20 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                 purchase_order_ids = {
                     obj.purchase_order_id for obj in objects if obj.purchase_order_id
                 }
+                    **({
+                        "aging": {
+                            "as_of_date": aging_context["today"].isoformat(),
+                            "totals": {
+                                key: {
+                                    "outstanding": float(value["outstanding"]),
+                                    "received": float(value["received"]),
+                                }
+                                for key, value in aging_context["totals"].items()
+                            },
+                            "missing_due_count": aging_context["missing_due_count"],
+                            "missing_due_total": float(aging_context["missing_due_total"]),
+                        }
+                    } if aging_context is not None else {}),
                 purchase_contract_ids = {
                     obj.purchase_contract_id
                     for obj in objects if obj.purchase_contract_id
@@ -2162,6 +2220,139 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                 expense_ids = {obj.expense_id for obj in objects if obj.expense_id}
                 suppliers = {
                     supplier.id: supplier.name
+def receivable_aging_bucket(days_overdue):
+    if days_overdue <= 0:
+        return "not_due"
+    if days_overdue <= 7:
+        return "days_1_7"
+    if days_overdue <= 15:
+        return "days_8_15"
+    return "over_15"
+
+
+def build_receivable_aging_context(today=None):
+    """Show open balance by today's age and receipts by their actual arrival date."""
+    from collections import defaultdict
+    today = today or timezone.now().date()
+    bucket_names = {
+        "not_due": "未到期",
+        "days_1_7": "逾期1-7天",
+        "days_8_15": "逾期8-15天",
+        "over_15": "逾期15天以上",
+    }
+    totals = {
+        key: {"outstanding": Decimal("0"), "received": Decimal("0")}
+        for key in bucket_names
+    }
+    missing_due_count = 0
+    rows = []
+    accounts = list(
+        AccountsReceivable.objects.filter(amount__gt=0)
+        .exclude(status="bad_debt")
+        .order_by("due_date", "id")
+    )
+    order_ids = {account.order_id for account in accounts if account.order_id}
+    invoice_ids = {account.invoice_id for account in accounts if account.invoice_id}
+    incomes_by_order = defaultdict(list)
+    incomes_by_invoice = defaultdict(list)
+    for income in Income.objects.filter(
+        Q(order_id__in=order_ids) | Q(invoice_id__in=invoice_ids)
+    ).order_by("income_date", "id"):
+        if income.order_id:
+            incomes_by_order[income.order_id].append(income)
+        if income.invoice_id:
+            incomes_by_invoice[income.invoice_id].append(income)
+    verifies_by_invoice = defaultdict(list)
+    for record in InvoiceVerifyRecord.objects.filter(invoice_id__in=invoice_ids).select_related(
+        "income"
+    ).order_by("income__income_date", "id"):
+        verifies_by_invoice[record.invoice_id].append(record)
+    order_map = {
+        order.id: order
+        for order in CustomerOrder.objects.filter(id__in=order_ids).select_related("customer")
+    }
+    customer_ids = {account.customer_id for account in accounts if account.customer_id}
+    customers = {
+        customer.id: customer.name
+        for customer in Customer.objects.filter(id__in=customer_ids)
+    }
+
+    for account in accounts:
+        if not account.due_date:
+            missing_due_count += 1
+            rows.append({
+                "account": account,
+                "customer_name": customers.get(account.customer_id, ""),
+                "order_number": order_map.get(account.order_id).order_number if account.order_id in order_map else "",
+                "due_date": None,
+                "bucket": "missing_due_date",
+                "bucket_label": "缺少到期日",
+                "outstanding": max(account.amount - account.received_amount, Decimal("0")),
+                "received_by_bucket": {key: Decimal("0") for key in bucket_names},
+            })
+            continue
+
+        received_by_bucket = {key: Decimal("0") for key in bucket_names}
+        payment_records = list(incomes_by_order.get(account.order_id, []))
+        known_income_ids = {income.id for income in payment_records}
+        for income in incomes_by_invoice.get(account.invoice_id, []):
+            if income.id not in known_income_ids:
+                payment_records.append(income)
+                known_income_ids.add(income.id)
+        verify_records = [
+            record for record in verifies_by_invoice.get(account.invoice_id, [])
+            if record.income_id not in known_income_ids
+        ]
+        events = [
+            (income.income_date.date(), income.id, income.amount)
+            for income in payment_records
+        ] + [
+            (record.income.income_date.date(), record.id, record.amount)
+            for record in verify_records
+        ]
+        events = [event for event in events if event[0] <= today]
+        event_total = sum((event[2] for event in events), Decimal("0"))
+        received_total = (
+            min(max(account.received_amount, Decimal("0")), event_total)
+            if event_total
+            else max(account.received_amount, Decimal("0"))
+        )
+        remaining = max(account.amount - received_total, Decimal("0"))
+        age_key = receivable_aging_bucket((today - account.due_date).days)
+        totals[age_key]["outstanding"] += remaining
+        unallocated = received_total
+        for received_date, _, amount in sorted(events):
+            applied = min(max(amount, Decimal("0")), unallocated)
+            if not applied:
+                continue
+            key = receivable_aging_bucket((received_date - account.due_date).days)
+            received_by_bucket[key] += applied
+            totals[key]["received"] += applied
+            unallocated -= applied
+        rows.append({
+            "account": account,
+            "customer_name": customers.get(account.customer_id, ""),
+            "order_number": order_map.get(account.order_id).order_number if account.order_id in order_map else "",
+            "due_date": account.due_date,
+            "bucket": age_key,
+            "bucket_label": bucket_names[age_key],
+            "outstanding": remaining,
+            "received_by_bucket": received_by_bucket,
+        })
+
+    return {
+        "today": today,
+        "bucket_names": bucket_names,
+        "totals": totals,
+        "rows": rows,
+        "missing_due_count": missing_due_count,
+        "missing_due_total": sum(
+            (row["outstanding"] for row in rows if row["bucket"] == "missing_due_date"),
+            Decimal("0"),
+        ),
+    }
+
+
                     for supplier in Supplier.objects.filter(id__in=supplier_ids)
                 }
                 orders = {
