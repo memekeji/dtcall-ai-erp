@@ -16,6 +16,7 @@ from apps.system.database_setup import (
     current_form_values,
     get_database_state,
     has_initial_admin,
+    initialize_system_seed_data,
     normalize_admin_form_data,
     run_base_migrations,
     save_database_environment,
@@ -122,6 +123,9 @@ def _database_setup_progress(values):
                 '数据库结构检查未通过，请确认数据库账号具有建表和改表权限。'
                 + (f'仍缺少：{detail}' if detail else '')
             )
+
+        yield event('progress', percent=93, status='正在初始化系统菜单与权限数据')
+        initialize_system_seed_data(force=True)
 
         yield event('progress', percent=95, status='数据库结构完整，正在创建管理员')
         if not has_initial_admin():

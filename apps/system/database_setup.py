@@ -301,6 +301,18 @@ def run_base_migrations(progress_callback=None):
     return get_database_state(force=True)
 
 
+def initialize_system_seed_data(force=False):
+    """Keep menu, permission, and default role data recoverable on every startup."""
+    if not force:
+        from apps.user.models import Menu
+        if Menu.objects.exists():
+            return False
+
+    for command_name in ('init_permissions', 'init_menus'):
+        call_command(command_name, verbosity=0)
+    return True
+
+
 def initialize_database_on_startup():
     """Apply migrations once before Gunicorn/ASGI starts serving requests."""
     if os.environ.get('AUTO_MIGRATE_ON_STARTUP', 'True').strip().lower() not in (
@@ -325,10 +337,12 @@ def initialize_database_on_startup():
                 pass
             try:
                 state = get_database_state(force=True)
-                if not state.needs_setup:
-                    return False
-                run_base_migrations()
-                return True
+                migrated = False
+                if state.needs_setup:
+                    run_base_migrations()
+                    migrated = True
+                initialize_system_seed_data()
+                return migrated
             finally:
                 if fcntl is not None:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)

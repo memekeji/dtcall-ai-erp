@@ -177,16 +177,17 @@ class DatabaseSetupAdminInitializationTests(TestCase):
 
         mock_run_base_migrations.side_effect = run_migrations_with_progress
 
-        response = self.client.post('/setup/database/', {
-            'DATABASE_ENGINE': 'sqlite',
-            'DATABASE_NAME': 'db.sqlite3',
-            'ADMIN_USERNAME': 'bootstrap_admin',
-            'ADMIN_NAME': '初始化管理员',
-            'ADMIN_EMAIL': 'bootstrap@example.com',
-            'ADMIN_PASSWORD': 'InitPass123!',
-            'ADMIN_PASSWORD_CONFIRM': 'InitPass123!',
-        })
-        stream = b''.join(response.streaming_content).decode('utf-8')
+        with patch('apps.system.views.database_setup_views.initialize_system_seed_data') as mock_seed_data:
+            response = self.client.post('/setup/database/', {
+                'DATABASE_ENGINE': 'sqlite',
+                'DATABASE_NAME': 'db.sqlite3',
+                'ADMIN_USERNAME': 'bootstrap_admin',
+                'ADMIN_NAME': '初始化管理员',
+                'ADMIN_EMAIL': 'bootstrap@example.com',
+                'ADMIN_PASSWORD': 'InitPass123!',
+                'ADMIN_PASSWORD_CONFIRM': 'InitPass123!',
+            })
+            stream = b''.join(response.streaming_content).decode('utf-8')
 
         self.assertEqual(response.status_code, 200)
         admin = get_user_model().objects.get(username='bootstrap_admin')
@@ -198,6 +199,8 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertTrue(check_password('InitPass123!', admin.pwd))
         self.assertIn('初始化完成', stream)
         self.assertIn('Applying oa.0002_initial... OK', stream)
+        self.assertIn('正在初始化系统菜单与权限数据', stream)
+        mock_seed_data.assert_called_once_with(force=True)
         mock_build_database_config.assert_called_once()
         mock_test_database_config.assert_called_once()
         mock_save_database_environment.assert_called_once()
@@ -271,7 +274,8 @@ class DatabaseSetupAdminInitializationTests(TestCase):
             reason='未配置数据库连接',
         )
 
-        response = self.client.post('/setup/database/', {
+        with patch('apps.system.views.database_setup_views.initialize_system_seed_data') as mock_seed_data:
+            response = self.client.post('/setup/database/', {
             'DATABASE_ENGINE': 'sqlite',
             'DATABASE_NAME': 'db.sqlite3',
             'ADMIN_USERNAME': 'bootstrap_admin',
@@ -279,8 +283,8 @@ class DatabaseSetupAdminInitializationTests(TestCase):
             'ADMIN_EMAIL': 'bootstrap@example.com',
             'ADMIN_PASSWORD': 'InitPass123!',
             'ADMIN_PASSWORD_CONFIRM': 'DifferentPass123!',
-        })
-        stream = b''.join(response.streaming_content).decode('utf-8')
+            })
+            stream = b''.join(response.streaming_content).decode('utf-8')
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(get_user_model().objects.filter(username='bootstrap_admin').exists())
@@ -290,6 +294,7 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         mock_save_database_environment.assert_not_called()
         mock_apply_database_config.assert_not_called()
         mock_run_base_migrations.assert_not_called()
+        mock_seed_data.assert_not_called()
 
 
 class DatabaseSetupReadinessCacheTests(SimpleTestCase):
@@ -455,6 +460,36 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
             has_tables=False,
         )
 
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    'DATABASE_ENGINE': 'sqlite',
+                    'AUTO_MIGRATE_ON_STARTUP': 'True',
+                    'DTCALL_SKIP_STARTUP_MIGRATE': '',
+                },
+                clear=False,
+            ),
+            patch('apps.system.database_setup.initialize_system_seed_data') as mock_seed_data,
+        ):
+            initialize_database_on_startup()
+
+        mock_run_base_migrations.assert_called_once()
+        mock_seed_data.assert_called_once_with()
+
+    @patch('apps.system.database_setup.initialize_system_seed_data')
+    @patch('apps.system.database_setup.get_database_state')
+    def test_startup_repairs_missing_seed_data_when_schema_is_complete(
+        self,
+        mock_get_database_state,
+        mock_seed_data,
+    ):
+        from apps.system.database_setup import DatabaseState, initialize_database_on_startup
+
+        mock_get_database_state.return_value = DatabaseState(
+            can_connect=True,
+            has_tables=True,
+        )
         with patch.dict(
             os.environ,
             {
@@ -464,9 +499,9 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
             },
             clear=False,
         ):
-            initialize_database_on_startup()
+            self.assertFalse(initialize_database_on_startup())
 
-        mock_run_base_migrations.assert_called_once()
+        mock_seed_data.assert_called_once_with()
 
     @patch('apps.system.database_setup.call_command')
     @patch('apps.system.database_setup.get_database_state')
