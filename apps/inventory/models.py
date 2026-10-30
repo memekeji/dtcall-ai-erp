@@ -1175,6 +1175,7 @@ class PurchaseOrder(models.Model):
         choices=ORDER_TYPE_CHOICES,
         default='standard',
         verbose_name='订单类型')
+    trade_term = models.CharField(max_length=20, blank=True, verbose_name='贸易条款')
     supplier = models.ForeignKey(
         'contract.Supplier',
         on_delete=models.CASCADE,
@@ -1374,6 +1375,7 @@ class SalesOrder(models.Model):
         choices=ORDER_TYPE_CHOICES,
         default='standard',
         verbose_name='订单类型')
+    trade_term = models.CharField(max_length=20, blank=True, verbose_name='贸易条款')
     customer = models.ForeignKey(
         'customer.Customer',
         on_delete=models.CASCADE,
@@ -1537,6 +1539,292 @@ class SalesOrderItem(models.Model):
 
     def __str__(self):
         return f"{self.sales_order.code} - {self.item.code} - {self.quantity}"
+
+
+class PurchaseFlowRecord(models.Model):
+    """采购订单明细的可追溯流向记录。"""
+    FLOW_TYPE_CHOICES = (
+        ('delivery', '送货'),
+        ('loss_normal', '正常损耗'),
+        ('loss_abnormal', '异常损耗'),
+        ('sample', '样品'),
+        ('return', '退货'),
+    )
+    STATUS_CHOICES = (('open', '进行中'), ('closed', '已完成'))
+
+    purchase_order_item = models.ForeignKey(
+        PurchaseOrderItem, on_delete=models.PROTECT, related_name='flow_records',
+        verbose_name='采购订单明细')
+    flow_id = models.CharField(max_length=64, unique=True, verbose_name='流向ID')
+    flow_type = models.CharField(max_length=20, choices=FLOW_TYPE_CHOICES, verbose_name='流向类型')
+    quantity = models.DecimalField(max_digits=12, decimal_places=4, verbose_name='流向数量')
+    receiver = models.CharField(max_length=255, blank=True, verbose_name='接收方')
+    purpose = models.CharField(max_length=255, blank=True, verbose_name='用途/原因')
+    return_stock_out = models.ForeignKey(
+        StockOut, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='purchase_flow_records', verbose_name='关联退货单')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open', verbose_name='状态')
+    handler = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='handled_purchase_flows', verbose_name='处理人')
+    handled_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_purchase_flow_record'
+        verbose_name = '采购流向记录'
+        verbose_name_plural = verbose_name
+        ordering = ['-create_time']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='purchase_flow_quantity_positive'),
+        ]
+
+
+class CargoAllocation(models.Model):
+    """销售明细与真实入库批次之间的配货关系。"""
+    STATUS_CHOICES = (('active', '有效'), ('released', '已释放'))
+
+    allocation_id = models.CharField(max_length=64, unique=True, verbose_name='配货ID')
+    sales_order_item = models.ForeignKey(
+        SalesOrderItem, on_delete=models.PROTECT, related_name='cargo_allocations',
+        verbose_name='销售订单明细')
+    stock_in_item = models.ForeignKey(
+        StockInItem, on_delete=models.PROTECT, related_name='cargo_allocations',
+        verbose_name='入库批次')
+    quantity = models.DecimalField(max_digits=12, decimal_places=4, verbose_name='配货数量')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', verbose_name='状态')
+    allocated_at = models.DateTimeField(auto_now_add=True, verbose_name='配货时间')
+    released_at = models.DateTimeField(null=True, blank=True, verbose_name='释放时间')
+    note = models.TextField(blank=True, verbose_name='备注')
+
+    class Meta:
+        db_table = 'inventory_cargo_allocation'
+        verbose_name = '订单货物配货'
+        verbose_name_plural = verbose_name
+        ordering = ['-allocated_at']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='cargo_allocation_quantity_positive'),
+        ]
+
+
+class Shipment(models.Model):
+    """运输任务，独立承载运输、清关和单证阶段状态。"""
+    STATUS_CHOICES = (
+        ('planned', '计划中'), ('in_transit', '运输中'), ('arrived', '已到达'),
+        ('released', '已放行'), ('delivered', '已送达'), ('exception', '异常'), ('cancelled', '已取消'),
+    )
+    CUSTOMS_STATUS_CHOICES = (
+        ('not_required', '无需清关'), ('pending', '待清关'), ('cleared', '已清关'), ('exception', '清关异常'),
+    )
+    DOCUMENT_STATUS_CHOICES = (('pending', '待补齐'), ('partial', '部分齐全'), ('complete', '已齐全'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='Shipment编号')
+    sales_order = models.ForeignKey(
+        SalesOrder, on_delete=models.PROTECT, related_name='shipments', verbose_name='销售订单')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='planned', verbose_name='主状态')
+    transport_status = models.CharField(max_length=20, default='pending', verbose_name='运输状态')
+    customs_status = models.CharField(
+        max_length=20, choices=CUSTOMS_STATUS_CHOICES, default='not_required', verbose_name='清关状态')
+    document_status = models.CharField(
+        max_length=20, choices=DOCUMENT_STATUS_CHOICES, default='pending', verbose_name='单证状态')
+    origin = models.CharField(max_length=255, blank=True, verbose_name='起运地')
+    destination = models.CharField(max_length=255, blank=True, verbose_name='目的地')
+    tracking_no = models.CharField(max_length=128, blank=True, verbose_name='运输/提单号')
+    etd = models.DateField(null=True, blank=True, verbose_name='预计离港日')
+    eta = models.DateField(null=True, blank=True, verbose_name='预计到达日')
+    next_action = models.CharField(max_length=255, blank=True, verbose_name='下一步待办')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_shipment'
+        verbose_name = '运输任务'
+        verbose_name_plural = verbose_name
+        ordering = ['-create_time']
+
+
+class ShipmentItem(models.Model):
+    shipment = models.ForeignKey(Shipment, on_delete=models.CASCADE, related_name='items', verbose_name='运输任务')
+    allocation = models.ForeignKey(
+        CargoAllocation, on_delete=models.PROTECT, related_name='shipment_items', verbose_name='配货关系')
+    quantity = models.DecimalField(max_digits=12, decimal_places=4, verbose_name='运输数量')
+
+    class Meta:
+        db_table = 'inventory_shipment_item'
+        verbose_name = '运输任务明细'
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(fields=['shipment', 'allocation'], name='shipment_allocation_unique'),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='shipment_item_quantity_positive'),
+        ]
+
+
+class DeliveryNote(models.Model):
+    """送货单，独立于仓库出库单承载客户签收和开票前置条件。"""
+    STATUS_CHOICES = (
+        ('draft', '草稿'), ('approved', '已审核'), ('delivered', '已送达'),
+        ('exception', '异常'), ('cancelled', '已取消'),
+    )
+    INVOICE_STATUS_CHOICES = (('not_invoiced', '未开票'), ('partial', '部分开票'), ('invoiced', '已开票'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='送货单号')
+    sales_order = models.ForeignKey(
+        SalesOrder, on_delete=models.PROTECT, related_name='delivery_notes', verbose_name='销售订单')
+    customer = models.ForeignKey(
+        'customer.Customer', on_delete=models.PROTECT, related_name='delivery_notes', verbose_name='客户')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    delivery_date = models.DateField(null=True, blank=True, verbose_name='送货日期')
+    total_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='销售金额')
+    total_weight = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='总重量')
+    transport_fee = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='分摊运输费')
+    invoice_status = models.CharField(
+        max_length=20, choices=INVOICE_STATUS_CHOICES, default='not_invoiced', verbose_name='开票状态')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_delivery_note'
+        verbose_name = '送货单'
+        verbose_name_plural = verbose_name
+        ordering = ['-create_time']
+
+
+class DeliveryNoteItem(models.Model):
+    delivery_note = models.ForeignKey(
+        DeliveryNote, on_delete=models.CASCADE, related_name='items', verbose_name='送货单')
+    allocation = models.ForeignKey(
+        CargoAllocation, on_delete=models.PROTECT, related_name='delivery_items', verbose_name='配货关系')
+    quantity = models.DecimalField(max_digits=12, decimal_places=4, verbose_name='送货数量')
+    unit_price = models.DecimalField(max_digits=12, decimal_places=4, default=0, verbose_name='销售单价')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='销售金额')
+    weight = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='重量')
+
+    class Meta:
+        db_table = 'inventory_delivery_note_item'
+        verbose_name = '送货单明细'
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(fields=['delivery_note', 'allocation'], name='delivery_note_allocation_unique'),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='delivery_item_quantity_positive'),
+        ]
+
+
+class TransportFee(models.Model):
+    """运输费用台账；费用必须通过分摊明细进入送货单。"""
+    STATUS_CHOICES = (('draft', '草稿'), ('allocated', '已分摊'), ('confirmed', '已确认'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='费用单号')
+    shipment = models.ForeignKey(
+        Shipment, on_delete=models.PROTECT, null=True, blank=True, related_name='transport_fees', verbose_name='运输任务')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='费用金额')
+    currency = models.CharField(max_length=10, default='CNY', verbose_name='币种')
+    route = models.CharField(max_length=255, blank=True, verbose_name='路线')
+    total_weight = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='计费重量')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
+    source_reference = models.CharField(max_length=255, blank=True, verbose_name='来源凭证')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_transport_fee'
+        verbose_name = '运输费用'
+        verbose_name_plural = verbose_name
+        ordering = ['-create_time']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='transport_fee_amount_positive'),
+        ]
+
+
+class TransportFeeAllocation(models.Model):
+    fee = models.ForeignKey(TransportFee, on_delete=models.PROTECT, related_name='allocations', verbose_name='运输费用')
+    delivery_note = models.ForeignKey(
+        DeliveryNote, on_delete=models.PROTECT, related_name='transport_fee_allocations', verbose_name='送货单')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='分摊金额')
+    weight = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='分摊重量')
+    ratio = models.DecimalField(max_digits=8, decimal_places=6, verbose_name='分摊比例')
+    manual_adjustment = models.BooleanField(default=False, verbose_name='人工调整')
+
+    class Meta:
+        db_table = 'inventory_transport_fee_allocation'
+        verbose_name = '运输费分摊'
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(fields=['fee', 'delivery_note'], name='transport_fee_delivery_unique'),
+            models.CheckConstraint(condition=models.Q(amount__gte=0), name='transport_fee_allocation_nonnegative'),
+        ]
+
+
+class CargoStatusEvent(models.Model):
+    """货物阶段事件；异常和下一步待办不再挤进主状态字段。"""
+    DOMAIN_CHOICES = (
+        ('procurement', '采购'), ('fulfillment', '配货'), ('transport', '运输'),
+        ('customs', '清关'), ('document', '单证'), ('finance', '财务'), ('delivery', '送货'),
+    )
+
+    sales_order = models.ForeignKey(
+        SalesOrder, on_delete=models.PROTECT, related_name='cargo_events', verbose_name='销售订单')
+    sales_order_item = models.ForeignKey(
+        SalesOrderItem, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='cargo_events', verbose_name='销售订单明细')
+    shipment = models.ForeignKey(
+        Shipment, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='status_events', verbose_name='运输任务')
+    delivery_note = models.ForeignKey(
+        DeliveryNote, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='status_events', verbose_name='送货单')
+    domain = models.CharField(max_length=20, choices=DOMAIN_CHOICES, verbose_name='业务阶段')
+    event_type = models.CharField(max_length=64, verbose_name='事件类型')
+    status = models.CharField(max_length=64, verbose_name='阶段状态')
+    occurred_at = models.DateTimeField(auto_now_add=True, verbose_name='发生时间')
+    actor = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='cargo_status_events', verbose_name='操作人')
+    next_action = models.CharField(max_length=255, blank=True, verbose_name='下一步待办')
+    is_exception = models.BooleanField(default=False, verbose_name='是否异常')
+    note = models.TextField(blank=True, verbose_name='说明')
+
+    class Meta:
+        db_table = 'inventory_cargo_status_event'
+        verbose_name = '货物状态事件'
+        verbose_name_plural = verbose_name
+        ordering = ['-occurred_at']
+
+
+class CargoInsuranceTask(models.Model):
+    """采购或销售贸易条款触发的保险待办。"""
+    STATUS_CHOICES = (('pending', '待投保'), ('submitted', '待确认'), ('completed', '已完成'), ('rejected', '已退回'))
+    purchase_order = models.ForeignKey(
+        PurchaseOrder, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='insurance_tasks', verbose_name='采购订单')
+    sales_order = models.ForeignKey(
+        SalesOrder, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='insurance_tasks', verbose_name='销售订单')
+    trade_term = models.CharField(max_length=20, verbose_name='触发条款')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    policy_reference = models.CharField(max_length=255, blank=True, verbose_name='保单号/附件')
+    assignee = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='assigned_cargo_insurance_tasks', verbose_name='负责人')
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完成时间')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_cargo_insurance_task'
+        verbose_name = '货运保险待办'
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(purchase_order__isnull=False) | models.Q(sales_order__isnull=False)),
+                name='insurance_task_has_order',
+            ),
+        ]
 
 
 class InventoryAlert(models.Model):

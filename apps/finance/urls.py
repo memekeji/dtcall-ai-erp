@@ -5,10 +5,12 @@
 
 from django.urls import path
 from . import views, ai_views
+from .fulfillment_reports import DeliveryProfitReportView
 
 app_name = "finance"
 
 urlpatterns = [
+    path('report/delivery-profit/', DeliveryProfitReportView.as_view(), name='delivery_profit_report'),
     # 财务模块首页
     path("", views.FinanceIndexView.as_view(), name="finance_index"),
     # 报销管理 - 新路由

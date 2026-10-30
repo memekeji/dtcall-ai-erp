@@ -37,6 +37,14 @@
                                 </div>
                             </div>
                         </div>
+                        <div class="layui-col-md6">
+                            <div class="layui-form-item">
+                                <label class="layui-form-label">贸易条款</label>
+                                <div class="layui-input-block">
+                                    <input type="text" name="trade_term" id="trade_term" placeholder="如 CIF、FOB、EXW" class="layui-input">
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     
                     <div class="layui-row layui-col-space15">
@@ -102,6 +110,17 @@
                             <button type="button" class="layui-btn layui-btn-sm" id="addItemBtn">
                                 <i class="layui-icon">&#xe654;</i> 添加物料
                             </button>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="layui-elem-field" id="tracePanel" style="display:none;">
+                        <legend>订单货物追踪</legend>
+                        <div class="layui-field-box">
+                            <div id="traceSummary" class="layui-text"></div>
+                            <table class="layui-table" id="traceTable">
+                                <thead><tr><th>采购来源</th><th>批次</th><th>数量</th><th>已送货</th><th>当前阶段</th><th>所在位置</th><th>下一步</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
                         </div>
                     </fieldset>
                     
@@ -253,6 +272,7 @@
                             $('#id').val(data.id);
                             $('#code').val(data.code);
                             $('#order_type').val(data.order_type);
+                            $('#trade_term').val(data.trade_term || '');
                             $('#customer_id').val(data.customer_id);
                             $('#warehouse_id').val(data.warehouse_id || '');
                             $('#order_date').val(data.order_date);
@@ -265,6 +285,7 @@
                             
                             items = data.items || [];
                             renderItems();
+                            renderTrace(data.trace);
                             
                             loadCustomers(data.customer_id);
                             loadWarehouses(data.warehouse_id);
@@ -272,6 +293,18 @@
                         }
                     }
                 });
+            }
+
+            function renderTrace(trace){
+                if(!trace || !trace.cargo || !trace.cargo.length){ return; }
+                $('#tracePanel').show();
+                $('#traceSummary').text('已配货：' + trace.allocated_quantity + '　已送货：' + trace.delivered_quantity + '　待办：' + ((trace.next_actions || []).join('、') || '无'));
+                var html = '';
+                trace.cargo.forEach(function(row){
+                    var next = (row.shipments || []).map(function(s){ return s.next_action; }).filter(Boolean).join('、') || '无';
+                    html += '<tr><td>' + (row.purchase_order_code || '未关联采购单') + '</td><td>' + (row.batch_number || '') + '</td><td>' + row.quantity + '</td><td>' + row.delivered_quantity + '</td><td>' + row.stage + '</td><td>' + (row.location || '') + '</td><td>' + next + '</td></tr>';
+                });
+                $('#traceTable tbody').html(html);
             }
             
             $('#addItemBtn').click(function(){

@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
@@ -16,7 +17,18 @@ from .models import (
     Inventory, StockTransaction, StockIn, StockInItem, StockOut, StockOutItem,
     StockTransfer, StockTransferItem, StockCheck, StockCheckItem, PurchaseOrder, PurchaseOrderItem,
     SalesOrder, SalesOrderItem, InventoryCostAdjustment, InventoryAccountingProfile,
-    InventoryAlert
+    InventoryAlert, Shipment, CargoAllocation,
+    DeliveryNote, TransportFee, CargoInsuranceTask,
+)
+from .fulfillment import (
+    allocate_cargo,
+    allocate_transport_fee,
+    create_delivery_note,
+    create_shipment,
+    get_sales_order_trace,
+    update_shipment,
+    complete_insurance_task,
+    create_purchase_flow,
 )
 from apps.finance.models import ChartOfAccount, LedgerVoucher, LedgerVoucherLine
 from .forms import (
@@ -1642,6 +1654,7 @@ class PurchaseOrderView(InventoryMixin):
             order = PurchaseOrder.objects.create(
                 code=data.get('code') or generate_code('PO'),
                 order_type=data.get('order_type', 'standard'),
+                trade_term=data.get('trade_term', '').strip().upper(),
                 supplier_id=data['supplier_id'],
                 warehouse_id=data.get('warehouse_id') or None,
                 order_date=data.get('order_date') or timezone.now().date(),
@@ -1674,6 +1687,11 @@ class PurchaseOrderView(InventoryMixin):
             order.total_quantity = total_quantity
             order.total_amount = total_amount
             order.save(update_fields=['total_quantity', 'total_amount'])
+            if order.trade_term and order.trade_term != 'CIF':
+                CargoInsuranceTask.objects.create(
+                    purchase_order=order, trade_term=order.trade_term,
+                    assignee=get_request_admin(request),
+                )
             from apps.finance.services import FinanceLinkageService
 
             FinanceLinkageService.ensure_purchase_order_payable(order)
@@ -1684,6 +1702,10 @@ class PurchaseOrderView(InventoryMixin):
     @transaction.atomic
     def check(self, request, pk):
         order = get_object_or_404(PurchaseOrder.objects.select_for_update(), pk=pk)
+        if CargoInsuranceTask.objects.filter(
+            purchase_order=order, status__in=['pending', 'rejected']
+        ).exists():
+            return JsonResponse({'code': 1, 'msg': '采购保险待办未完成，不能继续收货'})
         if order.status not in [1, 2, 3]:
             return JsonResponse({'code': 1, 'msg': '当前采购订单不能继续收货'})
         if not order.warehouse_id:
@@ -1758,6 +1780,7 @@ class SalesOrderView(InventoryMixin):
             'id': so.id,
             'code': so.code,
             'order_type': so.order_type,
+            'trade_term': so.trade_term,
             'order_type_display': so.get_order_type_display(),
             'customer_id': so.customer_id,
             'customer_name': so.customer.name,
@@ -1788,6 +1811,7 @@ class SalesOrderView(InventoryMixin):
                 'id': order.id,
                 'code': order.code,
                 'order_type': order.order_type,
+                'trade_term': order.trade_term,
                 'customer_id': order.customer_id,
                 'warehouse_id': order.warehouse_id,
                 'order_date': order.order_date.isoformat(),
@@ -1816,6 +1840,7 @@ class SalesOrderView(InventoryMixin):
                     'shipped_quantity': float(item.shipped_quantity),
                     'expected_date': item.expected_date.isoformat() if item.expected_date else '',
                 } for item in order.items.select_related('item')],
+                'trace': json.loads(json.dumps(get_sales_order_trace(order), default=str)),
             },
         })
 
@@ -1829,6 +1854,7 @@ class SalesOrderView(InventoryMixin):
             order = SalesOrder.objects.create(
                 code=data.get('code') or generate_code('SO'),
                 order_type=data.get('order_type', 'standard'),
+                trade_term=data.get('trade_term', '').strip().upper(),
                 customer_id=data['customer_id'], warehouse_id=data.get('warehouse_id') or None,
                 contract_id=data.get('contract_id') or None,
                 order_date=data.get('order_date') or timezone.now().date(),
@@ -1860,6 +1886,11 @@ class SalesOrderView(InventoryMixin):
             order.total_quantity = total_quantity
             order.total_amount = total_amount
             order.save(update_fields=['total_quantity', 'total_amount'])
+            if order.trade_term and order.trade_term != 'CIF':
+                CargoInsuranceTask.objects.create(
+                    sales_order=order, trade_term=order.trade_term,
+                    assignee=get_request_admin(request),
+                )
             return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': order.id}})
         except (KeyError, ValueError, TypeError) as exc:
             return JsonResponse({'code': 1, 'msg': str(exc)})
@@ -1867,6 +1898,10 @@ class SalesOrderView(InventoryMixin):
     @transaction.atomic
     def check(self, request, pk):
         order = get_object_or_404(SalesOrder.objects.select_for_update(), pk=pk)
+        if CargoInsuranceTask.objects.filter(
+            sales_order=order, status__in=['pending', 'rejected']
+        ).exists():
+            return JsonResponse({'code': 1, 'msg': '销售保险待办未完成，不能继续发货'})
         if order.status not in [1, 2, 3]:
             return JsonResponse({'code': 1, 'msg': '当前销售订单不能继续发货'})
         if not order.warehouse_id:
@@ -1893,6 +1928,11 @@ class SalesOrderView(InventoryMixin):
             return JsonResponse({'code': 1, 'msg': '销售订单已全部发货'})
 
         for item, quantity, selected in shipment_items:
+            from apps.customer.credit_control import validate_order_credit
+            try:
+                validate_order_credit(order.customer, quantity * item.unit_price)
+            except ValidationError as exc:
+                return JsonResponse({'code': 1, 'msg': str(exc)})
             batch_number = selected.get('batch_number') or item.batch_number
             if not batch_number:
                 return JsonResponse({'code': 1, 'msg': f'物料 {item.item.code} 未指定出库批次'})
@@ -1934,6 +1974,120 @@ class SalesOrderView(InventoryMixin):
             order.save(update_fields=['status', 'checker', 'check_time'])
         return JsonResponse({'code': 0, 'msg': '已生成待审核发货出库单并预占库存', 'data': {'stock_out_id': stock_out.id}})
 
+
+class SalesOrderTraceView(InventoryMixin):
+    def get(self, request, pk):
+        order = get_object_or_404(SalesOrder, pk=pk)
+        trace = get_sales_order_trace(order)
+        return JsonResponse({'code': 0, 'msg': 'success', 'data': json.loads(json.dumps(trace, default=str))})
+
+
+class ShipmentStatusView(InventoryMixin):
+    @transaction.atomic
+    def update(self, request, pk):
+        try:
+            shipment = get_object_or_404(Shipment.objects.select_for_update(), pk=pk)
+            shipment = update_shipment(shipment, get_request_admin(request), **get_request_data(request))
+            return JsonResponse({'code': 0, 'msg': '运输阶段已更新', 'data': {'id': shipment.id}})
+        except (TypeError, ValueError, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+
+class FulfillmentView(InventoryMixin):
+    @transaction.atomic
+    def complete_insurance(self, request, pk):
+        try:
+            task = get_object_or_404(CargoInsuranceTask.objects.select_for_update(), pk=pk)
+            data = get_request_data(request)
+            complete_insurance_task(task, data.get('policy_reference'), get_request_admin(request))
+            return JsonResponse({'code': 0, 'msg': '保险信息已确认', 'data': {'id': task.id}})
+        except (TypeError, ValueError, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_purchase_flow(self, request):
+        try:
+            data = get_request_data(request)
+            line = PurchaseOrderItem.objects.select_for_update().get(pk=data['purchase_order_item_id'])
+            if data.get('return_stock_out_id'):
+                data['return_stock_out'] = StockOut.objects.get(pk=data.pop('return_stock_out_id'))
+            data.pop('purchase_order_item_id')
+            flow = create_purchase_flow(line, handler=get_request_admin(request), **data)
+            return JsonResponse({'code': 0, 'msg': '采购流向已记录', 'data': {'id': flow.id, 'flow_id': flow.flow_id}})
+        except (KeyError, TypeError, ValueError, ValidationError, PurchaseOrderItem.DoesNotExist, StockOut.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_allocation(self, request):
+        try:
+            data = get_request_data(request)
+            allocation = allocate_cargo(
+                SalesOrderItem.objects.select_for_update().get(pk=data['sales_order_item_id']),
+                StockInItem.objects.select_for_update().select_related('stock_in').get(pk=data['stock_in_item_id']),
+                data['quantity'], data.get('note', ''),
+            )
+            return JsonResponse({'code': 0, 'msg': '配货成功', 'data': {'id': allocation.id, 'allocation_id': allocation.allocation_id}})
+        except (KeyError, TypeError, ValueError, ValidationError, SalesOrderItem.DoesNotExist, StockInItem.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_shipment(self, request):
+        try:
+            data = get_request_data(request)
+            items = [
+                (CargoAllocation.objects.select_for_update().get(pk=row['allocation_id']), row['quantity'])
+                for row in data.pop('items', [])
+            ]
+            shipment = create_shipment(
+                SalesOrder.objects.select_for_update().get(pk=data.pop('sales_order_id')),
+                data.pop('code'), items, **data,
+            )
+            return JsonResponse({'code': 0, 'msg': '运输任务已创建', 'data': {'id': shipment.id}})
+        except (KeyError, TypeError, ValueError, ValidationError, SalesOrder.DoesNotExist, CargoAllocation.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_delivery_note(self, request):
+        try:
+            data = get_request_data(request)
+            items = [
+                (CargoAllocation.objects.select_for_update().get(pk=row['allocation_id']), row['quantity'])
+                for row in data.pop('items', [])
+            ]
+            note = create_delivery_note(
+                SalesOrder.objects.select_for_update().get(pk=data.pop('sales_order_id')),
+                data.pop('code'), items, **data,
+            )
+            return JsonResponse({'code': 0, 'msg': '送货单已创建', 'data': {'id': note.id, 'total_amount': str(note.total_amount)}})
+        except (KeyError, TypeError, ValueError, ValidationError, SalesOrder.DoesNotExist, CargoAllocation.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_transport_fee(self, request):
+        try:
+            data = get_request_data(request)
+            fee = TransportFee.objects.create(
+                code=data['code'], amount=data['amount'], currency=data.get('currency', 'CNY'),
+                route=data.get('route', ''), source_reference=data.get('source_reference', ''),
+                remark=data.get('remark', ''),
+                shipment_id=data.get('shipment_id') or None,
+            )
+            note_ids = [int(note_id) for note_id in data.get('delivery_note_ids', [])]
+            if not note_ids or len(note_ids) != len(set(note_ids)):
+                raise ValidationError('送货单不能为空且不能重复')
+            notes = list(DeliveryNote.objects.select_for_update().filter(pk__in=note_ids))
+            if len(notes) != len(note_ids):
+                raise ValidationError('送货单包含重复或不存在的记录')
+            allocations = allocate_transport_fee(fee, notes, data.get('manual_amounts'))
+            return JsonResponse({
+                'code': 0, 'msg': '运输费已按重量分摊',
+                'data': {'id': fee.id, 'allocations': [
+                    {'delivery_note_id': row.delivery_note_id, 'amount': str(row.amount), 'ratio': str(row.ratio)}
+                    for row in allocations
+                ]},
+            })
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
 
 class PurchaseReturnView(InventoryMixin):
     @transaction.atomic

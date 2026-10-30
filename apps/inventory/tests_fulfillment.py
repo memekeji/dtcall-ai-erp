@@ -1,0 +1,227 @@
+from decimal import Decimal
+import json
+
+from django.core.exceptions import ValidationError
+from django.db.models import Sum
+from django.test import RequestFactory, TestCase
+
+from apps.contract.models import Supplier
+from apps.customer.models import Customer
+from apps.inventory.fulfillment import (
+    allocate_cargo,
+    allocate_transport_fee,
+    create_delivery_note,
+    create_purchase_flow,
+    create_shipment,
+    complete_insurance_task,
+    get_sales_order_trace,
+    update_shipment,
+)
+from apps.inventory.models import (
+    CargoAllocation,
+    DeliveryNote,
+    Inventory,
+    InventoryCategory,
+    InventoryItem,
+    PurchaseFlowRecord,
+    PurchaseOrder,
+    SalesOrder,
+    Shipment,
+    StockIn,
+    StockInItem,
+    TransportFee,
+    TransportFeeAllocation,
+    CargoInsuranceTask,
+    Warehouse,
+)
+from apps.inventory.views import FulfillmentView, SalesOrderTraceView, ShipmentStatusView
+from apps.user.models import Admin
+
+
+class FulfillmentTraceTests(TestCase):
+    def setUp(self):
+        self.warehouse = Warehouse.objects.create(name='追踪仓', code='WH-TRACE')
+        category = InventoryCategory.objects.create(name='追踪类', code='CAT-TRACE')
+        self.item = InventoryItem.objects.create(
+            name='追踪物料', code='ITEM-TRACE', category=category, unit='吨', weight=Decimal('2.5')
+        )
+        self.supplier = Supplier.objects.create(name='追踪供应商', code='SUP-TRACE')
+        self.customer = Customer.objects.create(name='追踪客户')
+        self.user = Admin.objects.create_user(username='fulfillment-user', password='test-pass-123')
+        self.factory = RequestFactory()
+        self.purchase = PurchaseOrder.objects.create(
+            code='PO-TRACE', supplier=self.supplier, warehouse=self.warehouse,
+            order_date='2026-10-01', total_quantity=10, total_amount=100,
+        )
+        self.purchase_item = self.purchase.items.create(
+            item=self.item, quantity=10, unit_price=10, amount=100, unit_cost=10,
+        )
+        self.stock_in = StockIn.objects.create(
+            code='IN-TRACE', stock_in_type='purchase', warehouse=self.warehouse,
+            supplier=self.supplier, purchase_order=self.purchase, status=3,
+        )
+        self.stock_in_item = StockInItem.objects.create(
+            stock_in=self.stock_in, item=self.item, purchase_order_item=self.purchase_item,
+            batch_number='BATCH-TRACE', quantity=10, unit_cost=10, amount=100,
+        )
+        Inventory.objects.create(
+            item=self.item, warehouse=self.warehouse, batch_number='BATCH-TRACE',
+            quantity=10, available_quantity=10, unit_cost=10,
+        )
+        self.sales = SalesOrder.objects.create(
+            code='SO-TRACE', customer=self.customer, warehouse=self.warehouse,
+            order_date='2026-10-02', total_quantity=6, total_amount=180,
+        )
+        self.sales_item = self.sales.items.create(
+            item=self.item, quantity=6, unit_price=30, amount=180,
+        )
+
+    def test_purchase_flow_is_unique_and_cannot_exceed_source_quantity(self):
+        flow = create_purchase_flow(
+            self.purchase_item, 'delivery', Decimal('6'), receiver='追踪客户'
+        )
+        self.assertTrue(flow.flow_id)
+        with self.assertRaises(ValidationError):
+            create_purchase_flow(self.purchase_item, 'loss', Decimal('5'))
+        self.assertEqual(PurchaseFlowRecord.objects.count(), 1)
+
+    def test_non_cif_order_requires_completed_insurance_before_allocation(self):
+        self.sales.trade_term = 'FOB'
+        self.sales.save(update_fields=['trade_term'])
+        CargoInsuranceTask.objects.create(sales_order=self.sales, trade_term='FOB', status='pending')
+        with self.assertRaisesRegex(ValidationError, '保险待办未完成'):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+
+    def test_credit_check_uses_only_the_current_allocation_value(self):
+        from apps.customer.models import CustomerCreditProfile
+        CustomerCreditProfile.objects.create(customer=self.customer, credit_limit=Decimal('35'))
+        self.assertEqual(allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1')).quantity, Decimal('1'))
+
+    def test_non_cif_insurance_blocks_delivery_note(self):
+        self.sales.trade_term = 'FOB'
+        self.sales.save(update_fields=['trade_term'])
+        CargoInsuranceTask.objects.create(sales_order=self.sales, trade_term='FOB', status='pending')
+        allocation = CargoAllocation.objects.create(
+            allocation_id='AL-INSURANCE', sales_order_item=self.sales_item,
+            stock_in_item=self.stock_in_item, quantity=Decimal('2'),
+        )
+        with self.assertRaisesRegex(ValidationError, '保险待办未完成'):
+            create_delivery_note(self.sales, 'DN-INSURANCE', [(allocation, Decimal('1'))])
+
+    def test_insurance_completion_requires_a_policy_reference(self):
+        task = CargoInsuranceTask.objects.create(sales_order=self.sales, trade_term='FOB', status='pending')
+        with self.assertRaisesRegex(ValidationError, '必须填写保单号'):
+            complete_insurance_task(task, '')
+        complete_insurance_task(task, 'POLICY-001')
+        task.refresh_from_db()
+        self.assertEqual(task.status, 'completed')
+        self.assertEqual(task.policy_reference, 'POLICY-001')
+
+    def test_allocation_requires_real_source_and_cannot_exceed_stock_batch(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('4'))
+        self.assertEqual(allocation.quantity, Decimal('4'))
+        with self.assertRaises(ValidationError):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('7'))
+        self.assertEqual(CargoAllocation.objects.count(), 1)
+
+    def test_shipment_and_delivery_keep_independent_stage_events(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('4'))
+        shipment = create_shipment(
+            self.sales, code='SHP-TRACE', items=[(allocation, Decimal('4'))],
+            transport_status='in_transit', customs_status='pending', next_action='上传提单'
+        )
+        delivery = create_delivery_note(
+            self.sales, code='DN-TRACE', items=[(allocation, Decimal('4'))]
+        )
+        self.assertEqual(shipment.items.get().quantity, Decimal('4'))
+        self.assertEqual(delivery.items.get().quantity, Decimal('4'))
+        trace = get_sales_order_trace(self.sales)
+        self.assertEqual(trace['allocated_quantity'], Decimal('4'))
+        self.assertEqual(trace['delivered_quantity'], Decimal('4'))
+        self.assertEqual(trace['next_actions'], ['上传提单'])
+        self.assertIn('transport', trace['stages'])
+        self.assertIn('delivery', trace['stages'])
+
+    def test_shipment_stage_changes_are_logged_without_overwriting_other_stages(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('4'))
+        shipment = create_shipment(self.sales, code='SHP-STATE', items=[(allocation, Decimal('4'))])
+        update_shipment(shipment, actor=None, customs_status='cleared', next_action='上传签收单')
+        update_shipment(shipment, actor=None, transport_status='in_transit')
+        shipment.refresh_from_db()
+        self.assertEqual(shipment.customs_status, 'cleared')
+        self.assertEqual(shipment.transport_status, 'in_transit')
+        self.assertEqual(shipment.next_action, '上传签收单')
+        self.assertEqual(shipment.status_events.count(), 3)
+        with self.assertRaises(ValidationError):
+            update_shipment(shipment, actor=None, customs_status='in_transit')
+        with self.assertRaises(ValidationError):
+            update_shipment(shipment, actor=None, status='delivered')
+
+    def test_transport_fee_is_distributed_by_weight_and_reconciles(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('4'))
+        first = create_delivery_note(
+            self.sales, code='DN-TRACE-1', items=[(allocation, Decimal('2'))]
+        )
+        second = create_delivery_note(
+            self.sales, code='DN-TRACE-2', items=[(allocation, Decimal('2'))]
+        )
+        fee = TransportFee.objects.create(code='FEE-TRACE', amount=Decimal('100'))
+        rows = allocate_transport_fee(fee, [first, second])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            TransportFeeAllocation.objects.filter(fee=fee).aggregate(total=Sum('amount'))['total'], Decimal('100.00')
+        )
+        self.assertEqual(rows[0].amount, Decimal('50.00'))
+        self.assertEqual(rows[1].amount, Decimal('50.00'))
+
+    def test_manual_transport_fee_allocation_must_reconcile_and_is_recorded(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('4'))
+        first = create_delivery_note(self.sales, 'DN-MANUAL-1', [(allocation, Decimal('2'))])
+        second = create_delivery_note(self.sales, 'DN-MANUAL-2', [(allocation, Decimal('2'))])
+        fee = TransportFee.objects.create(code='FEE-MANUAL', amount=Decimal('100'))
+        with self.assertRaisesRegex(ValidationError, '必须等于运输费用'):
+            allocate_transport_fee(fee, [first, second], {first.id: '60', second.id: '30'})
+        rows = allocate_transport_fee(fee, [first, second], {first.id: '60', second.id: '40'})
+        self.assertEqual([row.manual_adjustment for row in rows], [True, True])
+        self.assertEqual(sum(row.amount for row in rows), Decimal('100.00'))
+
+    def test_sales_order_trace_endpoint_returns_json(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('2'))
+        create_shipment(self.sales, code='SHP-API', items=[(allocation, Decimal('2'))])
+        request = self.factory.get(f'/inventory/api/sales/{self.sales.id}/trace/')
+        request.user = self.user
+        response = SalesOrderTraceView.as_view({'get': 'get'})(request, pk=self.sales.id)
+        payload = json.loads(response.content)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['data']['cargo'][0]['purchase_order_code'], 'PO-TRACE')
+        self.assertEqual(payload['data']['stages']['transport'], 'pending')
+
+    def test_shipment_status_endpoint_logs_stage_update(self):
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('2'))
+        shipment = create_shipment(self.sales, code='SHP-API-STATE', items=[(allocation, Decimal('2'))])
+        request = self.factory.post(
+            f'/inventory/api/shipment/{shipment.id}/status/',
+            data=json.dumps({'customs_status': 'cleared', 'next_action': '归档报关资料'}),
+            content_type='application/json',
+        )
+        request.user = self.user
+        response = ShipmentStatusView.as_view({'post': 'update'})(request, pk=shipment.id)
+        shipment.refresh_from_db()
+        self.assertEqual(json.loads(response.content)['code'], 0)
+        self.assertEqual(shipment.customs_status, 'cleared')
+        self.assertEqual(shipment.status_events.count(), 2)
+
+    def test_fulfillment_api_creates_allocations_with_source_validation(self):
+        request = self.factory.post(
+            '/inventory/api/fulfillment/allocation/',
+            data=json.dumps({
+                'sales_order_item_id': self.sales_item.id,
+                'stock_in_item_id': self.stock_in_item.id,
+                'quantity': '3',
+            }),
+            content_type='application/json',
+        )
+        request.user = self.user
+        response = FulfillmentView.as_view({'post': 'create_allocation'})(request)
+        self.assertEqual(json.loads(response.content)['code'], 0)
+        self.assertEqual(CargoAllocation.objects.get().quantity, Decimal('3'))

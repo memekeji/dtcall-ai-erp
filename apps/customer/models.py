@@ -1,7 +1,10 @@
+from decimal import Decimal
+
 from django.db import models
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db.models import Sum
 from django.db.models.functions import Coalesce, Length, Trim
 from django.db.models.lookups import GreaterThan
 from apps.user.models import Admin
@@ -552,6 +555,32 @@ class CustomerField(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class CustomerCreditProfile(models.Model):
+    """客户授信额度及启用状态；实际占用由应收账款实时汇总。"""
+    customer = models.OneToOneField(
+        Customer, on_delete=models.CASCADE, related_name='credit_profile', verbose_name='客户')
+    credit_limit = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='授信额度')
+    is_active = models.BooleanField(default=True, verbose_name='启用授信控制')
+    approved_by = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='approved_customer_credits', verbose_name='审批人')
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name='审批时间')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'customer_credit_profile'
+        verbose_name = '客户授信'
+        verbose_name_plural = verbose_name
+
+    def remaining_limit(self):
+        from apps.finance.models import AccountsReceivable
+        used = AccountsReceivable.objects.filter(customer_id=self.customer_id).exclude(
+            status='settled').aggregate(total=Sum('amount') - Sum('received_amount'))
+        return max(Decimal('0'), self.credit_limit - (used['total'] or Decimal('0')))
 
 
 class CustomerCustomFieldValue(models.Model):

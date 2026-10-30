@@ -1,0 +1,80 @@
+from decimal import Decimal
+
+from django.db.models import Sum
+from django.http import JsonResponse
+from django.utils import timezone
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.views import View
+
+from apps.inventory.models import DeliveryNote
+from .models import CostAllocation
+
+
+class DeliveryProfitReportView(LoginRequiredMixin, View):
+    """按送货单汇总已核实的月度毛利和净利润。"""
+
+    def get(self, request):
+        period = (request.GET.get('period') or timezone.now().date().strftime('%Y-%m')).strip()
+        try:
+            report = monthly_delivery_profit(
+                period,
+                customer_id=request.GET.get('customer_id') or None,
+                item_id=request.GET.get('item_id') or None,
+                supplier_id=request.GET.get('supplier_id') or None,
+            )
+        except (TypeError, ValueError):
+            return JsonResponse({'code': 1, 'msg': '统计期间或筛选条件无效'}, status=400)
+        return JsonResponse({'code': 0, 'msg': 'success', 'data': report}, json_dumps_params={'default': str})
+
+
+def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=None):
+    """Return auditable delivery profit; missing source costs are reported, never treated as zero."""
+    queryset = DeliveryNote.objects.filter(
+        status='delivered', delivery_date__year=int(period[:4]), delivery_date__month=int(period[5:7])
+    ).prefetch_related(
+        'items__allocation__stock_in_item__purchase_order_item__purchase_order__supplier',
+        'items__allocation__stock_in_item__item', 'transport_fee_allocations',
+    )
+    if customer_id:
+        queryset = queryset.filter(customer_id=customer_id)
+    sales_amount = Decimal('0')
+    purchase_cost = Decimal('0')
+    transport_fee = Decimal('0')
+    missing_costs = []
+    rows = []
+    for note in queryset:
+        note_sales = Decimal('0')
+        note_cost = Decimal('0')
+        note_weight = Decimal('0')
+        for line in note.items.all():
+            allocation = line.allocation
+            source = allocation.stock_in_item
+            if item_id and source.item_id != int(item_id):
+                continue
+            if supplier_id and source.purchase_order_item and source.purchase_order_item.purchase_order.supplier_id != int(supplier_id):
+                continue
+            note_sales += line.amount
+            note_weight += line.weight
+            if source.unit_cost is None or source.unit_cost <= 0 or not source.purchase_order_item_id:
+                missing_costs.append({'delivery_note': note.code, 'batch': source.batch_number, 'quantity': str(line.quantity)})
+            else:
+                note_cost += line.quantity * source.unit_cost
+        matched_transport = note.transport_fee_allocations.aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        if item_id or supplier_id:
+            matched_transport = (
+                matched_transport * note_weight / note.total_weight
+                if note.total_weight else Decimal('0')
+            )
+        sales_amount += note_sales
+        purchase_cost += note_cost
+        transport_fee += matched_transport
+        rows.append({'delivery_note': note.code, 'sales_amount': note_sales, 'purchase_cost': note_cost, 'transport_fee': matched_transport, 'weight': note_weight})
+    gross_profit = sales_amount - purchase_cost
+    overhead = CostAllocation.objects.filter(period=period, status='allocated').aggregate(total=Sum('total_amount'))['total'] or Decimal('0')
+    return {
+        'period': period, 'sales_amount': sales_amount.quantize(Decimal('0.01')),
+        'purchase_cost': purchase_cost.quantize(Decimal('0.01')), 'gross_profit': gross_profit.quantize(Decimal('0.01')),
+        'transport_fee': transport_fee.quantize(Decimal('0.01')), 'unallocated_cost': overhead.quantize(Decimal('0.01')),
+        'net_profit': (gross_profit - transport_fee - overhead).quantize(Decimal('0.01')),
+        'missing_costs': missing_costs, 'rows': rows,
+    }
