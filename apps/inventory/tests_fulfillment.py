@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Sum
 from django.test import RequestFactory, TestCase
 
-from apps.contract.models import Supplier
+from apps.contract.models import Contract, Supplier
 from apps.customer.models import Customer
 from apps.inventory.fulfillment import (
     allocate_cargo,
@@ -91,6 +91,36 @@ class FulfillmentTraceTests(TestCase):
         CargoInsuranceTask.objects.create(sales_order=self.sales, trade_term='FOB', status='pending')
         with self.assertRaisesRegex(ValidationError, '保险待办未完成'):
             allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+
+    def test_contract_sales_requires_approved_and_countersigned_contract_before_fulfillment(self):
+        self.sales.order_type = 'contract'
+        self.sales.save(update_fields=['order_type'])
+        with self.assertRaisesRegex(ValidationError, '必须关联销售合同'):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+
+        contract = Contract.objects.create(
+            code='CT-FULFILLMENT', name='履约合同', customer='追踪客户',
+            customer_id=self.customer.id, sign_time=1, check_status=1,
+        )
+        self.sales.contract = contract
+        self.sales.save(update_fields=['contract'])
+        with self.assertRaisesRegex(ValidationError, '尚未审批通过'):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+
+        contract.check_status = 2
+        contract.save(update_fields=['check_status'])
+        with self.assertRaisesRegex(ValidationError, '回签日期和回签文件'):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+        with self.assertRaisesRegex(ValidationError, '回签日期和回签文件'):
+            create_shipment(self.sales, code='SHP-UNSIGNED', items=[(CargoAllocation(
+                allocation_id='AL-UNSIGNED', sales_order_item=self.sales_item,
+                stock_in_item=self.stock_in_item, quantity=Decimal('1'),
+            ), Decimal('1'))])
+
+        contract.scan_file = 'contract_scans/signed.pdf'
+        contract.save(update_fields=['scan_file'])
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+        self.assertEqual(allocation.quantity, Decimal('1'))
 
     def test_credit_check_uses_only_the_current_allocation_value(self):
         from apps.customer.models import CustomerCreditProfile

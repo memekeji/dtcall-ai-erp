@@ -37,6 +37,18 @@ def _event(sales_order, domain, event_type, status, **kwargs):
     )
 
 
+def _validate_sales_contract(sales_order):
+    if sales_order.order_type != 'contract':
+        return
+    contract = sales_order.contract
+    if contract is None:
+        raise ValidationError('合同销售订单必须关联销售合同')
+    if contract.check_status != 2:
+        raise ValidationError('销售合同尚未审批通过，不能配货或发货')
+    if not contract.sign_time or not contract.scan_file:
+        raise ValidationError('销售合同回签日期和回签文件未完成，不能配货或发货')
+
+
 @transaction.atomic
 def create_purchase_flow(purchase_order_item, flow_type, quantity, **kwargs):
     try:
@@ -76,6 +88,7 @@ def allocate_cargo(sales_order_item, stock_in_item, quantity, note=''):
         raise ValidationError('配货数量必须大于 0')
     if sales_order_item.item_id != stock_in_item.item_id:
         raise ValidationError('销售物料与入库批次物料不一致')
+    _validate_sales_contract(sales_order_item.sales_order)
     if sales_order_item.sales_order.trade_term.upper() != 'CIF' and CargoInsuranceTask.objects.filter(
         sales_order=sales_order_item.sales_order, status__in=['pending', 'rejected']
     ).exists():
@@ -110,6 +123,7 @@ def allocate_cargo(sales_order_item, stock_in_item, quantity, note=''):
 def create_shipment(sales_order, code, items, **fields):
     if not items:
         raise ValidationError('运输任务至少需要一条配货明细')
+    _validate_sales_contract(sales_order)
     if sales_order.trade_term and sales_order.trade_term.upper() != 'CIF' and CargoInsuranceTask.objects.filter(
         sales_order=sales_order, status__in=['pending', 'rejected']
     ).exists():
@@ -154,6 +168,7 @@ def complete_insurance_task(task, policy_reference, actor=None):
 def create_delivery_note(sales_order, code, items, **fields):
     if not items:
         raise ValidationError('送货单至少需要一条配货明细')
+    _validate_sales_contract(sales_order)
     if sales_order.trade_term and sales_order.trade_term.upper() != 'CIF' and CargoInsuranceTask.objects.filter(
         sales_order=sales_order, status__in=['pending', 'rejected']
     ).exists():
