@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import timedelta
 
 from django.shortcuts import render, get_object_or_404
@@ -2066,8 +2066,14 @@ class FulfillmentView(InventoryMixin):
     def create_transport_fee(self, request):
         try:
             data = get_request_data(request)
+            try:
+                fee_amount = Decimal(str(data['amount']))
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                raise ValidationError('运输费用必须是有效数字')
+            if not fee_amount.is_finite():
+                raise ValidationError('运输费用必须是有效数字')
             fee = TransportFee.objects.create(
-                code=data['code'], amount=data['amount'], currency=data.get('currency', 'CNY'),
+                code=data['code'], amount=fee_amount, currency=data.get('currency', 'CNY'),
                 route=data.get('route', ''), source_reference=data.get('source_reference', ''),
                 remark=data.get('remark', ''),
                 shipment_id=data.get('shipment_id') or None,

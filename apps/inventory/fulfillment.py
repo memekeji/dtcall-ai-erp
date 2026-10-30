@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
@@ -39,8 +39,11 @@ def _event(sales_order, domain, event_type, status, **kwargs):
 
 @transaction.atomic
 def create_purchase_flow(purchase_order_item, flow_type, quantity, **kwargs):
-    quantity = Decimal(str(quantity))
-    if quantity <= 0:
+    try:
+        quantity = Decimal(str(quantity))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError('流向数量必须是有效数字')
+    if not quantity.is_finite() or quantity <= 0:
         raise ValidationError('流向数量必须大于 0')
     if flow_type not in dict(PurchaseFlowRecord.FLOW_TYPE_CHOICES):
         raise ValidationError('不支持的采购流向类型')
@@ -65,8 +68,11 @@ def create_purchase_flow(purchase_order_item, flow_type, quantity, **kwargs):
 
 @transaction.atomic
 def allocate_cargo(sales_order_item, stock_in_item, quantity, note=''):
-    quantity = Decimal(str(quantity))
-    if quantity <= 0:
+    try:
+        quantity = Decimal(str(quantity))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError('配货数量必须是有效数字')
+    if not quantity.is_finite() or quantity <= 0:
         raise ValidationError('配货数量必须大于 0')
     if sales_order_item.item_id != stock_in_item.item_id:
         raise ValidationError('销售物料与入库批次物料不一致')
@@ -110,7 +116,12 @@ def create_shipment(sales_order, code, items, **fields):
         raise ValidationError('保险待办未完成，不能创建运输任务')
     shipment = Shipment.objects.create(sales_order=sales_order, code=code, **fields)
     for allocation, quantity in items:
-        quantity = Decimal(str(quantity))
+        try:
+            quantity = Decimal(str(quantity))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationError('运输数量必须是有效数字')
+        if not quantity.is_finite() or quantity <= 0:
+            raise ValidationError('运输数量必须大于 0')
         if allocation.sales_order_item.sales_order_id != sales_order.id:
             raise ValidationError('运输任务明细与销售订单不一致')
         shipped = _sum(allocation.shipment_items.all(), 'quantity')
@@ -153,7 +164,12 @@ def create_delivery_note(sales_order, code, items, **fields):
     total_amount = Decimal('0')
     total_weight = Decimal('0')
     for allocation, quantity in items:
-        quantity = Decimal(str(quantity))
+        try:
+            quantity = Decimal(str(quantity))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationError('送货数量必须是有效数字')
+        if not quantity.is_finite() or quantity <= 0:
+            raise ValidationError('送货数量必须大于 0')
         if allocation.sales_order_item.sales_order_id != sales_order.id:
             raise ValidationError('送货单明细与销售订单不一致')
         delivered = _sum(allocation.delivery_items.all(), 'quantity')
@@ -176,7 +192,7 @@ def create_delivery_note(sales_order, code, items, **fields):
 
 @transaction.atomic
 def allocate_transport_fee(fee, delivery_notes, manual_amounts=None):
-    if fee.amount <= 0:
+    if not fee.amount.is_finite() or fee.amount <= 0:
         raise ValidationError('运输费用必须大于 0')
     if fee.allocations.exists():
         raise ValidationError('运输费用已经分摊，不能重复分摊')
@@ -188,15 +204,20 @@ def allocate_transport_fee(fee, delivery_notes, manual_amounts=None):
     if total_weight <= 0:
         raise ValidationError('送货单缺少有效重量，无法按重量分摊运输费')
     fee.total_weight = total_weight
-    manual_amounts = {
-        int(note_id): Decimal(str(amount)).quantize(MONEY_QUANTUM)
-        for note_id, amount in (manual_amounts or {}).items()
-    }
+    if manual_amounts is not None and not isinstance(manual_amounts, dict):
+        raise ValidationError('人工分摊必须使用送货单ID到金额的对象')
+    try:
+        manual_amounts = {
+            int(note_id): Decimal(str(amount)).quantize(MONEY_QUANTUM)
+            for note_id, amount in (manual_amounts or {}).items()
+        }
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError('人工分摊金额必须是有效数字')
     if manual_amounts:
         note_ids = {note.id for note, _ in weights}
         if set(manual_amounts) != note_ids:
             raise ValidationError('人工分摊必须覆盖全部送货单且不能包含其他送货单')
-        if any(amount < 0 for amount in manual_amounts.values()):
+        if any(not amount.is_finite() or amount < 0 for amount in manual_amounts.values()):
             raise ValidationError('人工分摊金额不能为负数')
         if sum(manual_amounts.values(), Decimal('0')) != fee.amount.quantize(MONEY_QUANTUM):
             raise ValidationError('人工分摊金额合计必须等于运输费用')
@@ -236,7 +257,7 @@ def update_shipment(shipment, actor, **changes):
     for field, value in changes.items():
         if field in choices and value not in choices[field]:
             raise ValidationError(f'{field} 状态值无效')
-        if field == 'transport_status' and not value.strip():
+        if field == 'transport_status' and (not isinstance(value, str) or not value.strip()):
             raise ValidationError('运输状态不能为空')
     if 'status' in changes:
         allowed_transitions = {

@@ -179,6 +179,8 @@ class FulfillmentTraceTests(TestCase):
         first = create_delivery_note(self.sales, 'DN-MANUAL-1', [(allocation, Decimal('2'))])
         second = create_delivery_note(self.sales, 'DN-MANUAL-2', [(allocation, Decimal('2'))])
         fee = TransportFee.objects.create(code='FEE-MANUAL', amount=Decimal('100'))
+        with self.assertRaisesRegex(ValidationError, '必须使用送货单ID到金额的对象'):
+            allocate_transport_fee(fee, [first, second], ['60', '40'])
         with self.assertRaisesRegex(ValidationError, '必须等于运输费用'):
             allocate_transport_fee(fee, [first, second], {first.id: '60', second.id: '30'})
         rows = allocate_transport_fee(fee, [first, second], {first.id: '60', second.id: '40'})
