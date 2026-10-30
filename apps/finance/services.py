@@ -119,6 +119,115 @@ def _normalize_datetime(value):
     return normalize_datetime_value(value)
 
 
+def process_finance_due_reminders(*, as_of=None, limit=100, remind_before_days=7):
+    """Send one idempotent in-app notice when an open balance enters its due window."""
+    from django.contrib.auth import get_user_model
+    from apps.message.models import Message
+    from apps.message.services import MessageService
+    from apps.customer.models import Customer
+    from apps.contract.models import Purchase
+    from apps.inventory.models import PurchaseOrder
+
+    as_of = as_of or timezone.localdate()
+    User = get_user_model()
+    result = {"attempted": 0, "notified": 0, "skipped": 0}
+    targets = (
+        ("receivable", AccountsReceivable, "received_amount"),
+        ("payable", AccountsPayable, "paid_amount"),
+    )
+
+    for kind, model, paid_field in targets:
+        excluded = ("settled", "bad_debt") if kind == "receivable" else ("settled",)
+        records = model.objects.filter(
+            due_date__isnull=False,
+            due_date__lte=as_of + timedelta(days=remind_before_days),
+        ).exclude(status__in=excluded).order_by("due_date", "id")[:max(0, limit)]
+        for record in records:
+            with transaction.atomic():
+                account = model.objects.select_for_update().filter(pk=record.pk).first()
+                if not account or account.due_date is None:
+                    result["skipped"] += 1
+                    continue
+                outstanding = max(Decimal("0"), account.amount - getattr(account, paid_field))
+                if outstanding <= 0:
+                    result["skipped"] += 1
+                    continue
+
+                stage = "overdue" if account.due_date < as_of else "upcoming"
+                related_type = f"finance_{kind}_{stage}_{account.due_date.isoformat()}"
+                if Message.objects.filter(
+                    related_object_type=related_type, related_object_id=account.pk
+                ).exists():
+                    result["skipped"] += 1
+                    continue
+
+                recipient_ids = set()
+                if kind == "receivable":
+                    customer = Customer.objects.filter(pk=account.customer_id).first()
+                    if customer:
+                        recipient_ids.update(
+                            value for value in (customer.principal_id, customer.belong_uid) if value
+                        )
+                    permission = "finance.view_accountsreceivable"
+                    route = "/finance/advanced/receivable/aging/"
+                else:
+                    if account.purchase_order_id:
+                        purchase_order = PurchaseOrder.objects.filter(
+                            pk=account.purchase_order_id
+                        ).only("creator_id").first()
+                        if purchase_order and purchase_order.creator_id:
+                            recipient_ids.add(purchase_order.creator_id)
+                    if account.purchase_contract_id:
+                        purchase_contract = Purchase.objects.filter(
+                            pk=account.purchase_contract_id
+                        ).only("admin_id").first()
+                        if purchase_contract and purchase_contract.admin_id:
+                            recipient_ids.add(purchase_contract.admin_id)
+                    permission = "finance.view_accountspayable"
+                    route = "/finance/advanced/payable/"
+
+                recipient_ids = set(
+                    User.objects.filter(id__in=recipient_ids, status=1).values_list(
+                        "id", flat=True
+                    )
+                )
+                for user in User.objects.filter(status=1).only("id").iterator():
+                    if user.has_perm(permission):
+                        recipient_ids.add(user.pk)
+                if not recipient_ids:
+                    result["skipped"] += 1
+                    continue
+
+                overdue_days = max((as_of - account.due_date).days, 0)
+                label = "应收款" if kind == "receivable" else "应付款"
+                title = (
+                    f"{label}已逾期：{account.code or account.pk}"
+                    if stage == "overdue"
+                    else f"{label}即将到期：{account.code or account.pk}"
+                )
+                content = (
+                    f"{account.code or account.pk} 尚有 {outstanding:.2f} 未结清，"
+                    f"到期日 {account.due_date:%Y-%m-%d}。"
+                    + (f"已逾期 {overdue_days} 天，请及时处理。" if stage == "overdue" else "请按期跟进。")
+                )
+                result["attempted"] += 1
+                message = MessageService.send_notification(
+                    title=title,
+                    content=content,
+                    category_code="task",
+                    user_ids=sorted(recipient_ids),
+                    priority=3 if stage == "overdue" else 2,
+                    related_object_type=related_type,
+                    related_object_id=account.pk,
+                    action_url=route,
+                )
+                if message is None:
+                    result["skipped"] += 1
+                else:
+                    result["notified"] += 1
+    return result
+
+
 class FinanceLinkageService:
     """财务与业务模块联动服务。"""
 

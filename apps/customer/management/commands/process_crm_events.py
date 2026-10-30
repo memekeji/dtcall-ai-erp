@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand
 
 from apps.customer.crm.automation import process_pending_events
 from apps.customer.crm.customer_success import process_order_expiry_reminders
+from apps.finance.services import process_finance_due_reminders
 
 
 class Command(BaseCommand):
@@ -34,6 +35,7 @@ class Command(BaseCommand):
             now = time.monotonic()
             if not options['dry_run'] and now >= next_reminder_check:
                 payload['order_reminders'] = process_order_expiry_reminders(limit=options['limit'])
+                payload['finance_reminders'] = process_finance_due_reminders(limit=options['limit'])
                 next_reminder_check = now + max(60.0, options['reminder_interval'])
             self.stdout.write(json.dumps(payload, ensure_ascii=False))
             if options['once'] or options['dry_run']:

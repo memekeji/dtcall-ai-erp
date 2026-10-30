@@ -621,6 +621,20 @@ class CRMAutomationExecutionContractTests(TestCase):
         self.assertTrue(kwargs['retry_failed'])
         self.assertTrue(kwargs['dry_run'])
 
+    def test_management_command_scans_finance_due_reminders_with_order_reminders(self):
+        with (
+            patch('apps.customer.management.commands.process_crm_events.process_pending_events') as process,
+            patch('apps.customer.management.commands.process_crm_events.process_order_expiry_reminders') as order_reminders,
+            patch('apps.customer.management.commands.process_crm_events.process_finance_due_reminders') as finance_reminders,
+        ):
+            process.return_value.as_dict.return_value = {'completed': 0}
+            order_reminders.return_value = {'notified': 0}
+            finance_reminders.return_value = {'notified': 0}
+            call_command('process_crm_events', '--once', '--limit', '9', verbosity=0)
+
+        order_reminders.assert_called_once_with(limit=9)
+        finance_reminders.assert_called_once_with(limit=9)
+
 
 @skipUnless(connection.vendor == 'postgresql', '需要PostgreSQL行锁语义')
 class CRMAutomationPostgreSQLConcurrencyTests(TransactionTestCase):

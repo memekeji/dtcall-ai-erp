@@ -34,8 +34,10 @@ from apps.finance.services import (
     FinanceLinkageService,
     IncomeService,
     PaymentService,
+    process_finance_due_reminders,
 )
 from apps.finance.views import build_receivable_aging_context
+from apps.message.models import Message, MessageUserRelation
 from apps.disk.models import DiskFile
 from apps.user.models import Admin, SystemConfiguration
 
@@ -444,6 +446,111 @@ class ReceivableAgingReportTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["code"], 1)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class FinanceDueReminderTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_superuser(
+            username="finance-due-reminder-user",
+            email="finance-due-reminder@example.com",
+            password="password123",
+        )
+
+    def test_due_receivable_and_payable_notify_their_responsible_users_once_per_stage(self):
+        customer_owner = Admin.objects.create_user(
+            username="finance-due-customer-owner", password="password123", status=1,
+        )
+        purchase_owner = Admin.objects.create_user(
+            username="finance-due-purchase-owner", password="password123", status=1,
+        )
+        customer = Customer.objects.create(
+            name="到期提醒客户", principal=customer_owner, belong_uid=customer_owner.id,
+            admin_id=self.user.id, delete_time=0,
+        )
+        supplier = Supplier.objects.create(
+            name="到期提醒供应商", code="SUP-DUE-001",
+            contact_person="联系人", contact_phone="13800000000",
+        )
+        purchase_order = PurchaseOrder.objects.create(
+            code="PO-DUE-001", supplier=supplier, creator=purchase_owner,
+            order_date=date(2026, 10, 1),
+        )
+        receivable = AccountsReceivable.objects.create(
+            code="AR-DUE-001", customer_id=customer.id, amount=Decimal("100.00"),
+            received_amount=Decimal("25.00"), due_date=date(2026, 11, 2),
+        )
+        payable = AccountsPayable.objects.create(
+            code="AP-DUE-001", supplier_id=supplier.id,
+            purchase_order_id=purchase_order.id, amount=Decimal("80.00"),
+            paid_amount=Decimal("10.00"), due_date=date(2026, 11, 2),
+        )
+
+        upcoming = process_finance_due_reminders(as_of=date(2026, 10, 30))
+        process_finance_due_reminders(as_of=date(2026, 10, 30))
+        overdue = process_finance_due_reminders(as_of=date(2026, 11, 5))
+
+        self.assertEqual(upcoming["notified"], 2)
+        self.assertEqual(overdue["notified"], 2)
+        self.assertEqual(Message.objects.count(), 4)
+        self.assertTrue(
+            MessageUserRelation.objects.filter(
+                user=customer_owner,
+                message__related_object_id=receivable.id,
+                message__title__startswith="应收款即将到期",
+            ).exists()
+        )
+        self.assertTrue(
+            MessageUserRelation.objects.filter(
+                user=purchase_owner,
+                message__related_object_id=payable.id,
+                message__title__startswith="应付款即将到期",
+            ).exists()
+        )
+        payable_notice = Message.objects.get(
+            related_object_type__startswith="finance_payable_upcoming",
+            related_object_id=payable.id,
+        )
+        self.assertEqual(payable_notice.priority, 2)
+        overdue_notice = Message.objects.get(
+            related_object_type="finance_receivable_overdue_2026-11-02",
+            related_object_id=receivable.id,
+        )
+        self.assertEqual(overdue_notice.priority, 3)
+        self.assertIn("逾期 3 天", overdue_notice.content)
+
+    def test_settled_and_fully_paid_accounts_are_not_notified(self):
+        AccountsReceivable.objects.create(
+            code="AR-DUE-SETTLED", customer_id=0, amount=Decimal("100.00"),
+            received_amount=Decimal("0.00"), due_date=date(2026, 10, 30),
+            status="settled",
+        )
+        AccountsPayable.objects.create(
+            code="AP-DUE-PAID", supplier_id=0, amount=Decimal("100.00"),
+            paid_amount=Decimal("100.00"), due_date=date(2026, 10, 30),
+        )
+
+        result = process_finance_due_reminders(as_of=date(2026, 10, 30))
+
+        self.assertEqual(result["notified"], 0)
+        self.assertEqual(Message.objects.count(), 0)
+
+    def test_open_account_without_active_recipient_is_skipped(self):
+        self.user.status = 0
+        self.user.save(update_fields=["status"])
+        customer = Customer.objects.create(
+            name="停用负责人客户", principal=self.user, belong_uid=self.user.id,
+            admin_id=self.user.id, delete_time=0,
+        )
+        AccountsReceivable.objects.create(
+            code="AR-DUE-NORECIPIENT", customer_id=customer.id,
+            amount=Decimal("100.00"), due_date=date(2026, 10, 30),
+        )
+
+        result = process_finance_due_reminders(as_of=date(2026, 10, 30))
+
+        self.assertEqual(result["notified"], 0)
+        self.assertEqual(Message.objects.count(), 0)
 
 
 class FinanceInvoiceFormTests(TestCase):
