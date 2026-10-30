@@ -601,6 +601,27 @@ class InfrastructureContractTests(SimpleTestCase):
 
 
 class DatabaseConfigurationTests(SimpleTestCase):
+    def test_missing_secret_key_is_generated_and_persisted_for_first_startup(self):
+        from tempfile import TemporaryDirectory
+        from dtcall import settings as dtcall_settings
+
+        with TemporaryDirectory() as directory:
+            env_path = Path(directory) / '.env'
+            env_path.write_text('DEBUG=False\nDJANGO_SECRET_KEY=\n', encoding='utf-8')
+
+            with patch.dict(os.environ, {'DJANGO_SECRET_KEY': ''}, clear=False):
+                generated = dtcall_settings._ensure_secret_key(env_path)
+                self.assertGreaterEqual(len(generated), 32)
+                self.assertEqual(os.environ['DJANGO_SECRET_KEY'], generated)
+                self.assertIn(
+                    f'DJANGO_SECRET_KEY={generated}',
+                    env_path.read_text(encoding='utf-8'),
+                )
+
+                os.environ['DJANGO_SECRET_KEY'] = ''
+                second = dtcall_settings._ensure_secret_key(env_path)
+                self.assertEqual(second, generated)
+
     def test_env_file_parser_accepts_shell_export_assignment(self):
         from dtcall import settings as dtcall_settings
 

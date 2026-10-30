@@ -13,11 +13,14 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 import socket
 import sys
+import tempfile
+import threading
 from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlparse, urlunparse
 
 from django.core.exceptions import ImproperlyConfigured
+from django.core.management.utils import get_random_secret_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -103,6 +106,63 @@ def _resolve_secret_key(value):
     return secret_key
 
 
+_secret_key_lock = threading.Lock()
+
+
+def _ensure_secret_key(env_path=None):
+    secret_key = os.environ.get('DJANGO_SECRET_KEY', '').strip()
+    if secret_key:
+        return secret_key
+
+    env_path = Path(env_path or BASE_DIR / '.env')
+    lock_path = env_path.with_name(f'{env_path.name}.lock')
+    with _secret_key_lock, lock_path.open('a+', encoding='utf-8') as lock_file:
+        try:
+            import fcntl
+        except ImportError:
+            fcntl = None
+        if fcntl:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            existing = env_path.read_text(encoding='utf-8') if env_path.exists() else ''
+            for line in existing.splitlines():
+                assignment = _parse_env_assignment(line)
+                if assignment and assignment[0] == 'DJANGO_SECRET_KEY' and assignment[1]:
+                    secret_key = assignment[1].strip().strip('"').strip("'")
+                    os.environ['DJANGO_SECRET_KEY'] = secret_key
+                    return secret_key
+
+            secret_key = get_random_secret_key()
+            lines = existing.splitlines()
+            updated = []
+            replaced = False
+            for line in lines:
+                assignment = _parse_env_assignment(line)
+                if assignment and assignment[0] == 'DJANGO_SECRET_KEY':
+                    if not replaced:
+                        updated.append(f'DJANGO_SECRET_KEY={secret_key}')
+                        replaced = True
+                else:
+                    updated.append(line)
+            if not replaced:
+                updated.append(f'DJANGO_SECRET_KEY={secret_key}')
+
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', newline='\n',
+                dir=env_path.parent, delete=False,
+            ) as temporary:
+                temporary.write('\n'.join(updated) + '\n')
+                temporary_path = Path(temporary.name)
+            temporary_path.chmod(0o600)
+            os.replace(temporary_path, env_path)
+            os.environ['DJANGO_SECRET_KEY'] = secret_key
+            return secret_key
+        finally:
+            if fcntl:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -111,7 +171,7 @@ DEBUG = _env_bool('DEBUG', False)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # 使用环境变量存储 SECRET_KEY，生产环境必须设置此环境变量
-SECRET_KEY = _resolve_secret_key(os.environ.get('DJANGO_SECRET_KEY'))
+SECRET_KEY = _resolve_secret_key(_ensure_secret_key())
 
 # 域名和网络配置
 # 允许访问的主机名/IP列表

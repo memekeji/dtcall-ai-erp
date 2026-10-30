@@ -1,4 +1,5 @@
 import os
+import logging
 import time
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
@@ -13,6 +14,8 @@ from django.core.management import call_command
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.utils import load_backend
 from django.db.migrations.executor import MigrationExecutor
+
+logger = logging.getLogger(__name__)
 
 SETUP_PATH = '/setup/database/'
 BASE_DIR = Path(settings.BASE_DIR)
@@ -270,6 +273,45 @@ def run_base_migrations():
         _repair_schema_gaps()
     _clear_state_cache()
     return get_database_state(force=True)
+
+
+def initialize_database_on_startup():
+    """Apply migrations once before Gunicorn/ASGI starts serving requests."""
+    if os.environ.get('AUTO_MIGRATE_ON_STARTUP', 'True').strip().lower() not in (
+        '1', 'true', 'yes', 'on'
+    ):
+        return False
+    if os.environ.get('DTCALL_SKIP_STARTUP_MIGRATE', '').strip() == '1':
+        return False
+    if not has_explicit_database_config():
+        return False
+
+    fcntl = None
+    try:
+        lock_path = BASE_DIR / 'runtime' / 'startup-migration.lock'
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open('a+', encoding='utf-8') as lock_file:
+            try:
+                import fcntl as _fcntl
+                fcntl = _fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            except ImportError:
+                pass
+            try:
+                state = get_database_state(force=True)
+                if not state.needs_setup:
+                    return False
+                run_base_migrations()
+                return True
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        logger.warning(
+            '启动时数据库迁移未完成，继续启动以便初始化页面处理数据库配置。',
+            exc_info=True,
+        )
+        return False
 
 
 def current_form_values():

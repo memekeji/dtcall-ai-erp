@@ -1,3 +1,4 @@
+import os
 import time
 import json
 import tempfile
@@ -426,6 +427,36 @@ class DatabaseSetupConfigValidationTests(SimpleTestCase):
 
 
 class DatabaseSetupMigrationOutputTests(SimpleTestCase):
+    @patch('apps.system.database_setup.run_base_migrations')
+    @patch('apps.system.database_setup.get_database_state')
+    def test_startup_migrates_configured_incomplete_database(
+        self,
+        mock_get_database_state,
+        mock_run_base_migrations,
+    ):
+        from apps.system.database_setup import (
+            DatabaseState,
+            initialize_database_on_startup,
+        )
+
+        mock_get_database_state.return_value = DatabaseState(
+            can_connect=True,
+            has_tables=False,
+        )
+
+        with patch.dict(
+            os.environ,
+            {
+                'DATABASE_ENGINE': 'sqlite',
+                'AUTO_MIGRATE_ON_STARTUP': 'True',
+                'DTCALL_SKIP_STARTUP_MIGRATE': '',
+            },
+            clear=False,
+        ):
+            initialize_database_on_startup()
+
+        mock_run_base_migrations.assert_called_once()
+
     @patch('apps.system.database_setup.call_command')
     @patch('apps.system.database_setup.get_database_state')
     def test_complete_schema_skips_database_migrations(
