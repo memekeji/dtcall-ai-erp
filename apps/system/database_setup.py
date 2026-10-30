@@ -73,6 +73,28 @@ class DatabaseState:
         return self.is_schema_complete
 
 
+class _MigrationProgressOutput(StringIO):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+        self.pending = ''
+
+    def write(self, value):
+        written = super().write(value)
+        self.pending += value
+        while '\n' in self.pending:
+            line, self.pending = self.pending.split('\n', 1)
+            if line.strip():
+                self.callback(line.strip())
+        return written
+
+    def flush(self):
+        if self.pending.strip():
+            self.callback(self.pending.strip())
+            self.pending = ''
+        super().flush()
+
+
 def resolve_database_engine(value):
     engine = (value or '').strip()
     if not engine:
@@ -243,19 +265,23 @@ def apply_database_config(config):
     _clear_state_cache()
 
 
-def run_base_migrations():
+def run_base_migrations(progress_callback=None):
     state = get_database_state(force=True)
     if state.is_schema_complete:
         return state
 
-    output = StringIO()
+    output = (
+        _MigrationProgressOutput(progress_callback)
+        if progress_callback else StringIO()
+    )
     try:
         with redirect_stdout(output), redirect_stderr(output):
             call_command(
                 'migrate',
                 interactive=False,
                 run_syncdb=True,
-                verbosity=0,
+                fake_initial=True,
+                verbosity=1 if progress_callback else 0,
                 stdout=output,
                 stderr=output,
             )
@@ -545,7 +571,24 @@ def _repair_schema_gaps():
                 for table_name in connection.introspection.table_names()
             }
             if model._meta.db_table.lower() not in table_names:
-                schema_editor.create_model(model)
+                many_to_many = model._meta.local_many_to_many
+                existing_auto_created_tables = {
+                    field.remote_field.through._meta.db_table.lower()
+                    for field in many_to_many
+                    if field.remote_field.through._meta.auto_created
+                    and field.remote_field.through._meta.db_table.lower() in table_names
+                }
+                if existing_auto_created_tables:
+                    model._meta.local_many_to_many = [
+                        field for field in many_to_many
+                        if field.remote_field.through._meta.db_table.lower()
+                        not in existing_auto_created_tables
+                    ]
+                try:
+                    schema_editor.create_model(model)
+                finally:
+                    if existing_auto_created_tables:
+                        model._meta.local_many_to_many = many_to_many
 
         for model in models_by_table.values():
             table_names = {

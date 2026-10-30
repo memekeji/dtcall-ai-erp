@@ -119,6 +119,137 @@
             line-height: 1.5;
         }
 
+        [hidden] {
+            display: none !important;
+        }
+
+        .setup-progress {
+            display: grid;
+            grid-template-columns: 190px minmax(0, 1fr);
+            gap: 24px;
+            align-items: center;
+            margin: 0 0 24px;
+            padding: 22px;
+            border: 1px solid #cce4f5;
+            border-radius: 8px;
+            background: linear-gradient(135deg, #f5fbff, #f7fffd);
+        }
+
+        .water-ring {
+            position: relative;
+            width: 164px;
+            aspect-ratio: 1;
+            overflow: hidden;
+            border: 6px solid #e0f2fe;
+            border-radius: 50%;
+            background: #f0f9ff;
+            box-shadow: 0 8px 22px rgba(2, 132, 199, .12), inset 0 0 0 1px #bae6fd;
+        }
+
+        .water-fill {
+            position: absolute;
+            right: -20%;
+            bottom: 0;
+            left: -20%;
+            height: 0;
+            border-radius: 44% 56% 0 0 / 12% 16% 0 0;
+            background: linear-gradient(180deg, #22c1c3 0%, #1687df 100%);
+            transition: height .7s ease;
+        }
+
+        .water-fill::before {
+            position: absolute;
+            top: -11px;
+            left: -10%;
+            width: 120%;
+            height: 22px;
+            border-radius: 44%;
+            background: rgba(80, 220, 210, .72);
+            content: "";
+            animation: water-wave 3s linear infinite;
+        }
+
+        .water-ring.is-complete .water-fill::before {
+            animation: none;
+        }
+
+        .water-reading {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #075985;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .water-reading strong {
+            font-size: 30px;
+            line-height: 1.15;
+        }
+
+        .water-reading span {
+            margin-top: 5px;
+            font-size: 12px;
+        }
+
+        .progress-content {
+            min-width: 0;
+        }
+
+        .progress-content h2 {
+            margin: 0 0 6px;
+            color: #0f3b57;
+            font-size: 17px;
+        }
+
+        .progress-status {
+            min-height: 22px;
+            margin: 0 0 13px;
+            color: #456579;
+            font-size: 13px;
+        }
+
+        .progress-track {
+            height: 8px;
+            overflow: hidden;
+            border-radius: 99px;
+            background: #dcebf3;
+        }
+
+        .progress-track span {
+            display: block;
+            width: 0;
+            height: 100%;
+            border-radius: inherit;
+            background: linear-gradient(90deg, #1687df, #18b8a5);
+            transition: width .5s ease;
+        }
+
+        .progress-log {
+            max-height: 180px;
+            margin: 13px 0 0;
+            padding: 0 8px 0 22px;
+            overflow: auto;
+            color: #567181;
+            font: 12px/1.65 Consolas, "Microsoft YaHei", monospace;
+        }
+
+        .progress-log li {
+            padding: 1px 0;
+            overflow-wrap: anywhere;
+        }
+
+        .progress-log li.is-error {
+            color: #b42318;
+        }
+
+        @keyframes water-wave {
+            from { transform: translateX(-12%) rotate(0); }
+            to { transform: translateX(12%) rotate(360deg); }
+        }
+
         @media (max-width: 760px) {
             .setup-grid {
                 grid-template-columns: 1fr;
@@ -138,6 +269,30 @@
             .setup-body,
             .setup-header {
                 padding: 20px;
+            }
+
+            .setup-progress {
+                grid-template-columns: 1fr;
+                justify-items: center;
+                gap: 16px;
+                padding: 18px;
+            }
+
+            .water-ring {
+                width: 138px;
+            }
+
+            .progress-content {
+                width: 100%;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                scroll-behavior: auto !important;
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
             }
         }
     </style>
@@ -170,6 +325,19 @@
                 {% for error in errors %}
                     <div class="status-line status-error">{{ error }}</div>
                 {% endfor %}
+
+                <section class="setup-progress" id="setupProgress" aria-live="polite" hidden>
+                    <div class="water-ring" id="waterRing" role="progressbar" aria-label="数据库初始化进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                        <div class="water-fill" id="waterFill"></div>
+                        <div class="water-reading"><strong id="progressPercent">0%</strong><span>初始化进度</span></div>
+                    </div>
+                    <div class="progress-content">
+                        <h2>正在初始化数据库</h2>
+                        <p class="progress-status" id="progressStatus">准备开始...</p>
+                        <div class="progress-track" aria-hidden="true"><span id="progressTrack"></span></div>
+                        <ol class="progress-log" id="progressLog"></ol>
+                    </div>
+                </section>
 
                 <form class="layui-form" method="post" action="/setup/database/">
                     <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
@@ -279,6 +447,92 @@
 
     <script src="/static/layui/layui.js"></script>
     <script>
+        var setupForm = document.querySelector('.layui-form');
+        var progressPanel = document.getElementById('setupProgress');
+        var progressLog = document.getElementById('progressLog');
+        var progressStatus = document.getElementById('progressStatus');
+        var progressPercent = document.getElementById('progressPercent');
+        var progressTrack = document.getElementById('progressTrack');
+        var waterFill = document.getElementById('waterFill');
+        var waterRing = document.getElementById('waterRing');
+        var submitButton = setupForm.querySelector('button[type="submit"]');
+
+        function addProgressLog(message, isError) {
+            var item = document.createElement('li');
+            item.textContent = message;
+            if (isError) item.className = 'is-error';
+            progressLog.appendChild(item);
+            progressLog.scrollTop = progressLog.scrollHeight;
+        }
+
+        function setProgress(percent, status) {
+            var value = Math.max(0, Math.min(100, Number(percent) || 0));
+            progressPercent.textContent = Math.round(value) + '%';
+            progressTrack.style.width = value + '%';
+            waterFill.style.height = value + '%';
+            waterRing.setAttribute('aria-valuenow', String(Math.round(value)));
+            progressStatus.textContent = status || '';
+        }
+
+        setupForm.addEventListener('submit', async function(event) {
+            event.preventDefault();
+            progressPanel.hidden = false;
+            progressLog.replaceChildren();
+            waterRing.classList.remove('is-complete');
+            submitButton.disabled = true;
+            submitButton.textContent = '正在处理...';
+            addProgressLog('已提交配置，开始执行初始化流程');
+
+            try {
+                var response = await fetch(setupForm.action, {
+                    method: 'POST',
+                    body: new FormData(setupForm),
+                    headers: {'X-Requested-With': 'XMLHttpRequest'}
+                });
+                if (!response.ok || !response.body) {
+                    throw new Error('服务器返回异常状态：' + response.status);
+                }
+
+                var reader = response.body.getReader();
+                var decoder = new TextDecoder();
+                var pending = '';
+                while (true) {
+                    var chunk = await reader.read();
+                    pending += decoder.decode(chunk.value || new Uint8Array(), {stream: !chunk.done});
+                    var lines = pending.split('\n');
+                    pending = lines.pop();
+                    lines.forEach(function(line) {
+                        if (!line.trim()) return;
+                        var update = JSON.parse(line);
+                        if (update.type === 'progress') {
+                            setProgress(update.percent, update.status);
+                            addProgressLog(update.status);
+                        } else if (update.type === 'log') {
+                            setProgress(update.percent, update.status);
+                            addProgressLog(update.status);
+                        } else if (update.type === 'complete') {
+                            setProgress(100, update.status);
+                            waterRing.classList.add('is-complete');
+                            addProgressLog(update.status);
+                            addProgressLog('即将跳转到系统首页');
+                            window.setTimeout(function() { window.location.href = '/'; }, 1200);
+                        } else if (update.type === 'error') {
+                            setProgress(Number(progressPercent.textContent.replace('%', '')), '初始化失败');
+                            addProgressLog(update.status, true);
+                            submitButton.disabled = false;
+                            submitButton.textContent = '重试初始化';
+                        }
+                    });
+                    if (chunk.done) break;
+                }
+            } catch (error) {
+                progressStatus.textContent = '初始化连接中断';
+                addProgressLog(error.message || String(error), true);
+                submitButton.disabled = false;
+                submitButton.textContent = '重试初始化';
+            }
+        });
+
         layui.use(['form'], function() {
             var form = layui.form;
             var engineSelect = document.getElementById('DATABASE_ENGINE');

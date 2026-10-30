@@ -163,11 +163,17 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         ]
         mock_has_initial_admin.side_effect = [False, False]
         mock_build_database_config.return_value = {'ENGINE': 'django.db.backends.sqlite3', 'NAME': 'db.sqlite3'}
-        mock_run_base_migrations.return_value = DatabaseState(
+        migrated_state = DatabaseState(
             can_connect=True,
             has_tables=True,
             reason='',
         )
+
+        def run_migrations_with_progress(*, progress_callback):
+            progress_callback('Applying oa.0002_initial... OK')
+            return migrated_state
+
+        mock_run_base_migrations.side_effect = run_migrations_with_progress
 
         response = self.client.post('/setup/database/', {
             'DATABASE_ENGINE': 'sqlite',
@@ -178,6 +184,7 @@ class DatabaseSetupAdminInitializationTests(TestCase):
             'ADMIN_PASSWORD': 'InitPass123!',
             'ADMIN_PASSWORD_CONFIRM': 'InitPass123!',
         })
+        stream = b''.join(response.streaming_content).decode('utf-8')
 
         self.assertEqual(response.status_code, 200)
         admin = get_user_model().objects.get(username='bootstrap_admin')
@@ -187,7 +194,8 @@ class DatabaseSetupAdminInitializationTests(TestCase):
         self.assertEqual(admin.name, '初始化管理员')
         self.assertEqual(admin.email, 'bootstrap@example.com')
         self.assertTrue(check_password('InitPass123!', admin.pwd))
-        self.assertContains(response, '数据库连接验证、结构完整性检查和管理员创建已完成。')
+        self.assertIn('初始化完成', stream)
+        self.assertIn('Applying oa.0002_initial... OK', stream)
         mock_build_database_config.assert_called_once()
         mock_test_database_config.assert_called_once()
         mock_save_database_environment.assert_called_once()
@@ -270,10 +278,11 @@ class DatabaseSetupAdminInitializationTests(TestCase):
             'ADMIN_PASSWORD': 'InitPass123!',
             'ADMIN_PASSWORD_CONFIRM': 'DifferentPass123!',
         })
+        stream = b''.join(response.streaming_content).decode('utf-8')
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(get_user_model().objects.filter(username='bootstrap_admin').exists())
-        self.assertContains(response, '管理员密码与确认密码不一致')
+        self.assertIn('管理员密码与确认密码不一致', stream)
         mock_build_database_config.assert_not_called()
         mock_test_database_config.assert_not_called()
         mock_save_database_environment.assert_not_called()
@@ -478,6 +487,85 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
 
         self.assertEqual(state, expected_state)
         mock_call_command.assert_not_called()
+
+    @patch('apps.system.database_setup.call_command')
+    @patch('apps.system.database_setup.get_database_state')
+    def test_migrations_resume_initial_schema_created_before_interruption(
+        self,
+        mock_get_database_state,
+        mock_call_command,
+    ):
+        from apps.system.database_setup import DatabaseState, run_base_migrations
+
+        initial_state = DatabaseState(can_connect=True, has_tables=False)
+        complete_state = DatabaseState(can_connect=True, has_tables=True)
+        mock_get_database_state.side_effect = [initial_state, complete_state, complete_state]
+
+        run_base_migrations()
+
+        self.assertTrue(mock_call_command.call_args.kwargs['fake_initial'])
+
+    @patch('apps.system.database_setup.call_command')
+    @patch('apps.system.database_setup.get_database_state')
+    def test_migration_output_is_forwarded_to_progress_callback(
+        self,
+        mock_get_database_state,
+        mock_call_command,
+    ):
+        from apps.system.database_setup import DatabaseState, run_base_migrations
+
+        initial_state = DatabaseState(can_connect=True, has_tables=False)
+        complete_state = DatabaseState(can_connect=True, has_tables=True)
+        mock_get_database_state.side_effect = [initial_state, complete_state, complete_state]
+        mock_call_command.side_effect = lambda *args, **kwargs: print(
+            'Applying oa.0002_initial... OK'
+        )
+        progress = []
+
+        run_base_migrations(progress_callback=progress.append)
+
+        self.assertTrue(any('Applying oa.0002_initial' in line for line in progress))
+
+    def test_schema_repair_skips_existing_auto_created_many_to_many_table(self):
+        from apps.system.database_setup import _repair_schema_gaps
+
+        through_meta = SimpleNamespace(
+            auto_created=True,
+            db_table='oa_approval_step_approvers',
+        )
+        field = SimpleNamespace(
+            remote_field=SimpleNamespace(through=SimpleNamespace(_meta=through_meta))
+        )
+        model = SimpleNamespace(
+            _meta=SimpleNamespace(
+                db_table='oa_approval_step',
+                local_many_to_many=[field],
+                local_fields=[],
+            )
+        )
+        tables = ['oa_approval_step_approvers']
+        schema_editor = MagicMock()
+
+        def create_model(created_model):
+            self.assertEqual(created_model._meta.local_many_to_many, [])
+            tables.append(created_model._meta.db_table)
+
+        schema_editor.create_model.side_effect = create_model
+        connection = MagicMock()
+        connection.introspection.table_names.side_effect = lambda: list(tables)
+        connection.schema_editor.return_value.__enter__.return_value = schema_editor
+
+        with (
+            patch('apps.system.database_setup.connections', {'default': connection}),
+            patch('apps.system.database_setup._migration_models_by_table', return_value={
+                'oa_approval_step': model,
+            }),
+            patch('apps.system.database_setup._table_columns', return_value=set()),
+        ):
+            _repair_schema_gaps()
+
+        self.assertEqual(model._meta.local_many_to_many, [field])
+        schema_editor.create_model.assert_called_once_with(model)
 
     def test_database_state_marks_missing_tables_or_columns_as_incomplete(self):
         from apps.system.database_setup import DatabaseState
