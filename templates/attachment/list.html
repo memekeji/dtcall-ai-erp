@@ -186,7 +186,9 @@
                                     <td>{{ attachment.created_at|date:'Y-m-d H:i' }}</td>
                                     <td>
                                         <a href="{{ attachment.file_path }}" class="layui-btn layui-btn-xs" target="_blank">下载</a>
+                                        {% if request.user.is_superuser or attachment.uploader_id == request.user.id %}
                                         <button class="layui-btn layui-btn-danger layui-btn-xs" onclick="deleteAttachment({{ attachment.id }})">删除</button>
+                                        {% endif %}
                                     </td>
                                 </tr>
                                 {% empty %}
@@ -275,8 +277,20 @@
                 layui.use('layer', function(){
                     var layer = layui.layer;
                     layer.confirm('确定要删除这个附件吗？', {icon: 3, title:'提示'}, function(index){
-                        // 这里应该发送删除请求
-                        layer.msg('删除功能待实现', {icon: 1});
+                        var xhr = new XMLHttpRequest();
+                        xhr.open('POST', '{% url "system:attachment_delete" 0 %}'.replace('0', id));
+                        xhr.setRequestHeader('X-CSRFToken', (window.DTCallCommon && window.DTCallCommon.getCsrfToken) ? window.DTCallCommon.getCsrfToken() : '');
+                        xhr.onload = function() {
+                            var data = {};
+                            try { data = JSON.parse(xhr.responseText); } catch (e) {}
+                            if (xhr.status === 200 && data.success) {
+                                layer.msg(data.message, {icon: 1}, function(){ window.location.reload(); });
+                            } else {
+                                layer.msg(data.message || '附件删除失败', {icon: 2});
+                            }
+                        };
+                        xhr.onerror = function(){ layer.msg('附件删除失败，请稍后重试', {icon: 2}); };
+                        xhr.send();
                         layer.close(index);
                     });
                 });

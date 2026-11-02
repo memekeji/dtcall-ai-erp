@@ -75,9 +75,19 @@
                     <td>
                         <a href="{% url 'system:admin_office:seal_application_update' application.pk %}" class="layui-btn layui-btn-xs">编辑</a>
                         {% if application.status == 'pending' %}
-                            <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="approveApplication({{ application.pk }})">审批</button>
+                            <form method="post" action="{% url 'system:admin_office:seal_application_approve' application.pk %}" style="display:inline" onsubmit="return confirm('确定通过这个申请吗？');">
+                                {% csrf_token %}
+                                <button class="layui-btn layui-btn-xs layui-btn-normal" type="submit">通过</button>
+                            </form>
+                            <form method="post" action="{% url 'system:admin_office:seal_application_reject' application.pk %}" style="display:inline" onsubmit="return confirm('确定拒绝这个申请吗？');">
+                                {% csrf_token %}
+                                <button class="layui-btn layui-btn-xs layui-btn-warm" type="submit">拒绝</button>
+                            </form>
                         {% endif %}
-                        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteApplication({{ application.pk }})">删除</button>
+                        <form method="post" action="{% url 'system:admin_office:seal_application_delete' application.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个申请吗？');">
+                            {% csrf_token %}
+                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                        </form>
                     </td>
                 </tr>
                 {% empty %}
@@ -111,31 +121,4 @@
     </div>
 </div>
 
-<script>
-function approveApplication(id) {
-    layer.prompt({
-        title: '审批意见',
-        formType: 2
-    }, function(value, index){
-        layer.close(index);
-        layer.confirm('确定通过这个申请吗？', {
-            btn: ['通过', '拒绝', '取消']
-        }, function(){
-            // 发送审批请求
-            layer.msg('审批功能待实现');
-        }, function(){
-            // 拒绝申请
-            layer.msg('审批功能待实现');
-        });
-    });
-}
-
-function deleteApplication(id) {
-    layer.confirm('确定要删除这个申请吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        layer.msg('删除功能待实现');
-    });
-}
-</script>
 {% endblock %}

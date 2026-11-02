@@ -27,6 +27,7 @@ urlpatterns = [
     
     # 附件管理
     path('attachment/', views.attachment_list, name='attachment_list'),
+    path('attachment/<int:pk>/delete/', views.attachment_delete, name='attachment_delete'),
     # 禁用尾随斜杠重定向，允许精确匹配文件路径
     path('attachment/<path:file_path>', views.attachment_download, name='attachment_download'),
     

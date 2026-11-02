@@ -232,8 +232,21 @@
             layui.use('layer', function(){
                 var layer = layui.layer;
                 layer.confirm('确定要删除这个任务吗？', {icon: 3, title:'提示'}, function(index){
-                    // 这里应该发送删除请求
-                    layer.msg('删除功能待实现', {icon: 1});
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('POST', '{% url "task:task_delete" 0 %}'.replace('0', id));
+                    xhr.setRequestHeader('X-CSRFToken', getCookie('csrftoken'));
+                    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+                    xhr.onload = function() {
+                        var data = {};
+                        try { data = JSON.parse(xhr.responseText); } catch (e) {}
+                        if (xhr.status === 200 && data.code === 0) {
+                            layer.msg(data.msg, {icon: 1}, function(){ window.location.reload(); });
+                        } else {
+                            layer.msg(data.msg || '任务删除失败', {icon: 2});
+                        }
+                    };
+                    xhr.onerror = function(){ layer.msg('任务删除失败，请稍后重试', {icon: 2}); };
+                    xhr.send();
                     layer.close(index);
                 });
             });

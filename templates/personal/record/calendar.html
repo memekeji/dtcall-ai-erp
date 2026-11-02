@@ -322,7 +322,16 @@ function deleteRecord(id) {
     layer.confirm('确定要删除这条工作记录吗？', {
         btn: ['确定', '取消']
     }, function(){
-        layer.msg('删除功能待实现');
+        var form = document.createElement('form');
+        form.method = 'post';
+        form.action = '{% url "personal:work_record_delete" 0 %}'.replace('0', id);
+        var token = document.createElement('input');
+        token.type = 'hidden';
+        token.name = 'csrfmiddlewaretoken';
+        token.value = (document.cookie.match(/(?:^|; )csrftoken=([^;]+)/) || [])[1] || '';
+        form.appendChild(token);
+        document.body.appendChild(form);
+        form.submit();
     });
 }
 

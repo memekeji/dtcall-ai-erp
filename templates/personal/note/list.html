@@ -91,7 +91,10 @@
                                     <td>{{ note.created_at|date:"Y-m-d H:i" }}</td>
                                     <td>
                                         <a href="{% url 'personal:note_edit' note.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                                        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteNote({{ note.pk }})">删除</button>
+                                        <form method="post" action="{% url 'personal:note_delete' note.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个笔记吗？');">
+                                            {% csrf_token %}
+                                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                                        </form>
                                     </td>
                                 </tr>
                                 {% empty %}
@@ -135,14 +138,6 @@
             });
             {% endif %}
             
-            window.deleteNote = function(id) {
-                layer.confirm('确定要删除这个笔记吗？', {
-                    btn: ['确定', '取消']
-                }, function(index) {
-                    layer.msg('删除功能待实现');
-                    layer.close(index);
-                });
-            };
         });
 
         function searchData() {

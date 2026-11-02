@@ -24,7 +24,7 @@ from apps.system import database_setup
 from apps.system.database_setup import build_database_config, test_database_config
 from apps.system.views.database_setup_views import database_setup_view
 from apps.system.views import update_health_api
-from apps.system.models import ServiceCategory, ServiceProvider
+from apps.system.models import ServiceCategory, ServiceProvider, SystemAttachment
 from apps.system.menu_config import system_menus
 from apps.system.context_processors import system_version, get_permission_from_src
 from apps.system.update_center_service import (
@@ -88,6 +88,82 @@ class ServiceConfigFormInitialTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('value="语音转文本"', content)
         self.assertIn('<option value="stt" selected>', content)
+
+
+class AttachmentDeleteTests(TestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(
+            username='attachment-owner', password='test-pass-123',
+        )
+        self.other_user = get_user_model().objects.create_user(
+            username='attachment-other', password='test-pass-123',
+        )
+
+    @override_settings(MEDIA_ROOT=tempfile.gettempdir())
+    def test_owner_can_delete_media_file_and_record(self):
+        media_path = Path(tempfile.gettempdir()) / 'dtcall-attachment-delete-test.txt'
+        media_path.write_text('attachment', encoding='utf-8')
+        attachment = SystemAttachment.objects.create(
+            name=media_path.name,
+            original_name=media_path.name,
+            file_path=str(media_path),
+            file_size=10,
+            file_type='text/plain',
+            module='system',
+            uploader=self.owner,
+        )
+
+        request = RequestFactory().post(reverse('system:attachment_delete', args=[attachment.pk]))
+        request.user = self.owner
+        from apps.system.views import attachment_delete
+        response = attachment_delete(request, attachment.pk)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(SystemAttachment.objects.filter(pk=attachment.pk).exists())
+        self.assertFalse(media_path.exists())
+
+    def test_other_user_cannot_delete_attachment(self):
+        attachment = SystemAttachment.objects.create(
+            name='private.txt',
+            original_name='private.txt',
+            file_path='private.txt',
+            file_size=10,
+            file_type='text/plain',
+            module='system',
+            uploader=self.owner,
+        )
+
+        request = RequestFactory().post(reverse('system:attachment_delete', args=[attachment.pk]))
+        request.user = self.other_user
+        from apps.system.views import attachment_delete
+        response = attachment_delete(request, attachment.pk)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(SystemAttachment.objects.filter(pk=attachment.pk).exists())
+
+    @override_settings(MEDIA_ROOT=tempfile.gettempdir())
+    def test_delete_does_not_remove_file_outside_media_root(self):
+        outside_path = Path(tempfile.gettempdir()).parent / 'dtcall-attachment-outside-test.txt'
+        outside_path.write_text('attachment', encoding='utf-8')
+        attachment = SystemAttachment.objects.create(
+            name=outside_path.name,
+            original_name=outside_path.name,
+            file_path=str(outside_path),
+            file_size=10,
+            file_type='text/plain',
+            module='system',
+            uploader=self.owner,
+        )
+
+        request = RequestFactory().post(reverse('system:attachment_delete', args=[attachment.pk]))
+        request.user = self.owner
+        from apps.system.views import attachment_delete
+        response = attachment_delete(request, attachment.pk)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(SystemAttachment.objects.filter(pk=attachment.pk).exists())
+        self.assertTrue(outside_path.exists())
+        outside_path.unlink()
 
 
 @override_settings(ROOT_URLCONF=__name__)

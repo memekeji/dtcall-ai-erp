@@ -1,14 +1,17 @@
 import json
 import logging
+import os
 from datetime import timedelta
+from pathlib import Path
 
+from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.http import HttpResponse
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.http import JsonResponse
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 from django.contrib.auth.decorators import user_passes_test
 from apps.system.update_permissions import can_manage_update_center
 superuser_required = user_passes_test(lambda u: u.is_superuser)
@@ -796,6 +799,31 @@ def attachment_list(request):
         'file_types': file_types,
     }
     return render(request, 'attachment/list.html', context)
+
+
+@login_required
+@module_active_required()
+@require_POST
+def attachment_delete(request, pk):
+    """删除附件记录，并在安全范围内清理对应媒体文件。"""
+    attachment = get_object_or_404(SystemAttachment, pk=pk)
+    if not request.user.is_superuser and attachment.uploader_id != request.user.id:
+        return JsonResponse({'success': False, 'message': '没有权限删除此附件'}, status=403)
+
+    file_path = Path(attachment.file_path)
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    if not file_path.is_absolute():
+        file_path = media_root / file_path
+    try:
+        resolved_path = file_path.resolve(strict=False)
+        if resolved_path.is_relative_to(media_root) and resolved_path.is_file():
+            resolved_path.unlink()
+    except (OSError, RuntimeError) as exc:
+        logger.warning('清理附件文件失败，保留数据库记录: %s', exc)
+        return JsonResponse({'success': False, 'message': '附件文件清理失败，请稍后重试'}, status=500)
+
+    attachment.delete()
+    return JsonResponse({'success': True, 'message': '附件删除成功'})
 
 
 @login_required

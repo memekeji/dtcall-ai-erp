@@ -75,7 +75,10 @@
                     <td>{{ repair.report_time|date:"Y-m-d H:i" }}</td>
                     <td>
                         <a href="{% url 'system:admin_office:asset_repair_update' repair.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteRepair({{ repair.pk }})">删除</button>
+                        <form method="post" action="{% url 'system:admin_office:asset_repair_delete' repair.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这条报修记录吗？');">
+                            {% csrf_token %}
+                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                        </form>
                     </td>
                 </tr>
                 {% empty %}
@@ -109,13 +112,4 @@
     </div>
 </div>
 
-<script>
-function deleteRepair(id) {
-    layer.confirm('确定要删除这条报修记录吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        layer.msg('删除功能待实现');
-    });
-}
-</script>
 {% endblock %}
