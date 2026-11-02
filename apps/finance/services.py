@@ -128,7 +128,7 @@ def process_finance_due_reminders(*, as_of=None, limit=100, remind_before_days=7
     from apps.contract.models import Purchase
     from apps.inventory.models import PurchaseOrder
 
-    as_of = as_of or timezone.localdate()
+    as_of = as_of or timezone.now().date()
     User = get_user_model()
     result = {"attempted": 0, "notified": 0, "skipped": 0}
     targets = (
@@ -736,8 +736,7 @@ class FinanceLinkageService:
                 expense_id=0,
                 amount=total_amount,
                 paid_amount=Decimal("0"),
-                due_date=purchase_order.order_date + timedelta(days=30)
-                if purchase_order.order_date else None,
+                due_date=purchase_order.payment_due_date,
                 status="pending",
                 create_time=int(timezone.now().timestamp()),
                 remark=f"库存采购单 {purchase_order.code} 自动生成",
@@ -754,10 +753,7 @@ class FinanceLinkageService:
         payable.supplier_id = purchase_order.supplier_id
         payable.amount = total_amount
         payable.paid_amount = min(paid_amount, total_amount)
-        payable.due_date = (
-            purchase_order.order_date + timedelta(days=30)
-            if purchase_order.order_date else None
-        )
+        payable.due_date = purchase_order.payment_due_date
         payable.status = (
             "settled" if payable.paid_amount >= payable.amount
             else "partial" if payable.paid_amount > 0 else "pending"
@@ -803,8 +799,7 @@ class FinanceLinkageService:
                 expense_id=0,
                 amount=amount,
                 paid_amount=Decimal("0"),
-                due_date=purchase_contract.sign_time + timedelta(days=30)
-                if purchase_contract.sign_time else None,
+                due_date=purchase_contract.payment_due_date,
                 status="pending",
                 create_time=int(timezone.now().timestamp()),
                 remark=f"采购合同 {purchase_contract.code or purchase_contract.id} 自动生成",
@@ -820,10 +815,7 @@ class FinanceLinkageService:
         payable.code = f"AP-{purchase_contract.code or purchase_contract.id}"
         payable.amount = amount
         payable.paid_amount = min(paid_amount, amount)
-        payable.due_date = (
-            purchase_contract.sign_time + timedelta(days=30)
-            if purchase_contract.sign_time else None
-        )
+        payable.due_date = purchase_contract.payment_due_date
         payable.status = (
             "settled" if payable.paid_amount >= payable.amount
             else "partial" if payable.paid_amount > 0 else "pending"

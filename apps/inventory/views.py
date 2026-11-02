@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 import json
 import logging
 
@@ -1596,6 +1597,7 @@ class PurchaseOrderView(InventoryMixin):
             'received_amount': str(po.received_amount),
             'received_quantity': str(po.received_quantity),
             'order_date': po.order_date.strftime('%Y-%m-%d'),
+            'payment_due_date': po.payment_due_date.strftime('%Y-%m-%d') if po.payment_due_date else '',
             'expected_date': po.expected_date.strftime('%Y-%m-%d') if po.expected_date else '',
             'status': po.status,
             'status_display': po.get_status_display(),
@@ -1619,6 +1621,7 @@ class PurchaseOrderView(InventoryMixin):
                 'supplier_id': order.supplier_id,
                 'warehouse_id': order.warehouse_id,
                 'order_date': order.order_date.isoformat(),
+                'payment_due_date': order.payment_due_date.isoformat() if order.payment_due_date else '',
                 'expected_date': order.expected_date.isoformat() if order.expected_date else '',
                 'total_quantity': float(order.total_quantity),
                 'total_amount': float(order.total_amount),
@@ -1651,13 +1654,21 @@ class PurchaseOrderView(InventoryMixin):
             items_data = data.pop('items', [])
             if not items_data:
                 return JsonResponse({'code': 1, 'msg': '采购订单至少需要一条明细'})
+            order_date = parse_date(str(data.get('order_date') or '')) or timezone.now().date()
+            payment_due_date_text = str(data.get('payment_due_date') or '').strip()
+            payment_due_date = parse_date(payment_due_date_text) if payment_due_date_text else None
+            if payment_due_date_text and payment_due_date is None:
+                return JsonResponse({'code': 1, 'msg': '付款到期日格式无效'})
+            if payment_due_date and payment_due_date < order_date:
+                return JsonResponse({'code': 1, 'msg': '付款到期日不能早于订单日期'})
             order = PurchaseOrder.objects.create(
                 code=data.get('code') or generate_code('PO'),
                 order_type=data.get('order_type', 'standard'),
                 trade_term=data.get('trade_term', '').strip().upper(),
                 supplier_id=data['supplier_id'],
                 warehouse_id=data.get('warehouse_id') or None,
-                order_date=data.get('order_date') or timezone.now().date(),
+                order_date=order_date,
+                payment_due_date=payment_due_date,
                 expected_date=data.get('expected_date') or None,
                 creator=get_request_admin(request),
                 contact_person=data.get('contact_person', ''),

@@ -18,11 +18,13 @@ from django.urls import reverse
 
 from apps.contract.models import (
     Contract,
+    ContractCate,
     ContractAIReview,
     ContractLegalConsultRecord,
     Product,
     ProductCategory,
     PurchaseCategory,
+    Purchase,
     PurchaseItem,
     Service,
     Supplier,
@@ -55,6 +57,7 @@ from apps.contract.ai_review_views import (
 )
 from apps.contract.contract_review_service import ContractReviewService, parse_contract_file
 from apps.user.models import Admin
+from apps.customer.models import Customer
 from unittest.mock import patch
 
 
@@ -87,6 +90,13 @@ class ContractScanUploadTests(TestCase):
         session['admin_name'] = self.user.name or self.user.username
         session['admin_username'] = self.user.username
         session.save()
+        customer_names = {
+            100: '测试客户', 101: '新客户', 102: '测试客户B', 103: '测试客户C',
+            104: '测试客户D', 105: '测试客户E', 106: '测试客户F', 109: '测试客户I',
+            110: '测试客户J',
+        }
+        for customer_id, name in customer_names.items():
+            Customer.objects.create(id=customer_id, name=name, belong_uid=self.user.id)
         self.factory = RequestFactory()
 
     def test_sales_contract_upload_saves_scan_file(self):
@@ -126,6 +136,27 @@ class ContractScanUploadTests(TestCase):
         submit_button = html.index('lay-submit lay-filter="contractForm"', form_start)
 
         self.assertLess(submit_button, form_end)
+
+    def test_purchase_contract_due_date_is_saved_and_editable(self):
+        category = ContractCate.objects.create(title='采购合同类别')
+        response = self.client.post(reverse('contract:contract_purchase_add'), {
+            'code': 'PO-CONT-20261030-001',
+            'name': '付款约定采购合同',
+            'cate_id': str(category.id),
+            'types': '0',
+            'amount': '1200.00',
+            'sign_time': '2026-10-01',
+            'payment_due_date': '2026-11-15',
+            'start_time': '2026-10-01',
+            'end_time': '2026-12-01',
+        })
+        self.assertEqual(response.json()['code'], 0)
+        purchase = Purchase.objects.get(code='PO-CONT-20261030-001')
+        self.assertEqual(purchase.payment_due_date.isoformat(), '2026-11-15')
+
+        edit = self.client.get(reverse('contract:contract_purchase_edit', args=[purchase.id]))
+        self.assertContains(edit, 'name="payment_due_date"')
+        self.assertContains(edit, '2026-11-15')
 
     def test_sales_contract_add_accepts_category_id_alias(self):
         response = self.client.post(reverse('contract:contract_sales_add'), {
