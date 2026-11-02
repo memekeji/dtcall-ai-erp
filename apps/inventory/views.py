@@ -20,6 +20,8 @@ from .models import (
     SalesOrder, SalesOrderItem, InventoryCostAdjustment, InventoryAccountingProfile,
     InventoryAlert, Shipment, CargoAllocation,
     DeliveryNote, TransportFee, CargoInsuranceTask,
+    WarehouseFeeRule, LogisticsChargeBill, FrameworkSettlement,
+    ContractDeposit, QualityClaim, CargoLoan, CargoRepurchase,
 )
 from .fulfillment import (
     allocate_cargo,
@@ -30,6 +32,13 @@ from .fulfillment import (
     update_shipment,
     complete_insurance_task,
     create_purchase_flow,
+    create_logistics_charge_bill,
+    create_framework_settlement,
+    approve_framework_settlement,
+    create_repurchase,
+    release_contract_deposit,
+    settle_quality_claim,
+    register_cargo_loan_return,
 )
 from apps.finance.models import ChartOfAccount, LedgerVoucher, LedgerVoucherLine
 from .forms import (
@@ -2104,6 +2113,118 @@ class FulfillmentView(InventoryMixin):
                 ]},
             })
         except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_logistics_charge(self, request):
+        try:
+            data = get_request_data(request)
+            bill = create_logistics_charge_bill(
+                warehouse=Warehouse.objects.get(pk=data['warehouse_id']),
+                fee_type=data['fee_type'],
+                period_start=parse_date(data['period_start']),
+                period_end=parse_date(data['period_end']),
+                quantity=data.get('quantity', 0),
+                customer_id=data.get('customer_id') or None,
+                sales_order_id=data.get('sales_order_id') or None,
+                delivery_note_id=data.get('delivery_note_id') or None,
+                created_by=get_request_admin(request),
+            )
+            return JsonResponse({'code': 0, 'msg': '物流费用账单已生成', 'data': {'id': bill.id, 'amount': str(bill.amount)}})
+        except (KeyError, TypeError, ValueError, ValidationError, Warehouse.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_framework_settlement(self, request):
+        try:
+            data = get_request_data(request)
+            settlement = create_framework_settlement(
+                purchase_order=PurchaseOrder.objects.select_for_update().get(pk=data['purchase_order_id']),
+                settlement_date=parse_date(data['settlement_date']),
+                actual_quantity=data['actual_quantity'], payment_amount=data['payment_amount'],
+                market_unit_price=data['market_unit_price'], created_by=get_request_admin(request),
+            )
+            return JsonResponse({'code': 0, 'msg': '框架采购结算已提交审批', 'data': {'id': settlement.id, 'derived_unit_price': str(settlement.derived_unit_price), 'difference_amount': str(settlement.difference_amount)}})
+        except (KeyError, TypeError, ValueError, ValidationError, PurchaseOrder.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def approve_framework_settlement(self, request, pk):
+        try:
+            settlement = approve_framework_settlement(
+                FrameworkSettlement.objects.select_for_update().get(pk=pk), get_request_admin(request))
+            return JsonResponse({'code': 0, 'msg': '框架采购结算已审批并反哺成本', 'data': {'id': settlement.id}})
+        except (FrameworkSettlement.DoesNotExist, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_repurchase(self, request):
+        try:
+            data = get_request_data(request)
+            sales_order = SalesOrder.objects.select_for_update().get(pk=data['sales_order_id'])
+            repurchase = create_repurchase(
+                sales_order=sales_order,
+                item=InventoryItem.objects.get(pk=data['item_id']),
+                quantity=data['quantity'], repurchase_unit_price=data['repurchase_unit_price'],
+                created_by=get_request_admin(request), remark=data.get('remark', ''),
+            )
+            return JsonResponse({'code': 0, 'msg': '回购事项已登记并记入客户余额', 'data': {'id': repurchase.id, 'difference_amount': str(repurchase.difference_amount)}})
+        except (KeyError, TypeError, ValueError, ValidationError, SalesOrder.DoesNotExist, InventoryItem.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def release_deposit(self, request, pk):
+        try:
+            deposit, released = release_contract_deposit(
+                ContractDeposit.objects.select_for_update().get(pk=pk), get_request_data(request).get('execution_ratio'))
+            return JsonResponse({'code': 0, 'msg': '保证金退还额度已计算', 'data': {'id': deposit.id, 'released_amount': str(released), 'total_released': str(deposit.released_amount)}})
+        except (KeyError, TypeError, ValueError, ValidationError, ContractDeposit.DoesNotExist) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_quality_claim(self, request):
+        try:
+            data = get_request_data(request)
+            claim = QualityClaim.objects.create(
+                code=data.get('code') or generate_code('CLM'),
+                purchase_order_id=data.get('purchase_order_id') or None,
+                sales_order_id=data.get('sales_order_id') or None,
+                item_id=data['item_id'], claim_type=data['claim_type'],
+                quantity=Decimal(str(data.get('quantity') or 0)), amount=Decimal(str(data.get('amount') or 0)),
+                description=data['description'], handler=get_request_admin(request),
+            )
+            return JsonResponse({'code': 0, 'msg': '异常索赔已登记', 'data': {'id': claim.id}})
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def settle_quality_claim(self, request, pk):
+        try:
+            claim = settle_quality_claim(QualityClaim.objects.select_for_update().get(pk=pk), get_request_admin(request))
+            return JsonResponse({'code': 0, 'msg': '异常索赔已结算', 'data': {'id': claim.id}})
+        except (QualityClaim.DoesNotExist, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def create_cargo_loan(self, request):
+        try:
+            data = get_request_data(request)
+            loan = CargoLoan.objects.create(
+                code=data.get('code') or generate_code('LOAN'), item_id=data['item_id'],
+                sales_order_id=data.get('sales_order_id') or None, borrower=data['borrower'],
+                quantity=Decimal(str(data['quantity'])), due_date=parse_date(data['due_date']),
+                remark=data.get('remark', ''),
+            )
+            return JsonResponse({'code': 0, 'msg': '借货记录已登记', 'data': {'id': loan.id}})
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+    @transaction.atomic
+    def return_cargo_loan(self, request, pk):
+        try:
+            loan = register_cargo_loan_return(CargoLoan.objects.select_for_update().get(pk=pk), get_request_data(request).get('returned_quantity'))
+            return JsonResponse({'code': 0, 'msg': '借货归还已登记', 'data': {'id': loan.id, 'returned_quantity': str(loan.returned_quantity), 'status': loan.status}})
+        except (KeyError, TypeError, ValueError, ValidationError, CargoLoan.DoesNotExist) as exc:
             return JsonResponse({'code': 1, 'msg': str(exc)})
 
 class PurchaseReturnView(InventoryMixin):

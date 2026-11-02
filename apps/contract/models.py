@@ -752,3 +752,26 @@ class ContractLegalConsultRecord(models.Model):
 
     def __str__(self):
         return f"{self.get_query_type_display()} - {self.user} - {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class ContractTitleChange(models.Model):
+    """已交割合同仅变更结算抬头时的版本链，后续单据通过版本号追溯。"""
+    contract = models.ForeignKey(
+        Contract, on_delete=models.PROTECT, related_name='title_changes', verbose_name='合同')
+    version = models.PositiveIntegerField(verbose_name='版本号')
+    old_subject_id = models.CharField(max_length=64, blank=True, verbose_name='原主体')
+    new_subject_id = models.CharField(max_length=64, blank=True, verbose_name='新主体')
+    old_title = models.CharField(max_length=255, blank=True, verbose_name='原抬头')
+    new_title = models.CharField(max_length=255, blank=True, verbose_name='新抬头')
+    reason = models.CharField(max_length=255, verbose_name='变更原因')
+    effective_at = models.DateTimeField(auto_now_add=True, verbose_name='生效时间')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='created_contract_title_changes', verbose_name='操作人')
+
+    class Meta:
+        db_table = 'contract_title_change'
+        ordering = ['contract_id', '-version']
+        constraints = [
+            models.UniqueConstraint(fields=['contract', 'version'], name='contract_title_change_version_unique'),
+        ]

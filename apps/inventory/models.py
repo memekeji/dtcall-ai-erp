@@ -192,6 +192,10 @@ class InventoryItem(models.Model):
     specification = models.CharField(
         max_length=200, blank=True, verbose_name='规格型号')
     unit = models.CharField(max_length=20, verbose_name='计量单位')
+    invoice_unit = models.CharField(max_length=20, blank=True, verbose_name='开票单位')
+    unit_conversion_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=1, verbose_name='库存转开票单位换算率')
+    brand_aliases = models.JSONField(default=list, blank=True, verbose_name='品牌/货物名称别名')
     weight = models.DecimalField(
         max_digits=10,
         decimal_places=4,
@@ -1175,6 +1179,9 @@ class PurchaseOrder(models.Model):
         choices=ORDER_TYPE_CHOICES,
         default='standard',
         verbose_name='订单类型')
+    parent_framework = models.ForeignKey(
+        'self', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='child_orders', verbose_name='框架主合同')
     trade_term = models.CharField(max_length=20, blank=True, verbose_name='贸易条款')
     supplier = models.ForeignKey(
         'contract.Supplier',
@@ -1377,6 +1384,9 @@ class SalesOrder(models.Model):
         choices=ORDER_TYPE_CHOICES,
         default='standard',
         verbose_name='订单类型')
+    parent_framework = models.ForeignKey(
+        'self', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='child_orders', verbose_name='集采主合同')
     trade_term = models.CharField(max_length=20, blank=True, verbose_name='贸易条款')
     customer = models.ForeignKey(
         'customer.Customer',
@@ -1761,6 +1771,184 @@ class TransportFeeAllocation(models.Model):
         ]
 
 
+class WarehouseFeeRule(models.Model):
+    """仓库/港口免堆期及阶梯收费标准。"""
+    FEE_TYPE_CHOICES = (
+        ('storage', '仓储费'),
+        ('stacking', '堆存费'),
+        ('pickup_delivery', '自提转配送费'),
+    )
+
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name='fee_rules', verbose_name='仓库/港口')
+    fee_type = models.CharField(max_length=30, choices=FEE_TYPE_CHOICES, verbose_name='费用类型')
+    free_days = models.PositiveIntegerField(default=0, verbose_name='免收天数')
+    unit_price = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='超期单价')
+    effective_from = models.DateField(verbose_name='生效日期')
+    effective_to = models.DateField(null=True, blank=True, verbose_name='失效日期')
+    is_active = models.BooleanField(default=True, verbose_name='是否启用')
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+
+    class Meta:
+        db_table = 'inventory_warehouse_fee_rule'
+        ordering = ['warehouse_id', 'fee_type', '-effective_from']
+        constraints = [models.CheckConstraint(condition=models.Q(unit_price__gte=0), name='warehouse_fee_rule_price_nonnegative')]
+
+
+class LogisticsChargeBill(models.Model):
+    """按实际到货/提货数据生成的仓储及配送结算账单。"""
+    STATUS_CHOICES = (('draft', '草稿'), ('pending', '待确认'), ('confirmed', '已确认'), ('exception', '异常'), ('closed', '已结清'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='账单号')
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name='charge_bills', verbose_name='仓库/港口')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT, null=True, blank=True, related_name='logistics_charge_bills', verbose_name='客户')
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='logistics_charge_bills', verbose_name='销售订单')
+    delivery_note = models.ForeignKey(DeliveryNote, on_delete=models.PROTECT, null=True, blank=True, related_name='logistics_charge_bills', verbose_name='送货单')
+    fee_type = models.CharField(max_length=30, choices=WarehouseFeeRule.FEE_TYPE_CHOICES, verbose_name='费用类型')
+    period_start = models.DateField(verbose_name='计费开始')
+    period_end = models.DateField(verbose_name='计费结束')
+    quantity = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='计费数量')
+    billable_days = models.PositiveIntegerField(default=0, verbose_name='计费天数')
+    unit_price = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='单价')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='金额')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    exception_reason = models.CharField(max_length=255, blank=True, verbose_name='异常原因')
+    created_by = models.ForeignKey(Admin, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_logistics_charge_bills', verbose_name='创建人')
+    confirmed_by = models.ForeignKey(Admin, on_delete=models.SET_NULL, null=True, blank=True, related_name='confirmed_logistics_charge_bills', verbose_name='确认人')
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_logistics_charge_bill'
+        ordering = ['-create_time']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(period_end__gte=models.F('period_start')), name='charge_bill_period_valid'),
+            models.CheckConstraint(condition=models.Q(quantity__gte=0) & models.Q(amount__gte=0), name='charge_bill_amount_nonnegative'),
+        ]
+
+
+class FrameworkSettlement(models.Model):
+    """框架采购月底结算，单价由付款金额和实际数量反算。"""
+    STATUS_CHOICES = (('draft', '草稿'), ('pending', '待审批'), ('approved', '已审批'), ('rejected', '已驳回'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='结算单号')
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, related_name='framework_settlements', verbose_name='框架采购单')
+    settlement_date = models.DateField(verbose_name='结算日期')
+    actual_quantity = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='实际结算数量')
+    payment_amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='已付款金额')
+    market_unit_price = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='结算市场单价')
+    derived_unit_price = models.DecimalField(max_digits=15, decimal_places=4, default=0, editable=False, verbose_name='反算单价')
+    difference_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False, verbose_name='本次差价')
+    carry_forward_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False, verbose_name='结转差额')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    created_by = models.ForeignKey(Admin, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_framework_settlements', verbose_name='创建人')
+    approved_by = models.ForeignKey(Admin, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_framework_settlements', verbose_name='审批人')
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name='审批时间')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'inventory_framework_settlement'
+        ordering = ['-settlement_date', '-id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(actual_quantity__gt=0), name='framework_settlement_quantity_positive'),
+            models.CheckConstraint(condition=models.Q(payment_amount__gte=0), name='framework_settlement_payment_nonnegative'),
+        ]
+
+
+class ContractDeposit(models.Model):
+    """合同保证金及按执行比例触发的退还记录。"""
+    STATUS_CHOICES = (('held', '持有中'), ('partially_released', '部分退还'), ('released', '已退还'))
+
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='deposits', verbose_name='采购订单')
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='deposits', verbose_name='销售订单')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='保证金金额')
+    release_ratio = models.DecimalField(max_digits=5, decimal_places=2, default=20, verbose_name='触发退还比例')
+    released_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='已退还金额')
+    execution_ratio = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='当前执行比例')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='held', verbose_name='状态')
+    last_released_at = models.DateTimeField(null=True, blank=True, verbose_name='上次退还时间')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'inventory_contract_deposit'
+        constraints = [
+            models.CheckConstraint(condition=(models.Q(purchase_order__isnull=False) | models.Q(sales_order__isnull=False)), name='deposit_has_order'),
+            models.CheckConstraint(condition=models.Q(amount__gte=0) & models.Q(released_amount__gte=0), name='deposit_amount_nonnegative'),
+        ]
+
+
+class QualityClaim(models.Model):
+    """质量异常、短溢和赔付统一以独立事件记录，避免污染订单主状态。"""
+    TYPE_CHOICES = (('quality', '质量异常'), ('shortage', '短少'), ('overage', '溢货'), ('compensation', '赔付'))
+    STATUS_CHOICES = (('open', '待处理'), ('approved', '已批准'), ('settled', '已结算'), ('rejected', '已驳回'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='索赔单号')
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='quality_claims', verbose_name='采购订单')
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='quality_claims', verbose_name='销售订单')
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, verbose_name='物料')
+    claim_type = models.CharField(max_length=20, choices=TYPE_CHOICES, verbose_name='异常类型')
+    quantity = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='异常数量')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='索赔/赔付金额')
+    description = models.TextField(verbose_name='异常描述')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open', verbose_name='状态')
+    handler = models.ForeignKey(Admin, on_delete=models.SET_NULL, null=True, blank=True, related_name='handled_quality_claims', verbose_name='处理人')
+    resolved_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'inventory_quality_claim'
+        ordering = ['-create_time']
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gte=0) & models.Q(amount__gte=0), name='quality_claim_amount_nonnegative')]
+
+
+class CargoLoan(models.Model):
+    """借货记录，独立跟踪应还数量和到期日。"""
+    STATUS_CHOICES = (('open', '借出中'), ('partial', '部分归还'), ('returned', '已归还'), ('overdue', '已逾期'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='借货单号')
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, verbose_name='物料')
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='cargo_loans', verbose_name='关联销售订单')
+    borrower = models.CharField(max_length=255, verbose_name='借货方')
+    quantity = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='借出数量')
+    returned_quantity = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='已归还数量')
+    due_date = models.DateField(verbose_name='应还日期')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open', verbose_name='状态')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'inventory_cargo_loan'
+        ordering = ['-create_time']
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gt=0) & models.Q(returned_quantity__gte=0), name='cargo_loan_quantity_valid')]
+
+
+class CargoRepurchase(models.Model):
+    """原销售订单下的回购事项，不重新创建完整采购流程。"""
+    STATUS_CHOICES = (('draft', '草稿'), ('pending', '待审批'), ('approved', '已批准'), ('settled', '已结算'), ('rejected', '已驳回'))
+
+    code = models.CharField(max_length=64, unique=True, verbose_name='回购单号')
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, related_name='repurchases', verbose_name='原销售订单')
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT, related_name='cargo_repurchases', verbose_name='原客户')
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, verbose_name='物料')
+    quantity = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='回购数量')
+    original_unit_price = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='原销售单价')
+    repurchase_unit_price = models.DecimalField(max_digits=15, decimal_places=4, verbose_name='回购单价')
+    difference_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False, verbose_name='差价')
+    balance_entry_id = models.PositiveBigIntegerField(null=True, blank=True, editable=False, verbose_name='余额流水ID')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    created_by = models.ForeignKey(Admin, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_cargo_repurchases', verbose_name='创建人')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_cargo_repurchase'
+        ordering = ['-create_time']
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gt=0), name='cargo_repurchase_quantity_positive')]
+
+
 class CargoStatusEvent(models.Model):
     """货物阶段事件；异常和下一步待办不再挤进主状态字段。"""
     DOMAIN_CHOICES = (
@@ -1808,6 +1996,18 @@ class CargoInsuranceTask(models.Model):
         related_name='insurance_tasks', verbose_name='销售订单')
     trade_term = models.CharField(max_length=20, verbose_name='触发条款')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    approval_status = models.CharField(
+        max_length=20,
+        choices=(('not_required', '无需审批'), ('pending', '待审批'), ('approved', '已审批'), ('rejected', '已驳回')),
+        default='not_required', verbose_name='审批状态')
+    coverage_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='投保金额')
+    requested_by = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='requested_cargo_insurance_tasks', verbose_name='申请人')
+    approved_by = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='approved_cargo_insurance_tasks', verbose_name='审批人')
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name='审批时间')
     policy_reference = models.CharField(max_length=255, blank=True, verbose_name='保单号/附件')
     assignee = models.ForeignKey(
         Admin, on_delete=models.SET_NULL, null=True, blank=True,

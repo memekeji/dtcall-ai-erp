@@ -3,6 +3,7 @@
 只包含有数据库表的模型
 """
 
+from django.conf import settings
 from django.db import models
 from decimal import Decimal
 
@@ -1339,3 +1340,47 @@ class LedgerVoucher(models.Model):
 
     def get_status_display(self):
         return dict(self.STATUS_CHOICES).get(self.status, "未知")
+
+
+class CustomerBalanceAccount(models.Model):
+    """客户回购/尾差形成的可抵扣余额账户。"""
+    customer = models.OneToOneField(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='finance_balance_account', verbose_name='客户')
+    currency = models.CharField(max_length=10, default='CNY', verbose_name='币种')
+    balance = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='可抵扣余额')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'finance_customer_balance_account'
+
+    def __str__(self):
+        return f'{self.customer} - {self.currency} - {self.balance}'
+
+
+class CustomerBalanceEntry(models.Model):
+    """客户余额账户的不可变借贷流水。"""
+    ENTRY_CHOICES = (('credit', '增加余额'), ('debit', '抵扣余额'))
+    STATUS_CHOICES = (('posted', '已入账'), ('reversed', '已冲销'))
+
+    account = models.ForeignKey(
+        CustomerBalanceAccount, on_delete=models.PROTECT,
+        related_name='entries', verbose_name='余额账户')
+    entry_type = models.CharField(max_length=10, choices=ENTRY_CHOICES, verbose_name='流水方向')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='金额')
+    source_type = models.CharField(max_length=50, verbose_name='来源类型')
+    source_id = models.PositiveBigIntegerField(verbose_name='来源ID')
+    description = models.CharField(max_length=255, blank=True, verbose_name='说明')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='posted', verbose_name='状态')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='created_balance_entries', verbose_name='操作人')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'finance_customer_balance_entry'
+        ordering = ['-create_time', '-id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='balance_entry_amount_positive'),
+            models.UniqueConstraint(fields=['source_type', 'source_id', 'entry_type'], name='balance_entry_source_direction_unique'),
+        ]

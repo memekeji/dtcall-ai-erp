@@ -1,8 +1,9 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import date
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -17,7 +18,15 @@ from .models import (
     TransportFee,
     TransportFeeAllocation,
     CargoInsuranceTask,
+    WarehouseFeeRule,
+    LogisticsChargeBill,
+    FrameworkSettlement,
+    ContractDeposit,
+    QualityClaim,
+    CargoLoan,
+    CargoRepurchase,
 )
+from apps.finance.models import CustomerBalanceAccount, CustomerBalanceEntry
 
 
 MONEY_QUANTUM = Decimal('0.01')
@@ -76,6 +85,146 @@ def create_purchase_flow(purchase_order_item, flow_type, quantity, **kwargs):
         **kwargs,
     )
     return flow
+
+
+@transaction.atomic
+def create_logistics_charge_bill(*, warehouse, fee_type, period_start, period_end, quantity,
+                                  customer=None, sales_order=None, delivery_note=None, created_by=None):
+    """按有效收费标准生成仓储、堆存或自提转配送账单。"""
+    if period_end < period_start:
+        raise ValidationError('计费结束日期不能早于开始日期')
+    quantity = Decimal(str(quantity))
+    if not quantity.is_finite() or quantity < 0:
+        raise ValidationError('计费数量必须是非负数字')
+    rule = WarehouseFeeRule.objects.filter(
+        warehouse=warehouse, fee_type=fee_type, is_active=True,
+        effective_from__lte=period_end,
+    ).filter(models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=period_start)).order_by('-effective_from').first()
+    if not rule:
+        raise ValidationError('未找到该仓库/费用类型的有效收费标准')
+    elapsed_days = (period_end - period_start).days + 1
+    billable_days = max(elapsed_days - rule.free_days, 0)
+    if fee_type == 'pickup_delivery':
+        billable_days = 1
+    amount = (quantity * rule.unit_price * billable_days).quantize(MONEY_QUANTUM)
+    return LogisticsChargeBill.objects.create(
+        code=_new_code('LCB'), warehouse=warehouse, customer=customer,
+        sales_order=sales_order, delivery_note=delivery_note, fee_type=fee_type,
+        period_start=period_start, period_end=period_end, quantity=quantity,
+        billable_days=billable_days, unit_price=rule.unit_price, amount=amount,
+        created_by=created_by, status='pending',
+    )
+
+
+@transaction.atomic
+def create_framework_settlement(*, purchase_order, settlement_date, actual_quantity,
+                                payment_amount, market_unit_price, created_by=None):
+    if purchase_order.order_type != 'blanket':
+        raise ValidationError('只有框架采购单可以创建浮动价格结算')
+    actual_quantity = Decimal(str(actual_quantity))
+    payment_amount = Decimal(str(payment_amount))
+    market_unit_price = Decimal(str(market_unit_price))
+    if actual_quantity <= 0 or payment_amount < 0 or market_unit_price < 0:
+        raise ValidationError('数量、付款金额和市场单价必须有效')
+    derived = (payment_amount / actual_quantity).quantize(Decimal('0.0001'))
+    difference = ((market_unit_price - derived) * actual_quantity).quantize(MONEY_QUANTUM)
+    prior = purchase_order.framework_settlements.filter(status='approved').aggregate(total=Sum('carry_forward_amount'))['total'] or Decimal('0')
+    return FrameworkSettlement.objects.create(
+        code=_new_code('FST'), purchase_order=purchase_order, settlement_date=settlement_date,
+        actual_quantity=actual_quantity, payment_amount=payment_amount,
+        market_unit_price=market_unit_price, derived_unit_price=derived,
+        difference_amount=difference, carry_forward_amount=(prior + difference).quantize(MONEY_QUANTUM),
+        created_by=created_by,
+    )
+
+
+@transaction.atomic
+def approve_framework_settlement(settlement, operator=None):
+    settlement = FrameworkSettlement.objects.select_for_update().select_related('purchase_order').get(pk=settlement.pk)
+    if settlement.status != 'pending':
+        raise ValidationError('只有待审批结算单可以审批')
+    for item in settlement.purchase_order.items.select_for_update():
+        item.unit_cost = settlement.derived_unit_price
+        item.save(update_fields=['unit_cost'])
+    settlement.status = 'approved'
+    settlement.approved_by = operator
+    settlement.approved_at = timezone.now()
+    settlement.save(update_fields=['status', 'approved_by', 'approved_at'])
+    return settlement
+
+
+@transaction.atomic
+def create_repurchase(*, sales_order, item, quantity, repurchase_unit_price, created_by=None, remark=''):
+    quantity = Decimal(str(quantity))
+    repurchase_unit_price = Decimal(str(repurchase_unit_price))
+    if quantity <= 0 or repurchase_unit_price < 0:
+        raise ValidationError('回购数量和单价必须有效')
+    order_item = sales_order.items.select_for_update().filter(item=item).first()
+    if not order_item:
+        raise ValidationError('回购物料不属于原销售订单')
+    used = sales_order.repurchases.exclude(status='rejected').aggregate(total=Sum('quantity'))['total'] or Decimal('0')
+    if sales_order.shipped_quantity > 0 or used + quantity > order_item.quantity:
+        raise ValidationError('原销售订单已有交割或回购数量超过可回购数量')
+    difference = ((order_item.unit_price - repurchase_unit_price) * quantity).quantize(MONEY_QUANTUM)
+    repurchase = CargoRepurchase.objects.create(
+        code=_new_code('RBP'), sales_order=sales_order, customer=sales_order.customer,
+        item=item, quantity=quantity, original_unit_price=order_item.unit_price,
+        repurchase_unit_price=repurchase_unit_price, difference_amount=difference,
+        created_by=created_by, remark=remark,
+    )
+    account, _ = CustomerBalanceAccount.objects.select_for_update().get_or_create(customer=sales_order.customer)
+    if difference:
+        entry_type = 'credit' if difference > 0 else 'debit'
+        entry = CustomerBalanceEntry.objects.create(
+            account=account, entry_type=entry_type, amount=abs(difference),
+            source_type='cargo_repurchase', source_id=repurchase.id,
+            description=f'回购差价 {repurchase.code}', created_by=created_by,
+        )
+        account.balance = account.balance + difference
+        account.save(update_fields=['balance', 'update_time'])
+        repurchase.balance_entry_id = entry.id
+        repurchase.save(update_fields=['balance_entry_id'])
+    return repurchase
+
+
+@transaction.atomic
+def release_contract_deposit(deposit, execution_ratio):
+    ratio = Decimal(str(execution_ratio))
+    if ratio < 0 or ratio > 100:
+        raise ValidationError('执行比例必须在 0 至 100 之间')
+    deposit = ContractDeposit.objects.select_for_update().get(pk=deposit.pk)
+    target = (deposit.amount * ratio / Decimal('100') * deposit.release_ratio / Decimal('100')).quantize(MONEY_QUANTUM)
+    release_amount = max(target - deposit.released_amount, Decimal('0'))
+    deposit.execution_ratio = ratio
+    deposit.released_amount += release_amount
+    deposit.status = 'released' if deposit.released_amount >= deposit.amount else ('partially_released' if release_amount else deposit.status)
+    deposit.last_released_at = timezone.now() if release_amount else deposit.last_released_at
+    deposit.save(update_fields=['execution_ratio', 'released_amount', 'status', 'last_released_at'])
+    return deposit, release_amount
+
+
+@transaction.atomic
+def settle_quality_claim(claim, operator=None):
+    claim = QualityClaim.objects.select_for_update().get(pk=claim.pk)
+    if claim.status not in ('open', 'approved'):
+        raise ValidationError('当前索赔单不能结算')
+    claim.status = 'settled'
+    claim.handler = operator
+    claim.resolved_at = timezone.now()
+    claim.save(update_fields=['status', 'handler', 'resolved_at'])
+    return claim
+
+
+@transaction.atomic
+def register_cargo_loan_return(loan, returned_quantity):
+    quantity = Decimal(str(returned_quantity))
+    loan = CargoLoan.objects.select_for_update().get(pk=loan.pk)
+    if quantity <= 0 or loan.returned_quantity + quantity > loan.quantity:
+        raise ValidationError('归还数量超过借货余额')
+    loan.returned_quantity += quantity
+    loan.status = 'returned' if loan.returned_quantity >= loan.quantity else 'partial'
+    loan.save(update_fields=['returned_quantity', 'status'])
+    return loan
 
 
 @transaction.atomic
