@@ -15,13 +15,22 @@ from apps.inventory.models import (
     InventoryCategory,
     InventoryItem,
     PurchaseOrder,
+    PurchaseOrderItem,
     SalesOrder,
+    SalesOrderItem,
     StockCheck,
     StockIn,
     StockOut,
     StockTransaction,
     StockTransfer,
     Warehouse,
+    WarehouseFeeRule,
+    LogisticsChargeBill,
+    FrameworkSettlement,
+    ContractDeposit,
+    QualityClaim,
+    CargoLoan,
+    CargoRepurchase,
 )
 from apps.inventory.forms import WarehouseForm
 from apps.inventory.views import (
@@ -42,6 +51,16 @@ from apps.inventory.views import (
 from apps.contract.models import Supplier
 from apps.customer.models import Customer
 from apps.finance.models import ChartOfAccount, LedgerVoucher
+from apps.finance.models import CustomerBalanceAccount, CustomerBalanceEntry
+from apps.inventory.fulfillment import (
+    create_logistics_charge_bill,
+    create_framework_settlement,
+    approve_framework_settlement,
+    create_repurchase,
+    release_contract_deposit,
+    settle_quality_claim,
+    register_cargo_loan_return,
+)
 from apps.user.models import Admin
 
 
@@ -83,6 +102,98 @@ class WarehouseFormTests(TestCase):
         self.assertEqual(payload['code'], 0)
         self.assertEqual(payload['count'], 1)
         self.assertEqual(payload['data'][0]['item_code'], 'ITEM-LIST')
+
+
+class SpecialTradeFulfillmentTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(username='special-trade-user', password='test-pass-123')
+        self.warehouse = Warehouse.objects.create(name='特殊业务仓', code='WH-SPECIAL')
+        self.item = InventoryItem.objects.create(name='特殊业务物料', code='ITEM-SPECIAL', unit='吨')
+        self.supplier = Supplier.objects.create(name='特殊业务供应商', code='SUP-SPECIAL')
+        self.customer = Customer.objects.create(name='特殊业务客户', belong_uid=self.user.id)
+        self.purchase = PurchaseOrder.objects.create(
+            code='PO-SPECIAL', order_type='blanket', supplier=self.supplier,
+            warehouse=self.warehouse, order_date=timezone.now().date(), creator=self.user,
+            total_quantity=10, total_amount=1000,
+        )
+        self.purchase_item = PurchaseOrderItem.objects.create(
+            purchase_order=self.purchase, item=self.item, quantity=10, unit_price=0,
+        )
+        self.sales = SalesOrder.objects.create(
+            code='SO-SPECIAL', customer=self.customer, warehouse=self.warehouse,
+            order_date=timezone.now().date(), creator=self.user, total_quantity=10,
+        )
+        self.sales_item = SalesOrderItem.objects.create(
+            sales_order=self.sales, item=self.item, quantity=10, unit_price=120,
+        )
+
+    def test_storage_bill_uses_free_days_and_configured_rate(self):
+        WarehouseFeeRule.objects.create(
+            warehouse=self.warehouse, fee_type='storage', free_days=2, unit_price=5,
+            effective_from=timezone.now().date() - timedelta(days=10),
+        )
+        bill = create_logistics_charge_bill(
+            warehouse=self.warehouse, fee_type='storage',
+            period_start=timezone.now().date() - timedelta(days=4),
+            period_end=timezone.now().date(), quantity=3, customer=self.customer,
+        )
+        self.assertEqual(bill.billable_days, 3)
+        self.assertEqual(bill.amount, 45)
+
+    def test_framework_settlement_derives_cost_and_approved_value(self):
+        settlement = create_framework_settlement(
+            purchase_order=self.purchase, settlement_date=timezone.now().date(),
+            actual_quantity=10, payment_amount=1000, market_unit_price=120,
+            created_by=self.user,
+        )
+        self.assertEqual(settlement.derived_unit_price, 100)
+        self.assertEqual(settlement.difference_amount, 200)
+        approve_framework_settlement(settlement, self.user)
+        self.purchase_item.refresh_from_db()
+        settlement.refresh_from_db()
+        self.assertEqual(self.purchase_item.unit_cost, 100)
+        self.assertEqual(settlement.status, 'approved')
+
+    def test_repurchase_posts_signed_customer_balance_without_new_purchase_order(self):
+        repurchase = create_repurchase(
+            sales_order=self.sales, item=self.item, quantity=2,
+            repurchase_unit_price=100, created_by=self.user,
+        )
+        account = CustomerBalanceAccount.objects.get(customer=self.customer)
+        entry = CustomerBalanceEntry.objects.get(pk=repurchase.balance_entry_id)
+        self.assertEqual(repurchase.difference_amount, 40)
+        self.assertEqual(account.balance, 40)
+        self.assertEqual(entry.entry_type, 'credit')
+        self.assertFalse(PurchaseOrder.objects.filter(code=repurchase.code).exists())
+
+    def test_deposit_release_is_idempotent_for_same_execution_ratio(self):
+        deposit = ContractDeposit.objects.create(
+            sales_order=self.sales, amount=1000, release_ratio=20,
+        )
+        deposit, first = release_contract_deposit(deposit, 50)
+        deposit, second = release_contract_deposit(deposit, 50)
+        self.assertEqual(first, 100)
+        self.assertEqual(second, 0)
+        self.assertEqual(deposit.released_amount, 100)
+        self.assertEqual(deposit.status, 'partially_released')
+
+    def test_quality_claim_and_cargo_loan_close_with_quantity_guards(self):
+        claim = QualityClaim.objects.create(
+            code='CLM-SPECIAL', sales_order=self.sales, item=self.item,
+            claim_type='shortage', quantity=1, amount=20, description='短少一吨',
+        )
+        settle_quality_claim(claim, self.user)
+        claim.refresh_from_db()
+        self.assertEqual(claim.status, 'settled')
+        loan = CargoLoan.objects.create(
+            code='LOAN-SPECIAL', item=self.item, borrower='下游客户', quantity=5,
+            due_date=timezone.now().date() + timedelta(days=7),
+        )
+        register_cargo_loan_return(loan, 2)
+        loan.refresh_from_db()
+        self.assertEqual(loan.status, 'partial')
+        with self.assertRaises(Exception):
+            register_cargo_loan_return(loan, 4)
 
 
 class InventoryListPerformanceTests(TestCase):
