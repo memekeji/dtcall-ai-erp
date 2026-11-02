@@ -48,6 +48,7 @@ from apps.inventory.views import (
     StockTransferView,
     WarehouseView,
     FulfillmentView,
+    LogisticsChargeBillView,
 )
 from apps.contract.models import Supplier
 from apps.customer.models import Customer
@@ -107,6 +108,7 @@ class WarehouseFormTests(TestCase):
 
 class SpecialTradeFulfillmentTests(TestCase):
     def setUp(self):
+        self.factory = RequestFactory()
         self.user = Admin.objects.create_user(username='special-trade-user', password='test-pass-123')
         self.warehouse = Warehouse.objects.create(name='特殊业务仓', code='WH-SPECIAL')
         self.item = InventoryItem.objects.create(name='特殊业务物料', code='ITEM-SPECIAL', unit='吨')
@@ -168,6 +170,89 @@ class SpecialTradeFulfillmentTests(TestCase):
         bill = LogisticsChargeBill.objects.get(pk=payload['data']['id'])
         self.assertEqual(bill.customer_id, self.customer.id)
         self.assertEqual(bill.sales_order_id, self.sales.id)
+
+    def test_logistics_charge_list_filters_summarizes_and_exports(self):
+        today = timezone.now().date()
+        rule = WarehouseFeeRule.objects.create(
+            warehouse=self.warehouse, fee_type='storage', free_days=0, unit_price=5,
+            effective_from=today - timedelta(days=10),
+        )
+        first = create_logistics_charge_bill(
+            warehouse=self.warehouse, fee_type=rule.fee_type,
+            period_start=today - timedelta(days=2), period_end=today,
+            quantity=2, customer=self.customer, sales_order=self.sales,
+        )
+        first.status = 'confirmed'
+        first.save(update_fields=['status'])
+        other_warehouse = Warehouse.objects.create(name='另一结算仓', code='WH-OTHER')
+        WarehouseFeeRule.objects.create(
+            warehouse=other_warehouse, fee_type='stacking', free_days=0, unit_price=9,
+            effective_from=today - timedelta(days=10),
+        )
+        create_logistics_charge_bill(
+            warehouse=other_warehouse, fee_type='stacking',
+            period_start=today - timedelta(days=1), period_end=today,
+            quantity=1,
+        )
+
+        request = self.factory.get(
+            '/inventory/api/fulfillment/logistics-charges/',
+            {'warehouse_id': self.warehouse.id, 'page': 1, 'limit': 20},
+        )
+        request.user = self.user
+        response = LogisticsChargeBillView.as_view({'get': 'list'})(request)
+        payload = json.loads(response.content)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['count'], 1)
+        self.assertEqual(payload['data'][0]['id'], first.id)
+        self.assertEqual(payload['summary']['total_amount'], '30')
+        self.assertEqual(payload['summary']['by_fee_type'][0]['fee_type'], 'storage')
+        self.assertEqual(payload['summary']['by_fee_type'][0]['fee_type_display'], '仓储费')
+
+        export_request = self.factory.get(
+            '/inventory/api/fulfillment/logistics-charges/export/',
+            {'start_date': (today - timedelta(days=3)).isoformat(), 'end_date': today.isoformat()},
+        )
+        export_request.user = self.user
+        export_response = LogisticsChargeBillView.as_view({'get': 'export'})(export_request)
+        self.assertEqual(export_response.status_code, 200)
+        self.assertIn('text/csv', export_response['Content-Type'])
+        self.assertIn('LCB-', export_response.content.decode('utf-8-sig'))
+
+        invalid_request = self.factory.get(
+            '/inventory/api/fulfillment/logistics-charges/', {'start_date': 'bad-date'}
+        )
+        invalid_request.user = self.user
+        invalid_response = LogisticsChargeBillView.as_view({'get': 'list'})(invalid_request)
+        self.assertEqual(invalid_response.status_code, 200)
+        self.assertEqual(json.loads(invalid_response.content)['code'], 1)
+
+        invalid_id_request = self.factory.get(
+            '/inventory/api/fulfillment/logistics-charges/', {'warehouse_id': 'invalid'}
+        )
+        invalid_id_request.user = self.user
+        invalid_id_response = LogisticsChargeBillView.as_view({'get': 'list'})(invalid_id_request)
+        self.assertEqual(json.loads(invalid_id_response.content)['code'], 1)
+
+        formula_request = self.factory.get('/inventory/api/fulfillment/logistics-charges/export/')
+        formula_request.user = self.user
+        first.customer.name = '=HYPERLINK("https://invalid.example")'
+        first.customer.save(update_fields=['name'])
+        formula_response = LogisticsChargeBillView.as_view({'get': 'export'})(formula_request)
+        self.assertIn("'=HYPERLINK", formula_response.content.decode('utf-8-sig'))
+
+    def test_logistics_charge_page_is_linked_and_requires_login(self):
+        anonymous_response = self.client.get('/inventory/logistics-charges/')
+        self.assertEqual(anonymous_response.status_code, 302)
+        page_user = Admin.objects.create_superuser(
+            username='inventory-charge-page-admin', password='test-pass-123',
+            email='inventory-charge-page@example.com',
+        )
+        self.client.force_login(page_user)
+        page_response = self.client.get('/inventory/logistics-charges/')
+        self.assertEqual(page_response.status_code, 200)
+        self.assertContains(page_response, '物流费用账单')
+        self.assertContains(page_response, '销售订单号')
 
     def test_framework_settlement_derives_cost_and_approved_value(self):
         settlement = create_framework_settlement(

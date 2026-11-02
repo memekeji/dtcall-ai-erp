@@ -1,8 +1,9 @@
 from decimal import Decimal, InvalidOperation
 from datetime import timedelta
+import csv
 
 from django.shortcuts import render, get_object_or_404
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -53,6 +54,55 @@ from .forms import (
     StockOutItemForm)
 
 logger = logging.getLogger(__name__)
+
+
+def filter_logistics_charge_bills(params):
+    """Apply the shared bill filters used by the list and CSV export endpoints."""
+    queryset = LogisticsChargeBill.objects.select_related(
+        'warehouse', 'customer', 'sales_order', 'delivery_note'
+    )
+    for field in ('warehouse_id', 'customer_id', 'sales_order_id', 'delivery_note_id', 'fee_type', 'status'):
+        value = params.get(field)
+        if value:
+            if field.endswith('_id'):
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    raise ValidationError('关联筛选条件必须为有效编号')
+                if value < 1:
+                    raise ValidationError('关联筛选条件必须为有效编号')
+            queryset = queryset.filter(**{field: value})
+    for field, lookup in (
+        ('customer', 'customer__name__icontains'),
+        ('sales_order', 'sales_order__code__icontains'),
+        ('delivery_note', 'delivery_note__code__icontains'),
+    ):
+        value = params.get(field)
+        if value:
+            queryset = queryset.filter(**{lookup: value.strip()})
+
+    start_date = params.get('start_date')
+    end_date = params.get('end_date')
+    if start_date:
+        start_date = parse_date(start_date)
+        if start_date is None:
+            raise ValidationError('开始日期格式无效')
+    if end_date:
+        end_date = parse_date(end_date)
+        if end_date is None:
+            raise ValidationError('结束日期格式无效')
+    if start_date and end_date and start_date > end_date:
+        raise ValidationError('开始日期不能晚于结束日期')
+    if start_date:
+        queryset = queryset.filter(period_end__gte=start_date)
+    if end_date:
+        queryset = queryset.filter(period_start__lte=end_date)
+    return queryset.order_by('-period_end', '-id')
+
+
+def csv_safe_cell(value):
+    value = str(value if value is not None else '')
+    return "'" + value if value.lstrip().startswith(('=', '+', '-', '@')) else value
 
 
 def get_default_warehouse():
@@ -2014,6 +2064,102 @@ class ShipmentStatusView(InventoryMixin):
             return JsonResponse({'code': 1, 'msg': str(exc)})
 
 
+class LogisticsChargeBillView(InventoryMixin):
+    @staticmethod
+    def serialize(bill):
+        return {
+            'id': bill.id,
+            'code': bill.code,
+            'warehouse_id': bill.warehouse_id,
+            'warehouse_name': bill.warehouse.name,
+            'customer_id': bill.customer_id,
+            'customer_name': bill.customer.name if bill.customer else '',
+            'sales_order_id': bill.sales_order_id,
+            'sales_order_code': bill.sales_order.code if bill.sales_order else '',
+            'delivery_note_id': bill.delivery_note_id,
+            'delivery_note_code': bill.delivery_note.code if bill.delivery_note else '',
+            'fee_type': bill.fee_type,
+            'fee_type_display': dict(WarehouseFeeRule.FEE_TYPE_CHOICES).get(bill.fee_type, bill.fee_type),
+            'period_start': bill.period_start.isoformat(),
+            'period_end': bill.period_end.isoformat(),
+            'quantity': str(bill.quantity),
+            'billable_days': bill.billable_days,
+            'unit_price': str(bill.unit_price),
+            'amount': str(bill.amount),
+            'status': bill.status,
+            'status_display': bill.get_status_display(),
+            'exception_reason': bill.exception_reason,
+            'created_by': bill.created_by.username if bill.created_by else '',
+            'confirmed_at': bill.confirmed_at.isoformat() if bill.confirmed_at else '',
+        }
+
+    def list(self, request):
+        try:
+            queryset = filter_logistics_charge_bills(request.GET)
+            summary = queryset.aggregate(
+                total_amount=Sum('amount'),
+                pending_amount=Sum('amount', filter=Q(status='pending')),
+                confirmed_amount=Sum('amount', filter=Q(status='confirmed')),
+                closed_amount=Sum('amount', filter=Q(status='closed')),
+            )
+            by_fee_type = queryset.values('fee_type').annotate(
+                count=Count('id'), amount=Sum('amount')
+            ).order_by('fee_type')
+            by_warehouse = queryset.values(
+                'warehouse_id', 'warehouse__name'
+            ).annotate(count=Count('id'), amount=Sum('amount')).order_by('warehouse__name')
+            page_queryset, count = self.paginate_queryset(request, queryset)
+            data = [self.serialize(bill) for bill in page_queryset]
+            return JsonResponse({
+                'code': 0,
+                'msg': 'success',
+                'count': count,
+                'data': data,
+                'summary': {
+                    'total_count': count,
+                    'total_amount': str(summary['total_amount'] or 0),
+                    'pending_amount': str(summary['pending_amount'] or 0),
+                    'confirmed_amount': str(summary['confirmed_amount'] or 0),
+                    'closed_amount': str(summary['closed_amount'] or 0),
+                    'by_fee_type': [
+                        {'fee_type': row['fee_type'],
+                         'fee_type_display': dict(WarehouseFeeRule.FEE_TYPE_CHOICES).get(row['fee_type'], row['fee_type']),
+                         'count': row['count'], 'amount': str(row['amount'] or 0)}
+                        for row in by_fee_type
+                    ],
+                    'by_warehouse': [
+                        {'warehouse_id': row['warehouse_id'], 'warehouse_name': row['warehouse__name'],
+                         'count': row['count'], 'amount': str(row['amount'] or 0)}
+                        for row in by_warehouse
+                    ],
+                },
+            })
+        except ValidationError as exc:
+            return JsonResponse({'code': 1, 'msg': '; '.join(exc.messages)})
+
+    def export(self, request):
+        try:
+            bills = filter_logistics_charge_bills(request.GET)
+        except ValidationError as exc:
+            return JsonResponse({'code': 1, 'msg': '; '.join(exc.messages)}, status=400)
+        response = HttpResponse(content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = 'attachment; filename="logistics-charge-bills.csv"'
+        response.write('\ufeff')
+        writer = csv.writer(response)
+        writer.writerow(['账单号', '仓库/港口', '客户', '销售订单', '送货单', '费用类型', '计费期间', '数量', '计费天数', '单价', '金额', '状态'])
+        for bill in bills:
+            row = [
+                bill.code, bill.warehouse.name, bill.customer.name if bill.customer else '',
+                bill.sales_order.code if bill.sales_order else '', bill.delivery_note.code if bill.delivery_note else '',
+                dict(WarehouseFeeRule.FEE_TYPE_CHOICES).get(bill.fee_type, bill.fee_type),
+                f'{bill.period_start} 至 {bill.period_end}', bill.quantity,
+                bill.billable_days, bill.unit_price, bill.amount, bill.get_status_display(),
+            ]
+            writer.writerow([csv_safe_cell(value) if index in (0, 1, 2, 3, 4, 5, 6, 11) else value
+                             for index, value in enumerate(row)])
+        return response
+
+
 class FulfillmentView(InventoryMixin):
     @transaction.atomic
     def complete_insurance(self, request, pk):
@@ -2756,6 +2902,11 @@ def item_list(request):
 
 def item_form(request):
     return render(request, 'inventory/item_form.html')
+
+
+@login_required
+def logistics_charge_list(request):
+    return render(request, 'inventory/logistics_charge_list.html')
 
 
 def inventory_list(request):
