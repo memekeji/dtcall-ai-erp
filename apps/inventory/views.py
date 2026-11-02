@@ -13,6 +13,7 @@ import json
 import logging
 
 from apps.user.models import Admin
+from apps.customer.models import Customer
 from .models import (
     Warehouse, WarehouseLocation, InventoryCategory, InventoryItem,
     Inventory, StockTransaction, StockIn, StockInItem, StockOut, StockOutItem,
@@ -2119,15 +2120,24 @@ class FulfillmentView(InventoryMixin):
     def create_logistics_charge(self, request):
         try:
             data = get_request_data(request)
+            customer = Customer.objects.filter(pk=data.get('customer_id')).first() if data.get('customer_id') else None
+            sales_order = SalesOrder.objects.filter(pk=data.get('sales_order_id')).first() if data.get('sales_order_id') else None
+            delivery_note = DeliveryNote.objects.filter(pk=data.get('delivery_note_id')).first() if data.get('delivery_note_id') else None
+            if data.get('customer_id') and customer is None:
+                raise ValidationError('关联客户不存在')
+            if data.get('sales_order_id') and sales_order is None:
+                raise ValidationError('关联销售订单不存在')
+            if data.get('delivery_note_id') and delivery_note is None:
+                raise ValidationError('关联送货单不存在')
             bill = create_logistics_charge_bill(
                 warehouse=Warehouse.objects.get(pk=data['warehouse_id']),
                 fee_type=data['fee_type'],
                 period_start=parse_date(data['period_start']),
                 period_end=parse_date(data['period_end']),
                 quantity=data.get('quantity', 0),
-                customer_id=data.get('customer_id') or None,
-                sales_order_id=data.get('sales_order_id') or None,
-                delivery_note_id=data.get('delivery_note_id') or None,
+                customer=customer,
+                sales_order=sales_order,
+                delivery_note=delivery_note,
                 created_by=get_request_admin(request),
             )
             return JsonResponse({'code': 0, 'msg': '物流费用账单已生成', 'data': {'id': bill.id, 'amount': str(bill.amount)}})

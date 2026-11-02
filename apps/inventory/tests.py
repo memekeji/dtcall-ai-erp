@@ -47,6 +47,7 @@ from apps.inventory.views import (
     StockOutView,
     StockTransferView,
     WarehouseView,
+    FulfillmentView,
 )
 from apps.contract.models import Supplier
 from apps.customer.models import Customer
@@ -139,6 +140,34 @@ class SpecialTradeFulfillmentTests(TestCase):
         )
         self.assertEqual(bill.billable_days, 3)
         self.assertEqual(bill.amount, 45)
+
+    def test_logistics_charge_api_resolves_related_ids(self):
+        WarehouseFeeRule.objects.create(
+            warehouse=self.warehouse, fee_type='storage', free_days=2, unit_price=5,
+            effective_from=timezone.now().date() - timedelta(days=10),
+        )
+        request = RequestFactory().post(
+            '/inventory/api/fulfillment/logistics-charge/',
+            data=json.dumps({
+                'warehouse_id': self.warehouse.id,
+                'fee_type': 'storage',
+                'period_start': (timezone.now().date() - timedelta(days=4)).isoformat(),
+                'period_end': timezone.now().date().isoformat(),
+                'quantity': '3',
+                'customer_id': self.customer.id,
+                'sales_order_id': self.sales.id,
+            }),
+            content_type='application/json',
+        )
+        request.user = self.user
+        response = FulfillmentView.as_view({'post': 'create_logistics_charge'})(request)
+        payload = json.loads(response.content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['code'], 0, payload)
+        bill = LogisticsChargeBill.objects.get(pk=payload['data']['id'])
+        self.assertEqual(bill.customer_id, self.customer.id)
+        self.assertEqual(bill.sales_order_id, self.sales.id)
 
     def test_framework_settlement_derives_cost_and_approved_value(self):
         settlement = create_framework_settlement(
