@@ -549,6 +549,8 @@ class Purchase(models.Model):
             MinValueValidator(0)],
         verbose_name='采购金额')
     sign_time = models.DateField(verbose_name='签订日期')
+    payment_due_date = models.DateField(
+        null=True, blank=True, verbose_name='付款到期日')
     start_time = models.DateField(verbose_name='开始日期')
     end_time = models.DateField(verbose_name='结束日期')
     admin = models.ForeignKey(

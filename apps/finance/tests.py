@@ -802,6 +802,36 @@ class FinanceLinkageIntegrityTests(TestCase):
         self.assertEqual(payable.paid_amount, Decimal("0.00"))
         self.assertEqual(payable.status, "pending")
 
+    def test_purchase_due_dates_follow_explicit_terms_and_never_assume_thirty_days(self):
+        supplier = Supplier.objects.create(
+            name="到期日供应商", code="SUP-DUE-DATE-001",
+            contact_person="联系人", contact_phone="13800000000",
+        )
+        purchase_order = PurchaseOrder.objects.create(
+            code="PO-DUE-DATE-001", supplier=supplier, total_amount="500.00",
+            order_date=date(2026, 8, 1), payment_due_date=date(2026, 9, 20),
+            creator=self.user,
+        )
+        payable = FinanceLinkageService.ensure_purchase_order_payable(purchase_order)
+        self.assertEqual(payable.due_date, date(2026, 9, 20))
+        purchase_order.payment_due_date = None
+        purchase_order.save(update_fields=["payment_due_date"])
+        payable = FinanceLinkageService.ensure_purchase_order_payable(purchase_order)
+        self.assertIsNone(payable.due_date)
+
+        purchase_contract = Purchase.objects.create(
+            name="未约定日期采购合同", code="PURCHASE-NO-DUE-DATE-001",
+            amount="420.00", sign_time=date(2026, 8, 1), start_time=date(2026, 8, 1),
+            end_time=date(2026, 9, 1), admin=self.user,
+        )
+        payable = FinanceLinkageService.ensure_purchase_contract_payable(purchase_contract)
+        self.assertIsNone(payable.due_date)
+
+        purchase_contract.payment_due_date = date(2026, 10, 15)
+        purchase_contract.save(update_fields=["payment_due_date"])
+        payable = FinanceLinkageService.ensure_purchase_contract_payable(purchase_contract)
+        self.assertEqual(payable.due_date, date(2026, 10, 15))
+
     def test_payable_form_uses_inventory_purchase_order_and_prefills_amount(self):
         supplier = Supplier.objects.create(
             name="应付选择供应商", code="SUP-PAYABLE-FORM-001",

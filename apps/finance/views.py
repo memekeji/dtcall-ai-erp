@@ -89,32 +89,11 @@ from .services import (
 )
 from apps.common.utils import timestamp_to_date, safe_int, build_error_response
 from apps.common.constants import ApiResponseCode, CommonConstant
-from apps.common.business_context import BusinessContextError, get_business_context
 from apps.contract.models import Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.user.models import Admin, SystemConfiguration
 
 logger = logging.getLogger(__name__)
-
-
-def _get_requested_business_context(request, *source_types):
-    """Resolve a permitted business source passed to a finance form."""
-    source_aliases = {
-        "customer_order": "order_id",
-        "customer_contract": "contract_id",
-    }
-    for source_type in source_types:
-        source_id = safe_int(
-            request.GET.get(source_aliases.get(source_type, f"{source_type}_id")),
-            0,
-        )
-        if not source_id:
-            continue
-        try:
-            return get_business_context(request.user, source_type, source_id)
-        except BusinessContextError:
-            continue
-    return None
 
 
 FINANCE_BANK_IMPORT_ALIAS_CONFIG_KEY = "finance_bank_import_field_aliases"
@@ -1202,36 +1181,6 @@ class InvoiceCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
     template_name = "finance/invoice_form.html"
     success_url = reverse_lazy("finance:invoice_list")
 
-    def get_initial(self):
-        initial = super().get_initial()
-        context = _get_requested_business_context(
-            self.request,
-            "customer_order",
-            "customer_contract",
-            "project",
-            "customer",
-        )
-        if not context:
-            return initial
-        customer = context["customer"]
-        initial.update(
-            {
-                "customer_id": customer["id"],
-                "invoice_title": customer["invoice_title"],
-                "invoice_tax": customer["tax_number"],
-                "invoice_phone": customer["contact_mobile"],
-                "invoice_address": customer["address"],
-            }
-        )
-        if context["contract"] and context["contract"].get("model") == "customer_contract":
-            initial["contract_id"] = context["contract"]["id"]
-            initial["amount"] = context["contract"]["amount"]
-        if context["project"]:
-            initial["project_id"] = context["project"]["id"]
-            if not initial.get("amount"):
-                initial["amount"] = context["project"]["budget"]
-        return initial
-
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         from apps.project.models import Project
@@ -1362,14 +1311,7 @@ class IncomeCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
         invoice_id = safe_int(self.request.GET.get("invoice_id"), 0)
         order_id = safe_int(self.request.GET.get("order_id"), 0)
         if invoice_id:
-            invoice = Invoice.objects.filter(id=invoice_id).first()
-            if invoice:
-                received_amount = (
-                    Income.objects.filter(invoice_id=invoice.id).aggregate(total=Sum("amount"))["total"]
-                    or Decimal("0")
-                )
-                initial["invoice_id"] = invoice.id
-                initial["amount"] = max(invoice.amount - received_amount, Decimal("0"))
+            initial["invoice_id"] = invoice_id
         if order_id:
             initial["order_id"] = order_id
         elif invoice_id:
@@ -1472,27 +1414,6 @@ class PaymentCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
             value = safe_int(self.request.GET.get(field), 0)
             if value:
                 initial[field] = value
-        context = _get_requested_business_context(
-            self.request,
-            "customer_order",
-            "project",
-            "customer",
-        )
-        if context:
-            initial["customer_id"] = context["customer"]["id"]
-            if context["order"]:
-                order_id = context["order"]["id"]
-                paid_amount = (
-                    Payment.objects.filter(order_id=order_id).aggregate(total=Sum("amount"))["total"]
-                    or Decimal("0")
-                )
-                initial["order_id"] = order_id
-                initial["amount"] = max(
-                    Decimal(context["order"]["amount"]) - paid_amount,
-                    Decimal("0"),
-                )
-            if context["project"]:
-                initial["project_id"] = context["project"]["id"]
         return initial
 
     def get_context_data(self, **kwargs):
@@ -1577,9 +1498,6 @@ class PaymentUpdateView(LoginRequiredMixin, FinancePermissionMixin, UpdateView):
 
 
 class PaymentReceiveListView(LoginRequiredMixin, View):
-            "aging_bucket_label",
-            "overdue_days",
-            "outstanding_amount",
     """收付款列表"""
 
     login_url = "/user/login/"
@@ -1659,6 +1577,9 @@ ADVANCED_FINANCE_CONFIG = {
             "received_amount",
             "remaining_amount",
             "due_date",
+            "aging_bucket_label",
+            "overdue_days",
+            "outstanding_amount",
             "status_display",
             "create_time",
         ],
@@ -1984,9 +1905,6 @@ ADVANCED_FINANCE_CONFIG = {
         "form": FinancialReportForm,
         "fields": [
             "id",
-        if module == "receivable" and request.path.endswith("/aging/"):
-            context = build_receivable_aging_context()
-            return render(request, "finance/receivable_aging.html", context)
             "report_no",
             "report_type_display",
             "period",
@@ -2005,17 +1923,6 @@ ADVANCED_FINANCE_CONFIG = {
         "delete_permission": "finance.delete_financialreport",
         "order_by": "-period",
     },
-            aging_context = None
-            aging_bucket = request.GET.get("aging_bucket", "").strip()
-            as_of_date = timezone.now().date()
-            if self.module == "receivable":
-                raw_as_of_date = request.GET.get("as_of_date", "").strip()
-                if raw_as_of_date:
-                    try:
-                        as_of_date = date.fromisoformat(raw_as_of_date)
-                    except ValueError:
-                        return build_error_response("统计日期格式必须为YYYY-MM-DD")
-                aging_context = build_receivable_aging_context(as_of_date)
 }
 
 
@@ -2038,20 +1945,9 @@ def format_advanced_value(obj, field):
     if field == "expense_code":
         return getattr(obj, "_expense_code", "")
     if field == "contract_name":
-            if aging_context is not None and aging_bucket:
-                aging_ids = [
-                    row["account"].id
-                    for row in aging_context["rows"]
-                    if row["bucket"] == aging_bucket
-                ]
-                queryset = queryset.filter(id__in=aging_ids)
         return getattr(obj, "_contract_name", "")
     if field == "project_name":
         return getattr(obj, "_project_name", "")
-            aging_by_id = {
-                row["account"].id: row
-                for row in (aging_context["rows"] if aging_context is not None else [])
-            }
     if field == "account_name":
         return (
             obj.account.name if getattr(obj, "account_id", None) and obj.account else ""
@@ -2088,6 +1984,9 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
     def get(self, request, module):
         if "datalist" in request.path:
             return self.get_datalist(request)
+        if module == "receivable" and request.path.endswith("/aging/"):
+            context = build_receivable_aging_context()
+            return render(request, "finance/receivable_aging.html", context)
         return render(
             request,
             "finance/advanced_finance_list.html",
@@ -2100,19 +1999,23 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
 
     def get_datalist(self, request):
         try:
-                    aging_row = aging_by_id.get(obj.id)
-                    if aging_row:
-                        obj.aging_bucket_label = aging_row["bucket_label"]
-                        obj.overdue_days = max(
-                            (as_of_date - aging_row["due_date"]).days, 0
-                        ) if aging_row["due_date"] else ""
-                        obj.outstanding_amount = aging_row["outstanding"]
             from apps.contract.models import Purchase
             from apps.inventory.models import PurchaseOrder
 
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
             keyword = request.GET.get("keyword", "").strip()
+            aging_context = None
+            aging_bucket = request.GET.get("aging_bucket", "").strip()
+            as_of_date = timezone.now().date()
+            if self.module == "receivable":
+                raw_as_of_date = request.GET.get("as_of_date", "").strip()
+                if raw_as_of_date:
+                    try:
+                        as_of_date = date.fromisoformat(raw_as_of_date)
+                    except ValueError:
+                        return build_error_response("统计日期格式必须为YYYY-MM-DD")
+                aging_context = build_receivable_aging_context(as_of_date)
             queryset = (
                 self.config["model"].objects.all().order_by(self.config["order_by"])
             )
@@ -2135,9 +2038,20 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                         | Q(expense_id__in=Expense.objects.filter(code__icontains=keyword).values("id"))
                     )
                 queryset = queryset.filter(query)
+            if aging_context is not None and aging_bucket:
+                aging_ids = [
+                    row["account"].id
+                    for row in aging_context["rows"]
+                    if row["bucket"] == aging_bucket
+                ]
+                queryset = queryset.filter(id__in=aging_ids)
             paginator = Paginator(queryset, limit)
             page_obj = paginator.get_page(page)
             objects = list(page_obj)
+            aging_by_id = {
+                row["account"].id: row
+                for row in (aging_context["rows"] if aging_context is not None else [])
+            }
             if self.module == "receivable":
                 customer_ids = {obj.customer_id for obj in objects if obj.customer_id}
                 order_ids = {obj.order_id for obj in objects if obj.order_id}
@@ -2185,6 +2099,92 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                         or (order.contract_id if order else 0),
                         "",
                     )
+                    obj._project_name = projects.get(invoice.project_id, "") if invoice else ""
+                    aging_row = aging_by_id.get(obj.id)
+                    if aging_row:
+                        obj.aging_bucket_label = aging_row["bucket_label"]
+                        obj.overdue_days = max(
+                            (as_of_date - aging_row["due_date"]).days, 0
+                        ) if aging_row["due_date"] else ""
+                        obj.outstanding_amount = aging_row["outstanding"]
+            elif self.module == "payable":
+                supplier_ids = {obj.supplier_id for obj in objects if obj.supplier_id}
+                order_ids = {obj.order_id for obj in objects if obj.order_id}
+                purchase_order_ids = {
+                    obj.purchase_order_id for obj in objects if obj.purchase_order_id
+                }
+                purchase_contract_ids = {
+                    obj.purchase_contract_id
+                    for obj in objects if obj.purchase_contract_id
+                }
+                expense_ids = {obj.expense_id for obj in objects if obj.expense_id}
+                suppliers = {
+                    supplier.id: supplier.name
+                    for supplier in Supplier.objects.filter(id__in=supplier_ids)
+                }
+                orders = {
+                    order.id: order
+                    for order in CustomerOrder.objects.filter(id__in=order_ids)
+                }
+                purchase_orders = {
+                    order.id: order
+                    for order in PurchaseOrder.objects.filter(id__in=purchase_order_ids)
+                }
+                purchase_contracts = {
+                    contract.id: contract
+                    for contract in Purchase.objects.filter(id__in=purchase_contract_ids)
+                }
+                expenses = {
+                    expense.id: expense.code
+                    for expense in Expense.objects.filter(id__in=expense_ids)
+                }
+                contract_ids = {
+                    order.contract_id for order in orders.values() if order.contract_id
+                }
+                contracts = {
+                    contract.id: contract.name
+                    for contract in CustomerContract.objects.filter(id__in=contract_ids)
+                }
+                project_ids = {
+                    expense.project_id for expense in Expense.objects.filter(
+                        id__in=expense_ids
+                    ) if expense.project_id
+                }
+                from apps.project.models import Project
+
+                projects = {
+                    project.id: project.name
+                    for project in Project.objects.filter(id__in=project_ids)
+                }
+                expense_projects = {
+                    expense.id: expense.project_id
+                    for expense in Expense.objects.filter(id__in=expense_ids)
+                }
+                for obj in objects:
+                    order = orders.get(obj.order_id)
+                    purchase_order = purchase_orders.get(obj.purchase_order_id)
+                    purchase_contract = purchase_contracts.get(obj.purchase_contract_id)
+                    obj._supplier_name = suppliers.get(obj.supplier_id, "")
+                    obj._order_number = (
+                        order.order_number if order
+                        else purchase_order.code if purchase_order else ""
+                    )
+                    obj._expense_code = expenses.get(obj.expense_id, "")
+                    obj._contract_name = (
+                        contracts.get(order.contract_id, "") if order
+                        else purchase_contract.code or purchase_contract.name
+                        if purchase_contract else ""
+                    )
+                    obj._project_name = projects.get(
+                        expense_projects.get(obj.expense_id, 0), ""
+                    )
+            data = []
+            for obj in objects:
+                row = {
+                    field: format_advanced_value(obj, field)
+                    for field in self.config["fields"]
+                }
+                row["id"] = obj.id
                 if self.module == "receivable":
                     row["received_by_bucket"] = {
                         key: float(value)
@@ -2192,13 +2192,13 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                             "received_by_bucket", {}
                         ).items()
                     }
-                    obj._project_name = projects.get(invoice.project_id, "") if invoice else ""
-            elif self.module == "payable":
-                supplier_ids = {obj.supplier_id for obj in objects if obj.supplier_id}
-                order_ids = {obj.order_id for obj in objects if obj.order_id}
-                purchase_order_ids = {
-                    obj.purchase_order_id for obj in objects if obj.purchase_order_id
-                }
+                data.append(row)
+            return JsonResponse(
+                {
+                    "code": ApiResponseCode.CODE_SUCCESS,
+                    "msg": "",
+                    "count": paginator.count,
+                    "data": data,
                     **({
                         "aging": {
                             "as_of_date": aging_context["today"].isoformat(),
@@ -2213,13 +2213,13 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                             "missing_due_total": float(aging_context["missing_due_total"]),
                         }
                     } if aging_context is not None else {}),
-                purchase_contract_ids = {
-                    obj.purchase_contract_id
-                    for obj in objects if obj.purchase_contract_id
                 }
-                expense_ids = {obj.expense_id for obj in objects if obj.expense_id}
-                suppliers = {
-                    supplier.id: supplier.name
+            )
+        except Exception as e:
+            logger.error(f"获取{self.config['title']}列表失败: {str(e)}", exc_info=True)
+            return build_error_response(f"获取数据失败: {str(e)}")
+
+
 def receivable_aging_bucket(days_overdue):
     if days_overdue <= 0:
         return "not_due"
@@ -2351,85 +2351,6 @@ def build_receivable_aging_context(today=None):
             Decimal("0"),
         ),
     }
-
-
-                    for supplier in Supplier.objects.filter(id__in=supplier_ids)
-                }
-                orders = {
-                    order.id: order
-                    for order in CustomerOrder.objects.filter(id__in=order_ids)
-                }
-                purchase_orders = {
-                    order.id: order
-                    for order in PurchaseOrder.objects.filter(id__in=purchase_order_ids)
-                }
-                purchase_contracts = {
-                    contract.id: contract
-                    for contract in Purchase.objects.filter(id__in=purchase_contract_ids)
-                }
-                expenses = {
-                    expense.id: expense.code
-                    for expense in Expense.objects.filter(id__in=expense_ids)
-                }
-                contract_ids = {
-                    order.contract_id for order in orders.values() if order.contract_id
-                }
-                contracts = {
-                    contract.id: contract.name
-                    for contract in CustomerContract.objects.filter(id__in=contract_ids)
-                }
-                project_ids = {
-                    expense.project_id for expense in Expense.objects.filter(
-                        id__in=expense_ids
-                    ) if expense.project_id
-                }
-                from apps.project.models import Project
-
-                projects = {
-                    project.id: project.name
-                    for project in Project.objects.filter(id__in=project_ids)
-                }
-                expense_projects = {
-                    expense.id: expense.project_id
-                    for expense in Expense.objects.filter(id__in=expense_ids)
-                }
-                for obj in objects:
-                    order = orders.get(obj.order_id)
-                    purchase_order = purchase_orders.get(obj.purchase_order_id)
-                    purchase_contract = purchase_contracts.get(obj.purchase_contract_id)
-                    obj._supplier_name = suppliers.get(obj.supplier_id, "")
-                    obj._order_number = (
-                        order.order_number if order
-                        else purchase_order.code if purchase_order else ""
-                    )
-                    obj._expense_code = expenses.get(obj.expense_id, "")
-                    obj._contract_name = (
-                        contracts.get(order.contract_id, "") if order
-                        else purchase_contract.code or purchase_contract.name
-                        if purchase_contract else ""
-                    )
-                    obj._project_name = projects.get(
-                        expense_projects.get(obj.expense_id, 0), ""
-                    )
-            data = []
-            for obj in objects:
-                row = {
-                    field: format_advanced_value(obj, field)
-                    for field in self.config["fields"]
-                }
-                row["id"] = obj.id
-                data.append(row)
-            return JsonResponse(
-                {
-                    "code": ApiResponseCode.CODE_SUCCESS,
-                    "msg": "",
-                    "count": paginator.count,
-                    "data": data,
-                }
-            )
-        except Exception as e:
-            logger.error(f"获取{self.config['title']}列表失败: {str(e)}", exc_info=True)
-            return build_error_response(f"获取数据失败: {str(e)}")
 
 
 class AdvancedFinanceCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
@@ -2785,25 +2706,13 @@ class InvoiceRequestCreateView(LoginRequiredMixin, FinancePermissionMixin, Creat
         initial = super().get_initial()
         order_id = safe_int(self.request.GET.get("order_id"), 0)
         if order_id:
-            context = _get_requested_business_context(self.request, "customer_order")
-            order = CustomerOrder.objects.select_related("customer").filter(
-                id=order_id,
-                delete_time=0,
-            ).first()
-            if order and context:
-                requested_amount = (
-                    InvoiceRequest.objects.filter(
-                        order_id=order.id,
-                        status__in=["pending", "approved", "invoiced"],
-                    ).aggregate(total=Sum("amount"))["total"]
-                    or Decimal("0")
-                )
+            order = CustomerOrder.objects.select_related("customer").filter(id=order_id).first()
+            if order:
                 initial.update(
                     {
                         "order_id": order.id,
-                        "amount": max(order.amount - requested_amount, Decimal("0")),
-                        "invoice_title": context["customer"]["invoice_title"],
-                        "tax_number": context["customer"]["tax_number"],
+                        "amount": order.amount,
+                        "invoice_title": order.customer.name if order.customer_id else "",
                     }
                 )
         return initial

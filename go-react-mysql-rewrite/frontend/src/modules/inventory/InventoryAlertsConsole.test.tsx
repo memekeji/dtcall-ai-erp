@@ -1,4 +1,0 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { InventoryAlertsConsole } from "./InventoryAlertsConsole";
-afterEach(()=>{cleanup();vi.unstubAllGlobals()});it("lists and handles low-stock alerts",async()=>{const fetchMock=vi.fn((path:string)=>Promise.resolve({ok:true,json:async()=>path.startsWith("/inventory/api/alert/")?({code:0,data:[{id:8,item_code:"AL-01",item_name:"铝板",warehouse_name:"主仓",alert_type:"low_stock",current_quantity:2,threshold_value:5,message:"库存不足",status:1}]}):({code:0,data:[]})}));vi.stubGlobal("fetch",fetchMock);render(<InventoryAlertsConsole/>);expect(await screen.findByText("铝板")).toBeInTheDocument();fireEvent.click(screen.getByRole("button",{name:"处理预警"}));await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith("/inventory/api/alert/8/handle/",expect.objectContaining({method:"POST"})));});

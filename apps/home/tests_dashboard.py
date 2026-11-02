@@ -284,7 +284,7 @@ class DashboardPresentationTests(TestCase):
         self.assertEqual(response.context["system_stats"]["total_orders"], 1)
         self.assertEqual(len(response.context["recent_transactions"]), 1)
 
-    def test_empty_database_does_not_reuse_another_database_dashboard_cache(self):
+    def test_empty_business_database_invalidates_dashboard_caches(self):
         request = RequestFactory().get(
             "/dashboard/",
             {"start_date": "2026-07-01", "end_date": "2026-07-31"},
@@ -314,6 +314,36 @@ class DashboardPresentationTests(TestCase):
             },
             60,
         )
+        current_key = _dashboard_cache_key(self.user, filters)
+        cache.set(
+            f"{current_key}_summary",
+            {
+                "system_stats": {
+                    "total_customers": 16,
+                    "total_orders": 17,
+                    "month_sales_amount": 259,
+                },
+                "system_stat_cards": [],
+            },
+            60,
+        )
+        cache.set(
+            current_key,
+            {
+                "todo_count": 9,
+                "approval_count": 8,
+                "message_count": 7,
+                "approval_processing": 6,
+                "completed_task_count": 5,
+                "system_stats": {"total_customers": 16},
+                "pie_data": [],
+                "trend_data": {},
+                "recent_approvals": [],
+                "pending_tasks": [],
+                "login_admin": self.user,
+            },
+            60,
+        )
 
         response = self.client.get(
             reverse("home:dashboard"),
@@ -324,6 +354,10 @@ class DashboardPresentationTests(TestCase):
         self.assertEqual(response.context["system_stats"]["total_customers"], 0)
         self.assertEqual(response.context["system_stats"]["total_orders"], 0)
         self.assertEqual(response.context["system_stats"]["month_sales_amount"], 0)
+        self.assertFalse(response.context["business_data_available"])
+        self.assertEqual(response.context["system_stat_cards"], [])
+        self.assertIsNone(cache.get(current_key))
+        self.assertIsNone(cache.get(f"{current_key}_summary"))
 
     def test_all_screens_use_shared_bi_shell_filters_and_empty_state(self):
         for route_name in (

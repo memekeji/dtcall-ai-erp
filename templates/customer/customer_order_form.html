@@ -175,11 +175,11 @@
                                     <div class="layui-form-item">
                                         <label class="layui-form-label">关联合同</label>
                                         <div class="layui-input-block">
-                                            <select name="contract_id" id="contractId" lay-filter="orderContract">
+                                            <select name="contract_id">
                                                 <option value="">请选择关联合同（可选）</option>
                                                 {% for contract in contracts %}
                                                 <option value="{{ contract.id }}" 
-                                                        {% if selected_contract_id == contract.id|stringformat:'s' or form.contract_id.value == contract.id|stringformat:'s' %}selected{% endif %}>
+                                                        {% if form.contract_id.value == contract.id|stringformat:'s' %}selected{% endif %}>
                                                     {{ contract.name }} ({{ contract.contract_number }})
                                                 </option>
                                                 {% endfor %}
@@ -408,43 +408,6 @@
                     }
                 }
             });
-
-            function fillEmptyField(selector, value, zeroIsEmpty) {
-                var field = $(selector);
-                if (!field.length || value === undefined || value === null || value === '') {
-                    return;
-                }
-                var current = field.val();
-                if (!current || (zeroIsEmpty && Number(current) === 0)) {
-                    field.val(value);
-                }
-            }
-
-            function applyContractContext(contractId) {
-                if (!contractId) {
-                    return;
-                }
-                $.getJSON('/api/common/business-context/', {
-                    source_type: 'customer_contract',
-                    source_id: contractId
-                }).done(function(res) {
-                    if (res.code !== 0 || !res.data || !res.data.contract) {
-                        layer.msg(res.msg || '合同信息加载失败', {icon: 2});
-                        return;
-                    }
-                    var contract = res.data.contract;
-                    fillEmptyField('input[name="amount"]', contract.amount, true);
-                    fillEmptyField('input[name="order_date"]', contract.sign_date);
-                }).fail(function() {
-                    layer.msg('合同信息加载失败，请稍后重试', {icon: 2});
-                });
-            }
-
-            form.on('select(orderContract)', function(data) {
-                applyContractContext(data.value);
-            });
-
-            applyContractContext($('#contractId').val());
 
             form.on('select(orderType)', function(data) {
                 var isPurchase = data.value === 'purchase';

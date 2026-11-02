@@ -243,56 +243,59 @@ class ProjectAutoCreateOptionTests(TestCase):
         self.assertEqual(CustomerContract.objects.filter(customer=self.customer, auto_generated=True).count(), 1)
         self.assertEqual(CustomerOrder.objects.filter(customer=self.customer, auto_generated=True).count(), 1)
 
-
-@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
-class ProjectBusinessLinkageTests(TestCase):
-    def setUp(self):
-        self.user = Admin.objects.create_user(
-            username='project-linkage-user',
-            email='project-linkage@example.com',
-            password='password123',
-        )
-        self.client.force_login(self.user)
-        self.customer = Customer.objects.create(
-            name='项目关联客户',
-            belong_uid=self.user.id,
-            admin_id=self.user.id,
-            delete_time=0,
-        )
-        other_customer = Customer.objects.create(
-            name='项目其他客户',
-            belong_uid=self.user.id,
-            admin_id=self.user.id,
-            delete_time=0,
-        )
-        self.other_contract = CustomerContract.objects.create(
-            customer=other_customer,
-            contract_number='PROJECT-CT-OTHER-001',
-            name='其他客户项目合同',
+    def test_project_create_keeps_customer_contract_link_and_rejects_other_customer(self):
+        contract = CustomerContract.objects.create(
+            customer=self.customer,
+            contract_number='PROJECT-LINK-001',
+            name='项目客户合同',
             amount='5000.00',
-            sign_date='2026-08-11',
+            sign_date='2026-07-01',
             create_user=self.user,
             delete_time=0,
         )
-
-    def test_create_project_rejects_contract_from_another_customer(self):
         response = self.client.post(
             reverse('project:project_add'),
             {
-                'name': '客户不一致项目',
-                'code': 'PROJECT-LINK-001',
-                'customer_id': self.customer.id,
-                'contract_id': self.other_contract.id,
-                'start_date': '2026-08-11',
-                'end_date': '2026-08-31',
+                'name': '关联合同项目',
+                'code': 'PRJ-LINK-001',
+                'start_date': '2026-07-02',
+                'end_date': '2026-07-31',
                 'budget': '5000.00',
-                'priority': 2,
+                'priority': '2',
+                'customer_id': str(self.customer.id),
+                'contract_id': str(contract.id),
             },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
+        self.assertEqual(response.json()['code'], 0)
+        self.assertEqual(Project.objects.get(code='PRJ-LINK-001').contract_id, contract.id)
 
+        other_customer = Customer.objects.create(
+            name='其他项目客户', belong_uid=self.user.id, admin_id=self.user.id, delete_time=0,
+        )
+        other_contract = CustomerContract.objects.create(
+            customer=other_customer,
+            contract_number='PROJECT-LINK-002',
+            name='其他客户合同', amount='1000.00', sign_date='2026-07-01',
+            create_user=self.user, delete_time=0,
+        )
+        response = self.client.post(
+            reverse('project:project_add'),
+            {
+                'name': '错误关联合同项目',
+                'code': 'PRJ-LINK-002',
+                'start_date': '2026-07-02',
+                'end_date': '2026-07-31',
+                'budget': '1000.00',
+                'priority': '2',
+                'customer_id': str(self.customer.id),
+                'contract_id': str(other_contract.id),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
         self.assertEqual(response.json()['code'], 1)
         self.assertIn('不属于所选客户', response.json()['msg'])
-        self.assertFalse(Project.objects.filter(code='PROJECT-LINK-001').exists())
+        self.assertFalse(Project.objects.filter(code='PRJ-LINK-002').exists())
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

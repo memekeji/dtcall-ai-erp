@@ -100,6 +100,17 @@
             <div class="layui-row layui-col-space15">
                 <div class="layui-col-md6">
                     <div class="layui-form-item">
+                        <label class="layui-form-label">付款到期日</label>
+                        <div class="layui-input-block">
+                            <input type="text" name="payment_due_date" value="{% if purchase and purchase.payment_due_date %}{{ purchase.payment_due_date|date:'Y-m-d' }}{% endif %}" placeholder="按合同约定填写，可留空" class="layui-input" id="paymentDueDate">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="layui-row layui-col-space15">
+                <div class="layui-col-md6">
+                    <div class="layui-form-item">
                         <label class="layui-form-label">采购类型</label>
                         <div class="layui-input-block">
                             <select name="types" lay-verify="required">
@@ -195,6 +206,11 @@
 
             laydate.render({
                 elem: '#endTime',
+                format: 'yyyy-MM-dd'
+            });
+
+            laydate.render({
+                elem: '#paymentDueDate',
                 format: 'yyyy-MM-dd'
             });
 

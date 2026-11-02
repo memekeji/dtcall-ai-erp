@@ -474,7 +474,80 @@ def dashboard(request):
 
     cache_key = _dashboard_cache_key(request.user, dashboard_filters)
 
-    cached_dashboard_data = cache.get(cache_key)
+    has_business_data = any((
+        queryset.exists()
+        for queryset in (
+            Customer.objects.filter(delete_time=0),
+            Contract.objects.filter(delete_time=0),
+            CustomerOrder.objects.filter(delete_time=0),
+            Project.objects.filter(delete_time__isnull=True),
+        )
+    ))
+    summary_cache_key = f'{cache_key}_summary'
+    layout_selected = [
+        {'row': 1, 'name': 'count'},
+        {'row': 1, 'name': 'event'},
+        {'row': 1, 'name': 'note'},
+        {'row': 2, 'name': 'fastentry'},
+        {'row': 2, 'name': 'approve'}
+    ]
+    if has_business_data:
+        cached_dashboard_data = cache.get(cache_key)
+    else:
+        cache.delete_many((cache_key, summary_cache_key))
+        cached_dashboard_data = None
+
+    if not has_business_data:
+        # Empty installations must not render derived business metrics or reuse
+        # a cache entry from a previous database. Keep the shell usable while
+        # the administrator enters the first customer, contract, order, or
+        # project.
+        empty_stats = {
+            'total_users': 0,
+            'total_customers': 0,
+            'total_contracts': 0,
+            'today_operations': 0,
+            'new_customers_month': 0,
+            'new_contracts_month': 0,
+            'total_orders': 0,
+            'new_orders_month': 0,
+            'pending_orders': 0,
+            'month_sales_amount': 0,
+            'total_contract_amount': 0,
+            'active_users_today': 0,
+            'ongoing_projects': 0,
+            'pending_approvals': 0,
+            'open_tasks': 0,
+            'unread_messages': 0,
+        }
+        empty_context = {
+            'web_config': web_config,
+            'database_menus': top_menus,
+            'layout_selected': layout_selected,
+            'statistics': [],
+            'recent_approvals': [],
+            'pending_tasks': [],
+            'login_admin': request.user,
+            'total_sales': 0,
+            'active_users': 0,
+            'ongoing_projects': 0,
+            'conversion_rate': 0,
+            'sales_growth': None,
+            'users_growth': None,
+            'projects_growth': None,
+            'conversion_growth': None,
+            'sales_trend': {'labels': '[]', 'data': '[]', 'target': '[]'},
+            'customer_source': {'labels': '[]', 'data': '[]'},
+            'project_status': [],
+            'total_projects': 0,
+            'recent_transactions': [],
+            'last_updated': datetime.datetime.now(),
+            'system_stats': empty_stats,
+            'system_stat_cards': [],
+            'business_data_available': False,
+        }
+        empty_context.update(dashboard_filter_context(request.user, dashboard_filters))
+        return render(request, 'home/dashboard.html', empty_context)
 
     if cached_dashboard_data:
         todo_count = cached_dashboard_data['todo_count']
@@ -764,30 +837,22 @@ def dashboard(request):
             logger.error(f'获取登录用户失败: {str(e)}')
             login_admin = None
 
-        cache.set(cache_key, {
-            'todo_count': todo_count,
-            'approval_count': approval_count,
-            'message_count': message_count,
-            'approval_processing': approval_processing,
-            'completed_task_count': completed_task_count,
-            'system_stats': system_stats,
-            'pie_data': pie_data,
-            'trend_data': trend_data,
-            'recent_approvals': recent_approvals,
-            'pending_tasks': pending_tasks,
-            'login_admin': login_admin
-        }, 2 * 60 * 60)
+        if has_business_data:
+            cache.set(cache_key, {
+                'todo_count': todo_count,
+                'approval_count': approval_count,
+                'message_count': message_count,
+                'approval_processing': approval_processing,
+                'completed_task_count': completed_task_count,
+                'system_stats': system_stats,
+                'pie_data': pie_data,
+                'trend_data': trend_data,
+                'recent_approvals': recent_approvals,
+                'pending_tasks': pending_tasks,
+                'login_admin': login_admin
+            }, 2 * 60 * 60)
 
-    layout_selected = [
-        {'row': 1, 'name': 'count'},
-        {'row': 1, 'name': 'event'},
-        {'row': 1, 'name': 'note'},
-        {'row': 2, 'name': 'fastentry'},
-        {'row': 2, 'name': 'approve'}
-    ]
-
-    summary_cache_key = f'{cache_key}_summary'
-    cached_summary = cache.get(summary_cache_key)
+    cached_summary = cache.get(summary_cache_key) if has_business_data else None
     if cached_summary is not None:
         context = {
             'web_config': web_config,
@@ -1198,14 +1263,15 @@ def dashboard(request):
         context,
         build_overview_metrics(request.user, dashboard_filters),
     )
-    cache.set(
-        summary_cache_key,
-        {
-            key: value for key, value in context.items()
-            if key not in {'web_config', 'database_menus', 'layout_selected'}
-        },
-        DASHBOARD_SUMMARY_CACHE_TIMEOUT,
-    )
+    if has_business_data:
+        cache.set(
+            summary_cache_key,
+            {
+                key: value for key, value in context.items()
+                if key not in {'web_config', 'database_menus', 'layout_selected'}
+            },
+            DASHBOARD_SUMMARY_CACHE_TIMEOUT,
+        )
     context.update(dashboard_filter_context(request.user, dashboard_filters))
     return render(request, 'home/dashboard.html', context)
 

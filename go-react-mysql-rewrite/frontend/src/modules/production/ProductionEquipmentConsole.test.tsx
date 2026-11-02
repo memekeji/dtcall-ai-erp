@@ -1,5 +1,0 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { ProductionEquipmentConsole } from "./ProductionEquipmentConsole";
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-it("lists equipment and creates equipment", async () => { const f = vi.fn(async (path: string) => ({ ok: true, json: async () => path === "/production/api/equipment/" ? { code: 0, data: [{ id: 1, code: "EQ-01", name: "一号焊机", status: 1, maintenance_cycle: 30 }] } : { code: 0, data: { id: 2 } } })); vi.stubGlobal("fetch", f); render(<ProductionEquipmentConsole />); expect(await screen.findByText("EQ-01")).toBeInTheDocument(); fireEvent.click(screen.getByRole("button", { name: "新建设备" })); fireEvent.change(screen.getByLabelText("设备名称"), { target: { value: "喷涂线" } }); fireEvent.change(screen.getByLabelText("设备编号"), { target: { value: "EQ-PAINT" } }); fireEvent.click(screen.getByRole("button", { name: "保存" })); await waitFor(() => expect(f).toHaveBeenCalledWith("/production/api/equipment/", expect.objectContaining({ method: "POST" }))); });

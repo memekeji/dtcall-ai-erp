@@ -112,24 +112,6 @@ layui.use(["form"], function () {
         if (option.val() && option.val() !== "0" && !$('input[name="invoice_title"]').val()) {
             $('input[name="invoice_title"]').val(customer === "未选择" ? "" : customer);
         }
-        if (!option.val() || option.val() === "0") {
-            return;
-        }
-        $.getJSON('/api/common/business-context/', {
-            source_type: 'customer_order',
-            source_id: option.val()
-        }).done(function (res) {
-            if (res.code !== 0 || !res.data) {
-                return;
-            }
-            const customerData = res.data.customer;
-            if (!$('input[name="invoice_title"]').val()) {
-                $('input[name="invoice_title"]').val(customerData.invoice_title || '');
-            }
-            if (!$('input[name="tax_number"]').val()) {
-                $('input[name="tax_number"]').val(customerData.tax_number || '');
-            }
-        });
     }
 
     form.on("select(orderSelect)", syncOrderPreview);

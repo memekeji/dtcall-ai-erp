@@ -81,6 +81,20 @@
                         </div>
                     </div>
                     
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">付款到期日</label>
+                        <div class="layui-input-block">
+                            <input type="date" name="payment_due_date" id="payment_due_date" class="layui-input">
+                        </div>
+                    </div>
+
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">付款条件</label>
+                        <div class="layui-input-block">
+                            <input type="text" name="payment_terms" id="payment_terms" placeholder="如：验收后30日内" class="layui-input">
+                        </div>
+                    </div>
+
                     <fieldset class="layui-elem-field">
                         <legend>订单明细</legend>
                         <div class="layui-field-box">
@@ -247,6 +261,8 @@
                             $('#warehouse_id').val(data.warehouse_id || '');
                             $('#order_date').val(data.order_date);
                             $('#expected_date').val(data.expected_date || '');
+                            $('#payment_due_date').val(data.payment_due_date || '');
+                            $('#payment_terms').val(data.payment_terms || '');
                             $('#contact_person').val(data.contact_person || '');
                             $('#contact_phone').val(data.contact_phone || '');
                             $('#delivery_address').val(data.delivery_address || '');

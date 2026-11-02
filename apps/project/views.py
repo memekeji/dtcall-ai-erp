@@ -606,8 +606,8 @@ class ProjectAddView(LoginRequiredMixin, View):
         contracts = []
         if customer_id:
             try:
-                customer_context = get_business_context(request.user, 'customer', customer_id)
                 from apps.customer.models import Customer, CustomerContract
+                customer_context = get_business_context(request.user, 'customer', customer_id)
                 customer = Customer.objects.get(id=customer_context['customer']['id'])
                 contracts = CustomerContract.objects.filter(
                     customer=customer,
@@ -904,7 +904,7 @@ class ProjectEditView(LoginRequiredMixin, View):
                         customer=customer,
                         delete_time=0,
                     ).order_by('-sign_date', '-id')
-            except Exception:
+            except Exception as e:
                 pass
 
         return render(request, 'project/project_form.html', {

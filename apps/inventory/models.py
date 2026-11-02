@@ -1207,6 +1207,8 @@ class PurchaseOrder(models.Model):
         default=0,
         verbose_name='已收货数量')
     order_date = models.DateField(verbose_name='订单日期')
+    payment_due_date = models.DateField(
+        null=True, blank=True, verbose_name='付款到期日')
     expected_date = models.DateField(
         null=True, blank=True, verbose_name='期望到货日期')
     actual_date = models.DateField(

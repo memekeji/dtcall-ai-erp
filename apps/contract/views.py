@@ -413,7 +413,7 @@ def _parse_contract_operation_request(request, action=None):
 def _build_purchase_payload(params, request_user=None, require_all=True):
     field_names = [
         'name', 'code', 'cate_id', 'types', 'amount', 'sign_time',
-        'start_time', 'end_time', 'check_status', 'remark', 'share_ids',
+        'payment_due_date', 'start_time', 'end_time', 'check_status', 'remark', 'share_ids',
         'check_uids', 'check_history_uids', 'file_ids', 'project_id'
     ]
     payload = {}
@@ -435,7 +435,7 @@ def _build_purchase_payload(params, request_user=None, require_all=True):
                 raise ValueError('采购金额不能小于0')
             payload[field] = amount
 
-    for field in ['sign_time', 'start_time', 'end_time']:
+    for field in ['sign_time', 'payment_due_date', 'start_time', 'end_time']:
         if field in payload:
             date_value = _normalize_date_text(payload.get(field))
             if require_all and not date_value:
@@ -444,6 +444,10 @@ def _build_purchase_payload(params, request_user=None, require_all=True):
                 payload[field] = date_value
             else:
                 payload.pop(field, None)
+
+    if payload.get('payment_due_date') and payload.get('sign_time'):
+        if payload['payment_due_date'] < payload['sign_time']:
+            raise ValueError('付款到期日不能早于签订日期')
 
     for field in ['prepared_uid', 'sign_uid', 'keeper_uid']:
         if field in params:
@@ -536,24 +540,21 @@ def _build_contract_payload(params, request_user=None, require_all=True):
 
 
 def _apply_contract_customer_context(params, user, require_customer=True):
-    """以客户主数据校验并补齐销售合同中易重复填写的客户信息。"""
+    """以客户主数据校验并补齐销售合同中的客户信息。"""
     normalized_params = params.copy()
     customer_id = safe_int(normalized_params.get('customer_id'), 0)
     if not customer_id:
         if require_customer:
             raise ValueError('请选择关联客户')
         return normalized_params
-
     try:
         context = get_business_context(user, 'customer', customer_id)
     except BusinessContextError as exc:
         raise ValueError(str(exc)) from exc
-
     customer = context['customer']
     supplied_name = str(normalized_params.get('customer') or '').strip()
     if supplied_name and supplied_name != customer['name']:
         raise ValueError('客户信息不一致，请重新选择客户')
-
     normalized_params['customer_id'] = str(customer['id'])
     normalized_params['customer'] = customer['name']
     for field, context_field in (
@@ -588,7 +589,8 @@ def _get_contract_form_context(contract=None, category_id='', customer_context=N
             'content': contract.content or '',
             'remark': contract.remark or '',
         }
-    elif customer_context:
+
+    if not contract and customer_context:
         customer = customer_context['customer']
         contract_data = {
             'customer_id': customer['id'],
@@ -597,7 +599,6 @@ def _get_contract_form_context(contract=None, category_id='', customer_context=N
             'contact_mobile': customer['contact_mobile'],
             'contact_address': customer['address'],
         }
-
     return {
         'contract': contract,
         'category_id': category_id or contract_data.get('cate_id', ''),
@@ -1581,7 +1582,9 @@ class ContractAddView(LoginRequiredMixin, View):
 
     def post(self, request):
         try:
-            params = _apply_contract_customer_context(request.POST.dict(), request.user)
+            params = _apply_contract_customer_context(
+                request.POST.dict(), request.user, require_customer=False,
+            )
             payload = _build_contract_payload(params, request.user)
             scan_file = _get_contract_scan_file(request)
             if scan_file:

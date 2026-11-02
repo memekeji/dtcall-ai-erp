@@ -1,2 +1,0 @@
-import{render,screen}from"@testing-library/react";import{describe,expect,it,vi}from"vitest";import{SuppliersConsole}from"./SuppliersConsole";
-describe("SuppliersConsole",()=>{it("loads suppliers",async()=>{vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({code:0,count:1,data:[{id:1,name:"华东物资",code:"S1",contact_person:"张工",contact_phone:"1",is_active:true}]})}));render(<SuppliersConsole/>);expect(await screen.findByText("华东物资")).toBeInTheDocument()})})

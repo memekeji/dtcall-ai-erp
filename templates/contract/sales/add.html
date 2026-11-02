@@ -451,42 +451,17 @@
                     $('input[name="customer_id"]').val(customerData.id);
                 }
                 $('#customerName').val(customerData.name);
-
-                loadCustomerContext(customerData.id, false);
+                
+                // 自动填充客户信息
+                $('input[name="contact_name"]').val(customerData.contact_name || '');
+                $('input[name="contact_mobile"]').val(customerData.phone || '');
+                $('input[name="contact_address"]').val(customerData.address || '');
+                
+                layer.msg('客户选择成功', {icon: 1});
             }
             
             // 暴露给客户选择页面调用的函数
             window.setSelectedCustomer = setSelectedCustomer;
-
-            function fillEmptyCustomerField(name, value) {
-                var field = $('input[name="' + name + '"]');
-                if (field.length && !field.val() && value) {
-                    field.val(value);
-                }
-            }
-
-            function loadCustomerContext(customerId, showMessage) {
-                $.getJSON('/api/common/business-context/', {
-                    source_type: 'customer',
-                    source_id: customerId
-                }).done(function(res) {
-                    if (res.code !== 0 || !res.data || !res.data.customer) {
-                        layer.msg(res.msg || '客户信息加载失败', {icon: 2});
-                        return;
-                    }
-                    var customer = res.data.customer;
-                    $('#customerId').val(customer.id);
-                    $('#customerName').val(customer.name);
-                    fillEmptyCustomerField('contact_name', customer.contact_name);
-                    fillEmptyCustomerField('contact_mobile', customer.contact_mobile);
-                    fillEmptyCustomerField('contact_address', customer.address);
-                    if (showMessage) {
-                        layer.msg('客户信息已带入', {icon: 1});
-                    }
-                }).fail(function() {
-                    layer.msg('客户信息加载失败，请稍后重试', {icon: 2});
-                });
-            }
 
             function applyOcrFormData(formData) {
                 Object.keys(formData || {}).forEach(function(key) {
@@ -591,9 +566,38 @@
                 var customerId = urlParams.get('customer_id');
                 
                 if (customerId) {
-                    loadCustomerContext(customerId, false);
+                    loadCustomerInfo(customerId);
                 }
             });
+            
+            // 根据客户ID加载客户信息
+            function loadCustomerInfo(customerId) {
+                var csrfToken = $('input[name="csrfmiddlewaretoken"]').val();
+                
+                $.ajax({
+                    url: '/customer/detail-api/' + customerId + '/',
+                    type: 'GET',
+                    headers: {
+                        'X-CSRFToken': csrfToken
+                    },
+                    success: function(res) {
+                        if (res.id) {
+                            setSelectedCustomer({
+                                id: res.id,
+                                name: res.name,
+                                contact_name: res.contact_person || '',
+                                phone: res.phone || '',
+                                address: res.address || ''
+                            });
+                        } else {
+                            layer.msg('客户信息加载失败', {icon: 2});
+                        }
+                    },
+                    error: function() {
+                        layer.msg('客户信息加载失败，请稍后重试', {icon: 2});
+                    }
+                });
+            }
         });
     </script>
 {% endblock %}

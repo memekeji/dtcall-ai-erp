@@ -303,6 +303,27 @@ class InventoryOrderAndCheckWorkflowTests(TestCase):
         self.assertEqual(Inventory.objects.get(
             item=self.item, warehouse=self.warehouse, batch_number=stock_in_item.batch_number).quantity, 5)
 
+    def test_purchase_due_date_is_saved_and_rejects_invalid_or_pre_order_dates(self):
+        response = self.response_data(PurchaseOrderView().create(self.request('/inventory/api/purchase/', {
+            'supplier_id': self.supplier.id,
+            'warehouse_id': self.warehouse.id,
+            'order_date': '2026-10-01',
+            'payment_due_date': '2026-10-20',
+            'items': [{'item_id': self.item.id, 'quantity': '1', 'unit_price': '12'}],
+        })))
+        self.assertEqual(response['code'], 0)
+        order = PurchaseOrder.objects.get(pk=response['data']['id'])
+        self.assertEqual(str(order.payment_due_date), '2026-10-20')
+
+        invalid = self.response_data(PurchaseOrderView().create(self.request('/inventory/api/purchase/', {
+            'supplier_id': self.supplier.id,
+            'order_date': '2026-10-01',
+            'payment_due_date': '2026-09-30',
+            'items': [{'item_id': self.item.id, 'quantity': '1', 'unit_price': '12'}],
+        })))
+        self.assertEqual(invalid['code'], 1)
+        self.assertIn('不能早于订单日期', invalid['msg'])
+
     def test_sales_shipment_uses_requested_batch_and_rolls_up_order(self):
         Inventory.objects.create(
             item=self.item, warehouse=self.warehouse, batch_number='SALE-BATCH', quantity=8, unit_cost=15,

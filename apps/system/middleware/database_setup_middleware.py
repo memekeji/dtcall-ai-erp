@@ -13,7 +13,6 @@ class DatabaseSetupMiddleware:
 
     EXEMPT_PREFIXES = (
         SETUP_PATH,
-        '/api/common/',
         '/static/',
         '/media/',
         '/favicon.ico',
