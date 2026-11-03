@@ -1318,6 +1318,16 @@ class IncomeCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
             linked_order_id = FinanceLinkageService.resolve_invoice_order_id(invoice_id)
             if linked_order_id:
                 initial["order_id"] = linked_order_id
+        delivery_note_id = safe_int(self.request.GET.get("delivery_note_id"), 0)
+        if delivery_note_id:
+            from apps.inventory.models import DeliveryNote
+            note = DeliveryNote.objects.select_related("customer").filter(id=delivery_note_id).first()
+            if note:
+                initial.update({
+                    "delivery_note": note.id,
+                    "amount": note.total_amount,
+                    "invoice_title": note.customer.name,
+                })
         return initial
 
     def get_context_data(self, **kwargs):
@@ -2720,6 +2730,16 @@ class InvoiceRequestCreateView(LoginRequiredMixin, FinancePermissionMixin, Creat
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["orders"] = CustomerOrder.objects.select_related("customer").order_by("-id")[:200]
+        from apps.inventory.models import DeliveryNote
+        context["delivery_notes"] = DeliveryNote.objects.filter(
+            status="delivered", customer_receipt_file__gt="",
+            customer_receipt_date__isnull=False,
+        ).filter(
+            Q(sales_order__order_type="standard")
+            | (Q(sales_order__contract__check_status=2)
+               & Q(sales_order__contract__sign_time__gt=0)
+               & ~Q(sales_order__contract__scan_file=""))
+        ).select_related("customer").order_by("-create_time")[:500]
         return context
 
     def form_valid(self, form):

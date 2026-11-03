@@ -13,7 +13,7 @@ from django.db.models import Q, Sum
 
 from apps.contract.models import Purchase, Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
-from apps.inventory.models import PurchaseOrder
+from apps.inventory.models import DeliveryNote, PurchaseOrder
 from apps.project.models import Project
 
 from .models import (
@@ -690,14 +690,20 @@ class InvoiceRequestForm(forms.ModelForm):
     """开票申请表单"""
 
     order_id = OptionalRelationChoiceField(
-        queryset=CustomerOrder.objects.none(), required=True, empty_label="请选择销售订单",
+        queryset=CustomerOrder.objects.none(), required=False, empty_label="不关联旧版订单",
         widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+    )
+    delivery_note = forms.ModelChoiceField(
+        queryset=DeliveryNote.objects.none(), required=True, empty_label="请选择送货单",
+        widget=forms.Select(attrs={"class": "layui-input", "lay-search": ""}),
+        label="关联送货单",
     )
 
     class Meta:
         model = InvoiceRequest
         fields = [
             "order_id",
+            "delivery_note",
             "amount",
             "invoice_type",
             "invoice_title",
@@ -737,6 +743,18 @@ class InvoiceRequestForm(forms.ModelForm):
         self.fields["order_id"].queryset = CustomerOrder.objects.filter(
             order_query
         ).select_related("customer").order_by("-order_date", "-id")
+        self.fields["delivery_note"].queryset = DeliveryNote.objects.filter(
+            status="delivered", customer_receipt_file__gt="",
+            customer_receipt_date__isnull=False,
+        ).filter(
+            Q(sales_order__order_type="standard")
+            | (Q(sales_order__contract__check_status=2)
+               & Q(sales_order__contract__sign_time__gt=0)
+               & ~Q(sales_order__contract__scan_file=""))
+        ).select_related("customer", "sales_order").order_by("-create_time")
+        self.fields["delivery_note"].label_from_instance = lambda note: (
+            f"{note.code} / {note.customer.name} / ¥{note.total_amount}"
+        )
         self.fields["order_id"].label_from_instance = lambda item: (
             f"{item.order_number} / {item.customer.name if item.customer_id else '未关联客户'} / ¥{item.amount}"
         )
@@ -748,10 +766,15 @@ class InvoiceRequestForm(forms.ModelForm):
         return amount
 
     def clean_order_id(self):
-        order_id = self.cleaned_data.get("order_id") or 0
-        if order_id <= 0:
-            raise ValidationError("请选择关联订单")
-        return order_id
+        return self.cleaned_data.get("order_id") or 0
+
+    def clean(self):
+        cleaned_data = super().clean()
+        order = cleaned_data.get("order_id")
+        note = cleaned_data.get("delivery_note")
+        if order and note and order.customer_id != note.customer_id:
+            self.add_error("delivery_note", "送货单客户与关联销售订单客户不一致")
+        return cleaned_data
 
 
 class OrderFinanceRecordForm(forms.ModelForm):

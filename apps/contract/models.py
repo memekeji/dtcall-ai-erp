@@ -1,10 +1,21 @@
 import secrets
+from calendar import monthrange
 from datetime import date
 
 from django.conf import settings
 from django.db import models
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+
+def framework_expiry_cutoff(today=None):
+    current = timezone.now()
+    today = today or (timezone.localtime(current).date() if timezone.is_aware(current) else current.date())
+    month_index = today.year * 12 + today.month - 1 + 2
+    year, month = divmod(month_index, 12)
+    return date(year, month + 1, min(today.day, monthrange(year, month + 1)[1]))
 
 
 def get_user_model_lazy():
@@ -187,6 +198,13 @@ class Service(models.Model):
         super().save(*args, **kwargs)
 
 
+def validate_supplier_license_file(upload):
+    if upload.size > 5 * 1024 * 1024:
+        raise ValidationError('营业执照文件不能超过5MB')
+    if upload.name.rsplit('.', 1)[-1].lower() not in {'pdf', 'jpg', 'jpeg', 'png'}:
+        raise ValidationError('营业执照仅支持PDF、JPG或PNG格式')
+
+
 class Supplier(models.Model):
     """供应商列表 - 从basedata迁移"""
     name = models.CharField(max_length=200, verbose_name='供应商名称')
@@ -202,6 +220,12 @@ class Supplier(models.Model):
         max_length=100,
         blank=True,
         verbose_name='开户银行')
+    license_file = models.FileField(
+        upload_to='supplier_licenses/%Y/%m/', blank=True, null=True,
+        validators=[validate_supplier_license_file], verbose_name='营业执照')
+    payment_method = models.TextField(blank=True, verbose_name='付款方式')
+    preferred_logistics = models.TextField(blank=True, verbose_name='优势物流形式')
+    preferred_routes = models.TextField(blank=True, verbose_name='优势线路')
     credit_level = models.CharField(
         max_length=20, blank=True, verbose_name='信用等级')
     business_scope = models.TextField(blank=True, verbose_name='经营范围')
@@ -221,6 +245,59 @@ class Supplier(models.Model):
         if not self.code:
             self.code = generate_unique_basic_data_code(type(self), 'SUP', self)
         super().save(*args, **kwargs)
+
+
+class SupplierFrameworkContract(models.Model):
+    TYPE_OUR = 'our'
+    TYPE_AGENT = 'agent'
+    TYPE_CHOICES = ((TYPE_OUR, '我司框架合同'), (TYPE_AGENT, '代理框架合同'))
+    STATUS_DRAFT = 'draft'
+    STATUS_PENDING = 'pending'
+    STATUS_APPROVED = 'approved'
+    STATUS_REJECTED = 'rejected'
+    STATUS_CHOICES = (
+        (STATUS_DRAFT, '协商中'), (STATUS_PENDING, '审批中'),
+        (STATUS_APPROVED, '已审批'), (STATUS_REJECTED, '已退回'),
+    )
+
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='framework_contracts', verbose_name='供应商')
+    contract_type = models.CharField(max_length=10, choices=TYPE_CHOICES, verbose_name='合同类型')
+    name = models.CharField(max_length=200, verbose_name='合同名称')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='owned_framework_contracts', verbose_name='经办人')
+    approval = models.OneToOneField('approval.Approval', on_delete=models.SET_NULL, null=True, blank=True, related_name='supplier_framework_contract', verbose_name='审批实例')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True, verbose_name='状态')
+    start_date = models.DateField(null=True, blank=True, verbose_name='生效日期')
+    end_date = models.DateField(null=True, blank=True, db_index=True, verbose_name='到期日期')
+    approved_file = models.FileField(upload_to='supplier_framework_contracts/approved/%Y/%m/', null=True, blank=True, verbose_name='审批盖章版')
+    expiry_reminded_at = models.DateTimeField(null=True, blank=True, verbose_name='到期提醒发送时间')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'contract_supplier_framework'
+        verbose_name = '供应商框架合同'
+        ordering = ['end_date', 'id']
+
+
+class SupplierFrameworkContractRevision(models.Model):
+    contract = models.ForeignKey(SupplierFrameworkContract, on_delete=models.CASCADE, related_name='revisions', verbose_name='框架合同')
+    approval = models.OneToOneField('approval.Approval', on_delete=models.PROTECT, null=True, blank=True, related_name='supplier_framework_revision', verbose_name='版本审批')
+    approved_file = models.FileField(upload_to='supplier_framework_contracts/approved/%Y/%m/', blank=True, verbose_name='审批归档文件')
+    version = models.PositiveIntegerField(verbose_name='版本号')
+    file = models.FileField(upload_to='supplier_framework_contracts/revisions/%Y/%m/', verbose_name='协议文件')
+    content = models.TextField(blank=True, verbose_name='识别/修订内容')
+    change_notes = models.TextField(verbose_name='修改说明')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, verbose_name='提交人')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'contract_supplier_framework_revision'
+        verbose_name = '供应商框架合同版本'
+        ordering = ['-version']
+        constraints = [models.UniqueConstraint(fields=['contract', 'version'], name='supplier_framework_revision_version_uniq')]
+
+    def __str__(self):
+        return f'{self.contract.name} V{self.version}'
 
 
 class PurchaseCategory(models.Model):

@@ -1689,6 +1689,9 @@ class DeliveryNote(models.Model):
         'customer.Customer', on_delete=models.PROTECT, related_name='delivery_notes', verbose_name='客户')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name='状态')
     delivery_date = models.DateField(null=True, blank=True, verbose_name='送货日期')
+    customer_receipt_file = models.FileField(
+        upload_to='delivery_receipts/%Y/%m/', null=True, blank=True, verbose_name='客户收货确认')
+    customer_receipt_date = models.DateField(null=True, blank=True, verbose_name='收货确认日期')
     total_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='销售金额')
     total_weight = models.DecimalField(max_digits=15, decimal_places=4, default=0, verbose_name='总重量')
     transport_fee = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='分摊运输费')
@@ -1824,6 +1827,47 @@ class LogisticsChargeBill(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(period_end__gte=models.F('period_start')), name='charge_bill_period_valid'),
             models.CheckConstraint(condition=models.Q(quantity__gte=0) & models.Q(amount__gte=0), name='charge_bill_amount_nonnegative'),
+        ]
+
+
+class DeliveryNoteFee(models.Model):
+    """Imported supplier fee row linked to a delivery note after review."""
+    FEE_TYPE_CHOICES = (
+        ('storage', '仓储费'), ('transport', '运输费'),
+        ('port_construction', '港建费'), ('sea_freight', '海运费'),
+        ('customs', '报关费'), ('other', '其他'),
+    )
+    STATUS_CHOICES = (('pending', '待确认'), ('exception', '需处理'), ('confirmed', '已确认'))
+
+    import_hash = models.CharField(max_length=64, verbose_name='导入文件摘要')
+    source_row = models.PositiveIntegerField(verbose_name='来源行号')
+    source_file = models.CharField(max_length=255, blank=True, verbose_name='来源文件')
+    raw_delivery_note_code = models.CharField(max_length=100, blank=True, verbose_name='原始送货单编码')
+    raw_fee_name = models.CharField(max_length=100, blank=True, verbose_name='原始费用项目')
+    raw_amount = models.CharField(max_length=100, blank=True, verbose_name='原始金额')
+    delivery_note = models.ForeignKey(
+        DeliveryNote, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='imported_fees', verbose_name='送货单')
+    fee_type = models.CharField(max_length=30, choices=FEE_TYPE_CHOICES, blank=True, verbose_name='费用类型')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, verbose_name='金额')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    exception_reason = models.CharField(max_length=255, blank=True, verbose_name='待处理原因')
+    created_by = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='imported_delivery_note_fees', verbose_name='导入人')
+    confirmed_by = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='confirmed_delivery_note_fees', verbose_name='确认人')
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_delivery_note_fee'
+        ordering = ['-create_time', 'source_row']
+        constraints = [
+            models.UniqueConstraint(fields=['import_hash', 'source_row'], name='delivery_note_fee_import_row_unique'),
+            models.CheckConstraint(condition=models.Q(amount__isnull=True) | models.Q(amount__gt=0), name='delivery_note_fee_amount_positive'),
         ]
 
 
@@ -2035,6 +2079,7 @@ class InventoryAlert(models.Model):
         ('low_stock', '低库存预警'),
         ('over_stock', '超库存预警'),
         ('expiring', '过期预警'),
+        ('storage_overdue', '仓储超期预警'),
         ('slow_moving', '呆滞料预警'),
         ('reorder', '再订货预警'),
     )

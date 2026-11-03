@@ -1974,57 +1974,77 @@ class InvoiceRequestService:
     def approve_request(
         request_id: int, user, action: str, comment: str = ""
     ) -> Tuple[bool, str]:
-        try:
-            request = InvoiceRequest.objects.get(id=request_id)
-        except InvoiceRequest.DoesNotExist:
-            return False, "申请不存在"
-
-        if request.status != "pending":
-            return False, "该申请已被处理"
-
         from apps.customer.models import CustomerOrder
+        from apps.inventory.models import DeliveryNote
 
-        order = CustomerOrder.objects.select_related("customer").filter(id=request.order_id).first()
-        if action == "approved" and (not order or order.order_type != "sales"):
-            return False, "只有销售订单可以开票"
+        with transaction.atomic():
+            request = InvoiceRequest.objects.select_for_update().filter(id=request_id).first()
+            if not request:
+                return False, "申请不存在"
+            if request.status != "pending":
+                return False, "该申请已被处理"
+            if action not in ("approved", "rejected"):
+                return False, "不支持的审批操作"
+            order = CustomerOrder.objects.select_related("customer").filter(id=request.order_id).first()
+            note = DeliveryNote.objects.select_for_update().select_related(
+                "customer", "sales_order__contract"
+            ).filter(id=request.delivery_note_id).first()
+            if action == "approved":
+                if not note:
+                    return False, "开票申请必须关联送货单"
+                if order and (order.order_type != "sales" or order.customer_id != note.customer_id):
+                    return False, "关联销售订单与送货单客户不一致"
+                if note.status != "delivered":
+                    return False, "送货单尚未完成送货，不能开票"
+                contract = note.sales_order.contract
+                if (note.sales_order.order_type == "contract" or contract) and (
+                    not contract or contract.check_status != 2 or not contract.sign_time or not contract.scan_file
+                ):
+                    return False, "销售合同尚未完成审批及回签，不能开票"
+                if not note.customer_receipt_file or not note.customer_receipt_date:
+                    return False, "客户收货确认尚未回收，不能开票"
+                issued_amount = InvoiceRequest.objects.filter(
+                    delivery_note=note, status="invoiced"
+                ).exclude(pk=request.pk).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+                if request.amount <= 0 or issued_amount + request.amount > note.total_amount:
+                    return False, "本次开票金额超过送货单剩余可开金额"
 
-        request.status = action
-        request.reviewer_id = getattr(user, "id", 0) or 0
-        request.review_time = int(timezone.now().timestamp())
-        request.review_comment = comment
-        request.save(
-            update_fields=["status", "reviewer_id", "review_time", "review_comment"]
-        )
+            request.status = action
+            request.reviewer_id = getattr(user, "id", 0) or 0
+            request.review_time = int(timezone.now().timestamp())
+            request.review_comment = comment
+            request.save(update_fields=["status", "reviewer_id", "review_time", "review_comment"])
 
-        if action == "approved":
-            invoice = Invoice.objects.create(
-                customer_id=order.customer_id if order and order.customer_id else 0,
-                contract_id=getattr(order.contract, "id", 0) if order and getattr(order, "contract_id", 0) else 0,
-                amount=request.amount,
-                admin_id=request.applicant_id,
-                invoice_type=request.invoice_type,
-                invoice_title=request.invoice_title,
-                invoice_tax=request.tax_number,
-                open_status=FinanceStatus.INVOICE_OPEN_STATUS_NOT,
-                create_time=int(timezone.now().timestamp()),
-                remark=request.reason,
-            )
-            request.invoice_id = invoice.id
-            request.invoice_time = int(timezone.now().timestamp())
-            request.status = "invoiced"
-            request.save(update_fields=["invoice_id", "invoice_time", "status"])
-            CustomerOrder.objects.filter(id=request.order_id).update(
-                invoice_request_status="approved"
-            )
-            if order:
-                FinanceLinkageService.ensure_customer_order_account(order)
-                FinanceLinkageService.ensure_receivable_for_invoice(invoice, order_id=order.id)
-        elif action == "rejected":
-            CustomerOrder.objects.filter(id=request.order_id).update(
-                invoice_request_status="rejected"
-            )
+            if action == "approved":
+                invoice = Invoice.objects.create(
+                    customer_id=note.customer_id,
+                    contract_id=getattr(note.sales_order.contract, "id", 0),
+                    amount=request.amount,
+                    admin_id=request.applicant_id,
+                    invoice_type=request.invoice_type,
+                    invoice_title=request.invoice_title,
+                    invoice_tax=request.tax_number,
+                    open_status=FinanceStatus.INVOICE_OPEN_STATUS_NOT,
+                    create_time=int(timezone.now().timestamp()),
+                    remark=request.reason,
+                )
+                request.invoice_id = invoice.id
+                request.invoice_time = int(timezone.now().timestamp())
+                request.status = "invoiced"
+                request.save(update_fields=["invoice_id", "invoice_time", "status"])
+                invoiced_amount = InvoiceRequest.objects.filter(
+                    delivery_note=note, status="invoiced"
+                ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+                note.invoice_status = "invoiced" if invoiced_amount >= note.total_amount else "partial"
+                note.save(update_fields=["invoice_status", "update_time"])
+                CustomerOrder.objects.filter(id=request.order_id).update(invoice_request_status="approved")
+                if order:
+                    FinanceLinkageService.ensure_customer_order_account(order)
+                    FinanceLinkageService.ensure_receivable_for_invoice(invoice, order_id=order.id)
+            else:
+                CustomerOrder.objects.filter(id=request.order_id).update(invoice_request_status="rejected")
 
-        return True, "审批成功"
+            return True, "审批成功"
 
 
 class AdvancedFinanceService:

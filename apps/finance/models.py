@@ -332,6 +332,9 @@ class InvoiceRequest(models.Model):
     ]
 
     order_id = models.IntegerField(default=0, verbose_name="关联订单ID")
+    delivery_note = models.ForeignKey(
+        "inventory.DeliveryNote", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="invoice_requests", verbose_name="关联送货单")
     applicant_id = models.IntegerField(default=0, verbose_name="申请人ID")
     department_id = models.IntegerField(default=0, verbose_name="申请部门ID")
     amount = models.DecimalField(

@@ -32,7 +32,7 @@
 
     .basic-form-header p {
         margin: 4px 0 0;
-        color: #86909c;
+        color: #667085;
         font-size: 13px;
     }
 
@@ -102,7 +102,7 @@
 
     .basic-form-hint {
         margin-top: 6px;
-        color: #86909c;
+        color: #667085;
         font-size: 12px;
         line-height: 18px;
     }
@@ -164,7 +164,7 @@
         </div>
     </div>
 
-    <form class="layui-form basic-form" method="post">
+    <form class="layui-form basic-form" method="post" {% block form_enctype %}{% endblock %}>
         {% csrf_token %}
         <div class="basic-form-grid">
             {% if form.non_field_errors %}
@@ -195,10 +195,13 @@ layui.use(['form', 'layer'], function () {
         var $submit = $form.find('button[lay-submit]');
         $submit.prop('disabled', true).addClass('layui-btn-disabled');
 
+        var hasFileInput = $form.find('input[type=file]').length > 0;
         $.ajax({
             url: '{{ request.path }}',
             type: 'POST',
-            data: data.field,
+            data: hasFileInput ? new FormData($form[0]) : data.field,
+            processData: !hasFileInput,
+            contentType: hasFileInput ? false : 'application/x-www-form-urlencoded; charset=UTF-8',
             dataType: 'json',
             headers: {
                 'X-CSRFToken': $form.find('input[name=csrfmiddlewaretoken]').val(),

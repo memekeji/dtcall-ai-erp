@@ -1440,6 +1440,8 @@ def approval_detail(request, pk):
 @login_required
 def process_approval(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if approval.business_type == 'logistics_supplier_contract':
+        return redirect('contract:supplier_framework_contracts')
 
     if approval.status not in [0, 1]:
         messages.error(request, '该审批已处理完成')
@@ -1474,6 +1476,8 @@ def process_approval(request, pk):
 @require_POST
 def approval_action(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if approval.business_type == 'logistics_supplier_contract':
+        return JsonResponse({'success': False, 'message': '请在物流供应商框架合同页面核对当前版本并处理审批', 'action_url': '/contract/supplier/framework-contracts/'}, status=400)
 
     try:
         data = json.loads(request.body)

@@ -1,6 +1,7 @@
 {% extends 'contract/basic_data_form.html' %}
 
 {% block form_description %}维护供应商档案，采购项目可直接关联已启用的供应商。{% endblock %}
+{% block form_enctype %}enctype="multipart/form-data"{% endblock %}
 
 {% block form_fields %}
 <div class="basic-form-item">
@@ -46,6 +47,27 @@
 <div class="basic-form-item">
     <label class="layui-form-label">{{ form.bank_account.label }}</label>
     <div class="layui-input-block">{{ form.bank_account }}{{ form.bank_account.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.license_file.label }}</label>
+    <div class="layui-input-block">
+        {% if object.license_file %}<a href="{% url 'contract:supplier_license' object.id %}">查看已上传营业执照</a>{% endif %}
+        {{ form.license_file }}
+        <div class="basic-form-hint">新建供应商必传，支持 PDF、JPG、PNG，最大 5MB。</div>
+        {{ form.license_file.errors }}
+    </div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.payment_method.label }}</label>
+    <div class="layui-input-block">{{ form.payment_method }}{{ form.payment_method.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.preferred_logistics.label }}</label>
+    <div class="layui-input-block">{{ form.preferred_logistics }}{{ form.preferred_logistics.errors }}</div>
+</div>
+<div class="basic-form-item full-width">
+    <label class="layui-form-label">{{ form.preferred_routes.label }}</label>
+    <div class="layui-input-block">{{ form.preferred_routes }}{{ form.preferred_routes.errors }}</div>
 </div>
 <div class="basic-form-item">
     <label class="layui-form-label">{{ form.is_active.label }}</label>

@@ -1,30 +1,36 @@
 from .forms import (
     ContractCategoryForm, ProductCategoryForm, ServiceCategoryForm,
-    ServiceForm, SupplierForm, PurchaseCategoryForm, PurchaseItemForm, ProductForm
+    ServiceForm, SupplierForm, PurchaseCategoryForm, PurchaseItemForm, ProductForm,
+    SupplierFrameworkContractForm, SupplierFrameworkRevisionForm
 )
 from .models import (
     ContractCategory, ProductCategory, ServiceCategory,
     Product, Service, Supplier, PurchaseCategory, PurchaseItem,
-    ContractCate
+    ContractCate, SupplierFrameworkContract, SupplierFrameworkContractRevision, framework_expiry_cutoff
 )
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
-from django.http import Http404
+from django.http import Http404, FileResponse
 from django.views import View
 from rest_framework import serializers, viewsets
 from django.core.paginator import Paginator
 from .models import Contract, Purchase
 from django.http import JsonResponse, HttpResponse
 from django.utils import timezone
+from datetime import timedelta
 from django.db.models import Q
 from urllib.parse import quote
 import json
 import logging
 import time
+import difflib
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
+from django.core.files.base import ContentFile
+from django.contrib import messages
 
 from apps.common.utils import (
     timestamp_to_date, safe_int, parse_date_range
@@ -255,7 +261,7 @@ class BasicDataCreateView(LoginRequiredMixin, View):
         )
 
     def post(self, request):
-        form = self.form_class(request.POST)
+        form = self.form_class(request.POST, request.FILES)
         return self._save_form(form, request)
 
     def _save_form(self, form, request=None):
@@ -297,7 +303,7 @@ class BasicDataUpdateView(BasicDataCreateView):
 
     def post(self, request, id):
         obj = self.get_object(id)
-        form = self.form_class(request.POST, instance=obj)
+        form = self.form_class(request.POST, request.FILES, instance=obj)
         return self._save_form(form, request)
 
 
@@ -908,10 +914,38 @@ class SupplierSerializer(serializers.ModelSerializer):
             'tax_number',
             'bank_account',
             'bank_name',
+            'license_file',
+            'payment_method',
+            'preferred_logistics',
+            'preferred_routes',
             'credit_level',
             'business_scope',
             'is_active',
             'created_at']
+
+    def validate(self, attrs):
+        if self.instance is None:
+            errors = {
+                field: '新建供应商必须填写此项'
+                for field in ('payment_method', 'preferred_logistics', 'preferred_routes')
+                if not attrs.get(field)
+            }
+            if not attrs.get('license_file'):
+                errors['license_file'] = '新建供应商必须上传营业执照'
+            if errors:
+                raise serializers.ValidationError(errors)
+        return attrs
+
+
+class SupplierLicenseView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def get(self, request, id):
+        supplier = get_object_or_404(Supplier, pk=id)
+        if not supplier.license_file:
+            raise Http404('营业执照不存在')
+        supplier.license_file.open('rb')
+        return FileResponse(supplier.license_file, as_attachment=True)
 
 
 class SupplierViewSet(viewsets.ModelViewSet):
@@ -2152,6 +2186,205 @@ class SupplierEditView(BasicDataUpdateView):
     log_label = '供应商'
     page_title = '编辑供应商'
     save_error_message = '保存失败，请检查供应商信息后重试'
+
+
+class SupplierFrameworkContractListView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def get(self, request):
+        contracts = SupplierFrameworkContract.objects.select_related('supplier', 'owner').prefetch_related('revisions')
+        if not _is_logistics_manager(request.user):
+            contracts = contracts.filter(owner=request.user)
+        if request.GET.get('search'):
+            contracts = contracts.filter(Q(name__icontains=request.GET['search']) | Q(supplier__name__icontains=request.GET['search']))
+        rows = [{
+            'id': item.id, 'supplier': item.supplier.name, 'name': item.name,
+            'type': item.get_contract_type_display(), 'status': item.get_status_display(), 'status_code': item.status,
+            'owner': item.owner.get_full_name() or item.owner.username,
+            'start_date': item.start_date.isoformat() if item.start_date else '',
+            'end_date': item.end_date.isoformat() if item.end_date else '',
+            'expired': bool(item.end_date and item.end_date <= framework_expiry_cutoff()),
+            'can_edit': item.status != 'pending',
+            'can_submit': item.owner_id == request.user.pk and item.status in ('draft', 'rejected'),
+            'can_approve': bool(item.approval_id and item.status == 'pending' and item.approval.tasks.filter(handler=request.user, status='pending').exists()),
+            'revisions': _framework_revision_rows(item),
+            'approved_file': reverse('contract:supplier_framework_final_download', args=[item.id]) if item.approved_file and item.status == 'approved' else '',
+        } for item in contracts.order_by('end_date', 'id')]
+        if _is_data_request(request):
+            return JsonResponse({'code': 0, 'count': len(rows), 'data': rows})
+        return render(request, 'contract/supplier_framework_contract_list.html', {'contracts': rows})
+
+
+class SupplierFrameworkContractCreateView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def get(self, request):
+        return render(request, 'contract/supplier_framework_contract_form.html', {'form': SupplierFrameworkContractForm()})
+
+    def post(self, request):
+        form = SupplierFrameworkContractForm(request.POST, request.FILES)
+        if not form.is_valid():
+            return render(request, 'contract/supplier_framework_contract_form.html', {'form': form}, status=400)
+        try:
+            upload, content = _framework_revision_content(form.cleaned_data)
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+            return render(request, 'contract/supplier_framework_contract_form.html', {'form': form}, status=400)
+        with transaction.atomic():
+            contract = form.save(commit=False)
+            contract.owner = request.user
+            contract.save()
+            SupplierFrameworkContractRevision.objects.create(
+                contract=contract, version=1, file=upload, content=content,
+                change_notes=form.cleaned_data['change_notes'], created_by=request.user,
+            )
+        return redirect('contract:supplier_framework_contracts')
+
+
+class SupplierFrameworkContractRevisionView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def get(self, request, id):
+        contract = get_object_or_404(SupplierFrameworkContract, pk=id)
+        if contract.owner_id != request.user.pk and not _is_logistics_manager(request.user):
+            raise Http404('合同不存在')
+        latest = contract.revisions.first()
+        form = SupplierFrameworkRevisionForm(initial={'content': latest.content if latest else '', 'change_notes': ''})
+        return render(request, 'contract/supplier_framework_contract_form.html', {'form': form, 'contract': contract})
+
+    def post(self, request, id):
+        contract = get_object_or_404(SupplierFrameworkContract, pk=id)
+        if contract.owner_id != request.user.id and not _is_logistics_manager(request.user):
+            return JsonResponse({'code': 1, 'msg': '仅经办人或物流经理可上传修订版本'}, status=403)
+        form = SupplierFrameworkRevisionForm(request.POST, request.FILES)
+        if not form.is_valid():
+            return JsonResponse({'code': 1, 'msg': '请检查修订内容', 'errors': form.errors}, status=400)
+        try:
+            upload, content = _framework_revision_content(form.cleaned_data)
+        except ValueError as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)}, status=400)
+        with transaction.atomic():
+            contract = SupplierFrameworkContract.objects.select_for_update().get(pk=id)
+            if contract.status == 'pending':
+                return JsonResponse({'code': 1, 'msg': '审批中的合同请先退回再修订'}, status=400)
+            version = (contract.revisions.order_by('-version').values_list('version', flat=True).first() or 0) + 1
+            SupplierFrameworkContractRevision.objects.create(contract=contract, version=version, file=upload, content=content, change_notes=form.cleaned_data['change_notes'], created_by=request.user)
+            contract.status = SupplierFrameworkContract.STATUS_DRAFT
+            contract.approval = None
+            contract.approved_file = ''
+            contract.save(update_fields=['status', 'approval', 'approved_file', 'updated_at'])
+        return JsonResponse({'code': 0, 'msg': '修订版本已保存，可继续协商或提交审批', 'version': version})
+
+
+class SupplierFrameworkContractApprovalView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def post(self, request, id):
+        from apps.approval.services.business_approval import submit_business_record, process_business_approval
+        contract = get_object_or_404(SupplierFrameworkContract, pk=id)
+        action = request.POST.get('action', 'submit')
+        try:
+            with transaction.atomic():
+                contract = SupplierFrameworkContract.objects.select_for_update().get(pk=id)
+                if action == 'submit':
+                    if contract.owner_id != request.user.id and not request.user.is_superuser:
+                        return JsonResponse({'code': 1, 'msg': '仅经办人可提交审批'}, status=403)
+                    if not contract.revisions.exists():
+                        return JsonResponse({'code': 1, 'msg': '请先上传合同文件'}, status=400)
+                    if contract.status not in ('draft', 'rejected'):
+                        raise ValueError('当前状态不允许提交审批')
+                    if not contract.start_date or not contract.end_date or contract.end_date < contract.start_date:
+                        raise ValueError('请补全有效的合同生效及到期日期')
+                    revision = contract.revisions.first()
+                    approval = submit_business_record(revision, 'logistics_supplier_contract', request.user)
+                elif action in ('approve', 'reject'):
+                    if not _is_logistics_manager(request.user):
+                        return JsonResponse({'code': 1, 'msg': '仅物流经理可处理该审批'}, status=403)
+                    if contract.status != 'pending' or not contract.approval_id:
+                        raise ValueError('当前合同未在审批中')
+                    approval = contract.approval
+                    revision = approval.supplier_framework_revision
+                    final_file = request.FILES.get('approved_file')
+                    if action == 'approve' and not final_file:
+                        return JsonResponse({'code': 1, 'msg': '审批通过时必须上传已盖章/加密的最终文件'}, status=400)
+                    if final_file and final_file.size > 20 * 1024 * 1024:
+                        return JsonResponse({'code': 1, 'msg': '最终文件不能超过20MB'}, status=400)
+                    if final_file:
+                        if not approval.tasks.filter(handler=request.user, status='pending').exists():
+                            raise PermissionError('当前用户没有待处理审批任务')
+                        revision.approved_file = final_file
+                        revision.save(update_fields=['approved_file'])
+                    process_business_approval(approval, request.user, action, (request.POST.get('comment') or '').strip())
+                    contract.refresh_from_db()
+                    return JsonResponse({'code': 0, 'msg': '审批已处理'})
+                else:
+                    return JsonResponse({'code': 1, 'msg': '无效操作'}, status=400)
+                contract.approval = approval
+                contract.status = SupplierFrameworkContract.STATUS_PENDING
+                contract.save(update_fields=['approval', 'status', 'updated_at'])
+            return JsonResponse({'code': 0, 'msg': '已提交物流经理审批'})
+        except (PermissionError, ValueError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)}, status=400)
+
+
+class SupplierFrameworkContractFileView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def get(self, request, id):
+        revision = get_object_or_404(SupplierFrameworkContractRevision, pk=id)
+        if revision.contract.owner_id != request.user.id and not _is_logistics_manager(request.user):
+            raise Http404('文件不存在')
+        revision.file.open('rb')
+        return FileResponse(revision.file, as_attachment=True)
+
+
+class SupplierFrameworkFinalFileView(LoginRequiredMixin, View):
+    login_url = '/user/login/'
+
+    def get(self, request, id):
+        contract = get_object_or_404(SupplierFrameworkContract, pk=id, status=SupplierFrameworkContract.STATUS_APPROVED)
+        if contract.owner_id != request.user.id and not _is_logistics_manager(request.user):
+            raise Http404('文件不存在')
+        if not contract.approved_file:
+            raise Http404('审批盖章版尚未归档')
+        contract.approved_file.open('rb')
+        return FileResponse(contract.approved_file, as_attachment=True)
+
+
+def _is_logistics_manager(user):
+    return bool(user.is_superuser or user.groups.filter(name='物流经理').exists())
+
+
+def _framework_revision_content(cleaned):
+    upload = cleaned.get('file')
+    content = cleaned.get('content') or ''
+    if upload:
+        from .contract_review_service import parse_contract_file
+        content = parse_contract_file(upload)
+        upload.seek(0)
+    if not content.strip():
+        raise ValueError('未识别到协议正文，请填写正文或上传清晰的文件后重试')
+    if len(content) > 200000:
+        raise ValueError('协议正文不能超过20万字')
+    return upload or ContentFile(content.encode('utf-8'), name='agreement.txt'), content
+
+
+def _framework_revision_rows(contract):
+    revisions = list(contract.revisions.all())
+    previous = ''
+    rows = []
+    for revision in reversed(revisions):
+        diff = list(difflib.ndiff(previous.splitlines(), revision.content.splitlines()))
+        rows.append({
+            'version': revision.version,
+            'notes': revision.change_notes,
+            'content': revision.content,
+            'diff': [{'kind': line[:2].strip() or 'same', 'text': line[2:]} for line in diff if not line.startswith('? ')],
+            'url': reverse('contract:supplier_framework_revision_download', args=[revision.id]),
+            'edit_url': reverse('contract:supplier_framework_contract_revision', args=[contract.id]),
+        })
+        previous = revision.content
+    return list(reversed(rows))
 
 
 class PurchaseCategoryView(BasicDataListView):

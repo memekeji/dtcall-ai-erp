@@ -31,10 +31,13 @@ from apps.inventory.models import (
     StockInItem,
     TransportFee,
     TransportFeeAllocation,
+    DeliveryNoteFee,
     CargoInsuranceTask,
     Warehouse,
 )
-from apps.inventory.views import FulfillmentView, SalesOrderTraceView, ShipmentStatusView
+from apps.inventory.views import (
+    DeliveryNoteFeeImportView, FulfillmentView, SalesOrderTraceView, ShipmentStatusView,
+)
 from apps.user.models import Admin
 
 
@@ -48,6 +51,8 @@ class FulfillmentTraceTests(TestCase):
         self.supplier = Supplier.objects.create(name='追踪供应商', code='SUP-TRACE')
         self.customer = Customer.objects.create(name='追踪客户')
         self.user = Admin.objects.create_user(username='fulfillment-user', password='test-pass-123')
+        self.user.status = 1
+        self.user.save(update_fields=['status'])
         self.factory = RequestFactory()
         self.purchase = PurchaseOrder.objects.create(
             code='PO-TRACE', supplier=self.supplier, warehouse=self.warehouse,
@@ -257,3 +262,110 @@ class FulfillmentTraceTests(TestCase):
         response = FulfillmentView.as_view({'post': 'create_allocation'})(request)
         self.assertEqual(json.loads(response.content)['code'], 0)
         self.assertEqual(CargoAllocation.objects.get().quantity, Decimal('3'))
+
+
+class DeliveryNoteFeeImportTests(FulfillmentTraceTests):
+    def test_customer_receipt_upload_requires_delivered_note_and_archives_file(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.inventory.views import FulfillmentView
+
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+        note = create_delivery_note(self.sales, 'DN-RECEIPT-1', [(allocation, Decimal('1'))])
+        request = self.factory.post('/inventory/api/fulfillment/delivery-note/1/receipt/', {
+            'confirmed_date': '2026-10-20',
+            'file': SimpleUploadedFile('receipt.pdf', b'%PDF-1.4 receipt', content_type='application/pdf'),
+        })
+        request.user = self.user
+        response = FulfillmentView.as_view({'post': 'confirm_delivery_receipt'})(request, pk=note.id)
+        self.assertEqual(json.loads(response.content)['code'], 1)
+
+        note.status = 'delivered'
+        note.save(update_fields=['status'])
+        request = self.factory.post('/inventory/api/fulfillment/delivery-note/1/receipt/', {
+            'confirmed_date': '2026-10-20',
+            'file': SimpleUploadedFile('receipt.pdf', b'%PDF-1.4 receipt', content_type='application/pdf'),
+        })
+        request.user = self.user
+        response = FulfillmentView.as_view({'post': 'confirm_delivery_receipt'})(request, pk=note.id)
+        self.assertEqual(json.loads(response.content)['code'], 0)
+        note.refresh_from_db()
+        self.assertTrue(note.customer_receipt_file.name.startswith('delivery_receipts/'))
+        self.assertTrue(note.customer_receipt_file.name.endswith('.pdf'))
+        self.assertIn('receipt', note.customer_receipt_file.name)
+        self.assertEqual(note.customer_receipt_date.isoformat(), '2026-10-20')
+
+    def create_fee_workbook(self, rows, headers=None):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(headers or ['送货单编码', '费用项目', '金额'])
+        for row in rows:
+            sheet.append(row)
+        content = BytesIO()
+        workbook.save(content)
+        return SimpleUploadedFile(
+            '物流费用.xlsx', content.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+    def test_import_matches_known_rows_and_keeps_unmatched_rows_for_review(self):
+        from apps.inventory.fulfillment import create_delivery_note
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('2'))
+        note = create_delivery_note(self.sales, 'DN-IMPORT-1', [(allocation, Decimal('2'))])
+        request = self.factory.post('/inventory/api/fulfillment/delivery-note-fees/import/', {
+            'file': self.create_fee_workbook([
+                [note.code, '海运费', '125.50'],
+                ['DN-MISSING', '报关费', '30'],
+                [note.code, '未知费用', '10'],
+            ])})
+        request.user = self.user
+        response = DeliveryNoteFeeImportView.as_view({'post': 'import_file'})(request)
+
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload['code'], 0)
+        self.assertEqual(DeliveryNoteFee.objects.count(), 3)
+        matched = DeliveryNoteFee.objects.get(source_row=2)
+        self.assertEqual(matched.delivery_note, note)
+        self.assertEqual(matched.fee_type, 'sea_freight')
+        self.assertEqual(matched.status, 'pending')
+        self.assertEqual(DeliveryNoteFee.objects.get(source_row=3).status, 'exception')
+        self.assertEqual(DeliveryNoteFee.objects.get(source_row=4).status, 'exception')
+
+    def test_reupload_is_idempotent_and_confirmation_requires_valid_match(self):
+        from apps.inventory.fulfillment import create_delivery_note
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('2'))
+        note = create_delivery_note(self.sales, 'DN-IMPORT-2', [(allocation, Decimal('2'))])
+        for _ in range(2):
+            request = self.factory.post('/inventory/api/fulfillment/delivery-note-fees/import/', {
+                'file': self.create_fee_workbook([[note.code, '运输费', '80']])})
+            request.user = self.user
+            DeliveryNoteFeeImportView.as_view({'post': 'import_file'})(request)
+        self.assertEqual(DeliveryNoteFee.objects.count(), 1)
+        fee = DeliveryNoteFee.objects.get()
+        request = self.factory.post(f'/inventory/api/fulfillment/delivery-note-fees/{fee.id}/confirm/',
+                                    data=json.dumps({'delivery_note_id': note.id, 'fee_type': 'transport'}),
+                                    content_type='application/json')
+        request.user = self.user
+        response = DeliveryNoteFeeImportView.as_view({'post': 'confirm'})(request, pk=fee.id)
+        self.assertEqual(json.loads(response.content)['code'], 0)
+        fee.refresh_from_db()
+        self.assertEqual(fee.status, 'confirmed')
+        self.assertEqual(fee.confirmed_by, self.user)
+
+    def test_invalid_template_and_non_xlsx_upload_are_rejected_without_rows(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        for upload in (
+            SimpleUploadedFile('wrong.csv', b'a,b,c', content_type='text/csv'),
+            SimpleUploadedFile('broken.xlsx', b'not an excel file', content_type='application/octet-stream'),
+            self.create_fee_workbook([], headers=['送货单编码', '错误列', '金额']),
+        ):
+            request = self.factory.post('/inventory/api/fulfillment/delivery-note-fees/import/', {'file': upload})
+            request.user = self.user
+            response = DeliveryNoteFeeImportView.as_view({'post': 'import_file'})(request)
+            self.assertEqual(json.loads(response.content)['code'], 1)
+        self.assertEqual(DeliveryNoteFee.objects.count(), 0)

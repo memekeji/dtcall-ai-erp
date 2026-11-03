@@ -13,7 +13,7 @@ from apps.finance.models import CostAllocation
 from apps.inventory.fulfillment import allocate_cargo, allocate_transport_fee, create_delivery_note
 from apps.inventory.models import (
     InventoryCategory, InventoryItem, Inventory, PurchaseOrder, SalesOrder, StockIn,
-    StockInItem, TransportFee, Warehouse,
+    StockInItem, TransportFee, Warehouse, DeliveryNoteFee,
 )
 
 
@@ -85,3 +85,13 @@ class MonthlyDeliveryProfitTests(TestCase):
         report = monthly_delivery_profit('2026-10')
         self.assertEqual(report['purchase_cost'], Decimal('0.00'))
         self.assertEqual(report['missing_costs'][0]['batch'], 'BATCH-PROFIT')
+
+    def test_confirmed_imported_delivery_fee_is_included_in_net_profit(self):
+        DeliveryNoteFee.objects.create(
+            import_hash='profit-import', source_row=2, raw_delivery_note_code=self.delivery.code,
+            raw_fee_name='海运费', raw_amount='12', delivery_note=self.delivery,
+            fee_type='sea_freight', amount=Decimal('12'), status='confirmed',
+        )
+        report = monthly_delivery_profit('2026-10')
+        self.assertEqual(report['transport_fee'], Decimal('20.00'))
+        self.assertEqual(report['net_profit'], Decimal('20.00'))

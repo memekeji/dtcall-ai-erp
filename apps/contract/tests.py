@@ -15,6 +15,7 @@ from django.conf import settings
 from django.test import RequestFactory
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.contract.models import (
     Contract,
@@ -29,6 +30,8 @@ from apps.contract.models import (
     Service,
     Supplier,
     ServiceCategory,
+    SupplierFrameworkContract,
+    SupplierFrameworkContractRevision,
 )
 from apps.contract.forms import (
     PurchaseCategoryForm,
@@ -406,6 +409,165 @@ class ContractScanUploadTests(TestCase):
             self.assertFalse(form.fields['code'].required, form_class.__name__)
             self.assertTrue(form.initial['code'], form_class.__name__)
 
+    def test_new_supplier_requires_license_payment_logistics_and_route(self):
+        form = SupplierForm(data={
+            'name': '准入供应商', 'code': '', 'contact_person': '联系人',
+            'contact_phone': '13800000000',
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            set(form.errors),
+            {'license_file', 'payment_method', 'preferred_logistics', 'preferred_routes'},
+        )
+        existing = Supplier.objects.create(
+            name='历史供应商', contact_person='联系人', contact_phone='13900000000',
+        )
+        edit_form = SupplierForm(instance=existing)
+        self.assertFalse(edit_form.fields['license_file'].required)
+        self.assertFalse(edit_form.fields['payment_method'].required)
+
+    def test_supplier_framework_contract_requires_real_dates_and_valid_range(self):
+        from apps.contract.forms import SupplierFrameworkContractForm
+        supplier = Supplier.objects.create(name='框架供应商', contact_person='联系人', contact_phone='13800000000')
+        form = SupplierFrameworkContractForm(data={
+            'supplier': supplier.pk, 'contract_type': 'our', 'name': '年度协议',
+            'start_date': '2026-12-01', 'end_date': '2026-11-30',
+        })
+        self.assertFalse(form.is_valid())
+        self.assertIn('end_date', form.errors)
+
+    def test_framework_contract_revision_is_parsed_and_only_logistics_manager_can_approve(self):
+        from django.contrib.auth.models import Group
+        from apps.approval.models import Approval
+        from apps.approval.services.default_flows import ensure_default_flows
+        supplier = Supplier.objects.create(name='协议供应商', contact_person='联系人', contact_phone='13800000000')
+        contract = SupplierFrameworkContract.objects.create(
+            supplier=supplier, contract_type='agent', name='年度代理协议', owner=self.user,
+            start_date='2026-01-01', end_date='2027-01-01',
+        )
+        upload = SimpleUploadedFile('agreement.txt', '服务期限至：2027-01-01'.encode(), content_type='text/plain')
+        response = self.client.post(reverse('contract:supplier_framework_contract_revision', args=[contract.pk]), {'change_notes': '调整线路价格', 'file': upload})
+        self.assertEqual(response.status_code, 200)
+        revision = contract.revisions.get(version=1)
+        self.assertIn('2027-01-01', revision.content)
+
+        flow = ensure_default_flows()['logistics_supplier_contract']
+        step = flow.steps.order_by('step_order').first()
+        step.step_type = 'specific_user'
+        step.approver = self.user
+        step.save(update_fields=['step_type', 'approver'])
+        manager_group = Group.objects.create(name='物流经理')
+        self.user.groups.add(manager_group)
+        submit = self.client.post(reverse('contract:supplier_framework_contract_approval', args=[contract.pk]), {'action': 'submit'})
+        self.assertEqual(submit.json()['code'], 0)
+        self.assertTrue(Approval.objects.filter(business_type='logistics_supplier_contract', business_id=contract.pk, status=1).exists())
+
+        final = SimpleUploadedFile('sealed.txt', b'approved and sealed', content_type='text/plain')
+        approved = self.client.post(reverse('contract:supplier_framework_contract_approval', args=[contract.pk]), {'action': 'approve', 'comment': '确认通过', 'approved_file': final})
+        self.assertEqual(approved.json()['code'], 0)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, SupplierFrameworkContract.STATUS_APPROVED)
+        download = self.client.get(reverse('contract:supplier_framework_final_download', args=[contract.pk]))
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(b''.join(download.streaming_content), b'approved and sealed')
+
+    def test_framework_expiry_reminder_sends_to_owner_and_manager_once_per_day(self):
+        from datetime import timedelta
+        from django.contrib.auth.models import Group
+        from django.core.management import call_command
+        from unittest.mock import patch
+        from apps.message.models import Message
+        supplier = Supplier.objects.create(name='到期供应商', contact_person='联系人', contact_phone='13800000000')
+        SupplierFrameworkContract.objects.create(
+            supplier=supplier, contract_type='our', name='即将到期协议', owner=self.user,
+            status=SupplierFrameworkContract.STATUS_APPROVED,
+            start_date='2026-01-01', end_date=timezone.now().date() + timedelta(days=30),
+        )
+        manager = Admin.objects.create_user(username='logistics-manager', password='password123')
+        manager.groups.add(Group.objects.create(name='物流经理'))
+        with patch('apps.contract.management.commands.send_supplier_framework_expiry_reminders.timezone.now', return_value=timezone.now()):
+            call_command('send_supplier_framework_expiry_reminders')
+            call_command('send_supplier_framework_expiry_reminders')
+        message = Message.objects.get(related_object_type='supplier_framework_contract')
+        self.assertEqual(set(message.user_relations.values_list('user_id', flat=True)), {self.user.pk, manager.pk})
+
+    def test_framework_list_renders_with_naive_datetimes_and_hides_other_owners(self):
+        from datetime import date
+        supplier = Supplier.objects.create(name='独立供应商', contact_person='联系人', contact_phone='13800000000')
+        mine = SupplierFrameworkContract.objects.create(supplier=supplier, name='本人协议', owner=self.user, contract_type='our', end_date=date.today())
+        other = Admin.objects.create_user(username='other-framework-owner')
+        SupplierFrameworkContract.objects.create(supplier=supplier, name='他人保密协议', owner=other, contract_type='our', end_date=date.today())
+        response = self.client.get(reverse('contract:supplier_framework_contracts'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, mine.name)
+        self.assertNotContains(response, '他人保密协议')
+
+    def test_framework_missing_manager_cannot_approve_automatically(self):
+        from datetime import date
+        supplier = Supplier.objects.create(name='无人审批供应商', contact_person='联系人', contact_phone='13800000000')
+        contract = SupplierFrameworkContract.objects.create(supplier=supplier, name='无人审批协议', owner=self.user, contract_type='our', start_date=date.today(), end_date=date.today())
+        SupplierFrameworkContractRevision.objects.create(contract=contract, version=1, file=SimpleUploadedFile('first.txt', b'first version'), content='first version', change_notes='初始版本', created_by=self.user)
+        response = self.client.post(reverse('contract:supplier_framework_contract_approval', args=[contract.pk]), {'action': 'submit'})
+        self.assertEqual(response.status_code, 400)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, 'draft')
+        self.assertIsNone(contract.approval_id)
+
+    def test_framework_new_revision_does_not_reuse_prior_approved_record(self):
+        from datetime import date
+        from django.contrib.auth.models import Group
+        from apps.approval.models import Approval
+        self.user.groups.add(Group.objects.create(name='物流经理'))
+        supplier = Supplier.objects.create(name='版本供应商', contact_person='联系人', contact_phone='13800000000')
+        contract = SupplierFrameworkContract.objects.create(supplier=supplier, name='版本协议', owner=self.user, contract_type='our', start_date=date.today(), end_date=date.today())
+        revision_url = reverse('contract:supplier_framework_contract_revision', args=[contract.pk])
+        approval_url = reverse('contract:supplier_framework_contract_approval', args=[contract.pk])
+        for number in (1, 2):
+            result = self.client.post(revision_url, {'file': SimpleUploadedFile('version.txt', f'version {number}'.encode()), 'change_notes': f'第{number}版'})
+            self.assertEqual(result.status_code, 200)
+            result = self.client.post(approval_url, {'action': 'submit'})
+            self.assertEqual(result.status_code, 200)
+            contract.refresh_from_db()
+            current = Approval.objects.get(pk=contract.approval_id)
+            self.assertEqual(current.status, 1)
+            if number == 1:
+                first_id = current.pk
+                result = self.client.post(approval_url, {'action': 'approve', 'comment': '同意', 'approved_file': SimpleUploadedFile('final.pdf', b'%PDF-1.4 approved')})
+                self.assertEqual(result.status_code, 200)
+            else:
+                self.assertNotEqual(first_id, current.pk)
+                self.assertEqual(Approval.objects.get(pk=first_id).status, 2)
+
+    def test_supplier_form_upload_persists_license_and_login_downloads_it(self):
+        license_file = SimpleUploadedFile('license.pdf', b'%PDF-1.4 license', content_type='application/pdf')
+        response = self.client.post(
+            reverse('contract:supplier_add'),
+            {
+                'name': '物流准入供应商', 'code': '', 'contact_person': '联系人',
+                'contact_phone': '13800000000', 'payment_method': '月结',
+                'preferred_logistics': '海运', 'preferred_routes': '上海-洛杉矶',
+                'is_active': 'on', 'license_file': license_file,
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        supplier = Supplier.objects.get(name='物流准入供应商')
+        self.assertTrue(supplier.license_file.name.startswith('supplier_licenses/'))
+        download = self.client.get(reverse('contract:supplier_license', args=[supplier.id]))
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(b''.join(download.streaming_content), b'%PDF-1.4 license')
+
+    def test_supplier_license_rejects_unsupported_file_type(self):
+        form = SupplierForm(data={
+            'name': '格式错误供应商', 'contact_person': '联系人', 'contact_phone': '13800000000',
+            'payment_method': '月结', 'preferred_logistics': '海运', 'preferred_routes': '上海-洛杉矶',
+        }, files={'license_file': SimpleUploadedFile('license.exe', b'not executable', content_type='application/octet-stream')})
+
+        self.assertFalse(form.is_valid())
+        self.assertIn('license_file', form.errors)
+
     def test_basic_data_models_generate_codes_when_posted_without_code(self):
         category = PurchaseCategory.objects.create(name='耗材')
         supplier = Supplier.objects.create(
@@ -434,7 +596,10 @@ class ContractScanUploadTests(TestCase):
                 'name': '华东供应商', 'code': '', 'contact_person': '张三',
                 'contact_phone': '13800000000', 'contact_email': '', 'address': '',
                 'tax_number': '', 'bank_account': '', 'bank_name': '',
-                'credit_level': '', 'business_scope': '', 'is_active': 'on',
+                'payment_method': '月结', 'preferred_logistics': '海运',
+                'preferred_routes': '上海-洛杉矶', 'credit_level': '',
+                'business_scope': '', 'is_active': 'on',
+                'license_file': SimpleUploadedFile('license.pdf', b'%PDF-1.4', content_type='application/pdf'),
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
@@ -491,6 +656,8 @@ class ContractScanUploadTests(TestCase):
             (PurchaseCategorySerializer, {'name': '接口分类二'}),
             (SupplierSerializer, {
                 'name': '接口供应商', 'contact_person': '王五', 'contact_phone': '13700000000',
+                'license_file': SimpleUploadedFile('license.pdf', b'%PDF-1.4', content_type='application/pdf'),
+                'payment_method': '月结', 'preferred_logistics': '海运', 'preferred_routes': '上海-洛杉矶',
             }),
             (PurchaseItemSerializer, {'name': '接口采购项目', 'category': category.id}),
             (ServiceSerializer, {'name': '接口服务'}),

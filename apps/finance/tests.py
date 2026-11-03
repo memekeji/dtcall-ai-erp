@@ -7,9 +7,9 @@ from decimal import Decimal
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from apps.contract.models import Purchase, Supplier
+from apps.contract.models import Contract, Purchase, Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
-from apps.inventory.models import PurchaseOrder
+from apps.inventory.models import DeliveryNote, PurchaseOrder, SalesOrder, Warehouse
 from apps.finance.forms import (
     AccountsPayableForm,
     AccountsReceivableForm,
@@ -927,6 +927,23 @@ class FinanceInvoiceRequestWorkflowTests(TestCase):
             create_user=self.user,
             delete_time=0,
         )
+        warehouse = Warehouse.objects.create(name="开票测试仓", code="WH-INV-WORKFLOW")
+        contract = Contract.objects.create(
+            code="CT-INV-WORKFLOW", name="已回签销售合同", customer=self.customer.name,
+            customer_id=self.customer.id, check_status=2, sign_time=1751875200,
+            scan_file="contract_scans/signed.pdf",
+        )
+        sales_order = SalesOrder.objects.create(
+            code="SO-INV-WORKFLOW", order_type="contract", customer=self.customer,
+            warehouse=warehouse, contract=contract, order_date=date(2026, 7, 7),
+            total_amount="3000.00",
+        )
+        self.delivery_note = DeliveryNote.objects.create(
+            code="DN-INV-WORKFLOW", sales_order=sales_order, customer=self.customer,
+            status="delivered", total_amount="3000.00",
+            customer_receipt_file="delivery_receipts/signed.pdf",
+            customer_receipt_date=date(2026, 7, 8),
+        )
         self.invoice_request = InvoiceRequest.objects.create(
             order_id=self.order.id,
             applicant_id=self.user.id,
@@ -936,6 +953,7 @@ class FinanceInvoiceRequestWorkflowTests(TestCase):
             invoice_title="流程客户开票抬头",
             tax_number="TAX-001",
             reason="项目阶段验收申请开票",
+            delivery_note=self.delivery_note,
             status="pending",
             create_time=1751875200,
         )
@@ -993,6 +1011,70 @@ class FinanceInvoiceRequestWorkflowTests(TestCase):
         invoice = Invoice.objects.get(id=self.invoice_request.invoice_id)
         self.assertEqual(invoice.customer_id, self.customer.id)
         self.assertEqual(invoice.remark, "项目阶段验收申请开票")
+        self.delivery_note.refresh_from_db()
+        self.assertEqual(self.delivery_note.invoice_status, "partial")
+
+    def test_invoice_approval_requires_receipt_confirmation_and_caps_partial_total(self):
+        self.delivery_note.customer_receipt_file = ""
+        self.delivery_note.save(update_fields=["customer_receipt_file"])
+        response = self.client.post(
+            "/finance/invoice-request/approval/",
+            data=json.dumps({"request_id": self.invoice_request.id, "action": "approved"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.json()["code"], 1)
+        self.assertEqual(Invoice.objects.filter(customer_id=self.customer.id).count(), 0)
+
+        self.delivery_note.customer_receipt_file = "delivery_receipts/signed.pdf"
+        self.delivery_note.save(update_fields=["customer_receipt_file"])
+        self.invoice_request.amount = Decimal("3000.01")
+        self.invoice_request.save(update_fields=["amount"])
+        response = self.client.post(
+            "/finance/invoice-request/approval/",
+            data=json.dumps({"request_id": self.invoice_request.id, "action": "approved"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.json()["code"], 1)
+        self.assertEqual(Invoice.objects.filter(customer_id=self.customer.id).count(), 0)
+
+    def test_invoice_approval_rejects_unsigned_contract_and_customer_mismatch(self):
+        contract = self.delivery_note.sales_order.contract
+        contract.sign_time = 0
+        contract.scan_file = ""
+        contract.save(update_fields=["sign_time", "scan_file"])
+        response = self.client.post(
+            "/finance/invoice-request/approval/",
+            data=json.dumps({"request_id": self.invoice_request.id, "action": "approved"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.json()["code"], 1)
+        self.assertEqual(Invoice.objects.count(), 0)
+
+        contract.sign_time = 1751875200
+        contract.scan_file = "contract_scans/signed.pdf"
+        contract.save(update_fields=["sign_time", "scan_file"])
+        other_customer = Customer.objects.create(
+            name="其他流程客户", belong_uid=self.user.id, admin_id=self.user.id, delete_time=0,
+        )
+        self.delivery_note.customer = other_customer
+        self.delivery_note.save(update_fields=["customer"])
+        response = self.client.post(
+            "/finance/invoice-request/approval/",
+            data=json.dumps({"request_id": self.invoice_request.id, "action": "approved"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.json()["code"], 1)
+        self.assertEqual(Invoice.objects.count(), 0)
+
+    def test_invoice_approval_rejects_unsupported_action(self):
+        response = self.client.post(
+            "/finance/invoice-request/approval/",
+            data=json.dumps({"request_id": self.invoice_request.id, "action": "invoiced"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.json()["code"], 1)
+        self.invoice_request.refresh_from_db()
+        self.assertEqual(self.invoice_request.status, "pending")
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

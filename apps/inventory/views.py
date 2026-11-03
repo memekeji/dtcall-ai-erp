@@ -6,12 +6,17 @@ from django.shortcuts import render, get_object_or_404
 from django.http import HttpResponse, JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 import json
 import logging
+import hashlib
+import zipfile
+from io import BytesIO
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 from apps.user.models import Admin
 from apps.customer.models import Customer
@@ -21,7 +26,7 @@ from .models import (
     StockTransfer, StockTransferItem, StockCheck, StockCheckItem, PurchaseOrder, PurchaseOrderItem,
     SalesOrder, SalesOrderItem, InventoryCostAdjustment, InventoryAccountingProfile,
     InventoryAlert, Shipment, CargoAllocation,
-    DeliveryNote, TransportFee, CargoInsuranceTask,
+    DeliveryNote, DeliveryNoteFee, TransportFee, CargoInsuranceTask,
     WarehouseFeeRule, LogisticsChargeBill, FrameworkSettlement,
     ContractDeposit, QualityClaim, CargoLoan, CargoRepurchase,
 )
@@ -328,6 +333,41 @@ class WarehouseView(InventoryMixin):
         except Exception as e:
             logger.error(f"删除仓库失败: {e}")
             return JsonResponse({'code': 1, 'msg': str(e)})
+
+
+class WarehouseFeeRuleView(InventoryMixin):
+    """Return fee rules effective during the requested inventory period."""
+
+    def list(self, request, pk):
+        start_text = request.GET.get('start_date')
+        end_text = request.GET.get('end_date')
+        try:
+            start_date = parse_date(start_text) if start_text else None
+            end_date = parse_date(end_text) if end_text else None
+        except (TypeError, ValueError):
+            return JsonResponse({'code': 1, 'msg': '日期格式无效'}, status=400)
+        if (start_text and start_date is None) or (end_text and end_date is None):
+            return JsonResponse({'code': 1, 'msg': '日期格式无效'}, status=400)
+        if start_date and end_date and start_date > end_date:
+            return JsonResponse({'code': 1, 'msg': '开始日期不能晚于结束日期'}, status=400)
+
+        queryset = WarehouseFeeRule.objects.filter(warehouse_id=pk, is_active=True)
+        if start_date:
+            queryset = queryset.filter(effective_from__lte=end_date or start_date)
+        if end_date:
+            queryset = queryset.filter(Q(effective_to__isnull=True) | Q(effective_to__gte=start_date or end_date))
+        queryset = queryset.order_by('fee_type', '-effective_from', 'id')
+        data = [{
+            'id': rule.id,
+            'fee_type': rule.fee_type,
+            'fee_type_display': rule.get_fee_type_display(),
+            'free_days': rule.free_days,
+            'unit_price': str(rule.unit_price),
+            'effective_from': rule.effective_from.isoformat(),
+            'effective_to': rule.effective_to.isoformat() if rule.effective_to else '',
+            'remark': rule.remark,
+        } for rule in queryset]
+        return JsonResponse({'code': 0, 'msg': 'success', 'data': data, 'count': len(data)})
 
 
 class WarehouseLocationView(InventoryMixin):
@@ -2160,7 +2200,146 @@ class LogisticsChargeBillView(InventoryMixin):
         return response
 
 
+class DeliveryNoteFeeImportView(InventoryMixin):
+    FEE_NAMES = {
+        '仓储': 'storage', '仓储费': 'storage', '运输': 'transport', '运输费': 'transport',
+        '港建': 'port_construction', '港建费': 'port_construction',
+        '海运': 'sea_freight', '海运费': 'sea_freight',
+        '报关': 'customs', '报关费': 'customs', '其他': 'other', '其他费用': 'other',
+    }
+    HEADERS = {'送货单编码': 'delivery_note', '送货单号': 'delivery_note', '费用项目': 'fee_name', '费用名称': 'fee_name', '金额': 'amount'}
+
+    def list(self, request):
+        queryset = DeliveryNoteFee.objects.select_related('delivery_note', 'created_by', 'confirmed_by')
+        status = request.GET.get('status', '').strip()
+        if status:
+            if status not in dict(DeliveryNoteFee.STATUS_CHOICES):
+                return JsonResponse({'code': 1, 'msg': '费用确认状态无效'})
+            queryset = queryset.filter(status=status)
+        rows, count = self.paginate_queryset(request, queryset)
+        return JsonResponse({'code': 0, 'msg': 'success', 'count': count, 'data': [{
+            'id': row.id, 'source_file': row.source_file, 'source_row': row.source_row,
+            'delivery_note_code': row.delivery_note.code if row.delivery_note else row.raw_delivery_note_code,
+            'fee_name': dict(DeliveryNoteFee.FEE_TYPE_CHOICES).get(row.fee_type, row.raw_fee_name),
+            'fee_type': row.fee_type,
+            'amount': str(row.amount) if row.amount is not None else row.raw_amount,
+            'status': row.status, 'status_display': row.get_status_display(),
+            'exception_reason': row.exception_reason,
+        } for row in rows]})
+
+    @transaction.atomic
+    def import_file(self, request):
+        upload = request.FILES.get('file')
+        if not upload or not upload.name.lower().endswith('.xlsx') or upload.size > 10 * 1024 * 1024:
+            return JsonResponse({'code': 1, 'msg': '请上传不超过10MB的.xlsx物流费用模板'})
+        content = upload.read()
+        digest = hashlib.sha256(content).hexdigest()
+        if DeliveryNoteFee.objects.filter(import_hash=digest).exists():
+            return JsonResponse({'code': 0, 'msg': '该文件已导入，未重复创建费用', 'data': {'duplicate': True}})
+        try:
+            sheet = load_workbook(BytesIO(content), read_only=True, data_only=True).active
+            headings = [str(cell.value or '').strip() for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
+            columns = {self.HEADERS[name]: index for index, name in enumerate(headings) if name in self.HEADERS}
+            if set(columns) != {'delivery_note', 'fee_name', 'amount'} or len(columns) != 3:
+                raise ValueError('模板表头必须包含送货单编码、费用项目、金额')
+            staged = []
+            for row_number, cells in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
+                if row_number > 10001:
+                    raise ValueError('单个模板最多导入10000条费用明细')
+                if not any(value is not None and str(value).strip() for value in cells):
+                    continue
+                code = str(cells[columns['delivery_note']] or '').strip()
+                fee_name = str(cells[columns['fee_name']] or '').strip()
+                raw_amount = str(cells[columns['amount']] if cells[columns['amount']] is not None else '').strip()
+                reasons = []
+                note = DeliveryNote.objects.filter(code=code).first() if code else None
+                if not code:
+                    reasons.append('缺少送货单编码')
+                elif not note:
+                    reasons.append('送货单编码无法关联')
+                fee_type = self.FEE_NAMES.get(fee_name)
+                if not fee_name:
+                    reasons.append('缺少费用项目')
+                elif not fee_type:
+                    reasons.append('费用项目无法匹配')
+                try:
+                    amount = Decimal(raw_amount)
+                    if not amount.is_finite() or amount <= 0:
+                        raise InvalidOperation
+                    amount = amount.quantize(Decimal('0.01'))
+                except (InvalidOperation, ValueError):
+                    amount = None
+                    reasons.append('金额缺失或无效')
+                staged.append(DeliveryNoteFee(
+                    import_hash=digest, source_row=row_number, source_file=upload.name[:255],
+                    raw_delivery_note_code=code, raw_fee_name=fee_name, raw_amount=raw_amount,
+                    delivery_note=note, fee_type=fee_type or '', amount=amount,
+                    status='exception' if reasons else 'pending', exception_reason='；'.join(reasons),
+                    created_by=get_request_admin(request),
+                ))
+            if not staged:
+                raise ValueError('模板中没有可导入的费用明细')
+            try:
+                with transaction.atomic():
+                    DeliveryNoteFee.objects.bulk_create(staged)
+            except IntegrityError:
+                if DeliveryNoteFee.objects.filter(import_hash=digest).exists():
+                    return JsonResponse({'code': 0, 'msg': '该文件已导入，未重复创建费用', 'data': {'duplicate': True}})
+                raise
+            return JsonResponse({'code': 0, 'msg': '费用明细已导入待确认', 'data': {
+                'total': len(staged), 'pending': sum(row.status == 'pending' for row in staged),
+                'exception': sum(row.status == 'exception' for row in staged),
+            }})
+        except (ValueError, InvalidOperation, OSError, StopIteration, InvalidFileException, zipfile.BadZipFile) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc) or '无法读取.xlsx文件'})
+
+    @transaction.atomic
+    def confirm(self, request, pk):
+        try:
+            row = DeliveryNoteFee.objects.select_for_update().get(pk=pk)
+            data = get_request_data(request)
+            note_id = data.get('delivery_note_id') or row.delivery_note_id
+            fee_type = data.get('fee_type') or row.fee_type
+            try:
+                amount = Decimal(str(data.get('amount') or row.amount))
+                note = DeliveryNote.objects.get(pk=note_id) if note_id else DeliveryNote.objects.get(
+                    code=str(data.get('delivery_note_code') or '').strip())
+            except (InvalidOperation, TypeError, ValueError, DeliveryNote.DoesNotExist):
+                raise ValidationError('必须关联有效送货单并填写有效金额')
+            if not amount.is_finite() or amount <= 0 or fee_type not in dict(DeliveryNoteFee.FEE_TYPE_CHOICES):
+                raise ValidationError('费用类型或金额无效')
+            row.delivery_note = note
+            row.fee_type = fee_type
+            row.amount = amount.quantize(Decimal('0.01'))
+            row.status = 'confirmed'
+            row.exception_reason = ''
+            row.confirmed_by = get_request_admin(request)
+            row.confirmed_at = timezone.now()
+            row.save(update_fields=['delivery_note', 'fee_type', 'amount', 'status', 'exception_reason', 'confirmed_by', 'confirmed_at', 'update_time'])
+            return JsonResponse({'code': 0, 'msg': '物流费用明细已确认', 'data': {'id': row.id}})
+        except (DeliveryNoteFee.DoesNotExist, ValidationError, ValueError) as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)})
+
+
 class FulfillmentView(InventoryMixin):
+    @transaction.atomic
+    def confirm_delivery_receipt(self, request, pk):
+        note = get_object_or_404(DeliveryNote.objects.select_for_update(), pk=pk)
+        if note.status != 'delivered':
+            return JsonResponse({'code': 1, 'msg': '送货完成后才能归档客户收货确认'})
+        upload = request.FILES.get('file')
+        if not upload or upload.size > 20 * 1024 * 1024:
+            return JsonResponse({'code': 1, 'msg': '请上传不超过20MB的客户收货确认文件'})
+        if not upload.name.lower().endswith(('.pdf', '.jpg', '.jpeg', '.png')):
+            return JsonResponse({'code': 1, 'msg': '收货确认仅支持 PDF、JPG 或 PNG 文件'})
+        confirmed_date = parse_date(request.POST.get('confirmed_date', ''))
+        if not confirmed_date:
+            return JsonResponse({'code': 1, 'msg': '请填写有效的收货确认日期'})
+        note.customer_receipt_file = upload
+        note.customer_receipt_date = confirmed_date
+        note.save(update_fields=['customer_receipt_file', 'customer_receipt_date', 'update_time'])
+        return JsonResponse({'code': 0, 'msg': '客户收货确认已归档', 'data': {'delivery_note_id': note.id}})
+
     @transaction.atomic
     def complete_insurance(self, request, pk):
         try:

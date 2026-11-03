@@ -10,9 +10,69 @@ from .models import (
     Supplier,
     PurchaseCategory,
     PurchaseItem,
+    SupplierFrameworkContract,
     generate_basic_data_code)
 
 User = get_user_model()
+
+
+class SupplierFrameworkContractForm(forms.ModelForm):
+    file = forms.FileField(label='合同文件', required=False)
+    content = forms.CharField(label='协议正文', required=False, widget=forms.Textarea(attrs={'class': 'layui-textarea', 'rows': 12}))
+    change_notes = forms.CharField(label='修改说明', max_length=2000, widget=forms.Textarea(attrs={'class': 'layui-textarea', 'rows': 3}))
+    class Meta:
+        model = SupplierFrameworkContract
+        fields = ['supplier', 'contract_type', 'name', 'start_date', 'end_date']
+        widgets = {
+            'supplier': forms.Select(attrs={'class': 'layui-input'}),
+            'contract_type': forms.Select(attrs={'class': 'layui-input'}),
+            'name': forms.TextInput(attrs={'class': 'layui-input'}),
+            'start_date': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}, format='%Y-%m-%d'),
+            'end_date': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}, format='%Y-%m-%d'),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['supplier'].queryset = Supplier.objects.filter(is_active=True).order_by('name')
+        self.fields['start_date'].input_formats = ['%Y-%m-%d']
+        self.fields['end_date'].input_formats = ['%Y-%m-%d']
+        self.fields['start_date'].required = True
+        self.fields['end_date'].required = True
+
+    def clean(self):
+        cleaned = super().clean()
+        if not cleaned.get('file') and not cleaned.get('content'):
+            self.add_error('file', '请上传合同文件或填写协议正文')
+        if cleaned.get('start_date') and cleaned.get('end_date') and cleaned['end_date'] < cleaned['start_date']:
+            self.add_error('end_date', '到期日期不能早于生效日期')
+        return cleaned
+
+    def clean_file(self):
+        return clean_framework_upload(self.cleaned_data.get('file'))
+
+
+def clean_framework_upload(upload):
+    if upload:
+        if upload.size > 20 * 1024 * 1024:
+            raise forms.ValidationError('合同文件不能超过20MB')
+        if upload.name.rsplit('.', 1)[-1].lower() not in {'pdf', 'docx', 'txt', 'jpg', 'jpeg', 'png'}:
+            raise forms.ValidationError('合同文件仅支持 PDF、DOCX、TXT、JPG 和 PNG')
+    return upload
+
+
+class SupplierFrameworkRevisionForm(forms.Form):
+    file = forms.FileField(label='修订文件', required=False)
+    content = forms.CharField(label='修订正文', required=False, widget=forms.Textarea(attrs={'class': 'layui-textarea', 'rows': 12}))
+    change_notes = forms.CharField(label='修改说明', max_length=2000, widget=forms.Textarea(attrs={'class': 'layui-textarea', 'rows': 3}))
+
+    def clean_file(self):
+        return clean_framework_upload(self.cleaned_data.get('file'))
+
+    def clean(self):
+        cleaned = super().clean()
+        if not cleaned.get('file') and not cleaned.get('content'):
+            raise forms.ValidationError('请上传修订文件或填写修订正文')
+        return cleaned
 
 
 def _active_queryset(model, current_id=None):
@@ -233,6 +293,10 @@ class SupplierForm(forms.ModelForm):
             'tax_number',
             'bank_account',
             'bank_name',
+            'license_file',
+            'payment_method',
+            'preferred_logistics',
+            'preferred_routes',
             'credit_level',
             'business_scope',
             'is_active']
@@ -246,6 +310,10 @@ class SupplierForm(forms.ModelForm):
             'tax_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入税号'}),
             'bank_account': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入银行账号'}),
             'bank_name': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入开户银行'}),
+            'license_file': forms.ClearableFileInput(attrs={'class': 'layui-input', 'accept': '.pdf,.jpg,.jpeg,.png'}),
+            'payment_method': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入付款方式', 'rows': 2}),
+            'preferred_logistics': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '如海运、汽运、仓储等', 'rows': 2}),
+            'preferred_routes': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入优势物流线路', 'rows': 2}),
             'credit_level': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '信用等级'}),
             'business_scope': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入经营范围', 'rows': 3}),
         }
@@ -253,6 +321,9 @@ class SupplierForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['code'].required = False
+        self.fields['license_file'].required = not bool(self.instance.pk)
+        for field_name in ('payment_method', 'preferred_logistics', 'preferred_routes'):
+            self.fields[field_name].required = not bool(self.instance.pk)
         if not self.is_bound and not self.instance.pk:
             self.initial.setdefault('code', generate_basic_data_code('SUP'))
 

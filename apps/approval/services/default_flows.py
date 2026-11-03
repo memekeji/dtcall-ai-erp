@@ -28,6 +28,12 @@ DEFAULT_FLOW_DEFINITIONS = {
         'type_name': '工作汇报',
         'step_name': '直属负责人审阅',
     },
+    'logistics_supplier_contract': {
+        'name': '物流供应商框架合同审批流程',
+        'code': 'DEFAULT_LOGISTICS_SUPPLIER_CONTRACT',
+        'type_name': '物流合同审批',
+        'step_name': '物流经理审批',
+    },
 }
 
 
@@ -72,9 +78,9 @@ def ensure_default_flows():
                 flow=flow,
                 step_name=definition['step_name'],
                 step_order=1,
-                step_type='department_head',
+                step_type='role' if business_key == 'logistics_supplier_contract' else 'department_head',
                 action_type='approve' if business_key != 'work_report' else 'review',
-                approver_role='department_head',
+                approver_role='物流经理' if business_key == 'logistics_supplier_contract' else 'department_head',
                 require_comment=True,
                 description='请在流程设计器中按组织规则调整审批人和后续节点。',
             )

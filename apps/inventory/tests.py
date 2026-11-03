@@ -1,7 +1,9 @@
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import Group
+from django.core.management import call_command
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
@@ -20,6 +22,7 @@ from apps.inventory.models import (
     SalesOrderItem,
     StockCheck,
     StockIn,
+    StockInItem,
     StockOut,
     StockTransaction,
     StockTransfer,
@@ -54,6 +57,7 @@ from apps.contract.models import Supplier
 from apps.customer.models import Customer
 from apps.finance.models import ChartOfAccount, LedgerVoucher
 from apps.finance.models import CustomerBalanceAccount, CustomerBalanceEntry
+from apps.message.models import Message
 from apps.inventory.fulfillment import (
     create_logistics_charge_bill,
     create_framework_settlement,
@@ -78,6 +82,40 @@ class WarehouseFormTests(TestCase):
         self.assertTrue(form.is_valid(), form.errors)
         warehouse = form.save()
         self.assertEqual(warehouse.capacity, 0)
+
+
+class WarehouseStorageAlertCommandTests(TestCase):
+    def test_command_estimates_storage_fee_and_notifies_once(self):
+        user = Admin.objects.create_user(username='warehouse-manager', password='pass')
+        warehouse = Warehouse.objects.create(name='黄埔仓', code='WH-HUANGPU', manager=user)
+        category = InventoryCategory.objects.create(name='仓储预警分类', code='STORAGE-ALERT')
+        item = InventoryItem.objects.create(name='原料', code='STORAGE-ITEM', category=category, unit='吨')
+        today = timezone.now().date()
+        arrived_at = datetime.combine(today - timedelta(days=5), datetime.min.time())
+        stock_in = StockIn.objects.create(
+            code='STORAGE-IN-001', stock_in_type='purchase', warehouse=warehouse,
+            status=3, stock_time=arrived_at,
+        )
+        StockInItem.objects.create(
+            stock_in=stock_in, item=item, batch_number='STORAGE-BATCH', quantity=4,
+        )
+        Inventory.objects.create(
+            item=item, warehouse=warehouse, batch_number='STORAGE-BATCH', quantity=4,
+        )
+        WarehouseFeeRule.objects.create(
+            warehouse=warehouse, fee_type='storage', free_days=2, unit_price=2,
+            effective_from=today - timedelta(days=30),
+        )
+
+        call_command('scan_warehouse_storage', '--as-of', today.isoformat(), stdout=None)
+        call_command('scan_warehouse_storage', '--as-of', today.isoformat(), stdout=None)
+
+        alert = InventoryAlert.objects.get(alert_type='storage_overdue')
+        self.assertEqual(alert.threshold_value, 32)
+        self.assertEqual(alert.current_quantity, 4)
+        self.assertEqual(Message.objects.filter(
+            related_object_type='inventory_alert', related_object_id=alert.id,
+        ).count(), 1)
 
     def test_warehouse_api_requires_login(self):
         request = RequestFactory().get('/inventory/api/warehouse/')
@@ -104,6 +142,57 @@ class WarehouseFormTests(TestCase):
         self.assertEqual(payload['code'], 0)
         self.assertEqual(payload['count'], 1)
         self.assertEqual(payload['data'][0]['item_code'], 'ITEM-LIST')
+
+    def test_inventory_api_exposes_login_protected_fee_rules_for_selected_period(self):
+        from apps.inventory.views import WarehouseFeeRuleView
+
+        user = Admin.objects.create_user(
+            username='inventory-fee-rule-user', password='test-pass-123',
+        )
+        warehouse = Warehouse.objects.create(name='收费查询仓', code='WH-FEE-LOOKUP')
+        today = timezone.now().date()
+        current = WarehouseFeeRule.objects.create(
+            warehouse=warehouse, fee_type='storage', free_days=3, unit_price=5,
+            effective_from=today - timedelta(days=10),
+        )
+        WarehouseFeeRule.objects.create(
+            warehouse=warehouse, fee_type='stacking', free_days=0, unit_price=8,
+            effective_from=today - timedelta(days=40), effective_to=today - timedelta(days=20),
+        )
+        request = RequestFactory().get(
+            f'/inventory/api/warehouse/{warehouse.id}/fee-rules/',
+            {'start_date': today.isoformat(), 'end_date': today.isoformat()},
+        )
+        request.user = user
+
+        response = WarehouseFeeRuleView.as_view({'get': 'list'})(request, pk=warehouse.id)
+        payload = json.loads(response.content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload['count'], 1)
+        self.assertEqual(payload['data'][0]['id'], current.id)
+        self.assertEqual(payload['data'][0]['free_days'], 3)
+        self.assertEqual(payload['data'][0]['unit_price'], '5.0000')
+
+    def test_inventory_fee_rule_api_rejects_invalid_date_ranges_and_requires_login(self):
+        from apps.inventory.views import WarehouseFeeRuleView
+
+        warehouse = Warehouse.objects.create(name='权限收费仓', code='WH-FEE-AUTH')
+        anonymous = RequestFactory().get('/inventory/api/warehouse/1/fee-rules/')
+        anonymous.user = AnonymousUser()
+        response = WarehouseFeeRuleView.as_view({'get': 'list'})(anonymous, pk=warehouse.id)
+        self.assertEqual(response.status_code, 302)
+
+        user = Admin.objects.create_user(
+            username='inventory-fee-rule-invalid-user', password='test-pass-123',
+        )
+        invalid = RequestFactory().get(
+            '/inventory/api/warehouse/1/fee-rules/',
+            {'start_date': '2026-02-31', 'end_date': '2026-01-01'},
+        )
+        invalid.user = user
+        response = WarehouseFeeRuleView.as_view({'get': 'list'})(invalid, pk=warehouse.id)
+        self.assertEqual(response.status_code, 400)
 
 
 class SpecialTradeFulfillmentTests(TestCase):
@@ -251,7 +340,8 @@ class SpecialTradeFulfillmentTests(TestCase):
         self.client.force_login(page_user)
         page_response = self.client.get('/inventory/logistics-charges/')
         self.assertEqual(page_response.status_code, 200)
-        self.assertContains(page_response, '物流费用账单')
+        self.assertContains(page_response, '物流费用管理')
+        self.assertContains(page_response, '送货单费用导入与确认')
         self.assertContains(page_response, '销售订单号')
 
     def test_framework_settlement_derives_cost_and_approved_value(self):

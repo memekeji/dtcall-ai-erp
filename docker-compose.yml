@@ -235,6 +235,22 @@ services:
     depends_on: *app-depends-on
     restart: unless-stopped
 
+  supplier-contract-expiry-reminders:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py send_supplier_framework_expiry_reminders || true; sleep 86400; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    volumes:
+      - media_data:/app/media
+    restart: unless-stopped
+
+  warehouse-storage-alerts:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py scan_warehouse_storage || true; sleep 86400; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
 volumes:
   media_data:
   postgres_data:

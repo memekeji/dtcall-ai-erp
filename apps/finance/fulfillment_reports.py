@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.views import View
 
-from apps.inventory.models import DeliveryNote
+from apps.inventory.models import DeliveryNote, DeliveryNoteFee
 from .models import CostAllocation
 
 
@@ -33,7 +33,7 @@ def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=
         status='delivered', delivery_date__year=int(period[:4]), delivery_date__month=int(period[5:7])
     ).prefetch_related(
         'items__allocation__stock_in_item__purchase_order_item__purchase_order__supplier',
-        'items__allocation__stock_in_item__item', 'transport_fee_allocations',
+        'items__allocation__stock_in_item__item', 'transport_fee_allocations', 'imported_fees',
     )
     if customer_id:
         queryset = queryset.filter(customer_id=customer_id)
@@ -60,11 +60,17 @@ def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=
             else:
                 note_cost += line.quantity * source.unit_cost
         matched_transport = note.transport_fee_allocations.aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        matched_imported = note.imported_fees.filter(status='confirmed').aggregate(total=Sum('amount'))['total'] or Decimal('0')
         if item_id or supplier_id:
             matched_transport = (
                 matched_transport * note_weight / note.total_weight
                 if note.total_weight else Decimal('0')
             )
+            matched_imported = (
+                matched_imported * note_weight / note.total_weight
+                if note.total_weight else Decimal('0')
+            )
+        matched_transport += matched_imported
         sales_amount += note_sales
         purchase_cost += note_cost
         transport_fee += matched_transport

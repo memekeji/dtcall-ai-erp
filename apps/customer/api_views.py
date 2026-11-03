@@ -578,10 +578,18 @@ class InvoiceRequestAPIView(LoginRequiredMixin, View):
             order = CustomerOrder.objects.get(id=order_id, delete_time=0)
             if order.order_type != 'sales':
                 return JsonResponse({'code': 1, 'msg': '采购订单不能申请销售发票'}, json_dumps_params={'ensure_ascii': False})
+
+            from apps.inventory.models import DeliveryNote
+            delivery_note = DeliveryNote.objects.filter(
+                id=data.get('delivery_note_id'), customer_id=order.customer_id
+            ).first()
+            if not delivery_note:
+                return JsonResponse({'code': 1, 'msg': '请选择属于该客户的送货单'}, json_dumps_params={'ensure_ascii': False})
             
             # 检查是否已有待处理的开票申请
             existing_request = InvoiceRequest.objects.filter(
                 order_id=order.id,
+                delivery_note=delivery_note,
                 status__in=['pending', 'approved']
             ).first()
             

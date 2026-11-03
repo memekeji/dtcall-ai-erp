@@ -71,6 +71,7 @@ def sync_business_record(approval):
         'sales_contract': 'sales_contract_record',
         'purchase_contract': 'purchase_contract_record',
         'reimbursement': 'reimbursement_record',
+        'logistics_supplier_contract': 'supplier_framework_revision',
     }
     relation = relations.get(approval.business_type)
     if not relation:
@@ -80,6 +81,12 @@ def sync_business_record(approval):
     except (AttributeError, ObjectDoesNotExist):
         return None
     _sync_legacy_fields(record, approval)
+    if approval.business_type == 'logistics_supplier_contract':
+        contract = record.contract
+        if contract.approval_id == approval.pk:
+            contract.status = {0: 'draft', 1: 'pending', 2: 'approved', 3: 'rejected', 4: 'draft'}.get(approval.status, 'draft')
+            contract.approved_file = record.approved_file.name if approval.status == 2 else ''
+            contract.save(update_fields=['status', 'approved_file', 'updated_at'])
     if approval.business_type == 'reimbursement' and approval.status == 2:
         from apps.finance.services import FinanceLinkageService
 
@@ -119,6 +126,9 @@ def submit_business_record(record, business_type, applicant, *, cc_user_ids=None
             'flow', 'applicant_id', 'status', 'current_step_order', 'cc_user_ids', 'update_time'
         ])
     _ensure_initial_tasks(approval)
+    if business_type == 'logistics_supplier_contract':
+        if approval.status != 1 or not approval.tasks.filter(status='pending', handler__groups__name='物流经理', handler__is_active=True).exists():
+            raise ValueError('未配置有效的物流经理审批人，请先配置物流经理角色及审批节点')
     _sync_legacy_fields(record, approval)
     return approval
 
@@ -128,6 +138,14 @@ def process_business_approval(approval, user, action, comment=''):
     from apps.approval.views import _activate_next_steps, _cancel_pending_tasks
 
     approval = Approval.objects.select_for_update().get(pk=approval.pk)
+    if approval.business_type == 'logistics_supplier_contract':
+        revision = approval.supplier_framework_revision
+        if approval.status != 1 or revision.contract.approval_id != approval.pk:
+            raise ValueError('当前版本未在审批中，请刷新页面')
+        if not user.is_active or not user.groups.filter(name='物流经理').exists():
+            raise PermissionError('仅物流经理可处理该审批')
+        if action == 'approve' and not revision.approved_file:
+            raise ValueError('请先上传当前版本的最终归档文件')
     task = approval.tasks.select_related('step').filter(
         handler=user, status='pending'
     ).order_by('created_at', 'id').first()

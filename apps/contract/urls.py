@@ -49,6 +49,13 @@ from .views import (
     SupplierView,
     SupplierAddView,
     SupplierEditView,
+    SupplierLicenseView,
+    SupplierFrameworkContractListView,
+    SupplierFrameworkContractCreateView,
+    SupplierFrameworkContractRevisionView,
+    SupplierFrameworkContractApprovalView,
+    SupplierFrameworkContractFileView,
+    SupplierFrameworkFinalFileView,
     PurchaseCategoryView,
     PurchaseCategoryAddView,
     PurchaseCategoryEditView,
@@ -64,6 +71,12 @@ from .views import (
 app_name = 'contract'
 
 urlpatterns = [
+    path('supplier/framework-contracts/', SupplierFrameworkContractListView.as_view(), name='supplier_framework_contracts'),
+    path('supplier/framework-contracts/add/', SupplierFrameworkContractCreateView.as_view(), name='supplier_framework_contract_add'),
+    path('supplier/framework-contracts/<int:id>/revision/', SupplierFrameworkContractRevisionView.as_view(), name='supplier_framework_contract_revision'),
+    path('supplier/framework-contracts/<int:id>/approval/', SupplierFrameworkContractApprovalView.as_view(), name='supplier_framework_contract_approval'),
+    path('supplier/framework-contracts/revision/<int:id>/file/', SupplierFrameworkContractFileView.as_view(), name='supplier_framework_revision_download'),
+    path('supplier/framework-contracts/<int:id>/final-file/', SupplierFrameworkFinalFileView.as_view(), name='supplier_framework_final_download'),
     # AI 路由
     path('api/ai/risk-analysis/<int:contract_id>/', ai_contract_risk_analysis, name='ai_contract_risk_analysis'),
     path('api/ai/term-extraction/<int:contract_id>/', ai_contract_term_extraction, name='ai_contract_term_extraction'),
@@ -201,6 +214,7 @@ urlpatterns = [
         SupplierView.as_view(),
         name='supplier_datalist'),
     path('supplier/add/', SupplierAddView.as_view(), name='supplier_add'),
+    path('supplier/<int:id>/license/', SupplierLicenseView.as_view(), name='supplier_license'),
     path(
         'supplier/edit/<int:id>/',
         SupplierEditView.as_view(),
