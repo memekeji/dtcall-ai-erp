@@ -95,3 +95,18 @@ class MonthlyDeliveryProfitTests(TestCase):
         report = monthly_delivery_profit('2026-10')
         self.assertEqual(report['transport_fee'], Decimal('20.00'))
         self.assertEqual(report['net_profit'], Decimal('20.00'))
+
+    def test_supplier_filter_excludes_rows_without_a_verified_purchase_source(self):
+        source = self.delivery.items.get().allocation.stock_in_item
+        purchase_item = source.purchase_order_item
+        source.purchase_order_item = None
+        source.save(update_fields=['purchase_order_item'])
+
+        report = monthly_delivery_profit('2026-10', supplier_id=purchase_item.purchase_order.supplier_id)
+
+        self.assertEqual(report['sales_amount'], Decimal('0.00'))
+        self.assertEqual(report['rows'], [])
+
+    def test_report_rejects_noncanonical_month(self):
+        with self.assertRaises(ValueError):
+            monthly_delivery_profit('2026-1')

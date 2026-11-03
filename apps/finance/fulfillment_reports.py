@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 
 from django.db.models import Sum
@@ -29,8 +30,15 @@ class DeliveryProfitReportView(LoginRequiredMixin, View):
 
 def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=None):
     """Return auditable delivery profit; missing source costs are reported, never treated as zero."""
+    period = (period or '').strip()
+    report_date = datetime.strptime(period, '%Y-%m').date()
+    if report_date.strftime('%Y-%m') != period:
+        raise ValueError('统计期间必须使用 YYYY-MM 格式')
+    customer_id = int(customer_id) if customer_id else None
+    item_id = int(item_id) if item_id else None
+    supplier_id = int(supplier_id) if supplier_id else None
     queryset = DeliveryNote.objects.filter(
-        status='delivered', delivery_date__year=int(period[:4]), delivery_date__month=int(period[5:7])
+        status='delivered', delivery_date__year=report_date.year, delivery_date__month=report_date.month
     ).prefetch_related(
         'items__allocation__stock_in_item__purchase_order_item__purchase_order__supplier',
         'items__allocation__stock_in_item__item', 'transport_fee_allocations', 'imported_fees',
@@ -51,7 +59,10 @@ def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=
             source = allocation.stock_in_item
             if item_id and source.item_id != int(item_id):
                 continue
-            if supplier_id and source.purchase_order_item and source.purchase_order_item.purchase_order.supplier_id != int(supplier_id):
+            if supplier_id and (
+                not source.purchase_order_item_id
+                or source.purchase_order_item.purchase_order.supplier_id != supplier_id
+            ):
                 continue
             note_sales += line.amount
             note_weight += line.weight
@@ -71,6 +82,8 @@ def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=
                 if note.total_weight else Decimal('0')
             )
         matched_transport += matched_imported
+        if not note_sales:
+            continue
         sales_amount += note_sales
         purchase_cost += note_cost
         transport_fee += matched_transport
