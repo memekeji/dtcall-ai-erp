@@ -132,6 +132,25 @@ class FulfillmentTraceTests(TestCase):
         allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
         self.assertEqual(allocation.quantity, Decimal('1'))
 
+    def test_full_payment_contract_can_start_allocation_before_counter_signature(self):
+        from apps.finance.models import Income
+
+        self.sales.order_type = 'contract'
+        self.sales.payment_terms = '全款发货'
+        self.sales.save(update_fields=['order_type', 'payment_terms'])
+        contract = Contract.objects.create(
+            code='CT-FULL-PAYMENT', name='全款履约合同', customer='追踪客户',
+            customer_id=self.customer.id, check_status=2,
+        )
+        self.sales.contract = contract
+        self.sales.save(update_fields=['contract'])
+        Income.objects.create(
+            order_id=self.sales.id, amount=Decimal('180'),
+            income_date=timezone.now(), create_time=int(timezone.now().timestamp()),
+        )
+        allocation = allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+        self.assertEqual(allocation.quantity, Decimal('1'))
+
     def test_credit_check_uses_only_the_current_allocation_value(self):
         from apps.customer.models import CustomerCreditProfile
         CustomerCreditProfile.objects.create(customer=self.customer, credit_limit=Decimal('35'))

@@ -49,7 +49,12 @@ def _event(sales_order, domain, event_type, status, **kwargs):
     )
 
 
-def _validate_sales_contract(sales_order):
+def _is_full_payment_terms(sales_order):
+    normalized_terms = (sales_order.payment_terms or '').strip().replace(' ', '').replace('　', '')
+    return normalized_terms in {'全款发货', '全款发货（本币）', '全款发货(本币)'}
+
+
+def _validate_sales_contract(sales_order, require_signature=True):
     if sales_order.order_type != 'contract':
         return
     contract = sales_order.contract
@@ -57,7 +62,7 @@ def _validate_sales_contract(sales_order):
         raise ValidationError('合同销售订单必须关联销售合同')
     if contract.check_status != 2:
         raise ValidationError('销售合同尚未审批通过，不能配货或发货')
-    if not contract.sign_time or not contract.scan_file:
+    if require_signature and (not contract.sign_time or not contract.scan_file):
         raise ValidationError('销售合同回签日期和回签文件未完成，不能配货或发货')
 
 
@@ -271,7 +276,10 @@ def _allocate_cargo(sales_order_item, stock_in_item, quantity, note='', allow_ov
         raise ValidationError('配货数量必须大于 0')
     if sales_order_item.item_id != stock_in_item.item_id:
         raise ValidationError('销售物料与入库批次物料不一致')
-    _validate_sales_contract(sales_order_item.sales_order)
+    _validate_sales_contract(
+        sales_order_item.sales_order,
+        require_signature=not _is_full_payment_terms(sales_order_item.sales_order),
+    )
     _validate_payment_terms(sales_order_item, quantity)
     if sales_order_item.sales_order.trade_term.upper() != 'CIF' and CargoInsuranceTask.objects.filter(
         sales_order=sales_order_item.sales_order, status__in=['pending', 'rejected']
