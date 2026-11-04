@@ -1476,6 +1476,15 @@ def process_approval(request, pk):
 @require_POST
 def approval_action(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if approval.business_type == 'overdue_fulfillment' and request.method == 'POST':
+        try:
+            action = json.loads(request.body or '{}').get('action', '')
+        except (TypeError, ValueError, json.JSONDecodeError):
+            action = ''
+        if action == 'force_end':
+            return JsonResponse({
+                'success': False, 'message': '逾期配货必须由业务经理按审批节点处理，不能强制结束',
+            }, status=403, json_dumps_params={'ensure_ascii': False})
     if approval.business_type == 'logistics_supplier_contract':
         return JsonResponse({'success': False, 'message': '请在物流供应商框架合同页面核对当前版本并处理审批', 'action_url': '/contract/supplier/framework-contracts/'}, status=400)
 
@@ -1497,6 +1506,8 @@ def approval_action(request, pk):
             }, json_dumps_params={'ensure_ascii': False})
 
         user = request.user
+        is_atomic_business_sync = approval.business_type == 'overdue_fulfillment'
+        from apps.approval.services.business_approval import sync_business_record
         with transaction.atomic():
             now = timezone.now()
 
@@ -1522,6 +1533,7 @@ def approval_action(request, pk):
                     action='withdraw',
                     comment=comment,
                     handler=user)
+
             elif action == 'force_end':
                 if not (user.is_superuser or user.is_staff):
                     return JsonResponse({
@@ -1539,6 +1551,9 @@ def approval_action(request, pk):
                     action='force_end',
                     comment=comment,
                     handler=user)
+                if is_atomic_business_sync:
+                    approval.refresh_from_db()
+                    sync_business_record(approval)
             elif action == 'urge':
                 if approval.status == 1:
                     _ensure_initial_tasks(approval)
@@ -1698,6 +1713,10 @@ def approval_action(request, pk):
                     comment=comment,
                     handler=user)
 
+                if is_atomic_business_sync and approval.status in (0, 2, 3, 4):
+                    approval.refresh_from_db()
+                    sync_business_record(approval)
+
         action_msg = {
             'approve': '审批已通过',
             'execute': '办理已完成',
@@ -1715,9 +1734,9 @@ def approval_action(request, pk):
             'timeout': '超时策略已执行',
         }.get(action, '操作成功')
 
-        from apps.approval.services.business_approval import sync_business_record
         approval.refresh_from_db()
-        sync_business_record(approval)
+        if not is_atomic_business_sync:
+            sync_business_record(approval)
 
         return JsonResponse({
             'success': True,

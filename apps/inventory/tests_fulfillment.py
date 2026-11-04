@@ -4,11 +4,13 @@ import json
 from django.core.exceptions import ValidationError
 from django.db.models import Sum
 from django.test import RequestFactory, TestCase
+from django.contrib.auth.models import Group
 
 from apps.contract.models import Contract, Supplier
 from apps.customer.models import Customer
 from apps.inventory.fulfillment import (
     allocate_cargo,
+    submit_overdue_fulfillment_request,
     allocate_transport_fee,
     create_delivery_note,
     create_purchase_flow,
@@ -39,6 +41,8 @@ from apps.inventory.views import (
     DeliveryNoteFeeImportView, FulfillmentView, SalesOrderTraceView, ShipmentStatusView,
 )
 from apps.user.models import Admin
+from apps.approval.models import Approval
+from apps.approval.services.business_approval import process_business_approval
 
 
 class FulfillmentTraceTests(TestCase):
@@ -131,6 +135,132 @@ class FulfillmentTraceTests(TestCase):
         from apps.customer.models import CustomerCreditProfile
         CustomerCreditProfile.objects.create(customer=self.customer, credit_limit=Decimal('35'))
         self.assertEqual(allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1')).quantity, Decimal('1'))
+
+    def test_overdue_allocation_requires_manager_and_is_consumed_once(self):
+        from apps.finance.models import AccountsReceivable
+
+        AccountsReceivable.objects.create(
+            code='AR-OVERDUE-FULFILL', customer_id=self.customer.id, order_id=self.sales.id,
+            amount=Decimal('10'), received_amount=Decimal('0'), status='overdue',
+        )
+        manager_group = Group.objects.create(name='业务经理')
+        manager = Admin.objects.create_user(username='fulfillment-manager', password='test-pass-123')
+        manager.status = 1
+        manager.save(update_fields=['status'])
+        manager.groups.add(manager_group)
+
+        request = submit_overdue_fulfillment_request(
+            self.sales_item, self.stock_in_item, Decimal('2'), self.user,
+        )
+        approval = Approval.objects.get(business_type='overdue_fulfillment', business_id=request.pk)
+        self.assertEqual(approval.status, 1)
+        self.assertFalse(CargoAllocation.objects.exists())
+
+        with self.assertRaises(PermissionError):
+            process_business_approval(approval, self.user, 'approve', '同意')
+        process_business_approval(approval, manager, 'approve', '同意')
+        self.assertEqual(CargoAllocation.objects.filter(sales_order_item=self.sales_item).count(), 1)
+        self.assertEqual(request.__class__.objects.get(pk=request.pk).status, 'fulfilled')
+
+        with self.assertRaises((ValueError, PermissionError)):
+            process_business_approval(approval, manager, 'approve', '重复操作')
+        self.assertEqual(CargoAllocation.objects.filter(sales_order_item=self.sales_item).count(), 1)
+
+    def test_overdue_allocation_request_requires_configured_manager(self):
+        from apps.finance.models import AccountsReceivable
+
+        AccountsReceivable.objects.create(
+            code='AR-OVERDUE-NO-MANAGER', customer_id=self.customer.id, order_id=self.sales.id,
+            amount=Decimal('10'), received_amount=Decimal('0'), status='overdue',
+        )
+        with self.assertRaisesRegex(ValidationError, '业务经理'):
+            submit_overdue_fulfillment_request(
+                self.sales_item, self.stock_in_item, Decimal('1'), self.user,
+            )
+
+    def test_allocation_api_submits_overdue_request_for_manager_approval(self):
+        from apps.finance.models import AccountsReceivable
+
+        AccountsReceivable.objects.create(
+            code='AR-OVERDUE-API', customer_id=self.customer.id, order_id=self.sales.id,
+            amount=Decimal('10'), received_amount=Decimal('0'), status='overdue',
+        )
+        group = Group.objects.create(name='业务经理')
+        manager = Admin.objects.create_user(username='fulfillment-api-manager', password='test-pass-123')
+        manager.status = 1
+        manager.save(update_fields=['status'])
+        manager.groups.add(group)
+        request = self.factory.post('/inventory/api/fulfillment/allocation/', data=json.dumps({
+            'sales_order_item_id': self.sales_item.pk,
+            'stock_in_item_id': self.stock_in_item.pk,
+            'quantity': '2',
+        }), content_type='application/json')
+        request.user = self.user
+
+        response = FulfillmentView.as_view({'post': 'create_allocation'})(request)
+        payload = json.loads(response.content)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(payload['data']['status'], 'pending_approval')
+        self.assertFalse(CargoAllocation.objects.exists())
+        self.assertTrue(Approval.objects.filter(
+            business_type='overdue_fulfillment', status=1,
+        ).exists())
+
+    def test_manager_approval_rechecks_stock_before_consuming_request(self):
+        from apps.finance.models import AccountsReceivable
+
+        AccountsReceivable.objects.create(
+            code='AR-OVERDUE-STALE-STOCK', customer_id=self.customer.id, order_id=self.sales.id,
+            amount=Decimal('10'), received_amount=Decimal('0'), status='overdue',
+        )
+        group = Group.objects.create(name='业务经理')
+        manager = Admin.objects.create_user(username='fulfillment-stock-manager', password='test-pass-123')
+        manager.status = 1
+        manager.save(update_fields=['status'])
+        manager.groups.add(group)
+        request = submit_overdue_fulfillment_request(
+            self.sales_item, self.stock_in_item, Decimal('2'), self.user,
+        )
+        approval = Approval.objects.get(business_type='overdue_fulfillment', business_id=request.pk)
+        self.stock_in_item.quantity = Decimal('1')
+        self.stock_in_item.save(update_fields=['quantity'])
+
+        with self.assertRaisesRegex(ValidationError, '超过入库批次可用数量'):
+            process_business_approval(approval, manager, 'approve', '同意')
+        approval.refresh_from_db()
+        request.refresh_from_db()
+        self.assertEqual(approval.status, 1)
+        self.assertEqual(request.status, 'pending')
+        self.assertFalse(CargoAllocation.objects.exists())
+
+    def test_approval_http_action_commits_allocation_atomically(self):
+        from apps.finance.models import AccountsReceivable
+
+        AccountsReceivable.objects.create(
+            code='AR-OVERDUE-HTTP', customer_id=self.customer.id, order_id=self.sales.id,
+            amount=Decimal('10'), received_amount=Decimal('0'), status='overdue',
+        )
+        group = Group.objects.create(name='业务经理')
+        manager = Admin.objects.create_user(username='fulfillment-http-manager', password='test-pass-123')
+        manager.status = 1
+        manager.save(update_fields=['status'])
+        manager.groups.add(group)
+        approval_request = submit_overdue_fulfillment_request(
+            self.sales_item, self.stock_in_item, Decimal('2'), self.user,
+        )
+        approval = Approval.objects.get(business_type='overdue_fulfillment', business_id=approval_request.pk)
+        from apps.approval.views import approval_action
+        http_request = self.factory.post(
+            f'/approval/api/{approval.pk}/action/',
+            data=json.dumps({'action': 'approve', 'comment': '同意'}),
+            content_type='application/json',
+        )
+        http_request.user = manager
+        response = approval_action.__wrapped__.__wrapped__(http_request, approval.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(CargoAllocation.objects.count(), 1)
+        approval_request.refresh_from_db()
+        self.assertEqual(approval_request.status, 'fulfilled')
 
     def test_non_cif_insurance_blocks_delivery_note(self):
         self.sales.trade_term = 'FOB'

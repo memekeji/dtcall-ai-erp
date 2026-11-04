@@ -2367,9 +2367,25 @@ class FulfillmentView(InventoryMixin):
     def create_allocation(self, request):
         try:
             data = get_request_data(request)
+            sales_item = SalesOrderItem.objects.select_for_update().select_related('sales_order__customer').get(pk=data['sales_order_item_id'])
+            stock_item = StockInItem.objects.select_for_update().select_related('stock_in').get(pk=data['stock_in_item_id'])
+            from apps.customer.credit_control import customer_has_overdue_receivable
+            if customer_has_overdue_receivable(sales_item.sales_order.customer):
+                from apps.inventory.fulfillment import submit_overdue_fulfillment_request
+                approval_request = submit_overdue_fulfillment_request(
+                    sales_item, stock_item, data['quantity'], get_request_admin(request),
+                )
+                from apps.approval.models import Approval
+                approval = Approval.objects.get(
+                    business_type='overdue_fulfillment', business_id=approval_request.pk,
+                )
+                return JsonResponse({
+                    'code': 0, 'msg': '客户存在逾期应收，已提交业务经理审批',
+                    'data': {'status': 'pending_approval', 'request_id': approval_request.pk, 'approval_id': approval.pk},
+                }, status=202)
             allocation = allocate_cargo(
-                SalesOrderItem.objects.select_for_update().get(pk=data['sales_order_item_id']),
-                StockInItem.objects.select_for_update().select_related('stock_in').get(pk=data['stock_in_item_id']),
+                sales_item,
+                stock_item,
                 data['quantity'], data.get('note', ''),
             )
             return JsonResponse({'code': 0, 'msg': '配货成功', 'data': {'id': allocation.id, 'allocation_id': allocation.allocation_id}})

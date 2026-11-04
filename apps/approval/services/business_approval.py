@@ -75,6 +75,9 @@ def sync_business_record(approval):
     }
     relation = relations.get(approval.business_type)
     if not relation:
+        if approval.business_type == 'overdue_fulfillment' and approval.status in (2, 3):
+            from apps.inventory.fulfillment import complete_overdue_fulfillment_approval
+            complete_overdue_fulfillment_approval(approval)
         return None
     try:
         record = getattr(approval, relation)

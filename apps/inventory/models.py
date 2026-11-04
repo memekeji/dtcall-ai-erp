@@ -1621,6 +1621,37 @@ class CargoAllocation(models.Model):
         ]
 
 
+class OverdueFulfillmentRequest(models.Model):
+    STATUS_CHOICES = (
+        ('pending', '待审批'), ('fulfilled', '已配货'),
+        ('rejected', '已拒绝'), ('cancelled', '已撤回'),
+    )
+
+    sales_order_item = models.ForeignKey(
+        SalesOrderItem, on_delete=models.PROTECT, related_name='overdue_fulfillment_requests', verbose_name='销售订单明细')
+    stock_in_item = models.ForeignKey(
+        StockInItem, on_delete=models.PROTECT, related_name='overdue_fulfillment_requests', verbose_name='入库批次')
+    quantity = models.DecimalField(max_digits=12, decimal_places=4, verbose_name='申请配货数量')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='申请配货金额')
+    applicant = models.ForeignKey(
+        Admin, on_delete=models.PROTECT, related_name='overdue_fulfillment_requests', verbose_name='申请人')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    allocation = models.OneToOneField(
+        CargoAllocation, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='overdue_fulfillment_request', verbose_name='配货记录')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='申请时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'inventory_overdue_fulfillment_request'
+        verbose_name = '逾期客户配货申请'
+        verbose_name_plural = verbose_name
+        ordering = ['-create_time']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='overdue_fulfillment_quantity_positive'),
+        ]
+
+
 class Shipment(models.Model):
     """运输任务，独立承载运输、清关和单证阶段状态。"""
     STATUS_CHOICES = (

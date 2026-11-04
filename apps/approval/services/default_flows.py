@@ -34,6 +34,12 @@ DEFAULT_FLOW_DEFINITIONS = {
         'type_name': '物流合同审批',
         'step_name': '物流经理审批',
     },
+    'overdue_fulfillment': {
+        'name': '逾期客户配货审批流程',
+        'code': 'DEFAULT_OVERDUE_FULFILLMENT',
+        'type_name': '逾期配货审批',
+        'step_name': '业务经理审批',
+    },
 }
 
 
@@ -78,9 +84,13 @@ def ensure_default_flows():
                 flow=flow,
                 step_name=definition['step_name'],
                 step_order=1,
-                step_type='role' if business_key == 'logistics_supplier_contract' else 'department_head',
+                step_type='role' if business_key in ('logistics_supplier_contract', 'overdue_fulfillment') else 'department_head',
                 action_type='approve' if business_key != 'work_report' else 'review',
-                approver_role='物流经理' if business_key == 'logistics_supplier_contract' else 'department_head',
+                approver_role=(
+                    '物流经理' if business_key == 'logistics_supplier_contract' else
+                    '业务经理' if business_key == 'overdue_fulfillment' else
+                    'department_head'
+                ),
                 require_comment=True,
                 description='请在流程设计器中按组织规则调整审批人和后续节点。',
             )

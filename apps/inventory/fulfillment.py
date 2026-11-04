@@ -9,6 +9,9 @@ from django.utils import timezone
 
 from .models import (
     CargoAllocation,
+    OverdueFulfillmentRequest,
+    SalesOrderItem,
+    StockInItem,
     CargoStatusEvent,
     DeliveryNote,
     DeliveryNoteItem,
@@ -229,6 +232,10 @@ def register_cargo_loan_return(loan, returned_quantity):
 
 @transaction.atomic
 def allocate_cargo(sales_order_item, stock_in_item, quantity, note=''):
+    return _allocate_cargo(sales_order_item, stock_in_item, quantity, note)
+
+
+def _allocate_cargo(sales_order_item, stock_in_item, quantity, note='', allow_overdue=False):
     try:
         quantity = Decimal(str(quantity))
     except (InvalidOperation, TypeError, ValueError):
@@ -246,6 +253,7 @@ def allocate_cargo(sales_order_item, stock_in_item, quantity, note=''):
     validate_order_credit(
         sales_order_item.sales_order.customer,
         quantity * sales_order_item.unit_price,
+        allow_overdue=allow_overdue,
     )
     allocated_to_sales = _sum(
         CargoAllocation.objects.filter(sales_order_item=sales_order_item, status='active'), 'quantity'
@@ -266,6 +274,87 @@ def allocate_cargo(sales_order_item, stock_in_item, quantity, note=''):
         sales_order_item=sales_order_item, note=f'配货 {quantity}，来源批次 {stock_in_item.batch_number}',
     )
     return allocation
+
+
+@transaction.atomic
+def submit_overdue_fulfillment_request(sales_order_item, stock_in_item, quantity, applicant):
+    from apps.approval.services.business_approval import submit_business_record
+    from apps.customer.credit_control import customer_has_overdue_receivable, validate_order_credit
+
+    try:
+        quantity = Decimal(str(quantity))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError('配货数量必须是有效数字')
+    if not quantity.is_finite() or quantity <= 0:
+        raise ValidationError('配货数量必须大于 0')
+    if sales_order_item.item_id != stock_in_item.item_id:
+        raise ValidationError('销售物料与入库批次物料不一致')
+    _validate_sales_contract(sales_order_item.sales_order)
+    if not customer_has_overdue_receivable(sales_order_item.sales_order.customer):
+        raise ValidationError('客户当前无逾期应收，无需提交逾期配货审批')
+    if sales_order_item.sales_order.trade_term.upper() != 'CIF' and CargoInsuranceTask.objects.filter(
+        sales_order=sales_order_item.sales_order, status__in=['pending', 'rejected']
+    ).exists():
+        raise ValidationError('保险待办未完成，不能配货')
+    amount = quantity * sales_order_item.unit_price
+    validate_order_credit(sales_order_item.sales_order.customer, amount, allow_overdue=True)
+    allocated_to_sales = _sum(
+        CargoAllocation.objects.filter(sales_order_item=sales_order_item, status='active'), 'quantity'
+    )
+    if allocated_to_sales + quantity > sales_order_item.quantity:
+        raise ValidationError('配货数量超过销售明细剩余数量')
+    allocated_from_batch = _sum(
+        CargoAllocation.objects.filter(stock_in_item=stock_in_item, status='active'), 'quantity'
+    )
+    if allocated_from_batch + quantity > stock_in_item.quantity:
+        raise ValidationError('配货数量超过入库批次可用数量')
+    if OverdueFulfillmentRequest.objects.filter(
+        sales_order_item=sales_order_item, stock_in_item=stock_in_item, status='pending',
+    ).exists():
+        raise ValidationError('该销售明细和入库批次已有待审批配货申请')
+    request = OverdueFulfillmentRequest.objects.create(
+        sales_order_item=sales_order_item, stock_in_item=stock_in_item,
+        quantity=quantity, amount=amount, applicant=applicant,
+    )
+    try:
+        approval = submit_business_record(request, 'overdue_fulfillment', applicant)
+    except (ValueError, KeyError) as exc:
+        raise ValidationError(str(exc)) from exc
+    if not approval.tasks.filter(
+        status='pending', handler__groups__name='业务经理', handler__is_active=True,
+    ).exists():
+        raise ValidationError('未配置有效的业务经理审批人，请先配置业务经理角色及审批节点')
+    return request
+
+
+@transaction.atomic
+def complete_overdue_fulfillment_approval(approval):
+    request = OverdueFulfillmentRequest.objects.select_for_update().get(pk=approval.business_id)
+    if request.status != 'pending':
+        raise ValidationError('该配货申请已处理，不能重复消费')
+    if approval.status in (0, 3, 4):
+        request.status = 'rejected' if approval.status == 3 else 'cancelled'
+        request.save(update_fields=['status', 'update_time'])
+        return request
+    if approval.status != 2:
+        return request
+    sales_item = SalesOrderItem.objects.select_for_update().select_related(
+        'sales_order__customer',
+    ).get(pk=request.sales_order_item_id)
+    stock_item = StockInItem.objects.select_for_update().select_related('stock_in').get(
+        pk=request.stock_in_item_id,
+    )
+    if request.amount != request.quantity * sales_item.unit_price:
+        raise ValidationError('销售订单价格已变化，请撤回后重新申请')
+    allocation = _allocate_cargo(
+        sales_item, stock_item, request.quantity,
+        note=f'逾期应收经理审批通过，申请#{request.pk}',
+        allow_overdue=True,
+    )
+    request.status = 'fulfilled'
+    request.allocation = allocation
+    request.save(update_fields=['status', 'allocation', 'update_time'])
+    return request
 
 
 @transaction.atomic
