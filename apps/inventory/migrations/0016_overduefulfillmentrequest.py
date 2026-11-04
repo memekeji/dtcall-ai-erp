@@ -44,6 +44,7 @@ class Migration(migrations.Migration):
                             ("pending", "待审批"),
                             ("fulfilled", "已配货"),
                             ("rejected", "已拒绝"),
+                            ("cancelled", "已撤回"),
                         ],
                         default="pending",
                         max_length=20,
