@@ -1465,7 +1465,13 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
             queryset.filter(belong_uid=0, discard_time=0),
             require_detail_permission=True,
         ).distinct()
-        return private_customers | public_customers
+        # Keep the visibility scopes as subqueries. Combining the QuerySets
+        # directly fails when one scope is distinct (team joins) and the other
+        # is not, which is valid for administrators and raises in Django.
+        return queryset.filter(
+            Q(pk__in=private_customers.values('pk'))
+            | Q(pk__in=public_customers.values('pk'))
+        )
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

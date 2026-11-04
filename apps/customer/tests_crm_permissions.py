@@ -103,6 +103,16 @@ class CRMCustomerPermissionTests(TestCase):
         ]
         self.assertTrue(all(response.status_code == 404 for response in responses))
 
+    def test_customer_detail_queryset_combines_private_and_public_scopes(self):
+        detail_view = views.CustomerDetailView()
+        detail_view.request = self.factory.get('/')
+        detail_view.request.user = self.owner
+
+        self.assertTrue(detail_view.get_queryset().filter(pk=self.customer.pk).exists())
+
+        detail_view.request.user = self.admin
+        self.assertTrue(detail_view.get_queryset().filter(pk=self.customer.pk).exists())
+
     def test_customer_detail_api_and_ai_allow_owner(self):
         api_request = self.factory.get('/')
         api_request.user = self.owner
