@@ -61,6 +61,33 @@ def _validate_sales_contract(sales_order):
         raise ValidationError('销售合同回签日期和回签文件未完成，不能配货或发货')
 
 
+def _validate_payment_terms(sales_order_item, quantity):
+    """校验明确的收款条件，避免用模糊备注改变既有配货流程。"""
+    terms = (sales_order_item.sales_order.payment_terms or '').strip()
+    normalized_terms = terms.replace(' ', '').replace('　', '')
+    full_terms = {'全款发货', '全款发货（本币）', '全款发货(本币)'}
+    deposit_terms = {
+        '定金发货', '定金发货（本币）', '定金发货(本币)',
+    }
+    if normalized_terms not in full_terms | deposit_terms:
+        return
+
+    from apps.finance.models import Income
+
+    received = Income.objects.filter(order_id=sales_order_item.sales_order_id).aggregate(
+        total=Sum('amount'),
+    )['total'] or Decimal('0')
+    if normalized_terms in full_terms:
+        required = sales_order_item.sales_order.total_amount
+        if received < required:
+            raise ValidationError(f'付款条件为全款发货，订单累计回款 {received}，需达到 {required} 后才能配货')
+        return
+
+    required = (quantity * sales_order_item.unit_price).quantize(MONEY_QUANTUM)
+    if received < required:
+        raise ValidationError(f'付款条件为定金发货，本次配货需回款 {required}，当前累计回款 {received}')
+
+
 @transaction.atomic
 def create_purchase_flow(purchase_order_item, flow_type, quantity, **kwargs):
     try:
@@ -245,6 +272,7 @@ def _allocate_cargo(sales_order_item, stock_in_item, quantity, note='', allow_ov
     if sales_order_item.item_id != stock_in_item.item_id:
         raise ValidationError('销售物料与入库批次物料不一致')
     _validate_sales_contract(sales_order_item.sales_order)
+    _validate_payment_terms(sales_order_item, quantity)
     if sales_order_item.sales_order.trade_term.upper() != 'CIF' and CargoInsuranceTask.objects.filter(
         sales_order=sales_order_item.sales_order, status__in=['pending', 'rejected']
     ).exists():

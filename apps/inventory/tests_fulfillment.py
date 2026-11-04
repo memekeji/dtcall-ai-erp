@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Sum
 from django.test import RequestFactory, TestCase
 from django.contrib.auth.models import Group
+from django.utils import timezone
 
 from apps.contract.models import Contract, Supplier
 from apps.customer.models import Customer
@@ -134,6 +135,39 @@ class FulfillmentTraceTests(TestCase):
     def test_credit_check_uses_only_the_current_allocation_value(self):
         from apps.customer.models import CustomerCreditProfile
         CustomerCreditProfile.objects.create(customer=self.customer, credit_limit=Decimal('35'))
+        self.assertEqual(allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1')).quantity, Decimal('1'))
+
+    def test_full_payment_terms_require_order_receipt_before_allocation(self):
+        from apps.finance.models import Income
+
+        self.sales.payment_terms = '全款发货'
+        self.sales.save(update_fields=['payment_terms'])
+        with self.assertRaisesRegex(ValidationError, '全款'):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+
+        Income.objects.create(
+            order_id=self.sales.id, amount=Decimal('180'),
+            income_date=timezone.now(), create_time=int(timezone.now().timestamp()),
+        )
+        self.assertEqual(allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1')).quantity, Decimal('1'))
+
+    def test_deposit_terms_require_current_allocation_receipt(self):
+        from apps.finance.models import Income
+
+        self.sales.payment_terms = '定金发货'
+        self.sales.save(update_fields=['payment_terms'])
+        with self.assertRaisesRegex(ValidationError, '定金'):
+            allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1'))
+
+        Income.objects.create(
+            order_id=self.sales.id, amount=Decimal('30'),
+            income_date=timezone.now(), create_time=int(timezone.now().timestamp()),
+        )
+        self.assertEqual(allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1')).quantity, Decimal('1'))
+
+    def test_unrecognized_payment_terms_keep_existing_allocation_flow(self):
+        self.sales.payment_terms = '按合同约定付款'
+        self.sales.save(update_fields=['payment_terms'])
         self.assertEqual(allocate_cargo(self.sales_item, self.stock_in_item, Decimal('1')).quantity, Decimal('1'))
 
     def test_overdue_allocation_requires_manager_and_is_consumed_once(self):
