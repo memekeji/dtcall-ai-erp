@@ -223,7 +223,7 @@ AUTHENTICATION_BACKENDS = [
     'django.contrib.auth.backends.ModelBackend',  # Django默认认证后端
 ]
 
-X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'SAMEORIGIN' if DEBUG else 'DENY')
+X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'SAMEORIGIN')
 
 # ONLYOFFICE integration
 ONLYOFFICE_ENABLED = _env_bool('ONLYOFFICE_ENABLED', False)

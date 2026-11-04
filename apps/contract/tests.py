@@ -877,6 +877,7 @@ class ContractScanUploadTests(TestCase):
         response = self.client.get(reverse('contract:contract_sales'))
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['X-Frame-Options'], 'SAMEORIGIN')
         self.assertContains(response, 'contractToolBar')
 
     @patch('docx.Document', side_effect=Exception('not a standard docx'))
