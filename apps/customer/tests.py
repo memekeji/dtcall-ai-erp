@@ -67,6 +67,17 @@ class CustomerOrderTemplateTests(SimpleTestCase):
         self.assertIn('value="sales"', source)
         self.assertIn('value="purchase"', source)
 
+    def test_customer_order_create_template_does_not_require_unbound_form(self):
+        """创建视图使用手工提交上下文，模板不能依赖不存在的 Django Form。"""
+        template = get_template('customer/customer_order_form.html')
+        source = template.origin.loader.get_contents(template.origin)
+
+        self.assertNotIn('form.instance', source)
+        self.assertNotIn('form.order_', source)
+        self.assertNotIn('form.product_', source)
+        self.assertNotIn('form.contract_', source)
+        self.assertNotIn('form.status', source)
+
     def test_order_list_escapes_layui_template_syntax(self):
         template = get_template('customer/order/list.html')
         source = template.origin.loader.get_contents(template.origin)
@@ -3425,6 +3436,39 @@ class CustomerAutoCreateOptionTests(TestCase):
         self.assertIn('自动创建关联信息', content)
         self.assertIn('auto_create_contract', content)
         self.assertIn('auto_create_project', content)
+
+    @override_settings(DEBUG=True)
+    def test_customer_order_create_get_renders_in_debug_mode(self):
+        customer = Customer.objects.create(
+            name='订单创建调试客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
+        response = self.client.get(
+            reverse('customer:customer_order_create'),
+            {'customer_id': customer.id},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '订单创建调试客户')
+
+    @override_settings(DEBUG=True)
+    def test_customer_detail_get_renders_without_enterprise_profile(self):
+        customer = Customer.objects.create(
+            name='空画像详情客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
+        response = self.client.get(
+            reverse('customer:customer_detail', args=[customer.id]),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '空画像详情客户')
 
     def test_customer_order_create_does_not_auto_create_related_records_by_default(self):
         customer = Customer.objects.create(
