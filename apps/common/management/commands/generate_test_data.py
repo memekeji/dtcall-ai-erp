@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timedelta, date
 from decimal import Decimal
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django.db import transaction
@@ -48,12 +48,12 @@ class Command(BaseCommand):
             help='生成用户数量(默认30)')
         parser.add_argument(
             '--clear', action='store_true',
-            help='是否先清空所有数据'
+            help='已禁用：此命令不会清空业务数据'
         )
 
     # ========== 16. 审批流程模块 ==========
     def create_approval_module(self):
-        self.stdout.write('\n[16/19] 创建审批流程模块数据...')
+        self.stdout.write('\n[16/24] 创建审批流程模块数据...')
         from apps.approval.models import (
             ApprovalType, ApprovalFlow, ApprovalStep, ApprovalFlowEdge,
             Approval, ApprovalRecord, ApprovalTask,
@@ -213,63 +213,59 @@ class Command(BaseCommand):
 
     # ========== 17. AI智能模块 ==========
     def create_ai_module(self):
-        self.stdout.write('\n[17/19] 创建AI智能模块数据...')
-        try:
-            from apps.ai.models import AIModelConfig, AIIntentRecognition, WorkflowTemplate
-        except ImportError:
-            self.stdout.write('  - AI模块模型未就绪，跳过')
-            return
+        self.stdout.write('\n[17/24] 创建AI智能模块数据...')
+        from apps.ai.models import AIModelConfig, AIIntentRecognition, WorkflowTemplate
 
         admin = self._get_user()
 
         # AI模型配置
         model_data = [
-            ('gpt-default', 'GPT-4o默认配置', 'openai', 'gpt-4o', 0.7, 4096),
-            ('gpt-fast', 'GPT-4o-mini快速响应', 'openai', 'gpt-4o-mini', 0.5, 2048),
-            ('claude-analysis', 'Claude分析模型', 'anthropic', 'claude-3-sonnet', 0.8, 8192),
-            ('qwen-local', '通义千问本地推理', 'qwen', 'qwen-turbo', 0.7, 4096),
+            ('GPT-4o默认配置', 'https://api.openai.com/v1', ['gpt-4o']),
+            ('GPT-4o-mini快速响应', 'https://api.openai.com/v1', ['gpt-4o-mini']),
+            ('Claude分析模型', 'https://api.anthropic.com/v1', ['claude-3-sonnet']),
+            ('通义千问本地推理', 'https://dashscope.aliyuncs.com/compatible-mode/v1', ['qwen-turbo']),
         ]
-        models = {}
-        for code, name, provider, model_name, temp, max_tokens in model_data:
-            if hasattr(AIModelConfig, 'code'):
-                obj, _ = AIModelConfig.objects.get_or_create(
-                    code=code,
-                    defaults={'name': name, 'provider': provider, 'model_name': model_name,
-                              'temperature': temp, 'max_tokens': max_tokens, 'is_active': True}
-                )
-            else:
-                obj, _ = AIModelConfig.objects.get_or_create(
-                    name=name,
-                    defaults={'provider': provider, 'model_name': model_name,
-                              'temperature': temp, 'max_tokens': max_tokens, 'is_active': True}
-                )
-            models[code] = obj
+        for name, api_base, model_names in model_data:
+            AIModelConfig.objects.get_or_create(
+                name=name,
+                defaults={
+                    'api_base': api_base,
+                    'api_key': '',
+                    'model_names': model_names,
+                    'is_active': False,
+                },
+            )
 
         # 意图识别配置 (使用 intent_type 作为唯一标识)
         intent_data = [
-            ('expense_review', '报销审核意图', '识别并处理费用报销相关意图', True),
-            ('customer_intent', '客户意向识别', '识别客户意图和需求分类', True),
-            ('contract_risk', '合同风险识别', '识别合同中的风险条款', True),
-            ('sentiment_analysis', '情感分析', '分析文本中的情感倾向', True),
+            ('DATA_QUERY', '数据查询', ['查询', '统计'], ['查询本月销售额'], '识别系统数据查询请求'),
+            ('DATA_CREATE', '数据创建', ['新增', '创建'], ['新增一个客户'], '识别系统数据创建请求'),
+            ('inquiry', '询价', ['价格', '报价'], ['请提供产品价格'], '识别客户询价意图'),
+            ('complaint', '投诉', ['投诉', '问题'], ['我要反馈服务问题'], '识别客户投诉意图'),
         ]
-        for intent_type, name, desc, active in intent_data:
+        for intent_type, name, keywords, examples, desc in intent_data:
             AIIntentRecognition.objects.get_or_create(
                 intent_type=intent_type,
-                defaults={'description': desc, 'is_active': active}
+                defaults={
+                    'keywords': keywords,
+                    'examples': examples,
+                    'description': desc,
+                    'is_active': False,
+                },
             )
 
         # 工作流模板
         workflow_data = [
-            ('expense_approval_wf', '报销审批工作流', '自动化报销审批流程，包含AI审核节点', True),
-            ('contract_review_wf', '合同审查工作流', '智能合同审查和风险评估工作流', True),
-            ('data_analysis_wf', '数据分析工作流', '自动生成数据分析和报告', False),
+            ('报销审批工作流', '自动化报销审批流程，包含AI审核节点', 'other'),
+            ('合同审查工作流', '智能合同审查和风险评估工作流', 'other'),
+            ('数据分析工作流', '自动生成数据分析和报告', 'data_analysis'),
         ]
-        for _, name, desc, active in workflow_data:
+        for name, desc, category in workflow_data:
             WorkflowTemplate.objects.get_or_create(
                 name=name,
                 defaults={
-                    'description': desc, 'is_public': active,
-                    'category': 'other',
+                    'description': desc, 'is_public': False,
+                    'category': category,
                     'workflow_data': {'nodes': [], 'edges': []},
                     'created_by': admin,
                 }
@@ -279,7 +275,7 @@ class Command(BaseCommand):
 
     # ========== 18. 蜘蛛数据模块 ==========
     def create_spider_module(self):
-        self.stdout.write('\n[18/19] 创建蜘蛛数据模块...')
+        self.stdout.write('\n[18/24] 创建蜘蛛数据模块...')
         try:
             from apps.spider.models import Company
         except ImportError:
@@ -317,7 +313,7 @@ class Command(BaseCommand):
 
     # ========== 19. 公共基础数据模块 ==========
     def create_common_module(self):
-        self.stdout.write('\n[19/19] 创建公共基础数据...')
+        self.stdout.write('\n[19/24] 创建公共基础数据...')
         try:
             from apps.common.models import IndustryCategory
         except ImportError:
@@ -337,16 +333,205 @@ class Command(BaseCommand):
                 )
             self.stdout.write(f'  - 创建了 {len(industries)} 个行业分类')
 
+    # ========== 20. CRM模块 ==========
+    def create_crm_module(self):
+        self.stdout.write('\n[20/24] 创建CRM模块数据...')
+        from apps.crm.models import Lead, Opportunity, OpportunityStage, SalesPipeline
+        from apps.customer.models import Contact, Customer
+
+        pipeline, _ = SalesPipeline.objects.get_or_create(
+            code='TEST-SALES-PIPELINE',
+            defaults={'name': '测试销售流程', 'created_by': self._get_user()},
+        )
+        stages = []
+        for order, (code, name, probability) in enumerate((
+            ('discovery', '需求发现', 20),
+            ('proposal', '方案报价', 60),
+            ('negotiation', '商务谈判', 85),
+        ), start=1):
+            stage, _ = OpportunityStage.objects.get_or_create(
+                pipeline=pipeline,
+                code=code,
+                defaults={'name': name, 'sort_order': order, 'probability': probability},
+            )
+            stages.append(stage)
+
+        customers = list(Customer.objects.all()[:12])
+        for index in range(12):
+            owner = self.USERS[index % len(self.USERS)]
+            customer = customers[index % len(customers)] if customers else None
+            Lead.objects.get_or_create(
+                company_name=f'测试线索企业{index + 1:02d}',
+                defaults={
+                    'contact_name': self._random_name(),
+                    'phone': random_phone(),
+                    'source': random.choice(['官网', '展会', '转介绍', '电话咨询']),
+                    'industry': random.choice(['软件', '制造业', '物流']),
+                    'product_interest': random.choice(['ERP', 'CRM', '供应链']),
+                    'status': random.choice([
+                        status for status in Lead.Status.values
+                        if status != Lead.Status.CONVERTED
+                    ]),
+                    'score': random.randint(20, 95),
+                    'owner': owner,
+                    'created_by': owner,
+                    'department': self.DEPTS[index % len(self.DEPTS)],
+                },
+            )
+            if customer:
+                contact = Contact.objects.filter(customer=customer).first()
+                if contact:
+                    stage = stages[index % len(stages)]
+                    Opportunity.objects.get_or_create(
+                        name=f'{customer.name}测试商机{index + 1:02d}',
+                        defaults={
+                            'customer': customer,
+                            'primary_contact': contact,
+                            'pipeline': pipeline,
+                            'stage': stage,
+                            'owner': owner,
+                            'department': self.DEPTS[index % len(self.DEPTS)],
+                            'amount': Decimal(str(random.randint(50000, 800000))),
+                            'probability': stage.probability,
+                            'expected_close_date': date.today() + timedelta(days=random.randint(15, 120)),
+                            'description': '用于测试销售漏斗、阶段及预测分析。',
+                        },
+                    )
+
+    # ========== 21. 招聘模块 ==========
+    def create_hrbp_module(self):
+        self.stdout.write('\n[21/24] 创建招聘模块数据...')
+        from apps.hrbp.models import JobPosition
+
+        for index, department in enumerate(self.DEPTS[:6], start=1):
+            JobPosition.objects.get_or_create(
+                title=f'测试招聘岗位{index:02d}',
+                department=department,
+                defaults={
+                    'work_type': 'full_time',
+                    'location': '深圳市南山区',
+                    'salary_min': Decimal('8000'),
+                    'salary_max': Decimal('20000'),
+                    'headcount': 2,
+                    'description': '用于验证招聘岗位及招聘看板的测试数据。',
+                    'requirements': '具备相关岗位工作经验。',
+                    'responsibilities': '完成岗位职责范围内的工作。',
+                    'skills_required': '沟通协作、专业技能',
+                    'education_required': '本科',
+                    'experience_years': 2,
+                    'status': 'published',
+                    'publisher': self.USERS[index % len(self.USERS)],
+                    'published_at': timezone.now(),
+                    'deadline': date.today() + timedelta(days=60),
+                },
+            )
+
+    # ========== 22. 薪资模块 ==========
+    def create_payroll_module(self):
+        self.stdout.write('\n[22/24] 创建薪资模块数据...')
+        from apps.payroll.models import PayrollPeriod, Payslip
+
+        today = date.today()
+        period, _ = PayrollPeriod.objects.get_or_create(
+            year=today.year,
+            month=today.month,
+            defaults={'name': f'{today.year}年{today.month}月工资'},
+        )
+        for user in self.USERS:
+            salary = Decimal(str(random.randint(8000, 30000)))
+            overtime_amount = Decimal(str(random.randint(0, 2500)))
+            reward_amount = Decimal(str(random.choice([0, 0, 500, 1000])))
+            tax_amount = Decimal(str(random.randint(0, 1000)))
+            gross_salary = salary + overtime_amount + reward_amount
+            Payslip.objects.get_or_create(
+                period=period,
+                employee=user,
+                defaults={
+                    'department_id': user.did,
+                    'position_name': user.position_name,
+                    'base_salary': salary,
+                    'overtime_hours': Decimal(str(random.randint(0, 20))),
+                    'overtime_amount': overtime_amount,
+                    'reward_amount': reward_amount,
+                    'social_security': Decimal('800'),
+                    'housing_fund': Decimal('800'),
+                    'tax_amount': tax_amount,
+                    'gross_salary': gross_salary,
+                    'net_salary': gross_salary - Decimal('1600') - tax_amount,
+                },
+            )
+
+    # ========== 23. 营销模块 ==========
+    def create_marketing_module(self):
+        self.stdout.write('\n[23/24] 创建营销模块数据...')
+        from apps.marketing.models import MarketingCampaign
+
+        for index, channel in enumerate(('email', 'sms', 'wecom'), start=1):
+            MarketingCampaign.objects.get_or_create(
+                name=f'测试营销活动{index:02d}',
+                defaults={
+                    'objective': '用于验证营销活动管理与统计页面。',
+                    'status': MarketingCampaign.Status.DRAFT,
+                    'owner': self.USERS[index % len(self.USERS)],
+                    'created_by': self._get_user(),
+                    'target_definition': {'channel': channel},
+                    'policy': {'test_data': True},
+                },
+            )
+
+    # ========== 24. 供应链模块 ==========
+    def create_supply_chain_module(self):
+        self.stdout.write('\n[24/24] 创建供应链模块数据...')
+        from apps.contract.models import Product
+        from apps.supply_chain.models import (
+            DemandForecastPlan, DemandForecastResult, DemandForecastSnapshot,
+        )
+
+        product = Product.objects.first()
+        today = date.today()
+        plan, _ = DemandForecastPlan.objects.get_or_create(
+            code='TEST-FORECAST-PLAN-001',
+            defaults={
+                'name': '测试需求预测计划',
+                'product': product,
+                'period_start': today,
+                'period_end': today + timedelta(days=30),
+                'status': DemandForecastPlan.STATUS_GENERATED,
+                'summary': '供测试环境查看需求预测、历史数据及备料建议。',
+                'created_by': self._get_user(),
+            },
+        )
+        snapshot, _ = DemandForecastSnapshot.objects.get_or_create(
+            forecast_plan=plan,
+            defaults={
+                'product': product,
+                'shipped_quantity': Decimal('120'),
+                'inventory_quantity': Decimal('40'),
+                'inbound_quantity': Decimal('25'),
+                'notes': '测试预测快照',
+            },
+        )
+        DemandForecastResult.objects.get_or_create(
+            forecast_plan=plan,
+            defaults={
+                'predicted_quantity': Decimal('150'),
+                'safety_stock': Decimal('20'),
+                'recommended_quantity': Decimal('105'),
+                'confidence': Decimal('85'),
+                'risk_level': 'medium',
+                'summary': f'根据快照 {snapshot.pk} 生成的测试预测结果。',
+            },
+        )
+
 
     def handle(self, *args, **options):
         user_count = options['user_count']
         should_clear = options['clear']
 
         if should_clear:
-            self.stdout.write(self.style.WARNING('警告：将清空所有现有数据...'))
-            # 此处不自动清空，避免误操作
-            self.stdout.write(self.style.ERROR('请手动清理数据库后再运行此命令'))
-            return
+            raise CommandError('--clear 已禁用，避免误删现有业务数据；请在隔离的测试数据库中重新迁移后生成数据。')
+        if user_count < 1:
+            raise CommandError('--user-count 必须大于 0。')
 
         self.stdout.write(self.style.SUCCESS('=' * 60))
         self.stdout.write(self.style.SUCCESS('开始为项目所有模块生成测试数据...'))
@@ -374,24 +559,29 @@ class Command(BaseCommand):
             ('17. AI模块', self.create_ai_module, []),
             ('18. 爬虫模块', self.create_spider_module, []),
             ('19. 通用模块', self.create_common_module, []),
+            ('20. CRM模块', self.create_crm_module, []),
+            ('21. 招聘模块', self.create_hrbp_module, []),
+            ('22. 薪资模块', self.create_payroll_module, []),
+            ('23. 营销模块', self.create_marketing_module, []),
+            ('24. 供应链模块', self.create_supply_chain_module, []),
         ]
 
-        success_count = 0
-        fail_count = 0
+        failures = []
         for module_name, method, args in module_methods:
             try:
                 with transaction.atomic():
                     method(*args)
-                success_count += 1
             except Exception as e:
-                fail_count += 1
+                failures.append(module_name)
                 self.stdout.write(self.style.ERROR(f'  [ERR] {module_name} : {e}'))
                 import traceback
                 self.stdout.write(self.style.WARNING(traceback.format_exc()))
 
         self.stdout.write(self.style.SUCCESS('\n' + '=' * 60))
-        self.stdout.write(self.style.SUCCESS(f'测试数据生成完成！成功: {success_count}/{len(module_methods)}, 失败: {fail_count}'))
+        self.stdout.write(self.style.SUCCESS(f'测试数据生成完成！成功: {len(module_methods) - len(failures)}/{len(module_methods)}, 失败: {len(failures)}'))
         self.stdout.write(self.style.SUCCESS('=' * 60))
+        if failures:
+            raise CommandError(f'以下模块生成失败：{", ".join(failures)}')
 
     # ========== 辅助方法 ==========
     def _get_user(self):
@@ -413,7 +603,7 @@ class Command(BaseCommand):
 
     # ========== 1. 用户与组织架构 ==========
     def create_users_and_org(self, user_count):
-        self.stdout.write('\n[1/19] 创建用户与组织架构...')
+        self.stdout.write('\n[1/24] 创建用户与组织架构...')
 
         # 导入模型
         from apps.department.models import Department
@@ -521,9 +711,29 @@ class Command(BaseCommand):
         self.DEPTS = all_departments
         self.POSITIONS = all_positions
 
+        from apps.user.models.employee import EmployeeFile
+
+        for index, user in enumerate(created_users, start=1):
+            EmployeeFile.objects.get_or_create(
+                employee=user,
+                defaults={
+                    'id_card': f'44030119900101{index:04d}',
+                    'birth_date': date(1990, 1, 1) + timedelta(days=index),
+                    'gender': 'male' if index % 2 else 'female',
+                    'native_place': '广东深圳',
+                    'address': f'深圳市南山区测试路{index}号',
+                    'education': 'bachelor',
+                    'graduate_school': '测试大学',
+                    'major': '计算机科学与技术',
+                    'marital_status': 'single',
+                    'emergency_contact': f'紧急联系人{index}',
+                    'emergency_phone': random_phone(),
+                },
+            )
+
     # ========== 2. 企业信息 ==========
     def create_enterprise(self):
-        self.stdout.write('\n[2/19] 创建企业信息...')
+        self.stdout.write('\n[2/24] 创建企业信息...')
         from apps.enterprise.models import Enterprise
 
         enterprise_names = [
@@ -549,7 +759,7 @@ class Command(BaseCommand):
 
     # ========== 3. 合同模块 ==========
     def create_contract_module(self):
-        self.stdout.write('\n[3/19] 创建合同模块数据...')
+        self.stdout.write('\n[3/24] 创建合同模块数据...')
         from apps.contract.models import (
             ContractCategory, ProductCategory, ServiceCategory,
             Service, Supplier, PurchaseCategory, PurchaseItem,
@@ -648,7 +858,7 @@ class Command(BaseCommand):
 
     # ========== 4. 客户模块 ==========
     def create_customer_module(self):
-        self.stdout.write('\n[4/19] 创建客户模块数据...')
+        self.stdout.write('\n[4/24] 创建客户模块数据...')
         from apps.customer.models import (
             Customer, Contact, FollowRecord, CustomerOrder,
             CustomerContract, CustomerInvoice, CustomerGrade,
@@ -843,7 +1053,7 @@ class Command(BaseCommand):
 
     # ========== 5. 财务模块 ==========
     def create_finance_module(self):
-        self.stdout.write('\n[5/19] 创建财务模块数据...')
+        self.stdout.write('\n[5/24] 创建财务模块数据...')
         from apps.finance.models import (
             Expense, Income, Invoice, Payment, InvoiceRequest,
             TaxRecord, ChartOfAccount, FinanceAccount, FinanceBudget,
@@ -1068,7 +1278,7 @@ class Command(BaseCommand):
 
     # ========== 6. 项目模块 ==========
     def create_project_module(self):
-        self.stdout.write('\n[6/19] 创建项目模块数据...')
+        self.stdout.write('\n[6/24] 创建项目模块数据...')
         from apps.project.models import (
             Project, ProjectStep, Task, WorkHour,
             ProjectCategory, ProjectStage, WorkType,
@@ -1203,7 +1413,7 @@ class Command(BaseCommand):
 
     # ========== 7. 定时任务模块 ==========
     def create_task_module(self):
-        self.stdout.write('\n[7/19] 创建定时任务模块数据...')
+        self.stdout.write('\n[7/24] 创建定时任务模块数据...')
         from apps.task.models import Task
 
         task_data = [
@@ -1227,7 +1437,7 @@ class Command(BaseCommand):
 
     # ========== 8. 生产模块 ==========
     def create_production_module(self):
-        self.stdout.write('\n[8/19] 创建生产模块数据...')
+        self.stdout.write('\n[8/24] 创建生产模块数据...')
         from apps.production.models import (
             ProductionProcedure, ProcedureSet, ProcedureSetItem,
             BOM, BOMItem, Equipment, ProductionPlan,
@@ -1387,7 +1597,7 @@ class Command(BaseCommand):
 
     # ========== 9. 库存模块 ==========
     def create_inventory_module(self):
-        self.stdout.write('\n[9/19] 创建库存模块数据...')
+        self.stdout.write('\n[9/24] 创建库存模块数据...')
         from apps.inventory.models import (
             Warehouse, WarehouseLocation, InventoryCategory,
             InventoryItem, Inventory, StockTransaction,
@@ -1580,7 +1790,7 @@ class Command(BaseCommand):
 
     # ========== 10. OA办公模块 ==========
     def create_oa_module(self):
-        self.stdout.write('\n[10/19] 创建OA办公模块数据...')
+        self.stdout.write('\n[10/24] 创建OA办公模块数据...')
         from apps.oa.models import (
             MeetingRoom, MeetingRecord, OAMessage,
             ApprovalFlow, ApprovalStep, ApprovalRequest, ApprovalRecord,
@@ -1731,7 +1941,7 @@ class Command(BaseCommand):
 
     # ========== 11. 系统管理模块 ==========
     def create_system_module(self):
-        self.stdout.write('\n[11/19] 创建系统管理模块数据...')
+        self.stdout.write('\n[11/24] 创建系统管理模块数据...')
         from apps.system.models import (
             AssetCategory, AssetBrand, Asset, AssetRepair,
             Vehicle, VehicleMaintenance, VehicleFee, VehicleOil,
@@ -1886,7 +2096,7 @@ class Command(BaseCommand):
 
     # ========== 12. 网盘模块 ==========
     def create_disk_module(self):
-        self.stdout.write('\n[12/19] 创建网盘模块数据...')
+        self.stdout.write('\n[12/24] 创建网盘模块数据...')
         from apps.disk.models import DiskFolder, DiskFile
 
         admin = self._get_user()
@@ -1947,7 +2157,7 @@ class Command(BaseCommand):
 
     # ========== 13. 消息模块 ==========
     def create_message_module(self):
-        self.stdout.write('\n[13/19] 创建消息模块数据...')
+        self.stdout.write('\n[13/24] 创建消息模块数据...')
         from apps.message.models import Message, MessageCategory, MessageUserRelation, NotificationPreference
 
         # 消息分类
@@ -2062,7 +2272,7 @@ class Command(BaseCommand):
 
     # ========== 14. 个人模块 ==========
     def create_personal_module(self):
-        self.stdout.write('\n[14/19] 创建个人模块数据...')
+        self.stdout.write('\n[14/24] 创建个人模块数据...')
         from apps.personal.models import WorkRecord, WorkReport, PersonalNote, PersonalTask, PersonalContact, MeetingMinutes
 
         # 工作记录
@@ -2229,7 +2439,7 @@ class Command(BaseCommand):
 
     # ========== 15. 工作分类模块 ==========
     def create_work_module(self):
-        self.stdout.write('\n[15/19] 创建工作分类模块数据...')
+        self.stdout.write('\n[15/24] 创建工作分类模块数据...')
         from apps.work.models import WorkCate
 
         work_cates = [
