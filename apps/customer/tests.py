@@ -1150,6 +1150,13 @@ class CustomerIntentFormViewTests(TestCase):
 
     def test_intent_list_opens_create_and_edit_in_right_popup(self):
         response = self.client.get(reverse('customer:customer_intent_list'))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('customer:customer_field_management'), response['Location'])
+
+        response = self.client.get(
+            reverse('customer:customer_intent_list'),
+            {'_field_management_embedded': '1', 'embedded': '1'},
+        )
         content = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
