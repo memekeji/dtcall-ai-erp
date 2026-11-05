@@ -895,9 +895,9 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
                     expense.approval_id and expense.approval.tasks.filter(
                         handler=request.user, status='pending').exists())
                 expense_date = (
-                    timestamp_to_date(expense.expense_time)
+                    timestamp_to_date(expense.expense_time, "%Y-%m-%d")
                     if expense.expense_time
-                    else None
+                    else ""
                 )
                 data.append(
                     {
@@ -913,15 +913,24 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
                         "pay_status_display": expense.get_pay_status_display(),
                         "income_month": expense.income_month,
                         "expense_time": expense.expense_time,
-                        "expense_date": (
-                            expense_date.strftime("%Y-%m-%d") if expense_date else ""
-                        ),
+                        "expense_date": expense_date,
                         "admin_id": expense.admin_id,
                         "did": expense.did,
                         "project_id": expense.project_id,
+                        "project_name": "",
                         "create_time": timestamp_to_date(expense.create_time),
                     }
                 )
+
+            project_ids = {row["project_id"] for row in data if row["project_id"]}
+            if project_ids:
+                from apps.project.models import Project
+
+                project_names = dict(
+                    Project.objects.filter(id__in=project_ids).values_list("id", "name")
+                )
+                for row in data:
+                    row["project_name"] = project_names.get(row["project_id"], "")
 
             return JsonResponse(
                 {

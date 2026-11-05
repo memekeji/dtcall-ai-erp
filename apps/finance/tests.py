@@ -10,6 +10,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from apps.contract.models import Contract, Purchase, Supplier
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.inventory.models import DeliveryNote, PurchaseOrder, SalesOrder, Warehouse
+from apps.project.models import Project
 from apps.finance.forms import (
     AccountsPayableForm,
     AccountsReceivableForm,
@@ -1935,6 +1936,23 @@ class FinancePageSmokeTests(TestCase):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
+
+    def test_expense_list_resolves_project_relation(self):
+        project = Project.objects.create(
+            name="页面项目 <测试>",
+            code="PROJ-PAGE-001",
+            manager=self.user,
+            creator=self.user,
+        )
+        self.expense.project_id = project.id
+        self.expense.save(update_fields=["project_id"])
+
+        response = self.client.get("/finance/reimbursement/datalist/")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        row = next(item for item in payload["data"] if item["id"] == self.expense.id)
+        self.assertEqual(row["project_name"], project.name)
 
     def test_income_add_page_shows_account_selector(self):
         response = self.client.get(f"/finance/income/add/?invoice_id={self.invoice.id}")
