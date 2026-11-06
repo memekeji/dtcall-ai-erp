@@ -631,6 +631,41 @@ html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) 
     color: var(--dt-text);
 }
 
+/* Card-based create/edit pages share the same two-column document rhythm. */
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+    align-items: start;
+}
+
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-row,
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-elem-field,
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(textarea),
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(.layui-table),
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(> .layui-input-block > .layui-btn),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-row,
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-elem-field,
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(textarea),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(.layui-table),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(> .layui-input-block > .layui-btn) {
+    grid-column: 1 / -1;
+}
+
+@media (max-width: 759px) {
+    .layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search),
+    .iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) {
+        grid-template-columns: minmax(0, 1fr);
+        column-gap: 0;
+    }
+
+    .layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > *,
+    .iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > * {
+        grid-column: 1;
+    }
+}
+
 .layui-fluid form.layui-form:not(#searchForm) .layui-form-item,
 .iframe-content form.layui-form:not(#searchForm) .layui-form-item {
     margin-bottom: 18px;
