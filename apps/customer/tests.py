@@ -1071,18 +1071,19 @@ class SpiderTaskFormLayoutTests(TestCase):
         )
         self.client.force_login(self.user)
 
-    def test_form_uses_compact_drawer_layout_and_tree_ids(self):
+    def test_form_uses_compact_layout_and_tree_ids(self):
         response = self.client.get(reverse('customer:spider_task_create'))
         content = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn('class="selector-grid"', content)
         self.assertIn('class="form-actions"', content)
-        self.assertIn("id: 'industryTree'", content)
-        self.assertIn("id: 'regionTree'", content)
+        self.assertNotIn('name="industry_limit"', content)
+        self.assertNotIn('name="province"', content)
+        self.assertIn('@media (max-width: 640px)', content)
+        self.assertIn('.quantity-row, .preview-grid, .selector-grid { grid-template-columns: 1fr; }', content)
         list_template = get_template('customer/spider_task_list.html')
         list_source = list_template.origin.loader.get_contents(list_template.origin)
-        self.assertIn("Math.min(920, window.innerWidth - 24)", list_source)
+        self.assertIn("{% url 'spider:task_create' %}", list_source)
 
     def test_edit_form_restores_saved_filter_values(self):
         task = SpiderTask.objects.create(
@@ -1103,6 +1104,8 @@ class SpiderTaskFormLayoutTests(TestCase):
         self.assertIn('value="I65,I651"', content)
         self.assertIn('value="9"', content)
         self.assertIn('value="上海"', content)
+        self.assertIn('name="industry_limit"', content)
+        self.assertNotIn('selector-tree', content)
         self.assertContains(response, '设置爬虫任务')
 
 
@@ -2006,7 +2009,7 @@ class CustomerListCustomFieldValueTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         for expected in (
-            '企业工商档案', '统一社会信用代码', '91310000MA1K3TEST9',
+            '企业全景档案', '统一社会信用代码', '91310000MA1K3TEST9',
             '注册号', '310115000123456', '组织机构代码', 'MA1K3TEST-9',
             '纳税人识别号', '核准日期', '2024年6月18日',
             '法定代表人', '刘强', '注册资本', '1000万人民币',

@@ -49,6 +49,7 @@ from apps.system.forms.admin_office_forms import (
     MeetingReservationForm,
     SealForm,
     VehicleForm,
+    VehicleFeeForm,
 )
 from apps.system.views.admin_office_views import VehicleFeeCreateView, VehicleFeeUpdateView
 from apps.system.menu_config import system_menus
@@ -133,6 +134,15 @@ class AdminOfficeAjaxInteractionTests(TestCase):
             email='admin-office@example.com',
         )
         self.client.force_login(self.user)
+
+    def test_vehicle_fee_create_page_renders_the_model_form(self):
+        response = self.client.get(
+            reverse('system:admin_office:vehicle_fee_create'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        for field_name in VehicleFeeForm._meta.fields:
+            self.assertContains(response, f'name="{field_name}"')
 
     def test_meeting_room_search_and_ajax_delete_return_expected_data(self):
         target = MeetingRoom.objects.create(

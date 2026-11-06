@@ -18,7 +18,6 @@
         .quantity-row { display: grid; grid-template-columns: minmax(160px, 220px) 1fr; gap: 18px; align-items: end; }
         .selector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .selector-panel { min-width: 0; border: 1px solid #e5e7eb; padding: 12px; }
-        .selector-tree { min-height: 44px; max-height: 180px; overflow: auto; }
         .source-status { margin: 8px 0 0; color: #6b7280; font-size: 12px; }
         .preview-panel { display: none; margin-top: 20px; border-top: 1px solid #e5e7eb; padding-top: 18px; }
         .preview-panel.is-visible { display: block; }
@@ -51,6 +50,7 @@
                     placeholder="例如：采集上海近三年有招标记录、员工50人以上的自动化设备企业"
                 >{{ legacy_task.spider_keywords|default:'' }}</textarea>
             </div>
+            {% if legacy_task %}
             <div class="layui-form-item">
                 <label class="field-label">采集来源</label>
                 <div class="selector-grid">
@@ -60,9 +60,10 @@
                 <p class="source-status" id="keyword-source-status">{% if keyword_source_configured %}企业关键词数据源已配置{% else %}企业关键词数据源尚未配置，<a href="{% url 'system:service_config_list' %}">去配置数据源</a>{% endif %}</p>
             </div>
             <div class="selector-grid">
-                <div class="selector-panel"><label class="field-label" for="industryTree">行业范围</label><div class="selector-tree" id="industryTree"></div><input class="layui-input" name="industry_limit" value="{{ legacy_task.industry_limit|default:'' }}" aria-label="行业代码"></div>
-                <div class="selector-panel"><label class="field-label" for="regionTree">地区范围</label><div class="selector-tree" id="regionTree"></div><input class="layui-input" name="province" value="{{ legacy_task.province|default:'' }}" aria-label="地区代码"><input type="hidden" name="data_region" value="{{ legacy_task.data_region|default:'' }}"></div>
+                <div class="selector-panel"><label class="field-label" for="industry-limit">行业范围</label><input class="layui-input" id="industry-limit" name="industry_limit" value="{{ legacy_task.industry_limit|default:'' }}" aria-label="行业代码"></div>
+                <div class="selector-panel"><label class="field-label" for="province">地区范围</label><input class="layui-input" id="province" name="province" value="{{ legacy_task.province|default:'' }}" aria-label="地区代码"><input type="hidden" name="data_region" value="{{ legacy_task.data_region|default:'' }}"></div>
             </div>
+            {% endif %}
             <div class="quantity-row">
                 <div class="layui-form-item" style="margin-bottom: 0;">
                     <label class="field-label" for="id_target_count">期望数量</label>
@@ -110,16 +111,7 @@
             const legacyTaskId = '{{ legacy_task.pk|default:"" }}';
             const createUrl = legacyTaskId ? '/customer/spider_task/' + legacyTaskId + '/edit/' : '{% url "spider:task_create" %}';
             const listUrl = '{% url "customer:spider_task_list" %}';
-            const keywordSourceConfigured = {{ keyword_source_configured|yesno:'true,false' }};
-
-            layui.use(['tree', 'form'], function () {
-                const tree = layui.tree;
-                [{id: 'industryTree'}, {id: 'regionTree'}].forEach(function (node) {
-                    const id = node.id;
-                    tree.render({elem: '#' + id, data: [], showCheckbox: false});
-                });
-                layui.form.render();
-            });
+            layui.use(['form'], function () { layui.form.render(); });
 
             function csrfToken() {
                 return form.querySelector('[name=csrfmiddlewaretoken]').value;

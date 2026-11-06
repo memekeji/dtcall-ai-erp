@@ -35,7 +35,7 @@ def _is_process_running(pid):
         os.kill(pid, 0)
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, SystemError):
         return False
     return True
 

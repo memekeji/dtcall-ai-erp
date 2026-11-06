@@ -986,12 +986,20 @@ class ProjectRiskRefreshSchedulerCommandTests(TestCase):
         )
 
     def test_scheduler_once_mode_delegates_to_refresh_command(self):
-        with patch(
-            'apps.project.management.commands.run_project_risk_refresh_scheduler.call_command'
-        ) as call_refresh:
-            call_command('run_project_risk_refresh_scheduler', '--once')
+        from apps.project.management.commands import run_project_risk_refresh_scheduler as scheduler_command
+
+        lock_path = settings.BASE_DIR / 'runtime' / 'test_project_risk_scheduler_once.pid'
+        with patch.object(scheduler_command, 'PID_FILE', lock_path):
+            with patch.object(scheduler_command, 'call_command') as call_refresh:
+                call_command('run_project_risk_refresh_scheduler', '--once')
 
         call_refresh.assert_called_once_with('refresh_project_risk_analyses', verbosity=1)
+
+    def test_windows_process_probe_errors_are_treated_as_stale_pid(self):
+        from apps.project.management.commands import run_project_risk_refresh_scheduler as scheduler_command
+
+        with patch.object(scheduler_command.os, 'kill', side_effect=SystemError('invalid process handle')):
+            self.assertFalse(scheduler_command._is_process_running(999999))
 
     def test_scheduler_lock_prevents_duplicate_process(self):
         from apps.project.management.commands import run_project_risk_refresh_scheduler as scheduler_command
