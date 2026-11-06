@@ -13,6 +13,7 @@ from django.contrib.auth.models import Permission
 from django.template.loader import get_template
 from django.db import IntegrityError, connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -2906,6 +2907,36 @@ class CustomerOrderExpiryReminderTests(TestCase):
         self.assertEqual(order.expiry_date, date(2026, 12, 31))
         self.assertEqual(order.remind_before_days, 30)
         self.assertEqual(order.reminder_channels, ['email'])
+
+    @patch('apps.finance.services.FinanceLinkageService.ensure_customer_order_account')
+    def test_order_csv_import_uses_visible_customer_and_reports_row_errors(self, ensure_account):
+        csv_content = (
+            'order_number,customer_name,product_name,amount,order_date,order_type,status\n'
+            'IMPORT-001,订单到期客户,续费服务,1200.00,2026-11-06,sales,confirmed\n'
+            'IMPORT-002,不存在客户,续费服务,1200.00,2026-11-06,sales,confirmed\n'
+        )
+        response = self.client.post(
+            reverse('customer:customer_order_batch_import'),
+            {'file': SimpleUploadedFile('orders.csv', csv_content.encode('utf-8'), content_type='text/csv')},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['imported'], 1)
+        self.assertEqual(response.json()['failed'], 1)
+        self.assertEqual(response.json()['errors'][0]['row'], 3)
+        order = CustomerOrder.objects.get(order_number='IMPORT-001')
+        self.assertEqual(order.customer_id, self.customer.id)
+        self.assertEqual(order.status, 'confirmed')
+        ensure_account.assert_called_once_with(order)
+
+    def test_order_csv_import_rejects_missing_required_columns(self):
+        response = self.client.post(
+            reverse('customer:customer_order_batch_import'),
+            {'file': SimpleUploadedFile('orders.csv', b'customer_name,product_name\n', content_type='text/csv')},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('order_number', response.json()['message'])
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)

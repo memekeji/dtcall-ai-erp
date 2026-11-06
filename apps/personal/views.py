@@ -355,6 +355,13 @@ def contact_form(request, pk=None):
 
 
 @login_required
+def contact_detail(request, pk):
+    """个人通讯录联系人详情。"""
+    contact = get_object_or_404(PersonalContact, pk=pk, user=request.user)
+    return render(request, 'personal/contact/detail.html', {'contact': contact})
+
+
+@login_required
 @require_http_methods(["POST"])
 def task_toggle_status(request, pk):
     """切换任务状态"""
@@ -598,6 +605,39 @@ def news_list(request):
         'search': search,
     }
     return render(request, 'personal/news/list.html', context)
+
+
+def _published_notice_detail(request, pk, notice_type=None):
+    """Return the published notice payload used by personal read-only pages."""
+    from apps.system.models import Notice
+
+    filters = {'pk': pk, 'is_published': True}
+    if notice_type:
+        filters['notice_type'] = notice_type
+    notice = get_object_or_404(
+        Notice.objects.select_related('author'), **filters
+    )
+    return JsonResponse({
+        'success': True,
+        'data': {
+            'title': notice.title,
+            'content': notice.content,
+            'notice_type': notice.get_notice_type_display(),
+            'publish_time': notice.publish_time.strftime('%Y-%m-%d %H:%M') if notice.publish_time else '',
+            'author': notice.author.name if notice.author else '',
+            'expire_time': notice.expire_time.strftime('%Y-%m-%d %H:%M') if notice.expire_time else '',
+        },
+    })
+
+
+@login_required
+def notice_detail(request, pk):
+    return _published_notice_detail(request, pk)
+
+
+@login_required
+def news_detail(request, pk):
+    return _published_notice_detail(request, pk, notice_type='company')
 
 
 @login_required

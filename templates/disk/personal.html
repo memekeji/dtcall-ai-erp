@@ -402,10 +402,10 @@
                     </button>
                 </div>
                 <div class="view-toggle">
-                    <button class="active" onclick="switchView('list')">
+                    <button class="active" onclick="switchView('list', this)">
                         <i class="layui-icon layui-icon-list"></i>
                     </button>
-                    <button onclick="switchView('grid')">
+                    <button onclick="switchView('grid', this)">
                         <i class="layui-icon layui-icon-template-1"></i>
                     </button>
                 </div>
@@ -1030,12 +1030,12 @@
         }
         
         // 视图切换功能
-        function switchView(viewType, event) {
+        function switchView(viewType, button) {
             // 切换按钮状态
             document.querySelectorAll('.view-toggle button').forEach(btn => {
                 btn.classList.remove('active');
             });
-            event.target.classList.add('active');
+            (button || window.event && window.event.currentTarget).classList.add('active');
             
             // 切换视图显示
             const container = document.querySelector('.disk-container');
@@ -1348,22 +1348,17 @@
         
         function batchDownload() {
             if (selectedItems.length === 0) return;
-            
-            // 实现批量下载逻辑
-            layui.use('layer', function() {
-                var layer = layui.layer;
-                layer.msg('批量下载功能开发中', {icon: 0});
-            });
+            var files = selectedItems.filter(function(item) { return item.type === 'file'; });
+            if (!files.length) { layui.layer.msg('批量下载仅支持文件，当前未选择文件', {icon: 0}); return; }
+            files.forEach(function(item, index) { setTimeout(function() { downloadFile(item.id); }, index * 180); });
+            layui.layer.msg('已开始下载 ' + files.length + ' 个文件', {icon: 1});
         }
         
         function batchShare() {
             if (selectedItems.length === 0) return;
-            
-            // 实现批量分享逻辑
-            layui.use('layer', function() {
-                var layer = layui.layer;
-                layer.msg('批量分享功能开发中', {icon: 0});
-            });
+            var item = selectedItems[0];
+            shareItem(item.type, item.id);
+            layui.layer.msg(selectedItems.length > 1 ? '已打开第一个项目的分享设置，请分别设置其他项目' : '已打开分享设置', {icon: 0});
         }
         
         function batchDelete() {

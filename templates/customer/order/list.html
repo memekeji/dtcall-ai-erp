@@ -416,9 +416,38 @@
             
                 // 显示导入对话框
                 function showImportDialog() {
-                    if (layer && typeof layer.msg === 'function') {
-                        layer.msg('订单批量导入功能开发中');
-                    }
+                    var columns = 'order_number,customer_name,product_name,amount,order_date,order_type,status,expiry_date,remind_before_days,supplier_name,description,remark';
+                    var example = 'ORD-2026-001,示例客户,服务项目,1000.00,2026-11-06,sales,pending,2026-12-31,7,,合同约定的服务项目,备注';
+                    var template = document.createElement('a');
+                    template.href = URL.createObjectURL(new Blob(['\ufeff' + columns + '\n' + example], {type: 'text/csv;charset=utf-8;'}));
+                    template.download = '客户订单导入模板.csv';
+                    template.click();
+                    URL.revokeObjectURL(template.href);
+
+                    var input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = '.csv,text/csv';
+                    input.onchange = function() {
+                        if (!input.files || !input.files[0]) return;
+                        var formData = new FormData();
+                        formData.append('file', input.files[0]);
+                        formData.append('csrfmiddlewaretoken', $('[name=csrfmiddlewaretoken]').val());
+                        var loading = layer.load(1);
+                        fetch('{% url "customer:customer_order_batch_import" %}', {method: 'POST', body: formData, credentials: 'same-origin'})
+                            .then(function(response) { return response.json().then(function(body) { return {ok: response.ok, body: body}; }); })
+                            .then(function(result) {
+                                var body = result.body;
+                                var details = (body.errors || []).slice(0, 20).map(function(error) { return '第 ' + error.row + ' 行：' + error.message; }).join('\n');
+                                if ((body.errors || []).length > 20) details += '\n其余错误请修正后重新导入。';
+                                layer.alert((body.message || '导入失败') + (details ? '\n' + details : ''), {title: '订单导入结果', area: ['560px', '420px']}, function(index) {
+                                    layer.close(index);
+                                    if (result.ok && body.imported) table.reload('orderTable');
+                                });
+                            })
+                            .catch(function() { layer.msg('导入失败，请检查网络后重试', {icon: 2}); })
+                            .finally(function() { layer.close(loading); });
+                    };
+                    input.click();
                 }
             
                 // 批量删除

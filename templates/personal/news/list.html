@@ -38,7 +38,7 @@
                 <div class="layui-row">
                     <div class="layui-col-md8">
                         <h4 style="margin-bottom: 10px;">
-                            <a href="#" onclick="showNewsDetail({{ notice.pk }})" style="color: #333;">
+                            <a href="#" onclick="showNewsDetail({{ notice.pk }}); return false;" style="color: #333;">
                                 {{ notice.title }}
                             </a>
                             {% if notice.is_top %}
@@ -99,8 +99,26 @@
 
 <script>
 function showNewsDetail(newsId) {
-    // 这里可以通过AJAX获取新闻详情
-    layer.msg('新闻详情功能待完善');
+    fetch("{% url 'personal:news_detail' 0 %}".replace('/0/', '/' + newsId + '/'), {
+        credentials: 'same-origin',
+        headers: {'X-Requested-With': 'XMLHttpRequest'}
+    }).then(function(response) { return response.json().then(function(body) { return {ok: response.ok, body: body}; }); })
+      .then(function(result) {
+          if (!result.ok || !result.body.success) throw new Error('新闻详情加载失败');
+          var data = result.body.data;
+          var content = document.getElementById('news-content');
+          content.innerHTML = '';
+          var title = document.createElement('h3');
+          title.textContent = data.title;
+          var meta = document.createElement('p');
+          meta.style.cssText = 'color:#687589;font-size:12px;margin:10px 0;';
+          meta.textContent = [data.publish_time, data.author ? '发布人：' + data.author : ''].filter(Boolean).join(' · ');
+          var body = document.createElement('div');
+          body.style.cssText = 'white-space:pre-wrap;line-height:1.8;';
+          body.textContent = data.content || '暂无正文';
+          content.appendChild(title); content.appendChild(meta); content.appendChild(body);
+          layer.open({type: 1, title: '新闻详情', area: ['min(720px, 92vw)', 'min(620px, 82vh)'], content: document.getElementById('news-detail')});
+      }).catch(function(error) { layer.msg(error.message, {icon: 2}); });
 }
 </script>
 {% endblock %}

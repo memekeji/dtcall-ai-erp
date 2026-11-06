@@ -430,15 +430,24 @@
 
         // 导出项目
         function exportProject() {
-            layui.use(['layer'], function () {
+            layui.use(['layer', 'table'], function () {
                 if (typeof layui === 'undefined') {
                     console.warn('LayUI is not loaded properly');
                     return;
                 }
                 var layer = layui.layer;
-                if (layer && layer.msg) {
-                    layer.msg('导出功能开发中...', { icon: 0 });
+                var table = layui.table;
+                if (!table || typeof table.exportFile !== 'function') {
+                    layer.msg('当前浏览器不支持导出，请刷新后重试', { icon: 2 });
+                    return;
                 }
+                var rows = table.cache.projectTable || [];
+                if (!rows.length) {
+                    layer.msg('当前筛选没有可导出的项目', { icon: 0 });
+                    return;
+                }
+                table.exportFile('projectTable', rows, 'csv');
+                layer.msg('已导出当前页项目数据', { icon: 1 });
             });
         }
 

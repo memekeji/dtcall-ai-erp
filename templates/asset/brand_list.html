@@ -63,6 +63,11 @@
         
         .status-normal { color: #5FB878; }
         .status-disabled { color: #FF5722; }
+
+        .layui-btn:not(.layui-btn-primary) { color: #fff; background-color: #0f766e; }
+        .layui-btn:not(.layui-btn-primary):hover { color: #fff; background-color: #115e59; }
+        .layui-btn-danger { color: #fff !important; background-color: #b42318 !important; }
+        .layui-btn-danger:hover { color: #fff !important; background-color: #912018 !important; }
         
         .status-tag {
             display: inline-block;
@@ -88,10 +93,16 @@
             padding: 0;
         }
         
-        .layui-card-body {
+        .page-surface {
+            background: #fff;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+        }
+
+        .page-content {
             display: flex;
             flex-direction: column;
-            padding: 0 15px !important;
+            padding: 12px 15px !important;
             margin: 0 !important;
             box-sizing: border-box;
             min-height: 120px;
@@ -159,8 +170,8 @@
     <div class="layui-fluid">
         <div class="layui-row layui-col-space15">
             <div class="layui-col-md12">
-                <div class="layui-card">
-                    <div class="layui-card-body">
+                <div class="page-surface">
+                    <div class="page-content">
                         <div class="toolbar-container">
                             <div class="button-group">
                                 <div class="layui-btn-group">
@@ -257,6 +268,11 @@
             }
             
             initTable();
+
+            function getCsrfToken() {
+                var cookie = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/);
+                return cookie ? decodeURIComponent(cookie[1]) : '';
+            }
             
             form.render();
             
@@ -430,7 +446,7 @@
                     url: '/system/admin_office/asset/brand/' + id + '/delete/',
                     type: 'POST',
                     data: {
-                        csrfmiddlewaretoken: $('[name=csrfmiddlewaretoken]').val()
+                        csrfmiddlewaretoken: getCsrfToken()
                     },
                     success: function(res) {
                         if (res.code === 0) {
@@ -463,8 +479,20 @@
             
             function batchDelete(ids) {
                 if (ids.length === 0) return;
-                
-                layer.msg('批量删除功能开发中', {icon: 2});
+
+                Promise.all(ids.map(function(id) {
+                    return $.ajax({
+                        url: '/system/admin_office/asset/brand/' + id + '/delete/',
+                        type: 'POST',
+                        headers: {'X-CSRFToken': getCsrfToken()}
+                    }).then(function(response) {
+                        return response && response.code === 0;
+                    }, function() { return false; });
+                })).then(function(results) {
+                    var failed = results.filter(function(success) { return !success; }).length;
+                    layer.msg(failed ? '已删除 ' + (results.length - failed) + ' 项，' + failed + ' 项失败' : '删除成功', {icon: failed ? 2 : 1});
+                    table.reload('brandTable');
+                });
             }
         });
     //]]>

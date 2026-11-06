@@ -13,6 +13,7 @@ from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.conf import settings
 from django.urls import include, path
 from django.urls import reverse
 
@@ -29,8 +30,13 @@ from apps.system.models import (
     ServiceProvider,
     SystemAttachment,
     Asset,
+    AssetBrand,
+    AssetCategory,
     Document,
+    DocumentCategory,
+    DocumentReview,
     MeetingReservation,
+    Notice,
     Seal,
     Vehicle,
     VehicleFee,
@@ -71,6 +77,14 @@ urlpatterns = [
     path('setup/database/', database_setup_view, name='database_setup'),
 ]
 
+TEST_MIDDLEWARE = [
+    middleware for middleware in settings.MIDDLEWARE
+    if middleware not in {
+        'apps.system.middleware.permission_middleware.PermissionMiddleware',
+        'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
+    }
+]
+
 
 class VehicleFeeViewFieldTests(SimpleTestCase):
     def test_vehicle_fee_views_only_declare_existing_model_fields(self):
@@ -109,6 +123,137 @@ class VehicleFeeViewFieldTests(SimpleTestCase):
                 self.assertTrue(required_fields.issubset(form_class._meta.fields))
                 model_fields = {field.name for field in model._meta.get_fields()}
                 self.assertTrue(set(form_class._meta.fields).issubset(model_fields))
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class AdminOfficeAjaxInteractionTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser(
+            username='admin-office-ajax', password='test-password',
+            email='admin-office@example.com',
+        )
+        self.client.force_login(self.user)
+
+    def test_meeting_room_search_and_ajax_delete_return_expected_data(self):
+        target = MeetingRoom.objects.create(
+            name='财务会议室', code='ROOM-FINANCE', location='财务部', capacity=12,
+        )
+        MeetingRoom.objects.create(
+            name='研发会议室', code='ROOM-RD', location='研发部', capacity=18,
+        )
+
+        response = self.client.post(
+            reverse('system:admin_office:meeting_room_list'),
+            data=json.dumps({'keywords': '财务'}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['id'] for item in response.json()['data']], [target.pk])
+
+        response = self.client.post(
+            reverse('system:admin_office:meeting_room_delete', args=[target.pk]),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 200)
+        target.refresh_from_db()
+        self.assertTrue(target.is_deleted)
+
+    def test_asset_category_and_brand_delete_routes_are_json_apis(self):
+        category = AssetCategory.objects.create(name='测试分类', code='TEST-CATEGORY')
+        brand = AssetBrand.objects.create(name='测试品牌', code='TEST-BRAND')
+
+        for name, pk, model in (
+            ('asset_category_delete', category.pk, AssetCategory),
+            ('asset_brand_delete', brand.pk, AssetBrand),
+        ):
+            with self.subTest(route=name):
+                response = self.client.post(
+                    reverse(f'system:admin_office:{name}', args=[pk]),
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['code'], 0)
+                self.assertFalse(model.objects.filter(pk=pk).exists())
+
+    def test_document_category_crud_page_has_working_controls(self):
+        list_url = reverse('system:admin_office:document_category_list')
+        response = self.client.get(list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, '功能待完善')
+
+        create_url = reverse('system:admin_office:document_category_create')
+        response = self.client.post(create_url, {
+            'name': '合同文件', 'code': 'CONTRACT', 'description': '合同类公文',
+        })
+        self.assertRedirects(response, list_url)
+        category = DocumentCategory.objects.get(code='CONTRACT')
+
+        update_url = reverse(
+            'system:admin_office:document_category_update', args=[category.pk])
+        response = self.client.post(update_url, {
+            'name': '合同文件', 'code': 'CONTRACT', 'description': '已更新',
+        })
+        self.assertRedirects(response, list_url)
+        category.refresh_from_db()
+        self.assertEqual(category.description, '已更新')
+
+        delete_url = reverse(
+            'system:admin_office:document_category_delete', args=[category.pk])
+        response = self.client.post(
+            delete_url, data=json.dumps({}), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.assertFalse(DocumentCategory.objects.filter(pk=category.pk).exists())
+
+    def test_ajax_delete_views_return_json_for_existing_post_clients(self):
+        notice = Notice.objects.create(
+            title='测试公告', content='删除交互回归', author=self.user,
+        )
+        seal = Seal.objects.create(name='测试印章', seal_type='company')
+
+        response = self.client.post(
+            reverse('system:admin_office:notice_delete', args=[notice.pk]),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 200)
+        self.assertFalse(Notice.objects.filter(pk=notice.pk).exists())
+
+        response = self.client.post(
+            reverse('system:admin_office:seal_delete', args=[seal.pk]),
+            data=json.dumps({}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['success'])
+        self.assertFalse(Seal.objects.filter(pk=seal.pk).exists())
+
+    def test_document_approval_persists_review_and_supports_return(self):
+        category = DocumentCategory.objects.create(name='通知', code='NOTICE')
+        document = Document.objects.create(
+            title='审批测试公文', document_number='DOC-APPROVAL-001',
+            category=category, content='正文', author=self.user, status='pending',
+        )
+        approve_url = reverse(
+            'system:admin_office:document_approve', args=[document.pk])
+        response = self.client.post(
+            approve_url, {'comment': '同意'}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code, 200)
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'approved')
+        self.assertEqual(DocumentReview.objects.get(document=document).result, 'approved')
+
+        reject_url = reverse(
+            'system:admin_office:document_reject', args=[document.pk])
+        response = self.client.post(
+            reject_url, {'comment': '补充材料', 'result': 'returned'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code, 200)
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'draft')
+        self.assertEqual(DocumentReview.objects.get(document=document).result, 'returned')
 
 
 class ServiceConfigFormInitialTests(TestCase):

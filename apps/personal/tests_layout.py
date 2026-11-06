@@ -3,6 +3,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.user.models import Admin
+from apps.personal.models import PersonalContact
+from apps.system.models import Notice
 
 
 TEST_MIDDLEWARE = [
@@ -38,7 +40,54 @@ class PersonalReportListLayoutTests(TestCase):
         self.assertIn('新增汇报', content)
         self.assertIn('<table class="layui-table">', content)
 
+    def test_contact_detail_is_owner_scoped_and_shows_saved_fields(self):
+        contact = PersonalContact.objects.create(
+            user=self.user,
+            name='详情联系人',
+            company='示例公司',
+            mobile='13800138000',
+            address='示例地址',
+            notes='联系备注',
+        )
+        response = self.client.get(reverse('personal:contact_detail', args=[contact.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '示例公司')
+        self.assertContains(response, '13800138000')
+        self.assertContains(response, '示例地址')
+        self.assertContains(response, '联系备注')
+
+    def test_contact_detail_does_not_expose_another_users_record(self):
+        another_user = Admin.objects.create_user(
+            username='personal-contact-other-user', password='password123', name='其他员工')
+        contact = PersonalContact.objects.create(user=another_user, name='私有联系人')
+
+        response = self.client.get(reverse('personal:contact_detail', args=[contact.pk]))
+
+        self.assertEqual(response.status_code, 404)
+
     def test_personal_dashboard_renders_without_removed_schedule_context(self):
         response = self.client.get(reverse('personal:dashboard'))
 
         self.assertEqual(response.status_code, 200)
+
+    def test_published_notice_and_news_details_are_owner_independent_read_only_apis(self):
+        notice = Notice.objects.create(
+            title='个人公告详情', content='公告正文', notice_type='system',
+            is_published=True, author=self.user,
+        )
+        news = Notice.objects.create(
+            title='个人新闻详情', content='新闻正文', notice_type='company',
+            is_published=True, author=self.user,
+        )
+
+        response = self.client.get(reverse('personal:notice_detail', args=[notice.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['data']['content'], '公告正文')
+
+        response = self.client.get(reverse('personal:news_detail', args=[news.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['data']['content'], '新闻正文')
+
+        response = self.client.get(reverse('personal:news_detail', args=[notice.pk]))
+        self.assertEqual(response.status_code, 404)

@@ -19,6 +19,7 @@ urlpatterns = [
     # 简历管理
     path('position/<int:position_id>/upload/', views.ResumeSubmissionView.as_view(), name='resume_upload'),
     path('position/<int:position_id>/resumes/', views.ResumeListView.as_view(), name='resume_list'),
+    path('resume/<int:pk>/retry/', views.ResumeRetryView.as_view(), name='resume_retry'),
     path('resume/<int:pk>/report/', views.ResumeReportView.as_view(), name='resume_report'),
 
     # 批量报告

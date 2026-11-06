@@ -104,8 +104,15 @@ function viewReport(resumeId) {
 
 function retryAnalysis(resumeId) {
     layer.confirm('确定要重新分析该简历吗？', {icon: 3, title:'提示'}, function(index){
-        layer.msg('重新分析功能开发中...', {icon: 0});
-        layer.close(index);
+        fetch('/hrbp/resume/' + resumeId + '/retry/', {
+            method: 'POST',
+            headers: {'X-CSRFToken': '{{ csrf_token }}', 'X-Requested-With': 'XMLHttpRequest'}
+        }).then(function(response) { return response.json().then(function(body) { return {ok: response.ok, body: body}; }); })
+          .then(function(result) {
+              layer.close(index);
+              layer.msg(result.body.message || (result.ok ? '重新分析完成' : '重新分析失败'), {icon: result.ok ? 1 : 2});
+              if (result.ok) { setTimeout(function() { window.location.reload(); }, 700); }
+          }).catch(function() { layer.close(index); layer.msg('网络错误，请稍后重试', {icon: 2}); });
     });
 }
     } else {

@@ -339,7 +339,7 @@ urlpatterns = [
         name='spider_task_create'),
     path(
         'spider_task/<int:pk>/edit/',
-        spider_views.TaskDetailView.as_view(),
+        views.SpiderTaskUpdateView.as_view(),
         name='spider_task_edit'),
     path(
         'spider_task/<int:pk>/delete/',
@@ -396,6 +396,10 @@ urlpatterns = [
         'orders/batch/delete/',
         views.CustomerOrderBatchDeleteView.as_view(),
         name='customer_order_batch_delete'),
+    path(
+        'orders/import/',
+        views.CustomerOrderBatchImportView.as_view(),
+        name='customer_order_batch_import'),
 
     # 机会线索管理
     path(

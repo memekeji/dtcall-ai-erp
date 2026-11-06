@@ -45,7 +45,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="7" style="text-align: center; color: #999;">暂无待审公文</td>
+                    <td colspan="7" style="text-align: center; color: #586174;">暂无待审公文</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -84,13 +84,36 @@ function approveDocument(id) {
         layer.confirm('请选择审批结果', {
             btn: ['通过', '拒绝', '退回修改']
         }, function(){
-            layer.msg('审批功能待完善');
+            submitApproval(id, 'approve', value);
         }, function(){
-            layer.msg('审批功能待完善');
+            submitApproval(id, 'reject', value, 'rejected');
         }, function(){
-            layer.msg('审批功能待完善');
+            submitApproval(id, 'reject', value, 'returned');
         });
     });
+}
+
+function submitApproval(id, action, comment, result) {
+    fetch((action === 'approve' ? '{% url "system:admin_office:document_approve" 0 %}' : '{% url "system:admin_office:document_reject" 0 %}').replace('/0/', '/' + id + '/'), {
+        method: 'POST',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRFToken': document.querySelector('input[name=csrfmiddlewaretoken]')?.value || getCookie('csrftoken'),
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+        },
+        body: new URLSearchParams({comment: comment || '', result: result || ''})
+    }).then(function(response) { return response.json(); }).then(function(data) {
+        if (data.code === 0) {
+            layer.msg(data.message || '审批完成', {icon: 1}, function() { window.location.reload(); });
+        } else {
+            layer.msg(data.message || '审批失败', {icon: 2});
+        }
+    }).catch(function() { layer.msg('网络错误，请稍后重试', {icon: 2}); });
+}
+
+function getCookie(name) {
+    var match = document.cookie.match('(^|;)\\s*' + name + '=([^;]*)');
+    return match ? decodeURIComponent(match[2]) : '';
 }
 </script>
 {% endblock %}

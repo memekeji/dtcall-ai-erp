@@ -5,6 +5,8 @@ import os
 import time
 import uuid
 import ast
+import csv
+import io
 import operator
 import re
 import requests
@@ -2115,6 +2117,7 @@ class SpiderTaskFormContextMixin:
             entry_mode = 'website' if not entries or all(_is_public_url(item) for item in entries) else 'keyword'
         context['spider_entry_mode'] = entry_mode
         context['keyword_source_configured'] = _spider_keyword_source_configured()
+        context['legacy_task'] = task
         return context
 
 
@@ -4016,6 +4019,113 @@ class CustomerOrderBatchDeleteView(LoginRequiredMixin, View):
             return JsonResponse({'status': 'error', 'message': '无效的请求数据'})
         except Exception as e:
             return JsonResponse({'status': 'error', 'message': str(e)})
+
+
+class CustomerOrderBatchImportView(LoginRequiredMixin, View):
+    """导入订单基础字段；每一行独立校验和提交，避免整批数据丢失。"""
+    login_url = '/user/login/'
+    redirect_field_name = 'next'
+    max_file_size = 5 * 1024 * 1024
+    max_rows = 1000
+    required_headers = {'order_number', 'customer_name', 'product_name', 'amount', 'order_date'}
+
+    def post(self, request):
+        upload = request.FILES.get('file')
+        if not upload:
+            return JsonResponse({'status': 'error', 'message': '请选择 CSV 文件'}, status=400)
+        if upload.size > self.max_file_size:
+            return JsonResponse({'status': 'error', 'message': '文件不能超过 5 MB'}, status=400)
+        try:
+            reader = csv.DictReader(io.StringIO(upload.read().decode('utf-8-sig')))
+            headers = {str(header or '').strip() for header in (reader.fieldnames or [])}
+            if not self.required_headers.issubset(headers):
+                missing = ', '.join(sorted(self.required_headers - headers))
+                return JsonResponse({'status': 'error', 'message': f'缺少必需列：{missing}'}, status=400)
+            rows = list(reader)
+        except (UnicodeDecodeError, csv.Error):
+            return JsonResponse({'status': 'error', 'message': '文件格式错误，请使用 UTF-8 编码的 CSV'}, status=400)
+        if len(rows) > self.max_rows:
+            return JsonResponse({'status': 'error', 'message': f'单次最多导入 {self.max_rows} 行'}, status=400)
+
+        from apps.contract.models import Supplier
+        imported = 0
+        errors = []
+        visible_customers = customer_scope(request.user)
+        for row_number, row in enumerate(rows, start=2):
+            row = {str(key or '').strip(): str(value or '').strip() for key, value in row.items()}
+            try:
+                order_number = row.get('order_number', '')
+                if not order_number or len(order_number) > 100:
+                    raise ValueError('订单编号不能为空且不能超过100个字符')
+                if CustomerOrder.objects.filter(order_number=order_number).exists():
+                    raise ValueError('订单编号已存在')
+                matches = visible_customers.filter(name=row.get('customer_name', ''))
+                if not row.get('customer_name') or matches.count() != 1:
+                    raise ValueError('客户名称不存在或不唯一，请检查客户可见范围')
+                customer = matches.first()
+                order_type = row.get('order_type') or 'sales'
+                status = row.get('status') or 'pending'
+                if order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                    raise ValueError('订单类型无效')
+                if status not in dict(CustomerOrder.STATUS_CHOICES):
+                    raise ValueError('订单状态无效')
+                product_name = row.get('product_name', '')
+                if not product_name or len(product_name) > 255:
+                    raise ValueError('产品名称不能为空且不能超过255个字符')
+                amount = Decimal(row.get('amount', ''))
+                if not amount.is_finite() or amount < 0:
+                    raise ValueError('订单金额必须是非负数')
+                order_date = parse_date(row.get('order_date', ''))
+                if not order_date:
+                    raise ValueError('订单日期格式错误，请使用 YYYY-MM-DD')
+                expiry_text = row.get('expiry_date', '')
+                expiry_date = parse_date(expiry_text) if expiry_text else None
+                if expiry_text and expiry_date is None:
+                    raise ValueError('到期日期格式错误，请使用 YYYY-MM-DD')
+                if expiry_date and expiry_date < order_date:
+                    raise ValueError('到期日期不能早于订单日期')
+                remind_days = int(row.get('remind_before_days') or 7)
+                if not 0 <= remind_days <= 365:
+                    raise ValueError('提前提醒天数必须在 0 至 365 天之间')
+                supplier = None
+                if order_type == 'purchase':
+                    supplier_name = row.get('supplier_name', '')
+                    suppliers = Supplier.objects.filter(name=supplier_name, is_active=True)
+                    if not supplier_name or suppliers.count() != 1:
+                        raise ValueError('采购订单的供应商名称不存在或不唯一')
+                    supplier = suppliers.first()
+
+                with transaction.atomic():
+                    order = CustomerOrder.objects.create(
+                        customer=customer,
+                        supplier=supplier,
+                        order_number=order_number,
+                        order_type=order_type,
+                        product_name=product_name,
+                        amount=amount,
+                        order_date=order_date,
+                        expiry_date=expiry_date,
+                        remind_before_days=remind_days,
+                        reminder_channels=[],
+                        status=status,
+                        description=row.get('description', ''),
+                        remark=row.get('remark', ''),
+                        create_user=request.user,
+                    )
+                imported += 1
+            except (ValueError, InvalidOperation) as exc:
+                errors.append({'row': row_number, 'message': str(exc)})
+            except Exception as exc:
+                logger.exception('客户订单导入失败，第 %s 行', row_number)
+                errors.append({'row': row_number, 'message': '数据保存失败，请检查关联信息'})
+
+        return JsonResponse({
+            'status': 'success',
+            'message': f'导入完成：成功 {imported} 行，失败 {len(errors)} 行',
+            'imported': imported,
+            'failed': len(errors),
+            'errors': errors,
+        })
 
 # 机会线索管理视图
 class OpportunityListView(LoginRequiredMixin, ListView):
