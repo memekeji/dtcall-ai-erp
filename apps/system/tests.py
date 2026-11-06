@@ -24,7 +24,27 @@ from apps.system import database_setup
 from apps.system.database_setup import build_database_config, test_database_config
 from apps.system.views.database_setup_views import database_setup_view
 from apps.system.views import update_health_api
-from apps.system.models import ServiceCategory, ServiceProvider, SystemAttachment
+from apps.system.models import (
+    ServiceCategory,
+    ServiceProvider,
+    SystemAttachment,
+    Asset,
+    Document,
+    MeetingReservation,
+    Seal,
+    Vehicle,
+    VehicleFee,
+)
+from apps.oa.models import MeetingRoom
+from apps.system.forms.admin_office_forms import (
+    AssetForm,
+    DocumentForm,
+    MeetingRoomForm,
+    MeetingReservationForm,
+    SealForm,
+    VehicleForm,
+)
+from apps.system.views.admin_office_views import VehicleFeeCreateView, VehicleFeeUpdateView
 from apps.system.menu_config import system_menus
 from apps.system.context_processors import system_version, get_permission_from_src
 from apps.system.update_center_service import (
@@ -50,6 +70,45 @@ urlpatterns = [
     ),
     path('setup/database/', database_setup_view, name='database_setup'),
 ]
+
+
+class VehicleFeeViewFieldTests(SimpleTestCase):
+    def test_vehicle_fee_views_only_declare_existing_model_fields(self):
+        model_fields = {
+            field.name
+            for field in VehicleFee._meta.get_fields()
+            if getattr(field, 'editable', False)
+        }
+
+        for view in (VehicleFeeCreateView, VehicleFeeUpdateView):
+            with self.subTest(view=view.__name__):
+                declared_fields = view.form_class._meta.fields
+                self.assertTrue(set(declared_fields).issubset(model_fields))
+
+    def test_admin_office_templates_fields_are_saved_by_forms(self):
+        expected_fields = (
+            (AssetForm, Asset, {'specification', 'supplier', 'warranty_period'}),
+            (DocumentForm, Document, {
+                'document_number', 'summary', 'security_level',
+                'effective_time', 'expire_time',
+            }),
+            (MeetingRoomForm, MeetingRoom, {
+                'has_projector', 'has_whiteboard', 'has_tv', 'has_phone',
+                'has_wifi', 'equipment_list',
+            }),
+            (MeetingReservationForm, MeetingReservation, {'attendees'}),
+            (SealForm, Seal, {'is_active'}),
+            (VehicleForm, Vehicle, {
+                'engine_number', 'frame_number', 'insurance_expire',
+                'annual_inspection',
+            }),
+        )
+
+        for form_class, model, required_fields in expected_fields:
+            with self.subTest(form=form_class.__name__):
+                self.assertTrue(required_fields.issubset(form_class._meta.fields))
+                model_fields = {field.name for field in model._meta.get_fields()}
+                self.assertTrue(set(form_class._meta.fields).issubset(model_fields))
 
 
 class ServiceConfigFormInitialTests(TestCase):

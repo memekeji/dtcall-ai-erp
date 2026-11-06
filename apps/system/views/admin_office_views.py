@@ -18,7 +18,21 @@ from apps.system.models import (
     AssetBrand
 )
 from apps.oa.models import MeetingRoom
-from apps.system.forms.admin_office_forms import NoticeForm, AssetForm
+from apps.system.forms.admin_office_forms import (
+    AssetForm,
+    AssetRepairForm,
+    DocumentCategoryForm,
+    DocumentForm,
+    MeetingRoomForm,
+    MeetingReservationForm,
+    NoticeForm,
+    SealForm,
+    SealApplicationForm,
+    VehicleFeeForm,
+    VehicleForm,
+    VehicleMaintenanceForm,
+    VehicleOilForm,
+)
 from apps.message.services import NoticeNotificationService
 
 
@@ -194,8 +208,7 @@ class MeetingRoomCreateView(
     """创建会议室视图"""
     model = MeetingRoom
     template_name = 'meeting/room_form.html'
-    fields = ['name', 'code', 'location', 'capacity', 'has_projector', 'has_whiteboard',
-              'has_tv', 'has_phone', 'has_wifi', 'equipment_list', 'description', 'status']
+    form_class = MeetingRoomForm
     success_url = reverse_lazy('system:admin_office:meeting_room_list')
     permission_required = 'user.add_meeting_room'
 
@@ -209,8 +222,7 @@ class MeetingRoomUpdateView(
     """更新会议室视图"""
     model = MeetingRoom
     template_name = 'meeting/room_form.html'
-    fields = ['name', 'code', 'location', 'capacity', 'has_projector', 'has_whiteboard',
-              'has_tv', 'has_phone', 'has_wifi', 'equipment_list', 'description', 'status']
+    form_class = MeetingRoomForm
     success_url = reverse_lazy('system:admin_office:meeting_room_list')
     permission_required = 'user.change_meeting_room'
 
@@ -251,17 +263,11 @@ class MeetingReservationCreateView(LoginRequiredMixin, CreateView):
     """创建会议室预订视图"""
     model = MeetingReservation
     template_name = 'meeting/reservation_form.html'
-    fields = [
-        'meeting_room',
-        'reservation_time',
-        'end_time',
-        'participants',
-        'purpose',
-        'remarks']
+    form_class = MeetingReservationForm
     success_url = reverse_lazy('system:admin_office:meeting_reservation_list')
 
     def form_valid(self, form):
-        form.instance.applicant = self.request.user
+        form.instance.organizer = self.request.user
         messages.success(self.request, '会议室预订申请已提交')
         return super().form_valid(form)
 
@@ -270,13 +276,7 @@ class MeetingReservationUpdateView(LoginRequiredMixin, UpdateView):
     """更新会议室预订视图"""
     model = MeetingReservation
     template_name = 'meeting/reservation_form.html'
-    fields = [
-        'meeting_room',
-        'reservation_time',
-        'end_time',
-        'participants',
-        'purpose',
-        'remarks']
+    form_class = MeetingReservationForm
     success_url = reverse_lazy('system:admin_office:meeting_reservation_list')
 
     def form_valid(self, form):
@@ -335,7 +335,7 @@ class SealCreateView(LoginRequiredMixin, CreateView):
     """创建印章视图"""
     model = Seal
     template_name = 'seal/form.html'
-    fields = ['name', 'type', 'keeper', 'status', 'description']
+    form_class = SealForm
     success_url = reverse_lazy('system:admin_office:seal_list')
 
     def form_valid(self, form):
@@ -347,7 +347,7 @@ class SealUpdateView(LoginRequiredMixin, UpdateView):
     """更新印章视图"""
     model = Seal
     template_name = 'seal/form.html'
-    fields = ['name', 'type', 'keeper', 'status', 'description']
+    form_class = SealForm
     success_url = reverse_lazy('system:admin_office:seal_list')
 
     def form_valid(self, form):
@@ -385,7 +385,7 @@ class SealApplicationCreateView(LoginRequiredMixin, CreateView):
     """创建印章申请视图"""
     model = SealApplication
     template_name = 'seal/application_form.html'
-    fields = ['seal', 'purpose', 'document_title', 'use_date', 'copies']
+    form_class = SealApplicationForm
     success_url = reverse_lazy('system:admin_office:seal_application_list')
 
     def form_valid(self, form):
@@ -398,7 +398,7 @@ class SealApplicationUpdateView(LoginRequiredMixin, UpdateView):
     """更新印章申请视图"""
     model = SealApplication
     template_name = 'seal/application_form.html'
-    fields = ['seal', 'purpose', 'document_title', 'use_date', 'copies']
+    form_class = SealApplicationForm
     success_url = reverse_lazy('system:admin_office:seal_application_list')
 
     def form_valid(self, form):
@@ -464,17 +464,11 @@ class DocumentCreateView(LoginRequiredMixin, CreateView):
     """创建公文视图"""
     model = Document
     template_name = 'document/form.html'
-    fields = [
-        'title',
-        'category',
-        'content',
-        'urgency',
-        'security_level',
-        'attachments']
+    form_class = DocumentForm
     success_url = reverse_lazy('system:admin_office:document_list')
 
     def form_valid(self, form):
-        form.instance.creator = self.request.user
+        form.instance.author = self.request.user
         messages.success(self.request, '公文创建成功')
         return super().form_valid(form)
 
@@ -483,13 +477,7 @@ class DocumentUpdateView(LoginRequiredMixin, UpdateView):
     """更新公文视图"""
     model = Document
     template_name = 'document/form.html'
-    fields = [
-        'title',
-        'category',
-        'content',
-        'urgency',
-        'security_level',
-        'attachments']
+    form_class = DocumentForm
     success_url = reverse_lazy('system:admin_office:document_list')
 
     def form_valid(self, form):
@@ -581,7 +569,7 @@ class DocumentCategoryCreateView(LoginRequiredMixin, CreateView):
     """创建公文分类视图"""
     model = DocumentCategory
     template_name = 'document/category_list.html'
-    fields = ['name', 'description']
+    form_class = DocumentCategoryForm
     success_url = reverse_lazy('system:admin_office:document_category_list')
 
     def form_valid(self, form):
@@ -593,7 +581,7 @@ class DocumentCategoryUpdateView(LoginRequiredMixin, UpdateView):
     """更新公文分类视图"""
     model = DocumentCategory
     template_name = 'document/category_list.html'
-    fields = ['name', 'description', 'parent']
+    form_class = DocumentCategoryForm
     success_url = reverse_lazy('system:admin_office:document_category_list')
 
     def form_valid(self, form):
@@ -670,7 +658,7 @@ class AssetRepairCreateView(LoginRequiredMixin, CreateView):
     """创建资产维修记录视图"""
     model = AssetRepair
     template_name = 'asset/repair_form.html'
-    fields = ['asset', 'fault_description', 'repair_cost']
+    form_class = AssetRepairForm
     success_url = reverse_lazy('system:admin_office:asset_repair_list')
 
     def form_valid(self, form):
@@ -683,7 +671,7 @@ class AssetRepairUpdateView(LoginRequiredMixin, UpdateView):
     """更新资产维修记录视图"""
     model = AssetRepair
     template_name = 'asset/repair_form.html'
-    fields = ['asset', 'fault_description', 'repair_cost', 'status']
+    form_class = AssetRepairForm
     success_url = reverse_lazy('system:admin_office:asset_repair_list')
 
     def form_valid(self, form):
@@ -727,8 +715,7 @@ class VehicleCreateView(LoginRequiredMixin, CreateView):
     """创建车辆视图"""
     model = Vehicle
     template_name = 'vehicle/form.html'
-    fields = ['license_plate', 'brand', 'model', 'color', 'purchase_date',
-              'purchase_price', 'status', 'driver', 'description']
+    form_class = VehicleForm
     success_url = reverse_lazy('system:admin_office:vehicle_list')
 
     def form_valid(self, form):
@@ -740,8 +727,7 @@ class VehicleUpdateView(LoginRequiredMixin, UpdateView):
     """更新车辆视图"""
     model = Vehicle
     template_name = 'vehicle/form.html'
-    fields = ['license_plate', 'brand', 'model', 'color', 'purchase_date',
-              'purchase_price', 'status', 'driver', 'description']
+    form_class = VehicleForm
     success_url = reverse_lazy('system:admin_office:vehicle_list')
 
     def form_valid(self, form):
@@ -772,12 +758,7 @@ class VehicleMaintenanceCreateView(LoginRequiredMixin, CreateView):
     """创建车辆保养记录视图"""
     model = VehicleMaintenance
     template_name = 'vehicle/maintenance_form.html'
-    fields = [
-        'vehicle',
-        'maintenance_date',
-        'maintenance_type',
-        'cost',
-        'description']
+    form_class = VehicleMaintenanceForm
     success_url = reverse_lazy('system:admin_office:vehicle_maintenance_list')
 
     def form_valid(self, form):
@@ -789,12 +770,7 @@ class VehicleMaintenanceUpdateView(LoginRequiredMixin, UpdateView):
     """更新车辆保养记录视图"""
     model = VehicleMaintenance
     template_name = 'vehicle/maintenance_form.html'
-    fields = [
-        'vehicle',
-        'maintenance_date',
-        'maintenance_type',
-        'cost',
-        'description']
+    form_class = VehicleMaintenanceForm
     success_url = reverse_lazy('system:admin_office:vehicle_maintenance_list')
 
     def form_valid(self, form):
@@ -825,17 +801,11 @@ class VehicleFeeCreateView(LoginRequiredMixin, CreateView):
     """创建车辆费用视图"""
     model = VehicleFee
     template_name = 'vehicle/fee_form.html'
-    fields = [
-        'vehicle',
-        'fee_date',
-        'fee_type',
-        'fee_amount',
-        'payment_method',
-        'remarks']
+    form_class = VehicleFeeForm
     success_url = reverse_lazy('system:admin_office:vehicle_fee_list')
 
     def form_valid(self, form):
-        form.instance.recorder = self.request.user
+        form.instance.operator = self.request.user
         messages.success(self.request, '车辆费用记录已创建')
         return super().form_valid(form)
 
@@ -844,13 +814,7 @@ class VehicleFeeUpdateView(LoginRequiredMixin, UpdateView):
     """更新车辆费用视图"""
     model = VehicleFee
     template_name = 'vehicle/fee_form.html'
-    fields = [
-        'vehicle',
-        'fee_date',
-        'fee_type',
-        'fee_amount',
-        'payment_method',
-        'remarks']
+    form_class = VehicleFeeForm
     success_url = reverse_lazy('system:admin_office:vehicle_fee_list')
 
     def form_valid(self, form):
@@ -881,18 +845,11 @@ class VehicleOilCreateView(LoginRequiredMixin, CreateView):
     """创建车辆加油记录视图"""
     model = VehicleOil
     template_name = 'vehicle/oil_form.html'
-    fields = [
-        'vehicle',
-        'oil_date',
-        'oil_type',
-        'oil_amount',
-        'oil_cost',
-        'current_mileage',
-        'remarks']
+    form_class = VehicleOilForm
     success_url = reverse_lazy('system:admin_office:vehicle_oil_list')
 
     def form_valid(self, form):
-        form.instance.recorder = self.request.user
+        form.instance.operator = self.request.user
         messages.success(self.request, '车辆加油记录已创建')
         return super().form_valid(form)
 
@@ -901,13 +858,7 @@ class VehicleOilUpdateView(LoginRequiredMixin, UpdateView):
     """更新车辆加油记录视图"""
     model = VehicleOil
     template_name = 'vehicle/oil_form.html'
-    fields = [
-        'vehicle',
-        'oil_date',
-        'oil_type',
-        'oil_amount',
-        'oil_cost',
-        'description']
+    form_class = VehicleOilForm
     success_url = reverse_lazy('system:admin_office:vehicle_oil_list')
 
     def form_valid(self, form):

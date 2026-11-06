@@ -13,6 +13,7 @@ from django.urls import reverse
 
 from apps.department.models import Department
 from apps.user.forms import EmployeeForm
+from apps.user.models import Admin, EmployeeContract
 from apps.user.views.employee_views import normalize_employee_entry_time
 from apps.user.models.position import Position
 from apps.user.models.department import Department as UserDepartment
@@ -478,3 +479,82 @@ class EmployeePanelTemplateTests(SimpleTestCase):
 
         self.assertIn("formData.set(\n                    'entry_time'", template)
         self.assertIn("entryTimeMatch[1] + entryTimeMatch[2].padStart(2, '0')", template)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class EmployeeContractAndCenterFormTests(TestCase):
+    def setUp(self):
+        self.department = Department.objects.create(
+            name='合同测试部门', code='CONTRACT001', status=1,
+        )
+        self.position = Position.objects.create(title='合同测试岗位', status=1)
+        self.employee = Admin.objects.create_user(
+            username='contract-center-test', password='test-password',
+            name='合同测试员工', mobile='13800138000', email='', status=1,
+        )
+        self.client.force_login(self.employee)
+
+    def test_contract_create_renders_contract_fields_and_saves_contract(self):
+        response = self.client.get(reverse('user:employee_contract_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="contract_number"')
+        self.assertContains(response, 'name="employee"')
+        self.assertNotContains(response, 'name="username"')
+
+        response = self.client.post(reverse('user:employee_contract_add'), {
+            'employee': self.employee.pk,
+            'contract_type': 'fixed',
+            'contract_number': 'CT-TEST-001',
+            'start_date': '2026-01-01',
+            'end_date': '2026-12-31',
+            'salary': '12000.00',
+            'position': '测试岗位',
+            'department': self.department.pk,
+            'remarks': '合同表单保存测试',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.assertTrue(EmployeeContract.objects.filter(
+            contract_number='CT-TEST-001', remarks='合同表单保存测试',
+        ).exists())
+
+    def test_employee_form_exposes_personal_center_contact_fields(self):
+        form = EmployeeForm(instance=self.employee)
+
+        for field_name in ('home_address', 'current_address', 'contact', 'contact_mobile'):
+            with self.subTest(field=field_name):
+                self.assertIn(field_name, form.fields)
+
+        response = self.client.post(reverse('user:employee_center_update'), {
+            'username': self.employee.username,
+            'password': '',
+            'name': self.employee.name,
+            'email': '',
+            'mobile': self.employee.mobile,
+            'sex': '1',
+            'did': str(self.department.pk),
+            'position_name': '',
+            'type': '正式员工',
+            'job_number': '',
+            'status': '1',
+            'entry_time': '2026-11-06',
+            'position_id': str(self.position.pk),
+            'pid': '0',
+            'sip_account': '',
+            'sip_password': '',
+            'home_address': '家庭地址测试',
+            'current_address': '现居地址测试',
+            'contact': '紧急联系人测试',
+            'contact_mobile': '13900139000',
+            'desc': '',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.employee.refresh_from_db()
+        self.assertEqual(self.employee.home_address, '家庭地址测试')
+        self.assertEqual(self.employee.current_address, '现居地址测试')
+        self.assertEqual(self.employee.contact, '紧急联系人测试')
+        self.assertEqual(self.employee.contact_mobile, '13900139000')

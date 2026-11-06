@@ -59,7 +59,7 @@
             <div class="layui-form-item">
                 <label class="layui-form-label">状态</label>
                 <div class="layui-input-block">
-                    <input type="checkbox" name="is_active" {% if seal.is_active %}checked{% endif %} lay-skin="switch" lay-text="启用|禁用">
+                    {{ form.is_active }}
                 </div>
             </div>
             

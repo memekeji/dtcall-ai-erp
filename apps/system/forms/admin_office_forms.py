@@ -115,12 +115,14 @@ class MeetingReservationForm(forms.ModelForm):
             'title',
             'start_time',
             'end_time',
+            'attendees',
             'description']
         widgets = {
             'meeting_room': forms.Select(attrs={'class': 'layui-select'}),
             'title': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入会议主题'}),
             'start_time': forms.DateTimeInput(attrs={'class': 'layui-input', 'type': 'datetime-local'}),
             'end_time': forms.DateTimeInput(attrs={'class': 'layui-input', 'type': 'datetime-local'}),
+            'attendees': forms.SelectMultiple(attrs={'class': 'layui-select'}),
             'description': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入会议描述', 'rows': 5}),
         }
         labels = {
@@ -128,6 +130,7 @@ class MeetingReservationForm(forms.ModelForm):
             'title': '会议主题',
             'start_time': '开始时间',
             'end_time': '结束时间',
+            'attendees': '参会人员',
             'description': '会议描述',
         }
 
@@ -150,13 +153,14 @@ class SealForm(forms.ModelForm):
     """印章表单"""
     class Meta:
         model = Seal
-        fields = ['name', 'seal_type', 'keeper', 'location', 'description']
+        fields = ['name', 'seal_type', 'keeper', 'location', 'description', 'is_active']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入印章名称'}),
             'seal_type': forms.Select(attrs={'class': 'layui-select'}),
             'keeper': forms.Select(attrs={'class': 'layui-select'}),
             'location': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入存放位置'}),
             'description': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入描述信息', 'rows': 5}),
+            'is_active': forms.CheckboxInput(attrs={'lay-skin': 'switch', 'lay-text': '启用|禁用'}),
         }
         labels = {
             'name': '印章名称',
@@ -164,6 +168,7 @@ class SealForm(forms.ModelForm):
             'keeper': '保管人',
             'location': '存放位置',
             'description': '描述信息',
+            'is_active': '状态',
         }
 
 
@@ -198,19 +203,32 @@ class DocumentForm(forms.ModelForm):
     """公文表单"""
     class Meta:
         model = Document
-        fields = ['title', 'category', 'content', 'urgency', 'attachments']
+        fields = [
+            'document_number', 'title', 'category', 'summary', 'content',
+            'urgency', 'security_level', 'effective_time', 'expire_time',
+            'attachments']
         widgets = {
+            'document_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入公文编号'}),
             'title': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入公文标题'}),
             'category': forms.Select(attrs={'class': 'layui-select'}),
+            'summary': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入公文摘要', 'rows': 3}),
             'content': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入公文内容', 'rows': 15}),
             'urgency': forms.Select(attrs={'class': 'layui-select'}),
+            'security_level': forms.Select(attrs={'class': 'layui-select'}),
+            'effective_time': forms.DateTimeInput(attrs={'class': 'layui-input', 'type': 'datetime-local'}),
+            'expire_time': forms.DateTimeInput(attrs={'class': 'layui-input', 'type': 'datetime-local'}),
             'attachments': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入附件信息', 'rows': 5}),
         }
         labels = {
+            'document_number': '公文编号',
             'title': '公文标题',
             'category': '公文分类',
+            'summary': '公文摘要',
             'content': '公文内容',
             'urgency': '紧急程度',
+            'security_level': '密级',
+            'effective_time': '生效时间',
+            'expire_time': '失效时间',
             'attachments': '附件信息',
         }
 
@@ -248,16 +266,21 @@ class AssetForm(forms.ModelForm):
     """资产表单"""
     class Meta:
         model = Asset
-        fields = ['asset_number', 'name', 'category', 'brand', 'model', 'purchase_date',
-                  'purchase_price', 'status', 'location', 'responsible_person', 'department', 'description']
+        fields = [
+            'asset_number', 'name', 'category', 'brand', 'model', 'specification',
+            'purchase_date', 'purchase_price', 'supplier', 'warranty_period',
+            'status', 'location', 'responsible_person', 'department', 'description']
         widgets = {
             'asset_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入资产编号'}),
             'name': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入资产名称'}),
             'category': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入资产类别'}),
             'brand': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入品牌'}),
             'model': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入型号'}),
+            'specification': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入规格参数', 'rows': 2}),
             'purchase_date': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}),
             'purchase_price': forms.NumberInput(attrs={'class': 'layui-input', 'placeholder': '请输入购买价格'}),
+            'supplier': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入供应商'}),
+            'warranty_period': forms.NumberInput(attrs={'class': 'layui-input', 'placeholder': '请输入保修期(月)'}),
             'status': forms.Select(attrs={'class': 'layui-select'}),
             'location': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入存放位置'}),
             'responsible_person': forms.Select(attrs={'class': 'layui-select'}),
@@ -270,8 +293,11 @@ class AssetForm(forms.ModelForm):
             'category': '资产类别',
             'brand': '品牌',
             'model': '型号',
+            'specification': '规格参数',
             'purchase_date': '购买日期',
             'purchase_price': '购买价格',
+            'supplier': '供应商',
+            'warranty_period': '保修期(月)',
             'status': '状态',
             'location': '存放位置',
             'responsible_person': '责任人',
@@ -292,20 +318,26 @@ class AssetRepairForm(forms.ModelForm):
         model = AssetRepair
         fields = [
             'asset',
+            'repair_person',
             'fault_description',
             'repair_description',
-            'repair_cost']
+            'repair_cost',
+            'status']
         widgets = {
             'asset': forms.Select(attrs={'class': 'layui-select'}),
+            'repair_person': forms.Select(attrs={'class': 'layui-select'}),
             'fault_description': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入故障描述', 'rows': 5}),
             'repair_description': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入维修说明', 'rows': 5}),
             'repair_cost': forms.NumberInput(attrs={'class': 'layui-input', 'placeholder': '请输入维修费用'}),
+            'status': forms.Select(attrs={'class': 'layui-select'}),
         }
         labels = {
             'asset': '资产',
+            'repair_person': '维修人员',
             'fault_description': '故障描述',
             'repair_description': '维修说明',
             'repair_cost': '维修费用',
+            'status': '状态',
         }
 
     def clean_repair_cost(self):
@@ -319,17 +351,23 @@ class VehicleForm(forms.ModelForm):
     """车辆表单"""
     class Meta:
         model = Vehicle
-        fields = ['license_plate', 'brand', 'model', 'color', 'purchase_date',
-                  'purchase_price', 'status', 'driver', 'description']
+        fields = [
+            'license_plate', 'brand', 'model', 'color', 'engine_number',
+            'frame_number', 'purchase_date', 'purchase_price', 'status',
+            'driver', 'insurance_expire', 'annual_inspection', 'description']
         widgets = {
             'license_plate': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入车牌号'}),
             'brand': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入品牌'}),
             'model': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入型号'}),
             'color': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入颜色'}),
+            'engine_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入发动机号'}),
+            'frame_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入车架号'}),
             'purchase_date': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}),
             'purchase_price': forms.NumberInput(attrs={'class': 'layui-input', 'placeholder': '请输入购买价格'}),
             'status': forms.Select(attrs={'class': 'layui-select'}),
             'driver': forms.Select(attrs={'class': 'layui-select'}),
+            'insurance_expire': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}),
+            'annual_inspection': forms.DateInput(attrs={'class': 'layui-input', 'type': 'date'}),
             'description': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入描述信息', 'rows': 5}),
         }
         labels = {
@@ -337,10 +375,14 @@ class VehicleForm(forms.ModelForm):
             'brand': '品牌',
             'model': '型号',
             'color': '颜色',
+            'engine_number': '发动机号',
+            'frame_number': '车架号',
             'purchase_date': '购买日期',
             'purchase_price': '购买价格',
             'status': '状态',
             'driver': '驾驶员',
+            'insurance_expire': '保险到期',
+            'annual_inspection': '年检日期',
             'description': '描述信息',
         }
 

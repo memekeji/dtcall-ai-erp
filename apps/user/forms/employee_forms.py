@@ -40,7 +40,8 @@ class EmployeeForm(forms.ModelForm):
             'username', 'password', 'name', 'email', 'mobile', 'sex', 'thumb',
             'did', 'position_name', 'type', 'job_number', 'status', 'entry_time',
             'secondary_departments', 'position_id', 'pid', 'sip_account',
-            'sip_password', 'desc'
+            'sip_password', 'home_address', 'current_address', 'contact',
+            'contact_mobile', 'desc'
         ]
         widgets = {
             'username': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入用户名'}),
@@ -58,6 +59,10 @@ class EmployeeForm(forms.ModelForm):
             'pid': forms.Select(attrs={'class': 'layui-input'}),
             'sip_account': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入SIP账号'}),
             'sip_password': forms.PasswordInput(attrs={'class': 'layui-input', 'placeholder': '请输入SIP密码'}),
+            'home_address': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入家庭地址'}),
+            'current_address': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入现居地址'}),
+            'contact': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入紧急联系人'}),
+            'contact_mobile': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入紧急联系人电话'}),
             'desc': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入备注信息', 'rows': 4}),
         }
 
@@ -204,6 +209,10 @@ class EmployeeForm(forms.ModelForm):
         self.fields['job_number'].required = False  # 工号非必填
         self.fields['sip_account'].required = False  # SIP账号非必填
         self.fields['sip_password'].required = False  # SIP密码非必填
+        self.fields['home_address'].required = False
+        self.fields['current_address'].required = False
+        self.fields['contact'].required = False
+        self.fields['contact_mobile'].required = False
         self.fields['desc'].required = False  # 备注信息非必填
 
     def clean(self):
