@@ -4,6 +4,7 @@
 """
 import logging
 import traceback
+from decimal import Decimal, InvalidOperation
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -317,17 +318,13 @@ def validate_project_contract_consistency(sender, instance, created, **kwargs):
     try:
         if instance.contract and instance.budget:
             # 确保比较的数据类型一致，避免字符串与Decimal比较错误
-            budget = instance.budget
-            contract_amount = instance.contract.amount
-
-            # 如果contract_amount是字符串，转换为Decimal
-            if isinstance(contract_amount, str):
-                from decimal import Decimal
-                try:
-                    contract_amount = Decimal(contract_amount)
-                except (ValueError, TypeError):
-                    logger.error(f"合同金额格式错误: {contract_amount}")
-                    return
+            try:
+                budget = Decimal(str(instance.budget))
+                contract_amount = Decimal(str(instance.contract.amount))
+            except (InvalidOperation, TypeError, ValueError):
+                logger.error(
+                    f"项目或合同金额格式错误: budget={instance.budget}, amount={instance.contract.amount}")
+                return
 
             if budget > contract_amount:
                 logger.warning(

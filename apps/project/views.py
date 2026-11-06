@@ -695,10 +695,11 @@ class ProjectAddView(LoginRequiredMixin, View):
                 contract_id=contract_id,
             )
 
-            # 添加项目成员
-            member_ids = request.POST.getlist('member_ids')
-            if member_ids:
-                project.members.set(member_ids)
+            # 添加项目成员；选择器使用逗号分隔的 participant_ids，兼容旧复选框参数。
+            participant_ids = request.POST.get('participant_ids')
+            member_ids = participant_ids.split(',') if participant_ids is not None else request.POST.getlist('member_ids')
+            member_ids = [member_id.strip() for member_id in member_ids if member_id.strip()]
+            project.members.set(member_ids)
 
             # 创建项目主任务
             main_task = Task.objects.create(
@@ -714,8 +715,7 @@ class ProjectAddView(LoginRequiredMixin, View):
             )
 
             # 如果有项目成员，将他们添加为主任务的参与者
-            if member_ids:
-                main_task.participants.set(member_ids)
+            main_task.participants.set(member_ids)
 
             selected_targets = _get_selected_auto_create_targets(
                 request,
@@ -992,8 +992,7 @@ class ProjectEditView(LoginRequiredMixin, View):
                 # 兼容旧的checkbox方式
                 member_ids = request.POST.getlist('member_ids')
 
-            if member_ids:
-                project.members.set(member_ids)
+            project.members.set(member_ids)
 
             return JsonResponse({'code': 0, 'msg': '项目更新成功'},
                                 json_dumps_params={'ensure_ascii': False})

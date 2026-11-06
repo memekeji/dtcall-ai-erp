@@ -255,18 +255,15 @@ class TaskAddView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
 
     def get(self, request):
-        # 获取URL参数中的project_id
-        project_id = request.GET.get('project_id')
-
-        # 修复：获取所有未删除的项目，确保包含所有项目
-        projects = Project.objects.all()
+        projects = Project.objects.filter(delete_time__isnull=True)
+        current_project = projects.filter(pk=request.GET.get('project_id')).first()
         users = User.objects.filter(is_active=True)
 
         return render(request, 'project/task_form.html', {
             'projects': projects,
             'users': users,
             'is_edit': False,
-            'current_project_id': project_id
+            'current_project': current_project,
         })
 
     def dispatch(self, request, *args, **kwargs):
@@ -290,6 +287,27 @@ class TaskAddView(LoginRequiredMixin, View):
             estimated_hours = request.POST.get('estimated_hours', 0)
             priority = request.POST.get('priority', 2)
 
+            project = None
+            if project_id:
+                project = Project.objects.filter(
+                    pk=project_id, delete_time__isnull=True).first()
+                if project is None:
+                    return JsonResponse({'code': 1, 'msg': '所选项目不存在或已停用'})
+
+            assignee = None
+            if assignee_id:
+                assignee = User.objects.filter(pk=assignee_id, is_active=True).first()
+                if assignee is None:
+                    return JsonResponse({'code': 1, 'msg': '所选负责人不存在或已停用'})
+
+            participant_ids = [
+                value.strip() for value in request.POST.get('participant_ids', '').split(',')
+                if value.strip()
+            ]
+            if participant_ids and User.objects.filter(
+                    pk__in=participant_ids, is_active=True).count() != len(set(participant_ids)):
+                return JsonResponse({'code': 1, 'msg': '参与人员中包含不存在或已停用的员工'})
+
             # 验证必填字段
             if not all([title, start_date, end_date]):
                 return JsonResponse({'code': 1, 'msg': '请填写标题、开始日期和结束日期'})
@@ -298,8 +316,8 @@ class TaskAddView(LoginRequiredMixin, View):
             task = Task.objects.create(
                 title=title,
                 description=description,
-                project_id=project_id if project_id else None,
-                assignee_id=assignee_id if assignee_id else None,
+                project=project,
+                assignee=assignee,
                 start_date=start_date,
                 end_date=end_date,
                 estimated_hours=estimated_hours,
@@ -308,13 +326,7 @@ class TaskAddView(LoginRequiredMixin, View):
             )
 
             # 添加参与人员
-            participant_ids_str = request.POST.get('participant_ids', '')
-            if participant_ids_str:
-                # 处理逗号分隔的员工ID字符串
-                participant_ids = [
-                    id.strip() for id in participant_ids_str.split(',') if id.strip()]
-                if participant_ids:
-                    task.participants.set(participant_ids)
+            task.participants.set(participant_ids)
 
             return JsonResponse(
                 {'code': 0, 'msg': '任务创建成功', 'data': {'id': task.id}})
@@ -336,12 +348,12 @@ class TaskEditView(LoginRequiredMixin, View):
 
         projects = Project.objects.filter(delete_time__isnull=True)
         users = User.objects.filter(is_active=True)
-
         return render(request, 'project/task_form.html', {
             'task': task,
             'projects': projects,
             'users': users,
-            'is_edit': True
+            'is_edit': True,
+            'selected_users': task.participants.all(),
         })
 
     def post(self, request, task_id):
@@ -364,6 +376,34 @@ class TaskEditView(LoginRequiredMixin, View):
             status = request.POST.get('status', task.status)
             progress = request.POST.get('progress', task.progress)
 
+            if project_id and str(project_id) != str(task.project_id):
+                return JsonResponse({'code': 1, 'msg': '编辑任务时不能更换所属项目'})
+            if project_id:
+                project = Project.objects.filter(
+                    pk=project_id, delete_time__isnull=True).first()
+                if project is None and str(project_id) == str(task.project_id):
+                    project = task.project
+                if project is None:
+                    return JsonResponse({'code': 1, 'msg': '所选项目不存在或已停用'})
+            else:
+                project = task.project
+
+            assignee = None
+            if assignee_id:
+                assignee = User.objects.filter(pk=assignee_id, is_active=True).first()
+                if assignee is None and str(assignee_id) == str(task.assignee_id):
+                    assignee = task.assignee
+                if assignee is None:
+                    return JsonResponse({'code': 1, 'msg': '所选负责人不存在或已停用'})
+
+            participant_ids = [
+                value.strip() for value in request.POST.get('participant_ids', '').split(',')
+                if value.strip()
+            ]
+            if participant_ids and User.objects.filter(
+                    pk__in=participant_ids, is_active=True).count() != len(set(participant_ids)):
+                return JsonResponse({'code': 1, 'msg': '参与人员中包含不存在或已停用的员工'})
+
             # 验证必填字段
             if not all([title, start_date, end_date]):
                 return JsonResponse({'code': 1, 'msg': '请填写标题、开始日期和结束日期'})
@@ -371,8 +411,8 @@ class TaskEditView(LoginRequiredMixin, View):
             # 更新任务
             task.title = title
             task.description = description
-            task.project_id = project_id if project_id else None
-            task.assignee_id = assignee_id if assignee_id else None
+            task.project = project
+            task.assignee = assignee
             task.start_date = start_date
             task.end_date = end_date
             task.estimated_hours = estimated_hours
@@ -382,13 +422,7 @@ class TaskEditView(LoginRequiredMixin, View):
             task.save()
 
             # 更新参与人员
-            participant_ids_str = request.POST.get('participant_ids', '')
-            if participant_ids_str:
-                # 处理逗号分隔的员工ID字符串
-                participant_ids = [
-                    id.strip() for id in participant_ids_str.split(',') if id.strip()]
-                if participant_ids:
-                    task.participants.set(participant_ids)
+            task.participants.set(participant_ids)
 
             return JsonResponse({'code': 0, 'msg': '任务更新成功'})
 

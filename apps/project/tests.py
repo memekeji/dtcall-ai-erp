@@ -68,6 +68,89 @@ class ProjectCategoryRouteTests(TestCase):
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class TaskFormRegressionTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='task-form-user', password='secret123', email='task-form@example.com',
+            name='任务表单用户',
+        )
+        self.member = Admin.objects.create_user(
+            username='task-form-member', password='secret123', email='task-member@example.com',
+            name='任务参与人',
+        )
+        self.project = Project.objects.create(
+            name='任务表单项目', code='TASK-FORM-001', creator=self.user, manager=self.user,
+        )
+        self.client.force_login(self.user)
+
+    def test_task_add_ignores_missing_project_id_and_does_not_render_fake_link(self):
+        response = self.client.get('/task/add/', {'project_id': '999999'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '请选择项目')
+        self.assertNotContains(response, '项目ID: 999999')
+        self.assertNotContains(response, 'value="999999"')
+
+    def test_task_add_rejects_deleted_project_and_creates_with_real_relations(self):
+        response = self.client.post('/task/add/', {
+            'title': '关联校验任务', 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': '999999',
+        })
+        self.assertEqual(response.json()['code'], 1)
+        self.assertFalse(Task.objects.filter(title='关联校验任务').exists())
+
+        response = self.client.post('/task/add/', {
+            'title': '关联校验任务', 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': str(self.project.id), 'assignee_id': str(self.member.id),
+            'participant_ids': str(self.member.id),
+        })
+        self.assertEqual(response.json()['code'], 0)
+        task = Task.objects.get(title='关联校验任务')
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(task.assignee, self.member)
+        self.assertQuerySetEqual(task.participants.all(), [self.member], transform=lambda user: user)
+
+    def test_task_edit_prefills_participants_and_preserves_project(self):
+        task = Task.objects.create(
+            title='待编辑任务', project=self.project, creator=self.user,
+            start_date='2026-11-06', end_date='2026-11-07',
+        )
+        task.participants.add(self.member)
+
+        response = self.client.get(f'/task/edit/{task.id}/')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'new Set([\n                {self.member.id}')
+
+        response = self.client.post(f'/task/edit/{task.id}/', {
+            'title': '已编辑任务', 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': str(self.project.id), 'participant_ids': str(self.member.id),
+        })
+        self.assertEqual(response.json()['code'], 0)
+        task.refresh_from_db()
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(list(task.participants.all()), [self.member])
+
+    def test_task_edit_rejects_changing_project(self):
+        other_project = Project.objects.create(
+            name='另一个项目', code='TASK-FORM-002', creator=self.user, manager=self.user,
+        )
+        task = Task.objects.create(title='项目固定任务', project=self.project, creator=self.user)
+
+        response = self.client.post(f'/task/edit/{task.id}/', {
+            'title': task.title, 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': str(other_project.id),
+        })
+        self.assertEqual(response.json()['code'], 1)
+        task.refresh_from_db()
+        self.assertEqual(task.project, self.project)
+
+    def test_task_without_end_date_is_not_treated_as_overdue(self):
+        task = Task.objects.create(title='无截止日期任务', creator=self.user)
+
+        self.assertFalse(task.is_overdue)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
 class ProjectListPerformanceTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
@@ -213,6 +296,27 @@ class ProjectAutoCreateOptionTests(TestCase):
         self.assertIsNone(project.contract)
         self.assertEqual(CustomerContract.objects.filter(customer=self.customer, auto_generated=True).count(), 0)
         self.assertEqual(CustomerOrder.objects.filter(customer=self.customer, auto_generated=True).count(), 0)
+
+    def test_project_create_saves_members_from_employee_selector(self):
+        member = Admin.objects.create_user(
+            username='project-member-selector', email='project-member-selector@example.com',
+            password='password123', name='项目成员选择器测试员',
+        )
+        response = self.client.post(
+            reverse('project:project_add'),
+            {
+                'name': '成员选择项目', 'code': 'PRJ-MEMBER-001', 'manager_id': str(self.user.id),
+                'start_date': '2026-07-02', 'end_date': '2026-07-31', 'budget': '1000.00',
+                'priority': '2', 'customer_id': str(self.customer.id),
+                'participant_ids': str(member.id),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        project = Project.objects.get(code='PRJ-MEMBER-001')
+        self.assertEqual(list(project.members.all()), [member])
+        self.assertEqual(list(project.tasks.get(title='成员选择项目 - 主任务').participants.all()), [member])
 
     def test_project_create_only_generates_checked_related_records(self):
         response = self.client.post(
