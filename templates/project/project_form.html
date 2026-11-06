@@ -7,6 +7,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% if is_edit %}编辑项目{% else %}新建项目{% endif %}</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <script>
+        if (window.self !== window.top) document.documentElement.classList.add('dt-embedded-document');
+    </script>
     <style>
         .auto-create-panel {
             padding: 14px 16px;
@@ -18,7 +22,7 @@
             float: none;
             margin-bottom: 12px;
             padding: 0;
-            color: #6a7a90;
+            color: #526276;
         }
     </style>
 </head>
