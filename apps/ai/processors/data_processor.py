@@ -6,6 +6,7 @@ import os
 import logging
 from typing import Dict, Any, List
 from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from .condition_processor import SafeExpressionEvaluator
 
 logger = logging.getLogger(__name__)
 
@@ -405,7 +406,7 @@ class DataInputProcessor(BaseNodeProcessor):
                         'label': '查询语句',
                         'multiline': True,
                         'rows': 5,
-                        'description': 'SQL查询语句'
+                        'description': '仅允许单条 SELECT 查询，不支持写入或结构变更'
                     },
                     'parameters': {
                         'type': 'object',
@@ -617,6 +618,9 @@ class DataInputProcessor(BaseNodeProcessor):
             elif input_type == 'json':
                 data = self._read_json_data(config)
             elif input_type == 'database':
+                from apps.user.models import Admin
+                if not Admin.objects.filter(pk=context.get('_execution_user_id'), is_superuser=True).exists():
+                    raise PermissionError('原始数据库查询仅允许系统管理员执行')
                 data = self._read_database_data(config)
             elif input_type == 'api':
                 data = self._read_api_data(config)
@@ -839,17 +843,19 @@ class DataInputProcessor(BaseNodeProcessor):
         if not query:
             raise Exception("查询语句不能为空")
 
+        import sqlparse
+        statements = sqlparse.parse(query)
+        if len(statements) != 1 or statements[0].get_type() != 'SELECT':
+            raise PermissionError('原始数据库查询仅允许单条 SELECT 查询')
+
         from django.db import connection
 
         try:
             with connection.cursor() as cursor:
                 cursor.execute(query)
-                if query.strip().upper().startswith('SELECT'):
-                    columns = [col[0] for col in cursor.description]
-                    rows = cursor.fetchall()
-                    return [dict(zip(columns, row)) for row in rows]
-                else:
-                    return {'affected_rows': cursor.rowcount}
+                columns = [col[0] for col in cursor.description]
+                rows = cursor.fetchall()
+                return [dict(zip(columns, row)) for row in rows]
         except Exception as e:
             logger.error(f"数据库查询失败: {str(e)}")
             raise Exception("数据库查询失败，请检查查询配置后重试")
@@ -936,11 +942,10 @@ class DataInputProcessor(BaseNodeProcessor):
         # 应用转换规则
         if transform_rule:
             try:
-                # 简单的转换规则评估（注意安全限制）
-                data = eval(transform_rule, {'data': data})
+                data = SafeExpressionEvaluator.safe_eval_value(transform_rule, {'data': data})
             except Exception as e:
                 logger.error(f"变量转换规则执行失败: {str(e)}")
-                raise Exception("转换规则执行失败，请检查转换配置后重试")
+                raise Exception("转换规则执行失败，请检查转换配置后重试") from e
 
         return data
 
@@ -1070,47 +1075,12 @@ class DataOutputProcessor(BaseNodeProcessor):
                 'depends_on': {'output_type': 'file'}
             },
             'database_config': {
-                'type': 'object',
-                'required': False,
-                'label': '数据库配置',
+                'type': 'object', 'required': False, 'label': '业务写入动作',
                 'properties': {
-                    'database_type': {
-                        'type': 'string',
-                        'required': True,
-                        'label': '数据库类型',
-                        'options': [
-                            {'value': 'mysql', 'label': 'MySQL'},
-                            {'value': 'postgresql', 'label': 'PostgreSQL'},
-                            {'value': 'sqlite', 'label': 'SQLite'}
-                        ]
-                    },
-                    'connection_string': {
-                        'type': 'string',
-                        'required': True,
-                        'label': '连接字符串'
-                    },
-                    'table_name': {
-                        'type': 'string',
-                        'required': True,
-                        'label': '表名'
-                    },
-                    'operation': {
-                        'type': 'string',
-                        'required': True,
-                        'label': '操作类型',
-                        'options': [
-                            {'value': 'insert', 'label': '插入'},
-                            {'value': 'update', 'label': '更新'},
-                            {'value': 'upsert', 'label': '插入或更新'}
-                        ]
-                    },
-                    'primary_key': {
-                        'type': 'string',
-                        'required': False,
-                        'label': '主键字段',
-                        'depends_on': {'operation': ['update', 'upsert']}
-                    }
+                    'agent_id': {'type': 'string', 'required': True, 'label': '智能体 ID'},
+                    'action_id': {'type': 'string', 'required': True, 'label': '业务动作 ID'}
                 },
+                'description': '输入变量为动作参数对象；权限与校验规则与智能体中心一致，需人工确认的动作须在中心执行。',
                 'depends_on': {'output_type': 'database'}
             },
             'api_config': {
@@ -1238,7 +1208,7 @@ class DataOutputProcessor(BaseNodeProcessor):
             if output_type == 'file':
                 result = self._write_to_file(config, data)
             elif output_type == 'database':
-                result = self._write_to_database(config, data)
+                result = self._write_to_database(config, data, context)
             elif output_type == 'api':
                 result = self._write_to_api(config, data)
             elif output_type == 'variable':
@@ -1334,24 +1304,21 @@ class DataOutputProcessor(BaseNodeProcessor):
             'file_type': file_type
         }
 
-    def _write_to_database(self, config: dict, data) -> dict:
-        """写入数据库"""
-        # 这里需要根据实际数据库连接实现
-        # 暂时返回模拟结果
+    def _write_to_database(self, config, data, context):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.user.models import Admin
         db_config = config.get('database_config', {})
-        table_name = db_config.get('table_name', '')
-        operation = db_config.get('operation', 'insert')
-
-        if not table_name:
-            raise Exception("表名不能为空")
-
-        # 模拟数据库操作
-        return {
-            'success': True,
-            'message': f"数据成功写入数据库表: {table_name}",
-            'table_name': table_name,
-            'operation': operation
-        }
+        agent_id, action_id = db_config.get('agent_id'), db_config.get('action_id')
+        if not agent_id or not action_id:
+            raise ValueError('数据库输出必须配置智能体及业务动作，不支持绕过业务规则直接写表')
+        user = Admin.objects.get(pk=context['_execution_user_id'])
+        agent = enterprise_agent_service._get_agent(agent_id)
+        action = enterprise_agent_service._get_action(agent, action_id)
+        if action.execution_mode != 'direct':
+            raise ValueError('该动作需要人工确认，请在智能体中心预览并确认执行')
+        if not isinstance(data, dict):
+            raise ValueError('业务动作输入必须为参数对象')
+        return enterprise_agent_service.execute(user, agent_id, action_id, data)
 
     def _write_to_api(self, config: dict, data) -> dict:
         """写入API接口"""
@@ -1784,8 +1751,7 @@ class TextProcessingProcessor(BaseNodeProcessor):
             return text
 
         try:
-            # 执行转换规则
-            return eval(transform_rule, {'text': text})
+            return SafeExpressionEvaluator.safe_eval_value(transform_rule, {'text': text})
         except Exception as e:
             logger.error(f"文本转换规则执行失败: {str(e)}")
             raise Exception("转换规则执行失败，请检查转换配置后重试")
@@ -2088,8 +2054,7 @@ class DataTransformationProcessor(BaseNodeProcessor):
             return data
 
         try:
-            # 执行映射规则
-            return eval(mapping_rule, {'data': data})
+            return SafeExpressionEvaluator.safe_eval_value(mapping_rule, {'data': data})
         except Exception as e:
             logger.error(f"映射规则执行失败: {str(e)}")
             raise Exception("映射规则执行失败，请检查映射配置后重试")
@@ -2106,8 +2071,7 @@ class DataTransformationProcessor(BaseNodeProcessor):
             raise Exception("过滤操作只支持列表类型数据")
 
         try:
-            # 执行过滤规则
-            return [item for item in data if eval(filter_rule, {'item': item})]
+            return [item for item in data if SafeExpressionEvaluator.safe_eval(filter_rule, {'item': item})]
         except Exception as e:
             logger.error(f"过滤规则执行失败: {str(e)}")
             raise Exception("过滤规则执行失败，请检查过滤配置后重试")
@@ -2198,8 +2162,7 @@ class DataTransformationProcessor(BaseNodeProcessor):
             return data
 
         try:
-            # 执行计算规则
-            return eval(calculate_rule, {'data': data})
+            return SafeExpressionEvaluator.safe_eval_value(calculate_rule, {'data': data})
         except Exception as e:
             logger.error(f"计算规则执行失败: {str(e)}")
             raise Exception("计算规则执行失败，请检查计算配置后重试")
@@ -2306,7 +2269,7 @@ class DatabaseQueryProcessor(BaseNodeProcessor):
                 'placeholder': 'SELECT * FROM table WHERE condition',
                 'multiline': True,
                 'rows': 5,
-                'tooltip': '支持SELECT、INSERT、UPDATE、DELETE语句'
+                'tooltip': '仅支持单条 SELECT 查询，执行前会校验管理员权限'
             },
             'output_variable': {
                 'type': 'string',
@@ -2351,6 +2314,10 @@ class DatabaseQueryProcessor(BaseNodeProcessor):
                 context: Dict[str, Any]) -> Dict[str, Any]:
         """执行数据库查询"""
         from django.db import connection
+        from apps.user.models import Admin
+        import sqlparse
+        if not Admin.objects.filter(pk=context.get('_execution_user_id'), is_superuser=True).exists():
+            raise PermissionError('原始数据库查询仅允许系统管理员执行')
         from django.core.cache import cache
         import hashlib
 
@@ -2363,21 +2330,9 @@ class DatabaseQueryProcessor(BaseNodeProcessor):
 
         if not query:
             raise ValueError('SQL查询语句不能为空')
-
-        # 验证查询安全性
-        query_upper = query.upper()
-        dangerous_keywords = [
-            'DROP',
-            'DELETE',
-            'TRUNCATE',
-            'ALTER',
-            'CREATE',
-            'INSERT',
-            'UPDATE']
-
-        if any(keyword in query_upper for keyword in dangerous_keywords):
-            if not query_upper.strip().startswith('SELECT'):
-                raise ValueError('出于安全考虑，只允许执行SELECT查询')
+        statements = sqlparse.parse(query)
+        if len(statements) != 1 or statements[0].get_type() != 'SELECT':
+            raise ValueError('只允许单条 SELECT 查询')
 
         # 检查缓存
         if cache_result:
@@ -2396,16 +2351,12 @@ class DatabaseQueryProcessor(BaseNodeProcessor):
         try:
             with connection.cursor() as cursor:
                 cursor.execute(query)
-
-                if query_upper.strip().startswith('SELECT'):
-                    columns = [col[0] for col in cursor.description]
-                    rows = cursor.fetchmany(max_rows)
-                    result = [dict(zip(columns, row)) for row in rows]
-                else:
-                    result = {'affected_rows': cursor.rowcount}
+                columns = [col[0] for col in cursor.description]
+                rows = cursor.fetchmany(max_rows)
+                result = [dict(zip(columns, row)) for row in rows]
 
                 # 缓存结果
-                if cache_result and query_upper.strip().startswith('SELECT'):
+                if cache_result:
                     cache.set(cache_key, result, cache_ttl)
 
                 return {

@@ -1107,6 +1107,33 @@
                 } else {
                     $('#businessResultMount').text((result.data || {}).summary || '分析已完成');
                 }
+                var analysis = result.data || {};
+                var actions = analysis.next_actions || [];
+                var followups = $('<div class="agent-form-actions"></div>').appendTo(shell);
+                actions.forEach(function(item) {
+                    var action = (state.activeAgent.actions || []).find(function(candidate) { return candidate.id === item.action_id; });
+                    if (!action) return;
+                    $('<button type="button" class="layui-btn layui-btn-primary"></button>')
+                        .text(action.label).appendTo(followups).on('click', function() {
+                            state.activeActionId = action.id;
+                            renderAgentDetail();
+                            Object.keys(item.params || {}).forEach(function(name) {
+                                var input = $('#agentActionForm [name]').filter(function() { return this.name === name; });
+                                var value = String(item.params[name]);
+                                if (input.is('select') && !input.find('option').filter(function() { return this.value === value; }).length) {
+                                    input.append(new Option(value, value));
+                                }
+                                input.val(value);
+                            });
+                            form.render();
+                        });
+                });
+                if (analysis.evidence) {
+                    var details = $('<details></details>').appendTo(shell);
+                    $('<summary></summary>').text('分析依据').appendTo(details);
+                    $('<pre></pre>').css({whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '320px', overflow: 'auto'})
+                        .text(JSON.stringify(analysis.evidence, null, 2)).appendTo(details);
+                }
                 return;
             }
 

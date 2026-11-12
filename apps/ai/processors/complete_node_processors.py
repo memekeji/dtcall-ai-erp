@@ -15,6 +15,7 @@ import hashlib
 import uuid
 
 from apps.ai.processors.base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from apps.ai.processors.condition_processor import SafeExpressionEvaluator
 from apps.ai.services.ai_analysis_service import AIAnalysisService
 
 logger = logging.getLogger(__name__)
@@ -600,12 +601,7 @@ class VariableAssignProcessor(BaseNodeProcessor):
             elif value_type == 'fixed':
                 value = source_value
             elif value_type == 'expression':
-                try:
-                    value = eval(
-                        expression, {
-                            'context': context, 'datetime': datetime})
-                except BaseException:
-                    value = None
+                value = SafeExpressionEvaluator.safe_eval_value(expression, context)
             elif value_type == 'context':
                 value = context.get(source_value)
 
@@ -851,7 +847,7 @@ class ToolCallProcessor(BaseNodeProcessor):
         try:
             if tool_name == 'calculator':
                 expression = params.get('expression', '0')
-                result = {'result': eval(expression)}
+                result = {'result': SafeExpressionEvaluator.safe_eval_value(expression, {})}
 
             elif tool_name == 'date_time':
                 format_str = params.get('format', '%Y-%m-%d %H:%M:%S')
@@ -982,12 +978,9 @@ class SwitchProcessor(BaseNodeProcessor):
                     break
             elif condition_type == 'expression':
                 expr_context = {var_name: value, 'context': context}
-                try:
-                    if eval(condition, expr_context):
-                        matched_case = case
-                        break
-                except BaseException:
-                    pass
+                if SafeExpressionEvaluator.safe_eval(condition, expr_context):
+                    matched_case = case
+                    break
 
         result = {
             'matched': matched_case is not None,

@@ -687,54 +687,9 @@
         },
         
         _getDefaultNodeConfig: function(nodeType) {
-            const configs = {
-                'start': { output_variables: [] },
-                'end': { input_variable: '' },
-                'data_input': { input_data: '', output_variable: 'input' },
-                'data_output': { input_variable: '', output_type: 'result' },
-                'ai_model': { model_id: '', prompt: '', output_variable: 'ai_result' },
-                'ai_generation': { model_id: '', content_type: 'text', output_variable: 'generated' },
-                'ai_classification': { model_id: '', categories: [], output_variable: 'category' },
-                'ai_extraction': { model_id: '', extraction_schema: {}, output_variable: 'extraction' },
-                'knowledge_retrieval': { knowledge_base_id: '', query_variable: '', top_k: 5 },
-                'intent_recognition': { input_variable: '', intents: [], output_intent: 'intent' },
-                'sentiment_analysis': { input_variable: '', output_variable: 'sentiment' },
-                'condition': { condition_variable: '', condition_type: 'if_else', expressions: [] },
-                'switch': { condition_variable: '', cases: [] },
-                'loop': { loop_type: 'for', iterable_variable: '', max_iterations: 100 },
-                'iterator': { iterable_variable: '', item_variable: 'item' },
-                'parallel': { tasks: [], max_concurrent: 3 },
-                'delay': { delay_seconds: 5 },
-                'wait': { wait_type: 'time', duration: 60 },
-                'api_call': { url: '', method: 'GET', headers: {}, body: '' },
-                'http_request': { url: '', method: 'GET', timeout: 30, output_variable: 'response' },
-                'webhook': { webhook_url: '', method: 'POST' },
-                'code_execution': { code: '', input_variables: [], output_variables: [] },
-                'code_block': { code: '', language: 'python' },
-                'tool_call': { tool_name: '', parameters: {} },
-                'database_query': { query: '', output_variable: 'query_result' },
-                'message_queue': { queue_name: '', action: 'send', message: '' },
-                'variable_aggregation': { source_variables: [], aggregation_type: 'object' },
-                'parameter_aggregator': { parameters: [], output_variable: 'aggregated' },
-                'variable_assign': { variable_name: '', value: '' },
-                'data_transformation': { transformation_type: 'map', mapping: {} },
-                'data_filter': { filter_conditions: [], output_variable: 'filtered' },
-                'data_aggregation': { group_by: [], aggregations: [] },
-                'data_format': { format_type: 'json', template: '' },
-                'text_processing': { operation: 'trim', text: '' },
-                'template': { template: '', variables: {} },
-                'file_operation': { operation: 'read', file_path: '', output_variable: 'file_content' },
-                'document_extractor': { file_variable: '', output_variable: 'content' },
-                'image_processing': { operation: 'resize', width: 0, height: 0 },
-                'audio_processing': { operation: 'transcribe', output_variable: 'transcript' },
-                'notification': { notification_type: 'toast', message: '' },
-                'scheduled_task': { cron_expression: '', action: '' },
-                'question_answer': { question: '', answer_variable: 'user_answer' },
-                'conversation_history': { max_messages: 10, output_variable: 'history' },
-                'workflow_trigger': { trigger_type: 'manual', workflow_id: '' }
-            };
-            
-            return configs[nodeType] || {};
+            if (nodeType === 'start') return {trigger_type: 'manual', input_config: {input_type: 'json', output_variable: 'input_data'}};
+            if (nodeType === 'end') return {result_type: 'success', output_data: {}, save_result: true};
+            return {};
         },
         
         _renderNode: function(node) {
@@ -761,7 +716,7 @@
             el.innerHTML = `
                 <div class="node-header" style="border-left: 3px solid ${typeConfig.color}">
                     <span class="node-icon">${typeConfig.icon}</span>
-                    <span class="node-name">${node.name}</span>
+                    <span class="node-name">${this._escape(node.name)}</span>
                     <div class="node-actions">
                         <button class="node-btn" data-action="config" title="配置">⚙</button>
                         <button class="node-btn" data-action="delete" title="删除">×</button>
@@ -933,8 +888,15 @@
                 const sourceNode = this.state.connectionStartNode;
                 const sourcePort = this.state.connectionStartPort;
                 
-                if (sourcePort !== portType) {
-                    this._addConnection(sourceNode, nodeId, sourcePort, portType);
+                if (sourcePort === 'out' && portType === 'in') {
+                    const node = this.state.nodes.get(sourceNode);
+                    if (['condition', 'switch', 'multi_condition'].includes(node.type)) {
+                        const choices = node.type === 'condition' ? ['true', 'false'] : (node.config.cases || node.config.conditions || []).map(item => item.value || item.branch_label);
+                        layer.prompt({title: '输出分支: ' + choices.join(' / '), value: choices[0] || 'default'}, (value, index) => {
+                            this._addConnection(sourceNode, nodeId, value, portType);
+                            layer.close(index);
+                        });
+                    } else this._addConnection(sourceNode, nodeId, sourcePort, portType);
                 }
             }
             
@@ -1150,431 +1112,71 @@
             });
         },
         
+        _escape: function(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
+        },
+
         _generateConfigForm: function(nodeType, config) {
-            let html = '';
-            
-            // 尝试从后端API获取节点配置Schema
             fetch(`/ai/workflow/nodes/${nodeType}/fields/`)
                 .then(response => response.json())
                 .then(data => {
-                    if (data.success && Object.keys(data.data || {}).length > 0) {
-                        this._renderSchemaForm(nodeType, config, data.data);
-                    } else {
-                        this._renderHardcodedForm(nodeType, config);
-                    }
+                    if (!data.success) throw new Error(data.error || '配置加载失败');
+                    this._renderSchemaForm(nodeType, config, data.data);
                 })
                 .catch(error => {
-                    console.warn('获取节点配置失败，使用默认表单:', error);
-                    this._renderHardcodedForm(nodeType, config);
+                    const container = document.getElementById('config-form-container');
+                    if (container) container.textContent = error.message;
+                    document.getElementById('save-config').disabled = true;
                 });
-            
-            // 立即返回加载中的状态
-            return `
-                <div class="form-group">
-                    <label>正在加载配置...</label>
-                    <div id="config-form-container" class="config-form-container">
-                        ${this._renderHardcodedForm(nodeType, config, true)}
-                    </div>
-                </div>
-            `;
+            return '<div id="config-form-container" aria-live="polite">加载配置中...</div>';
         },
-        
+
         _renderSchemaForm: function(nodeType, config, schema) {
             const container = document.getElementById('config-form-container');
             if (!container) return;
-            
-            let html = '';
-            
-            for (const [fieldName, fieldSchema] of Object.entries(schema)) {
-                const fieldId = `config-${fieldName}`;
-                const value = config[fieldName] !== undefined ? config[fieldName] : fieldSchema.default;
-                
-                let inputHtml = '';
-                const tooltip = fieldSchema.description ? `<span class="field-tooltip" title="${fieldSchema.description}">?</span>` : '';
-                const desc = fieldSchema.description ? `<div class="field-description">${fieldSchema.description}</div>` : '';
-                
-                switch (fieldSchema.type) {
-                    case 'select':
-                        const options = (fieldSchema.options || []).map(opt => 
-                            `<option value="${opt.value}" ${value === opt.value ? 'selected' : ''}>${opt.label}</option>`
-                        ).join('');
-                        inputHtml = `<select id="${fieldId}" name="${fieldName}" class="form-input">${options}</select>`;
-                        break;
-                        
-                    case 'number':
-                        const minAttr = fieldSchema.min_value !== undefined ? `min="${fieldSchema.min_value}"` : '';
-                        const maxAttr = fieldSchema.max_value !== undefined ? `max="${fieldSchema.max_value}"` : '';
-                        inputHtml = `<input type="number" id="${fieldId}" name="${fieldName}" class="form-input" ${minAttr} ${maxAttr} value="${value || ''}">`;
-                        break;
-                        
-                    case 'boolean':
-                        inputHtml = `<input type="checkbox" id="${fieldId}" name="${fieldName}" ${value ? 'checked' : ''}>`;
-                        break;
-                        
-                    case 'text':
-                    case 'string':
-                    default:
-                        inputHtml = `<input type="text" id="${fieldId}" name="${fieldName}" class="form-input" placeholder="${fieldSchema.placeholder || ''}" value="${value || ''}">`;
+            container.dataset.loaded = 'true';
+            container.innerHTML = '';
+            this.activeSchema = schema;
+            for (const [name, field] of Object.entries(schema)) {
+                const group = document.createElement('div');
+                group.className = 'form-group';
+                const label = document.createElement('label');
+                label.textContent = (field.label || name) + (field.required ? ' *' : '');
+                label.htmlFor = 'config-' + name;
+                const value = config[name] !== undefined ? config[name] : field.default;
+                let input;
+                if (field.options) {
+                    input = document.createElement('select');
+                    input.appendChild(new Option('请选择', ''));
+                    field.options.forEach(option => input.appendChild(new Option(option.label, option.value)));
+                    input.value = value == null ? '' : String(value);
+                } else if (['array', 'object'].includes(field.type) || field.multiline || ['text', 'code'].includes(field.type)) {
+                    input = document.createElement('textarea');
+                    input.rows = field.rows || 4;
+                    input.value = ['array', 'object'].includes(field.type) ? JSON.stringify(value == null ? (field.type === 'array' ? [] : {}) : value, null, 2) : (value == null ? '' : value);
+                } else {
+                    input = document.createElement('input');
+                    input.type = field.type === 'number' ? 'number' : field.type === 'boolean' ? 'checkbox' : 'text';
+                    if (input.type === 'checkbox') input.checked = !!value;
+                    else input.value = value == null ? '' : value;
+                    if (input.type === 'number') input.step = 'any';
+                    if (field.min !== undefined) input.min = field.min;
+                    if (field.max !== undefined) input.max = field.max;
                 }
-                
-                html += `
-                    <div class="form-group">
-                        <label for="${fieldId}">${fieldSchema.label || fieldName} ${tooltip}</label>
-                        ${inputHtml}
-                        ${desc}
-                    </div>
-                `;
-            }
-            
-            container.innerHTML = html || '<div class="form-group"><label>此节点无需额外配置</label></div>';
-        },
-        
-        _renderHardcodedForm: function(nodeType, config, returnOnly = false) {
-            let html = '';
-            
-            // 需要动态加载选项的节点类型
-            const dynamicOptionNodes = ['ai_model', 'ai_generation', 'ai_classification', 'ai_extraction', 
-                                       'knowledge_retrieval', 'intent_recognition', 'sentiment_analysis'];
-            
-            // 获取动态选项
-            if (dynamicOptionNodes.includes(nodeType)) {
-                html += '<div id="dynamic-options-loading" class="form-group"><label>正在加载选项...</label></div>';
-            }
-            
-            switch (nodeType) {
-                case 'ai_model':
-                    html += `
-                        <div class="form-group">
-                            <label>AI模型</label>
-                            <select id="config-model_id">
-                                <option value="">请选择模型...</option>
-                                <option value="gpt-3.5-turbo" ${config.model_id === 'gpt-3.5-turbo' ? 'selected' : ''}>GPT-3.5 Turbo</option>
-                                <option value="gpt-4" ${config.model_id === 'gpt-4' ? 'selected' : ''}>GPT-4</option>
-                                <option value="deepseek-chat" ${config.model_id === 'deepseek-chat' ? 'selected' : ''}>DeepSeek Chat</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>系统提示词</label>
-                            <textarea id="config-prompt" rows="4" placeholder="输入系统提示词，可以使用 {{变量名}} 引用变量">${config.prompt || ''}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'ai_result'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'ai_generation':
-                    html += `
-                        <div class="form-group">
-                            <label>模型</label>
-                            <select id="config-model_id">
-                                <option value="">请选择模型...</option>
-                                <option value="gpt-3.5-turbo" ${config.model_id === 'gpt-3.5-turbo' ? 'selected' : ''}>GPT-3.5 Turbo</option>
-                                <option value="gpt-4" ${config.model_id === 'gpt-4' ? 'selected' : ''}>GPT-4</option>
-                                <option value="deepseek-chat" ${config.model_id === 'deepseek-chat' ? 'selected' : ''}>DeepSeek Chat</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>提示词</label>
-                            <textarea id="config-prompt" rows="4" placeholder="输入提示词">${config.prompt || ''}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'result'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'ai_classification':
-                    html += `
-                        <div class="form-group">
-                            <label>模型</label>
-                            <select id="config-model_id">
-                                <option value="">请选择模型...</option>
-                                <option value="gpt-3.5-turbo">GPT-3.5 Turbo</option>
-                                <option value="gpt-4">GPT-4</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>分类类别</label>
-                            <textarea id="config-categories" rows="3" placeholder="每行一个类别">${config.categories ? config.categories.join('\n') : ''}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'category'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'ai_extraction':
-                    html += `
-                        <div class="form-group">
-                            <label>模型</label>
-                            <select id="config-model_id">
-                                <option value="">请选择模型...</option>
-                                <option value="gpt-3.5-turbo">GPT-3.5 Turbo</option>
-                                <option value="gpt-4">GPT-4</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>提取Schema</label>
-                            <textarea id="config-extraction_schema" rows="4" placeholder='{"name": "姓名", "age": "年龄"}'>${JSON.stringify(config.extraction_schema || {}, null, 2)}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'extraction'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'knowledge_retrieval':
-                    html += `
-                        <div class="form-group">
-                            <label>知识库</label>
-                            <select id="config-knowledge_base_id">
-                                <option value="">请选择知识库...</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>查询变量</label>
-                            <input type="text" id="config-query_variable" value="${config.query_variable || ''}" placeholder="输入查询内容的变量名" />
-                        </div>
-                        <div class="form-group">
-                            <label>返回数量</label>
-                            <input type="number" id="config-top_k" value="${config.top_k || 5}" min="1" max="20" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'api_call':
-                case 'http_request':
-                    html += `
-                        <div class="form-group">
-                            <label>API地址</label>
-                            <input type="text" id="config-url" value="${config.url || ''}" placeholder="https://api.example.com/endpoint" />
-                        </div>
-                        <div class="form-group">
-                            <label>请求方法</label>
-                            <select id="config-method">
-                                <option value="GET" ${config.method === 'GET' ? 'selected' : ''}>GET</option>
-                                <option value="POST" ${config.method === 'POST' ? 'selected' : ''}>POST</option>
-                                <option value="PUT" ${config.method === 'PUT' ? 'selected' : ''}>PUT</option>
-                                <option value="DELETE" ${config.method === 'DELETE' ? 'selected' : ''}>DELETE</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Content-Type</label>
-                            <select id="config-content_type">
-                                <option value="application/json" ${config.content_type === 'application/json' ? 'selected' : ''}>application/json</option>
-                                <option value="application/x-www-form-urlencoded" ${config.content_type === 'application/x-www-form-urlencoded' ? 'selected' : ''}>application/x-www-form-urlencoded</option>
-                                <option value="multipart/form-data" ${config.content_type === 'multipart/form-data' ? 'selected' : ''}>multipart/form-data</option>
-                                <option value="text/plain" ${config.content_type === 'text/plain' ? 'selected' : ''}>text/plain</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>请求体 (JSON)</label>
-                            <textarea id="config-body" rows="4" placeholder='{"key": "value"}'>${config.body || ''}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'response'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'condition':
-                    html += `
-                        <div class="form-group">
-                            <label>条件变量</label>
-                            <input type="text" id="config-condition_variable" value="${config.condition_variable || ''}" placeholder="输入条件判断的变量名" />
-                        </div>
-                        <div class="form-group">
-                            <label>条件类型</label>
-                            <select id="config-condition_type">
-                                <option value="if_else" ${config.condition_type === 'if_else' ? 'selected' : ''}>如果...否则...</option>
-                                <option value="switch" ${config.condition_type === 'switch' ? 'selected' : ''}>多条件分支</option>
-                            </select>
-                        </div>
-                    `;
-                    
-                    if (config.condition_type === 'switch') {
-                        html += `
-                            <div class="form-group">
-                                <label>分支配置</label>
-                                <textarea id="config-cases" rows="4" placeholder='[{"value": "A", "output": "result_a"}, {"value": "B", "output": "result_b"}]'>${JSON.stringify(config.cases || [], null, 2)}</textarea>
-                            </div>
-                        `;
-                    }
-                    break;
-                    
-                case 'multi_condition':
-                    html += `
-                        <div class="form-group">
-                            <label>条件表达式</label>
-                            <textarea id="config-expressions" rows="4" placeholder='[{"expression": "{{value}} > 10", "output": "result_a"}]'>${JSON.stringify(config.expressions || [], null, 2)}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>默认输出</label>
-                            <input type="text" id="config-default_output" value="${config.default_output || ''}" placeholder="默认输出值" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'data_input':
-                    html += `
-                        <div class="form-group">
-                            <label>输入数据</label>
-                            <textarea id="config-input_data" rows="3" placeholder="输入数据内容">${config.input_data || ''}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'input'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'data_output':
-                    html += `
-                        <div class="form-group">
-                            <label>输入变量</label>
-                            <input type="text" id="config-input_variable" value="${config.input_variable || ''}" placeholder="输入变量名" />
-                        </div>
-                        <div class="form-group">
-                            <label>输出类型</label>
-                            <select id="config-output_type">
-                                <option value="result" ${config.output_type === 'result' ? 'selected' : ''}>结果</option>
-                                <option value="json" ${config.output_type === 'json' ? 'selected' : ''}>JSON</option>
-                            </select>
-                        </div>
-                    `;
-                    break;
-                    
-                case 'database_query':
-                    html += `
-                        <div class="form-group">
-                            <label>SQL查询</label>
-                            <textarea id="config-query" rows="4" placeholder="SELECT * FROM table">${config.query || ''}</textarea>
-                        </div>
-                        <div class="form-group">
-                            <label>数据源</label>
-                            <select id="config-datasource_id">
-                                <option value="">默认数据源</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>输出变量名</label>
-                            <input type="text" id="config-output_variable" value="${config.output_variable || 'query_result'}" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'delay':
-                    html += `
-                        <div class="form-group">
-                            <label>延迟秒数</label>
-                            <input type="number" id="config-delay_seconds" value="${config.delay_seconds || 5}" min="1" />
-                        </div>
-                    `;
-                    break;
-                    
-                case 'notification':
-                    html += `
-                        <div class="form-group">
-                            <label>通知类型</label>
-                            <select id="config-notification_type">
-                                <option value="toast" ${config.notification_type === 'toast' ? 'selected' : ''}>Toast提示</option>
-                                <option value="email" ${config.notification_type === 'email' ? 'selected' : ''}>邮件</option>
-                                <option value="sms" ${config.notification_type === 'sms' ? 'selected' : ''}>短信</option>
-                                <option value="webhook" ${config.notification_type === 'webhook' ? 'selected' : ''}>Webhook</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>通知内容</label>
-                            <textarea id="config-message" rows="3">${config.message || ''}</textarea>
-                        </div>
-                    `;
-                    break;
-                    
-                case 'workflow_trigger':
-                    html += `
-                        <div class="form-group">
-                            <label>触发类型</label>
-                            <select id="config-trigger_type">
-                                <option value="manual" ${config.trigger_type === 'manual' ? 'selected' : ''}>手动触发</option>
-                                <option value="webhook" ${config.trigger_type === 'webhook' ? 'selected' : ''}>Webhook触发</option>
-                                <option value="schedule" ${config.trigger_type === 'schedule' ? 'selected' : ''}>定时触发</option>
-                                <option value="event" ${config.trigger_type === 'event' ? 'selected' : ''}>事件触发</option>
-                            </select>
-                        </div>
-                    `;
-                    break;
-                    
-                default:
-                    html += `
-                        <div class="form-group">
-                            <label>此节点暂无额外配置</label>
-                            <p class="config-hint">节点类型: ${nodeType}</p>
-                        </div>
-                    `;
-            }
-            
-            if (returnOnly) {
-                return html;
-            }
-            
-            const container = document.getElementById('config-form-container');
-            if (container) {
-                container.innerHTML = html;
-                
-                // 动态加载选项
-                if (dynamicOptionNodes.includes(nodeType)) {
-                    this._loadDynamicOptions(nodeType);
+                input.id = 'config-' + name;
+                input.name = name;
+                input.classList.add('form-input');
+                input.placeholder = field.placeholder || '';
+                input.required = !!field.required;
+                group.append(label, input);
+                if (field.description) {
+                    const description = document.createElement('div');
+                    description.className = 'field-description';
+                    description.textContent = field.description;
+                    group.appendChild(description);
                 }
+                container.appendChild(group);
             }
-            
-            return html;
-        },
-        
-        _loadDynamicOptions: function(nodeType) {
-            const self = this;
-            
-            // 获取动态选项
-            fetch(`/ai/workflow/nodes/${nodeType}/options/`)
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success && data.options) {
-                        for (const [fieldName, options] of Object.entries(data.options)) {
-                            const select = document.getElementById(`config-${fieldName}`);
-                            if (select && options.length > 0) {
-                                // 保留第一个空选项
-                                const firstOption = select.options[0];
-                                select.innerHTML = '';
-                                select.appendChild(firstOption);
-                                
-                                // 添加动态选项
-                                options.forEach(opt => {
-                                    const option = document.createElement('option');
-                                    option.value = opt.value;
-                                    option.textContent = opt.label || opt.value;
-                                    
-                                    // 添加provider或knowledge_type属性
-                                    if (opt.provider) {
-                                        option.setAttribute('data-provider', opt.provider);
-                                    }
-                                    if (opt.knowledge_type) {
-                                        option.setAttribute('data-knowledge-type', opt.knowledge_type);
-                                    }
-                                    
-                                    select.appendChild(option);
-                                });
-                            }
-                        }
-                    }
-                })
-                .catch(error => {
-                    console.warn('加载动态选项失败:', error);
-                });
         },
         
         _saveNodeConfig: function(nodeId) {
@@ -1586,30 +1188,23 @@
                 node.name = nameInput.value;
             }
             
-            const configFields = [
-                'model_id', 'prompt', 'output_variable', 'knowledge_base_id', 
-                'query_variable', 'top_k', 'url', 'method', 'body', 'condition_variable', 
-                'condition_type', 'input_variable', 'input_data', 'output_type',
-                'delay_seconds', 'notification_type', 'message', 'trigger_type',
-                'categories', 'extraction_schema', 'query', 'delay_seconds'
-            ];
-            
-            configFields.forEach(field => {
-                const input = document.getElementById(`config-${field}`);
-                if (input) {
-                    let value;
-                    if (input.type === 'number') {
-                        value = parseInt(input.value);
-                    } else if (input.type === 'checkbox') {
-                        value = input.checked;
-                    } else if (field === 'categories') {
-                        value = input.value.split('\n').filter(v => v.trim());
-                    } else {
-                        value = input.value;
-                    }
-                    node.config[field] = value;
+            const container = document.getElementById('config-form-container');
+            if (!container || !container.dataset.loaded) return;
+            const config = {};
+            try {
+                for (const [name, field] of Object.entries(this.activeSchema)) {
+                    const input = document.getElementById('config-' + name);
+                    if (!input.reportValidity()) return;
+                    if (!input.value && field.type !== 'boolean' && !field.required) continue;
+                    config[name] = ['array', 'object'].includes(field.type) ? JSON.parse(input.value) :
+                        field.type === 'number' ? Number(input.value) :
+                        field.type === 'boolean' ? input.checked : input.value;
                 }
-            });
+            } catch (error) {
+                layer.msg('配置 JSON 格式错误: ' + error.message, {icon: 2});
+                return;
+            }
+            node.config = config;
 
             const contentEl = document.getElementById(`content-${nodeId}`);
             if (contentEl) {
@@ -1794,14 +1389,25 @@
         
         _executeWorkflow: function() {
             const workflowData = this._exportWorkflow();
-            
+            if (this.state.modified) {
+                layer.msg('请先保存并发布当前设计', {icon: 2});
+                return;
+            }
+            layer.prompt({title: '运行输入（JSON 对象）', formType: 2, value: '{}'}, (value, index) => {
+            let input;
+            try {
+                input = JSON.parse(value);
+                if (!input || Array.isArray(input) || typeof input !== 'object') throw new Error('请输入 JSON 对象');
+            } catch (error) { layer.msg(error.message, {icon: 2}); return; }
+            layer.close(index);
+            const loading = layer.load(1);
             fetch(`/ai/workflow/${workflowData.id}/enhanced-execute/`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-CSRFToken': this._getCsrfToken()
                 },
-                body: JSON.stringify(workflowData)
+                body: JSON.stringify({input_data: input, mode: 'sync'})
             })
             .then(response => response.json())
             .then(data => {
@@ -1809,12 +1415,13 @@
                     layer.msg('工作流执行成功', { icon: 1, time: 3000 });
                     this._showExecutionResult(data);
                 } else {
-                    layer.msg('工作流执行失败: ' + data.message, { icon: 2, time: 3000 });
+                    layer.msg('工作流执行失败: ' + (data.error_message || data.message), { icon: 2, time: 3000 });
                 }
             })
             .catch(error => {
                 console.error('执行工作流失败:', error);
                 layer.msg('执行工作流失败', { icon: 2, time: 3000 });
+            }).finally(() => layer.close(loading));
             });
         },
         
@@ -1823,9 +1430,10 @@
             panel.innerHTML = `
                 <div class="execution-result">
                     <h4>执行结果</h4>
-                    <pre>${JSON.stringify(result.output_data, null, 2)}</pre>
+                    <pre></pre>
                 </div>
             `;
+            panel.querySelector('pre').textContent = JSON.stringify(result.output_data, null, 2);
         },
         
         _toggleDebugMode: function() {
@@ -1850,6 +1458,11 @@
             });
             
             data.connections.forEach(conn => {
+                conn.sourcePort = conn.sourcePort || conn.source_handle || 'out';
+                conn.targetPort = conn.targetPort || conn.target_handle || 'in';
+                if (conn.sourcePort === 'output') conn.sourcePort = 'out';
+                if (conn.targetPort === 'input') conn.targetPort = 'in';
+                conn.condition = (conn.config || {}).condition || conn.condition || '';
                 this.state.connections.set(conn.id, conn);
                 this._renderConnection(conn);
             });

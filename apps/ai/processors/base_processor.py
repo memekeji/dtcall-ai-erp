@@ -21,23 +21,10 @@ class BaseNodeProcessor(abc.ABC):
     def execute(self, config: Dict[str, Any],
                 context: Dict[str, Any]) -> Dict[str, Any]:
         """执行节点逻辑（默认实现，调用异步版本）"""
-        import asyncio
+        from asgiref.sync import async_to_sync
 
         if hasattr(self, 'execute_async'):
-            try:
-                loop = asyncio.get_event_loop()
-            except RuntimeError:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-
-            if loop.is_running():
-                # 如果已有事件循环，使用 create_task
-                future = asyncio.ensure_future(
-                    self.execute_async(config, context))
-                return future.result()
-            else:
-                return loop.run_until_complete(
-                    self.execute_async(config, context))
+            return async_to_sync(self.execute_async)(config, context)
 
         raise NotImplementedError("子类必须实现 execute 或 execute_async 方法")
 

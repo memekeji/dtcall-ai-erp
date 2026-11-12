@@ -9,193 +9,92 @@ from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
 
 
 class SafeExpressionEvaluator:
-    """安全表达式评估器"""
-
-    _allowed_ops = {
-        # 比较运算符
-        operator.eq: '==',
-        operator.ne: '!=',
-        operator.lt: '<',
-        operator.le: '<=',
-        operator.gt: '>',
-        operator.ge: '>=',
-        # 逻辑运算符
-        'and': lambda a, b: a and b,
-        'or': lambda a, b: a or b,
-        'not': lambda a: not a,
-        # 成员运算符
-        'in': lambda a, b: a in b,
-        'not in': lambda a, b: a not in b,
-        # 一元运算符
-        '+': operator.pos,
-        '-': operator.neg,
-    }
-
-    _allowed_funcs: Set[str] = set()
-
-    _allowed_names: Dict[str, Any] = {
-        'True': True,
-        'False': False,
-        'None': None,
-    }
-
-    _dangerous_patterns = [
-        r'import\s+',
-        r'from\s+.*\s+import',
-        r'exec\s*\(',
-        r'eval\s*\(',
-        r'compile\s*\(',
-        r'open\s*\(',
-        r'__',
-        r'class\s+',
-        r'def\s+',
-        r'global\s+',
-        r'nonlocal\s+',
-        r'breakpoint\s*\(',
-        r'help\s*\(',
-    ]
+    """仅解释白名单 AST 节点，不执行 Python 代码或调用对象方法。"""
 
     @classmethod
-    def is_safe_expression(cls, expression: str) -> bool:
-        """检查表达式是否安全"""
-        expr_lower = expression.lower()
-        for pattern in cls._dangerous_patterns:
-            if re.search(pattern, expr_lower):
-                return False
-        return True
+    def safe_eval(cls, expression, context=None):
+        return bool(cls.safe_eval_value(expression, context))
 
     @classmethod
-    def safe_eval(cls,
-                  expression: str,
-                  context: Dict[str,
-                                Any] = None) -> bool:
-        """安全地评估布尔表达式"""
-        if context is None:
-            context = {}
+    def safe_eval_value(cls, expression, context=None):
+        import ast
+        context = context or {}
+        expression = re.sub(r'\{\{\s*([\w]+)\s*\}\}', r'\1', expression)
+        comparisons = {
+            ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
+            ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+            ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,
+            ast.Is: operator.is_, ast.IsNot: operator.is_not,
+        }
+        arithmetic = {
+            ast.Add: operator.add,
+            ast.Sub: operator.sub,
+            ast.Mult: operator.mul,
+            ast.Div: operator.truediv,
+            ast.FloorDiv: operator.floordiv,
+            ast.Mod: operator.mod,
+            ast.Pow: operator.pow,
+        }
 
-        # 安全检查
-        if not cls.is_safe_expression(expression):
-            return False
-
-        # 预处理：替换变量
-        processed_expr = expression
-        for key, value in context.items():
-            placeholder = f'{{{{{key}}}}}'
-            processed_expr = processed_expr.replace(placeholder, str(value))
-
-        # 使用模式匹配进行安全评估
-        return cls._evaluate_safe(processed_expr, context)
-
-    @classmethod
-    def _evaluate_safe(cls, expression: str, context: Dict[str, Any]) -> bool:
-        """安全地评估表达式"""
-        try:
-            expr = expression.strip()
-
-            # 布尔值直接匹配
-            expr_lower = expr.lower()
-            if expr_lower in ('true', '1', 'yes', '是', '真'):
+        def evaluate(node):
+            if isinstance(node, ast.Constant):
+                return node.value
+            if isinstance(node, ast.Name):
+                if node.id.startswith('_') or node.id not in context:
+                    raise ValueError(f'条件变量不存在或不可访问: {node.id}')
+                return context[node.id]
+            if isinstance(node, (ast.List, ast.Tuple)):
+                return [evaluate(item) for item in node.elts]
+            if isinstance(node, ast.Subscript):
+                return evaluate(node.value)[evaluate(node.slice)]
+            if isinstance(node, ast.UnaryOp):
+                op = {ast.Not: operator.not_, ast.USub: operator.neg, ast.UAdd: operator.pos}.get(type(node.op))
+                if op:
+                    return op(evaluate(node.operand))
+            if isinstance(node, ast.BinOp):
+                op = arithmetic.get(type(node.op))
+                if not op:
+                    raise ValueError('不支持的算术运算')
+                left = evaluate(node.left)
+                right = evaluate(node.right)
+                if isinstance(node.op, ast.Pow) and abs(right) > 100:
+                    raise ValueError('幂运算指数过大')
+                return op(left, right)
+            if isinstance(node, ast.BoolOp):
+                for item in node.values:
+                    value = evaluate(item)
+                    if isinstance(node.op, ast.And) and not value:
+                        return False
+                    if isinstance(node.op, ast.Or) and value:
+                        return True
+                return isinstance(node.op, ast.And)
+            if isinstance(node, ast.Compare):
+                left = evaluate(node.left)
+                for op, right_node in zip(node.ops, node.comparators):
+                    right = evaluate(right_node)
+                    if type(op) not in comparisons:
+                        raise ValueError('不支持的比较运算')
+                    if not comparisons[type(op)](left, right):
+                        return False
+                    left = right
                 return True
-            if expr_lower in ('false', '0', 'no', '否', '假'):
-                return False
-
-            # 模式匹配评估
-            return cls._pattern_evaluation(expr, context)
-        except Exception:
-            return False
-
-    @classmethod
-    def _pattern_evaluation(cls, expression: str,
-                            context: Dict[str, Any]) -> bool:
-        """使用模式匹配评估表达式"""
-        # 比较运算符模式
-        comparison_patterns = [
-            (r'(\w+)\s*>\s*(\w+)', lambda x,
-             y: cls._compare(x, y, context, operator.gt)),
-            (r'(\w+)\s*<\s*(\w+)', lambda x,
-             y: cls._compare(x, y, context, operator.lt)),
-            (r'(\w+)\s*>=\s*(\w+)', lambda x,
-             y: cls._compare(x, y, context, operator.ge)),
-            (r'(\w+)\s*<=\s*(\w+)', lambda x,
-             y: cls._compare(x, y, context, operator.le)),
-            (r'(\w+)\s*==\s*(\w+)', lambda x,
-             y: cls._compare(x, y, context, operator.eq)),
-            (r'(\w+)\s*!=\s*(\w+)', lambda x,
-             y: cls._compare(x, y, context, operator.ne)),
-        ]
-
-        for pattern, evaluator in comparison_patterns:
-            match = re.search(pattern, expression)
-            if match:
-                try:
-                    left = match.group(1)
-                    right = match.group(2)
-                    return evaluator(left, right)
-                except (ValueError, TypeError):
-                    continue
-
-        # 成员运算符模式
-        in_pattern = r'(\w+)\s+in\s+\[(.*?)\]'
-        in_match = re.search(in_pattern, expression)
-        if in_match:
-            try:
-                left = in_match.group(1)
-                right_items = [item.strip().strip("'\"")
-                               for item in in_match.group(2).split(',')]
-                left_val = cls._get_value(left, context)
-                return left_val in right_items
-            except Exception:
-                pass
-
-        # contains模式
-        contains_pattern = r'(\w+)\s+contains\s+(\w+)'
-        contains_match = re.search(contains_pattern, expression)
-        if contains_match:
-            try:
-                left = contains_match.group(1)
-                right = contains_match.group(2)
-                left_val = cls._get_value(left, context)
-                right_val = cls._get_value(right, context)
-                return str(right_val) in str(left_val)
-            except Exception:
-                pass
-
-        return False
-
-    @classmethod
-    def _compare(cls, left: str, right: str,
-                 context: Dict[str, Any], op) -> bool:
-        """比较两个值"""
-        left_val = cls._get_value(left, context)
-        right_val = cls._get_value(right, context)
-
-        # 尝试转换为数字
-        try:
-            left_val = float(left_val)
-            right_val = float(right_val)
-        except (ValueError, TypeError):
-            pass
+            raise ValueError('条件表达式包含不支持的操作')
 
         try:
-            return op(left_val, right_val)
-        except (TypeError, ValueError):
-            return False
+            if not isinstance(expression, str) or len(expression) > 4096:
+                raise ValueError('条件表达式无效或过长')
+            return evaluate(ast.parse(expression.strip(), mode='eval').body)
+        except (SyntaxError, TypeError, KeyError, IndexError, RecursionError) as exc:
+            raise ValueError('条件表达式无效: ' + str(exc)) from exc
 
     @classmethod
-    def _get_value(cls, name: str, context: Dict[str, Any]) -> Any:
-        """获取变量的值"""
-        # 尝试从上下文获取
-        if name in context:
-            return context[name]
-
-        # 尝试转换为布尔值
-        name_lower = name.lower()
-        if name_lower in ('true', 'yes', '是', '真', '1'):
-            return True
-        if name_lower in ('false', 'no', '否', '假', '0'):
+    def is_safe_expression(cls, expression):
+        import ast
+        try:
+            tree = ast.parse(expression, mode='eval')
+            return not any(isinstance(node, (ast.Call, ast.Attribute, ast.Lambda, ast.NamedExpr)) for node in ast.walk(tree))
+        except SyntaxError:
             return False
-
-        return name
 
 
 @NodeProcessorRegistry.register('condition')
@@ -268,12 +167,9 @@ class ConditionProcessor(BaseNodeProcessor):
 
         # 替换表达式中的变量
         expression = condition_expression
-        for key, value in context.items():
-            placeholder = f'{{{{{key}}}}}'
-            expression = expression.replace(placeholder, str(value))
 
         # 评估条件表达式
-        condition_result = self._evaluate_condition(expression, strict_mode)
+        condition_result = SafeExpressionEvaluator.safe_eval(expression, context)
 
         return {
             'condition_result': condition_result,
@@ -285,12 +181,7 @@ class ConditionProcessor(BaseNodeProcessor):
 
     def _evaluate_condition(self, expression: str, strict_mode: bool) -> bool:
         """评估条件表达式"""
-        try:
-            # 使用安全评估器替代eval
-            return SafeExpressionEvaluator.safe_eval(expression, {})
-        except Exception as e:
-            # 表达式评估失败，返回False
-            return False
+        return SafeExpressionEvaluator.safe_eval(expression, {})
 
 
 @NodeProcessorRegistry.register('multi_condition')
@@ -361,12 +252,9 @@ class MultiConditionProcessor(ConditionProcessor):
 
             # 替换表达式中的变量
             expression = condition_expression
-            for key, value in context.items():
-                placeholder = f'{{{{{key}}}}}'
-                expression = expression.replace(placeholder, str(value))
 
             # 评估条件
-            if self._evaluate_condition(expression, False):
+            if SafeExpressionEvaluator.safe_eval(expression, context):
                 selected_branch = branch_label
                 matched_condition = condition_expression
                 break

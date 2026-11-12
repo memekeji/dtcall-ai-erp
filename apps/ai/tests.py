@@ -13483,7 +13483,7 @@ class BusinessAIFeedbackTests(SimpleTestCase):
             self.assertEqual(get_business_ai_task_type(scenario), task_type)
 
 
-class EnterpriseAgentRegistryTests(SimpleTestCase):
+class EnterpriseAgentRegistryTests(TestCase):
     def test_registry_exposes_phase_one_enterprise_agents_with_mixed_execution_modes(self):
         try:
             from apps.ai.services.enterprise_agents import enterprise_agent_service
@@ -13534,7 +13534,7 @@ class EnterpriseAgentRegistryTests(SimpleTestCase):
         }.issubset(action_ids))
 
 
-class EnterpriseAgentExecutionServiceTests(SimpleTestCase):
+class EnterpriseAgentExecutionServiceTests(TestCase):
     def test_analysis_action_returns_business_result_payload(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
 
@@ -13792,83 +13792,71 @@ class EnterpriseAgentActionBuilderTests(SimpleTestCase):
         self.assertEqual(request.changes, {'status': '0', 'is_lock': '1'})
 
 
-class EnterpriseAgentAnalysisTests(SimpleTestCase):
-    def test_document_flow_analysis_returns_business_result(self):
+class EnterpriseAgentAnalysisTests(TestCase):
+    def setUp(self):
+        from apps.user.models import Admin
+        self.user = Admin.objects.create_superuser(username='agent-analysis', password='test-pass')
+        self.valid = {'summary': '依据当前记录分析', 'risk_level': 'low', 'risk_points': [],
+                      'suggestions': ['核对主数据后处理'], 'next_actions': []}
+
+    def test_all_summary_agents_read_real_queries_and_persist_model_result(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.ai.models import AITask
+        for handler in enterprise_agent_service.ANALYSIS_QUERIES:
+            with self.subTest(handler=handler), \
+                    patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value={'id': 'configured-model'}), \
+                    patch('apps.ai.utils.ai_client.AIClient.from_config') as factory:
+                factory.return_value.chat_completion.return_value = json.dumps(self.valid)
+                result = enterprise_agent_service._analyze(handler, 'general', self.user, {})
+                self.assertEqual(result['summary'], self.valid['summary'])
+                self.assertEqual(result['model_config_id'], 'configured-model')
+                self.assertIn('coverage', result['evidence'])
+                task = AITask.objects.get(pk=result['task_id'])
+                self.assertEqual(task.status, 'completed')
+                prompt = factory.return_value.chat_completion.call_args.kwargs['messages'][1]['content']
+                self.assertIn('evidence', json.loads(prompt))
 
-        user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
-        queryset = MagicMock()
-        queryset.order_by.return_value = queryset
-        queryset.count.return_value = 12
-        queryset.filter.side_effect = [
-            MagicMock(count=MagicMock(return_value=4)),
-            MagicMock(count=MagicMock(return_value=5)),
-            MagicMock(count=MagicMock(return_value=2)),
-        ]
-        queryset.__getitem__.return_value = [
-            SimpleNamespace(
-                title='关于客户回访安排的通知',
-                get_status_display=lambda: '审核中',
-                get_urgency_display=lambda: '紧急',
-            )
-        ]
-
-        with patch('apps.ai.services.enterprise_agents.Document.objects.select_related', return_value=queryset), \
-                patch('apps.ai.services.enterprise_agents.build_business_ai_result', side_effect=lambda raw_result, **kwargs: {'raw_result': raw_result, **kwargs}):
-            result = enterprise_agent_service._execute_document_flow_analysis(user, {})
-
-        self.assertIn('待审核/流转 4 份', result['raw_result']['summary'])
-        self.assertEqual(result['raw_result']['risk_level'], 'medium')
-        self.assertEqual(result['scenario'], 'general')
-
-    def test_disk_asset_analysis_returns_business_result(self):
+    def test_provider_error_records_failed_task_and_never_returns_fixed_analysis(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.ai.models import AITask
+        with patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value={'id': 'configured-model'}), \
+                patch('apps.ai.utils.ai_client.AIClient.from_config') as factory:
+            factory.return_value.chat_completion.side_effect = ValueError('模型服务拒绝请求')
+            with self.assertRaisesMessage(ValueError, '模型服务拒绝请求'):
+                enterprise_agent_service._execute_disk_asset_analysis(self.user, {})
+        task = AITask.objects.get(user=self.user)
+        self.assertEqual(task.status, 'failed')
+        self.assertIsNone(task.result)
 
-        user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
-        file_queryset = MagicMock()
-        file_queryset.count.return_value = 30
-        file_queryset.order_by.return_value.__getitem__.return_value = [
-            SimpleNamespace(name='客户报价单.pdf', get_full_path=lambda: '销售资料/客户报价单.pdf')
-        ]
-        folder_queryset = MagicMock()
-        folder_queryset.count.return_value = 8
-        share_queryset = MagicMock()
-        share_queryset.count.return_value = 6
-        share_queryset.filter.return_value.count.return_value = 2
-
-        with patch('apps.ai.services.enterprise_agents.DiskFile.objects.filter', return_value=file_queryset), \
-                patch('apps.ai.services.enterprise_agents.DiskFolder.objects.filter', return_value=folder_queryset), \
-                patch('apps.ai.services.enterprise_agents.DiskShare.objects.filter', return_value=share_queryset), \
-                patch('apps.ai.services.enterprise_agents.build_business_ai_result', side_effect=lambda raw_result, **kwargs: {'raw_result': raw_result, **kwargs}):
-            result = enterprise_agent_service._execute_disk_asset_analysis(user, {})
-
-        self.assertIn('有效分享 6 条', result['raw_result']['summary'])
-        self.assertEqual(result['raw_result']['risk_level'], 'medium')
-        self.assertEqual(result['scenario'], 'general')
-
-    def test_employee_masterdata_analysis_returns_business_result(self):
+    def test_malformed_model_response_fails_instead_of_using_plain_text(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.ai.models import AITask
+        with patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value={'id': 'configured-model'}), \
+                patch('apps.ai.utils.ai_client.AIClient.from_config') as factory:
+            factory.return_value.chat_completion.return_value = '看起来没有问题'
+            with self.assertRaises(ValueError):
+                enterprise_agent_service._execute_document_flow_analysis(self.user, {})
+        self.assertEqual(AITask.objects.get(user=self.user).status, 'failed')
 
-        user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
-        queryset = MagicMock()
-        queryset.count.return_value = 20
-        queryset.filter.side_effect = [
-            MagicMock(count=MagicMock(return_value=15)),
-            MagicMock(count=MagicMock(return_value=2)),
-            MagicMock(count=MagicMock(return_value=3)),
-            MagicMock(count=MagicMock(return_value=1)),
-        ]
-        queryset.order_by.return_value.__getitem__.return_value = [
-            SimpleNamespace(name='王敏', username='wangmin', position_name='')
-        ]
+    def test_missing_config_does_not_claim_success(self):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        with patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value=None):
+            with self.assertRaisesMessage(ValueError, '启用可用模型'):
+                enterprise_agent_service._execute_employee_masterdata_analysis(self.user, {})
 
-        with patch('apps.ai.services.enterprise_agents.Admin.objects.filter', return_value=queryset), \
-                patch('apps.ai.services.enterprise_agents.build_business_ai_result', side_effect=lambda raw_result, **kwargs: {'raw_result': raw_result, **kwargs}):
-            result = enterprise_agent_service._execute_employee_masterdata_analysis(user, {})
+    def test_analysis_requires_data_permissions(self):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.user.models import Admin
+        user = Admin.objects.create_user(username='agent-no-permission', password='test-pass')
+        with self.assertRaises(PermissionError):
+            enterprise_agent_service._execute_document_flow_analysis(user, {})
 
-        self.assertIn('在岗 15 人', result['raw_result']['summary'])
-        self.assertEqual(result['raw_result']['risk_level'], 'medium')
-        self.assertEqual(result['scenario'], 'general')
+    def test_action_params_rejected_before_business_execution(self):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        with self.assertRaisesMessage(ValueError, '不能为空'):
+            enterprise_agent_service.execute(self.user, 'customer_followup_agent', 'create_followup_task', {})
+        with self.assertRaisesMessage(ValueError, '未知动作参数'):
+            enterprise_agent_service.execute(self.user, 'customer_followup_agent', 'create_followup_task', {'title': '任务', 'unsafe': 'value'})
 
 
 class AgentCenterApiViewTests(SimpleTestCase):

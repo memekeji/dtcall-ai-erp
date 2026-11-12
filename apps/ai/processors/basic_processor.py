@@ -261,6 +261,12 @@ class StartProcessor(BaseNodeProcessor):
         input_type = input_config.get('input_type', 'text')
         output_var = input_config.get('output_variable', 'input_data')
 
+        if trigger_type in {'manual', 'api'}:
+            from copy import deepcopy
+            data = deepcopy({key: value for key, value in context.items() if not key.startswith('_')})
+            context[output_var] = data
+            return {output_var: data, 'success': True}
+
         # 处理不同类型的输入
         input_data = {}
         if input_type == 'text':

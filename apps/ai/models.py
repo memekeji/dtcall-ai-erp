@@ -411,7 +411,7 @@ class AIWorkflowExecution(models.Model):
         blank=True,
         verbose_name='执行人')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
-    started_at = models.DateTimeField(auto_now=True, verbose_name='开始时间')
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name='开始时间')
     completed_at = models.DateTimeField(
         blank=True, null=True, verbose_name='完成时间')
     parent_execution = models.ForeignKey(
@@ -1347,6 +1347,7 @@ class WorkflowDataAccessConfig(models.Model):
 class AITask(models.Model):
     """AI任务记录"""
     TASK_TYPES = [
+        ('agent_analysis', '智能体业务分析'),
         ('customer_analysis', '客户智能分析'),
         ('meeting_minutes', '会议纪要生成'),
         ('project_risk', '项目风险评估'),

@@ -8,6 +8,8 @@ import logging
 from datetime import datetime, timedelta
 
 from django.views import View
+from django.contrib.auth.mixins import LoginRequiredMixin
+from asgiref.sync import async_to_sync
 from django.http import JsonResponse
 
 from apps.ai.models import AIWorkflow
@@ -27,7 +29,7 @@ from apps.ai.services.enhanced_model_service import model_service
 logger = logging.getLogger(__name__)
 
 
-class WorkflowEnhancedExecuteView(View):
+class WorkflowEnhancedExecuteView(LoginRequiredMixin, View):
     """增强型工作流执行API"""
 
     def post(self, request, pk):
@@ -41,14 +43,17 @@ class WorkflowEnhancedExecuteView(View):
                     'message': '只能执行已发布的工作流'
                 }, status=400)
 
-            execution_mode = request.POST.get('mode', 'sync')
-            timeout = int(request.POST.get('timeout', 300))
-
-            try:
-                input_data = json.loads(
-                    request.body) if request.content_type == 'application/json' else {}
-            except BaseException:
-                input_data = {}
+            data = json.loads(request.body) if request.content_type == 'application/json' else request.POST.dict()
+            if not isinstance(data, dict):
+                raise ValueError('请求必须为 JSON 对象')
+            execution_mode = data.get('mode', 'sync')
+            timeout = int(data.get('timeout', 300))
+            if not 1 <= timeout <= 3600:
+                raise ValueError('执行超时必须在 1 到 3600 秒之间')
+            input_data = data.get('input_data', {})
+            if isinstance(input_data, str):
+                input_data = json.loads(input_data)
+            mode = ExecutionMode(execution_mode)
 
             execution = workflow_engine.create_execution(
                 str(workflow.id),
@@ -56,22 +61,7 @@ class WorkflowEnhancedExecuteView(View):
                 input_data
             )
 
-            mode = ExecutionMode.SYNC
-            if execution_mode == 'async':
-                mode = ExecutionMode.ASYNC
-            elif execution_mode == 'parallel':
-                mode = ExecutionMode.PARALLEL
-
-            import asyncio
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                result = loop.run_until_complete(
-                    workflow_engine.execute_workflow(
-                        str(execution.id), mode, timeout)
-                )
-            finally:
-                loop.close()
+            result = async_to_sync(workflow_engine.execute_workflow)(str(execution.id), mode, timeout)
 
             audit_log_service.log_operation(
                 user_id=request.user.id,
@@ -88,18 +78,24 @@ class WorkflowEnhancedExecuteView(View):
 
             return JsonResponse(
                 {
-                    'status': 'success',
+                    'status': 'success' if result.status == 'completed' else 'error',
+                    'execution_status': result.status,
                     'execution_id': str(
                         result.id),
                     'output_data': result.output_data,
                     'error_message': result.error_message,
                     'execution_time': (
                         result.completed_at -
-                        result.started_at).total_seconds() if result.started_at and result.completed_at else None})
+                        result.started_at).total_seconds() if result.started_at and result.completed_at else None},
+                status=200 if result.status == 'completed' else 400)
 
         except AIWorkflow.DoesNotExist:
             return JsonResponse(
                 {'status': 'error', 'message': '工作流不存在'}, status=404)
+        except PermissionError as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc)}, status=403)
+        except (ValueError, TypeError) as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc)}, status=400)
         except Exception as e:
             logger.error(f"工作流执行失败: {e}", exc_info=True)
             return JsonResponse(

@@ -36,7 +36,10 @@ def register_all_processors():
 
 def get_processor_for_node_type(node_type: str):
     """根据节点类型获取对应的处理器"""
-    return NodeProcessorRegistry.get_processor(node_type)
+    aliases = {'tool_call': 'tool_calling', 'parameter_aggregator': 'parameter_aggregation',
+               'variable_assign': 'variable_assignment', 'scheduled_task': 'schedule',
+               'conversation_history': 'chat_history'}
+    return NodeProcessorRegistry.get_processor(aliases.get(node_type, node_type))
 
 
 def get_all_node_types():
@@ -56,7 +59,10 @@ def validate_node_config(node_type: str, config: dict) -> dict:
     """验证节点配置"""
     processor = get_processor_for_node_type(node_type)
     if processor:
-        return processor.validate_config(config)
+        if not isinstance(config, dict):
+            return {'valid': False, 'errors': ['节点配置必须为 JSON 对象']}
+        errors = processor.validate_config(config)
+        return {'valid': not errors, 'errors': errors}
     return {'valid': False, 'errors': ['不支持的节点类型']}
 
 

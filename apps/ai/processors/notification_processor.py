@@ -8,6 +8,7 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from .condition_processor import SafeExpressionEvaluator
 
 logger = logging.getLogger(__name__)
 
@@ -493,12 +494,13 @@ class DelayProcessor(BaseNodeProcessor):
         # 替换表达式中的变量
         expression = self._replace_variables(expression, context)
 
-        try:
-            # 简单的表达式计算（注意安全限制）
-            # 这里可以集成更安全的表达式计算库
-            return int(eval(expression))
-        except BaseException:
-            return 0
+        value = SafeExpressionEvaluator.safe_eval_value(expression, context)
+        if isinstance(value, bool):
+            raise ValueError('延迟表达式必须返回数字')
+        delay = int(value)
+        if delay < 0:
+            raise ValueError('延迟表达式不能为负数')
+        return delay
 
     def _calculate_delay_until_time(self, target_time_str: str) -> int:
         """计算到目标时间的延迟秒数"""

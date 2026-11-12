@@ -9,6 +9,7 @@ from typing import Dict, Any
 import asyncio
 
 from apps.ai.processors.base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from apps.ai.processors.condition_processor import SafeExpressionEvaluator
 from apps.ai.services.ai_analysis_service import AIAnalysisService
 
 logger = logging.getLogger(__name__)
@@ -537,20 +538,14 @@ class LoopProcessor(BaseNodeProcessor):
 
             elif loop_type == 'while':
                 while iteration < max_iterations:
-                    try:
-                        should_continue = eval(
-                            condition, {}, context) if condition else True
-                        if not should_continue:
-                            break
-
-                        context[loop_variable] = iteration
-                        context[f'{loop_variable}_index'] = iteration
-                        loop_results.append(context.copy())
-                        iteration += 1
-
-                    except Exception as e:
-                        logger.warning(f"循环条件评估失败: {e}")
+                    should_continue = SafeExpressionEvaluator.safe_eval(condition, context) if condition else True
+                    if not should_continue:
                         break
+
+                    context[loop_variable] = iteration
+                    context[f'{loop_variable}_index'] = iteration
+                    loop_results.append(context.copy())
+                    iteration += 1
 
             elif loop_type == 'foreach':
                 source_data = context.get(loop_source, [])

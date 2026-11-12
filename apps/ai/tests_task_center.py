@@ -4,10 +4,93 @@ from unittest.mock import patch
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
-from apps.ai.models import AITask, AIWorkflow, AIWorkflowExecution
+from apps.ai.models import AITask, AIWorkflow, AIWorkflowExecution, WorkflowNode, WorkflowConnection
 from apps.ai.services.task_center_service import TaskCenterError, task_center_service
 from apps.ai.services.workflow_service import WorkflowService
 from apps.user.models import Admin
+
+
+class WorkflowRuntimeRegressionTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_superuser(username='runtime-admin', password='test-pass')
+        self.service = WorkflowService()
+        self.workflow = self.service.create_workflow(name='执行回归', owner=self.user)
+        self.workflow.status = 'published'
+        self.workflow.save()
+
+    def test_default_workflow_preserves_real_input_and_terminal_status(self):
+        execution = self.service.execute_workflow(self.workflow.pk, self.user, {'amount': 0, 'approved': False})
+        self.assertEqual(execution.status, 'completed', execution.error_message)
+        self.assertEqual(execution.output_data['input_data'], {'amount': 0, 'approved': False})
+        self.assertEqual(execution.node_executions.filter(status='completed').count(), 2)
+        self.assertNotIn('_execution_user_id', str(execution.output_data))
+
+    def test_raw_database_input_rejects_non_select_sql(self):
+        from apps.ai.processors.data_processor import DataInputProcessor
+
+        processor = DataInputProcessor('data_input')
+        with self.assertRaisesMessage(PermissionError, '仅允许单条 SELECT 查询'):
+            processor._read_database_data({'database_config': {'query': 'UPDATE customer_customer SET name = "x"'}})
+
+        with self.assertRaisesMessage(PermissionError, '仅允许单条 SELECT 查询'):
+            processor._read_database_data({'database_config': {'query': 'SELECT 1; SELECT 2'}})
+
+    def test_failed_processor_stops_downstream_without_retry(self):
+        with patch('apps.ai.processors.basic_processor.StartProcessor.execute', return_value={'success': False, 'error': '真实执行失败'}) as run:
+            execution = self.service.execute_workflow(self.workflow.pk, self.user, {})
+        self.assertEqual(execution.status, 'failed')
+        self.assertIn('真实执行失败', execution.error_message)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(execution.node_executions.count(), 1)
+        self.assertEqual(execution.node_executions.get().status, 'failed')
+
+    def test_cycle_rejected_before_execution(self):
+        start, end = list(self.workflow.nodes.order_by('position_x'))
+        WorkflowConnection.objects.create(workflow=self.workflow, source_node=end, target_node=start)
+        with self.assertRaisesMessage(Exception, '循环'):
+            self.service.execute_workflow(self.workflow.pk, self.user, {})
+        self.assertFalse(AIWorkflowExecution.objects.filter(workflow=self.workflow).exists())
+
+    def test_foreign_connection_rejected_atomically(self):
+        foreign = self.service.create_workflow(name='其他流程', owner=self.user).nodes.first()
+        nodes = [{'id': str(n.pk), 'type': n.node_type, 'config': n.config} for n in self.workflow.nodes.all()]
+        original = set(self.workflow.nodes.values_list('pk', flat=True))
+        with self.assertRaisesMessage(Exception, '连接'):
+            self.service.update_workflow_nodes(self.workflow.pk, nodes, [{'source': nodes[0]['id'], 'target': str(foreign.pk)}])
+        self.assertEqual(set(self.workflow.nodes.values_list('pk', flat=True)), original)
+        self.assertEqual(self.workflow.connections.count(), 1)
+
+    def test_condition_branches_and_join_execute_once(self):
+        start, end = list(self.workflow.nodes.order_by('position_x'))
+        self.workflow.connections.all().delete()
+        condition = WorkflowNode.objects.create(workflow=self.workflow, node_type='condition', name='金额判断', config={'condition_type': 'if_else', 'condition_expression': 'amount >= 0 and approved == False'})
+        yes = WorkflowNode.objects.create(workflow=self.workflow, node_type='end', name='命中', config={'result_type': 'success'})
+        no = WorkflowNode.objects.create(workflow=self.workflow, node_type='end', name='未命中', config={'result_type': 'success'})
+        for source, target, port in [(start, condition, None), (condition, yes, 'true'), (condition, no, 'false'), (yes, end, None), (no, end, None)]:
+            WorkflowConnection.objects.create(workflow=self.workflow, source_node=source, target_node=target, source_handle=port)
+        for amount, expected, skipped in [(0, yes, no), (-1, no, yes)]:
+            execution = self.service.execute_workflow(self.workflow.pk, self.user, {'amount': amount, 'approved': False})
+            self.assertEqual(execution.status, 'completed', execution.error_message)
+            self.assertEqual(execution.node_executions.filter(node=end, status='completed').count(), 1)
+            self.assertEqual(execution.node_executions.get(node=expected).status, 'completed')
+            self.assertEqual(execution.node_executions.get(node=skipped).status, 'skipped')
+
+    def test_unknown_condition_variable_is_error(self):
+        from apps.ai.processors.condition_processor import SafeExpressionEvaluator
+        with self.assertRaises(ValueError):
+            SafeExpressionEvaluator.safe_eval('missing > 2', {})
+        with self.assertRaises(ValueError):
+            SafeExpressionEvaluator.safe_eval('__import__("os")', {})
+
+    def test_config_validation_returns_consistent_contract(self):
+        from apps.ai.processors import validate_node_config
+        self.assertEqual(validate_node_config('start', {'trigger_type': 'manual', 'input_config': {}}), {'valid': True, 'errors': []})
+        self.assertFalse(validate_node_config('start', {})['valid'])
+
+    def test_private_workflow_denies_other_user(self):
+        other = Admin.objects.create_user(username='runtime-other', password='test-pass')
+        with self.assertRaises(PermissionError):
+            self.service.execute_workflow(self.workflow.pk, other, {})
 
 
 class TaskCenterServiceTests(TestCase):
@@ -128,17 +211,19 @@ class TaskCenterServiceTests(TestCase):
         self.assertIsNotNone(cancelled.completed_at)
 
     def test_workflow_executor_stops_before_next_node_when_cancel_requested(self):
+        from asgiref.sync import async_to_sync
+        from apps.ai.services.enhanced_workflow_engine import workflow_engine
+        workflow = WorkflowService().create_workflow(name='取消执行', owner=self.owner)
+        workflow.status = 'published'
+        workflow.save()
         execution = AIWorkflowExecution.objects.create(
-            workflow=self.workflow,
+            workflow=workflow,
             created_by=self.owner,
-            status='running',
+            status='pending',
             cancel_requested=True,
         )
-        node = type('Node', (), {'id': uuid.uuid4()})()
-        service = WorkflowService()
-
-        with patch.object(service, '_execute_node') as execute_node:
-            service._execute_node_recursive(node, execution, {}, {}, {})
+        with patch.object(workflow_engine, '_execute_node') as execute_node:
+            async_to_sync(workflow_engine.execute_workflow)(str(execution.pk))
 
         execute_node.assert_not_called()
         execution.refresh_from_db()

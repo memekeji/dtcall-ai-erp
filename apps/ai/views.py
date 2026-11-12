@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, get_object_or_404
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView, DetailView, TemplateView, View
 from django.urls import reverse_lazy
@@ -439,7 +440,26 @@ class ListAvailableAIProvidersView(
 
 
 # AI工作流视图
+class WorkflowAccessMixin:
+    workflow_permission = 'view'
+
+    def get_queryset(self):
+        from .models import WorkflowPermission
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_superuser:
+            return queryset
+        from .services.workflow_permission_security import permission_service
+        roles = [role for role, permissions in permission_service.role_permissions.items() if self.workflow_permission in permissions]
+        shared = WorkflowPermission.objects.filter(user_id=user.pk, is_active=True, role__in=roles).values('workflow_id')
+        visible = Q(owner=user) | Q(created_by=user) | Q(pk__in=shared)
+        if self.workflow_permission == 'view':
+            visible |= Q(is_public=True)
+        return queryset.filter(visible)
+
+
 class AIWorkflowListView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         ListView):
@@ -450,7 +470,7 @@ class AIWorkflowListView(
     paginate_by = 10
 
     def get_queryset(self):
-        return AIWorkflow.objects.select_related(
+        return super().get_queryset().select_related(
             'owner', 'created_by').order_by('-created_at')
 
     def get(self, request, *args, **kwargs):
@@ -496,14 +516,15 @@ class AIWorkflowCreateView(
     success_url = reverse_lazy('ai:workflow_list')
 
     def form_valid(self, form):
-        form.instance.owner = self.request.user
-        form.instance.created_by = self.request.user
-        response = super().form_valid(form)
+        self.object = WorkflowService().create_workflow(
+            name=form.cleaned_data['name'], description=form.cleaned_data.get('description', ''),
+            owner=self.request.user, workflow_data={'is_public': form.cleaned_data.get('is_public', False)})
         messages.success(self.request, 'AI工作流创建成功')
-        return response
+        return redirect(self.get_success_url())
 
 
 class AIWorkflowUpdateView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         UpdateView):
@@ -511,6 +532,7 @@ class AIWorkflowUpdateView(
     form_class = AIWorkflowForm
     template_name = 'ai/workflow_form.html'
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'edit'
     success_url = reverse_lazy('ai:workflow_list')
 
     def form_valid(self, form):
@@ -543,6 +565,8 @@ class AIWorkflowUpdateView(
                     'status': 'error',
                     'message': '无效的JSON数据'
                 }, status=400)
+            except (ValueError, ValidationError) as exc:
+                return JsonResponse({'status': 'error', 'message': str(exc)}, status=400)
             except Exception as e:
                 logger.error(f'保存工作流失败: {e}', exc_info=True)
                 return JsonResponse({
@@ -554,11 +578,13 @@ class AIWorkflowUpdateView(
 
 
 class AIWorkflowDeleteView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DeleteView):
     model = AIWorkflow
     permission_required = 'ai.delete_aiworkflow'
+    workflow_permission = 'delete'
 
     def delete(self, request, *args, **kwargs):
         workflow = self.get_object()
@@ -582,12 +608,14 @@ class AIWorkflowDeleteView(
 
 
 class AIWorkflowDesignerView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DetailView):
     model = AIWorkflow
     template_name = 'ai/workflow_designer.html'
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'edit'
     context_object_name = 'workflow'
 
     def get_context_data(self, **kwargs):
@@ -598,21 +626,22 @@ class AIWorkflowDesignerView(
 
 
 class AIWorkflowPublishView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         UpdateView):
     model = AIWorkflow
     fields = ['status']
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'edit'
 
     def post(self, request, *args, **kwargs):
         workflow = self.get_object()
-
-        if workflow.status == 'published':
-            return JsonResponse({
-                'status': 'error',
-                'message': '工作流已经发布过了'
-            })
+        from .services.enhanced_workflow_engine import workflow_engine
+        try:
+            workflow_engine.validate_workflow(workflow)
+        except ValueError as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc)}, status=400)
 
         workflow.status = 'published'
         workflow.save()
@@ -624,6 +653,7 @@ class AIWorkflowPublishView(
 
 
 class AIWorkflowDetailView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DetailView):
@@ -639,7 +669,7 @@ class AIWorkflowDetailView(
         return context
 
 
-class AIWorkflowJsonDetailView(LoginRequiredMixin, DetailView):
+class AIWorkflowJsonDetailView(LoginRequiredMixin, WorkflowAccessMixin, DetailView):
     """工作流JSON详情API，用于工作流设计器数据加载"""
     model = AIWorkflow
 
@@ -714,11 +744,13 @@ class AIWorkflowJsonDetailView(LoginRequiredMixin, DetailView):
 
 
 class AIWorkflowExecuteView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DetailView):
     model = AIWorkflow
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'execute'
 
     def post(self, request, *args, **kwargs):
         import json
@@ -728,11 +760,8 @@ class AIWorkflowExecuteView(
         try:
             # 尝试从JSON body获取输入数据
             if request.content_type == 'application/json':
-                try:
-                    body_data = json.loads(request.body)
-                    input_data = body_data.get('input_data', {})
-                except json.JSONDecodeError:
-                    input_data = {}
+                body_data = json.loads(request.body)
+                input_data = body_data.get('input_data', {})
             else:
                 input_data = request.POST.dict()
 
@@ -743,15 +772,17 @@ class AIWorkflowExecuteView(
                 input_data=input_data
             )
             return JsonResponse({
-                'status': 'success',
+                'status': 'success' if execution.status == 'completed' else 'error',
                 'execution_id': str(execution.id),
-                'message': '工作流执行已启动'
-            })
+                'execution_status': execution.status,
+                'output_data': execution.output_data,
+                'message': execution.error_message or execution.get_status_display()
+            }, status=200 if execution.status == 'completed' else 400)
         except Exception as e:
             logger.error(f'执行工作流失败: {str(e)}')
             return JsonResponse({
                 'status': 'error',
-                'message': '工作流执行失败，请稍后重试'
+                'message': str(e)
             }, status=400)
 
 
@@ -2718,28 +2749,18 @@ class NodeConfigSchemaView(View):
             })
 
 
-class NodeConfigFieldsView(View):
+class NodeConfigFieldsView(LoginRequiredMixin, View):
     """
     获取节点配置字段详情（用于前端动态表单生成）
     """
 
     def get(self, request, node_type):
         """获取指定节点的配置字段详情"""
-        schema = get_node_config_schema(node_type)
-
-        # 如果未找到配置，尝试从处理器注册表获取
-        if not schema:
-            from .processors import get_processor_for_node_type
-            processor = get_processor_for_node_type(node_type)
-            if processor and hasattr(processor, 'config_schema'):
-                schema = processor.config_schema
-
-            # 如果还是没有找到配置，返回空对象而不是404
-            if not schema:
-                return JsonResponse({
-                    'success': False,
-                    'error': f'未找到节点类型: {node_type}'
-                }, status=404)
+        from .processors import get_processor_for_node_type
+        processor = get_processor_for_node_type(node_type)
+        if not processor:
+            return JsonResponse({'success': False, 'error': f'未找到节点类型: {node_type}'}, status=404)
+        schema = processor.config_schema
 
         return JsonResponse({
             'success': True,
