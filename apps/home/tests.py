@@ -199,10 +199,24 @@ class UserQuickMenuViewTests(TestCase):
         self.assertIn('grid-column: 2;', content)
         self.assertIn('grid-column: 3;', content)
         self.assertIn('id="quickMenuManageBtn"', content)
+        self.assertContains(response, 'id="menuSearchDialog"', count=1)
+        self.assertContains(response, 'id="menuSearchInput"', count=1)
+        self.assertContains(response, 'id="current-tab-refresh"', count=1)
         self.assertIn(
-            '/static/js/home.js?v=20260731-performance',
+            '/static/js/home.js?v=20261112-navigation',
             content,
         )
+
+    def test_embedded_main_page_does_not_render_shell_navigation(self):
+        user = self.create_user(username='embedded_user', is_superuser=True)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse('home:main'), {'embedded': '1'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'id="menuSearchDialog"')
+        self.assertNotContains(response, 'id="current-tab-refresh"')
+        self.assertNotContains(response, '/static/js/home.js?')
 
     def test_sidebar_menu_icon_does_not_require_a_matching_static_file(self):
         user = self.create_user(username='missing_icon_user', is_superuser=True)

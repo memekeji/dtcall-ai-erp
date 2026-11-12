@@ -745,7 +745,7 @@
             display: flex;
             align-items: center;
             min-height: 50px;
-            padding-right: 104px;
+            padding-right: 144px;
             background: #f4f7fb;
             border-bottom: 1px solid #e6eff9;
         }
@@ -825,6 +825,49 @@
             font-size: 18px;
             line-height: 1;
         }
+
+        .main-tab-nav-btn:focus-visible,
+        .menu-search-result:focus-visible {
+            outline: 2px solid #1677ff;
+            outline-offset: 2px;
+        }
+
+        #menuSearchTrigger { flex: 0 0 auto; margin-right: 10px; }
+        .menu-search-dialog {
+            width: 520px;
+            max-width: calc(100vw - 32px);
+            max-height: calc(100dvh - 48px);
+            padding: 16px;
+            box-sizing: border-box;
+            border: 0;
+            border-radius: 8px;
+            color: #1e293b;
+            background: #fff;
+            box-shadow: 0 16px 48px rgba(15, 23, 42, 0.22);
+        }
+        .menu-search-dialog::backdrop { background: rgba(15, 23, 42, 0.3); }
+        .menu-search-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+        .menu-search-header h2 { margin: 0; font-size: 16px; font-weight: 600; }
+        .menu-search-dialog .layui-input { width: 100%; border-radius: 4px; color: #1e293b; caret-color: #1677ff; }
+        .menu-search-dialog .layui-input::placeholder { color: #64748b; }
+        .menu-search-results { max-height: min(440px, calc(100dvh - 220px)); overflow-y: auto; margin-top: 12px; }
+        .menu-search-result {
+            display: block;
+            width: 100%;
+            padding: 10px 12px;
+            border: 0;
+            border-radius: 4px;
+            text-align: left;
+            color: #1e293b;
+            background: transparent;
+            cursor: pointer;
+            font: inherit;
+        }
+        .menu-search-result:hover { background: #eef7ff; }
+        .menu-search-result:active { background: #dbeafe; }
+        .menu-search-result span { display: block; overflow-wrap: anywhere; }
+        .menu-search-result small { display: block; margin-top: 4px; font-size: 12px; color: #52647a; overflow-wrap: anywhere; }
+        .menu-search-status { margin: 12px 0 0; color: #52647a; font-size: 12px; }
 
         .layui-tab-item {
             height: 100%;
@@ -911,7 +954,7 @@
             }
 
             .main-tab-header {
-                padding-right: 92px;
+                padding-right: 132px;
             }
 
             .main-tab-actions {
@@ -1010,7 +1053,7 @@
             }
 
             .main-tab-header {
-                padding-right: 84px;
+                padding-right: 122px;
             }
 
             .main-tab-actions {
@@ -1763,7 +1806,7 @@
     <script src="{% static 'layui/layui.js' %}"></script>
     <script src="{% static 'js/common.js' %}"></script>
     {% if not is_embedded %}
-    <script src="{% static 'js/home.js' %}?v=20260731-performance"></script>
+    <script src="{% static 'js/home.js' %}?v=20261112-navigation"></script>
     {% endif %}
 
     {% block content %}
@@ -1805,6 +1848,9 @@
             </div>
 
             <div class="user-menu-container">
+                <button type="button" class="main-tab-nav-btn" id="menuSearchTrigger" title="搜索菜单" aria-label="搜索菜单" aria-haspopup="dialog">
+                    <i class="layui-icon layui-icon-search" aria-hidden="true"></i>
+                </button>
                 <div class="message-bell" id="messageBell" onclick="openMessageCenter()" aria-label="打开消息中心" title="打开消息中心">
                     <i class="layui-icon layui-icon-notice"></i>
                     <span class="unread-badge" id="unreadBadge">0</span>
@@ -1881,6 +1927,9 @@
                 <div class="main-tab-header">
                     <ul class="layui-tab-title" id="main-tab-title"></ul>
                     <div class="main-tab-actions" aria-label="标签页导航">
+                        <button type="button" class="main-tab-nav-btn" id="current-tab-refresh" title="刷新当前页面" aria-label="刷新当前页面">
+                            <i class="layui-icon layui-icon-refresh" aria-hidden="true"></i>
+                        </button>
                         <button type="button" class="main-tab-nav-btn" id="current-tab-back" title="返回当前标签页上一页" aria-label="返回当前标签页上一页">
                             <i class="layui-icon layui-icon-left"></i>
                         </button>
@@ -1902,6 +1951,17 @@
             </div>
         </div>
     </div>
+    <dialog id="menuSearchDialog" class="menu-search-dialog" aria-labelledby="menuSearchTitle">
+        <div class="menu-search-header">
+            <h2 id="menuSearchTitle">搜索菜单</h2>
+            <button type="button" class="main-tab-nav-btn" id="menuSearchClose" aria-label="关闭菜单搜索" title="关闭">
+                <i class="layui-icon layui-icon-close" aria-hidden="true"></i>
+            </button>
+        </div>
+        <input type="search" class="layui-input" id="menuSearchInput" aria-label="菜单名称或所属模块" placeholder="菜单名称或所属模块" autocomplete="off">
+        <div id="menuSearchResults" class="menu-search-results"></div>
+        <p id="menuSearchStatus" class="menu-search-status" role="status"></p>
+    </dialog>
     {% endif %}
     {% if not is_embedded %}
     <div class="message-reminder-toast" id="messageReminderToast" onclick="openMessageCenter()">
