@@ -232,6 +232,9 @@
                         <span>⊞</span>
                     </button>
                     <span class="zoom-indicator">100%</span>
+                    <button class="canvas-btn canvas-fit-btn" data-action="zoom-fit" title="适配全部节点">
+                        <span>适配</span>
+                    </button>
                     <div class="canvas-divider"></div>
                     <button class="canvas-btn" data-action="undo" title="撤销 (Ctrl Z)" disabled>
                         <span>↶</span>
@@ -304,13 +307,16 @@
         _handleToolbarAction: function(action) {
             switch (action) {
                 case 'zoom-in':
-                    this._setZoom(this.state.scale * 1.2);
+                    this._zoomBy(1.2);
                     break;
                 case 'zoom-out':
-                    this._setZoom(this.state.scale / 1.2);
+                    this._zoomBy(1 / 1.2);
                     break;
                 case 'zoom-reset':
                     this._setZoom(1);
+                    break;
+                case 'zoom-fit':
+                    this._fitToContent();
                     break;
                 case 'undo':
                     this._undo();
@@ -356,25 +362,36 @@
                 const nodeType = e.dataTransfer.getData('nodeType');
                 if (nodeType && this.nodeTypes[nodeType]) {
                     const rect = canvasContainer.getBoundingClientRect();
-                    const scrollLeft = canvasContainer.scrollLeft || 0;
-                    const scrollTop = canvasContainer.scrollTop || 0;
-                    const x = (e.clientX - rect.left + scrollLeft - this.state.offsetX) / this.state.scale;
-                    const y = (e.clientY - rect.top + scrollTop - this.state.offsetY) / this.state.scale;
+                    const x = (e.clientX - rect.left - this.state.offsetX) / this.state.scale;
+                    const y = (e.clientY - rect.top - this.state.offsetY) / this.state.scale;
                     this._addNode(nodeType, x, y);
                 }
             });
             
             canvas.addEventListener('keydown', (e) => {
+                if (e.code === 'Space' && !e.repeat) {
+                    e.preventDefault();
+                    this.state.spacePressed = true;
+                    canvas.classList.add('space-pan-ready');
+                }
                 this._handleKeydown(e);
+            });
+
+            canvas.addEventListener('keyup', (e) => {
+                if (e.code === 'Space') {
+                    this.state.spacePressed = false;
+                    canvas.classList.remove('space-pan-ready');
+                }
             });
             
             canvasContainer.addEventListener('mousedown', (e) => {
+                canvas.focus();
                 if (e.target === canvasContainer || e.target.classList.contains('canvas-background')) {
-                    if (e.button === 0) {
-                        this._startSelectionBox(e);
-                    } else if (e.button === 1) {
+                    if (e.button === 1 || (e.button === 0 && this.state.spacePressed)) {
                         e.preventDefault();
                         this._startPan(e);
+                    } else if (e.button === 0) {
+                        this._startSelectionBox(e);
                     }
                 } else if (e.target === canvas || e.target.classList.contains('canvas-background')) {
                     this._clearSelection();
@@ -474,9 +491,6 @@
             if (!box) return;
             
             const canvasContainer = this.containers.canvas.querySelector('.canvas-container');
-            const scrollLeft = canvasContainer.scrollLeft || 0;
-            const scrollTop = canvasContainer.scrollTop || 0;
-            
             this.state.nodes.forEach((node, nodeId) => {
                 const nodeEl = this.containers.nodesLayer.querySelector(`[data-node-id="${nodeId}"]`);
                 if (nodeEl) {
@@ -485,8 +499,8 @@
                     const nodeRight = node.x + this.config.nodeWidth;
                     const nodeBottom = node.y + 80;
                     
-                    const boxLeft = (box.left - scrollLeft + this.state.offsetX) / this.state.scale;
-                    const boxTop = (box.top - scrollTop + this.state.offsetY) / this.state.scale;
+                    const boxLeft = (box.left - this.state.offsetX) / this.state.scale;
+                    const boxTop = (box.top - this.state.offsetY) / this.state.scale;
                     const boxRight = boxLeft + box.width / this.state.scale;
                     const boxBottom = boxTop + box.height / this.state.scale;
                     
@@ -526,10 +540,10 @@
                 }
             } else if (ctrl && key === '=') {
                 e.preventDefault();
-                this._setZoom(this.state.scale * 1.2);
+                this._zoomBy(1.2);
             } else if (ctrl && key === '-') {
                 e.preventDefault();
-                this._setZoom(this.state.scale / 1.2);
+                this._zoomBy(1 / 1.2);
             } else if (ctrl && key === '0') {
                 e.preventDefault();
                 this._setZoom(1);
@@ -549,20 +563,7 @@
                 this.state.offsetX = this.state.panOffsetX + deltaX;
                 this.state.offsetY = this.state.panOffsetY + deltaY;
                 
-                const transformStyle = `scale(${this.state.scale}) translate(${this.state.offsetX}px, ${this.state.offsetY}px)`;
-                
-                if (this.containers.nodesLayer) {
-                    this.containers.nodesLayer.style.transform = transformStyle;
-                }
-                
-                if (this.containers.connectionsLayer) {
-                    this.containers.connectionsLayer.style.transform = transformStyle;
-                }
-                
-                if (this.containers.tempLayer) {
-                    this.containers.tempLayer.style.transform = transformStyle;
-                }
-                
+                this._applyCanvasTransform();
                 this._updateMinimap();
                 return;
             }
@@ -576,11 +577,8 @@
                 const canvas = this.containers.canvas;
                 const canvasContainer = canvas.querySelector('.canvas-container');
                 const rect = canvasContainer.getBoundingClientRect();
-                const scrollLeft = canvasContainer.scrollLeft || 0;
-                const scrollTop = canvasContainer.scrollTop || 0;
-                
-                const x = (e.clientX - rect.left + scrollLeft - this.state.offsetX) / this.state.scale;
-                const y = (e.clientY - rect.top + scrollTop - this.state.offsetY) / this.state.scale;
+                const x = (e.clientX - rect.left - this.state.offsetX) / this.state.scale - (this.state.dragOffsetX || 0);
+                const y = (e.clientY - rect.top - this.state.offsetY) / this.state.scale - (this.state.dragOffsetY || 0);
                 
                 const snappedX = this.config.snapToGrid 
                     ? Math.round(x / this.config.gridSize) * this.config.gridSize 
@@ -643,7 +641,7 @@
         _handleWheel: function(e) {
             e.preventDefault();
             
-            const delta = e.deltaY > 0 ? 0.9 : 1.1;
+            const delta = Math.exp(-e.deltaY * 0.0015);
             const canvas = this.containers.canvas;
             const canvasContainer = canvas.querySelector('.canvas-container');
             const rect = canvasContainer.getBoundingClientRect();
@@ -651,16 +649,21 @@
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;
             
-            const scrollLeft = canvasContainer.scrollLeft || 0;
-            const scrollTop = canvasContainer.scrollTop || 0;
-            
             const newScale = Math.max(0.1, Math.min(3, this.state.scale * delta));
-            
-            const scaleRatio = newScale / this.state.scale;
-            
-            this.state.offsetX = mouseX - (mouseX - this.state.offsetX - scrollLeft) * scaleRatio - scrollLeft;
-            this.state.offsetY = mouseY - (mouseY - this.state.offsetY - scrollTop) * scaleRatio - scrollTop;
-            
+            this._zoomAt(newScale, mouseX, mouseY);
+        },
+
+        _zoomBy: function(factor) {
+            const viewport = this.containers.canvas.querySelector('.canvas-container');
+            this._zoomAt(this.state.scale * factor, viewport.clientWidth / 2, viewport.clientHeight / 2);
+        },
+
+        _zoomAt: function(scale, x, y) {
+            const newScale = Math.max(0.1, Math.min(3, scale));
+            const worldX = (x - this.state.offsetX) / this.state.scale;
+            const worldY = (y - this.state.offsetY) / this.state.scale;
+            this.state.offsetX = x - worldX * newScale;
+            this.state.offsetY = y - worldY * newScale;
             this._setZoom(newScale);
         },
         
@@ -710,6 +713,7 @@
             el.className = 'workflow-node';
             el.dataset.nodeId = node.id;
             el.dataset.nodeType = nodeType;
+            el.style.width = this.config.nodeWidth + 'px';
             el.style.left = node.x + 'px';
             el.style.top = node.y + 'px';
             
@@ -726,8 +730,10 @@
                     ${this._getNodeContentPreview(node)}
                 </div>
                 <div class="node-status" id="status-${node.id}"></div>
-                <div class="node-ports">
+                <div class="node-ports in-ports">
                     <div class="port in-port" data-port="in" data-node="${node.id}"></div>
+                </div>
+                <div class="node-ports out-ports">
                     <div class="port out-port" data-port="out" data-node="${node.id}"></div>
                 </div>
             `;
@@ -743,6 +749,9 @@
                 this._selectNode(node.id, e.shiftKey);
                 this.state.isDragging = true;
                 this.state.dragNode = node;
+                const rect = this.containers.canvas.querySelector('.canvas-container').getBoundingClientRect();
+                this.state.dragOffsetX = (e.clientX - rect.left - this.state.offsetX) / this.state.scale - node.x;
+                this.state.dragOffsetY = (e.clientY - rect.top - this.state.offsetY) / this.state.scale - node.y;
                 el.classList.add('dragging');
             });
             
@@ -920,21 +929,15 @@
             const canvas = this.containers.canvas;
             const canvasContainer = canvas.querySelector('.canvas-container');
             const rect = canvasContainer.getBoundingClientRect();
-            const scrollLeft = canvasContainer.scrollLeft || 0;
-            const scrollTop = canvasContainer.scrollTop || 0;
-            
-            const mouseX = (e.clientX - rect.left + scrollLeft - this.state.offsetX) / this.state.scale;
-            const mouseY = (e.clientY - rect.top + scrollTop - this.state.offsetY) / this.state.scale;
+            const mouseX = (e.clientX - rect.left - this.state.offsetX) / this.state.scale;
+            const mouseY = (e.clientY - rect.top - this.state.offsetY) / this.state.scale;
             
             const startNode = this.state.nodes.get(this.state.connectionStartNode);
             if (!startNode) return;
             
-            const startX = this.state.connectionStartPort === 'out' 
-                ? startNode.x + this.config.nodeWidth 
-                : startNode.x;
-            const startY = startNode.y + 40;
+            const start = this._getPortPosition(startNode, this.state.connectionStartPort);
             
-            const path = this._createBezierPath(startX, startY, mouseX, mouseY);
+            const path = this._createBezierPath(start.x, start.y, mouseX, mouseY);
             
             let pathEl = this.containers.tempLayer.querySelector('path');
             if (!pathEl) {
@@ -973,16 +976,10 @@
             const targetNode = this.state.nodes.get(connection.target);
             if (!sourceNode || !targetNode) return;
             
-            const sourceX = connection.sourcePort === 'out' 
-                ? sourceNode.x + this.config.nodeWidth 
-                : sourceNode.x;
-            const sourceY = sourceNode.y + 40;
-            const targetX = connection.targetPort === 'out' 
-                ? targetNode.x + this.config.nodeWidth 
-                : targetNode.x;
-            const targetY = targetNode.y + 40;
+            const source = this._getPortPosition(sourceNode, connection.sourcePort || 'out');
+            const target = this._getPortPosition(targetNode, connection.targetPort || 'in');
             
-            const pathData = this._createBezierPath(sourceX, sourceY, targetX, targetY);
+            const pathData = this._createBezierPath(source.x, source.y, target.x, target.y);
             
             const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
             path.setAttribute('id', `conn-${connection.id}`);
@@ -1019,6 +1016,15 @@
             const dx = Math.abs(x2 - x1) * 0.5;
             return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
         },
+
+        _getPortPosition: function(node, port) {
+            const element = this.containers.nodesLayer.querySelector(`[data-node-id="${node.id}"]`);
+            const height = element ? element.offsetHeight : 80;
+            return {
+                x: port === 'in' || port === 'input' ? node.x : node.x + this.config.nodeWidth,
+                y: node.y + height / 2
+            };
+        },
         
         _updateConnectedConnections: function(nodeId) {
             this.state.connections.forEach((conn, connId) => {
@@ -1030,16 +1036,9 @@
                         
                         if (!sourceNode || !targetNode) return;
                         
-                        const sourceX = conn.sourcePort === 'out' 
-                            ? sourceNode.x + this.config.nodeWidth 
-                            : sourceNode.x;
-                        const sourceY = sourceNode.y + 40;
-                        const targetX = conn.targetPort === 'out' 
-                            ? targetNode.x + this.config.nodeWidth 
-                            : targetNode.x;
-                        const targetY = targetNode.y + 40;
-                        
-                        path.setAttribute('d', this._createBezierPath(sourceX, sourceY, targetX, targetY));
+                        const source = this._getPortPosition(sourceNode, conn.sourcePort || 'out');
+                        const target = this._getPortPosition(targetNode, conn.targetPort || 'in');
+                        path.setAttribute('d', this._createBezierPath(source.x, source.y, target.x, target.y));
                     }
                 }
             });
@@ -1273,9 +1272,16 @@
         _setZoom: function(scale) {
             scale = Math.max(0.1, Math.min(3, scale));
             this.state.scale = scale;
-            
-            const transformStyle = `scale(${scale}) translate(${this.state.offsetX}px, ${this.state.offsetY}px)`;
-            
+
+            this._applyCanvasTransform();
+
+            const zoomIndicator = this.containers.canvas.querySelector('.zoom-indicator');
+            if (zoomIndicator) zoomIndicator.textContent = Math.round(scale * 100) + '%';
+            this._updateMinimap();
+        },
+
+        _applyCanvasTransform: function() {
+            const transformStyle = `translate(${this.state.offsetX}px, ${this.state.offsetY}px) scale(${this.state.scale})`;
             if (this.containers.nodesLayer) {
                 this.containers.nodesLayer.style.transform = transformStyle;
                 this.containers.nodesLayer.style.transformOrigin = '0 0';
@@ -1290,13 +1296,36 @@
                 this.containers.tempLayer.style.transform = transformStyle;
                 this.containers.tempLayer.style.transformOrigin = '0 0';
             }
-            
-            const zoomIndicator = this.containers.canvas.querySelector('.zoom-indicator');
-            if (zoomIndicator) {
-                zoomIndicator.textContent = Math.round(scale * 100) + '%';
+        },
+
+        _fitToContent: function() {
+            const nodes = Array.from(this.state.nodes.values());
+            const viewport = this.containers.canvas.querySelector('.canvas-container');
+            if (!nodes.length || !viewport) {
+                this.state.offsetX = 0;
+                this.state.offsetY = 0;
+                this._setZoom(1);
+                return;
             }
-            
-            this._updateMinimap();
+
+            const bounds = nodes.reduce((result, node) => {
+                const element = this.containers.nodesLayer.querySelector(`[data-node-id="${node.id}"]`);
+                const height = element ? element.offsetHeight : 80;
+                result.left = Math.min(result.left, node.x);
+                result.top = Math.min(result.top, node.y);
+                result.right = Math.max(result.right, node.x + this.config.nodeWidth);
+                result.bottom = Math.max(result.bottom, node.y + height);
+                return result;
+            }, { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+            const padding = 64;
+            const contentWidth = bounds.right - bounds.left + padding * 2;
+            const contentHeight = bounds.bottom - bounds.top + padding * 2;
+            const scale = Math.max(0.1, Math.min(1.5,
+                (viewport.clientWidth - padding * 2) / contentWidth,
+                (viewport.clientHeight - padding * 2) / contentHeight));
+            this.state.offsetX = (viewport.clientWidth - (bounds.left + bounds.right) * scale) / 2;
+            this.state.offsetY = (viewport.clientHeight - (bounds.top + bounds.bottom) * scale) / 2;
+            this._setZoom(scale);
         },
         
         _updateMinimap: function() {
