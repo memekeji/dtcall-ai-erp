@@ -32,6 +32,16 @@ DT企业智能管理系统深度集成了多种主流云存储服务，包括阿
 
 ## 核心功能模块
 
+### 离线中文语音
+
+数字助手默认使用 Sherpa-ONNX 运行 SenseVoice 中文识别和 Kokoro 中文神经语音合成，不需要 API 密钥、外部免费额度或联网调用。完整发布包包含校验过的模型与许可文件，部署时安装 `requirements.txt` 和系统依赖 `ffmpeg`；Docker 镜像和宝塔更新脚本已包含这些步骤。源码部署可运行 `python manage.py setup_voice` 下载固定版本模型，安装后离线使用。
+
+浏览器通过 HTTPS 或 localhost 获取麦克风权限，录音最长 60 秒。点击麦克风开始/结束录音，识别内容提交给现有 AI 助手，回复自动播报。对话理解仍使用项目配置的 AI 模型；语音识别及合成本身在本机完成。播报设置提供自然、舒缓、明快三种语速，数字人嘴型随实际音量变化。
+
+模型按需加载并在每个 Gunicorn worker 内缓存；`VOICE_NUM_THREADS` 默认 2。模型文件约数百 MB，实际内存及延迟取决于 CPU、文本长度和并发 worker 数量，部署时应预留相应资源。不能把免费模型理解为服务器资源免费。
+
+模型来源与许可：SenseVoice 源项目 [FunAudioLLM/SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（MIT）；Kokoro 源项目 [hexgrad/kokoro](https://github.com/hexgrad/kokoro)（Apache-2.0）；推理库及 ONNX 模型发行 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）。原始许可随模型保留在 `runtime/voice`。
+
 ### 用户与权限管理模块
 
 用户与权限管理是企业级应用的基础模块，DT系统在这方面提供了完整成熟的解决方案。用户认证支持用户名密码登录、验证码验证以及多因素认证等多种方式，有效保障账户安全。系统采用基于RBAC（角色权限控制）的权限模型，支持细粒度的权限分配，可精确到菜单、按钮乃至数据字段级别。

@@ -1837,10 +1837,14 @@ class LocalSTTAPIView(LoginRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         audio_file = request.FILES.get('audio')
-        if not audio_file:
+        if not audio_file or not audio_file.size:
             return JsonResponse({'status': 'error', 'message': '未收到语音文件'}, status=400)
+        if audio_file.size > 25 * 1024 * 1024:
+            return JsonResponse({'status': 'error', 'message': '录音文件不能超过25MB'}, status=400)
 
         suffix = os.path.splitext(audio_file.name or '')[1] or '.webm'
+        from apps.ai.utils.stt_service import STTError, transcribe_audio_file
+
         try:
             import tempfile
 
@@ -1848,8 +1852,6 @@ class LocalSTTAPIView(LoginRequiredMixin, View):
                 temp_path = temp_file.name
                 for chunk in audio_file.chunks():
                     temp_file.write(chunk)
-
-            from apps.ai.utils.stt_service import STTError, transcribe_audio_file
 
             text = transcribe_audio_file(temp_path, service_type='auto')
             if not text.strip():
@@ -1883,8 +1885,12 @@ class DigitalHumanTTSAPIView(LoginRequiredMixin, View):
 
         voice_name = str(payload.get('voice_name') or '').strip() or None
         voice_style = str(payload.get('voice_style') or 'natural').strip() or 'natural'
+        if voice_style not in LocalTTSService.STYLE_PRESETS:
+            return JsonResponse({'message': '不支持的播报风格'}, status=400)
         try:
             audio = LocalTTSService().synthesize_wav(text, voice_name, voice_style)
+            if not audio:
+                raise TTSError('语音服务未返回音频')
         except TTSError as exc:
             logger.warning('数字人语音播报不可用: %s', exc)
             return JsonResponse({'message': str(exc)}, status=503)

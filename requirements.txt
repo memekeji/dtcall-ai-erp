@@ -59,6 +59,4 @@ paho-mqtt==1.6.1
 pymodbus==3.5.2
 RestrictedPython==7.0
 
-SpeechRecognition==3.10.0
-edge-tts>=6.1.0
-pydub==0.25.1
+sherpa-onnx==2.0.1

@@ -14,7 +14,6 @@
             padding: 15px;
             border-radius: 6px;
             margin-bottom: 20px;
-            border-left: 4px solid #1e9fff;
         }
         .required-field::after {
             content: " *";
@@ -46,7 +45,7 @@
             float: none;
             margin-bottom: 12px;
             padding: 0;
-            color: #6a7a90;
+            color: #52627a;
         }
     </style>
 </head>
@@ -60,13 +59,29 @@
                     </div>
                     <div class="layui-card-body">
                         <!-- 客户信息 -->
+                        {% if customer %}
                         <div class="customer-info">
                             <p><strong>客户名称：</strong>{{ customer.name }}</p>
                         </div>
+                        {% endif %}
                         
                         <form class="layui-form" method="post" id="orderForm">
                             {% csrf_token %}
-                            <input type="hidden" name="customer_id" value="{{ customer.id }}">
+                            {% if customer %}
+                            <input type="hidden" name="customer_id" id="customerId" value="{{ customer.id }}">
+                            {% else %}
+                            <div class="layui-form-item">
+                                <label class="layui-form-label required-field">客户名称</label>
+                                <div class="layui-input-block">
+                                    <select name="customer_id" id="customerId" lay-filter="customerSelect" lay-verify="required" lay-search="">
+                                        <option value="">请选择客户</option>
+                                        {% for item in customers %}
+                                        <option value="{{ item.id }}">{{ item.name }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                            </div>
+                            {% endif %}
                             
                             <div class="layui-row layui-col-space15">
                                 <div class="layui-col-md6">
@@ -111,7 +126,7 @@
                                     <div class="layui-form-item">
                                         <label class="layui-form-label required-field">产品名称</label>
                                         <div class="layui-input-block">
-                                            <select name="product_id" id="productSelect" lay-verify="required" lay-search="">
+                                            <select name="product_id" id="productSelect" lay-filter="productSelect" lay-verify="required" lay-search="">
                                                 <option value="">请选择产品</option>
                                                 {% for category in product_categories %}
                                                 <optgroup label="{{ category.name }}">
@@ -131,7 +146,7 @@
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <div class="layui-row layui-col-space15">
                                 <div class="layui-col-md6">
                                     <div class="layui-form-item">
@@ -149,15 +164,48 @@
                                     <div class="layui-form-item">
                                         <label class="layui-form-label">关联合同</label>
                                         <div class="layui-input-block">
-                                            <select name="contract_id">
+                                            <select name="contract_id" id="contractId">
                                                 <option value="">请选择关联合同（可选）</option>
                                                 {% for contract in contracts %}
-                                                <option value="{{ contract.id }}" 
-                                                        >
+                                                <option value="{{ contract.id }}" data-customer-id="{{ contract.customer_id }}">
                                                     {{ contract.name }} ({{ contract.contract_number }})
                                                 </option>
                                                 {% endfor %}
                                             </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="layui-row layui-col-space15" id="initialSettlementPanel">
+                                <div class="layui-col-md4">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label required-field" id="settlementStatusLabel">收款状态</label>
+                                        <div class="layui-input-block">
+                                            <select name="settlement_status" id="settlementStatus" lay-verify="required" lay-filter="settlementStatus">
+                                                <option value="" selected>请选择收款状态</option>
+                                                <option value="pending">未收款</option>
+                                                <option value="partial">部分收款</option>
+                                                <option value="settled">已全额收款</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="layui-col-md4" id="settlementAmountRow" style="display: none;">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label" id="settlementAmountLabel">收款金额</label>
+                                        <div class="layui-input-block">
+                                            <input type="number" name="settlement_amount" id="settlementAmount" value=""
+                                                   placeholder="请输入本次收付款金额" class="layui-input" min="0.01" step="0.01">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="layui-col-md4" id="settlementDateRow" style="display: none;">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label" id="settlementDateLabel">收款日期</label>
+                                        <div class="layui-input-block">
+                                            <input type="text" name="settlement_date" id="settlementDate"
+                                                   value="{{ now|date:'Y-m-d' }}" class="layui-input" placeholder="请选择日期">
                                         </div>
                                     </div>
                                 </div>
@@ -350,6 +398,18 @@
                 value: '{{ now|date:"Y-m-d" }}'
             });
             laydate.render({ elem: '#expiryDate', type: 'date', format: 'yyyy-MM-dd' });
+            laydate.render({ elem: '#settlementDate', type: 'date', format: 'yyyy-MM-dd', value: '{{ now|date:"Y-m-d" }}' });
+            var contractOptions = $('#contractId option[data-customer-id]').clone();
+            function updateCustomerContracts() {
+                var customerId = String($('#customerId').val() || '');
+                $('#contractId option[data-customer-id]').remove();
+                contractOptions.each(function() {
+                    if (String($(this).data('customer-id')) === customerId) $('#contractId').append($(this).clone());
+                });
+                form.render('select');
+            }
+            form.on('select(customerSelect)', updateCustomerContracts);
+            updateCustomerContracts();
             
             // 初始化自定义字段的日期选择器
             // 自定义字段初始化通过服务器端渲染完成
@@ -374,7 +434,39 @@
                 $('#supplierRow').toggle(isPurchase);
                 if (!isPurchase) $('#supplierId').val('');
                 $('#supplierId').attr('lay-verify', isPurchase ? 'required' : '');
+                updateSettlementFields();
                 form.render('select');
+            });
+
+            function updateSettlementFields() {
+                var status = $('#settlementStatus').val();
+                var hasPayment = status === 'partial' || status === 'settled';
+                $('#settlementAmountRow').toggle(status === 'partial');
+                $('#settlementDateRow').toggle(hasPayment);
+                $('#settlementAmount').prop('disabled', status !== 'partial');
+                if (status !== 'partial') $('#settlementAmount').val('');
+                $('#settlementAmount').attr('lay-verify', status === 'partial' ? 'required|number' : '');
+                $('#settlementDate').prop('disabled', !hasPayment).attr('lay-verify', hasPayment ? 'required' : '');
+                var isPurchase = $('#orderType').val() === 'purchase';
+                var action = isPurchase ? '付款' : '收款';
+                $('#settlementStatusLabel').text(action + '状态');
+                $('#settlementStatus option[value=""]').text('请选择' + action + '状态');
+                $('#settlementStatus option[value="pending"]').text('未' + action);
+                $('#settlementStatus option[value="partial"]').text('部分' + action);
+                $('#settlementStatus option[value="settled"]').text('已全额' + action);
+                $('#settlementAmountLabel').text(isPurchase ? '付款金额' : '收款金额');
+                $('#settlementDateLabel').text(isPurchase ? '付款日期' : '收款日期');
+                form.render('select');
+            }
+            form.on('select(settlementStatus)', updateSettlementFields);
+            updateSettlementFields();
+            $('#orderForm').on('reset', function() {
+                setTimeout(function() {
+                    $('#supplierRow').hide();
+                    $('#supplierId').attr('lay-verify', '');
+                    updateSettlementFields();
+                    updateCustomerContracts();
+                }, 0);
             });
             
             // 表单验证
@@ -401,6 +493,11 @@
                     } else {
                         // 如果没有选择产品，确保product_name字段存在但为空
                         data.field.product_name = '';
+                    }
+                    if (data.field.settlement_status === 'partial' &&
+                        (Number(data.field.settlement_amount) <= 0 || Number(data.field.settlement_amount) >= Number(data.field.amount))) {
+                        layer.msg('部分收付款金额必须大于0且小于订单金额', {icon: 2});
+                        return false;
                     }
                     
                     $.ajax({

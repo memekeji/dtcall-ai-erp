@@ -20,6 +20,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Prefetch, Q, Count
@@ -3524,60 +3525,27 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
     
     def get(self, request):
-        from apps.contract.models import Supplier
+        from apps.contract.models import Product, ProductCategory, Supplier
 
-        customer_id = request.GET.get('customer_id')
-        if customer_id:
-            try:
-                customer = get_scoped_customer(request.user, id=customer_id)
-                        
-                # 获取客户的合同列表
-                contracts = customer.contracts.filter(delete_time=0)
-                
-                # 获取产品分类和产品数据
-                from apps.contract.models import ProductCategory
-                product_categories = ProductCategory.objects.filter(
-                    is_active=True
-                ).prefetch_related('products')
-                
-                # 获取所有启用的自定义订单字段
-                from apps.customer.models import OrderField
-                order_fields = OrderField.objects.filter(is_active=True)
-                
-                # 生成默认订单编号
-                import time
-                default_order_number = f'ORD{int(time.time())}{customer.id}'
-                
-                # 初始化空的现有值字典，避免模板中访问不存在的变量
-                existing_values = {}
-                
-                # 导入 datetime 模块获取当前时间
-                from datetime import datetime
-                now = datetime.now()
-                
-                return render(request, 'customer/customer_order_form.html', {
-                    'customer': customer,
-                    'contracts': contracts,
-                    'product_categories': product_categories,
-                    'suppliers': Supplier.objects.filter(is_active=True).order_by('name', 'id'),
-                    'default_order_number': default_order_number,
-                    'order_fields': order_fields,
-                    'existing_values': existing_values,
-                    'now': now  # 传递当前时间到模板
-                })
-            except Customer.DoesNotExist:
-                return JsonResponse({'status': 'error', 'message': '客户不存在'}, json_dumps_params={'ensure_ascii': False})
-        # 初始化空的现有值字典，避免模板中访问不存在的变量
-        existing_values = {}
-        
-        # 导入 datetime 模块获取当前时间
-        from datetime import datetime
-        now = datetime.now()
-        
+        customers = customer_scope(request.user).order_by('name', 'id')
+        customer = None
+        if request.GET.get('customer_id'):
+            customer = get_object_or_404(customers, pk=request.GET['customer_id'])
+        contracts = CustomerContract.objects.filter(customer__in=customers, delete_time=0)
+        if customer:
+            contracts = contracts.filter(customer=customer)
         return render(request, 'customer/customer_order_form.html', {
-            'existing_values': existing_values,
+            'customer': customer,
+            'customers': customers,
+            'contracts': contracts,
+            'product_categories': ProductCategory.objects.filter(is_active=True).prefetch_related(
+                Prefetch('products', queryset=Product.objects.filter(delete_time__isnull=True)),
+            ),
+            'order_fields': OrderField.objects.filter(is_active=True),
+            'default_order_number': f'ORD{timezone.now():%Y%m%d%H%M%S}{uuid.uuid4().hex[:6].upper()}',
+            'existing_values': {},
             'suppliers': Supplier.objects.filter(is_active=True).order_by('name', 'id'),
-            'now': now  # 传递当前时间到模板
+            'now': timezone.now(),
         })
     
     def post(self, request):
@@ -3587,6 +3555,9 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             product_name = request.POST.get('product_name')
             amount = request.POST.get('amount')
             order_date = request.POST.get('order_date')
+            settlement_status = request.POST.get('settlement_status', 'pending')
+            settlement_amount = request.POST.get('settlement_amount', '0')
+            settlement_date = request.POST.get('settlement_date') or order_date
             status = request.POST.get('status')
             order_type = request.POST.get('order_type', 'sales')
             supplier_id = request.POST.get('supplier_id')
@@ -3615,6 +3586,9 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             if order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
                 return JsonResponse({'status': 'error', 'message': '订单类型无效'})
 
+            if status not in dict(CustomerOrder.STATUS_CHOICES):
+                return JsonResponse({'status': 'error', 'message': '订单状态无效'})
+
             supplier = None
             if order_type == 'purchase':
                 from apps.contract.models import Supplier
@@ -3627,6 +3601,29 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             parsed_order_date = parse_date(order_date)
             if parsed_order_date is None:
                 return JsonResponse({'status': 'error', 'message': '订单日期格式错误'})
+            try:
+                amount_field = CustomerOrder._meta.get_field('amount')
+                order_amount = amount_field.clean(amount, None)
+                initial_settlement = amount_field.clean(settlement_amount or '0', None)
+            except (ValidationError, InvalidOperation, TypeError, ValueError):
+                return JsonResponse({'status': 'error', 'message': '订单及收付款金额必须为有效金额，最多两位小数且不超过13位整数'})
+            if order_amount <= 0:
+                return JsonResponse({'status': 'error', 'message': '订单金额必须大于0'})
+            valid_settlement_statuses = {'pending', 'partial', 'settled'}
+            if settlement_status not in valid_settlement_statuses:
+                return JsonResponse({'status': 'error', 'message': '初始收付款状态无效'})
+            if settlement_status == 'pending':
+                if initial_settlement != 0:
+                    return JsonResponse({'status': 'error', 'message': '未收付款状态的金额必须为0'})
+            elif settlement_status == 'settled':
+                initial_settlement = order_amount
+            elif initial_settlement <= 0 or initial_settlement >= order_amount:
+                return JsonResponse({'status': 'error', 'message': '部分收付款金额必须大于0且小于订单金额'})
+            parsed_settlement_date = parse_date(settlement_date)
+            if parsed_settlement_date is None:
+                return JsonResponse({'status': 'error', 'message': '收付款日期格式错误'})
+            if initial_settlement > 0 and status == 'cancelled':
+                return JsonResponse({'status': 'error', 'message': '已取消订单不能登记初始收付款'})
             expiry_date, remind_before_days, reminder_channels = _order_expiry_settings(
                 request.POST,
                 order_date=parsed_order_date,
@@ -3638,8 +3635,8 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             if contract_id:
                 try:
                     contract = customer.contracts.get(id=contract_id, delete_time=0)
-                except:
-                    pass
+                except CustomerContract.DoesNotExist:
+                    return JsonResponse({'status': 'error', 'message': '所选合同不属于当前客户或已删除'})
             
             # 订单和自动账款必须同时成功，不能留下未同步订单。
             from apps.finance.services import FinanceLinkageService
@@ -3652,7 +3649,7 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                     order_number=order_number,
                     order_type=order_type,
                     product_name=product_name,
-                    amount=amount,
+                    amount=order_amount,
                     order_date=parsed_order_date,
                     expiry_date=expiry_date,
                     remind_before_days=remind_before_days,
@@ -3663,6 +3660,26 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
                     create_user=request.user
                 )
                 FinanceLinkageService.ensure_customer_order_account(order)
+                if initial_settlement > 0:
+                    settlement_remark = '订单创建时登记的初始收付款'
+                    if order_type == 'sales':
+                        from apps.finance.services import IncomeService
+
+                        IncomeService.create_income({
+                            'order_id': order.id,
+                            'amount': initial_settlement,
+                            'income_date': parsed_settlement_date,
+                            'remark': settlement_remark,
+                        })
+                    else:
+                        from apps.finance.services import PaymentService
+
+                        PaymentService.create_payment({
+                            'order_id': order.id,
+                            'amount': initial_settlement,
+                            'payment_date': parsed_settlement_date,
+                            'remark': settlement_remark,
+                        }, request.user)
             
             # 处理自定义字段值
             from apps.customer.models import OrderField

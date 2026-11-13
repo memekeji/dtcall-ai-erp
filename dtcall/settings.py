@@ -920,21 +920,14 @@ LOGGING = {
 }
 
 
-# AI相关配置
-# 语音转文字服务配置
-BAIDU_API_KEY = ''  # 留空表示使用免费服务
-BAIDU_SECRET_KEY = ''  # 留空表示使用免费服务
-
-# 免费语音转文字服务配置
-FREE_STT_SERVICE_ENABLED = True  # 启用免费语音转文字服务
-FREE_STT_SERVICE_TYPE = 'local'  # 默认使用本地服务
-
-# 本地语音转文字服务配置
-LOCAL_STT_MODEL_PATH = ''  # 本地模型路径，留空使用默认配置
+# 本地离线语音模型；外部语音服务由系统服务配置管理。
+VOICE_MODEL_ROOT = Path(os.environ.get('VOICE_MODEL_ROOT') or BASE_DIR / 'runtime' / 'voice')
+VOICE_NUM_THREADS = max(1, min(4, _env_int('VOICE_NUM_THREADS', 2)))
+LOCAL_STT_MODEL_PATH = VOICE_MODEL_ROOT / 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09'
+LOCAL_TTS_MODEL_PATH = VOICE_MODEL_ROOT / 'kokoro-int8-multi-lang-v1_1'
 
 # 语音转文字服务默认配置
-DEFAULT_STT_SERVICE = 'free'  # 默认使用免费服务
-STT_TIMEOUT = 60  # 语音转文字超时时间（秒）
+DEFAULT_STT_SERVICE = 'local'
 STT_MAX_FILE_SIZE = 25 * 1024 * 1024  # 最大文件大小（25MB）
 
 # 音频文件格式支持

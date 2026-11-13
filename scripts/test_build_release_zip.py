@@ -1,10 +1,33 @@
 import unittest
+import hashlib
+import json
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
-from scripts.build_release_zip import is_python_release_file, shell_scripts
+from scripts.build_release_zip import copy_voice_models, is_python_release_file, shell_scripts
 
 
 class PythonReleaseFileSelectionTests(unittest.TestCase):
+    def test_release_copies_only_verified_voice_model_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            voice = root / 'runtime' / 'voice'
+            voice.mkdir(parents=True)
+            (voice / 'model.onnx').write_bytes(b'neural-model')
+            (voice / 'private-recording.wav').write_bytes(b'not-for-release')
+            (voice / 'models.json').write_text(json.dumps({'files': {
+                'model.onnx': hashlib.sha256(b'neural-model').hexdigest(),
+            }}))
+            with patch('scripts.build_release_zip.ROOT', root):
+                destination = root / 'release'
+                copy_voice_models(destination)
+                self.assertEqual((destination / 'runtime/voice/model.onnx').read_bytes(), b'neural-model')
+                self.assertFalse((destination / 'runtime/voice/private-recording.wav').exists())
+                (voice / 'model.onnx').write_bytes(b'tampered')
+                with self.assertRaises(ValueError):
+                    copy_voice_models(destination)
+
     def test_excludes_independent_non_python_projects_and_recovery_artifacts(self):
         excluded_paths = (
             'go-react-mysql-rewrite/backend/main.go',
@@ -43,6 +66,9 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         scripts = shell_scripts()
 
         script = scripts['baota_update.sh']
+        self.assertLess(script.index('-m pip install'), script.index('rsync -a --delete'))
+        self.assertIn('ffmpeg', script)
+        self.assertIn('runtime/voice/', script)
 
         self.assertIn('manage.py repair_department_schema', script)
         self.assertIn(

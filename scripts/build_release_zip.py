@@ -83,6 +83,24 @@ def copy_project(target: Path) -> None:
             shutil.copy2(source, destination)
 
 
+def copy_voice_models(target: Path) -> None:
+    root = ROOT / 'runtime' / 'voice'
+    manifest_path = root / 'models.json'
+    if not manifest_path.is_file():
+        raise ValueError('Offline voice models are required: run python manage.py setup_voice before packaging')
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if not manifest.get('files'):
+        raise ValueError('Offline voice model manifest is empty')
+    for name, checksum in manifest['files'].items():
+        source = (root / name).resolve()
+        if not source.is_relative_to(root.resolve()) or not source.is_file() or sha256(source) != checksum:
+            raise ValueError(f'Offline voice model verification failed: {name}')
+        destination = target / 'runtime' / 'voice' / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+    shutil.copy2(manifest_path, target / 'runtime' / 'voice' / 'models.json')
+
+
 def compose_content(path: Path) -> str:
     content = path.read_text(encoding='utf-8')
     return content.replace('build: .', 'build: ..')
@@ -191,10 +209,20 @@ else
     echo "Warning: database backup failed; continuing with deployment: $backup_result" >&2
 fi
 
+# Install required runtimes before replacing the running application's source.
+$python_bin -m pip install -r "$staging_dir/requirements.txt"
+if ! command -v ffmpeg >/dev/null 2>&1; then
+    command -v apt-get >/dev/null 2>&1 || fail "ffmpeg is required for offline speech recognition"
+    apt-get update && apt-get install -y ffmpeg
+fi
+
 rsync -a --delete \\
     --exclude '.env' --exclude 'media/' --exclude 'runtime/' \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
     --exclude '.git/' "$staging_dir/" "$project_root/"
+
+mkdir -p "$project_root/runtime/voice"
+rsync -a "$staging_dir/runtime/voice/" "$project_root/runtime/voice/"
 
 # Apply the release application's migrations that are required by the current
 # cross-module schema. The customer order migration depends on contract 0011.
@@ -265,6 +293,7 @@ def build_package(args: argparse.Namespace) -> Path:
     with tempfile.TemporaryDirectory(prefix='dtcall-release-') as temporary:
         stage = Path(temporary)
         copy_project(stage)
+        copy_voice_models(stage)
         write_text(stage / 'VERSION', version + '\n')
         write_text(stage / 'BUILD', args.build.strip() + '\n')
         write_text(stage / 'compose' / 'docker-compose.yml', compose_content(args.compose_file))

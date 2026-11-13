@@ -1,22 +1,51 @@
 """
-本地文本转语音服务。
-
-优先使用系统服务配置里的高质量 TTS；未配置时才使用服务器本机 SAPI 兜底。
+数字人神经语音服务。默认使用本地 Kokoro，显式配置时使用指定的语音服务。
 """
 
 import base64
 import json
+import io
 import os
-import platform
-import subprocess
-import tempfile
+import wave
+from functools import lru_cache
 from html import escape
 from pathlib import Path
+from threading import Lock
 from typing import Any, Dict, List, Optional
+
+from django.conf import settings
 
 
 class TTSError(Exception):
     """文本转语音服务异常"""
+
+
+@lru_cache(maxsize=1)
+def _load_local_tts(model_path, num_threads):
+    import sherpa_onnx
+
+    # Native FST readers on Windows require paths without the workspace's Unicode prefix.
+    root = Path(os.path.relpath(model_path))
+    if not all((root / name).is_file() for name in (
+        'model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-zh.txt', 'lexicon-us-en.txt',
+        'date-zh.fst', 'number-zh.fst', 'phone-zh.fst',
+    )):
+        raise TTSError('离线合成模型缺失，请安装包含语音模型的完整发布包或运行 setup_voice')
+    config = sherpa_onnx.OfflineTtsConfig(
+        model=sherpa_onnx.OfflineTtsModelConfig(
+            kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+                model=str(root / 'model.int8.onnx'), voices=str(root / 'voices.bin'),
+                tokens=str(root / 'tokens.txt'),
+                lexicon=','.join(str(root / name) for name in ('lexicon-us-en.txt', 'lexicon-zh.txt')),
+            ),
+            num_threads=num_threads, provider='cpu',
+        ),
+        rule_fsts=','.join(str(root / name) for name in ('date-zh.fst', 'number-zh.fst', 'phone-zh.fst')),
+        max_num_sentences=1,
+    )
+    if not config.validate():
+        raise TTSError('离线合成模型配置校验失败')
+    return sherpa_onnx.OfflineTts(config), Lock()
 
 
 class LocalTTSService:
@@ -24,9 +53,9 @@ class LocalTTSService:
 
     MAX_TEXT_LENGTH = 600
     STYLE_PRESETS = {
-        "natural": {"rate": "-8%", "pitch": "+2%", "volume": "92", "pause": "220ms"},
-        "calm": {"rate": "-14%", "pitch": "+0%", "volume": "90", "pause": "280ms"},
-        "crisp": {"rate": "-4%", "pitch": "+3%", "volume": "94", "pause": "170ms"},
+        "natural": {"rate": "-2%", "speed": .98},
+        "calm": {"rate": "-8%", "speed": .92},
+        "crisp": {"rate": "+4%", "speed": 1.04},
     }
 
     def synthesize_wav(
@@ -39,21 +68,12 @@ class LocalTTSService:
         if not content:
             raise TTSError("播报内容不能为空")
 
-        edge_audio = self._synthesize_edge_tts(content, voice_name, voice_style)
-        if edge_audio:
-            return edge_audio
-
         configured_audio = self._try_configured_tts(content, voice_name, voice_style)
         if configured_audio:
             return configured_audio
-
-        return self._synthesize_windows_sapi(content, voice_name, voice_style)
+        return self._synthesize_offline_tts(content, voice_name, voice_style)
 
     def list_voices(self) -> List[Dict[str, str]]:
-        edge_voices = self._list_edge_tts_voices()
-        if edge_voices:
-            return edge_voices
-
         configured = self._get_enabled_tts_config()
         if configured:
             extra = self._parse_extra_config(configured)
@@ -79,43 +99,7 @@ class LocalTTSService:
                 "source": configured.get_provider_display(),
             }]
 
-        if platform.system().lower() != "windows":
-            return []
-
-        script = r"""
-param([string]$OutputPath)
-Add-Type -AssemblyName System.Speech
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$voices = @()
-foreach ($voice in $synth.GetInstalledVoices()) {
-    if ($voice.Enabled) {
-        $voices += [PSCustomObject]@{
-            name = $voice.VoiceInfo.Name
-            culture = $voice.VoiceInfo.Culture.Name
-            gender = [string]$voice.VoiceInfo.Gender
-            age = [string]$voice.VoiceInfo.Age
-        }
-    }
-}
-$voices | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
-$synth.Dispose()
-"""
-
-        with tempfile.TemporaryDirectory(prefix="dtcall_tts_") as temp_dir:
-            output_path = os.path.join(temp_dir, "voices.json")
-            self._run_powershell(script, ["-OutputPath", output_path])
-            if not os.path.exists(output_path):
-                return []
-
-            import json
-
-            raw = Path(output_path).read_text(encoding="utf-8-sig").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                data = [data]
-            return data if isinstance(data, list) else []
+        return [{'name': 'zf_001', 'culture': 'zh-CN', 'gender': 'Female', 'age': 'Neural', 'source': 'Kokoro 本地离线'}]
 
     def _normalize_text(self, text: str) -> str:
         content = " ".join(str(text or "").split())
@@ -124,20 +108,13 @@ $synth.Dispose()
         return content[: self.MAX_TEXT_LENGTH]
 
     def _get_enabled_tts_config(self):
-        try:
-            from apps.system.models import ServiceCategory, ServiceConfiguration
+        from apps.system.models import ServiceCategory, ServiceConfiguration
 
-            return (
-                ServiceConfiguration.objects.filter(
-                    category=ServiceCategory.TTS,
-                    is_enabled=True,
-                )
-                .exclude(base_url="")
-                .order_by("-status", "-updated_at")
-                .first()
-            )
-        except Exception:
-            return None
+        return (
+            ServiceConfiguration.objects.filter(category=ServiceCategory.TTS, is_enabled=True)
+            .order_by("-status", "-updated_at")
+            .first()
+        )
 
     def _parse_extra_config(self, config) -> Dict[str, Any]:
         raw = getattr(config, "extra_config", "") or "{}"
@@ -159,15 +136,15 @@ $synth.Dispose()
 
         try:
             provider = (config.provider or "").lower()
-            if provider == "azure":
-                return self._synthesize_azure_tts(config, text, voice_name, voice_style)
-            return self._synthesize_http_tts(config, text, voice_name, voice_style)
+            audio = (self._synthesize_azure_tts(config, text, voice_name, voice_style)
+                     if provider == 'azure' else self._synthesize_http_tts(config, text, voice_name, voice_style))
+            if not audio:
+                raise TTSError('已配置的语音服务未返回音频')
+            return audio
+        except TTSError:
+            raise
         except Exception as exc:
-            # 不让高质量服务的短暂故障影响主流程，回退到本机兜底。
-            import logging
-
-            logging.getLogger(__name__).warning("配置TTS服务失败，回退本机语音: %s", exc)
-            return None
+            raise TTSError('已配置的语音服务调用失败，请检查系统服务配置中的 TTS 地址、凭证及音色') from exc
 
     def _default_voice_for_provider(self, provider: str) -> str:
         provider = (provider or "").lower()
@@ -183,13 +160,16 @@ $synth.Dispose()
 
     def _build_azure_ssml(self, text: str, voice: str, voice_style: str) -> str:
         style = self.STYLE_PRESETS.get(voice_style) or self.STYLE_PRESETS["natural"]
+        content = escape(text, quote=True)
+        if voice == 'zh-CN-XiaoxiaoNeural' and voice_style == 'natural':
+            content = f'<mstts:express-as style="friendly" styledegree="1">{content}</mstts:express-as>'
         return (
             '<speak version="1.0" xml:lang="zh-CN" '
             'xmlns="http://www.w3.org/2001/10/synthesis" '
             'xmlns:mstts="https://www.w3.org/2001/mstts">'
             f'<voice name="{escape(voice, quote=True)}">'
-            f'<prosody rate="{style["rate"]}" pitch="{style["pitch"]}">'
-            f"{escape(text, quote=True)}"
+            f'<prosody rate="{style["rate"]}">'
+            f"{content}"
             "</prosody>"
             "</voice>"
             "</speak>"
@@ -278,183 +258,28 @@ $synth.Dispose()
             return audio_response.content
         raise TTSError("TTS服务未返回音频内容")
 
-    def _build_ssml(self, text: str, voice_style: str) -> str:
-        style = self.STYLE_PRESETS.get(voice_style) or self.STYLE_PRESETS["natural"]
-        escaped = escape(text, quote=True)
-        for mark in ["。", "！", "？", "；", "!", "?", ";"]:
-            escaped = escaped.replace(mark, f'{mark}<break time="{style["pause"]}"/>')
-        escaped = escaped.replace("，", '，<break time="110ms"/>')
-        escaped = escaped.replace(",", ',<break time="90ms"/>')
-        return (
-            '<speak version="1.0" xml:lang="zh-CN">'
-            f'<prosody rate="{style["rate"]}" pitch="{style["pitch"]}" volume="{style["volume"]}">'
-            f"{escaped}"
-            "</prosody>"
-            "</speak>"
-        )
-
-    def _list_edge_tts_voices(self):
-        """列出 Edge TTS 可用中文音色"""
-        try:
-            import asyncio
-            import edge_tts
-
-            async def _list():
-                voices = await edge_tts.VoicesManager.create()
-                return [
-                    {
-                        "name": v["ShortName"],
-                        "culture": v["Locale"],
-                        "gender": v.get("Gender", ""),
-                        "age": "Neural",
-                        "friendly": v.get("FriendlyName", v["ShortName"]),
-                    }
-                    for v in voices.voices
-                    if v["Locale"].startswith("zh")
-                ]
-
-            loop = asyncio.new_event_loop()
-            try:
-                return loop.run_until_complete(_list())
-            finally:
-                loop.close()
-        except Exception:
-            return []
-
-    def _synthesize_edge_tts(
-        self,
-        text: str,
-        voice_name: Optional[str],
-        voice_style: str,
-    ) -> Optional[bytes]:
-        """使用 Microsoft Edge TTS（免费神经网络语音，需要 edge-tts 库）"""
-        try:
-            import asyncio
-            import edge_tts
-            from edge_tts import Communicate
-
-            voice = voice_name or "zh-CN-XiaoxiaoNeural"
-            rate = {
-                "natural": "-8%", "calm": "-14%", "crisp": "-4%"
-            }.get(voice_style, "-8%")
-
-            async def _generate():
-                communicate = Communicate(text, voice, rate=rate)
-                chunks = []
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        chunks.append(chunk["data"])
-                return b"".join(chunks)
-
-            loop = asyncio.new_event_loop()
-            try:
-                return loop.run_until_complete(_generate())
-            finally:
-                loop.close()
-        except ImportError:
-            return None
-        except Exception:
-            return None
-
-    def _synthesize_windows_sapi(
-        self,
-        text: str,
-        voice_name: Optional[str],
-        voice_style: str,
-    ) -> bytes:
-        if platform.system().lower() != "windows":
-            raise TTSError("当前服务器暂未配置高质量文本转语音服务")
-
-        script = r"""
-param([string]$TextPath, [string]$SsmlPath, [string]$OutputPath, [string]$VoiceName)
-Add-Type -AssemblyName System.Speech
-$text = Get-Content -LiteralPath $TextPath -Raw -Encoding UTF8
-$ssml = Get-Content -LiteralPath $SsmlPath -Raw -Encoding UTF8
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Volume = 92
-$synth.Rate = -2
-$voices = $synth.GetInstalledVoices() | Where-Object { $_.Enabled }
-if ($VoiceName) {
-    $matched = $voices | Where-Object { $_.VoiceInfo.Name -eq $VoiceName } | Select-Object -First 1
-    if ($matched) { $synth.SelectVoice($matched.VoiceInfo.Name) }
-} else {
-    $ranked = foreach ($voice in $voices) {
-        $name = $voice.VoiceInfo.Name
-        $culture = $voice.VoiceInfo.Culture.Name
-        $score = 0
-        if ($culture -like 'zh*') { $score += 100 }
-        if ($name -match 'Xiaoxiao|Xiaoyi|Yunxi|Yunjian') { $score += 80 }
-        if ($name -match 'Huihui|Yaoyao|Kangkang') { $score += 55 }
-        if ($name -match 'Chinese|Mandarin|中文|普通话') { $score += 45 }
-        if ($name -match 'Desktop|Legacy|Compact|eSpeak') { $score -= 40 }
-        [PSCustomObject]@{ Voice = $voice; Score = $score }
-    }
-    $preferred = $ranked | Sort-Object Score -Descending | Select-Object -First 1
-    if ($preferred -and $preferred.Score -gt 0) { $synth.SelectVoice($preferred.Voice.VoiceInfo.Name) }
-}
-$synth.SetOutputToWaveFile($OutputPath)
-try {
-    $synth.SpeakSsml($ssml)
-} catch {
-    $synth.Speak($text)
-}
-$synth.Dispose()
-"""
-
-        with tempfile.TemporaryDirectory(prefix="dtcall_tts_") as temp_dir:
-            text_path = os.path.join(temp_dir, "speech.txt")
-            ssml_path = os.path.join(temp_dir, "speech.ssml")
-            wav_path = os.path.join(temp_dir, "speech.wav")
-            Path(text_path).write_text(text, encoding="utf-8")
-            Path(ssml_path).write_text(self._build_ssml(text, voice_style), encoding="utf-8")
-            self._run_powershell(
-                script,
-                [
-                    "-TextPath",
-                    text_path,
-                    "-SsmlPath",
-                    ssml_path,
-                    "-OutputPath",
-                    wav_path,
-                    "-VoiceName",
-                    voice_name or "",
-                ],
-            )
-
-            if not os.path.exists(wav_path) or os.path.getsize(wav_path) <= 44:
-                raise TTSError("本地语音合成失败，请检查服务器是否安装中文语音")
-
-            return Path(wav_path).read_bytes()
-
-    def _run_powershell(self, script: str, args: List[str]) -> None:
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".ps1", encoding="utf-8", delete=False
-        ) as script_file:
-            script_path = script_file.name
-            script_file.write(script)
+    def _synthesize_offline_tts(self, text, voice_name, voice_style):
+        import numpy as np
 
         try:
-            completed = subprocess.run(
-                [
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    script_path,
-                    *args,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            if completed.returncode != 0:
-                message = (completed.stderr or completed.stdout or "").strip()
-                raise TTSError(message or "本地语音服务调用失败")
-        finally:
-            try:
-                os.remove(script_path)
-            except OSError:
-                pass
+            engine, lock = _load_local_tts(str(settings.LOCAL_TTS_MODEL_PATH), settings.VOICE_NUM_THREADS)
+            speaker = voice_name or 'zf_001'
+            if speaker != 'zf_001':
+                raise TTSError('本地语音音色不存在')
+            style = self.STYLE_PRESETS[voice_style]
+            # ponytail: serialize CPU synthesis per worker; use a dedicated inference worker if concurrency grows.
+            with lock:
+                audio = engine.generate(text, sid=3, speed=style['speed'])
+            if not len(audio.samples):
+                raise TTSError('离线语音合成未返回音频')
+            output = io.BytesIO()
+            with wave.open(output, 'wb') as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(audio.sample_rate)
+                wav.writeframes((np.clip(audio.samples, -1, 1) * 32767).astype('<i2').tobytes())
+            return output.getvalue()
+        except TTSError:
+            raise
+        except Exception as exc:
+            raise TTSError('离线语音合成失败，请检查模型文件和 sherpa-onnx 依赖') from exc

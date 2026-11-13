@@ -17,7 +17,13 @@
     }
 
     .ai-chat-form .layui-input {
-        flex: 1;
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    .ai-chat-form .layui-btn {
+        flex: 0 0 auto;
+        margin: 0;
     }
 
     .ai-voice-btn {
@@ -174,13 +180,13 @@
         }
 
         .ai-chat-sidebar {
-            height: 180px !important;
+            height: 120px !important;
             margin-bottom: 12px;
         }
 
         .ai-chat-main {
-            height: calc(100vh - 230px) !important;
-            min-height: 520px;
+            height: calc(100dvh - 190px) !important;
+            min-height: 320px;
         }
     }
 </style>
@@ -205,7 +211,7 @@
                 <div class="layui-card-header" id="chatHeader">请选择一个会话</div>
                 <div class="layui-card-body" id="chatMessages" style="flex: 1; overflow: auto; background: #fafafa;"></div>
                 <div class="ai-chat-input-panel">
-                    <form class="layui-form ai-chat-form" id="chatForm">
+                    <form class="ai-chat-form" id="chatForm">
                         {% csrf_token %}
                         <input type="text" id="chatInput" autocomplete="off" placeholder="输入消息，回车发送" class="layui-input">
                         <button type="button" class="layui-btn layui-btn-primary ai-voice-btn" id="btnVoice" title="语音输入" aria-label="语音输入">
@@ -233,11 +239,12 @@ layui.use(['layer', 'jquery'], function() {
     var currentChatId = null;
     var csrfToken = $('#chatForm input[name="csrfmiddlewaretoken"]').val();
     var pendingMessageConsumed = false;
-    var voiceRecognition = null;
     var voiceListening = false;
+    var voiceInputPhase = 'idle';
+    var voiceRecordingTimer = null;
+    var voiceAttempt = 0;
     var voiceBaseText = '';
     var voiceFinalText = '';
-    var voiceInterimText = '';
     var voiceEndingForSend = false;
     var voiceMediaRecorder = null;
     var voiceAudioChunks = [];
@@ -400,7 +407,7 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function joinVoiceText() {
-        return [voiceBaseText, voiceFinalText, voiceInterimText]
+        return [voiceBaseText, voiceFinalText]
             .map(function(part) { return (part || '').trim(); })
             .filter(Boolean)
             .join(' ');
@@ -418,6 +425,8 @@ layui.use(['layer', 'jquery'], function() {
         $button.toggleClass('listening', voiceListening);
         $button.attr('title', voiceListening ? '停止语音输入' : '语音输入');
         $button.attr('aria-label', voiceListening ? '停止语音输入' : '语音输入');
+        $button.attr('aria-pressed', String(voiceListening));
+        $button.prop('disabled', voiceInputPhase === 'transcribing');
         $button.html(voiceListening
             ? '<i class="layui-icon layui-icon-pause"></i>'
             : '<i class="layui-icon layui-icon-voice"></i>');
@@ -428,104 +437,22 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function ensureVoiceRecognition() {
-        var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRecognition) {
-            if (!voiceRecognition || voiceRecognition.type !== 'browser-speech-recognition') {
-                var recognition = new SpeechRecognition();
-                recognition.lang = 'zh-CN';
-                recognition.continuous = false;
-                recognition.interimResults = true;
-                recognition.maxAlternatives = 1;
-                recognition.type = 'browser-speech-recognition';
-                recognition.onresult = function(event) {
-                    var finalText = '';
-                    var interimText = '';
-                    for (var i = event.resultIndex; i < event.results.length; i++) {
-                        var transcript = event.results[i][0] ? event.results[i][0].transcript : '';
-                        if (event.results[i].isFinal) {
-                            finalText += transcript;
-                        } else {
-                            interimText += transcript;
-                        }
-                    }
-                    if (finalText) voiceFinalText += finalText;
-                    voiceInterimText = interimText;
-                    updateInputFromVoice();
-                    var preview = joinVoiceText();
-                    setVoiceStatus(preview ? ('正在识别：' + preview) : '正在识别语音...', true);
-                };
-                recognition.onerror = function(event) {
-                    var message = event && event.error === 'not-allowed'
-                        ? '无法访问麦克风，请允许浏览器麦克风权限'
-                        : '语音识别失败，请重试或检查麦克风';
-                    setVoiceStatus(message);
-                    setVoiceButtonState(false);
-                    voiceEndingForSend = false;
-                };
-                recognition.onend = function() {
-                    var recognizedText = joinVoiceText();
-                    setVoiceButtonState(false);
-                    voiceInterimText = '';
-                    updateInputFromVoice();
-                    if (recognizedText) {
-                        setVoiceStatus(voiceEndingForSend ? '语音识别完成，正在发送...' : '语音识别完成，可继续编辑或发送');
-                        if (voiceEndingForSend) {
-                            voiceEndingForSend = false;
-                            sendMessage(recognizedText);
-                        }
-                    } else {
-                        setVoiceStatus('未识别到语音内容，请重新尝试');
-                        voiceEndingForSend = false;
-                    }
-                };
-                voiceRecognition = recognition;
-            }
-            return voiceRecognition;
-        }
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
-            if (!voiceRecognition) {
-                voiceRecognition = {type: 'server-media-recorder'};
-            }
-            return voiceRecognition;
+            return true;
         }
         $('#btnVoice').prop('disabled', true).attr('title', '当前浏览器不支持本地录音，请使用支持 MediaRecorder 的浏览器');
-        setVoiceStatus('当前浏览器不支持本地录音');
-        return null;
+        setVoiceStatus(window.isSecureContext ? '当前浏览器不支持录音，请使用新版浏览器' : '麦克风需要 HTTPS 或 localhost，请使用安全地址访问');
+        return false;
     }
 
     function startVoiceInput() {
-        var recognition = ensureVoiceRecognition();
-        if (!recognition || voiceListening) return;
-
-        if (recognition.type === 'server-media-recorder') {
-            startServerVoiceInput();
-            return;
-        }
-
-        voiceBaseText = $('#chatInput').val().trim();
-        voiceFinalText = '';
-        voiceInterimText = '';
-        setVoiceButtonState(true);
-        setVoiceStatus('正在启动语音识别...', true);
-        try {
-            recognition.start();
-        } catch (e) {
-            setVoiceButtonState(false);
-            setVoiceStatus('语音输入启动失败，请稍后重试');
-        }
+        if (!ensureVoiceRecognition() || voiceListening) return;
+        startServerVoiceInput();
     }
 
     function stopVoiceInput() {
-        if (!voiceRecognition || !voiceListening) return;
-        if (voiceRecognition.type === 'server-media-recorder') {
-            stopServerVoiceInput();
-            return;
-        }
-        try {
-            voiceRecognition.stop();
-        } catch (e) {
-            setVoiceButtonState(false);
-        }
+        if (!voiceListening || voiceInputPhase === 'transcribing') return;
+        stopServerVoiceInput();
     }
 
     function getSupportedVoiceMimeType() {
@@ -552,6 +479,12 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function cleanupServerVoiceInput(clearChunks) {
+        voiceAttempt += 1;
+        clearTimeout(voiceRecordingTimer);
+        if (voiceMediaRecorder) {
+            voiceMediaRecorder.onstop = null;
+            if (voiceMediaRecorder.state !== 'inactive') voiceMediaRecorder.stop();
+        }
         if (voiceRecordingStream) {
             voiceRecordingStream.getTracks().forEach(function(track) { track.stop(); });
         }
@@ -563,17 +496,22 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function startServerVoiceInput() {
+        var attempt = ++voiceAttempt;
         voiceBaseText = $('#chatInput').val().trim();
         voiceFinalText = '';
-        voiceInterimText = '';
         voiceAudioChunks = [];
+        voiceInputPhase = 'starting';
         setVoiceButtonState(true);
-        setVoiceStatus('正在录音，再次点击麦克风结束识别', true);
+        setVoiceStatus('正在请求麦克风权限', true);
 
-        navigator.mediaDevices.getUserMedia({audio: true}).then(function(stream) {
+        navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}).then(function(stream) {
+            if (!voiceListening || attempt !== voiceAttempt) {
+                stream.getTracks().forEach(function(track) { track.stop(); });
+                return;
+            }
             var mimeType = getSupportedVoiceMimeType();
-            var recorder = new MediaRecorder(stream, mimeType ? {mimeType: mimeType} : undefined);
             voiceRecordingStream = stream;
+            var recorder = new MediaRecorder(stream, mimeType ? {mimeType: mimeType} : undefined);
             voiceMediaRecorder = recorder;
             recorder.ondataavailable = function(event) {
                 if (event.data && event.data.size > 0) {
@@ -583,26 +521,36 @@ layui.use(['layer', 'jquery'], function() {
             recorder.onerror = function() {
                 setVoiceStatus('录音失败，请检查麦克风权限或设备状态');
                 cleanupServerVoiceInput();
+                voiceInputPhase = 'idle';
                 setVoiceButtonState(false);
             };
             recorder.onstop = function() {
                 submitServerVoiceInput(mimeType || recorder.mimeType || 'audio/webm');
             };
             recorder.start();
+            voiceInputPhase = 'recording';
+            setVoiceStatus('正在录音，再次点击麦克风结束识别', true);
+            voiceRecordingTimer = setTimeout(stopServerVoiceInput, 60000);
         }).catch(function() {
+            if (attempt !== voiceAttempt) return;
             setVoiceStatus('无法访问麦克风，请允许浏览器麦克风权限');
             cleanupServerVoiceInput();
+            voiceInputPhase = 'idle';
             setVoiceButtonState(false);
         });
     }
 
     function stopServerVoiceInput() {
         if (voiceMediaRecorder && voiceMediaRecorder.state !== 'inactive') {
+            voiceInputPhase = 'transcribing';
+            setVoiceButtonState(true);
             setVoiceStatus('录音已结束，正在进行服务端语音识别...', true);
             voiceMediaRecorder.stop();
             return;
         }
         cleanupServerVoiceInput();
+        voiceInputPhase = 'idle';
+        setVoiceStatus('已取消录音');
         setVoiceButtonState(false);
     }
 
@@ -611,6 +559,8 @@ layui.use(['layer', 'jquery'], function() {
         cleanupServerVoiceInput(false);
         if (!chunks.length) {
             setVoiceStatus('未录到语音内容，请重新尝试');
+            voiceInputPhase = 'idle';
+            voiceEndingForSend = false;
             setVoiceButtonState(false);
             return;
         }
@@ -623,15 +573,16 @@ layui.use(['layer', 'jquery'], function() {
             data: formData,
             processData: false,
             contentType: false,
+            timeout: 90000,
             headers: {'X-CSRFToken': csrfToken},
             success: function(res) {
                 var text = res && res.status === 'success' ? String(res.text || '').trim() : '';
                 if (text) {
                     voiceFinalText = text;
-                    voiceInterimText = '';
                     updateInputFromVoice();
                     setVoiceStatus(voiceEndingForSend ? '语音识别完成，正在发送...' : '语音识别完成，可继续编辑或发送');
                     if (voiceEndingForSend) {
+                        voiceInputPhase = 'idle';
                         setVoiceButtonState(false);
                         voiceEndingForSend = false;
                         sendMessage(joinVoiceText());
@@ -650,6 +601,7 @@ layui.use(['layer', 'jquery'], function() {
             complete: function() {
                 voiceAudioChunks = [];
                 voiceEndingForSend = false;
+                voiceInputPhase = 'idle';
                 setVoiceButtonState(false);
             }
         });
@@ -932,7 +884,7 @@ layui.use(['layer', 'jquery'], function() {
                             window.parent.postMessage({
                                 type: 'digital_human_speak',
                                 text: assistantText || payload.message || ''
-                            }, '*');
+                            }, window.location.origin);
                         }
                         return;
                     }
@@ -940,6 +892,7 @@ layui.use(['layer', 'jquery'], function() {
                         var message = (frame.data && (frame.data.ai_message || frame.data.message)) || 'AI生成失败';
                         setAssistantStreamMessage(assistantMessage, message);
                         layer.msg(message);
+                        window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
                     }
                 });
             }
@@ -958,6 +911,7 @@ layui.use(['layer', 'jquery'], function() {
 
             return readChunk();
         }).catch(function(error) {
+            window.parent.postMessage({type: 'digital_human_error', text: error.name === 'AbortError' ? '已停止生成回复' : 'AI 请求失败，请检查模型服务配置'}, window.location.origin);
             if (error && error.name === 'AbortError') return;
             setAssistantStreamMessage(assistantMessage, '抱歉，我暂时无法回答您的问题，请稍后再试。');
             layer.msg('发送失败');
@@ -1468,7 +1422,21 @@ layui.use(['layer', 'jquery'], function() {
             sendMessage();
         }
     });
-    window.addEventListener('beforeunload', stopVoiceInput);
+    window.addEventListener('pagehide', function() { cleanupServerVoiceInput(); });
+
+    window.addEventListener('message', function(event) {
+        if (event.origin !== window.location.origin || event.source !== window.parent || !event.data || event.data.type !== 'ai_voice_message') return;
+        var text = String(event.data.text || '').trim();
+        if (!text) return;
+        if (activeChatStreamController || voiceListening) {
+            $('#chatInput').val(text);
+            setVoiceStatus('上一条消息正在处理，语音内容已保留在输入框');
+            window.parent.postMessage({type: 'digital_human_error', text: '上一条消息正在处理，语音内容已保留在输入框'}, window.location.origin);
+            return;
+        }
+        clearPendingMessage();
+        sendMessage(text);
+    });
 
     ensureVoiceRecognition();
     loadChats();

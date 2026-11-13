@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y \
     build-essential \
     libpq-dev \
     postgresql-client \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Only the internal update-agent receives Docker socket access. Keeping the CLI

@@ -74,6 +74,218 @@ class DigitalHumanTTSAPIViewTests(SimpleTestCase):
         self.assertEqual(json.loads(response.content)['message'], 'TTS服务不可用')
 
 
+    def test_rejects_unknown_voice_style_and_empty_audio(self):
+        with patch('apps.ai.views.LocalTTSService.synthesize_wav', return_value=b'') as synthesize:
+            self.assertEqual(self.post({'text': '测试', 'voice_style': 'unknown'}).status_code, 400)
+            synthesize.assert_not_called()
+            self.assertEqual(self.post({'text': '测试'}).status_code, 503)
+
+
+class DigitalHumanVoiceServiceTests(SimpleTestCase):
+    def test_configured_tts_has_priority_and_failure_never_changes_provider(self):
+        from apps.ai.utils.tts_service import LocalTTSService, TTSError
+
+        service = LocalTTSService()
+        config = SimpleNamespace(provider='custom')
+        with patch.object(service, '_get_enabled_tts_config', return_value=config), \
+                patch.object(service, '_synthesize_http_tts', return_value=b'voice') as configured, \
+                patch.object(service, '_synthesize_offline_tts') as offline:
+            self.assertEqual(service.synthesize_wav('你好'), b'voice')
+            configured.assert_called_once()
+            offline.assert_not_called()
+            configured.side_effect = ValueError('bad credentials')
+            with self.assertRaises(TTSError):
+                service.synthesize_wav('你好')
+            offline.assert_not_called()
+            configured.side_effect = None
+            configured.return_value = b''
+            with self.assertRaises(TTSError):
+                service.synthesize_wav('你好')
+            offline.assert_not_called()
+
+    def test_neural_tts_uses_selected_prosody(self):
+        import io
+        import wave
+        from threading import Lock
+        import numpy as np
+        from apps.ai.utils.tts_service import LocalTTSService
+
+        engine = MagicMock()
+        engine.generate.return_value = SimpleNamespace(samples=np.array([.1, -.1] * 100), sample_rate=24000)
+        service = LocalTTSService()
+        with patch.object(service, '_get_enabled_tts_config', return_value=None), \
+                patch('apps.ai.utils.tts_service._load_local_tts', return_value=(engine, Lock())):
+            audio = service.synthesize_wav('你好', voice_style='calm')
+        engine.generate.assert_called_once_with('你好', sid=3, speed=.92)
+        with wave.open(io.BytesIO(audio)) as wav:
+            self.assertEqual(wav.getnframes(), 200)
+            self.assertEqual(wav.getframerate(), 24000)
+
+    def test_azure_friendly_ssml_is_escaped_and_valid(self):
+        from xml.etree import ElementTree
+        from apps.ai.utils.tts_service import LocalTTSService
+
+        ssml = LocalTTSService()._build_azure_ssml('欢迎 <用户> & 同事', 'zh-CN-XiaoxiaoNeural', 'natural')
+        root = ElementTree.fromstring(ssml)
+        self.assertIn('欢迎 <用户> & 同事', ''.join(root.itertext()))
+        self.assertIn('style="friendly"', ssml)
+
+
+class LocalSTTAPIViewTests(SimpleTestCase):
+    def post(self, audio=None):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.ai.views import LocalSTTAPIView
+
+        request = RequestFactory().post('/ai/voice/stt/', {'audio': SimpleUploadedFile('voice.webm', audio)} if audio is not None else {})
+        request.user = SimpleNamespace(is_authenticated=True)
+        return LocalSTTAPIView.as_view()(request)
+
+    def test_transcribes_actual_upload_and_always_removes_temporary_file(self):
+        def transcribe(path, service_type):
+            self.assertEqual(Path(path).read_bytes(), b'recorded-audio')
+            self.assertEqual(service_type, 'auto')
+            self.path = path
+            return '  查询订单  '
+
+        with patch('apps.ai.utils.stt_service.transcribe_audio_file', side_effect=transcribe):
+            response = self.post(b'recorded-audio')
+        self.assertEqual(json.loads(response.content)['text'], '查询订单')
+        self.assertFalse(Path(self.path).exists())
+
+    def test_reports_stt_and_file_errors_instead_of_false_success(self):
+        from apps.ai.utils.stt_service import STTError
+
+        self.assertEqual(self.post().status_code, 400)
+        self.assertEqual(self.post(b'').status_code, 400)
+        with patch('apps.ai.utils.stt_service.transcribe_audio_file', side_effect=STTError('未配置STT')):
+            response = self.post(b'audio')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)['message'], '未配置STT')
+        with patch('tempfile.NamedTemporaryFile', side_effect=OSError('disk error')):
+            self.assertEqual(self.post(b'audio').status_code, 500)
+        with patch('apps.ai.utils.stt_service.transcribe_audio_file', return_value=' '):
+            self.assertEqual(self.post(b'audio').status_code, 422)
+
+
+class OfflineSpeechModelTests(SimpleTestCase):
+    def test_sdk_cancels_pending_permission_and_delivers_to_existing_chat(self):
+        import shutil
+        import subprocess
+
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('Node.js is required for the browser SDK regression check')
+        sdk_path = Path(__file__).parents[2] / 'static/js/ai-agent-sdk.js'
+        script = r"""
+        const assert = require('node:assert/strict');
+        let layout;
+        global.window = {addEventListener() {}, location: {origin: 'http://localhost'},
+          sessionStorage: {setItem() {}, removeItem() {}}, aiAssistantLayerIndex: 1,
+          innerWidth: 390, innerHeight: 844,
+          layui: {layer: {style(index, value) { layout = value; }}}};
+        let resolvePermission;
+        Object.defineProperty(global, 'navigator', {value: {mediaDevices: {getUserMedia: () => new Promise(r => resolvePermission = r)}}, configurable: true});
+        global.MediaRecorder = class {
+          constructor() { this.state = 'inactive'; }
+          start() { this.state = 'recording'; }
+          stop() { this.state = 'inactive'; }
+          static isTypeSupported() { return true; }
+        };
+        window.MediaRecorder = global.MediaRecorder;
+        require('node:vm').runInThisContext(require('node:fs').readFileSync(process.argv[1], 'utf8') + '\nglobal.TestSDK = AIAgentSDK;');
+        (async () => {
+          const sdk = Object.create(TestSDK.prototype);
+          sdk.updateVoiceButtonState = sdk.updateDigitalHumanVoiceStatus = sdk.showLayerMessage = () => {};
+          const pending = sdk.startServerVoiceInput();
+          const firstPermission = resolvePermission;
+          sdk.stopVoiceInput();
+          const next = sdk.startServerVoiceInput();
+          let oldStopped = false;
+          firstPermission({getTracks: () => [{stop: () => oldStopped = true}]});
+          await pending;
+          assert.ok(oldStopped);
+          assert.equal(sdk.voiceInputPhase, 'starting');
+          let nextStopped = false;
+          resolvePermission({getTracks: () => [{stop: () => nextStopped = true}]});
+          await next;
+          assert.equal(sdk.voiceInputPhase, 'recording');
+          const recorder = sdk.voiceMediaRecorder;
+          sdk.stopServerVoiceInput();
+          assert.equal(sdk.voiceInputPhase, 'transcribing');
+          sdk.cleanupServerVoiceInput();
+          sdk.resetVoiceButton();
+          assert.ok(nextStopped);
+          assert.equal(recorder.onstop, null);
+          assert.equal(sdk.voiceInputPhase, 'idle');
+          let delivered;
+          global.document = {getElementById: () => ({}), querySelector: () => ({
+            contentDocument: {readyState: 'complete'},
+            contentWindow: {postMessage: (data, origin) => delivered = {data, origin}}})};
+          sdk.getPageBusinessContext = () => ({});
+          sdk.buildPageBusinessSummary = () => ({text: ''});
+          sdk.openAIAssistant('第二条语音消息');
+          assert.deepEqual(delivered, {data: {type: 'ai_voice_message', text: '第二条语音消息'}, origin: 'http://localhost'});
+          assert.deepEqual(layout, {left: 0, top: 0, width: '390px', height: '844px'});
+          window.innerWidth = 1304;
+          sdk.openAIAssistant();
+          assert.deepEqual(layout, {left: 261, top: 0, width: '1043px', height: '844px'});
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+        """
+        result = subprocess.run([node, '-e', script, str(sdk_path)], capture_output=True, text=True, encoding='utf-8', timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_setup_verifies_archive_and_reuses_checked_installation(self):
+        import io
+        import hashlib
+        import tarfile
+        from tempfile import TemporaryDirectory
+        from django.core.management import call_command
+        from django.test import override_settings
+
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w:bz2') as archive:
+            for name, content in [('model.onnx', b'model'), ('LICENSE', b'license')]:
+                member = tarfile.TarInfo('test-model/' + name)
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+        data = buffer.getvalue()
+        response = MagicMock(status_code=206)
+        response.headers = {'Content-Range': f'bytes 0-{len(data)-1}/{len(data)}'}
+        response.iter_content.return_value = [data]
+        packages = ((1, 'test-model', len(data), hashlib.sha256(data).hexdigest()),)
+        with TemporaryDirectory() as directory, override_settings(VOICE_MODEL_ROOT=directory), \
+                patch('apps.ai.management.commands.setup_voice.MODEL_PACKAGES', packages), \
+                patch('apps.ai.management.commands.setup_voice.MODEL_LICENSES', {'test-model': 'test/source'}), \
+                patch('apps.ai.management.commands.setup_voice.requests.get', return_value=response) as download:
+            call_command('setup_voice', stdout=io.StringIO())
+            self.assertEqual(Path(directory, 'test-model/model.onnx').read_bytes(), b'model')
+            self.assertEqual(Path(directory, 'test-model/LICENSE').read_bytes(), b'license')
+            self.assertIn('https://github.com/test/source', Path(directory, 'test-model/SOURCE.txt').read_text())
+            call_command('setup_voice', stdout=io.StringIO())
+            download.assert_called_once()
+            Path(directory, 'test-model/model.onnx').write_bytes(b'tampered')
+            call_command('setup_voice', stdout=io.StringIO())
+            self.assertEqual(download.call_count, 2)
+
+    def test_local_recognizer_decodes_upload_and_rejects_excess_duration(self):
+        import numpy as np
+        from tempfile import NamedTemporaryFile
+        from threading import Lock
+        from apps.ai.utils.stt_service import LocalSTTService, STTError
+
+        recognizer = MagicMock()
+        recognizer.create_stream.return_value.result.text = '查询客户订单'
+        with NamedTemporaryFile() as audio_file, \
+                patch('apps.ai.utils.stt_service.subprocess.run') as decode, \
+                patch('apps.ai.utils.stt_service._load_local_recognizer', return_value=(recognizer, Lock())):
+            decode.return_value.stdout = np.zeros(16000, dtype='<f4').tobytes()
+            self.assertEqual(LocalSTTService().transcribe_audio(audio_file.name), '查询客户订单')
+            recognizer.decode_stream.assert_called_once()
+            decode.return_value.stdout = np.zeros(61 * 16000, dtype='<f4').tobytes()
+            with self.assertRaises(STTError):
+                LocalSTTService().transcribe_audio(audio_file.name)
+
+
 class AIModelRegistryTests(SimpleTestCase):
     def test_enhanced_workflow_models_are_registered(self):
         expected_models = {
@@ -4749,8 +4961,7 @@ class STTDatabaseOnlyConfigTests(SimpleTestCase):
     def test_openai_stt_does_not_fallback_to_settings_when_database_missing(self):
         from apps.ai.utils.stt_service import OpenAISTTService
 
-        with patch('apps.ai.utils.stt_service.get_stt_config_from_db', return_value=None):
-            service = OpenAISTTService()
+        service = OpenAISTTService()
 
         self.assertIsNone(service.api_key)
         self.assertEqual(service.base_url, 'https://api.openai.com/v1')
@@ -13080,12 +13291,30 @@ class AIModelConfigValidateViewTests(SimpleTestCase):
 
 
 class STTServiceSelectionTests(SimpleTestCase):
-    def test_free_service_uses_django_settings_for_defaults(self):
-        from apps.ai.utils.stt_service import FreeSTTService
+    def test_invalid_enabled_stt_config_does_not_silently_use_offline_service(self):
+        from apps.ai.utils.stt_service import get_configured_stt_service, STTError
 
-        service = FreeSTTService()
+        config = SimpleNamespace(api_key='', extra_config='{}')
+        with patch('apps.system.models.ServiceConfiguration.objects.filter') as query:
+            query.return_value.order_by.return_value.first.return_value = config
+            with self.assertRaises(STTError):
+                get_configured_stt_service()
+            config.api_key = 'key'
+            config.extra_config = '[]'
+            with self.assertRaises(STTError):
+                get_configured_stt_service()
+            query.side_effect = RuntimeError('database unavailable')
+            with self.assertRaises(STTError):
+                get_configured_stt_service()
 
-        self.assertEqual(service.service_type, 'local')
+    def test_local_service_uses_django_settings_for_defaults(self):
+        from django.conf import settings
+        from apps.ai.utils.stt_service import STTServiceFactory, LocalSTTService
+
+        service = STTServiceFactory.create_service('local')
+
+        self.assertIsInstance(service, LocalSTTService)
+        self.assertEqual(service.model_path, str(settings.LOCAL_STT_MODEL_PATH))
 
     @patch('apps.ai.utils.stt_service.STTServiceFactory.create_service')
     @patch('apps.ai.utils.stt_service.get_configured_stt_service')
@@ -13114,18 +13343,11 @@ class STTServiceSelectionTests(SimpleTestCase):
         )
 
     @patch('apps.ai.utils.stt_service.STTServiceFactory.create_service')
-    @patch('apps.ai.utils.stt_service.get_stt_config_from_db')
     @patch('apps.ai.utils.stt_service.get_configured_stt_service', return_value=None)
     @patch('apps.ai.utils.stt_service.os.path.exists', return_value=True)
-    def test_auto_uses_audio_ai_model_before_free_fallback(self, exists, get_service_config, get_ai_config, create_service):
+    def test_auto_uses_offline_model_without_guessing_chat_model_audio_support(self, exists, get_service_config, create_service):
         from apps.ai.utils.stt_service import transcribe_audio_file
 
-        get_ai_config.return_value = {
-            'provider': 'openai',
-            'api_key': 'ai-key',
-            'base_url': 'https://api.example.com/v1',
-            'model': 'whisper-1',
-        }
         service = MagicMock()
         service.transcribe_audio.return_value = '语音文本'
         create_service.return_value = service
@@ -13133,13 +13355,7 @@ class STTServiceSelectionTests(SimpleTestCase):
         result = transcribe_audio_file('voice.webm', service_type='auto')
 
         self.assertEqual(result, '语音文本')
-        create_service.assert_called_once_with(
-            'openai',
-            provider='openai',
-            api_key='ai-key',
-            base_url='https://api.example.com/v1',
-            model='whisper-1',
-        )
+        create_service.assert_called_once_with('local')
 
 
 class BusinessAIResultNormalizationTests(SimpleTestCase):

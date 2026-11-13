@@ -3091,6 +3091,61 @@ class CustomerOrderFinanceLinkageTests(TestCase):
         self.assertEqual(payable.paid_amount, Decimal('0.00'))
         self.assertEqual(payable.status, 'pending')
 
+    def test_sales_order_creation_can_record_partial_initial_income(self):
+        response = self.post_order(
+            order_number='ORD-FINANCE-INITIAL-PARTIAL',
+            settlement_status='partial',
+            settlement_amount='600.00',
+            settlement_date='2026-09-03',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'success')
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-INITIAL-PARTIAL')
+        self.assertEqual(Income.objects.filter(order_id=order.id).count(), 1)
+        self.assertEqual(
+            Income.objects.get(order_id=order.id).amount,
+            Decimal('600.00'),
+        )
+        self.assertEqual(
+            AccountsReceivable.objects.get(order_id=order.id).status,
+            'partial',
+        )
+
+    def test_order_creation_rejects_invalid_initial_settlement_amount(self):
+        response = self.post_order(
+            order_number='ORD-FINANCE-INITIAL-INVALID',
+            settlement_status='partial',
+            settlement_amount='1888.00',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'error')
+        self.assertFalse(
+            CustomerOrder.objects.filter(order_number='ORD-FINANCE-INITIAL-INVALID').exists()
+        )
+
+    def test_purchase_order_creation_can_record_full_initial_payment(self):
+        response = self.post_order(
+            order_number='ORD-FINANCE-INITIAL-FULL-PAYMENT',
+            order_type='purchase',
+            supplier_id=str(self.supplier.id),
+            settlement_status='settled',
+            settlement_date='2026-09-04',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-INITIAL-FULL-PAYMENT')
+        self.assertEqual(Payment.objects.filter(order_id=order.id).count(), 1)
+        self.assertEqual(
+            Payment.objects.get(order_id=order.id).amount,
+            Decimal('1888.00'),
+        )
+        self.assertEqual(
+            AccountsPayable.objects.get(order_id=order.id).status,
+            'settled',
+        )
+
     def test_order_payment_endpoint_writes_the_correct_finance_record(self):
         self.post_order()
         order = CustomerOrder.objects.get(order_number='ORD-FINANCE-001')
@@ -3112,6 +3167,66 @@ class CustomerOrderFinanceLinkageTests(TestCase):
             AccountsReceivable.objects.get(order_id=order.id).received_amount,
             Decimal('300.00'),
         )
+
+    def test_pending_settlement_does_not_create_money_records(self):
+        response = self.post_order(settlement_status='pending')
+        self.assertEqual(response.json()['status'], 'success')
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-001')
+        self.assertFalse(Income.objects.filter(order_id=order.id).exists())
+        self.assertFalse(Payment.objects.filter(order_id=order.id).exists())
+
+    def test_initial_settlement_uses_finance_balance_and_prevents_duplicate_receipt(self):
+        response = self.post_order(settlement_status='settled', settlement_date='2026-09-04')
+        self.assertEqual(response.json()['status'], 'success')
+        order = CustomerOrder.objects.get(order_number='ORD-FINANCE-001')
+        income = Income.objects.get(order_id=order.id)
+        self.assertEqual(income.income_date.date(), date(2026, 9, 4))
+        self.assertEqual(AccountsReceivable.objects.get(order_id=order.id).received_amount, order.amount)
+        with self.assertRaisesMessage(ValueError, '剩余应收'):
+            IncomeService.create_income({'order_id': order.id, 'amount': '1'})
+        self.assertEqual(Income.objects.filter(order_id=order.id).count(), 1)
+
+    def test_invalid_settlement_inputs_leave_no_order_or_account(self):
+        for payload in (
+            {'amount': 'NaN'}, {'amount': 'Infinity'}, {'amount': '1.001'},
+            {'settlement_status': 'partial', 'settlement_amount': '-1'},
+            {'settlement_status': 'partial', 'settlement_amount': '0'},
+            {'settlement_status': 'partial', 'settlement_amount': 'NaN'},
+            {'settlement_status': 'pending', 'settlement_amount': '5'},
+            {'settlement_status': 'invalid'}, {'settlement_date': 'not-a-date'},
+            {'settlement_status': 'settled', 'status': 'cancelled'},
+            {'status': 'invalid'},
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.post_order(**payload).json()['status'], 'error')
+                self.assertFalse(CustomerOrder.objects.exists())
+                self.assertFalse(AccountsReceivable.objects.exists())
+
+    def test_settlement_failure_rolls_back_order_account_and_income(self):
+        from apps.finance.services import BankTransactionService
+
+        with patch.object(BankTransactionService, 'create_for_income', side_effect=ValueError('入账失败')):
+            response = self.post_order(settlement_status='settled')
+        self.assertEqual(response.json()['status'], 'error')
+        self.assertFalse(CustomerOrder.objects.exists())
+        self.assertFalse(AccountsReceivable.objects.exists())
+        self.assertFalse(Income.objects.exists())
+
+    def test_create_entry_loads_scoped_customers_and_available_products(self):
+        from apps.contract.models import Product, ProductCategory
+
+        category = ProductCategory.objects.create(name='可用分类', code='ORDER-CREATE')
+        product = Product.objects.create(name='可用产品', price=100, category=category)
+        Product.objects.create(name='已删除产品', price=100, category=category, delete_time=timezone.now())
+        outsider = Admin.objects.create_user(username='other-order-owner', password='password123')
+        hidden = Customer.objects.create(name='其他员工客户', belong_uid=outsider.id, admin_id=outsider.id)
+        response = self.client.get(reverse('customer:customer_order_create'))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(self.customer, response.context['customers'])
+        self.assertNotIn(hidden, response.context['customers'])
+        self.assertContains(response, product.name)
+        self.assertNotContains(response, '已删除产品')
+        self.assertTrue(response.context['default_order_number'])
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
