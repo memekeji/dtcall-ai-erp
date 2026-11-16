@@ -93,6 +93,19 @@ class ProjectMCPService:
         'supply_chain_pr_review': {'label': 'PR审核任务', 'module': '供应链管理', 'aliases': ['PR审核', 'PR复核', '采购申请审核']},
         'supply_chain_price_review': {'label': '单价复核单', 'module': '供应链管理', 'aliases': ['单价复核', '价格复核', '询价复核']},
         'supply_chain_sample': {'label': '打样申请', 'module': '供应链管理', 'aliases': ['打样', '打样申请', '样品申请']},
+        'document_category': {'label': '公文分类', 'module': '办公管理', 'aliases': ['公文分类']},
+        'asset': {'label': '固定资产', 'module': '办公管理', 'aliases': ['资产', '固定资产']},
+        'asset_category': {'label': '资产分类', 'module': '办公管理', 'aliases': ['资产分类']},
+        'asset_brand': {'label': '资产品牌', 'module': '办公管理', 'aliases': ['资产品牌']},
+        'asset_repair': {'label': '资产维修', 'module': '办公管理', 'aliases': ['资产维修']},
+        'vehicle': {'label': '车辆', 'module': '办公管理', 'aliases': ['车辆']},
+        'vehicle_maintenance': {'label': '车辆维保', 'module': '办公管理', 'aliases': ['车辆维保', '车辆保养']},
+        'vehicle_fee': {'label': '车辆费用', 'module': '办公管理', 'aliases': ['车辆费用']},
+        'vehicle_oil': {'label': '车辆加油', 'module': '办公管理', 'aliases': ['车辆加油']},
+        'seal': {'label': '印章', 'module': '办公管理', 'aliases': ['印章']},
+        'seal_application': {'label': '用印申请', 'module': '办公管理', 'aliases': ['用印申请']},
+        'meeting_room': {'label': '会议室', 'module': '办公管理', 'aliases': ['会议室']},
+        'meeting_reservation': {'label': '会议预约', 'module': '办公管理', 'aliases': ['会议预约']},
     }
     QUERY_SUMMARY_RESOURCES = {'order', 'contract'}
 
@@ -837,7 +850,7 @@ class ProjectMCPService:
                 return {}
 
         internal_type = field.get_internal_type()
-        if internal_type in {'AutoField', 'BigAutoField', 'IntegerField', 'BigIntegerField', 'PositiveIntegerField', 'SmallIntegerField'}:
+        if internal_type in {'AutoField', 'BigAutoField', 'IntegerField', 'BigIntegerField', 'PositiveIntegerField', 'PositiveSmallIntegerField', 'SmallIntegerField', 'ForeignKey', 'OneToOneField'}:
             schema_type = 'integer'
         elif internal_type in {'DecimalField', 'FloatField'}:
             schema_type = 'number'
@@ -847,7 +860,19 @@ class ProjectMCPService:
             schema_type = ['object', 'array']
         else:
             schema_type = 'string'
-        return {'type': schema_type, 'description': str(getattr(field, 'verbose_name', field_name))}
+        result = {'type': schema_type, 'description': str(getattr(field, 'verbose_name', field_name))}
+        if field.max_length and schema_type == 'string':
+            result['maxLength'] = field.max_length
+        if internal_type == 'UUIDField':
+            result['format'] = 'uuid'
+        if field.is_relation and field.target_field.get_internal_type() == 'UUIDField':
+            result.update({'type': 'string', 'format': 'uuid'})
+            schema_type = 'string'
+        if field.null:
+            result['type'] = (schema_type if isinstance(schema_type, list) else [schema_type]) + ['null']
+        if field.choices:
+            result['enum'] = [value for value, _label in field.flatchoices] + ([None] if field.null else [])
+        return result
 
     def _skill_tags_for_query(self, resource: str) -> list[str]:
         tags = ['query_execute', 'permission_guard']

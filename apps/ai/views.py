@@ -92,8 +92,10 @@ def normalize_confirmable_operation_payload(payload):
 
     task_title = task.get('title') or '业务操作'
     notice_action = action or task.get('action') or 'create'
-    safety_notice = enhanced_intent_service._get_business_safety_notice(notice_action)
-    message_text = f'已识别到{task_title}意图。{safety_notice}'
+    safety_notice = (task.get('safety_notice') if task.get('execution_mode') == 'mcp_preview'
+                     else enhanced_intent_service._get_business_safety_notice(notice_action))
+    message_text = (payload.get('message') if task.get('execution_mode') == 'mcp_preview'
+                    else f'已识别到{task_title}意图。{safety_notice}')
     confirm_option = {
         'text': '确认并执行',
         'intent': task.get('intent_type') or intent_type or 'AI_CHAT',
@@ -2260,7 +2262,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
         payload['ai_message'] = ai_response
         payload['user_message'] = message
-        payload.update(confirmation_service.build_confirmation_payload(payload, user=user))
+        if not payload.get('action_plan'):
+            payload.update(confirmation_service.build_confirmation_payload(payload, user=user))
 
         operation = None
         if payload.get('confirmation', {}).get('required') and not payload.get('operation_id'):
@@ -2450,6 +2453,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             'options': [],
         }
         if command == 'confirmed' and success:
+            if ((getattr(operation, 'confirmed_payload', None) or {}).get('context') or {}).get('execution_source') == 'mcp':
+                task['can_rollback'] = False
+                task['safety_notice'] = '本次操作已执行完成。需要更正时请重新发起业务操作。'
+                return task
             task['can_rollback'] = True
             task['safety_notice'] = '本次操作已执行完成，支持按单条记录回退。'
             task['options'] = [{
@@ -2902,13 +2909,16 @@ class ProjectMCPCapabilityAPIView(LoginRequiredMixin, View):
 
     def get(self, request):
         from apps.ai.services.project_mcp_service import project_mcp_service
+        from apps.ai.services.mcp_runtime import project_mcp_runtime
 
         query = request.GET.get('q', '')
-        capabilities = project_mcp_service.get_capability_catalog()
+        capabilities = project_mcp_runtime.capabilities(request.user)
+        allowed_ids = {item['id'] for item in capabilities}
         matched_capabilities = project_mcp_service.match_capabilities(
             query,
             {},
         ) if query else []
+        matched_capabilities = [item for item in matched_capabilities if item['id'] in allowed_ids]
         return JsonResponse({
             'success': True,
             'protocol': 'project-mcp',
@@ -2916,6 +2926,78 @@ class ProjectMCPCapabilityAPIView(LoginRequiredMixin, View):
             'capabilities': capabilities,
             'matched_capabilities': matched_capabilities,
         })
+
+
+class ProjectMCPToolsAPIView(LoginRequiredMixin, View):
+    """Stateless Streamable HTTP transport using the current login and CSRF."""
+
+    def get(self, request):
+        response = HttpResponse(status=405)
+        response['Allow'] = 'POST'
+        return response
+
+    def post(self, request):
+        from urllib.parse import urlsplit
+        from apps.ai.services.mcp_runtime import PROTOCOL_VERSION, active_user, project_mcp_runtime, tool_result
+        from apps.ai.services.operation_service import operation_service
+
+        if not active_user(request.user):
+            return self._error(None, -32001, '当前登录用户已停用', 403)
+        origin = request.headers.get('Origin')
+        if origin and urlsplit(origin).netloc != request.get_host():
+            return self._error(None, -32001, '不允许跨站调用业务工具', 403)
+        version = request.headers.get('MCP-Protocol-Version')
+        if version and version != PROTOCOL_VERSION:
+            return self._error(None, -32600, '不支持的 MCP 协议版本', 400)
+        try:
+            payload = json.loads(request.body)
+        except (ValueError, UnicodeDecodeError):
+            return self._error(None, -32700, 'JSON 解析失败', 400)
+        if not isinstance(payload, dict) or payload.get('jsonrpc') != '2.0' or not isinstance(payload.get('method'), str):
+            return self._error(None, -32600, '请求必须是 JSON-RPC 2.0 对象', 400)
+        request_id = payload.get('id')
+        method = payload['method']
+        params = payload.get('params', {})
+        if not isinstance(params, dict) or (request_id is not None and type(request_id) not in (int, str)):
+            return self._error(None, -32600, '请求参数或 ID 无效', 400)
+        if 'id' not in payload:
+            # Notifications must never create operation previews or run business tools.
+            return HttpResponse(status=202)
+        try:
+            if method == 'initialize':
+                result = {
+                    'protocolVersion': PROTOCOL_VERSION,
+                    'capabilities': {'tools': {'listChanged': False}},
+                    'serverInfo': {'name': 'dtcall-business-mcp', 'version': '1.0'},
+                }
+            elif method == 'ping':
+                result = {}
+            elif method == 'tools/list':
+                result = {'tools': project_mcp_runtime.list_tools(request.user)}
+            elif method == 'tools/call':
+                try:
+                    result = project_mcp_runtime.call_tool(request.user, params.get('name', ''), params.get('arguments', {}))
+                except (ValueError, PermissionError) as exc:
+                    result = {'success': False, 'message': str(exc)}
+                if result.get('requires_confirmation') and result.get('action_plan'):
+                    operation = operation_service.create_preview_operation(
+                        request.user, None, None, None, result,
+                    )
+                    if operation:
+                        result['operation_id'] = operation.id
+                        result['confirmation']['token'] = operation.confirmation_token
+                result = tool_result(result)
+            else:
+                return self._error(request_id, -32601, '方法不支持', 200)
+            return JsonResponse({'jsonrpc': '2.0', 'id': request_id, 'result': result})
+        except Exception:
+            logger.exception('MCP工具调用失败')
+            return self._error(request_id, -32603, 'MCP工具调用失败，请稍后重试', 500)
+
+    @staticmethod
+    def _error(request_id, code, message, status):
+        return JsonResponse({'jsonrpc': '2.0', 'id': request_id,
+                             'error': {'code': code, 'message': message}}, status=status)
 
 
 class NodeDynamicOptionsView(View):

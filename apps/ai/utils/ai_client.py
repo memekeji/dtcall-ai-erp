@@ -298,6 +298,26 @@ class OpenAIClient(BaseAIClient):
     def _rest_url(self, path: str) -> str:
         return self._join_url(path, "https://api.openai.com/v1")
 
+    def tool_completion(self, messages, tools):
+        if not self.api_key or not self.model_config.get('chat'):
+            raise AIClientError('AI 模型或密钥未配置')
+        response = self._make_request(
+            'POST', self._rest_url('/chat/completions'),
+            headers=self._request_headers(), json={
+                'model': self.model_config['chat'], 'messages': messages,
+                'tools': tools, 'tool_choice': 'auto', 'parallel_tool_calls': False,
+                'temperature': 0.1, 'max_tokens': 2400,
+            },
+        )
+        payload = response.json()
+        choices = payload.get('choices') or []
+        if not choices or choices[0].get('finish_reason') not in {'stop', 'tool_calls'}:
+            raise AIClientError('AI 工具调用返回不完整，请重试')
+        message = choices[0].get('message')
+        if not isinstance(message, dict) or not (message.get('content') or message.get('tool_calls')):
+            raise AIClientError('AI 未返回有效回复或工具调用')
+        return message
+
     def _rest_chat_completion(self, messages, **kwargs):
         if not self.api_key:
             raise AIClientError("OpenAI API Key 未配置")
@@ -1430,6 +1450,10 @@ class AIClient:
     def chat_completion(self, messages, **kwargs):
         self._refresh_database_client()
         return self.client.chat_completion(messages, **kwargs)
+
+    def tool_completion(self, messages, tools):
+        self._refresh_database_client()
+        return self.client.tool_completion(messages, tools)
 
     def stream_chat_completion(self, messages, **kwargs):
         self._refresh_database_client()

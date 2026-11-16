@@ -33,7 +33,7 @@ CONFIDENCE_THRESHOLDS = {
 class IntentRecognitionService:
     """
     意图识别服务类（重构版）
-    基于 AI 大模型的意图识别，支持智能降级
+    基于 AI 大模型的意图识别，不猜测失败请求
     """
 
     def __init__(self):
@@ -104,21 +104,20 @@ class IntentRecognitionService:
             'AI_CHAT': 'ai_chat',
             'UI_ACTION': 'ui_action'
         }
-        return mapping.get(new_intent, 'ai_chat')
+        return mapping.get(new_intent)
 
     def _create_error_result(self, query: str) -> Dict[str, Any]:
         """创建错误结果"""
         return {
-            'intent': 'ai_chat',
-            'confidence': 0.5,
+            'intent': None,
+            'intent_type': None,
+            'source': 'unavailable',
+            'ai_available': False,
+            'message': 'AI 意图识别失败，请检查模型配置后重试',
+            'confidence': 0.0,
             'entities': {},
-            'requires_confirmation': True,
-            'fallback_options': [
-                {'text': '查询项目数据', 'intent': 'data_query', 'action': 'select'},
-                {'text': '调用知识库', 'intent': 'knowledge_base', 'action': 'select'},
-                {'text': '纯 AI 对话', 'intent': 'ai_chat', 'action': 'select'},
-                {'text': '重新描述需求', 'intent': None, 'action': 'retry'}
-            ]
+            'requires_confirmation': False,
+            'fallback_options': []
         }
 
     def _handle_ai_chat(self, user: User, message: str) -> Dict[str, Any]:
@@ -126,7 +125,7 @@ class IntentRecognitionService:
         处理 AI 对话（兼容旧接口）
         使用增强服务处理
         """
-        return self.enhanced_service._handle_ai_chat(user, message)
+        return self.enhanced_service.process_user_request(user, message)
 
     def process_request(
             self,

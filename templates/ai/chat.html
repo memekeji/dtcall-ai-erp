@@ -929,7 +929,7 @@ layui.use(['layer', 'jquery'], function() {
         var html = '' +
             '<div class="ai-task-card" data-task-payload="' + taskPayload + '" data-options-payload="' + optionsPayload + '" style="margin-top:10px;padding:12px;border:1px solid #d8e8ff;border-radius:8px;background:#f6fbff;">' +
                 '<div style="font-weight:600;margin-bottom:6px;">' + escapeHtml(task.title || '业务操作') + '</div>' +
-                '<div style="font-size:12px;color:#666;margin-top:4px;">' + escapeHtml((task.module || '业务模块') + ' · ' + (task.data_type || '未确定类型') + ' · ' + (task.action || '待处理')) + '</div>';
+                '<div style="font-size:12px;color:#666;margin-top:4px;">' + escapeHtml((task.module || '业务模块') + ' · ' + (task.resource_label || task.data_type || '未确定类型') + ' · ' + (task.action_label || task.action || '待处理')) + '</div>';
         if (task.permission_required && task.permission_required.name) {
             html += '<div style="font-size:12px;color:#666;margin-top:4px;">需要权限：' + escapeHtml(task.permission_required.name) + '</div>';
         }
@@ -1020,17 +1020,19 @@ layui.use(['layer', 'jquery'], function() {
                 layer.msg('已执行完成', {icon: 1});
                 if (task) {
                     task.execution_status = 'executed';
-                    task.can_rollback = true;
+                    task.can_rollback = response.can_rollback === true;
                     task.operation_result = response.gateway_result || {};
-                    task.safety_notice = '本次操作已执行完成，支持按单条记录回退。';
+                    task.safety_notice = task.can_rollback
+                        ? '本次操作已执行完成，支持按单条记录回退。'
+                        : '本次操作已执行完成。需要更正时请重新发起业务操作。';
                     task.message = response.message || task.message;
-                    task.options = [{
+                    task.options = task.can_rollback ? [{
                         text: '回退本次操作',
                         intent: 'AI_OPERATION_ROLLBACK',
                         action: 'rollback_operation',
                         operation_id: operationId,
                         enabled: true
-                    }];
+                    }] : [];
                 }
                 if (task) {
                     var $card = $('.ai-task-card').filter(function() {

@@ -927,9 +927,9 @@ class EnhancedIntentService:
         """处理用户请求"""
         try:
             conversation_context = self._build_conversation_context(user, chat_id, extra_context=context)
-            intent_result = self.classifier.classify_intent(user, query)
-            intent_result = self._apply_follow_up_context(intent_result, query, conversation_context)
-            return self._process_intent_result(user, query, intent_result, conversation_context)
+            from apps.ai.services.mcp_assistant import mcp_assistant
+
+            return mcp_assistant.process(user, query, chat_id=chat_id, context=conversation_context)
 
         except Exception as e:
             logger.error(f"处理用户请求失败：{str(e)}")
@@ -945,36 +945,13 @@ class EnhancedIntentService:
         try:
             conversation_context = self._build_conversation_context(
                 user, chat_id, extra_context=context)
-            intent_result = self.classifier.classify_intent(user, query)
-            intent_result = self._apply_follow_up_context(
-                intent_result, query, conversation_context)
+            from apps.ai.services.mcp_assistant import mcp_assistant
 
-            if not intent_result.get('intent'):
-                yield {
-                    'type': 'error',
-                    'payload': self._create_error_response('无法识别您的意图，请重新描述您的需求')
-                }
-                return
-
-            if intent_result.get('intent') == 'AI_CHAT':
-                yield from self._stream_ai_chat(
-                    user,
-                    query,
-                    conversation_context,
-                    intent_result=intent_result,
-                )
-                return
-
-            payload = self._process_intent_result(
-                user,
-                query,
-                intent_result,
-                conversation_context,
-            )
-            yield {
-                'type': 'done',
-                'payload': payload,
-            }
+            payload = mcp_assistant.process(user, query, chat_id=chat_id, context=conversation_context)
+            if payload.get('message'):
+                yield {'type': 'chunk', 'content': payload['message']}
+            yield {'type': 'done' if payload.get('success') else 'error', 'payload': payload}
+            return
         except Exception as e:
             logger.error(f"流式处理用户请求失败：{str(e)}")
             yield {
@@ -992,7 +969,7 @@ class EnhancedIntentService:
             return self._create_error_response('无法识别您的意图，请重新描述您的需求')
 
         if intent_result.get('source') != 'ai' and intent_result.get('intent') != 'UI_ACTION':
-            return self._create_confirmation_response(intent_result, query, user)
+            return self._create_error_response(intent_result.get('failure_reason') or 'AI 意图识别服务不可用，请检查模型配置后重试')
 
         if self._is_mutating_intent(intent_result):
             return self._create_confirmation_response(intent_result, query, user)
@@ -1488,7 +1465,7 @@ class EnhancedIntentService:
 
             ai_client = ai_intent_classifier.ai_client
             if ai_client is None:
-                payload = self._create_fallback_response(query)
+                payload = self._create_error_response('AI 对话服务不可用，请检查模型配置后重试')
                 yield {'type': 'done', 'payload': payload}
                 return
 
@@ -1508,7 +1485,7 @@ class EnhancedIntentService:
                 yield {'type': 'chunk', 'content': chunk}
 
             if not assistant_text.strip():
-                payload = self._create_fallback_response(query)
+                payload = self._create_error_response('AI 对话未返回有效内容，请稍后重试')
                 yield {'type': 'done', 'payload': payload}
                 return
 
@@ -1529,7 +1506,7 @@ class EnhancedIntentService:
             yield {'type': 'done', 'payload': payload}
         except Exception as e:
             logger.error(f"AI 流式对话失败：{str(e)}")
-            payload = self._create_fallback_response(query)
+            payload = self._create_error_response('AI 对话服务调用失败，请检查模型配置后重试')
             yield {'type': 'done', 'payload': payload}
 
     def _build_ai_chat_system_prompt(
@@ -1601,30 +1578,8 @@ class EnhancedIntentService:
         return ''.join(parts)
 
     def _create_fallback_response(self, query: str) -> Dict[str, Any]:
-        """创建降级响应（AI 不可用时）"""
-        ai_configured = ai_intent_classifier.ai_config is not None
-        failure_reason = 'AI 模型服务暂时不可用，请稍后重试。' if ai_configured else '当前未配置可用的 AI 模型，请先完成模型配置。'
-        response = (
-            'AI 模型服务暂时不可用，我可以继续提供基础帮助。请稍后重试。'
-            if ai_configured else
-            '当前未配置可用的 AI 模型，我可以继续提供基础帮助。请配置 AI 模型后获得更准确的意图识别和自然语言理解能力。'
-        )
-
-        payload = {
-            'success': True,
-            'message': response,
-            'intent_type': 'AI_CHAT',
-            'result': response,
-            'confidence': 0.35,
-            'source': 'safe_fallback',
-            'ai_available': False,
-            'ai_configured': ai_configured,
-            'failure_reason': failure_reason,
-            'model_provider': ai_intent_classifier.ai_config.get('provider') if ai_intent_classifier.ai_config else None,
-            'model_name': ai_intent_classifier.ai_config.get('model_name') if ai_intent_classifier.ai_config else None,
-        }
-        payload = self._decorate_response_with_recognition_meta(payload, payload)
-        return self._attach_mcp_context(payload, payload, query)
+        """AI 不可用时返回失败，避免把普通文案伪装成业务结果。"""
+        return self._create_error_response('AI 对话服务不可用，请检查模型配置后重试')
 
     def _create_error_response(self, message: str) -> Dict[str, Any]:
         """创建错误响应"""

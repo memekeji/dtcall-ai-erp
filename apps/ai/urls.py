@@ -398,6 +398,10 @@ urlpatterns = [
         'project-mcp/capabilities/',
         views.ProjectMCPCapabilityAPIView.as_view(),
         name='project_mcp_capabilities'),
+    path(
+        'mcp/tools/',
+        views.ProjectMCPToolsAPIView.as_view(),
+        name='mcp_tools'),
 
     # 工作流交互API
     path(

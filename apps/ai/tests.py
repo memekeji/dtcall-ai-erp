@@ -1109,6 +1109,8 @@ class AIChatExecutionPayloadTests(SimpleTestCase):
         with patch('apps.ai.services.intent_recognition_service.intent_recognition_service.process_request', return_value=intent_result), \
                 patch('apps.ai.services.operation_service.AIOperation.objects.create', return_value=SimpleNamespace(id=55, confirmation_token='token-55')), \
                 patch('apps.ai.services.operation_service.AIOperationConfirmation.objects.create'), \
+                patch('django.db.transaction.Atomic.__enter__'), \
+                patch('django.db.transaction.Atomic.__exit__', return_value=False), \
                 patch.object(
                     AIChatStreamView,
                     'save_chat_record',
@@ -1429,92 +1431,28 @@ class AIChatStreamingResponseTests(SimpleTestCase):
 
         self.assertEqual(chunks, ['你', '好'])
 
-    def test_stream_user_request_does_not_reclassify_non_ai_requests(self):
+    def test_stream_user_request_calls_mcp_once_without_legacy_classification(self):
         from apps.ai.services.enhanced_intent_service import enhanced_intent_service
 
-        user = SimpleNamespace(
-            is_authenticated=True,
-            is_superuser=False,
-            pk=7,
-            has_perm=lambda perm: True,
-        )
-        intent_result = {
-            'intent': 'DATA_QUERY',
-            'confidence': 0.92,
-            'action': 'list',
-            'data_type': 'customer',
-            'entities': {},
-            'requires_confirmation': False,
-            'source': 'ai',
-            'ai_available': True,
-            'ai_configured': True,
-            'model_provider': 'openai',
-            'model_name': 'gpt-5.5',
-        }
+        user = SimpleNamespace(is_authenticated=True, pk=7)
+        payload = {'success': True, 'message': '共有4个客户', 'source': 'ai'}
+        with patch('apps.ai.services.mcp_assistant.mcp_assistant.process', return_value=payload) as process, \
+                patch.object(enhanced_intent_service.classifier, 'classify_intent') as classify:
+            events = list(enhanced_intent_service.stream_user_request(user, '查客户数量'))
+        self.assertEqual([event['type'] for event in events], ['chunk', 'done'])
+        self.assertEqual(events[-1]['payload'], payload)
+        process.assert_called_once()
+        self.assertIs(process.call_args.args[0], user)
+        classify.assert_not_called()
 
-        with patch.object(
-            enhanced_intent_service.classifier,
-            'classify_intent',
-            return_value=intent_result,
-        ) as classify_intent, \
-                patch.object(
-                    enhanced_intent_service.query_service,
-                    'process_query',
-                    return_value={'success': True, 'result': 'ok', 'specific_intent': 'customer_list'},
-                ):
-            events = list(enhanced_intent_service.stream_user_request(user, '查一下客户', chat_id=None))
-
-        self.assertEqual(classify_intent.call_count, 1)
-        self.assertEqual(events[-1]['type'], 'done')
-
-    def test_stream_user_request_keeps_successful_ai_chat_when_model_stream_succeeds(self):
+    def test_stream_user_request_preserves_mcp_failure(self):
         from apps.ai.services.enhanced_intent_service import enhanced_intent_service
-        from apps.ai.services.ai_intent_classifier import ai_intent_classifier
 
-        user = SimpleNamespace(
-            is_authenticated=True,
-            is_superuser=True,
-            pk=7,
-            has_perm=lambda perm: True,
-        )
-        intent_result = {
-            'intent': 'AI_CHAT',
-            'confidence': 0.96,
-            'source': 'ai',
-            'ai_available': True,
-            'ai_configured': True,
-            'model_provider': 'openai',
-            'model_name': 'gpt-5.5',
-        }
-        ai_client = SimpleNamespace(
-            stream_chat_completion=MagicMock(return_value=iter(['上游', '成功']))
-        )
-
-        with patch.object(
-            enhanced_intent_service.classifier,
-            'classify_intent',
-            return_value=intent_result,
-        ), patch.object(
-            ai_intent_classifier,
-            '_ensure_ai_client',
-        ), patch.object(
-            ai_intent_classifier,
-            'ai_config',
-            {'provider': 'openai', 'model_name': 'gpt-5.5'},
-        ), patch.object(
-            ai_intent_classifier,
-            'ai_client',
-            ai_client,
-        ):
-            events = list(enhanced_intent_service.stream_user_request(user, '帮我解释一下当前页面', chat_id=None))
-
-        self.assertEqual([event['type'] for event in events], ['chunk', 'chunk', 'done'])
-        self.assertEqual(''.join(event.get('content', '') for event in events), '上游成功')
-        payload = events[-1]['payload']
-        self.assertEqual(payload['source'], 'ai')
-        self.assertTrue(payload['ai_available'])
-        self.assertNotEqual(payload.get('source'), 'safe_fallback')
-        self.assertEqual(payload['message'], '上游成功')
+        payload = {'success': False, 'message': '模型不可用', 'source': 'unavailable'}
+        with patch('apps.ai.services.mcp_assistant.mcp_assistant.process', return_value=payload):
+            events = list(enhanced_intent_service.stream_user_request(SimpleNamespace(pk=7), '删除客户'))
+        self.assertEqual(events[-1], {'type': 'error', 'payload': payload})
+        self.assertFalse(events[-1]['payload']['success'])
 
     def test_generate_streaming_response_emits_thinking_chunk_and_done_events(self):
         from apps.ai.views import AIChatStreamView
@@ -2002,7 +1940,9 @@ class AIOperationPreviewServiceTests(SimpleTestCase):
         operation = SimpleNamespace(id=101, confirmation_token='token-101')
 
         with patch('apps.ai.services.operation_service.AIOperation.objects.create', return_value=operation) as create_operation, \
-                patch('apps.ai.services.operation_service.AIOperationConfirmation.objects.create') as create_confirmation:
+                patch('apps.ai.services.operation_service.AIOperationConfirmation.objects.create') as create_confirmation, \
+                patch('django.db.transaction.Atomic.__enter__'), \
+                patch('django.db.transaction.Atomic.__exit__', return_value=False):
             created = operation_service.create_preview_operation(
                 user=user,
                 chat=None,
@@ -2574,86 +2514,40 @@ class AIApprovalConversationExecutionTests(TestCase):
             ApprovalTask.objects.filter(approval=approval, status='pending').exists()
         )
 
-    def test_confirm_operation_repairs_legacy_empty_approval_preview(self):
+    def test_confirmation_does_not_invent_missing_approval_fields(self):
         from django.contrib.auth import get_user_model
         from apps.ai.models import AIChat, AIChatMessage
         from apps.ai.services.operation_service import operation_service
-        from apps.approval.models import Approval, ApprovalFlow, ApprovalStep, ApprovalType
+        from apps.approval.models import Approval
 
-        user_model = get_user_model()
-        user = user_model.objects.create_user(
-            username='approval-ai-legacy-preview',
-            password='test-pass-123',
-            is_superuser=True,
-        )
-        approval_type = ApprovalType.objects.create(
-            name='请假审批',
-            code='LEAVE-TYPE-LEGACY-AI',
-            is_active=True,
-        )
-        flow = ApprovalFlow.objects.create(
-            name='请假审批流程',
-            code='LEAVE-FLOW-LEGACY-AI',
-            approval_type=approval_type,
-            is_active=True,
-        )
-        ApprovalStep.objects.create(
-            flow=flow,
-            step_name='人事审批',
-            step_order=1,
-            step_type='specific_user',
-            action_type='approve',
-            approver=user,
+        user = get_user_model().objects.create_user(
+            username='approval-ai-legacy-preview', password='test-pass-123', is_superuser=True,
         )
         chat = AIChat.objects.create(user=user, title='legacy-preview')
-        user_message = AIChatMessage.objects.create(chat=chat, role='user', content='帮我请个假')
         ai_message = AIChatMessage.objects.create(
-            chat=chat,
-            role='assistant',
-            content='已识别到新增审批意图。AI 只负责识别和带您进入业务页面，不会直接新增业务数据，请在页面内核对后再保存。',
-            runtime_payload={
-                'success': True,
-                'requires_confirmation': True,
-                'intent_type': 'DATA_CREATE',
-                'action': 'create',
-                'data_type': 'approval',
-                'entities': {'request_type': '请假'},
-            },
+            chat=chat, role='assistant', content='待确认',
+            runtime_payload={'action': 'create', 'data_type': 'approval', 'entities': {'request_type': '请假'}},
         )
-        operation = operation_service.create_preview_operation(
-            user=user,
-            chat=chat,
-            user_message=user_message,
-            ai_message=ai_message,
-            payload={
-                'action_plan': {
-                    'resource': 'approval',
-                    'operation': 'create',
-                    'object_ids': [],
-                    'changes': {},
-                    'filters': {},
-                    'context': {},
-                },
-                'confirmation': {'required': True, 'message': '待确认'},
-            },
-        )
-
-        result = operation_service.confirm_operation(
-            operation.id,
-            operation.confirmation_token,
-            user,
-        )
-
-        self.assertTrue(result['success'])
+        operation = operation_service.create_preview_operation(user, chat, None, ai_message, {
+            'action_plan': {'resource': 'approval', 'operation': 'create', 'changes': {}},
+            'confirmation': {'required': True},
+        })
+        result = operation_service.confirm_operation(operation.id, operation.confirmation_token, user)
+        self.assertFalse(result['success'])
         operation.refresh_from_db()
-        self.assertEqual(operation.preview_payload['changes']['flow_id'], flow.id)
-        self.assertEqual(operation.preview_payload['changes']['title'], '请假申请')
-        approval = Approval.objects.get(applicant_id=user.id)
-        self.assertEqual(approval.flow_id, flow.id)
-        self.assertEqual(approval.type_id, approval_type.id)
+        self.assertEqual(operation.preview_payload['changes'], {})
+        self.assertFalse(Approval.objects.filter(applicant_id=user.pk).exists())
 
 
 class AIOperationConfirmServiceTests(SimpleTestCase):
+    def setUp(self):
+        atomic = patch('apps.ai.services.operation_service.transaction.atomic')
+        atomic.start()
+        self.addCleanup(atomic.stop)
+        rollback = patch('apps.ai.services.operation_service.transaction.set_rollback')
+        rollback.start()
+        self.addCleanup(rollback.stop)
+
     def test_confirm_operation_validates_token_and_updates_status(self):
         try:
             from apps.ai.services.operation_service import operation_service
@@ -2671,17 +2565,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             gateway = gateway_cls.return_value
             gateway.execute_confirmed_action.return_value = {'success': True, 'message': 'done'}
             operation.confirmation = confirmation
@@ -2716,11 +2611,12 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related:
-            select_related.return_value.get.return_value = operation
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update:
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
 
             result = operation_service.confirm_operation(
@@ -2749,6 +2645,7 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
@@ -2770,12 +2667,12 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
             ],
         }
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.AIOperationChangeSet.objects.create') as create_change_set, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway = gateway_cls.return_value
             gateway.execute_confirmed_action.return_value = gateway_result
@@ -2808,17 +2705,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway_cls.return_value.execute_confirmed_action.return_value = {
                 'success': True,
@@ -2832,7 +2730,7 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
                 user=user,
             )
 
-        select_related.return_value.get.assert_called_once_with(id=9, user=user)
+        select_for_update.return_value.get.assert_called_once_with(id=9, user=user)
 
     def test_confirm_operation_rejects_cancelled_preview(self):
         from apps.ai.services.operation_service import operation_service
@@ -2848,12 +2746,13 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
 
             result = operation_service.confirm_operation(
@@ -2880,17 +2779,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway_cls.return_value.execute_confirmed_action.return_value = {
                 'success': False,
@@ -2921,17 +2821,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic') as atomic, \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway_cls.return_value.execute_confirmed_action.return_value = {
                 'success': True,
@@ -2945,7 +2846,7 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
                 user=user,
             )
 
-        atomic.assert_called_once()
+        self.assertEqual(atomic.call_count, 2)
 
 
 class AIOperationCancelServiceTests(SimpleTestCase):
@@ -2970,7 +2871,9 @@ class AIOperationCancelServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(token='token-9')
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related:
+        with patch('apps.ai.services.operation_service.transaction.atomic'), \
+                patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as lock:
+            select_related = lock.return_value.select_related
             select_related.return_value.get.return_value = operation
             operation.confirmation = confirmation
 
@@ -3105,51 +3008,30 @@ class AIIntentCoverageTests(SimpleTestCase):
 
         self.assertEqual(result['data_type'], 'finance_account')
 
-    def test_rule_fallback_recognizes_work_report_without_unpack_error(self):
+    def test_model_failure_never_guesses_business_actions(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result('帮我看一下本周周报', 'AI 模型暂时不可用')
+        for query in [
+            '帮我看一下本周周报', '新增订单，客户是阿里云国际站，金额1100',
+            '帮我查一下网盘分享链接', '我要发起报销审批流程', '起草质量巡检公文',
+            '录入库存物料MAT-001', '发布这份公文', '审核这张入库单',
+            '处理库存预警', '查一下我的联系人', '看看今天的生产任务',
+            '查订单财务记录', '看看未处理的库存预警', '看看我已审批的流程',
+            '看待入库确认的入库单', '查已暂停生产任务', '看待发布公文', '看维修中的设备',
+        ]:
+            with self.subTest(query=query):
+                result = classifier._safe_fallback_result(query, '模型不可用')
+                self.assertEqual(result['source'], 'unavailable')
+                self.assertEqual(result['confidence'], 0)
+                self.assertIsNone(result['data_type'])
+                self.assertFalse(result['requires_confirmation'])
+                self.assertEqual(result['fallback_options'], [])
 
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'work_report')
 
-    def test_rule_fallback_prefers_order_for_create_query_with_customer_name(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '帮我添加一个订单，客户是阿里云国际站，订单金额：1100',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'order')
-
-    def test_rule_fallback_recognizes_disk_share_query(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result('帮我查一下网盘分享链接', '未配置模型')
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'disk_share')
-
-    def test_rule_fallback_recognizes_approval_create_as_confirmable(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result('我要发起一个报销审批流程', '未配置模型')
-
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'approval_flow')
-        self.assertTrue(result['requires_confirmation'])
-
-    def test_enhance_corrects_ai_chat_when_business_query_is_clear(self):
+    def test_enhance_does_not_guess_query_when_model_returns_chat(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -3161,11 +3043,11 @@ class AIIntentCoverageTests(SimpleTestCase):
             'data_type': None,
         }, '看一下我的待审批流程')
 
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'approval_task')
+        self.assertEqual(result['intent'], 'AI_CHAT')
+        self.assertEqual(result['action'], 'chat')
+        self.assertIsNone(result['data_type'])
 
-    def test_enhance_repairs_leave_request_ai_chat_to_confirmable_approval_create(self):
+    def test_enhance_does_not_invent_approval_from_leave_keywords(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -3177,13 +3059,13 @@ class AIIntentCoverageTests(SimpleTestCase):
             'data_type': None,
         }, '帮我请假')
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'approval')
-        self.assertEqual(result['entities']['request_type'], 'leave_request')
-        self.assertTrue(result['requires_confirmation'])
+        self.assertEqual(result['intent'], 'AI_CHAT')
+        self.assertEqual(result['action'], 'chat')
+        self.assertIsNone(result['data_type'])
+        self.assertEqual(result['entities'], {})
+        self.assertFalse(result['requires_confirmation'])
 
-    def test_enhance_overrides_wrong_ai_data_type_for_leave_request(self):
+    def test_enhance_preserves_model_target_for_leave_request(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -3198,8 +3080,8 @@ class AIIntentCoverageTests(SimpleTestCase):
 
         self.assertEqual(result['intent'], 'DATA_CREATE')
         self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'approval')
-        self.assertEqual(result['entities']['request_type'], 'leave_request')
+        self.assertEqual(result['data_type'], 'employee_care')
+        self.assertEqual(result['entities'], {})
         self.assertTrue(result['requires_confirmation'])
 
     def test_safe_fallback_marks_configured_service_failure(self):
@@ -3219,202 +3101,20 @@ class AIIntentCoverageTests(SimpleTestCase):
         self.assertEqual(result['model_provider'], 'openai')
         self.assertEqual(result['model_name'], 'gpt-5.4')
 
-    def test_rule_fallback_collects_candidate_data_types_for_ambiguous_write_query(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '帮我添加一个订单，客户是阿里云国际站，订单金额：1100',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['data_type'], 'order')
-        self.assertEqual(result['entities']['candidate_data_types'], ['order', 'customer'])
 
-    def test_rule_fallback_recognizes_document_create_from_office_terms(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '起草一份公文，标题是质量巡检通知',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'document')
-        self.assertTrue(result['requires_confirmation'])
 
-    def test_rule_fallback_recognizes_inventory_create_from_material_terms(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '录入一个库存物料，编码 MAT-001',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'inventory')
-        self.assertTrue(result['requires_confirmation'])
 
-    def test_rule_fallback_recognizes_document_publish_action(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '发布这份公文',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_UPDATE')
-        self.assertEqual(result['action'], 'publish')
-        self.assertEqual(result['data_type'], 'document')
-        self.assertTrue(result['requires_confirmation'])
 
-    def test_rule_fallback_recognizes_stockin_approve_action(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '审核这张入库单',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_UPDATE')
-        self.assertEqual(result['action'], 'approve')
-        self.assertEqual(result['data_type'], 'stockin')
-        self.assertTrue(result['requires_confirmation'])
-
-    def test_rule_fallback_recognizes_alert_approve_action(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '处理一下这个库存预警',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_UPDATE')
-        self.assertEqual(result['action'], 'approve')
-        self.assertEqual(result['data_type'], 'alert')
-        self.assertTrue(result['requires_confirmation'])
-
-    def test_rule_fallback_prefers_personal_contact_for_my_contacts(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '查一下我的联系人',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'personal_contact')
-
-    def test_rule_fallback_prefers_production_task_over_generic_production(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看看今天的生产任务',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'production_task')
-
-    def test_rule_fallback_recognizes_finance_order_record_query(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '查一下订单财务记录',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'finance_order_record')
-
-    def test_rule_fallback_recognizes_pending_alert_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看看未处理的库存预警',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'alert')
-        self.assertEqual(result['status'], 'pending')
-
-    def test_rule_fallback_recognizes_completed_approval_task_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看看我已审批的流程',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'approval_task')
-        self.assertEqual(result['status'], 'completed')
-
-    def test_rule_fallback_recognizes_stockin_pending_stock_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看一下待入库确认的入库单',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'stockin')
-        self.assertEqual(result['status'], 'approved')
-
-    def test_rule_fallback_recognizes_paused_production_task_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '查一下已暂停的生产任务',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'production_task')
-        self.assertEqual(result['status'], 'paused')
-
-    def test_rule_fallback_recognizes_pending_publish_document_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看一下待发布公文',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'document')
-        self.assertEqual(result['status'], 'approved')
-
-    def test_rule_fallback_recognizes_maintenance_equipment_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看一下维修中的设备',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'production_equipment')
-        self.assertEqual(result['status'], 'maintenance')
 
     def test_summarize_ai_failure_identifies_unavailable_model(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
@@ -4930,7 +4630,7 @@ class AIConfigurationSourceTests(SimpleTestCase):
 
         factory = RequestFactory()
         request = factory.get('/ai/project-mcp/capabilities/?q=待审批流程')
-        request.user = SimpleNamespace(is_authenticated=True, has_perm=lambda perm: True)
+        request.user = SimpleNamespace(is_authenticated=True, is_superuser=False, username='tester', has_perm=lambda perm: True)
 
         response = ProjectMCPCapabilityAPIView.as_view()(request)
         payload = json.loads(response.content.decode('utf-8'))
@@ -4945,7 +4645,7 @@ class AIConfigurationSourceTests(SimpleTestCase):
 
         factory = RequestFactory()
         request = factory.get('/ai/project-mcp/capabilities/?q=新增数据采集')
-        request.user = SimpleNamespace(is_authenticated=True, has_perm=lambda perm: True)
+        request.user = SimpleNamespace(is_authenticated=True, is_superuser=False, username='tester', has_perm=lambda perm: True)
 
         response = ProjectMCPCapabilityAPIView.as_view()(request)
         payload = json.loads(response.content.decode('utf-8'))
@@ -5009,7 +4709,7 @@ class AIChatStructuredResultTemplateTests(SimpleTestCase):
 
 
 class AIQueryServiceIntentCoverageTests(SimpleTestCase):
-    def test_classifier_merges_rule_candidates_and_suppresses_generic_document(self):
+    def test_classifier_does_not_merge_keyword_candidates(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -5030,10 +4730,10 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             '每个项目的项目文档和工时总数',
         )
 
-        self.assertIn('alert', warehouse_result['entities']['candidate_data_types'])
-        self.assertNotIn('document', project_result['entities']['candidate_data_types'])
+        self.assertNotIn('alert', warehouse_result['entities']['candidate_data_types'])
+        self.assertEqual(project_result['entities'], {})
 
-    def test_classifier_prioritizes_explicit_customer_create_target(self):
+    def test_classifier_preserves_model_create_target(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         result = AIIntentClassifier()._enhance_result(
@@ -5047,10 +4747,10 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             '新增一个客户，名称叫华东测试科技，联系人王强，电话13800138000',
         )
 
-        self.assertEqual(result['data_type'], 'customer')
-        self.assertEqual(result['entities']['candidate_data_types'][0], 'customer')
+        self.assertEqual(result['data_type'], 'contact')
+        self.assertEqual(result['entities']['candidate_data_types'][0], 'contact')
 
-    def test_classifier_prioritizes_explicit_customer_update_target(self):
+    def test_classifier_preserves_model_update_target(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         result = AIIntentClassifier()._enhance_result(
@@ -5064,9 +4764,9 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             '把华东科技有限公司的客户负责人改成张三',
         )
 
-        self.assertEqual(result['data_type'], 'customer')
+        self.assertEqual(result['data_type'], 'enterprise')
 
-    def test_classifier_completes_customer_order_candidates_for_deal_amount_ranking(self):
+    def test_classifier_does_not_invent_order_candidates_for_ranking(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         result = AIIntentClassifier()._enhance_result(
@@ -5082,10 +4782,7 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
         )
 
         self.assertEqual(result['data_type'], 'order')
-        self.assertEqual(
-            result['entities']['candidate_data_types'],
-            ['order', 'customer'],
-        )
+        self.assertEqual(result['entities'], {})
 
     def test_project_mcp_plans_relation_filters_sorts_and_aggregates(self):
         from apps.ai.services.project_mcp_service import ProjectMCPService
@@ -5331,7 +5028,7 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
         self.assertEqual(intent, 'composite_query')
         self.assertEqual(entities['page_size'], 5)
 
-    def test_classifier_extracts_plain_customer_name_for_related_order_query(self):
+    def test_classifier_does_not_extract_entities_after_model_failure(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -5341,9 +5038,8 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             query,
         )
 
-        self.assertEqual(result['customer_name'], '阿里云国际站')
-        self.assertEqual(result['entities']['customer_name'], '阿里云国际站')
-        self.assertEqual(result['entities']['candidate_data_types'], ['order', 'customer'])
+        self.assertIsNone(result['customer_name'])
+        self.assertEqual(result['entities'], {})
 
     def test_project_mcp_exposes_composite_query_plan(self):
         from apps.ai.services.project_mcp_service import ProjectMCPService
@@ -5453,7 +5149,7 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
         self.assertFalse(result['success'])
         self.assertIn('订单', result['message'])
 
-    def test_process_query_converts_plain_write_request_to_confirmation_plan(self):
+    def test_legacy_query_does_not_guess_write_confirmation_plan(self):
         from apps.ai.services.query_service import QueryService
 
         user = SimpleNamespace(id=7, is_authenticated=True)
@@ -5463,14 +5159,12 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             '新增客户，名称为全链路测试客户',
         )
 
-        self.assertTrue(result['success'])
-        self.assertTrue(result['requires_confirmation'])
-        self.assertEqual(result['action_plan']['resource'], 'customer')
-        self.assertEqual(result['action_plan']['operation'], 'create')
-        self.assertEqual(result['action_plan']['changes']['name'], '全链路测试客户')
-        self.assertNotIn('业务页面', result['message'])
+        self.assertFalse(result['success'])
+        self.assertFalse(result['requires_confirmation'])
+        self.assertNotIn('action_plan', result)
+        self.assertIn('MCP', result['message'])
 
-    def test_misrouted_write_query_preserves_executable_confirmation_plan(self):
+    def test_misrouted_write_query_cannot_bypass_mcp(self):
         from apps.ai.services.enhanced_intent_service import EnhancedIntentService
 
         service = EnhancedIntentService()
@@ -5486,10 +5180,9 @@ class AIQueryServiceIntentCoverageTests(SimpleTestCase):
             '新增客户，名称为全链路测试客户',
         )
 
-        self.assertTrue(result['success'])
-        self.assertTrue(result['requires_confirmation'])
-        self.assertEqual(result['action_plan']['resource'], 'customer')
-        self.assertEqual(result['action_plan']['operation'], 'create')
+        self.assertFalse(result['success'])
+        self.assertFalse(result.get('requires_confirmation'))
+        self.assertNotIn('action_plan', result)
 
     def test_recognize_disk_share_plain_language(self):
         from apps.ai.services.query_service import QueryService
@@ -9862,25 +9555,28 @@ class AIActionGatewayProjectCoverageTests(SimpleTestCase):
     def test_every_mcp_write_operation_is_supported_by_its_adapter(self):
         from apps.ai.services.action_contracts import AIActionRequest
         from apps.ai.services.action_gateway import AIActionGateway
-        from apps.ai.services.project_mcp_service import project_mcp_service
+        from apps.ai.services.mcp_runtime import project_mcp_runtime
+        from apps.ai.services.confirmation_service import confirmation_service
 
         gateway = AIActionGateway()
         unsupported = []
         errors = []
-        capabilities = [
-            item for item in project_mcp_service.get_capability_catalog()
-            if item.get('intent_mode') == 'write'
-        ]
+        with patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True):
+            capabilities = [item for item in project_mcp_runtime.capabilities(
+                SimpleNamespace(is_authenticated=True, is_active=True, status=1, is_superuser=True, username='admin'))
+                if item.get('intent_mode') == 'write']
         for capability in capabilities:
             adapter = gateway.get_adapter(capability['resource'])
             required = getattr(adapter, 'required_create_fields', None) or set()
             if isinstance(required, dict):
                 required = required.get(capability['resource']) or set()
+            resource, context = confirmation_service._normalize_resource(capability['resource'], {})
             action = AIActionRequest(
-                resource=capability['resource'],
+                resource=resource,
                 operation=capability['operations'][0],
                 object_ids=[1],
                 changes={field: '1' for field in required},
+                context=context,
             )
             try:
                 result = adapter.validate(action)
@@ -10398,12 +10094,16 @@ class AIProjectAdapterTests(SimpleTestCase):
             self.fail(f'Missing project adapter dependency: {exc}')
 
         adapter = ProjectModuleAdapter()
+        from apps.project.models import Project
         project = SimpleNamespace(
             id=31,
             name='旧项目',
             status=1,
             progress=20,
             delete_time=None,
+            _meta=Project._meta,
+            start_date=None,
+            end_date=None,
         )
         action = AIActionRequest(
             resource='project',
@@ -10413,7 +10113,7 @@ class AIProjectAdapterTests(SimpleTestCase):
         )
 
         with patch.object(adapter, '_get_project_for_action', return_value=project):
-            result = adapter.preview(action, user=SimpleNamespace(id=7))
+            result = adapter.preview(action, user=SimpleNamespace(id=7, is_authenticated=True, is_superuser=True))
 
         self.assertTrue(result['success'])
         self.assertEqual(result['change_set'][0]['before_snapshot']['name'], '旧项目')
@@ -10445,7 +10145,7 @@ class AIProjectAdapterTests(SimpleTestCase):
 
         with patch.object(adapter, '_get_project_for_action', return_value=project), \
                 patch('apps.ai.services.module_adapters.project.timezone.now', return_value='NOW'):
-            result = adapter.execute(action, user=SimpleNamespace(id=7), operation=None)
+            result = adapter.execute(action, user=SimpleNamespace(id=7, is_authenticated=True, is_superuser=True), operation=None)
 
         self.assertTrue(result['success'])
         self.assertEqual(project.delete_time, 'NOW')
