@@ -3,6 +3,9 @@ import json
 
 from django.test import TestCase
 from django.test import RequestFactory
+from django.contrib.auth.models import Permission
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 
 from apps.contract.models import Supplier
 from apps.customer.models import Customer
@@ -71,12 +74,29 @@ class MonthlyDeliveryProfitTests(TestCase):
         self.assertEqual(report['net_profit'], Decimal('27.00'))
 
     def test_delivery_profit_report_endpoint_keeps_decimal_and_filters(self):
+        cache.clear()
         user = Admin.objects.create_user(username='profit-api-user', password='test-pass-123')
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='finance', codename='view_statistics'))
+        Customer.objects.filter(pk=self.delivery.customer_id).update(belong_uid=user.pk)
         request = RequestFactory().get('/finance/report/delivery-profit/?period=2026-10')
         request.user = user
         response = DeliveryProfitReportView.as_view()(request)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content)['data']['gross_profit'], '40.00')
+
+    def test_profit_report_requires_permission_and_filters_customer_scope(self):
+        cache.clear()
+        user = Admin.objects.create_user(username='profit-scoped-reader', password='test-pass-123')
+        request = RequestFactory().get('/finance/report/delivery-profit/?period=2026-10')
+        request.user = user
+        with self.assertRaises(PermissionDenied):
+            DeliveryProfitReportView.as_view()(request)
+        cache.clear()
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='finance', codename='view_statistics'))
+        for attribute in ('_perm_cache', '_user_perm_cache', '_group_perm_cache'):
+            user.__dict__.pop(attribute, None)
+        response = DeliveryProfitReportView.as_view()(request)
+        self.assertEqual(json.loads(response.content)['data']['sales_amount'], '0.00')
 
     def test_missing_purchase_cost_is_reported_and_not_counted_as_zero_margin(self):
         source = self.delivery.items.get().allocation.stock_in_item

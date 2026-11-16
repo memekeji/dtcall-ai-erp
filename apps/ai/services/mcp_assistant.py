@@ -36,6 +36,8 @@ class MCPAssistant:
                 '用户权限已绑定当前登录用户，不得请求或传递其他用户身份。'
                 '查询先查看 schema，再调用 business_query。跨模块可多次调用并关联已返回的真实记录。'
                 '先用 project_capabilities 了解当前用户可用业务。录入、编辑、删除、审批时，先 business_action_schema，再 business_prepare。'
+                '系统、库存、招聘、工资和财务原生流程通过 native_operation_schema 查看字段契约，再用 native_operation 调用已登记操作。'
+                'native_operation 的 arguments 必须按工具 schema 分为 data、query、path。原生业务写操作仅生成预览，用户明确确认后执行。'
                 '必须使用真实目录中的资源、目标ID和字段；缺少必填信息时向用户询问，禁止编造金额、日期、人员、编号、状态。'
                 'business_prepare 只生成变更预览，用户明确确认后才会执行。不得尝试自行确认。多条写操作逐条预览和确认。'
                 '查业务知识使用 knowledge_search，界面操作使用 ui_action。目录未接入的操作应明确说明，不能假装执行。'

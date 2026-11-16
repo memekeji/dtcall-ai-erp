@@ -67,7 +67,7 @@ class JobPositionCreateView(CustomLoginRequiredMixin, CreateView):
         form.instance.publisher = self.request.user
         if form.instance.status == 'published':
             form.instance.published_at = timezone.now()
-        response = super().form_valid(form)
+        self.object = form.save()
         return JsonResponse({
             'success': True,
             'message': '岗位创建成功',
@@ -91,7 +91,7 @@ class JobPositionUpdateView(CustomLoginRequiredMixin, UpdateView):
     def form_valid(self, form):
         if form.instance.status == 'published' and not form.instance.published_at:
             form.instance.published_at = timezone.now()
-        response = super().form_valid(form)
+        self.object = form.save()
         return JsonResponse({
             'success': True,
             'message': '岗位更新成功'
@@ -1102,10 +1102,8 @@ class QuestionBankGroupCreateView(CustomLoginRequiredMixin, View):
         if form.is_valid():
             group = form.save(commit=False)
             # Parse function_tags and tags from comma-separated strings
-            ftags = request.POST.get('function_tags', '')
-            group.function_tags = [t.strip() for t in ftags.split(',') if t.strip()]
-            gtags = request.POST.get('tags', '')
-            group.tags = [t.strip() for t in gtags.split(',') if t.strip()]
+            group.function_tags = form.cleaned_data.get('function_tags') or []
+            group.tags = form.cleaned_data.get('tags') or []
             group.creator = request.user
             group.save()
             form.save_m2m()
@@ -1130,10 +1128,8 @@ class QuestionBankGroupEditView(CustomLoginRequiredMixin, View):
         form = QuestionBankGroupForm(request.POST, instance=group)
         if form.is_valid():
             group = form.save(commit=False)
-            ftags = request.POST.get('function_tags', '')
-            group.function_tags = [t.strip() for t in ftags.split(',') if t.strip()]
-            gtags = request.POST.get('tags', '')
-            group.tags = [t.strip() for t in gtags.split(',') if t.strip()]
+            group.function_tags = form.cleaned_data.get('function_tags') or []
+            group.tags = form.cleaned_data.get('tags') or []
             group.save()
             return JsonResponse({'success': True, 'message': '题库分组更新成功'})
         return JsonResponse({'success': False, 'message': '表单验证失败', 'errors': form.errors}, status=400)
@@ -1283,8 +1279,7 @@ class QuestionBankAddQuestionView(CustomLoginRequiredMixin, View):
         form = ExamQuestionForm(request.POST)
         if form.is_valid():
             question = form.save(commit=False)
-            tags_str = request.POST.get('tags', '')
-            question.tags = [t.strip() for t in tags_str.split(',') if t.strip()]
+            question.tags = form.cleaned_data.get('tags') or []
             # 题库分组题目可以不关联具体考核
             question.bank_group = group
             question.save()

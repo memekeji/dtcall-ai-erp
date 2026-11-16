@@ -846,7 +846,10 @@ class StockInView(InventoryMixin):
         try:
             data = json.loads(request.body)
             items_data = data.pop('items', [])
-
+            if not isinstance(items_data, list) or not items_data:
+                raise ValueError('入库明细不能为空')
+            data.update(status=1, total_amount=0, total_quantity=0)
+            data['code'] = data.get('code') or generate_code('IN')
             form = StockInForm(data)
             if form.is_valid():
                 stock_in = form.save(commit=False)
@@ -854,16 +857,24 @@ class StockInView(InventoryMixin):
                     stock_in.code = generate_code('IN')
                 stock_in.save()
 
-                total_amount = 0
-                total_quantity = 0
+                total_amount = Decimal('0')
+                total_quantity = Decimal('0')
 
                 for item_data in items_data:
                     item_data['stock_in'] = stock_in.id
+                    item_data['amount'] = 0
                     item_form = StockInItemForm(item_data)
-                    if item_form.is_valid():
-                        item = item_form.save()
-                        total_amount += float(item.amount)
-                        total_quantity += float(item.quantity)
+                    if not item_form.is_valid():
+                        raise ValueError(str(item_form.errors))
+                    item = item_form.save(commit=False)
+                    if item.quantity <= 0 or item.unit_cost < 0:
+                        raise ValueError('入库数量必须大于零，单位成本不能为负数')
+                    if item.location_id and item.location.warehouse_id != stock_in.warehouse_id:
+                        raise ValueError('入库库位不属于所选仓库')
+                    item.amount = (item.quantity * item.unit_cost).quantize(Decimal('0.01'))
+                    item.save()
+                    total_amount += item.amount
+                    total_quantity += item.quantity
 
                 stock_in.total_amount = total_amount
                 stock_in.total_quantity = total_quantity
@@ -873,6 +884,7 @@ class StockInView(InventoryMixin):
                     {'code': 0, 'msg': '创建成功', 'data': {'id': stock_in.id}})
             return JsonResponse({'code': 1, 'msg': form.errors})
         except Exception as e:
+            transaction.set_rollback(True)
             logger.error(f"创建入库单失败: {e}")
             return JsonResponse({'code': 1, 'msg': str(e)})
 
@@ -1088,7 +1100,10 @@ class StockOutView(InventoryMixin):
         try:
             data = json.loads(request.body)
             items_data = data.pop('items', [])
-
+            if not isinstance(items_data, list) or not items_data:
+                raise ValueError('出库明细不能为空')
+            data.update(status=1, total_amount=0, total_quantity=0)
+            data['code'] = data.get('code') or generate_code('OUT')
             form = StockOutForm(data)
             if form.is_valid():
                 stock_out = form.save(commit=False)
@@ -1096,16 +1111,24 @@ class StockOutView(InventoryMixin):
                     stock_out.code = generate_code('OUT')
                 stock_out.save()
 
-                total_amount = 0
-                total_quantity = 0
+                total_amount = Decimal('0')
+                total_quantity = Decimal('0')
 
                 for item_data in items_data:
                     item_data['stock_out'] = stock_out.id
+                    item_data['amount'] = 0
                     item_form = StockOutItemForm(item_data)
-                    if item_form.is_valid():
-                        item = item_form.save()
-                        total_amount += float(item.amount)
-                        total_quantity += float(item.quantity)
+                    if not item_form.is_valid():
+                        raise ValueError(str(item_form.errors))
+                    item = item_form.save(commit=False)
+                    if item.quantity <= 0 or item.unit_cost < 0:
+                        raise ValueError('出库数量必须大于零，单位成本不能为负数')
+                    if item.location_id and item.location.warehouse_id != stock_out.warehouse_id:
+                        raise ValueError('出库库位不属于所选仓库')
+                    item.amount = (item.quantity * item.unit_cost).quantize(Decimal('0.01'))
+                    item.save()
+                    total_amount += item.amount
+                    total_quantity += item.quantity
 
                 stock_out.total_amount = total_amount
                 stock_out.total_quantity = total_quantity
@@ -1115,6 +1138,7 @@ class StockOutView(InventoryMixin):
                     {'code': 0, 'msg': '创建成功', 'data': {'id': stock_out.id}})
             return JsonResponse({'code': 1, 'msg': form.errors})
         except Exception as e:
+            transaction.set_rollback(True)
             logger.error(f"创建出库单失败: {e}")
             return JsonResponse({'code': 1, 'msg': str(e)})
 
@@ -1383,9 +1407,11 @@ class StockTransferView(InventoryMixin):
             total_amount = Decimal('0')
             for item_data in items_data:
                 quantity = Decimal(str(item_data.get('quantity') or '0'))
-                if quantity <= 0:
+                if not quantity.is_finite() or quantity <= 0:
                     raise ValueError('调拨数量必须大于 0')
                 unit_cost = Decimal(str(item_data.get('unit_cost') or '0'))
+                if not unit_cost.is_finite() or unit_cost < 0:
+                    raise ValueError('调拨成本必须是非负数字')
                 amount = quantity * unit_cost
                 StockTransferItem.objects.create(
                     stock_transfer=transfer,
@@ -1404,7 +1430,8 @@ class StockTransferView(InventoryMixin):
             transfer.total_amount = total_amount
             transfer.save(update_fields=['total_quantity', 'total_amount'])
             return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': transfer.id}})
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, InvalidOperation, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': str(exc)})
 
     @transaction.atomic
@@ -1782,8 +1809,10 @@ class PurchaseOrderView(InventoryMixin):
             for item_data in items_data:
                 quantity = Decimal(str(item_data.get('quantity') or '0'))
                 unit_price = Decimal(str(item_data.get('unit_price') or '0'))
-                if quantity <= 0:
+                if not quantity.is_finite() or quantity <= 0:
                     raise ValueError('采购数量必须大于 0')
+                if not unit_price.is_finite() or unit_price < 0:
+                    raise ValueError('采购单价必须是非负数字')
                 amount = quantity * unit_price
                 PurchaseOrderItem.objects.create(
                     purchase_order=order, item_id=item_data['item_id'],
@@ -1807,7 +1836,8 @@ class PurchaseOrderView(InventoryMixin):
 
             FinanceLinkageService.ensure_purchase_order_payable(order)
             return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': order.id}})
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, InvalidOperation, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': str(exc)})
 
     @transaction.atomic
@@ -1981,8 +2011,10 @@ class SalesOrderView(InventoryMixin):
             for item_data in items_data:
                 quantity = Decimal(str(item_data.get('quantity') or '0'))
                 unit_price = Decimal(str(item_data.get('unit_price') or '0'))
-                if quantity <= 0:
+                if not quantity.is_finite() or quantity <= 0:
                     raise ValueError('销售数量必须大于 0')
+                if not unit_price.is_finite() or unit_price < 0:
+                    raise ValueError('销售单价必须是非负数字')
                 amount = quantity * unit_price
                 SalesOrderItem.objects.create(
                     sales_order=order, item_id=item_data['item_id'], quantity=quantity,
@@ -2003,7 +2035,8 @@ class SalesOrderView(InventoryMixin):
                     assignee=get_request_admin(request),
                 )
             return JsonResponse({'code': 0, 'msg': '创建成功', 'data': {'id': order.id}})
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, InvalidOperation, ValidationError, IntegrityError) as exc:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': str(exc)})
 
     @transaction.atomic

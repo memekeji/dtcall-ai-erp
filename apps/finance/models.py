@@ -146,6 +146,7 @@ class Expense(models.Model):
         verbose_name = "报销申请"
         verbose_name_plural = verbose_name
         ordering = ["-create_time"]
+        permissions = [("submit_expense", "提交报销审批"), ("approve_expense", "审批报销")]
 
     def __str__(self):
         return self.code
@@ -1023,6 +1024,7 @@ class FinanceAccount(models.Model):
         verbose_name = "资金账户"
         verbose_name_plural = verbose_name
         ordering = ["-create_time"]
+        permissions = [("view_statistics", "查看财务统计")]
 
     def __str__(self):
         return self.name

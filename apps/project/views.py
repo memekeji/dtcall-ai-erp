@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import os
 from django.db.models import Q
+from django.db import transaction
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, get_object_or_404
@@ -625,6 +626,7 @@ class ProjectAddView(LoginRequiredMixin, View):
             'contracts': contracts,
         })
 
+    @transaction.atomic
     def post(self, request):
         try:
             # 获取表单数据
@@ -740,6 +742,7 @@ class ProjectAddView(LoginRequiredMixin, View):
             return JsonResponse({'code': 0, 'msg': '项目创建成功', 'data': {
                                 'id': project.id, 'main_task_id': main_task.id}}, json_dumps_params={'ensure_ascii': False})
         except Exception as e:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': f'创建失败: {str(e)}'}, json_dumps_params={
                                 'ensure_ascii': False})
 
@@ -916,6 +919,7 @@ class ProjectEditView(LoginRequiredMixin, View):
             'contracts': contracts,
         })
 
+    @transaction.atomic
     def post(self, request, project_id):
         project = get_object_or_404(
             Project, id=project_id, delete_time__isnull=True)
@@ -927,17 +931,17 @@ class ProjectEditView(LoginRequiredMixin, View):
 
         try:
             # 获取表单数据
-            name = request.POST.get('name')
-            code = request.POST.get('code')
-            description = request.POST.get('description', '')
-            category_id = request.POST.get('category_id')
-            manager_id = request.POST.get('manager_id')
-            customer_id = request.POST.get('customer_id', '')
-            contract_id = request.POST.get('contract_id')
-            start_date = request.POST.get('start_date')
-            end_date = request.POST.get('end_date')
-            budget = request.POST.get('budget', 0)
-            priority = request.POST.get('priority', 2)
+            name = request.POST.get('name', project.name)
+            code = request.POST.get('code', project.code)
+            description = request.POST.get('description', project.description)
+            category_id = request.POST.get('category_id', project.category_id)
+            manager_id = request.POST.get('manager_id', project.manager_id)
+            customer_id = request.POST.get('customer_id', project.customer_id)
+            contract_id = request.POST.get('contract_id', project.contract_id)
+            start_date = request.POST.get('start_date', project.start_date)
+            end_date = request.POST.get('end_date', project.end_date)
+            budget = request.POST.get('budget', project.budget)
+            priority = request.POST.get('priority', project.priority)
             status = request.POST.get('status', project.status)
             progress = request.POST.get('progress', project.progress)
             actual_cost = request.POST.get('actual_cost', project.actual_cost)
@@ -992,12 +996,14 @@ class ProjectEditView(LoginRequiredMixin, View):
                 # 兼容旧的checkbox方式
                 member_ids = request.POST.getlist('member_ids')
 
-            project.members.set(member_ids)
+            if 'participant_ids' in request.POST or 'member_ids' in request.POST:
+                project.members.set(member_ids)
 
             return JsonResponse({'code': 0, 'msg': '项目更新成功'},
                                 json_dumps_params={'ensure_ascii': False})
 
         except Exception as e:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': f'更新失败: {str(e)}'}, json_dumps_params={
                                 'ensure_ascii': False})
 

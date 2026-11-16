@@ -9564,7 +9564,7 @@ class AIActionGatewayProjectCoverageTests(SimpleTestCase):
         with patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True):
             capabilities = [item for item in project_mcp_runtime.capabilities(
                 SimpleNamespace(is_authenticated=True, is_active=True, status=1, is_superuser=True, username='admin'))
-                if item.get('intent_mode') == 'write']
+                if item.get('intent_mode') == 'write' and not item.get('resource', '').startswith('native:')]
         for capability in capabilities:
             adapter = gateway.get_adapter(capability['resource'])
             required = getattr(adapter, 'required_create_fields', None) or set()

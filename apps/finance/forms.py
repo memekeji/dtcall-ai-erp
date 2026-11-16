@@ -160,6 +160,10 @@ class ExpenseForm(forms.ModelForm):
             raise ValidationError("报销金额必须大于0")
         return amount
 
+    def clean_project_id(self):
+        project = self.cleaned_data.get('project_id')
+        return project.pk if project else 0
+
     def save(self, commit=True):
         instance = super().save(commit=False)
         expense_time_input = self.cleaned_data.get("expense_time_input")
@@ -766,11 +770,12 @@ class InvoiceRequestForm(forms.ModelForm):
         return amount
 
     def clean_order_id(self):
-        return self.cleaned_data.get("order_id") or 0
+        order = self.cleaned_data.get("order_id")
+        return order.pk if order else 0
 
     def clean(self):
         cleaned_data = super().clean()
-        order = cleaned_data.get("order_id")
+        order = CustomerOrder.objects.filter(pk=cleaned_data.get("order_id") or 0).first()
         note = cleaned_data.get("delivery_note")
         if order and note and order.customer_id != note.customer_id:
             self.add_error("delivery_note", "送货单客户与关联销售订单客户不一致")

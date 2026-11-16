@@ -3,7 +3,8 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Count, Sum
-from django.http import HttpResponseRedirect
+from django.core.paginator import Paginator
+from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -13,6 +14,16 @@ from django.contrib.auth.decorators import login_required
 
 from apps.payroll.models import PayrollPeriod, Payslip
 from apps.payroll.services import PayrollGenerationService
+
+
+def _page_json(request, queryset):
+    try:
+        limit = max(1, min(int(request.GET.get('limit', 20)), 100))
+    except (TypeError, ValueError):
+        return JsonResponse({'code': 1, 'msg': '分页参数无效'}, status=400)
+    page = Paginator(queryset, limit).get_page(request.GET.get('page', 1))
+    return JsonResponse({'code': 0, 'data': list(page), 'count': page.paginator.count,
+                         'page': page.number, 'has_next': page.has_next()})
 
 
 class PayrollDashboardView(LoginRequiredMixin, View):
@@ -39,6 +50,9 @@ class PayrollDashboardView(LoginRequiredMixin, View):
 
 class PayrollPeriodListView(LoginRequiredMixin, View):
     def get(self, request):
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return _page_json(request, PayrollPeriod.objects.annotate(payslip_count=Count('payslips')).values(
+                'id', 'name', 'year', 'month', 'status', 'work_days', 'payslip_count'))
         return render(request, 'payroll/period_list.html', {
             'periods': PayrollPeriod.objects.annotate(payslip_count=Count('payslips')),
         })
@@ -50,6 +64,10 @@ class PayslipListView(LoginRequiredMixin, View):
         payslips = Payslip.objects.select_related('period', 'employee').order_by('-period__year', '-period__month', 'employee_id')
         if period_id:
             payslips = payslips.filter(period_id=period_id)
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return _page_json(request, payslips.values(
+                'id', 'period_id', 'employee_id', 'gross_salary', 'net_salary', 'leave_days',
+                'overtime_hours', 'status'))
         return render(request, 'payroll/payslip_list.html', {
             'payslips': payslips,
             'periods': PayrollPeriod.objects.order_by('-year', '-month'),
@@ -76,6 +94,8 @@ def create_period(request):
         },
     )
     messages.success(request, '工资期间已创建' if created else '工资期间已存在')
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'code': 0, 'msg': '工资期间已创建' if created else '工资期间已存在', 'data': {'id': period.pk}})
     return redirect('payroll:payslip_list' if not created else 'payroll:period_list')
 
 
@@ -88,6 +108,8 @@ def generate_period(request, period_id):
     period.generated_at = period.generated_at or timezone.now()
     period.save(update_fields=['status', 'generated_at', 'updated_at'])
     messages.success(request, f'已生成 {len(generated)} 份工资单')
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'code': 0, 'msg': f'已生成 {len(generated)} 份工资单', 'data': {'id': period.pk, 'count': len(generated)}})
     return HttpResponseRedirect(reverse('payroll:payslip_list') + f'?period={period.id}')
 
 
@@ -97,4 +119,6 @@ def mark_payslip_paid(request, payslip_id):
     payslip = get_object_or_404(Payslip, pk=payslip_id)
     payslip.mark_paid()
     messages.success(request, '工资单已标记为已发放')
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'code': 0, 'msg': '工资单已标记为已发放', 'data': {'id': payslip.pk}})
     return HttpResponseRedirect(request.META.get('HTTP_REFERER') or reverse('payroll:payslip_list'))

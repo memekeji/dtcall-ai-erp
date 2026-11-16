@@ -71,20 +71,26 @@ class AIOperationService:
                     'success': False,
                     'message': '确认令牌已过期，请重新发起操作',
                 }
-            if not module_enabled(operation.preview_payload.get('resource', '')):
-                return {'success': False, 'message': '业务模块已停用，请重新查询后再试'}
             context = operation.preview_payload.get('context') or {}
+            native_context = context if context.get('execution_source') == 'native_mcp' else {}
+            module_resource = native_context.get('native_operation', '').split('.', 1)[0].split('_', 1)[0] if native_context else operation.preview_payload.get('resource', '')
+            if not module_enabled(module_resource):
+                return {'success': False, 'message': '业务模块已停用，请重新查询后再试'}
             if context.get('execution_source') == 'mcp' and not any(
                     item['intent_mode'] == 'write' and item['resource'] == context.get('mcp_resource')
                     and operation.operation_type in item['operations']
                     for item in project_mcp_runtime.capabilities(user)):
                 return {'success': False, 'message': '当前权限或业务能力已变化，请重新发起操作'}
-            if context.get('execution_source') == 'mcp' and operation.operation_type != 'create':
+            if native_context and not any(
+                    item['resource'] == f"native:{native_context.get('native_operation')}"
+                    for item in project_mcp_runtime.capabilities(user)):
+                return {'success': False, 'message': '当前权限或业务能力已变化，请重新发起操作'}
+            if (context.get('execution_source') == 'mcp' and operation.operation_type != 'create') or native_context:
                 versions = context.get('record_versions') or []
                 try:
-                    unchanged = bool(versions) and all(
+                    unchanged = (bool(versions) or bool(native_context and not context.get('requires_target'))) and all(
                         locked_record_version(record) == record['version'] for record in versions)
-                except ObjectDoesNotExist:
+                except (ObjectDoesNotExist, ValueError):
                     unchanged = False
                 if not unchanged:
                     return {'success': False, 'message': '目标记录已变化或不存在，请重新查询并生成预览后确认'}
@@ -109,6 +115,7 @@ class AIOperationService:
                 logger.exception('AI operation %s failed', operation.id)
                 gateway_result = {'success': False, 'message': '操作执行失败，数据库变更已撤销，请重新查询后再试'}
             success = bool(gateway_result.get('success'))
+            operation.result_summary = json.loads(json.dumps(gateway_result, cls=DjangoJSONEncoder))
             for index, item in enumerate(gateway_result.get('change_set', []) if success else [], start=1):
                 AIOperationChangeSet.objects.create(
                     operation=operation,
@@ -120,12 +127,12 @@ class AIOperationService:
                     before_snapshot=json.loads(json.dumps(item.get('before_snapshot'), cls=DjangoJSONEncoder)),
                     after_snapshot=json.loads(json.dumps(item.get('after_snapshot'), cls=DjangoJSONEncoder)),
                     changed_fields=item.get('changed_fields', []),
-                    is_rollback_supported=(operation.confirmed_payload.get('context') or {}).get('execution_source') != 'mcp',
+                    is_rollback_supported=(operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
                     rollback_metadata=item.get('rollback_metadata', {}),
                 )
 
             operation.status = 'executed' if success else 'failed'
-            update_fields = ['status', 'updated_at']
+            update_fields = ['status', 'updated_at', 'result_summary']
             if success:
                 operation.executed_at = timezone.now()
                 update_fields.append('executed_at')
@@ -134,7 +141,7 @@ class AIOperationService:
             'success': success,
             'message': gateway_result.get('message', ''),
             'operation_id': operation.id,
-            'can_rollback': success and bool(gateway_result.get('change_set')) and (operation.confirmed_payload.get('context') or {}).get('execution_source') != 'mcp',
+            'can_rollback': success and bool(gateway_result.get('change_set')) and (operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
             'gateway_result': gateway_result,
         }
 

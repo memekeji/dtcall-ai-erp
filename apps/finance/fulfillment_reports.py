@@ -4,15 +4,18 @@ from decimal import Decimal
 from django.db.models import Sum
 from django.http import JsonResponse
 from django.utils import timezone
-from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.views import View
 
 from apps.inventory.models import DeliveryNote, DeliveryNoteFee
 from .models import CostAllocation
+from .access import finance_scope
 
 
-class DeliveryProfitReportView(LoginRequiredMixin, View):
+class DeliveryProfitReportView(LoginRequiredMixin, PermissionRequiredMixin, View):
     """按送货单汇总已核实的月度毛利和净利润。"""
+
+    permission_required = 'finance.view_statistics'
 
     def get(self, request):
         period = (request.GET.get('period') or timezone.now().date().strftime('%Y-%m')).strip()
@@ -22,13 +25,14 @@ class DeliveryProfitReportView(LoginRequiredMixin, View):
                 customer_id=request.GET.get('customer_id') or None,
                 item_id=request.GET.get('item_id') or None,
                 supplier_id=request.GET.get('supplier_id') or None,
+                user=request.user,
             )
         except (TypeError, ValueError):
             return JsonResponse({'code': 1, 'msg': '统计期间或筛选条件无效'}, status=400)
         return JsonResponse({'code': 0, 'msg': 'success', 'data': report}, json_dumps_params={'default': str})
 
 
-def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=None):
+def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=None, user=None):
     """Return auditable delivery profit; missing source costs are reported, never treated as zero."""
     period = (period or '').strip()
     report_date = datetime.strptime(period, '%Y-%m').date()
@@ -43,6 +47,8 @@ def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=
         'items__allocation__stock_in_item__purchase_order_item__purchase_order__supplier',
         'items__allocation__stock_in_item__item', 'transport_fee_allocations', 'imported_fees',
     )
+    if user is not None:
+        queryset = finance_scope(user, queryset)
     if customer_id:
         queryset = queryset.filter(customer_id=customer_id)
     sales_amount = Decimal('0')
@@ -89,7 +95,10 @@ def monthly_delivery_profit(period, customer_id=None, item_id=None, supplier_id=
         transport_fee += matched_transport
         rows.append({'delivery_note': note.code, 'sales_amount': note_sales, 'purchase_cost': note_cost, 'transport_fee': matched_transport, 'weight': note_weight})
     gross_profit = sales_amount - purchase_cost
-    overhead = CostAllocation.objects.filter(period=period, status='allocated').aggregate(total=Sum('total_amount'))['total'] or Decimal('0')
+    overhead_queryset = CostAllocation.objects.filter(period=period, status='allocated')
+    if user is not None:
+        overhead_queryset = finance_scope(user, overhead_queryset)
+    overhead = overhead_queryset.aggregate(total=Sum('total_amount'))['total'] or Decimal('0')
     return {
         'period': period, 'sales_amount': sales_amount.quantize(Decimal('0.01')),
         'purchase_cost': purchase_cost.quantize(Decimal('0.01')), 'gross_profit': gross_profit.quantize(Decimal('0.01')),

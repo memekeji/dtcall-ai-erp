@@ -50,7 +50,7 @@ class AIOperation(models.Model):
         verbose_name='AI消息',
     )
     operation_type = models.CharField(max_length=50, verbose_name='操作类型')
-    resource_type = models.CharField(max_length=50, verbose_name='资源类型')
+    resource_type = models.CharField(max_length=160, verbose_name='资源类型')
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -59,6 +59,7 @@ class AIOperation(models.Model):
     )
     preview_payload = models.JSONField(default=dict, blank=True, verbose_name='预览载荷')
     confirmed_payload = models.JSONField(default=dict, blank=True, verbose_name='确认载荷')
+    result_summary = models.JSONField(default=dict, blank=True, verbose_name='执行结果')
     confirmation_token = models.CharField(max_length=120, blank=True, default='', verbose_name='确认令牌')
     requires_confirmation = models.BooleanField(default=True, verbose_name='是否需要确认')
     rollback_status = models.CharField(

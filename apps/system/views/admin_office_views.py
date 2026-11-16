@@ -39,6 +39,30 @@ from apps.system.forms.admin_office_forms import (
 from apps.message.services import NoticeNotificationService
 
 
+def owned_application_queryset(user, queryset, owner_field):
+    return queryset if user.is_superuser else queryset.filter(**{owner_field: user})
+
+
+class ApplicationOwnerMixin:
+    def get_queryset(self):
+        return owned_application_queryset(self.request.user, super().get_queryset(), self.owner_field)
+
+
+class AjaxFormResponseMixin:
+    """Return the same native form result to JSON clients."""
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 0, 'msg': '保存成功', 'data': {'id': self.object.pk}})
+        return response
+
+    def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 400, 'msg': '表单校验失败', 'errors': form.errors}, status=400)
+        return super().form_invalid(form)
+
+
 class AjaxDeleteMixin:
     """让 AJAX 删除请求复用 DeleteView 的删除逻辑并返回 JSON。"""
 
@@ -236,7 +260,7 @@ class MeetingRoomListView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
 
 class MeetingRoomCreateView(
-        LoginRequiredMixin, PermissionRequiredMixin, CreateView):
+        AjaxFormResponseMixin, LoginRequiredMixin, PermissionRequiredMixin, CreateView):
     """创建会议室视图"""
     model = MeetingRoom
     template_name = 'meeting/room_form.html'
@@ -250,7 +274,7 @@ class MeetingRoomCreateView(
 
 
 class MeetingRoomUpdateView(
-        LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
+        AjaxFormResponseMixin, LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     """更新会议室视图"""
     model = MeetingRoom
     template_name = 'meeting/room_form.html'
@@ -289,12 +313,11 @@ class MeetingReservationListView(LoginRequiredMixin, ListView):
     def get_queryset(self):
         queryset = super().get_queryset()
         # 普通用户只能看到自己的预订
-        if not self.request.user.is_superuser:
-            queryset = queryset.filter(organizer=self.request.user)
+        queryset = owned_application_queryset(self.request.user, queryset, 'organizer')
         return queryset.order_by('-start_time', '-created_at')
 
 
-class MeetingReservationCreateView(LoginRequiredMixin, CreateView):
+class MeetingReservationCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建会议室预订视图"""
     model = MeetingReservation
     template_name = 'meeting/reservation_form.html'
@@ -307,9 +330,10 @@ class MeetingReservationCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class MeetingReservationUpdateView(LoginRequiredMixin, UpdateView):
+class MeetingReservationUpdateView(AjaxFormResponseMixin, ApplicationOwnerMixin, LoginRequiredMixin, UpdateView):
     """更新会议室预订视图"""
     model = MeetingReservation
+    owner_field = 'organizer'
     template_name = 'meeting/reservation_form.html'
     form_class = MeetingReservationForm
     success_url = reverse_lazy('system:admin_office:meeting_reservation_list')
@@ -319,9 +343,10 @@ class MeetingReservationUpdateView(LoginRequiredMixin, UpdateView):
         return super().form_valid(form)
 
 
-class MeetingReservationDeleteView(AjaxDeleteMixin, LoginRequiredMixin, DeleteView):
+class MeetingReservationDeleteView(AjaxDeleteMixin, ApplicationOwnerMixin, LoginRequiredMixin, DeleteView):
     """删除会议室预订视图"""
     model = MeetingReservation
+    owner_field = 'organizer'
     template_name = 'meeting/reservation_list.html'
     success_url = reverse_lazy('system:admin_office:meeting_reservation_list')
 
@@ -330,31 +355,39 @@ class MeetingReservationDeleteView(AjaxDeleteMixin, LoginRequiredMixin, DeleteVi
         return super().delete(request, *args, **kwargs)
 
 
-class MeetingReservationApproveView(LoginRequiredMixin, UpdateView):
+class MeetingReservationApproveView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     """审批会议室预订视图"""
     model = MeetingReservation
     fields = []
+    permission_required = 'user.change_meeting_room'
 
     def post(self, request, *args, **kwargs):
         reservation = self.get_object()
+        if reservation.status != 'pending':
+            return JsonResponse({'code': 400, 'msg': '仅待审核预约可以审批'}, status=400)
         reservation.status = 'approved'
-        reservation.approver = request.user
         reservation.save()
         messages.success(request, '会议室预订已批准')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 0, 'msg': '会议室预订已批准', 'data': {'id': reservation.pk}})
         return redirect('system:admin_office:meeting_reservation_list')
 
 
-class MeetingReservationRejectView(LoginRequiredMixin, UpdateView):
+class MeetingReservationRejectView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     """拒绝会议室预订视图"""
     model = MeetingReservation
     fields = []
+    permission_required = 'user.change_meeting_room'
 
     def post(self, request, *args, **kwargs):
         reservation = self.get_object()
+        if reservation.status != 'pending':
+            return JsonResponse({'code': 400, 'msg': '仅待审核预约可以审批'}, status=400)
         reservation.status = 'rejected'
-        reservation.approver = request.user
         reservation.save()
         messages.success(request, '会议室预订已拒绝')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 0, 'msg': '会议室预订已拒绝', 'data': {'id': reservation.pk}})
         return redirect('system:admin_office:meeting_reservation_list')
 
 
@@ -366,7 +399,7 @@ class SealListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class SealCreateView(LoginRequiredMixin, CreateView):
+class SealCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建印章视图"""
     model = Seal
     template_name = 'seal/form.html'
@@ -378,7 +411,7 @@ class SealCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class SealUpdateView(LoginRequiredMixin, UpdateView):
+class SealUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新印章视图"""
     model = Seal
     template_name = 'seal/form.html'
@@ -411,12 +444,11 @@ class SealApplicationListView(LoginRequiredMixin, ListView):
     def get_queryset(self):
         queryset = super().get_queryset()
         # 普通用户只能看到自己的申请
-        if not self.request.user.is_superuser:
-            queryset = queryset.filter(applicant=self.request.user)
+        queryset = owned_application_queryset(self.request.user, queryset, 'applicant')
         return queryset.order_by('-created_at')
 
 
-class SealApplicationCreateView(LoginRequiredMixin, CreateView):
+class SealApplicationCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建印章申请视图"""
     model = SealApplication
     template_name = 'seal/application_form.html'
@@ -429,9 +461,10 @@ class SealApplicationCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class SealApplicationUpdateView(LoginRequiredMixin, UpdateView):
+class SealApplicationUpdateView(AjaxFormResponseMixin, ApplicationOwnerMixin, LoginRequiredMixin, UpdateView):
     """更新印章申请视图"""
     model = SealApplication
+    owner_field = 'applicant'
     template_name = 'seal/application_form.html'
     form_class = SealApplicationForm
     success_url = reverse_lazy('system:admin_office:seal_application_list')
@@ -441,9 +474,10 @@ class SealApplicationUpdateView(LoginRequiredMixin, UpdateView):
         return super().form_valid(form)
 
 
-class SealApplicationDeleteView(AjaxDeleteMixin, LoginRequiredMixin, DeleteView):
+class SealApplicationDeleteView(AjaxDeleteMixin, ApplicationOwnerMixin, LoginRequiredMixin, DeleteView):
     """删除印章申请视图"""
     model = SealApplication
+    owner_field = 'applicant'
     template_name = 'seal/application_list.html'
     success_url = reverse_lazy('system:admin_office:seal_application_list')
 
@@ -452,31 +486,43 @@ class SealApplicationDeleteView(AjaxDeleteMixin, LoginRequiredMixin, DeleteView)
         return super().delete(request, *args, **kwargs)
 
 
-class SealApplicationApproveView(LoginRequiredMixin, UpdateView):
+class SealApplicationApproveView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     """审批印章申请视图"""
     model = SealApplication
     fields = []
+    permission_required = 'user.change_seal_application'
 
     def post(self, request, *args, **kwargs):
         application = self.get_object()
+        if application.status != 'pending':
+            return JsonResponse({'code': 400, 'msg': '仅待审核用印申请可以审批'}, status=400)
         application.status = 'approved'
         application.approver = request.user
+        application.approve_time = timezone.now()
         application.save()
         messages.success(request, '印章申请已批准')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 0, 'msg': '印章申请已批准', 'data': {'id': application.pk}})
         return redirect('system:admin_office:seal_application_list')
 
 
-class SealApplicationRejectView(LoginRequiredMixin, UpdateView):
+class SealApplicationRejectView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     """拒绝印章申请视图"""
     model = SealApplication
     fields = []
+    permission_required = 'user.change_seal_application'
 
     def post(self, request, *args, **kwargs):
         application = self.get_object()
+        if application.status != 'pending':
+            return JsonResponse({'code': 400, 'msg': '仅待审核用印申请可以审批'}, status=400)
         application.status = 'rejected'
         application.approver = request.user
+        application.approve_time = timezone.now()
         application.save()
         messages.success(request, '印章申请已拒绝')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 0, 'msg': '印章申请已拒绝', 'data': {'id': application.pk}})
         return redirect('system:admin_office:seal_application_list')
 
 
@@ -625,7 +671,7 @@ class DocumentCategoryListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class DocumentCategoryCreateView(LoginRequiredMixin, CreateView):
+class DocumentCategoryCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建公文分类视图"""
     model = DocumentCategory
     template_name = 'document/category_list.html'
@@ -637,7 +683,7 @@ class DocumentCategoryCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class DocumentCategoryUpdateView(LoginRequiredMixin, UpdateView):
+class DocumentCategoryUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新公文分类视图"""
     model = DocumentCategory
     template_name = 'document/category_list.html'
@@ -671,7 +717,7 @@ class AssetListView(LoginRequiredMixin, ListView):
         return super().get_queryset().select_related('category', 'brand', 'responsible_person', 'department')
 
 
-class AssetCreateView(LoginRequiredMixin, CreateView):
+class AssetCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建资产视图"""
     model = Asset
     template_name = 'asset/form.html'
@@ -683,7 +729,7 @@ class AssetCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class AssetUpdateView(LoginRequiredMixin, UpdateView):
+class AssetUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新资产视图"""
     model = Asset
     template_name = 'asset/form.html'
@@ -717,7 +763,7 @@ class AssetRepairListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class AssetRepairCreateView(LoginRequiredMixin, CreateView):
+class AssetRepairCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建资产维修记录视图"""
     model = AssetRepair
     template_name = 'asset/repair_form.html'
@@ -730,7 +776,7 @@ class AssetRepairCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class AssetRepairUpdateView(LoginRequiredMixin, UpdateView):
+class AssetRepairUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新资产维修记录视图"""
     model = AssetRepair
     template_name = 'asset/repair_form.html'
@@ -753,16 +799,22 @@ class AssetRepairDeleteView(AjaxDeleteMixin, LoginRequiredMixin, DeleteView):
         return super().delete(request, *args, **kwargs)
 
 
-class AssetRepairCompleteView(LoginRequiredMixin, UpdateView):
+class AssetRepairCompleteView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     """完成资产维修视图"""
     model = AssetRepair
     fields = []
+    permission_required = 'user.change_asset_repair'
 
     def post(self, request, *args, **kwargs):
         repair = self.get_object()
+        if repair.status not in {'pending', 'processing'}:
+            return JsonResponse({'code': 400, 'msg': '当前维修状态不能确认完成'}, status=400)
         repair.status = 'completed'
+        repair.complete_time = timezone.now()
         repair.save()
         messages.success(request, '资产维修已完成')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 0, 'msg': '资产维修已完成', 'data': {'id': repair.pk}})
         return redirect('system:admin_office:asset_repair_list')
 
 
@@ -774,7 +826,7 @@ class VehicleListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class VehicleCreateView(LoginRequiredMixin, CreateView):
+class VehicleCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建车辆视图"""
     model = Vehicle
     template_name = 'vehicle/form.html'
@@ -786,7 +838,7 @@ class VehicleCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class VehicleUpdateView(LoginRequiredMixin, UpdateView):
+class VehicleUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新车辆视图"""
     model = Vehicle
     template_name = 'vehicle/form.html'
@@ -817,7 +869,7 @@ class VehicleMaintenanceListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class VehicleMaintenanceCreateView(LoginRequiredMixin, CreateView):
+class VehicleMaintenanceCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建车辆保养记录视图"""
     model = VehicleMaintenance
     template_name = 'vehicle/maintenance_form.html'
@@ -825,11 +877,12 @@ class VehicleMaintenanceCreateView(LoginRequiredMixin, CreateView):
     success_url = reverse_lazy('system:admin_office:vehicle_maintenance_list')
 
     def form_valid(self, form):
+        form.instance.operator = self.request.user
         messages.success(self.request, '车辆保养记录创建成功')
         return super().form_valid(form)
 
 
-class VehicleMaintenanceUpdateView(LoginRequiredMixin, UpdateView):
+class VehicleMaintenanceUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新车辆保养记录视图"""
     model = VehicleMaintenance
     template_name = 'vehicle/maintenance_form.html'
@@ -860,7 +913,7 @@ class VehicleFeeListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class VehicleFeeCreateView(LoginRequiredMixin, CreateView):
+class VehicleFeeCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建车辆费用视图"""
     model = VehicleFee
     template_name = 'vehicle/fee_form.html'
@@ -873,7 +926,7 @@ class VehicleFeeCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class VehicleFeeUpdateView(LoginRequiredMixin, UpdateView):
+class VehicleFeeUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新车辆费用视图"""
     model = VehicleFee
     template_name = 'vehicle/fee_form.html'
@@ -904,7 +957,7 @@ class VehicleOilListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class VehicleOilCreateView(LoginRequiredMixin, CreateView):
+class VehicleOilCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建车辆加油记录视图"""
     model = VehicleOil
     template_name = 'vehicle/oil_form.html'
@@ -917,7 +970,7 @@ class VehicleOilCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class VehicleOilUpdateView(LoginRequiredMixin, UpdateView):
+class VehicleOilUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新车辆加油记录视图"""
     model = VehicleOil
     template_name = 'vehicle/oil_form.html'
@@ -986,7 +1039,7 @@ class AssetCategoryListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class AssetCategoryCreateView(LoginRequiredMixin, CreateView):
+class AssetCategoryCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建资产分类视图"""
     model = AssetCategory
     template_name = 'asset/category_form.html'
@@ -998,7 +1051,7 @@ class AssetCategoryCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class AssetCategoryUpdateView(LoginRequiredMixin, UpdateView):
+class AssetCategoryUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新资产分类视图"""
     model = AssetCategory
     template_name = 'asset/category_form.html'
@@ -1029,7 +1082,7 @@ class AssetBrandListView(LoginRequiredMixin, ListView):
     paginate_by = 20
 
 
-class AssetBrandCreateView(LoginRequiredMixin, CreateView):
+class AssetBrandCreateView(AjaxFormResponseMixin, LoginRequiredMixin, CreateView):
     """创建资产品牌视图"""
     model = AssetBrand
     template_name = 'asset/brand_form.html'
@@ -1041,7 +1094,7 @@ class AssetBrandCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class AssetBrandUpdateView(LoginRequiredMixin, UpdateView):
+class AssetBrandUpdateView(AjaxFormResponseMixin, LoginRequiredMixin, UpdateView):
     """更新资产品牌视图"""
     model = AssetBrand
     template_name = 'asset/brand_form.html'

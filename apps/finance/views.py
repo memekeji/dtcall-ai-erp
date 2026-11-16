@@ -87,6 +87,7 @@ from .services import (
     InvoiceRequestService,
     PaymentService,
 )
+from .access import finance_scope, scope_finance_form
 from apps.common.utils import timestamp_to_date, safe_int, build_error_response
 from apps.common.constants import ApiResponseCode, CommonConstant
 from apps.contract.models import Supplier
@@ -556,7 +557,7 @@ def format_finance_amount(value) -> str:
     return f"¥{amount:,.2f}"
 
 
-def build_finance_statistics_context(stat_type: str) -> dict:
+def build_finance_statistics_context(stat_type: str, user=None) -> dict:
     today = timezone.now().date()
     month_start = today.replace(day=1)
     month_start_dt = timezone.datetime.combine(month_start, timezone.datetime.min.time())
@@ -567,10 +568,10 @@ def build_finance_statistics_context(stat_type: str) -> dict:
     }
 
     if stat_type == "reimbursement":
-        total_stats = ExpenseService.get_expense_statistics()
-        month_stats = ExpenseService.get_expense_statistics(start_ts=month_start_ts)
+        total_stats = ExpenseService.get_expense_statistics(user=user)
+        month_stats = ExpenseService.get_expense_statistics(start_ts=month_start_ts, user=user)
         pending_amount = (
-            Expense.objects.filter(check_status=FinanceStatus.EXPENSE_CHECK_PENDING).aggregate(
+            (finance_scope(user, Expense.objects.all()) if user is not None else Expense.objects.all()).filter(check_status=FinanceStatus.EXPENSE_CHECK_PENDING).aggregate(
                 total=Sum("cost")
             )["total"]
             or Decimal("0")
@@ -629,8 +630,8 @@ def build_finance_statistics_context(stat_type: str) -> dict:
         }
 
     if stat_type == "invoice":
-        total_stats = InvoiceService.get_invoice_statistics()
-        month_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts)
+        total_stats = InvoiceService.get_invoice_statistics(user=user)
+        month_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts, user=user)
         return {
             **base_context,
             "page_title": "发票统计",
@@ -676,8 +677,8 @@ def build_finance_statistics_context(stat_type: str) -> dict:
         }
 
     if stat_type == "receiveinvoice":
-        total_stats = InvoiceService.get_invoice_statistics()
-        month_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts)
+        total_stats = InvoiceService.get_invoice_statistics(user=user)
+        month_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts, user=user)
         return {
             **base_context,
             "page_title": "收票统计",
@@ -723,8 +724,8 @@ def build_finance_statistics_context(stat_type: str) -> dict:
         }
 
     if stat_type == "paymentreceive":
-        total_stats = IncomeService.get_income_statistics()
-        month_stats = IncomeService.get_income_statistics(start_date=month_start_dt)
+        total_stats = IncomeService.get_income_statistics(user=user)
+        month_stats = IncomeService.get_income_statistics(start_date=month_start_dt, user=user)
         avg_amount = (total_stats["total_amount"] / total_stats["total_count"]) if total_stats["total_count"] else 0
         return {
             **base_context,
@@ -770,8 +771,8 @@ def build_finance_statistics_context(stat_type: str) -> dict:
         }
 
     if stat_type == "payment":
-        total_stats = PaymentService.get_payment_statistics()
-        month_stats = PaymentService.get_payment_statistics(start_date=month_start_dt)
+        total_stats = PaymentService.get_payment_statistics(user=user)
+        month_stats = PaymentService.get_payment_statistics(start_date=month_start_dt, user=user)
         avg_amount = (total_stats["total_amount"] / total_stats["total_count"]) if total_stats["total_count"] else 0
         return {
             **base_context,
@@ -824,6 +825,24 @@ class FinancePermissionMixin(PermissionRequiredMixin):
 
     permission_required = []
 
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' and getattr(self, 'form_class', None):
+            if response.status_code in (301, 302, 303) and getattr(self, 'object', None):
+                return JsonResponse({'code': 0, 'msg': '保存成功', 'id': self.object.pk})
+        return response
+
+    def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'code': 1, 'msg': '表单校验失败', 'errors': form.errors}, status=400)
+        return super().form_invalid(form)
+
+    def get_queryset(self):
+        return finance_scope(self.request.user, super().get_queryset())
+
+    def get_form(self, form_class=None):
+        return scope_finance_form(self.request.user, super().get_form(form_class))
+
     def has_permission(self):
         if not self.permission_required:
             return True
@@ -862,7 +881,7 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
 
-            queryset = Expense.objects.all().order_by("-create_time")
+            queryset = finance_scope(request.user, Expense.objects.all()).order_by("-create_time")
             uid = request.user.id
 
             if tab == "1":
@@ -870,8 +889,8 @@ class ExpenseListView(LoginRequiredMixin, FinancePermissionMixin, View):
             elif tab in ("2", "3", "4"):
                 from apps.approval.services.business_approval import business_record_ids_for_scope
                 scope = {"2": "pending", "3": "reviewed", "4": "cc"}[tab]
-                queryset = queryset.filter(pk__in=business_record_ids_for_scope(
-                    request.user, 'reimbursement', scope))
+                queryset = Expense.objects.filter(pk__in=business_record_ids_for_scope(
+                    request.user, 'reimbursement', scope)).order_by('-create_time')
 
             search_code = request.GET.get("code")
             if search_code:
@@ -986,10 +1005,11 @@ class ExpenseCreateView(LoginRequiredMixin, FinancePermissionMixin, CreateView):
         return HttpResponseRedirect(self.get_success_url())
 
 
-class ExpenseUpdateView(LoginRequiredMixin, UpdateView):
+class ExpenseUpdateView(LoginRequiredMixin, FinancePermissionMixin, UpdateView):
     """编辑报销"""
 
     login_url = "/user/login/"
+    permission_required = "finance.change_expense"
     model = Expense
     form_class = ExpenseForm
     template_name = "finance/expense_form.html"
@@ -1003,6 +1023,9 @@ class ExpenseUpdateView(LoginRequiredMixin, UpdateView):
         return context
 
     def form_valid(self, form):
+        if self.object.check_status not in (0, 3, 4):
+            form.add_error(None, "仅草稿、驳回或撤回的报销可以编辑")
+            return self.form_invalid(form)
         self.object = form.save()
         return HttpResponseRedirect(self.get_success_url())
 
@@ -1021,7 +1044,9 @@ class ExpenseSubmitView(LoginRequiredMixin, FinancePermissionMixin, View):
             if not expense_id:
                 return build_error_response("缺少报销ID")
 
-            expense = get_object_or_404(Expense, id=expense_id)
+            expense = get_object_or_404(finance_scope(request.user, Expense.objects.all()), id=expense_id)
+            if not request.user.is_superuser and expense.admin_id != request.user.pk:
+                return build_error_response("仅报销申请人可以提交审批")
 
             if expense.check_status not in [0, 3, 4]:
                 return build_error_response("当前状态不允许提交")
@@ -1093,7 +1118,7 @@ class InvoiceListView(LoginRequiredMixin, FinancePermissionMixin, View):
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
 
-            queryset = Invoice.objects.all().order_by("-create_time")
+            queryset = finance_scope(request.user, Invoice.objects.all()).order_by("-create_time")
 
             search_code = request.GET.get("code")
             if search_code:
@@ -1158,6 +1183,8 @@ class InvoiceStatusView(LoginRequiredMixin, FinancePermissionMixin, View):
             action = payload.get("action")
             if not invoice_id or action not in {"issue", "void"}:
                 return build_error_response("参数不完整或操作无效")
+
+            get_object_or_404(finance_scope(request.user, Invoice.objects.all()), pk=invoice_id)
 
             if action == "issue":
                 success, message = InvoiceService.issue_invoice(invoice_id, request.user)
@@ -1251,7 +1278,7 @@ class IncomeListView(LoginRequiredMixin, FinancePermissionMixin, View):
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
 
-            queryset = Income.objects.all().order_by("-income_date")
+            queryset = finance_scope(request.user, Income.objects.all()).order_by("-income_date")
             keywords = (request.GET.get("keywords") or "").strip()
             if keywords:
                 invoice_ids = list(
@@ -1371,7 +1398,7 @@ class PaymentListView(LoginRequiredMixin, FinancePermissionMixin, View):
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
 
-            queryset = Payment.objects.all().order_by("-payment_date")
+            queryset = finance_scope(request.user, Payment.objects.all()).order_by("-payment_date")
             keywords = (request.GET.get("keywords") or "").strip()
             if keywords:
                 expense_ids = list(
@@ -2004,7 +2031,7 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
         if "datalist" in request.path:
             return self.get_datalist(request)
         if module == "receivable" and request.path.endswith("/aging/"):
-            context = build_receivable_aging_context()
+            context = build_receivable_aging_context(user=request.user)
             return render(request, "finance/receivable_aging.html", context)
         return render(
             request,
@@ -2034,9 +2061,9 @@ class AdvancedFinanceListView(LoginRequiredMixin, FinancePermissionMixin, View):
                         as_of_date = date.fromisoformat(raw_as_of_date)
                     except ValueError:
                         return build_error_response("统计日期格式必须为YYYY-MM-DD")
-                aging_context = build_receivable_aging_context(as_of_date)
+                aging_context = build_receivable_aging_context(as_of_date, user=request.user)
             queryset = (
-                self.config["model"].objects.all().order_by(self.config["order_by"])
+                finance_scope(request.user, self.config["model"].objects.all()).order_by(self.config["order_by"])
             )
             if keyword:
                 query = Q()
@@ -2249,7 +2276,7 @@ def receivable_aging_bucket(days_overdue):
     return "over_15"
 
 
-def build_receivable_aging_context(today=None):
+def build_receivable_aging_context(today=None, user=None):
     """Show open balance by today's age and receipts by their actual arrival date."""
     from collections import defaultdict
     today = today or timezone.now().date()
@@ -2265,8 +2292,11 @@ def build_receivable_aging_context(today=None):
     }
     missing_due_count = 0
     rows = []
+    account_queryset = AccountsReceivable.objects.filter(amount__gt=0)
+    if user is not None:
+        account_queryset = finance_scope(user, account_queryset)
     accounts = list(
-        AccountsReceivable.objects.filter(amount__gt=0)
+        account_queryset
         .exclude(status="bad_debt")
         .order_by("due_date", "id")
     )
@@ -2495,7 +2525,7 @@ class AdvancedFinanceDeleteView(LoginRequiredMixin, FinancePermissionMixin, View
             obj_id = data.get("id")
             if not obj_id:
                 return build_error_response("缺少ID参数")
-            obj = get_object_or_404(self.config["model"], id=obj_id)
+            obj = get_object_or_404(finance_scope(request.user, self.config["model"].objects.all()), id=obj_id)
             if self.module == "bank-transaction":
                 AdvancedFinanceService.delete_bank_transaction(obj)
             else:
@@ -2683,7 +2713,7 @@ class InvoiceRequestListView(LoginRequiredMixin, FinancePermissionMixin, View):
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
 
-            queryset = InvoiceRequest.objects.all().order_by("-create_time")
+            queryset = finance_scope(request.user, InvoiceRequest.objects.all()).order_by("-create_time")
             uid = request.user.id
 
             if tab == "1":
@@ -2794,7 +2824,10 @@ class InvoiceRequestApprovalView(LoginRequiredMixin, FinancePermissionMixin, Vie
 
 def invoice_request_detail(request, id):
     """开票申请详情"""
-    invoice_request = get_object_or_404(InvoiceRequest, id=id)
+    if not request.user.has_perm('finance.view_invoicerequest'):
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied
+    invoice_request = get_object_or_404(finance_scope(request.user, InvoiceRequest.objects.all()), id=id)
     detail = serialize_invoice_request(invoice_request)
     return render(
         request,
@@ -2824,7 +2857,7 @@ class OrderFinanceRecordListView(LoginRequiredMixin, FinancePermissionMixin, Vie
             page = safe_int(request.GET.get("page"), 1)
             limit = safe_int(request.GET.get("limit"), CommonConstant.DEFAULT_PAGE_SIZE)
 
-            queryset = OrderFinanceRecord.objects.all().order_by("-create_time")
+            queryset = finance_scope(request.user, OrderFinanceRecord.objects.all()).order_by("-create_time")
 
             if status:
                 queryset = queryset.filter(payment_status=status)
@@ -2893,56 +2926,60 @@ class FinanceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
 
     def get(self, request):
         try:
-            stats = FinanceStatisticsService.get_dashboard_statistics()
+            stats = FinanceStatisticsService.get_dashboard_statistics(user=request.user)
             return JsonResponse({"code": ApiResponseCode.CODE_SUCCESS, "data": stats})
         except Exception as e:
             logger.error(f"获取统计数据失败: {str(e)}", exc_info=True)
             return build_error_response(f"获取统计数据失败: {str(e)}")
 
 
-class ReimbursementStatisticsView(LoginRequiredMixin, View):
+class ReimbursementStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
     """报销统计"""
 
     login_url = "/user/login/"
+    permission_required = 'finance.view_statistics'
 
     def get(self, request):
         return render(
             request,
             "finance/statistics/dashboard.html",
-            build_finance_statistics_context("reimbursement"),
+            build_finance_statistics_context("reimbursement", user=request.user),
         )
 
 
-class InvoiceStatisticsView(LoginRequiredMixin, View):
+class InvoiceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
     """发票统计"""
 
     login_url = "/user/login/"
+    permission_required = 'finance.view_statistics'
 
     def get(self, request):
         return render(
             request,
             "finance/statistics/dashboard.html",
-            build_finance_statistics_context("invoice"),
+            build_finance_statistics_context("invoice", user=request.user),
         )
 
 
-class ReceiveInvoiceStatisticsView(LoginRequiredMixin, View):
+class ReceiveInvoiceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
     """收票统计"""
 
     login_url = "/user/login/"
+    permission_required = 'finance.view_statistics'
 
     def get(self, request):
         return render(
             request,
             "finance/statistics/dashboard.html",
-            build_finance_statistics_context("receiveinvoice"),
+            build_finance_statistics_context("receiveinvoice", user=request.user),
         )
 
 
-class PaymentReceiveStatisticsView(LoginRequiredMixin, View):
+class PaymentReceiveStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
     """收付款统计"""
 
     login_url = "/user/login/"
+    permission_required = 'finance.view_statistics'
 
     def get(self, request):
         if request.path.endswith("/paymentreceive/statistics/"):
@@ -2951,8 +2988,8 @@ class PaymentReceiveStatisticsView(LoginRequiredMixin, View):
             today = timezone.now().date()
             month_start = today.replace(day=1)
             month_start_dt = timezone.datetime.combine(month_start, timezone.datetime.min.time())
-            total_stats = IncomeService.get_income_statistics()
-            month_stats = IncomeService.get_income_statistics(start_date=month_start_dt)
+            total_stats = IncomeService.get_income_statistics(user=request.user)
+            month_stats = IncomeService.get_income_statistics(start_date=month_start_dt, user=request.user)
             total_count = total_stats.get("total_count", 0)
             total_amount = total_stats.get("total_amount", 0)
             avg_amount = total_amount / total_count if total_count else 0
@@ -2967,20 +3004,21 @@ class PaymentReceiveStatisticsView(LoginRequiredMixin, View):
         return render(
             request,
             "finance/statistics/dashboard.html",
-            build_finance_statistics_context("paymentreceive"),
+            build_finance_statistics_context("paymentreceive", user=request.user),
         )
 
 
-class PaymentStatisticsView(LoginRequiredMixin, View):
+class PaymentStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
     """付款统计"""
 
     login_url = "/user/login/"
+    permission_required = 'finance.view_statistics'
 
     def get(self, request):
         return render(
             request,
             "finance/statistics/dashboard.html",
-            build_finance_statistics_context("payment"),
+            build_finance_statistics_context("payment", user=request.user),
         )
 
 
@@ -3036,7 +3074,10 @@ class BatchApprovalView(LoginRequiredMixin, FinancePermissionMixin, View):
 
 def expense_detail(request, id):
     """报销详情"""
-    expense = get_object_or_404(Expense, id=id)
+    if not request.user.has_perm('finance.view_expense'):
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied
+    expense = get_object_or_404(finance_scope(request.user, Expense.objects.all()), id=id)
     return render(
         request,
         "finance/expense_detail.html",
@@ -3046,7 +3087,10 @@ def expense_detail(request, id):
 
 def invoice_detail(request, id):
     """发票详情"""
-    invoice = get_object_or_404(Invoice, id=id)
+    if not request.user.has_perm('finance.view_invoice'):
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied
+    invoice = get_object_or_404(finance_scope(request.user, Invoice.objects.all()), id=id)
     return render(
         request,
         "finance/invoice_detail.html",
@@ -3056,7 +3100,10 @@ def invoice_detail(request, id):
 
 def payment_detail(request, id):
     """付款详情"""
-    payment = get_object_or_404(Payment, id=id)
+    if not request.user.has_perm('finance.view_payment'):
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied
+    payment = get_object_or_404(finance_scope(request.user, Payment.objects.all()), id=id)
     return render(
         request,
         "finance/payment_detail.html",
@@ -3066,7 +3113,10 @@ def payment_detail(request, id):
 
 def income_detail(request, id):
     """回款详情"""
-    income = get_object_or_404(Income, id=id)
+    if not request.user.has_perm('finance.view_income'):
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied
+    income = get_object_or_404(finance_scope(request.user, Income.objects.all()), id=id)
     return render(
         request,
         "finance/income_detail.html",
@@ -3074,8 +3124,9 @@ def income_detail(request, id):
     )
 
 
-class ExpenseDeleteView(LoginRequiredMixin, View):
+class ExpenseDeleteView(LoginRequiredMixin, FinancePermissionMixin, View):
     """删除报销"""
+    permission_required = 'finance.delete_expense'
 
     def post(self, request):
         try:
@@ -3084,7 +3135,9 @@ class ExpenseDeleteView(LoginRequiredMixin, View):
             if not obj_id:
                 return build_error_response("缺少ID参数")
 
-            obj = get_object_or_404(Expense, id=obj_id)
+            obj = get_object_or_404(finance_scope(request.user, Expense.objects.all()), id=obj_id)
+            if obj.check_status not in (0, 3, 4) or Payment.objects.filter(expense_id=obj.pk).exists():
+                return build_error_response("审批中、已审批或已有付款的报销不能删除")
             obj.delete()
 
             return JsonResponse({"code": 0, "msg": "删除成功"})
@@ -3095,8 +3148,9 @@ class ExpenseDeleteView(LoginRequiredMixin, View):
             return build_error_response(f"删除失败: {str(e)}")
 
 
-class InvoiceDeleteView(LoginRequiredMixin, View):
+class InvoiceDeleteView(LoginRequiredMixin, FinancePermissionMixin, View):
     """删除发票"""
+    permission_required = 'finance.delete_invoice'
 
     def post(self, request):
         try:
@@ -3105,7 +3159,10 @@ class InvoiceDeleteView(LoginRequiredMixin, View):
             if not obj_id:
                 return build_error_response("缺少ID参数")
 
-            obj = get_object_or_404(Invoice, id=obj_id)
+            obj = get_object_or_404(finance_scope(request.user, Invoice.objects.all()), id=obj_id)
+            if obj.open_status != FinanceStatus.INVOICE_OPEN_STATUS_NOT or Income.objects.filter(invoice_id=obj.pk).exists() or InvoiceVerifyRecord.objects.filter(invoice_id=obj.pk).exists() or InvoiceRequest.objects.filter(invoice_id=obj.pk).exists():
+                return build_error_response("已开票、已有回款核销或关联申请的发票不能删除，请通过作废流程更正")
+            AccountsReceivable.objects.filter(invoice_id=obj.pk, received_amount=0).delete()
             obj.delete()
 
             return JsonResponse({"code": 0, "msg": "删除成功"})
@@ -3116,8 +3173,9 @@ class InvoiceDeleteView(LoginRequiredMixin, View):
             return build_error_response(f"删除失败: {str(e)}")
 
 
-class IncomeDeleteView(LoginRequiredMixin, View):
+class IncomeDeleteView(LoginRequiredMixin, FinancePermissionMixin, View):
     """删除回款"""
+    permission_required = 'finance.delete_income'
 
     def post(self, request):
         try:
@@ -3126,7 +3184,7 @@ class IncomeDeleteView(LoginRequiredMixin, View):
             if not obj_id:
                 return build_error_response("缺少ID参数")
 
-            obj = get_object_or_404(Income, id=obj_id)
+            obj = get_object_or_404(finance_scope(request.user, Income.objects.all()), id=obj_id)
             IncomeService.delete_income(obj)
 
             return JsonResponse({"code": 0, "msg": "删除成功"})
@@ -3137,8 +3195,9 @@ class IncomeDeleteView(LoginRequiredMixin, View):
             return build_error_response(f"删除失败: {str(e)}")
 
 
-class PaymentDeleteView(LoginRequiredMixin, View):
+class PaymentDeleteView(LoginRequiredMixin, FinancePermissionMixin, View):
     """删除付款"""
+    permission_required = 'finance.delete_payment'
 
     def post(self, request):
         try:
@@ -3147,7 +3206,7 @@ class PaymentDeleteView(LoginRequiredMixin, View):
             if not obj_id:
                 return build_error_response("缺少ID参数")
 
-            obj = get_object_or_404(Payment, id=obj_id)
+            obj = get_object_or_404(finance_scope(request.user, Payment.objects.all()), id=obj_id)
             expense_id = obj.expense_id
             payment_id = obj.id
             order_id = obj.order_id

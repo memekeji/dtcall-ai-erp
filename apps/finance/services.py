@@ -13,6 +13,7 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from .access import finance_scope
 from .models import (
     AccountsPayable,
     AccountsReceivable,
@@ -1474,8 +1475,10 @@ class ExpenseService:
         return True, "付款成功", payment
 
     @staticmethod
-    def get_expense_statistics(start_ts=None, end_ts=None) -> Dict:
+    def get_expense_statistics(start_ts=None, end_ts=None, user=None) -> Dict:
         queryset = Expense.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_ts:
             queryset = queryset.filter(expense_time__gte=start_ts)
         if end_ts:
@@ -1603,8 +1606,10 @@ class InvoiceService:
         return invoice
 
     @staticmethod
-    def get_invoice_statistics(start_ts=None, end_ts=None) -> Dict:
+    def get_invoice_statistics(start_ts=None, end_ts=None, user=None) -> Dict:
         queryset = Invoice.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_ts:
             queryset = queryset.filter(create_time__gte=start_ts)
         if end_ts:
@@ -1789,8 +1794,10 @@ class IncomeService:
         return True, "核销成功"
 
     @staticmethod
-    def get_income_statistics(start_date=None, end_date=None) -> Dict:
+    def get_income_statistics(start_date=None, end_date=None, user=None) -> Dict:
         queryset = Income.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_date:
             queryset = queryset.filter(income_date__gte=start_date)
         if end_date:
@@ -1954,8 +1961,10 @@ class PaymentService:
             return payment
 
     @staticmethod
-    def get_payment_statistics(start_date=None, end_date=None) -> Dict:
+    def get_payment_statistics(start_date=None, end_date=None, user=None) -> Dict:
         queryset = Payment.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_date:
             queryset = queryset.filter(payment_date__gte=start_date)
         if end_date:
@@ -1976,9 +1985,13 @@ class InvoiceRequestService:
     ) -> Tuple[bool, str]:
         from apps.customer.models import CustomerOrder
         from apps.inventory.models import DeliveryNote
+        from apps.finance.access import finance_scope
+
+        if not user or not user.has_perm('finance.change_invoicerequest'):
+            return False, "没有开票申请审批权限"
 
         with transaction.atomic():
-            request = InvoiceRequest.objects.select_for_update().filter(id=request_id).first()
+            request = finance_scope(user, InvoiceRequest.objects.select_for_update()).filter(id=request_id).first()
             if not request:
                 return False, "申请不存在"
             if request.status != "pending":
@@ -2197,20 +2210,24 @@ class FinanceStatisticsService:
     """财务统计服务类"""
 
     @staticmethod
-    def get_dashboard_statistics() -> Dict:
+    def get_dashboard_statistics(user=None) -> Dict:
+        def scoped(model):
+            queryset = model.objects.all()
+            return finance_scope(user, queryset) if user is not None else queryset
+
         today = timezone.now().date()
         month_start = today.replace(day=1)
         month_start_dt = timezone.datetime.combine(month_start, timezone.datetime.min.time())
         month_start_ts = int(month_start_dt.timestamp())
 
         # ---- 本月统计（带月度过滤） ----
-        expense_stats = ExpenseService.get_expense_statistics(start_ts=month_start_ts)
-        invoice_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts)
-        income_stats = IncomeService.get_income_statistics(start_date=month_start_dt)
-        payment_stats = PaymentService.get_payment_statistics(start_date=month_start_dt)
+        expense_stats = ExpenseService.get_expense_statistics(start_ts=month_start_ts, user=user)
+        invoice_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts, user=user)
+        income_stats = IncomeService.get_income_statistics(start_date=month_start_dt, user=user)
+        payment_stats = PaymentService.get_payment_statistics(start_date=month_start_dt, user=user)
 
         # 本月订单财务统计
-        month_order_qs = OrderFinanceRecord.objects.filter(create_time__gte=month_start_ts)
+        month_order_qs = scoped(OrderFinanceRecord).filter(create_time__gte=month_start_ts)
         month_order_stats = month_order_qs.aggregate(
             total_count=Count("id"),
             total_amount=Sum("total_amount"),
@@ -2220,7 +2237,7 @@ class FinanceStatisticsService:
         month_order_paid = month_order_stats["paid_amount"] or Decimal("0")
 
         # 本月应收统计
-        month_receivable_qs = AccountsReceivable.objects.filter(create_time__gte=month_start_ts)
+        month_receivable_qs = scoped(AccountsReceivable).filter(create_time__gte=month_start_ts)
         month_receivable_stats = month_receivable_qs.aggregate(
             total_count=Count("id"),
             total_amount=Sum("amount"),
@@ -2228,7 +2245,7 @@ class FinanceStatisticsService:
         )
 
         # 本月应付统计
-        month_payable_qs = AccountsPayable.objects.filter(create_time__gte=month_start_ts)
+        month_payable_qs = scoped(AccountsPayable).filter(create_time__gte=month_start_ts)
         month_payable_stats = month_payable_qs.aggregate(
             total_count=Count("id"),
             total_amount=Sum("amount"),
@@ -2236,13 +2253,13 @@ class FinanceStatisticsService:
         )
 
         # 本月银行流水统计
-        month_bank_qs = BankTransaction.objects.filter(transaction_date__gte=month_start)
+        month_bank_qs = scoped(BankTransaction).filter(transaction_date__gte=month_start)
         month_bank_stats = month_bank_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("amount")
         )
 
         # 本月凭证统计
-        month_voucher_qs = LedgerVoucher.objects.filter(create_time__gte=month_start_ts)
+        month_voucher_qs = scoped(LedgerVoucher).filter(create_time__gte=month_start_ts)
         month_voucher_stats = month_voucher_qs.aggregate(
             total_count=Count("id"),
             debit_amount=Sum("debit_amount"),
@@ -2250,25 +2267,25 @@ class FinanceStatisticsService:
         )
 
         # 本月税务统计
-        month_tax_qs = TaxRecord.objects.filter(create_time__gte=month_start_ts)
+        month_tax_qs = scoped(TaxRecord).filter(create_time__gte=month_start_ts)
         month_tax_stats = month_tax_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("tax_amount")
         )
 
         # 本月费用分配统计
-        month_allocation_qs = CostAllocation.objects.filter(create_time__gte=month_start_ts)
+        month_allocation_qs = scoped(CostAllocation).filter(create_time__gte=month_start_ts)
         month_allocation_stats = month_allocation_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("total_amount")
         )
 
         # 本月预提统计
-        month_accrual_qs = ExpenseAccrual.objects.filter(create_time__gte=month_start_ts)
+        month_accrual_qs = scoped(ExpenseAccrual).filter(create_time__gte=month_start_ts)
         month_accrual_stats = month_accrual_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("amount")
         )
 
         # 本月现金流计划统计
-        month_cash_flow_qs = CashFlowPlan.objects.filter(create_time__gte=month_start_ts)
+        month_cash_flow_qs = scoped(CashFlowPlan).filter(create_time__gte=month_start_ts)
         month_cash_flow_stats = month_cash_flow_qs.aggregate(
             total_count=Count("id"),
             expected_amount=Sum("expected_amount"),
@@ -2276,7 +2293,7 @@ class FinanceStatisticsService:
         )
 
         # 本月凭证行统计
-        month_voucher_line_qs = LedgerVoucherLine.objects.filter(create_time__gte=month_start_ts)
+        month_voucher_line_qs = scoped(LedgerVoucherLine).filter(create_time__gte=month_start_ts)
         month_voucher_line_stats = month_voucher_line_qs.aggregate(
             total_count=Count("id"),
             debit_amount=Sum("debit_amount"),
@@ -2284,22 +2301,22 @@ class FinanceStatisticsService:
         )
 
         # ---- 累计统计（全量，适合账号/资产/预算等基础数据） ----
-        account_stats = FinanceAccount.objects.aggregate(
+        account_stats = scoped(FinanceAccount).aggregate(
             total_count=Count("id"), total_balance=Sum("current_balance")
         )
-        budget_stats = FinanceBudget.objects.aggregate(
+        budget_stats = scoped(FinanceBudget).aggregate(
             total_count=Count("id"),
             total_amount=Sum("budget_amount"),
             used_amount=Sum("used_amount"),
         )
-        asset_stats = FixedAsset.objects.aggregate(
+        asset_stats = scoped(FixedAsset).aggregate(
             total_count=Count("id"),
             original_value=Sum("asset__purchase_price"),
             accumulated_depreciation=Sum("accumulated_depreciation"),
         )
-        report_stats = FinancialReport.objects.aggregate(total_count=Count("id"))
-        ratio_stats = FinancialRatio.objects.aggregate(total_count=Count("id"))
-        subject_stats = ChartOfAccount.objects.aggregate(total_count=Count("id"))
+        report_stats = scoped(FinancialReport).aggregate(total_count=Count("id"))
+        ratio_stats = scoped(FinancialRatio).aggregate(total_count=Count("id"))
+        subject_stats = scoped(ChartOfAccount).aggregate(total_count=Count("id"))
 
         # ---- 计算派生值 ----
         asset_original = asset_stats["original_value"] or Decimal("0")
@@ -2315,7 +2332,7 @@ class FinanceStatisticsService:
 
         # 预算预警计数
         budget_warning_count = 0
-        for budget in FinanceBudget.objects.filter(status="active"):
+        for budget in scoped(FinanceBudget).filter(status="active"):
             if budget.usage_rate >= budget.warning_rate:
                 budget_warning_count += 1
 
@@ -2363,7 +2380,7 @@ class FinanceStatisticsService:
                 "total_count": month_bank_stats["total_count"] or 0,
                 "total_amount": float(month_bank_stats["total_amount"] or Decimal("0")),
                 "unmatched_count": month_bank_qs.filter(match_status="unmatched").count(),
-                "difference_count": BankReconciliation.objects.filter(
+                "difference_count": scoped(BankReconciliation).filter(
                     status="difference"
                 ).count(),
             },
@@ -2415,22 +2432,22 @@ class FinanceStatisticsService:
             },
             # 待处理统计（全量）
             "pending": {
-                "expenses": Expense.objects.filter(
+                "expenses": scoped(Expense).filter(
                     check_status=FinanceStatus.EXPENSE_CHECK_PENDING
                 ).count(),
-                "expense_payments": Expense.objects.filter(
+                "expense_payments": scoped(Expense).filter(
                     check_status=FinanceStatus.EXPENSE_CHECK_APPROVED,
                     pay_status=FinanceStatus.PAY_STATUS_PENDING,
                 ).count(),
-                "invoices": Invoice.objects.filter(
+                "invoices": scoped(Invoice).filter(
                     open_status=FinanceStatus.INVOICE_OPEN_STATUS_NOT
                 ).count(),
-                "requests": InvoiceRequest.objects.filter(status="pending").count(),
+                "requests": scoped(InvoiceRequest).filter(status="pending").count(),
             },
             # 累计统计（基础数据，适合账号/资产/预算/报表等）
             "account_stats": {
                 "total_count": account_stats["total_count"] or 0,
-                "active_count": FinanceAccount.objects.filter(status="active").count(),
+                "active_count": scoped(FinanceAccount).filter(status="active").count(),
                 "total_balance": float(account_stats["total_balance"] or Decimal("0")),
             },
             "budget_stats": {
@@ -2447,61 +2464,61 @@ class FinanceStatisticsService:
                 "original_value": float(asset_original),
                 "accumulated_depreciation": float(asset_depreciation),
                 "net_value": float(asset_net_value),
-                "active_count": FixedAsset.objects.filter(status="active").count(),
+                "active_count": scoped(FixedAsset).filter(status="active").count(),
             },
             "period_close_stats": {
-                "open_count": FinancialPeriodClose.objects.exclude(
+                "open_count": scoped(FinancialPeriodClose).exclude(
                     status="closed"
                 ).count(),
-                "closed_count": FinancialPeriodClose.objects.filter(
+                "closed_count": scoped(FinancialPeriodClose).filter(
                     status="closed"
                 ).count(),
             },
             "report_stats": {
                 "total_count": report_stats["total_count"] or 0,
-                "draft_count": FinancialReport.objects.filter(status="draft").count(),
-                "approved_count": FinancialReport.objects.filter(
+                "draft_count": scoped(FinancialReport).filter(status="draft").count(),
+                "approved_count": scoped(FinancialReport).filter(
                     status="approved"
                 ).count(),
             },
             "ratio_stats": {
                 "total_count": ratio_stats["total_count"] or 0,
-                "warning_count": FinancialRatio.objects.filter(
+                "warning_count": scoped(FinancialRatio).filter(
                     status="warning"
                 ).count(),
-                "risk_count": FinancialRatio.objects.filter(status="risk").count(),
+                "risk_count": scoped(FinancialRatio).filter(status="risk").count(),
             },
             "subject_stats": {
                 "total_count": subject_stats["total_count"] or 0,
-                "active_count": ChartOfAccount.objects.filter(status="active").count(),
+                "active_count": scoped(ChartOfAccount).filter(status="active").count(),
             },
             # 风险统计（全量）
             "risk_stats": {
-                "overdue_receivables": AccountsReceivable.objects.filter(
+                "overdue_receivables": scoped(AccountsReceivable).filter(
                     due_date__lt=today_date
                 )
                 .exclude(status__in=["settled", "bad_debt"])
                 .count(),
-                "overdue_payables": AccountsPayable.objects.filter(
+                "overdue_payables": scoped(AccountsPayable).filter(
                     due_date__lt=today_date
                 )
                 .exclude(status="settled")
                 .count(),
-                "bank_differences": BankReconciliation.objects.filter(
+                "bank_differences": scoped(BankReconciliation).filter(
                     status="difference"
                 ).count(),
-                "unposted_vouchers": LedgerVoucher.objects.filter(
+                "unposted_vouchers": scoped(LedgerVoucher).filter(
                     status="draft"
                 ).count(),
-                "overdue_taxes": TaxRecord.objects.filter(status="overdue").count(),
-                "open_periods": FinancialPeriodClose.objects.exclude(
+                "overdue_taxes": scoped(TaxRecord).filter(status="overdue").count(),
+                "open_periods": scoped(FinancialPeriodClose).exclude(
                     status="closed"
                 ).count(),
-                "draft_reports": FinancialReport.objects.filter(status="draft").count(),
-                "overdue_cash_plans": CashFlowPlan.objects.filter(
+                "draft_reports": scoped(FinancialReport).filter(status="draft").count(),
+                "overdue_cash_plans": scoped(CashFlowPlan).filter(
                     status="planned", expected_date__lt=today_date
                 ).count(),
-                "risk_ratios": FinancialRatio.objects.filter(status="risk").count(),
+                "risk_ratios": scoped(FinancialRatio).filter(status="risk").count(),
             },
         }
 

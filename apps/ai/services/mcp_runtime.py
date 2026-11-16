@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import json
 import math
+import re
 from functools import lru_cache
 from textwrap import dedent
 from types import SimpleNamespace
@@ -13,7 +14,8 @@ from uuid import UUID
 from django.apps import apps
 from django.db import transaction
 from django.core.serializers.json import DjangoJSONEncoder
-from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist, ValidationError
+from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist, ValidationError, PermissionDenied
+from django.http import Http404
 
 from apps.ai.services.action_contracts import AIActionRequest
 from apps.ai.services.action_gateway import AIActionGateway
@@ -44,7 +46,7 @@ def module_enabled(resource):
     path = EnhancedIntentService.BUSINESS_HANDOFF_CONFIG.get(resource, {}).get('list_url')
     if not path:
         permission = query_service.permission_mapping.get(resource, '')
-        app = permission.split('.')[0]
+        app = permission.split('.')[0] if permission else resource.split('_', 1)[0]
         path = '/system/' if resource.startswith(('asset', 'vehicle', 'seal', 'document_category', 'meeting_room', 'meeting_reservation')) else f'/{app}/'
     module = get_module_from_request(SimpleNamespace(path=path)) if path else None
     return module is None or module.is_active
@@ -54,8 +56,10 @@ class ProjectMCPRuntime:
     def capabilities(self, user):
         if not active_user(user):
             return []
+        from apps.ai.services.native_mcp import native_mcp_registry
+
         gateway = AIActionGateway()
-        result = []
+        result = native_mcp_registry.public_capabilities(user)
         for item in project_mcp_service.get_capability_catalog():
             resource = item['resource']
             if resource in {'finance', 'expense', 'income', 'production'}:
@@ -100,8 +104,8 @@ class ProjectMCPRuntime:
         if not active_user(user):
             return []
         capabilities = self.capabilities(user)
-        readable = sorted({item['resource'] for item in capabilities if item['intent_mode'] == 'query'})
-        writable = sorted({item['resource'] for item in capabilities if item['intent_mode'] == 'write'})
+        readable = sorted({item['resource'] for item in capabilities if item['intent_mode'] == 'query' and not item['resource'].startswith('native:')})
+        writable = sorted({item['resource'] for item in capabilities if item['intent_mode'] == 'write' and not item['resource'].startswith('native:')})
         definitions = [
             ('project_capabilities', '查看当前用户可用的业务能力、模块、操作和字段契约，支持关键词检索和分页。', {
                 'query': {'type': 'string', 'maxLength': 100}, 'offset': {'type': 'integer', 'minimum': 0},
@@ -128,10 +132,16 @@ class ProjectMCPRuntime:
             ('ui_action', '执行用户明确请求的安全界面操作。页面总结应直接基于当前页面内容回答。', {
                 'action': {'type': 'string', 'enum': ['ui_refresh', 'ui_back', 'ui_open_assistant', 'ui_theme_dark', 'ui_theme_light']},
             }, ['action']),
+            ('native_operation_schema', '查看已接入原生业务操作的字段和权限契约。', {
+                'operation_name': {'type': 'string', 'enum': sorted({item['resource'].removeprefix('native:') for item in capabilities if item['resource'].startswith('native:')})},
+            }, ['operation_name']),
+            ('native_operation', '读取业务数据，或为新增、编辑和业务流转生成待确认预览；确认后调用原生接口。', {
+                'operation_name': {'type': 'string', 'enum': sorted({item['resource'].removeprefix('native:') for item in capabilities if item['resource'].startswith('native:')})}, 'arguments': {'type': 'object'},
+            }, ['operation_name', 'arguments']),
         ]
         return [{'name': name, 'description': description,
                  'inputSchema': {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False},
-                 'annotations': {'readOnlyHint': name not in {'business_prepare', 'ui_action'},
+                 'annotations': {'readOnlyHint': name not in {'business_prepare', 'ui_action', 'native_operation'},
                                  'destructiveHint': False, 'openWorldHint': False}}
                 for name, description, properties, required in definitions]
 
@@ -155,6 +165,16 @@ class ProjectMCPRuntime:
         if name == 'ui_action':
             return {'success': True, 'intent_type': 'UI_ACTION', 'ui_action': arguments['action'],
                     'requires_client_action': True, 'message': '已识别界面操作'}
+        if name.startswith('native_operation'):
+            from apps.ai.services.native_mcp import native_mcp_registry
+
+            operation_name = arguments['operation_name']
+            if name == 'native_operation_schema':
+                return {'success': True, **native_mcp_registry.schema(user, operation_name)}
+            try:
+                return native_mcp_registry.prepare(user, operation_name, arguments['arguments'])
+            except (ObjectDoesNotExist, Http404, PermissionDenied):
+                return {'success': False, 'message': '目标不存在或不在当前用户可操作的数据范围内'}
         resource = arguments['resource']
         if name.startswith('business_query'):
             if not query_service.check_permission(user, resource):
@@ -340,7 +360,7 @@ def validate_input(value, schema):
                 return
             except ValueError:
                 continue
-        raise ValueError('记录 ID 必须是正整数或有效 UUID')
+        raise ValueError('参数不符合允许的格式或类型')
     types = {'object': isinstance(value, dict), 'array': isinstance(value, list), 'string': isinstance(value, str),
              'integer': type(value) is int, 'number': type(value) in (int, float) and math.isfinite(value),
              'boolean': type(value) is bool, 'null': value is None}
@@ -350,6 +370,12 @@ def validate_input(value, schema):
         raise ValueError(f'参数类型必须为 {kinds}')
     if 'enum' in schema and value not in schema['enum']:
         raise ValueError('参数不在允许范围内')
+    if 'const' in schema and value != schema['const']:
+        raise ValueError('参数不符合固定值')
+    if isinstance(value, str) and schema.get('pattern') and not re.search(schema['pattern'], value):
+        raise ValueError('参数格式不符合要求')
+    if type(value) in (int, float) and (('exclusiveMinimum' in schema and value <= schema['exclusiveMinimum']) or ('exclusiveMaximum' in schema and value >= schema['exclusiveMaximum'])):
+        raise ValueError('参数超出允许范围')
     if schema.get('format') == 'uuid' and value is not None:
         try:
             UUID(value)
@@ -383,6 +409,16 @@ def tool_result(payload):
 def locked_record_version(record):
     model = apps.get_model(record['app_label'], record['model_name'])
     values = model._base_manager.select_for_update().values().get(pk=record['object_pk'])
+    for relation in record.get('relations', []):
+        field = model._meta.get_field(relation)
+        if not field.auto_created or not (field.one_to_many or field.one_to_one):
+            raise ValueError('不支持的目标明细关系')
+        values['related.' + relation] = list(field.related_model._base_manager.select_for_update().filter(
+            **{field.field.attname: record['object_pk']}).order_by('pk').values())
+    for field in model._meta.many_to_many:
+        through = field.remote_field.through
+        values['m2m.' + field.name] = list(through._base_manager.select_for_update().filter(
+            **{field.m2m_field_name(): record['object_pk']}).order_by('pk').values())
     encoded = json.dumps(values, sort_keys=True, cls=DjangoJSONEncoder, allow_nan=False)
     return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
 
