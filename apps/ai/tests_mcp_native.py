@@ -61,6 +61,7 @@ class NativeConfirmationTests(TestCase):
     def test_payroll_preview_does_not_create_and_confirm_replays_once(self):
         from apps.ai.services.native_mcp import native_mcp_registry
         from apps.ai.services.operation_service import operation_service
+        from apps.ai.models_operation import AIOperationChangeSet
         from apps.payroll.models import PayrollPeriod
         payload = native_mcp_registry.prepare(self.user, 'payroll.period_create', {'data': {'year': 2027, 'month': 2}})
         self.assertFalse(PayrollPeriod.objects.exists())
@@ -68,7 +69,12 @@ class NativeConfirmationTests(TestCase):
         self.assertIsNotNone(operation)
         result = operation_service.confirm_operation(operation.id, operation.confirmation_token, self.user)
         self.assertTrue(result['success'], result)
-        self.assertTrue(PayrollPeriod.objects.filter(year=2027, month=2).exists())
+        period = PayrollPeriod.objects.get(year=2027, month=2)
+        self.assertTrue(period)
+        self.assertEqual(
+            list(AIOperationChangeSet.objects.filter(operation=operation).values_list('object_pk', flat=True)),
+            [str(period.pk)],
+        )
         self.assertFalse(operation_service.confirm_operation(operation.id, operation.confirmation_token, self.user)['success'])
 
     def test_native_permission_failure_never_calls_the_view(self):
@@ -112,3 +118,13 @@ class NativeConfirmationTests(TestCase):
         hidden = Customer.objects.create(name='MCP隐藏客户', belong_uid=self.user.pk, delete_time=0)
         denied = native_mcp_registry.execute(viewer, 'customer.detail', {'path': {'pk': hidden.pk}})
         self.assertFalse(denied['success'])
+
+    def test_dynamic_batch_inventory_refresh_is_not_public(self):
+        from apps.ai.services.native_inventory import UNSUPPORTED_OPERATIONS
+        from apps.ai.services.native_mcp import native_mcp_registry
+
+        self.assertIn('inventory.alert.refresh_expiring', UNSUPPORTED_OPERATIONS)
+        self.assertNotIn(
+            'inventory.alert.refresh_expiring',
+            {item['resource'].removeprefix('native:') for item in native_mcp_registry.public_capabilities(self.user)},
+        )
