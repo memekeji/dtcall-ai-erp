@@ -109,6 +109,9 @@ class PermissionMiddleware:
 
             permission_required = getattr(
                 view_func, 'permission_required', None)
+            if permission_required is None:
+                permission_required = getattr(
+                    getattr(view_func, 'view_class', None), 'permission_required', None)
 
             if permission_required:
                 if isinstance(permission_required, str):

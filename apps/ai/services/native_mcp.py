@@ -164,8 +164,8 @@ class NativeMCPRegistry:
                                "object_pk": "NEW", "change_type": "create",
                                "before_snapshot": {}, "after_snapshot": data,
                                "changed_fields": list(data)})
-        if target and not change_set:
-            raise ValueError('必须指定真实目标记录')
+        if not change_set:
+            raise ValueError('该操作缺少可确认的目标记录')
         if self._value(item, 'form_class'):
             form_instance = item['form_instance'](user, arguments) if item.get('form_instance') else target_instance
             self._validate_form(user, item, arguments, form_instance)
@@ -201,79 +201,34 @@ class NativeMCPRegistry:
         self._check(user, item)
         arguments = arguments or {}
         self._validate(arguments, self._input_schema(item))
-        if item.get('form_class'):
-            instance = None
-            if item.get('form_instance'):
-                instance = item['form_instance'](user, arguments)
-            elif item.get('target') or item.get('target_model'):
-                target = item.get('target')
-                if target:
-                    app_label, model_name, key = target
-                else:
-                    app_label, model_name = item['target_model'].split('.')
-                    key = item['target_key'].split('.')[-1]
+        with transaction.atomic():
+            return self._execute(user, item, arguments)
+
+    def _execute(self, user, item, arguments):
+        request, match = self._request(user, item, arguments)
+        self._check_native_middleware(request, match.func)
+        read = self._is_read(item)
+        instance, model, target_id, target_snapshot_before = None, None, None, None
+        if not read:
+            target = item.get('target')
+            if not target and item.get('target_model') and item.get('target_key'):
+                app_label, model_name = item['target_model'].split('.', 1)
+                target = (app_label, model_name, item['target_key'].split('.')[-1])
+            if target:
+                app_label, model_name, key = target
                 target_id = (arguments.get('path') or {}).get(key) or (arguments.get('data') or {}).get(key)
                 model = apps.get_model(app_label, model_name)
                 queryset = item['queryset'](user) if item.get('queryset') else model._base_manager.all()
-                instance = queryset.get(pk=target_id)
-            arguments = self._validate_form(user, item, arguments, instance)
-        request, match = self._request(user, item, arguments)
-        self._check_native_middleware(request, match.func)
-        target_snapshot_before = None
-        if item.get('target_model') and item.get('target_key'):
-            app_label, model_name = item['target_model'].split('.', 1)
-            target_key = item['target_key'].split('.')[-1]
-            target_id = (arguments.get('path') or {}).get(target_key)
-            if target_id is not None:
-                target_snapshot_before = apps.get_model(app_label, model_name)._base_manager.values().filter(pk=target_id).first()
-        if self._is_read(item):
-            response = match.func(request, *match.args, **match.kwargs)
-        else:
-            with transaction.atomic():
-                if item.get('form_class'):
-                    target = item.get('target')
-                    if target:
-                        app_label, model_name, key = target
-                        target_id = (arguments.get('path') or {}).get(key)
-                        model = apps.get_model(app_label, model_name)
-                        queryset = item['queryset'](user) if item.get('queryset') else model._base_manager.all()
-                        instance = queryset.select_for_update().get(pk=target_id)
-                    arguments = self._validate_form(user, item, arguments, instance, return_merged=True)
-                    request, match = self._request(user, item, arguments)
-                    self._check_native_middleware(request, match.func)
-                response = match.func(request, *match.args, **match.kwargs)
-        target = item.get('target')
-        target_model = item.get('target_model')
-        if not target and target_model:
-            app_label, model_name = target_model.split('.', 1)
-            target_key = item.get('target_key')
-            if not target_key or target_key == 'id':
-                target_key = next(iter(item.get('path_keys', ())), None)
-            key = target_key.split('.')[-1] if target_key else None
-            target_id = ((arguments.get('path') or {}).get(key) if key else None) or (arguments.get('data') or {}).get(key) if key else None
-            if target_id is None and item.get('result_id'):
-                try:
-                    payload = json.loads(response.content.decode('utf-8'))
-                    for part in item['result_id'].split('.'):
-                        payload = payload[part]
-                    target_id = payload
-                except (AttributeError, ValueError, KeyError, TypeError):
-                    target_id = None
-            if target_id is not None:
-                model = apps.get_model(app_label, model_name)
-                target = (app_label, model_name, key)
-                snapshot = model._base_manager.values().filter(pk=target_id).first()
-                if snapshot is None and target_snapshot_before is None:
-                    transaction.set_rollback(True)
-                    return {"success": False, "message": "原生接口已成功但目标审计记录不存在，操作已回滚"}
-                changed_fields = list((arguments.get('data') or {}).keys()) or list((snapshot or target_snapshot_before or {}).keys())
-                change_type = 'delete' if item.get('method') == 'DELETE' else ('update' if target_snapshot_before else 'create')
-                before = ({name: (target_snapshot_before or {}).get(name) for name in changed_fields}
-                          if change_type != 'create' else {name: None for name in changed_fields})
-                change_set = [{"app_label": app_label, "model_name": model_name,
-                               "object_pk": str(target_id), "change_type": change_type,
-                               "before_snapshot": before, "after_snapshot": {} if change_type == 'delete' else {name: snapshot.get(name) for name in changed_fields},
-                               "changed_fields": changed_fields}]
+                if app_label == 'spider' and not user.is_superuser and not user.has_perm('spider.change_acquisitiontask'):
+                    queryset = queryset.filter(created_by=user)
+                instance = queryset.select_for_update().get(pk=target_id)
+                target_snapshot_before = model._base_manager.values().get(pk=instance.pk)
+            if item.get('form_class'):
+                form_instance = item['form_instance'](user, arguments) if item.get('form_instance') else instance
+                arguments = self._validate_form(user, item, arguments, form_instance, return_merged=True)
+                request, match = self._request(user, item, arguments)
+                self._check_native_middleware(request, match.func)
+        response = match.func(request, *match.args, **match.kwargs)
         read_context = self._value(item, 'read_context')
         if self._is_read(item) and read_context and response.status_code == 200 and hasattr(response, 'context_data'):
             data = response.context_data[read_context['key']]
@@ -288,15 +243,51 @@ class NativeMCPRegistry:
             return {'success': True, 'data': result, 'count': paginator.count if paginator else None,
                     'has_next': bool(response.context_data.get('page_obj') and response.context_data['page_obj'].has_next())}
         if not isinstance(response, JsonResponse) and not getattr(response, "headers", {}).get("Content-Type", "").startswith("application/json"):
+            if not read:
+                transaction.set_rollback(True)
             return {"success": False, "message": "该原生接口未返回可供助手读取的 JSON 数据"}
         try:
             payload = json.loads(response.content.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError('原生接口响应必须是对象')
         except (AttributeError, ValueError):
+            if not read:
+                transaction.set_rollback(True)
             return {'success': False, 'message': '原生接口响应格式无效'}
         success = response.status_code < 400 and payload.get('success') is not False and payload.get("code", 0) in (0, 200)
         result = {"success": success, "data": payload, "message": payload.get('msg', payload.get('message', '操作成功' if success else '业务操作失败')), "status_code": response.status_code}
-        if success and not self._is_read(item) and 'change_set' in locals():
-            result['change_set'] = change_set
+        if not read:
+            if not success:
+                transaction.set_rollback(True)
+                return result
+            if model is None and item.get('target_model'):
+                model = apps.get_model(item['target_model'])
+                try:
+                    target_id = payload
+                    for part in item['result_id'].split('.'):
+                        target_id = target_id[part]
+                    if isinstance(target_id, bool) or not isinstance(target_id, (int, str)) or not target_id:
+                        target_id = None
+                except (KeyError, TypeError):
+                    target_id = None
+            snapshot = model._base_manager.values().filter(pk=target_id).first() if model and target_id else None
+            if not target_id or snapshot is None and target_snapshot_before is None:
+                transaction.set_rollback(True)
+                return {'success': False, 'message': '原生接口未返回有效的目标审计记录，操作已回滚'}
+            # Audit submitted fields and safe lifecycle metadata, never entire file/credential records.
+            fields = list(dict.fromkeys([*(arguments.get('data') or {}), *[
+                key for key in ('id', 'code', 'name', 'title', 'status', 'check_status', 'is_active',
+                                'is_deleted', 'delete_time', 'current_stage', 'stage_result', 'is_starred', 'parent_id')
+                if key in (snapshot or target_snapshot_before or {})
+                and (target_snapshot_before or {}).get(key) != (snapshot or {}).get(key)
+            ]]))
+            result['change_set'] = [{
+                'app_label': model._meta.app_label, 'model_name': model.__name__, 'object_pk': str(target_id),
+                'change_type': 'delete' if snapshot is None else ('update' if target_snapshot_before else 'create'),
+                'before_snapshot': {key: (target_snapshot_before or {}).get(key) for key in fields},
+                'after_snapshot': {key: snapshot.get(key) for key in fields} if snapshot is not None else {},
+                'changed_fields': fields,
+            }]
         return result
 
     @staticmethod

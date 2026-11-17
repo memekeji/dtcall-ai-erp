@@ -35,16 +35,17 @@ def register(name, route, permission, *, schema=None, path=None, method='POST', 
         OPERATIONS[name]['target'] = ('hrbp', target, path)
 
 
-for kind, model, form, create_route, edit_route, key in [
-    ('position', 'JobPosition', hr_forms.JobPositionForm, 'position_create', 'position_update', 'pk'),
-    ('exam', 'OnlineExam', hr_forms.OnlineExamForm, 'exam_create', 'exam_edit', 'exam_id'),
-    ('question_bank', 'QuestionBankGroup', hr_forms.QuestionBankGroupForm, 'question_bank_create', 'question_bank_edit', 'group_id'),
-    ('auto_rule', 'ExamAutoGenerationRule', hr_forms.ExamAutoGenerationRuleForm, 'auto_rule_create', 'auto_rule_edit', 'rule_id'),
+for kind, model, form, create_route, edit_route, key, result_id in [
+    ('position', 'JobPosition', hr_forms.JobPositionForm, 'position_create', 'position_update', 'pk', 'position_id'),
+    ('exam', 'OnlineExam', hr_forms.OnlineExamForm, 'exam_create', 'exam_edit', 'exam_id', 'exam_id'),
+    ('question_bank', 'QuestionBankGroup', hr_forms.QuestionBankGroupForm, 'question_bank_create', 'question_bank_edit', 'group_id', 'group_id'),
+    ('auto_rule', 'ExamAutoGenerationRule', hr_forms.ExamAutoGenerationRuleForm, 'auto_rule_create', 'auto_rule_edit', 'rule_id', 'rule_id'),
 ]:
     for operation, route, target in [('create', create_route, None), ('update', edit_route, model)]:
         register(f'hrbp.{kind}_{operation}', f'hrbp:{route}', f'hrbp.{"add" if operation == "create" else "change"}_{model.lower()}',
                  schema=workflow_form_schema(form, update=operation == 'update'), form_class=form,
                  path=key if target else None, target=target, label=f'{"新增" if operation == "create" else "编辑"}{form._meta.model._meta.verbose_name}')
+    OPERATIONS[f'hrbp.{kind}_create'].update(target_model=f'hrbp.{model}', result_id=result_id)
 
 
 for name, route, model, key, fields, path in [

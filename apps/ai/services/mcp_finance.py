@@ -147,6 +147,8 @@ for _operation in OPERATIONS:
     _operation["form_scope"] = scope_finance_form
     if _operation.get('target'):
         _operation['queryset'] = partial(_target_queryset, model_name=_operation['target'][1])
+    elif _operation.get('form_class') and not _operation['read']:
+        _operation.update(target_model=_operation['form_class']._meta.model._meta.label, result_id='id')
     _operation["name"] = _operation["name"].replace('-', '_')
 
 next(_item for _item in OPERATIONS if _item["name"] == "finance_invoice_request_approve")["schema"]["properties"]["action"]["enum"] = ["approved", "rejected"]

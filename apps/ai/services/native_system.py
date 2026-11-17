@@ -71,6 +71,8 @@ for _resource, _label, _view_prefix, _permission, _owner in [
             _spec.update(target_model=_model._meta.label, target_key='path.pk')
             if _owner:
                 _spec['queryset'] = partial(_scope, _model, _owner)
+        else:
+            _spec.update(target_model=_model._meta.label, result_id='data.id')
         if _resource == 'meeting_reservation':
             _spec['permission'] = 'user.apply_meeting'
         OPERATIONS[f'system.{_resource}.{_action}'] = _spec

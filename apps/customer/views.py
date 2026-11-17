@@ -1812,6 +1812,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
 class CustomerDetailApiView(LoginRequiredMixin, View):
     login_url = '/user/login/'
     redirect_field_name = 'next'
+    permission_required = 'customer.view_customer'
     
     def get(self, request, pk):
         try:

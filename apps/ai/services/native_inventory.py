@@ -158,7 +158,6 @@ OPERATIONS = {
     'inventory.cost_adjustment.create': _post('inventory:api_cost_adjustment_list', 'inventory.add_inventorycostadjustment', {'inventory_id': _ID, 'new_unit_cost': _DECIMAL, 'remark': {'type': 'string'}}, ('inventory_id', 'new_unit_cost'), '提交成本调整', target_model='inventory.InventoryCostAdjustment', result_id='data.id'),
     'inventory.cost_adjustment.approve': _post('inventory:api_cost_adjustment_approve', 'inventory.change_inventorycostadjustment', {}, path=_PATH_PK, label='审批成本调整', target_model='inventory.InventoryCostAdjustment', target_key='path.pk'),
     'inventory.accounting_profile.get': _read('inventory:api_accounting_profile', 'inventory.view_inventoryaccountingprofile', label='库存会计配置'),
-    'inventory.accounting_profile.update': _post('inventory:api_accounting_profile', 'inventory.change_inventoryaccountingprofile', {'inventory_account_id': _ID, 'purchase_clearing_account_id': _ID, 'cost_of_sales_account_id': _ID, 'cost_variance_account_id': _ID, 'is_active': {'type': 'boolean'}}, ('inventory_account_id', 'purchase_clearing_account_id', 'cost_of_sales_account_id', 'cost_variance_account_id'), '更新库存会计配置', target_model='inventory.InventoryAccountingProfile'),
     'inventory.report.summary': _read('inventory:api_report_summary', 'inventory.view_inventory', {'warehouse_id': _ID, 'category_id': _ID}, '库存汇总报表'),
     'inventory.report.transaction': _read('inventory:api_report_transaction', 'inventory.view_stocktransaction', {'start_date': {'type': 'string'}, 'end_date': {'type': 'string'}, 'transaction_type': {'type': 'string'}}, '库存变动报表'),
     'inventory.report.valuation': _read('inventory:api_report_valuation', 'inventory.view_inventory', {'warehouse_id': _ID}, '库存估值报表'),
@@ -172,6 +171,11 @@ OPERATIONS = {
 
 # File transfer needs an attachment transport before these routes can be exposed.
 UNSUPPORTED_OPERATIONS = {
+    'inventory.accounting_profile.update': {
+        'route': 'inventory:api_accounting_profile',
+        'method': 'POST',
+        'reason': '原生接口动态选择首条配置或新建，未返回目标 ID，无法固定确认目标及校验并发变更',
+    },
     'inventory.alert.refresh_expiring': {
         'route': 'inventory:api_alert_refresh_expiring',
         'method': 'POST',
