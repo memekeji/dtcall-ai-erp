@@ -83,3 +83,23 @@ class NativeConfirmationTests(TestCase):
         account.refresh_from_db()
         self.assertEqual(account.name, 'Edited')
         self.assertEqual(account.opening_balance, Decimal('123.45'))
+
+    def test_customer_detail_uses_crm_visibility_scope(self):
+        from apps.ai.services.native_mcp import native_mcp_registry
+        from apps.customer.models import Customer
+        from django.contrib.auth.models import Permission
+
+        viewer = get_user_model().objects.create_user(username='native-customer-viewer', password='test')
+        viewer.user_permissions.add(Permission.objects.get(
+            content_type__app_label='customer', codename='view_customer'))
+        customer = Customer.objects.create(name='MCP客户', belong_uid=viewer.pk, delete_time=0)
+        result = native_mcp_registry.execute(
+            viewer, 'customer.detail', {'path': {'pk': customer.pk}}
+        )
+
+        self.assertTrue(result['success'], result)
+        self.assertEqual(result['data']['id'], customer.pk)
+
+        hidden = Customer.objects.create(name='MCP隐藏客户', belong_uid=self.user.pk, delete_time=0)
+        denied = native_mcp_registry.execute(viewer, 'customer.detail', {'path': {'pk': hidden.pk}})
+        self.assertFalse(denied['success'])

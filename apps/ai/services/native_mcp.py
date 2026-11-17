@@ -80,6 +80,8 @@ class NativeMCPRegistry:
                                 for name, reason in collaboration_unsupported.items()})
         from apps.ai.services.native_system import OPERATIONS as system_operations
         self.operations.update({name: {"name": name, **item} for name, item in system_operations.items()})
+        from apps.ai.services.native_customer import OPERATIONS as customer_operations
+        self.operations.update({name: {"name": name, **item} for name, item in customer_operations.items()})
 
     def get(self, name: str):
         try:
