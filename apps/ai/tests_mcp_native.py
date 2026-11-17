@@ -102,6 +102,32 @@ class NativeContractTests(SimpleTestCase):
                     checked += 1
         self.assertGreater(checked, 100)
 
+    def test_task_and_approval_gap_routes_are_explicitly_catalogued(self):
+        from django.urls import resolve, reverse
+
+        expected = {
+            'task.list': ('task:task_datalist', 'project.view_task', False),
+            'task.create': ('task:task_add', 'project.add_task', True),
+            'task.update': ('task:task_edit', 'project.change_task', True),
+            'task.workhour.list': ('task:workhour_datalist', 'project.view_workhour', False),
+            'task.workhour.stats': ('task:workhour_stats', 'project.view_workhour', False),
+            'approval.my_list': ('approval:my_approval_list', 'approval.view_approval', False),
+            'approval.pending_list': ('approval:get_pending_approvals', 'approval.view_approval', False),
+            'approval.available_flows': ('approval:get_available_flows', 'approval.view_approvalflow', False),
+            'approval.action': ('approval:approval_action', 'approval.change_approvalrecord', True),
+        }
+        for name, (route, permission, write) in expected.items():
+            with self.subTest(operation=name):
+                item = self.registry.get(name)
+                self.assertEqual(item['route'], route)
+                self.assertEqual(item['permission'], permission)
+                self.assertEqual(item['method'] != 'GET', write)
+                kwargs = {key: 1 for key in item.get('path_schema', {}).get('properties', {})}
+                self.assertEqual(resolve(reverse(route, kwargs=kwargs)).view_name, route)
+        for name in ('task.update', 'task.delete', 'task.workhour.update',
+                     'task.workhour.delete', 'approval.action'):
+            self.assertIn('target', self.registry.get(name))
+
 
 class NativeConfirmationTests(TestCase):
     def setUp(self):

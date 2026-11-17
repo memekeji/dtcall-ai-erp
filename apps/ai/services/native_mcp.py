@@ -84,6 +84,8 @@ class NativeMCPRegistry:
         self.operations.update({name: {"name": name, **item} for name, item in system_operations.items()})
         from apps.ai.services.native_customer import OPERATIONS as customer_operations
         self.operations.update({name: {"name": name, **item} for name, item in customer_operations.items()})
+        from apps.ai.services.native_task_approval import OPERATIONS as task_approval_operations
+        self.operations.update({name: {"name": name, **item} for name, item in task_approval_operations.items()})
 
     def get(self, name: str):
         try:
