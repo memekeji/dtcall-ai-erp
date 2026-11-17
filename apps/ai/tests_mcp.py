@@ -226,6 +226,27 @@ class MCPAssistantTests(SimpleTestCase):
 
         self.assertNotIn('Authorization', request.call_args.kwargs['headers'])
 
+    def test_local_ollama_config_validation_does_not_require_api_key(self):
+        from apps.ai.models import AIModelConfig
+        from apps.ai.utils.ai_config_manager import AIConfigManager, validate_model_config
+
+        config = AIModelConfig(
+            name='本机 Ollama',
+            api_base='http://127.0.0.1:11434/v1',
+            api_key='',
+            model_names=['qwen3:8b'],
+            is_active=True,
+        )
+        with patch('apps.ai.utils.ai_client.AIClient') as client_class:
+            client_class.return_value.chat_completion.return_value = '连接正常'
+            result = validate_model_config(config)
+
+        self.assertTrue(result['success'], result)
+
+        manager = AIConfigManager()
+        manager.get_config = lambda config_id: config.to_runtime_config()
+        self.assertTrue(manager.validate_config(config.pk)['valid'])
+
     def test_model_absence_does_not_guess_business_intent(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
 

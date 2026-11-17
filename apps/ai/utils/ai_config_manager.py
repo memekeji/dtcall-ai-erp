@@ -95,7 +95,7 @@ class AIConfigManager:
             return {'valid': False, 'error': '配置不存在'}
 
         errors = []
-        if not config.get('api_key'):
+        if not config.get('api_key') and config.get('provider') not in {'ollama', 'local'}:
             errors.append('API密钥未配置')
         if not config.get('base_url') and not config.get('api_base'):
             errors.append('API接口地址未配置')
@@ -235,7 +235,7 @@ def validate_model_config(model_config):
     errors = []
     if not model_config.name:
         errors.append('配置名称不能为空')
-    if not model_config.api_key:
+    if not model_config.api_key and model_config.provider not in {'ollama', 'local'}:
         errors.append('API密钥不能为空')
     if not model_config.api_base:
         errors.append('API接口地址不能为空')
