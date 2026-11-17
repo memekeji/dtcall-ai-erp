@@ -2,6 +2,7 @@ import json
 import requests
 import time
 import logging
+from urllib.parse import urlparse
 from apps.ai.models import AIModelConfig
 
 logger = logging.getLogger(__name__)
@@ -299,8 +300,10 @@ class OpenAIClient(BaseAIClient):
         return self._join_url(path, "https://api.openai.com/v1")
 
     def tool_completion(self, messages, tools):
-        if not self.api_key or not self.model_config.get('chat'):
-            raise AIClientError('AI 模型或密钥未配置')
+        if not self.model_config.get('chat'):
+            raise AIClientError('AI 模型未配置')
+        if not self.api_key and not self._is_local_endpoint():
+            raise AIClientError('AI 密钥未配置')
         response = self._make_request(
             'POST', self._rest_url('/chat/completions'),
             headers=self._request_headers(), json={
@@ -318,14 +321,16 @@ class OpenAIClient(BaseAIClient):
             raise AIClientError('AI 未返回有效回复或工具调用')
         return message
 
+    def _is_local_endpoint(self):
+        """本机 OpenAI 兼容服务（例如 Ollama）不需要 API 密钥。"""
+        hostname = (urlparse(self.base_url or '').hostname or '').lower()
+        return hostname in {'localhost', '127.0.0.1', '::1'}
+
     def _rest_chat_completion(self, messages, **kwargs):
-        if not self.api_key:
+        if not self.api_key and not self._is_local_endpoint():
             raise AIClientError("OpenAI API Key 未配置")
         url = self._rest_url("/chat/completions")
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = self._request_headers()
         data = {
             "model": self.model_config.get("chat", "gpt-3.5-turbo"),
             "messages": messages,
@@ -343,14 +348,11 @@ class OpenAIClient(BaseAIClient):
             self._raise_safe_error("OpenAI REST 调用失败", e)
 
     def _rest_responses_completion(self, messages, params=None, **kwargs):
-        if not self.api_key:
+        if not self.api_key and not self._is_local_endpoint():
             raise AIClientError("OpenAI API Key 未配置")
         params = params or {}
         url = self._rest_url("/responses")
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = self._request_headers()
         data = {
             "model": params.get("model") or kwargs.get("model") or self.model_config.get("chat", "gpt-3.5-turbo"),
             "input": messages,
@@ -532,13 +534,10 @@ class OpenAIClient(BaseAIClient):
         return ''
 
     def _rest_chat_completion_stream(self, messages, **kwargs):
-        if not self.api_key:
+        if not self.api_key and not self._is_local_endpoint():
             raise AIClientError("OpenAI API Key 未配置")
         url = self._rest_url("/chat/completions")
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = self._request_headers()
         data = {
             "model": kwargs.get("model", self.model_config.get("chat", "gpt-3.5-turbo")),
             "messages": messages,

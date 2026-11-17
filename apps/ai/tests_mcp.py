@@ -180,6 +180,52 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual(request.call_args.kwargs['json']['model'], 'selected-model')
         self.assertFalse(request.call_args.kwargs['json']['parallel_tool_calls'])
 
+    def test_tool_request_supports_local_ollama_without_api_key(self):
+        from apps.ai.models import AIModelConfig
+        from apps.ai.utils.ai_client import AIClient
+
+        config = AIModelConfig(
+            name='本机 Ollama',
+            api_base='http://127.0.0.1:11434/v1',
+            api_key='',
+            model_names=['qwen3:8b'],
+        )
+        client = AIClient.from_config(config.to_runtime_config())
+        response = SimpleNamespace(json=lambda: {
+            'choices': [{'finish_reason': 'tool_calls', 'message': {
+                'tool_calls': [{'id': 'call-1', 'type': 'function', 'function': {
+                    'name': 'project_capabilities', 'arguments': '{}',
+                }}],
+            }}],
+        })
+        with patch.object(client, '_make_request', return_value=response) as request:
+            result = client.tool_completion([{'role': 'user', 'content': '有哪些功能'}], [])
+
+        self.assertEqual(result['tool_calls'][0]['function']['name'], 'project_capabilities')
+        self.assertNotIn('Authorization', request.call_args.kwargs['headers'])
+
+    def test_chat_request_supports_local_ollama_without_api_key(self):
+        from apps.ai.models import AIModelConfig
+        from apps.ai.utils.ai_client import AIClient
+
+        config = AIModelConfig(
+            name='本机 Ollama',
+            api_base='http://localhost:11434/v1',
+            api_key='',
+            model_names=['qwen3:8b'],
+        )
+        client = AIClient.from_config(config.to_runtime_config())
+        response = SimpleNamespace(json=lambda: {
+            'choices': [{'message': {'content': '可以使用本机模型'}}],
+        })
+        with patch.object(client, '_make_request', return_value=response) as request:
+            self.assertEqual(
+                client.chat_completion([{'role': 'user', 'content': '测试'}]),
+                '可以使用本机模型',
+            )
+
+        self.assertNotIn('Authorization', request.call_args.kwargs['headers'])
+
     def test_model_absence_does_not_guess_business_intent(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
 
