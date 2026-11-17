@@ -86,6 +86,22 @@ class NativeMCPRegistry:
         self.operations.update({name: {"name": name, **item} for name, item in customer_operations.items()})
         from apps.ai.services.native_task_approval import OPERATIONS as task_approval_operations
         self.operations.update({name: {"name": name, **item} for name, item in task_approval_operations.items()})
+        from apps.ai.services.native_contract import OPERATIONS as contract_operations
+        self.operations.update({name: {"name": name, **item} for name, item in contract_operations.items()})
+        from apps.ai.services.native_crm import OPERATIONS as crm_operations, UNSUPPORTED_OPERATIONS as crm_unsupported
+        self.operations.update({name: {"name": name, **item} for name, item in crm_operations.items()})
+        self.operations.update({name: {"name": name, "label": name, "unsupported": reason}
+                                for name, reason in crm_unsupported.items()})
+        from apps.ai.services.native_production import OPERATIONS as production_operations, UNSUPPORTED_OPERATIONS as production_unsupported
+        self.operations.update({name: {"name": name, **item} for name, item in production_operations.items()})
+        self.operations.update({name: {"name": name, "label": name,
+                                       "unsupported": item.get('reason', item), **item}
+                                for name, item in production_unsupported.items()})
+        from apps.ai.services.native_message import OPERATIONS as message_operations
+        self.operations.update({name: {"name": name, **item} for name, item in message_operations.items()
+                                if name.split('.', 1)[0] == 'message'})
+        from apps.ai.services.native_marketing import OPERATIONS as marketing_operations
+        self.operations.update({name: {"name": name, **item} for name, item in marketing_operations.items()})
 
     def get(self, name: str):
         try:
@@ -127,7 +143,7 @@ class NativeMCPRegistry:
         self._check(user, item)
         self._validate(arguments, self._input_schema(item))
         request, match = self._request(user, item, arguments)
-        self._check_native_middleware(request, match.func)
+        self._check_native_middleware(request, match.func, self._value(item, 'permission'))
         if self._is_read(item):
             return self.execute(user, item, arguments)
         change_set = []
@@ -208,7 +224,7 @@ class NativeMCPRegistry:
 
     def _execute(self, user, item, arguments):
         request, match = self._request(user, item, arguments)
-        self._check_native_middleware(request, match.func)
+        self._check_native_middleware(request, match.func, self._value(item, 'permission'))
         read = self._is_read(item)
         instance, model, target_id, target_snapshot_before = None, None, None, None
         if not read:
@@ -229,7 +245,7 @@ class NativeMCPRegistry:
                 form_instance = item['form_instance'](user, arguments) if item.get('form_instance') else instance
                 arguments = self._validate_form(user, item, arguments, form_instance, return_merged=True)
                 request, match = self._request(user, item, arguments)
-                self._check_native_middleware(request, match.func)
+                self._check_native_middleware(request, match.func, self._value(item, 'permission'))
         response = match.func(request, *match.args, **match.kwargs)
         read_context = self._value(item, 'read_context')
         if self._is_read(item) and read_context and response.status_code == 200 and hasattr(response, 'context_data'):
@@ -244,6 +260,9 @@ class NativeMCPRegistry:
             paginator = response.context_data.get('paginator')
             return {'success': True, 'data': result, 'count': paginator.count if paginator else None,
                     'has_next': bool(response.context_data.get('page_obj') and response.context_data['page_obj'].has_next())}
+        from rest_framework.response import Response as DRFResponse
+        if isinstance(response, DRFResponse):
+            response.render()
         if not isinstance(response, JsonResponse) and not getattr(response, "headers", {}).get("Content-Type", "").startswith("application/json"):
             if not read:
                 transaction.set_rollback(True)
@@ -279,7 +298,8 @@ class NativeMCPRegistry:
             # Audit submitted fields and safe lifecycle metadata, never entire file/credential records.
             fields = list(dict.fromkeys([*(arguments.get('data') or {}), *[
                 key for key in ('id', 'code', 'name', 'title', 'status', 'check_status', 'is_active',
-                                'is_deleted', 'delete_time', 'current_stage', 'stage_result', 'is_starred', 'parent_id')
+                                'is_deleted', 'delete_time', 'current_stage', 'stage_result', 'is_starred', 'parent_id',
+                                'version_no', 'approval_status', 'accepted_at', 'submitted_at', 'approved_at')
                 if key in (snapshot or target_snapshot_before or {})
                 and (target_snapshot_before or {}).get(key) != (snapshot or {}).get(key)
             ]]))
@@ -391,13 +411,23 @@ class NativeMCPRegistry:
             raise PermissionError("当前用户不可用或业务模块已停用")
 
     @staticmethod
-    def _check_native_middleware(request, view_func):
+    def _check_native_middleware(request, view_func, required_permission=None):
         from apps.system.middleware.permission_middleware import PermissionMiddleware
         from apps.system.middleware.data_permission_middleware import DataPermissionMiddleware
         from apps.system.decorators.module_check import get_module_from_request
 
         path = request.path
-        if not PermissionMiddleware(lambda req: None)._has_permission(request, path):
+        permission_middleware = PermissionMiddleware(lambda req: None)
+        if required_permission:
+            # The explicit MCP permission is the route permission for native
+            # calls; legacy menu path inference is only supplementary when the
+            # view itself declares a stricter permission.
+            if not permission_middleware._check_permission(request, required_permission):
+                raise PermissionError("原生接口权限校验未通过")
+            declared = getattr(view_func, 'permission_required', None)
+            if declared and not permission_middleware._has_permission(request, path):
+                raise PermissionError("原生接口显式权限校验未通过")
+        elif not permission_middleware._has_permission(request, path):
             raise PermissionError("原生接口权限校验未通过")
         module_info = get_module_from_request(request)
         if module_info is not None and not module_info.is_active:

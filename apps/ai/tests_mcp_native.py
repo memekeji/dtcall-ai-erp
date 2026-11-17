@@ -13,6 +13,8 @@ class NativeContractTests(SimpleTestCase):
         self.registry = NativeMCPRegistry()
         self.user = SimpleNamespace(is_authenticated=True, is_active=True, status=1,
                                     is_superuser=False, has_perm=lambda code: True)
+        from apps.ai.services.mcp_runtime import module_enabled
+        self.original_module_enabled = module_enabled
         self.patch = patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True)
         self.patch.start()
         self.addCleanup(self.patch.stop)
@@ -128,6 +130,154 @@ class NativeContractTests(SimpleTestCase):
                      'task.workhour.delete', 'approval.action'):
             self.assertIn('target', self.registry.get(name))
 
+    def test_contract_json_gap_routes_are_explicitly_catalogued(self):
+        from django.urls import resolve, reverse
+
+        expected = {
+            'contract.product.list': ('contract:product_datalist', 'contract.view_product'),
+            'contract.service.list': ('contract:contract_services_datalist', 'contract.view_service'),
+            'contract.category.list': ('contract:contract_category_datalist', 'contract.view_contract_category'),
+            'contract.category.children': ('contract:contract_category_children', 'contract.view_contract_category'),
+            'contract.category.children_by_parent': ('contract:contract_category_children_by_parent', 'contract.view_contract_category'),
+            'contract.product_category.list': ('contract:product_category_datalist', 'contract.view_product'),
+            'contract.service_category.list': ('contract:service_category_datalist', 'contract.view_service'),
+            'contract.supplier.list': ('contract:supplier_datalist', 'contract.view_supplier'),
+            'contract.purchase_category.list': ('contract:purchase_category_datalist', 'contract.view_purchase_category'),
+            'contract.purchase_item.list': ('contract:purchase_item_datalist', 'contract.view_purchase_item'),
+            'contract.sales.list': ('contract:contract_sales_datalist', 'contract.view_contract'),
+            'contract.purchase.list': ('contract:contract_purchase_datalist', 'contract.view_contract'),
+            'contract.archive.list': ('contract:contract_archive_datalist', 'contract.view_contract_archive'),
+            'contract.terminate.list': ('contract:contract_terminate_datalist', 'contract.view_contract'),
+            'contract.cancel.list': ('contract:contract_cancel_datalist', 'contract.view_contract'),
+        }
+        for name, (route, permission) in expected.items():
+            with self.subTest(operation=name):
+                item = self.registry.get(name)
+                self.assertEqual(item['route'], route)
+                self.assertEqual(item['permission'], permission)
+                kwargs = {key: 1 for key in item.get('path_schema', {}).get('properties', {})}
+                self.assertEqual(resolve(reverse(route, kwargs=kwargs)).view_name, route)
+
+    def test_crm_json_gap_routes_are_explicitly_catalogued(self):
+        from django.urls import resolve, reverse
+
+        expected = {
+            'crm.lead.list': ('customer:crm_lead_list_data', 'user.view_customer', False),
+            'crm.lead.create': ('customer:crm_lead_create', 'user.add_customer', True),
+            'crm.lead.update': ('customer:crm_lead_edit', 'user.change_customer', True),
+            'crm.lead.convert': ('customer:crm_lead_convert', 'user.change_customer', True),
+            'crm.opportunity.list': ('customer:crm_opportunity_list_data', 'user.view_customer', False),
+            'crm.opportunity.stage_move': ('customer:crm_opportunity_stage_move', 'user.change_customer', True),
+            'crm.activity.create': ('customer:crm_activity_create', 'user.add_follow_record', True),
+            'crm.task.create': ('customer:crm_task_create', 'user.add_follow_record', True),
+            'crm.task.complete': ('customer:crm_task_complete', 'user.change_follow_record', True),
+            'crm.quote.create': ('customer:crm_quote_create', 'user.add_customer_order', True),
+            'crm.quote.add_line': ('customer:crm_quote_add_line', 'user.change_customer_order', True),
+            'crm.campaign.create': ('customer:crm_campaign_create', 'user.add_customer', True),
+            'crm.quote.submit': ('customer:crm_quote_submit', 'user.change_customer_order', True),
+            'crm.quote.approve': ('customer:crm_quote_approve', 'user.change_customer_order', True),
+            'crm.quote.reject': ('customer:crm_quote_reject', 'user.change_customer_order', True),
+            'crm.quote.accept': ('customer:crm_quote_accept', 'user.change_customer_order', True),
+            'crm.quote.revise': ('customer:crm_quote_revise', 'user.change_customer_order', True),
+        }
+        for name, (route, permission, write) in expected.items():
+            with self.subTest(operation=name):
+                item = self.registry.get(name)
+                self.assertEqual(item['route'], route)
+                self.assertEqual(item['permission'], permission)
+                self.assertEqual(item['method'] != 'GET', write)
+                kwargs = {key: 1 for key in item.get('path_schema', {}).get('properties', {})}
+                self.assertEqual(resolve(reverse(route, kwargs=kwargs)).view_name, route)
+
+    def test_native_middleware_accepts_explicit_catalogue_permission_for_crm_data_route(self):
+        item = self.registry.get('crm.lead.list')
+        request, match = self.registry._request(self.user, item, {})
+        request.user = SimpleNamespace(
+            is_authenticated=True, is_superuser=False,
+            has_perm=lambda code: code == 'user.view_customer',
+        )
+        self.registry._check_native_middleware(request, match.func, item['permission'])
+        request.user.has_perm = lambda code: False
+        with self.assertRaises(PermissionError):
+            self.registry._check_native_middleware(request, match.func, item['permission'])
+
+    def test_crm_module_check_uses_customer_module_path(self):
+        seen = []
+
+        def module_for_request(request):
+            seen.append(request.path)
+            return SimpleNamespace(is_active=True)
+
+        self.patch.stop()
+        try:
+            with patch('apps.system.decorators.module_check.get_module_from_request', side_effect=module_for_request):
+                self.assertTrue(self.original_module_enabled('crm'))
+        finally:
+            self.patch.start()
+        self.assertEqual(seen, ['/customer/'])
+
+    def test_message_and_marketing_json_reads_are_catalogued(self):
+        from django.urls import resolve, reverse
+
+        expected = {
+            'message.list': ('message:message-list', 'message.view_message'),
+            'message.category.list': ('message:message-category-list', 'message.view_message'),
+            'message.stats': ('message:message-stats', 'message.view_message_stats'),
+            'message.unread_count': ('message:unread-count', 'message.view_message'),
+            'message.conversation.list': ('message:conversation-list', 'message.view_conversation_center'),
+            'message.conversation.messages': ('message:conversation-messages', 'message.view_conversation_center'),
+            'marketing.dashboard': ('marketing:dashboard_data', 'marketing.view_marketingcampaign'),
+            'marketing.credentials': ('marketing:credential_list', 'marketing.view_channelcredential'),
+            'marketing.campaigns': ('marketing:campaign_list', 'marketing.view_marketingcampaign'),
+        }
+        for name, (route, permission) in expected.items():
+            with self.subTest(operation=name):
+                item = self.registry.get(name)
+                self.assertEqual(item['route'], route)
+                self.assertEqual(item['permission'], permission)
+                kwargs = {key: 1 for key in item.get('path_schema', {}).get('properties', {})}
+                self.assertEqual(resolve(reverse(route, kwargs=kwargs)).view_name, route)
+                self.assertTrue(item['read'])
+
+    def test_production_json_gap_routes_are_explicitly_catalogued(self):
+        from django.urls import resolve, reverse
+
+        expected = {
+            'production.scheduling.bottleneck': ('production:scheduling_bottleneck_analysis', 'production.view_productionplan'),
+            'production.scheduling.simulation': ('production:scheduling_simulation', 'production.view_productionplan'),
+            'production.gantt.data': ('production:gantt_chart_data', 'production.view_productionplan'),
+            'production.delivery.prediction': ('production:delivery_prediction', 'production.view_productionplan'),
+            'production.delivery.prediction_detail': ('production:delivery_prediction_detail', 'production.view_productionplan'),
+            'production.equipment.status': ('production:equipment_status_api', 'user.view_equipment_monitor'),
+            'production.equipment.history': ('production:equipment_data_history', 'user.view_equipment_monitor'),
+            'production.equipment.oee': ('production:equipment_oee', 'user.view_equipment_monitor'),
+            'production.progress': ('production:production_progress', 'production.view_productionplan'),
+            'production.progress_detail': ('production:production_progress_plan', 'production.view_productionplan'),
+            'production.alert.list': ('production:alert_api', 'user.view_equipment_monitor'),
+            'production.statistics.summary': ('production:statistics_production_summary', 'production.view_productionplan'),
+            'production.statistics.trend': ('production:statistics_production_trend', 'production.view_productionplan'),
+            'production.statistics.quality': ('production:statistics_quality', 'production.view_quality_check'),
+            'production.statistics.equipment': ('production:statistics_equipment_efficiency', 'user.view_equipment_monitor'),
+            'production.statistics.labor': ('production:statistics_labor_efficiency', 'production.view_productiontask'),
+            'production.statistics.cost': ('production:statistics_cost', 'production.view_productionplan'),
+            'production.statistics.delivery': ('production:statistics_on_time_delivery', 'production.view_productionplan'),
+            'production.statistics.report': ('production:statistics_comprehensive_report', 'production.view_productionplan'),
+        }
+        for name, (route, permission) in expected.items():
+            with self.subTest(operation=name):
+                item = self.registry.get(name)
+                self.assertEqual(item['route'], route)
+                self.assertEqual(item['permission'], permission)
+                kwargs = {key: 1 for key in item.get('path_schema', {}).get('properties', {})}
+                self.assertEqual(resolve(reverse(route, kwargs=kwargs)).view_name, route)
+                self.assertTrue(item['read'])
+        from apps.ai.services.native_production import UNSUPPORTED_OPERATIONS
+        self.assertIn('production.scheduling.optimize', UNSUPPORTED_OPERATIONS)
+        self.assertNotIn('production.scheduling.optimize', {
+            item['resource'].removeprefix('native:')
+            for item in self.registry.public_capabilities(self.user)
+        })
+
 
 class NativeConfirmationTests(TestCase):
     def setUp(self):
@@ -159,6 +309,19 @@ class NativeConfirmationTests(TestCase):
         request.user = self.user
         with patch('apps.system.middleware.permission_middleware.resolve', side_effect=RuntimeError('broken')):
             self.assertFalse(PermissionMiddleware(lambda req: None)._has_permission(request, request.path))
+
+    def test_message_stats_native_read_renders_drf_response(self):
+        from apps.ai.services.native_mcp import native_mcp_registry
+        from apps.message.models import Message, MessageCategory, MessageUserRelation
+
+        category = MessageCategory.objects.create(name='系统', code='system', type='system')
+        message = Message.objects.create(category=category, title='测试消息', content='仅当前用户可见')
+        MessageUserRelation.objects.create(message=message, user=self.user)
+        result = native_mcp_registry.execute(self.user, 'message.stats', {})
+
+        self.assertTrue(result['success'], result)
+        self.assertEqual(result['data']['total_count'], 1)
+        self.assertEqual(result['data']['unread_count'], 1)
 
     def test_partial_finance_form_retains_decimal_and_optional_fields(self):
         from apps.ai.services.native_mcp import native_mcp_registry

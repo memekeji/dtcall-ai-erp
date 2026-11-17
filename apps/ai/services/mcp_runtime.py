@@ -42,7 +42,7 @@ def module_enabled(resource):
     from apps.ai.services.enhanced_intent_service import EnhancedIntentService
     from apps.system.decorators.module_check import get_module_from_request
 
-    resource = {'production': 'production_plan'}.get(resource, resource)
+    resource = {'production': 'production_plan', 'crm': 'customer'}.get(resource, resource)
     path = EnhancedIntentService.BUSINESS_HANDOFF_CONFIG.get(resource, {}).get('list_url')
     if not path:
         permission = query_service.permission_mapping.get(resource, '')
