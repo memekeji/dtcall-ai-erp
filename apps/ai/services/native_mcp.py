@@ -60,6 +60,8 @@ def payroll_operations():
 class NativeMCPRegistry:
     def __init__(self):
         self.operations = payroll_operations()
+        self.operations['payroll.period_create'].update(
+            target_model='payroll.PayrollPeriod', result_id='data.id')
         from apps.ai.services.native_inventory import OPERATIONS as inventory_operations, UNSUPPORTED_OPERATIONS as inventory_unsupported
         for name, item in inventory_operations.items():
             self.operations[name] = {"name": name, **item}
@@ -154,6 +156,14 @@ class NativeMCPRegistry:
                                    "before_snapshot": {key: snapshot.get(key) for key in (arguments.get('data') or {})},
                                    "after_snapshot": arguments.get('data') or {},
                                    "changed_fields": list((arguments.get("data") or {}).keys())})
+        target_model = self._value(item, 'target_model')
+        if not change_set and not target and target_model and self._value(item, 'result_id'):
+            app_label, model_name = target_model.split('.', 1)
+            data = arguments.get('data') or {}
+            change_set.append({"app_label": app_label, "model_name": model_name,
+                               "object_pk": "NEW", "change_type": "create",
+                               "before_snapshot": {}, "after_snapshot": data,
+                               "changed_fields": list(data)})
         if target and not change_set:
             raise ValueError('必须指定真实目标记录')
         if self._value(item, 'form_class'):
@@ -165,7 +175,7 @@ class NativeMCPRegistry:
             from apps.ai.services.mcp_runtime import locked_record_version
             records = [{key: change[key] for key in ('app_label', 'model_name', 'object_pk')} |
                        {'relations': TARGET_RELATIONS.get(f"{change['app_label']}.{change['model_name']}", [])}
-                       for change in change_set]
+                       for change in change_set if change['object_pk'] != 'NEW']
             context["record_versions"] = [{**record, 'version': locked_record_version(record)} for record in records]
         label = self._value(item, "label")
         message = f"请确认{label}操作。" + ("该操作可能触发外部服务，确认后立即执行。" if self._value(item, "external", False) else "")

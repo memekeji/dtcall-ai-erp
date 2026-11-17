@@ -72,6 +72,7 @@ register('hrbp.pipeline_advance', 'hrbp:advance_stage', 'hrbp.change_candidatepi
 question_fields = {'question_type': {'type': 'string', 'enum': ['single', 'multiple', 'judge', 'essay']},
                    'content': TEXT, 'correct_answer': TEXT, 'score': {'type': 'number', 'minimum': 0}, 'sort_order': {'type': 'integer'}}
 register('hrbp.question_create', 'hrbp:question_create', 'hrbp.add_examquestion', schema=obj({'exam_id': ID, **question_fields}, ['exam_id', 'content']), label='新增考核题目')
+OPERATIONS['hrbp.question_create'].update(target_model='hrbp.ExamQuestion', result_id='id')
 register('hrbp.question_update', 'hrbp:question_update', 'hrbp.change_examquestion', path='question_id', target='ExamQuestion', schema=obj(question_fields), label='编辑考核题目')
 register('hrbp.question_delete', 'hrbp:question_delete', 'hrbp.delete_examquestion', path='question_id', target='ExamQuestion', label='删除考核题目')
 register('hrbp.onboarding_list', 'hrbp:onboarding_list', 'hrbp.view_onboardingrecord', method='GET', schema=obj(PAGE),
@@ -103,6 +104,7 @@ for kind, route, model, key in [('question_bank', 'question_bank_delete', 'Quest
 
 register('spider.task_list', 'spider:task_list_data', 'spider.view_acquisitiontask', method='GET', schema=obj({'page': ID, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}, 'search': TEXT}), label='查询采集任务')
 register('spider.task_create', 'spider:task_create', 'spider.add_acquisitiontask', schema=obj({'target_description': {'type': 'string', 'minLength': 2, 'maxLength': 2000}, 'target_count': {'type': 'integer', 'minimum': 1, 'maximum': 1000}}, ['target_description', 'target_count']), external=True, label='创建采集任务')
+OPERATIONS['spider.task_create'].update(target_model='spider.AcquisitionTask', result_id='data.id')
 register('spider.task_status', 'spider:task_status', 'spider.view_acquisitiontask', method='GET', path='pk', label='查询采集任务详情')
 for action in ['cancel', 'retry']:
     register('spider.task_' + action, 'spider:task_' + action, 'spider.change_acquisitiontask', path='pk', label='取消采集任务' if action == 'cancel' else '重试采集任务',
@@ -126,6 +128,7 @@ campaign_schema['properties']['steps'] = {'type': 'array', 'items': step_schema,
 campaign_schema['required'].append('steps')
 register('marketing.campaign_create', 'marketing:campaign_list', 'marketing.add_marketingcampaign', schema=campaign_schema,
          encoding='json', label='创建营销活动及旅程')
+OPERATIONS['marketing.campaign_create'].update(target_model='marketing.MarketingCampaign', result_id='data.id')
 for action, label in [('validate', '验证渠道配置'), ('test_send', '发送渠道测试消息')]:
     register('marketing.credential_' + action, 'marketing:credential_' + action, 'marketing.change_channelcredential', path='pk',
              schema=obj({'recipient': {'type': 'string', 'minLength': 1, 'maxLength': 320}, 'subject': TEXT, 'text_body': TEXT}, ['recipient']) if action == 'test_send' else obj(),

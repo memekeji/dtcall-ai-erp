@@ -33,6 +33,15 @@ class NativeContractTests(SimpleTestCase):
             method = self.registry._value(operation, 'method')
             self.assertEqual(item['intent_mode'], 'query' if method == 'GET' else 'write')
 
+    def test_open_write_operations_have_a_confirmable_audit_target(self):
+        missing = []
+        for name, item in self.registry.operations.items():
+            if item.get('unsupported') or self.registry._value(item, 'method') == 'GET':
+                continue
+            if not any(item.get(key) for key in ('target', 'target_model', 'form_class', 'result_id')):
+                missing.append(name)
+        self.assertEqual(missing, [])
+
     def test_template_read_fields_exist_on_the_native_model(self):
         from django.urls import reverse, resolve
         for item in self.registry.operations.values():

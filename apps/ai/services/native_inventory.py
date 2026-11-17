@@ -154,7 +154,6 @@ OPERATIONS = {
     'inventory.check.approve': _post('inventory:api_check_approve', 'inventory.change_stockcheck', {}, path=_PATH_PK, label='审批盘点', target_model='inventory.StockCheck', target_key='path.pk'),
     'inventory.alert.list': _read('inventory:api_alert_list', 'inventory.view_inventoryalert', {'alert_type': {'type': 'string'}, 'status': {'type': 'integer'}}, '库存预警'),
     'inventory.alert.handle': _post('inventory:api_alert_handle', 'inventory.change_inventoryalert', {'remark': {'type': 'string'}}, path=_PATH_PK, label='处理库存预警', target_model='inventory.InventoryAlert', target_key='path.pk'),
-    'inventory.alert.refresh_expiring': _post('inventory:api_alert_refresh_expiring', 'inventory.change_inventoryalert', {'days': {'type': 'integer', 'minimum': 0, 'maximum': 3650}}, label='刷新效期预警'),
     'inventory.cost_adjustment.list': _read('inventory:api_cost_adjustment_list', 'inventory.view_inventorycostadjustment', label='成本调整列表'),
     'inventory.cost_adjustment.create': _post('inventory:api_cost_adjustment_list', 'inventory.add_inventorycostadjustment', {'inventory_id': _ID, 'new_unit_cost': _DECIMAL, 'remark': {'type': 'string'}}, ('inventory_id', 'new_unit_cost'), '提交成本调整', target_model='inventory.InventoryCostAdjustment', result_id='data.id'),
     'inventory.cost_adjustment.approve': _post('inventory:api_cost_adjustment_approve', 'inventory.change_inventorycostadjustment', {}, path=_PATH_PK, label='审批成本调整', target_model='inventory.InventoryCostAdjustment', target_key='path.pk'),
@@ -173,6 +172,11 @@ OPERATIONS = {
 
 # File transfer needs an attachment transport before these routes can be exposed.
 UNSUPPORTED_OPERATIONS = {
+    'inventory.alert.refresh_expiring': {
+        'route': 'inventory:api_alert_refresh_expiring',
+        'method': 'POST',
+        'reason': '按动态日期批量创建或更新多条预警，确认时无法固定目标集合和逐条变更',
+    },
     'inventory.delivery_note_fee.import': {
         'route': 'inventory:api_delivery_note_fee_import',
         'method': 'POST',
