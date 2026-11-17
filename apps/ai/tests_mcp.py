@@ -204,6 +204,17 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual(result['tool_calls'][0]['function']['name'], 'project_capabilities')
         self.assertNotIn('Authorization', request.call_args.kwargs['headers'])
 
+    def test_remote_openai_compatible_tool_request_still_requires_api_key(self):
+        from apps.ai.utils.ai_client import AIClient, AIClientError
+
+        client = AIClient.from_config({
+            'api_base': 'https://model.example/v1',
+            'api_key': '',
+            'model_name': 'remote-model',
+        })
+        with self.assertRaises(AIClientError):
+            client.tool_completion([{'role': 'user', 'content': '查询'}], [])
+
     def test_chat_request_supports_local_ollama_without_api_key(self):
         from apps.ai.models import AIModelConfig
         from apps.ai.utils.ai_client import AIClient
