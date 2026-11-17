@@ -210,6 +210,6 @@
 
 ## 验证
 
-- `python -X utf8 manage.py test apps.ai --verbosity 0 --noinput --keepdb`：807 项测试通过。覆盖模型配置选择、工具循环、登录/CSRF/Origin、未知参数及越权拒绝、分页、真实预览确认、重复/过期确认、权限撤销、预览后并发变更拒绝、失败事务回滚、财务付款和银行余额联动，以及客户详情数据范围。
+- `python -X utf8 manage.py test apps.ai --verbosity 0 --noinput --keepdb`：此前基线 807 项测试通过；客户详情 MCP 另增加可见范围与越权拒绝回归。覆盖模型配置选择、工具循环、登录/CSRF/Origin、未知参数及越权拒绝、分页、真实预览确认、重复/过期确认、权限撤销、预览后并发变更拒绝、失败事务回滚、财务付款和银行余额联动，以及客户详情数据范围。
 - 浏览器使用真实聊天模板及隔离响应验证桌面 1440×900、手机 390×844 的预览、确认、取消；没有修改生产业务记录。手机 document.scrollWidth 等于 390，控制台无错误。
 - Impeccable 对聊天模板检查通过；Django check 及 git diff --check 通过。
