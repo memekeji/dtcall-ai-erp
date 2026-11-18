@@ -12,6 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 class MCPAssistant:
+    # Read-only calls can be safely serialized when a local model ignores the
+    # requested parallel_tool_calls=false flag. Any call that can mutate state
+    # or trigger a client action still needs its own turn and confirmation.
+    READ_ONLY_TOOLS = frozenset({
+        'project_capabilities', 'business_query_schema', 'business_query',
+        'knowledge_search',
+    })
+
     def process(self, user, query, chat_id=None, context=None):
         if not active_user(user):
             return self._error('请先登录后使用 AI 助手')
@@ -63,6 +71,8 @@ class MCPAssistant:
         correction_attempted = False
         required_query_resources = self._required_query_resources(query, native_tools)
         empty_query_message = None
+        argument_correction_attempted = False
+        missing_query_recovery_attempted = False
         try:
             for _step in range(10):
                 message = client.tool_completion(messages, native_tools)
@@ -82,6 +92,27 @@ class MCPAssistant:
                             + '、'.join(labels) + '。禁止猜测、建议筛选条件或用未执行的查询代替结果。'
                         )})
                         continue
+                    if missing_resources and not missing_query_recovery_attempted:
+                        missing_query_recovery_attempted = True
+                        messages.append({'role': 'assistant', 'content': text})
+                        for resource in sorted(missing_resources):
+                            filters = self._recovery_query_filters(query, resource)
+                            arguments = {'resource': resource, 'operation': 'list', 'filters': filters}
+                            try:
+                                result = project_mcp_runtime.call_tool(user, 'business_query', arguments)
+                                if result.get('success', True):
+                                    called_query_resources.add(resource)
+                                    if self._query_result_is_empty(result) and result.get('result'):
+                                        empty_query_message = str(result['result']).strip()
+                            except (ValueError, PermissionError, KeyError, TypeError) as exc:
+                                result = {'success': False, 'message': str(exc)}
+                            calls.append({'name': 'business_query', 'success': result.get('success', True)})
+                            components.extend(result.get('components') or [])
+                            citations.extend(result.get('citations') or [])
+                            grounded = grounded or bool(result.get('grounded'))
+                            messages.append({'role': 'tool', 'tool_call_id': f'recovery-{resource}',
+                                             'content': json.dumps(result, ensure_ascii=False, cls=DjangoJSONEncoder)})
+                        continue
                     if missing_resources:
                         return self._error('请求涉及多个业务对象，但未能逐一取得真实数据，请拆分问题后重试')
                     if empty_query_message and any(marker in text for marker in ('建议', '是否需要', '请问您需要', '您可以')):
@@ -94,50 +125,74 @@ class MCPAssistant:
                         'citations': citations, 'grounded': grounded,
                         'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
                     }
-                if len(tool_calls) != 1:
-                    return self._error('AI 返回了多个并行操作，请拆分需求后重试')
-                messages.append({'role': 'assistant', 'content': message.get('content'), 'tool_calls': tool_calls})
-                call = tool_calls[0]
-                if not isinstance(call, dict) or not isinstance(call.get('id'), str) or not call.get('id'):
-                    return self._error('AI 返回了无效工具调用，请重试')
-                function = call.get('function') or {}
-                if not isinstance(function, dict) or not isinstance(function.get('name'), str) or not function.get('name'):
-                    return self._error('AI 返回了无效工具调用，请重试')
-                raw_arguments = function.get('arguments', {})
-                try:
-                    if isinstance(raw_arguments, str):
-                        arguments = json.loads(raw_arguments or '{}')
-                    elif isinstance(raw_arguments, dict):
-                        arguments = raw_arguments
+                if len(tool_calls) > 1:
+                    names = [((call.get('function') or {}).get('name')
+                              if isinstance(call, dict) else None) for call in tool_calls]
+                    if any(name not in self.READ_ONLY_TOOLS for name in names):
+                        return self._error('AI 返回了多个并行操作，请拆分需求后重试')
+                parsed_calls = []
+                normalized_tool_calls = []
+                invalid_argument = False
+                for call in tool_calls:
+                    if not isinstance(call, dict) or not isinstance(call.get('id'), str) or not call.get('id'):
+                        return self._error('AI 返回了无效工具调用，请重试')
+                    function = call.get('function') or {}
+                    if not isinstance(function, dict) or not isinstance(function.get('name'), str) or not function.get('name'):
+                        return self._error('AI 返回了无效工具调用，请重试')
+                    normalized_function = dict(function)
+                    try:
+                        arguments = self._decode_tool_arguments(function.get('arguments', {}))
+                    except ValueError:
+                        invalid_argument = True
                     else:
-                        raise ValueError('工具参数必须是 JSON 对象')
-                    if not isinstance(arguments, dict):
-                        raise ValueError('工具参数必须是 JSON 对象')
-                    result = project_mcp_runtime.call_tool(user, function.get('name'), arguments)
-                    if (function.get('name') == 'business_query' and arguments.get('resource')
-                            and result.get('success', True)):
-                        called_query_resources.add(arguments['resource'])
-                        if self._query_result_is_empty(result) and result.get('result'):
-                            empty_query_message = str(result['result']).strip()
-                except (ValueError, PermissionError, KeyError, TypeError) as exc:
-                    if isinstance(exc, (ValueError, TypeError)) and not isinstance(raw_arguments, dict):
-                        return self._error('AI 返回了无效工具参数，请重试')
-                    result = {'success': False, 'message': str(exc)}
-                calls.append({'name': function.get('name'), 'success': result.get('success', True)})
-                if (result.get('requires_confirmation') and result.get('action_plan')) or result.get('requires_client_action'):
-                    return {
-                        **result, 'source': 'ai', 'confidence': 1.0, 'ai_available': True,
-                        'model_name': config.get('model_name'),
-                        'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
-                    }
-                components.extend(result.get('components') or [])
-                citations.extend(result.get('citations') or [])
-                grounded = grounded or bool(result.get('grounded'))
-                encoded = json.dumps(result, ensure_ascii=False, cls=DjangoJSONEncoder)
-                if len(encoded) > 60000:
-                    result = {'success': False, 'message': '结果过大，请减少 page_size 或缩小筛选范围后重新查询'}
-                    encoded = json.dumps(result, ensure_ascii=False)
-                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': encoded})
+                        if isinstance(function.get('arguments'), dict):
+                            normalized_function['arguments'] = json.dumps(arguments, ensure_ascii=False)
+                    normalized_call = dict(call)
+                    normalized_call['function'] = normalized_function
+                    normalized_tool_calls.append(normalized_call)
+                    parsed_calls.append((call, function, arguments if not invalid_argument else None))
+
+                messages.append({'role': 'assistant', 'content': message.get('content'),
+                                 'tool_calls': normalized_tool_calls})
+                if invalid_argument:
+                    if argument_correction_attempted:
+                        return self._error('AI 多次返回无效工具参数，请重试')
+                    argument_correction_attempted = True
+                    correction = {'success': False, 'error_code': 'invalid_tool_arguments',
+                                  'message': '工具参数必须是严格 JSON 对象，请按工具 schema 重新生成；不要输出说明文字、代码块或数组。'}
+                    # Return one protocol-valid tool result for every call in
+                    # the batch, so the model can correct the whole turn.
+                    for call, function, _arguments in parsed_calls:
+                        calls.append({'name': function['name'], 'success': False})
+                        messages.append({'role': 'tool', 'tool_call_id': call['id'],
+                                         'content': json.dumps(correction, ensure_ascii=False)})
+                    continue
+
+                for call, function, arguments in parsed_calls:
+                    try:
+                        result = project_mcp_runtime.call_tool(user, function['name'], arguments)
+                        if (function['name'] == 'business_query' and arguments.get('resource')
+                                and result.get('success', True)):
+                            called_query_resources.add(arguments['resource'])
+                            if self._query_result_is_empty(result) and result.get('result'):
+                                empty_query_message = str(result['result']).strip()
+                    except (ValueError, PermissionError, KeyError, TypeError) as exc:
+                        result = {'success': False, 'message': str(exc)}
+                    calls.append({'name': function['name'], 'success': result.get('success', True)})
+                    if (result.get('requires_confirmation') and result.get('action_plan')) or result.get('requires_client_action'):
+                        return {
+                            **result, 'source': 'ai', 'confidence': 1.0, 'ai_available': True,
+                            'model_name': config.get('model_name'),
+                            'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
+                        }
+                    components.extend(result.get('components') or [])
+                    citations.extend(result.get('citations') or [])
+                    grounded = grounded or bool(result.get('grounded'))
+                    encoded = json.dumps(result, ensure_ascii=False, cls=DjangoJSONEncoder)
+                    if len(encoded) > 60000:
+                        result = {'success': False, 'message': '结果过大，请减少 page_size 或缩小筛选范围后重新查询'}
+                        encoded = json.dumps(result, ensure_ascii=False)
+                    messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': encoded})
             return self._error('本次查询步骤较多，请缩小数据范围或拆分操作后重试')
         except Exception:
             logger.exception('MCP assistant request failed')
@@ -147,6 +202,27 @@ class MCPAssistant:
     def _error(message):
         return {'success': False, 'intent_type': None, 'source': 'unavailable', 'confidence': 0.0,
                 'requires_confirmation': False, 'ai_available': False, 'message': message, 'options': []}
+
+    @staticmethod
+    def _decode_tool_arguments(raw_arguments):
+        """Decode only the JSON object forms allowed by the MCP tool contract."""
+        if isinstance(raw_arguments, dict):
+            return raw_arguments
+        if not isinstance(raw_arguments, str):
+            raise ValueError('工具参数必须是 JSON 对象')
+        arguments = json.loads(raw_arguments or '{}')
+        if not isinstance(arguments, dict):
+            raise ValueError('工具参数必须是 JSON 对象')
+        return arguments
+
+    @staticmethod
+    def _recovery_query_filters(query, resource):
+        """Build only unambiguous filters for an explicit missed read resource."""
+        if not any(marker in str(query or '').lower() for marker in ('未处理', '待处理')):
+            return {}
+        schema = project_mcp_runtime.query_schema(resource)
+        properties = (schema.get('filters') or {}).get('properties') or {}
+        return {'status': 'pending'} if 'status' in properties else {}
 
     @staticmethod
     def _required_query_resources(query, tools):

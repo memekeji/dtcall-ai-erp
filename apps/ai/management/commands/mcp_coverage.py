@@ -21,8 +21,16 @@ def business_routes(patterns, prefix='', namespaces=()):
         if not pattern.name:
             continue
         callback = pattern.callback
-        view = getattr(callback, 'view_class', inspect.unwrap(callback))
-        if not view.__module__.startswith('apps.'):
+        # DRF router callbacks expose the owning ViewSet as ``cls`` while
+        # ``inspect.unwrap`` points at rest_framework.views.APIView.dispatch.
+        # Prefer the concrete class so router-backed business endpoints are
+        # included in the audit and can be matched to native MCP contracts.
+        view = (
+            getattr(callback, 'view_class', None)
+            or getattr(callback, 'cls', None)
+            or inspect.unwrap(callback)
+        )
+        if not getattr(view, '__module__', '').startswith('apps.'):
             continue
         namespace = ':'.join(namespaces)
         name = f'{namespace}:{pattern.name}' if namespace else pattern.name

@@ -61,6 +61,15 @@ class ProjectMCPSemanticCoverageTests(SimpleTestCase):
             {'inventory', 'alert'},
         )
 
+    def test_alert_schema_exposes_normalized_status_values(self):
+        from apps.ai.services.mcp_runtime import ProjectMCPRuntime
+
+        schema = ProjectMCPRuntime.query_schema('alert')
+        self.assertEqual(
+            schema['filters']['properties']['status']['enum'],
+            ['pending', 'processed', 'ignored'],
+        )
+
     def test_catalogue_schemas_reject_unknown_write_fields(self):
         from apps.ai.services.mcp_runtime import validate_input
 
@@ -98,3 +107,80 @@ class ProjectMCPSemanticCoverageTests(SimpleTestCase):
         )
         for tool in tools:
             self.assertFalse(tool['inputSchema']['additionalProperties'])
+
+    def test_specific_aliases_do_not_pull_in_broader_resources(self):
+        cases = {
+            '查询审批类型': {'approval_type'},
+            '查看项目文档': {'project_document'},
+            '列出个人任务': {'personal_task'},
+            '查询会议纪要': {'meeting_minutes'},
+            '查看网盘文件夹': {'disk_folder'},
+            '查询车辆维保': {'vehicle_maintenance'},
+        }
+        for query, expected in cases.items():
+            with self.subTest(query=query):
+                self.assertEqual(
+                    set(project_mcp_service._collect_candidate_resources(query.lower(), {})),
+                    expected,
+                )
+
+    def test_explicit_separate_phrases_still_support_composite_queries(self):
+        resources = project_mcp_service._collect_candidate_resources('查询审批单和审批类型', {})
+        self.assertEqual(set(resources), {'approval', 'approval_type'})
+
+    def test_workflow_and_inventory_verbs_are_classified_without_read_downgrade(self):
+        cases = {
+            '审批通过待办审批': 'approve',
+            '驳回这条审批申请': 'reject',
+            '提交这条审批申请': 'submit',
+            '发布这条公告': 'publish',
+            '撤回这条审批申请': 'withdraw',
+            '执行入库': 'stock',
+            '查询未处理预警': 'list',
+        }
+        for query, expected in cases.items():
+            with self.subTest(query=query):
+                self.assertEqual(project_mcp_service._infer_operation_from_query(query), expected)
+
+    def test_semantic_matrix_covers_every_declared_resource_and_enabled_write(self):
+        catalog = project_mcp_service.get_capability_catalog()
+        for resource, metadata in project_mcp_service.RESOURCE_METADATA.items():
+            label = metadata['label']
+            query_capabilities = [item for item in catalog
+                                  if item['resource'] == resource and item['intent_mode'] == 'query']
+            if query_capabilities:
+                with self.subTest(resource=resource, action='list'):
+                    matches = project_mcp_service.match_capabilities('查询' + label, limit=100)
+                    self.assertTrue(any(item['resource'] == resource and 'list' in item['operations']
+                                        for item in matches))
+                with self.subTest(resource=resource, action='count'):
+                    matches = project_mcp_service.match_capabilities('统计' + label, limit=100)
+                    self.assertTrue(any(item['resource'] == resource and 'count' in item['operations']
+                                        for item in matches))
+
+            write_operations = sorted({operation for item in catalog
+                                       if item['resource'] == resource and item['intent_mode'] == 'write'
+                                       for operation in item.get('operations') or []})
+            for operation in write_operations:
+                verb = {'create': '新增', 'update': '修改', 'delete': '删除'}.get(operation)
+                if not verb:
+                    continue
+                with self.subTest(resource=resource, action=operation):
+                    matches = project_mcp_service.match_capabilities(verb + label, limit=100)
+                    self.assertTrue(any(item['resource'] == resource and operation in item['operations']
+                                        for item in matches))
+
+    def test_semantic_matrix_covers_enabled_workflow_actions(self):
+        verbs = {
+            'approve': '审批通过', 'reject': '驳回', 'submit': '提交',
+            'publish': '发布', 'withdraw': '撤回', 'stock': '执行入库',
+        }
+        for capability in project_mcp_service.get_capability_catalog():
+            for operation in capability.get('operations') or []:
+                verb = verbs.get(operation)
+                if not verb or capability['intent_mode'] != 'write':
+                    continue
+                query = verb + capability['label']
+                with self.subTest(capability=capability['id'], query=query):
+                    matches = project_mcp_service.match_capabilities(query, limit=100)
+                    self.assertTrue(any(item['id'] == capability['id'] for item in matches))

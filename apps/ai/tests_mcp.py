@@ -312,6 +312,98 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual(result['message'], '库存和未处理预警均已查询。')
         self.assertEqual(client.tool_completion.call_count, 4)
 
+    def test_parallel_read_only_calls_from_local_model_are_serialized(self):
+        """Ollama may emit two read calls despite parallel_tool_calls=false."""
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [
+                {'id': 'inventory', 'type': 'function', 'function': {
+                    'name': 'business_query',
+                    'arguments': '{"resource":"inventory","operation":"list","filters":{}}',
+                }},
+                {'id': 'alert', 'type': 'function', 'function': {
+                    'name': 'business_query',
+                    'arguments': '{"resource":"alert","operation":"list","filters":{"status":"unprocessed"}}',
+                }},
+            ]},
+            {'content': '库存和未处理预警均已查询。'},
+        ]
+        tools = [{'name': 'business_query', 'description': '', 'inputSchema': {
+            'type': 'object', 'properties': {'resource': {'type': 'string', 'enum': ['inventory', 'alert']}},
+            'required': ['resource'], 'additionalProperties': False,
+        }}]
+
+        def execute(_user, _name, arguments):
+            return {'success': True, 'data': {'items': [arguments['resource']]}}
+
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'qwen3.8:27b'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=tools), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', side_effect=execute) as call:
+            result = mcp_assistant.process(login_user(), '查询库存并列出未处理预警')
+
+        self.assertTrue(result['success'])
+        self.assertEqual([item[0][2]['resource'] for item in call.call_args_list], ['inventory', 'alert'])
+        self.assertEqual(client.tool_completion.call_count, 2)
+
+    def test_parallel_write_calls_are_rejected_before_any_business_call(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.return_value = {'tool_calls': [
+            {'id': 'write-1', 'type': 'function', 'function': {
+                'name': 'business_prepare', 'arguments': '{}',
+            }},
+            {'id': 'write-2', 'type': 'function', 'function': {
+                'name': 'business_prepare', 'arguments': '{}',
+            }},
+        ]}
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=[]), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool') as call:
+            result = mcp_assistant.process(login_user(), '新增两条笔记')
+
+        self.assertFalse(result['success'])
+        self.assertIn('多个并行操作', result['message'])
+        call.assert_not_called()
+
+    def test_missing_explicit_read_resource_is_recovered_with_schema_safe_filters(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [{'id': 'inventory', 'type': 'function', 'function': {
+                'name': 'business_query',
+                'arguments': '{"resource":"inventory","operation":"list"}',
+            }}]},
+            {'content': '库存已查询。'},
+            {'content': '库存已再次查询。'},
+            {'content': '库存和未处理预警均已查询。'},
+        ]
+        tools = [{'name': 'business_query', 'description': '', 'inputSchema': {
+            'type': 'object', 'properties': {'resource': {'type': 'string', 'enum': ['inventory', 'alert']}},
+            'required': ['resource'], 'additionalProperties': False,
+        }}]
+
+        def execute(_user, _name, arguments):
+            return {'success': True, 'data': {'items': [arguments['resource']]}}
+
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'qwen3.8:27b'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=tools), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.query_schema', return_value={
+                    'filters': {'properties': {'status': {}}},
+                }), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', side_effect=execute) as call:
+            result = mcp_assistant.process(login_user(), '查询库存并列出未处理预警')
+
+        self.assertTrue(result['success'])
+        arguments = [item[0][2] for item in call.call_args_list]
+        self.assertEqual(arguments[-1], {'resource': 'alert', 'operation': 'list', 'filters': {'status': 'pending'}})
+
     def test_empty_query_result_drops_unexecuted_fallback_advice(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
 
@@ -352,6 +444,35 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertFalse(result['success'])
         self.assertIn('无效工具参数', result['message'])
         call.assert_not_called()
+
+    def test_malformed_tool_arguments_get_one_protocol_correction_attempt(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [{'id': 'call-invalid', 'type': 'function', 'function': {
+                'name': 'business_query', 'arguments': 'resource=inventory',
+            }}]},
+            {'tool_calls': [{'id': 'call-fixed', 'type': 'function', 'function': {
+                'name': 'business_query',
+                'arguments': '{"resource":"inventory","operation":"list"}',
+            }}]},
+            {'content': '库存查询完成。'},
+        ]
+        tools = [{'name': 'business_query', 'description': '', 'inputSchema': {
+            'type': 'object', 'properties': {'resource': {'type': 'string', 'enum': ['inventory']}},
+            'required': ['resource'], 'additionalProperties': False,
+        }}]
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=tools), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', return_value={'success': True, 'data': {}}) as call:
+            result = mcp_assistant.process(login_user(), '查询库存')
+
+        self.assertTrue(result['success'])
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(call.call_args.args[2], {'resource': 'inventory', 'operation': 'list'})
+        self.assertEqual(client.tool_completion.call_count, 3)
 
     def test_native_object_arguments_are_accepted_and_passed_as_a_dict(self):
         from apps.ai.services.mcp_assistant import mcp_assistant

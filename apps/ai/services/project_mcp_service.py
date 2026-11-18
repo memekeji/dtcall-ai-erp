@@ -714,11 +714,33 @@ class ProjectMCPService:
             return resources
         if len(resources) > 1:
             return resources
+        matched = []
         for resource, metadata in self.RESOURCE_METADATA.items():
-            if any(self._matches_resource_alias(query_lower, alias)
-                   for alias in metadata.get('aliases') or []):
-                if resource not in resources:
-                    resources.append(resource)
+            aliases = [metadata.get('label'), *(metadata.get('aliases') or [])]
+            for alias in aliases:
+                alias_lower = str(alias or '').lower()
+                if not alias_lower or not self._matches_resource_alias(query_lower, alias_lower):
+                    continue
+                start = query_lower.find(alias_lower)
+                if start >= 0:
+                    matched.append((resource, start, start + len(alias_lower), len(alias_lower)))
+                break
+
+        # Prefer a specific phrase over a shorter alias contained in it. This
+        # keeps "审批类型" scoped to approval_type instead of also querying
+        # the broader approval resource, while still allowing explicit
+        # separate phrases such as "审批单和审批类型" to match both.
+        contained_resources = {
+            resource for resource, start, end, length in matched
+            if any(
+                other_resource != resource and other_start <= start and end <= other_end
+                and other_length > length
+                for other_resource, other_start, other_end, other_length in matched
+            )
+        }
+        for resource, _start, _end, _length in matched:
+            if resource not in contained_resources and resource not in resources:
+                resources.append(resource)
         return resources
 
     @staticmethod
@@ -758,15 +780,15 @@ class ProjectMCPService:
         # requests such as "查询后修改客户"; otherwise a mutating request can
         # be silently downgraded to a read-only plan.
         operation_markers = (
-            ('withdraw', ('撤回审批', '撤回流程', '撤回申请')),
-            ('reject', ('驳回审批', '拒绝审批', '退回审批')),
+            ('withdraw', ('撤回审批', '撤回流程', '撤回申请', '撤回')),
+            ('reject', ('驳回审批', '拒绝审批', '退回审批', '驳回')),
             ('approve', ('审批通过', '审核通过', '批准通过', '处理预警')),
-            ('publish', ('发布公告', '发布公文', '下发公文')),
+            ('publish', ('发布公告', '发布公文', '下发公文', '发布')),
             ('stock', ('入库确认', '出库确认', '执行入库', '执行出库')),
             ('delete', ('删除', '移除', '删掉', '清除')),
             ('update', ('修改', '更新', '更改', '调整', '编辑', '改成', '变更为')),
             ('create', ('添加', '新增', '创建', '增加', '新建', '录入', '登记')),
-            ('submit', ('提交审批', '提交任务', '提交汇报', '送审', '提审')),
+            ('submit', ('提交审批', '提交任务', '提交汇报', '提交', '送审', '提审')),
         )
         for operation, markers in operation_markers:
             if operation == 'approve' and re.search(r'(?:未|待)处理预警', query_lower):

@@ -323,6 +323,11 @@ class ProjectMCPRuntime:
                 keys.update(query_filter_keys(query_service.intent_handlers[intent].__name__))
         properties = {key: {} for key in sorted(keys - {'composite_query', 'write_intent', 'candidate_data_types'})}
         properties.update({'page': {'type': 'integer', 'minimum': 1}, 'page_size': {'type': 'integer', 'minimum': 1, 'maximum': 100}})
+        # Alert status is normalized inside _filter_alert_queryset rather than
+        # accessed directly by the list handler, so handler introspection does
+        # not discover it. Keep the public contract aligned with that filter.
+        if resource == 'alert':
+            properties['status'] = {'type': 'string', 'enum': ['pending', 'processed', 'ignored']}
         return {'resource': resource, 'operations': operations,
                 'filters': {'type': 'object', 'properties': properties, 'additionalProperties': False}}
 
