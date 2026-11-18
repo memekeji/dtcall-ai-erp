@@ -62,6 +62,7 @@ class MCPAssistant:
         grounded = False
         correction_attempted = False
         required_query_resources = self._required_query_resources(query, native_tools)
+        empty_query_message = None
         try:
             for _step in range(10):
                 message = client.tool_completion(messages, native_tools)
@@ -83,6 +84,8 @@ class MCPAssistant:
                         continue
                     if missing_resources:
                         return self._error('请求涉及多个业务对象，但未能逐一取得真实数据，请拆分问题后重试')
+                    if empty_query_message and any(marker in text for marker in ('建议', '是否需要', '请问您需要', '您可以')):
+                        text = empty_query_message
                     return {
                         'success': True, 'intent_type': 'DATA_QUERY' if calls else 'AI_CHAT',
                         'message': text, 'result': text, 'ai_message': text,
@@ -114,6 +117,8 @@ class MCPAssistant:
                     if (function.get('name') == 'business_query' and arguments.get('resource')
                             and result.get('success', True)):
                         called_query_resources.add(arguments['resource'])
+                        if self._query_result_is_empty(result) and result.get('result'):
+                            empty_query_message = str(result['result']).strip()
                 except (ValueError, PermissionError, KeyError, TypeError) as exc:
                     if isinstance(exc, (ValueError, TypeError)) and not isinstance(raw_arguments, dict):
                         return self._error('AI 返回了无效工具参数，请重试')
@@ -159,6 +164,21 @@ class MCPAssistant:
                 readable.update(schema.get('properties', {}).get('resource', {}).get('enum') or [])
         resources = project_mcp_service._collect_candidate_resources(str(query or '').lower(), {})
         return {resource for resource in resources if resource in readable}
+
+    @staticmethod
+    def _query_result_is_empty(result):
+        data = result.get('data') if isinstance(result, dict) else None
+        if isinstance(data, list):
+            return not data
+        if not isinstance(data, dict):
+            return False
+        for key in ('items', 'rows', 'results', 'records'):
+            if key in data and isinstance(data[key], list):
+                return not data[key]
+        for key in ('total', 'count', 'value'):
+            if key in data and isinstance(data[key], (int, float)):
+                return data[key] == 0
+        return False
 
 
 mcp_assistant = MCPAssistant()

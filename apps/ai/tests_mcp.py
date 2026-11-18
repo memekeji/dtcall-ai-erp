@@ -312,6 +312,28 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual(result['message'], '库存和未处理预警均已查询。')
         self.assertEqual(client.tool_completion.call_count, 4)
 
+    def test_empty_query_result_drops_unexecuted_fallback_advice(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [{'id': 'empty', 'type': 'function', 'function': {
+                'name': 'business_query', 'arguments': '{"resource":"customer","operation":"list"}'}}]},
+            {'content': '暂无客户记录。建议检查权限或调整筛选条件，是否需要继续？'},
+        ]
+        tools = [{'name': 'business_query', 'description': '', 'inputSchema': {
+            'type': 'object', 'properties': {'resource': {'type': 'string', 'enum': ['customer']}},
+            'required': ['resource'], 'additionalProperties': False,
+        }}]
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=tools), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', return_value={
+                    'success': True, 'data': {'items': [], 'total': 0}, 'result': '当前没有客户记录。'}):
+            result = mcp_assistant.process(login_user(), '查询客户')
+
+        self.assertEqual(result['message'], '当前没有客户记录。')
+
     def test_malformed_tool_arguments_are_rejected_before_business_call(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
 
