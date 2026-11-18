@@ -286,6 +286,63 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual(call.call_args.args[0].pk, 7)
         self.assertEqual(client.tool_completion.call_count, 2)
 
+    def test_malformed_tool_arguments_are_rejected_before_business_call(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.return_value = {
+            'tool_calls': [{'id': 'call-invalid', 'type': 'function', 'function': {
+                'name': 'business_query', 'arguments': '{not-json',
+            }}],
+        }
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=[]), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool') as call:
+            result = mcp_assistant.process(login_user(), '查询客户')
+
+        self.assertFalse(result['success'])
+        self.assertIn('无效工具参数', result['message'])
+        call.assert_not_called()
+
+    def test_native_object_arguments_are_accepted_and_passed_as_a_dict(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [{'id': 'call-object', 'type': 'function', 'function': {
+                'name': 'native_operation_schema', 'arguments': {'operation_name': 'inventory.warehouse.list'},
+            }}]},
+            {'content': '仓库列表已准备好'},
+        ]
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=[]), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', return_value={'success': True, 'input_schema': {}}) as call:
+            result = mcp_assistant.process(login_user(), '查看仓库字段')
+
+        self.assertTrue(result['success'])
+        self.assertEqual(call.call_args.args[2], {'operation_name': 'inventory.warehouse.list'})
+
+    def test_tool_call_without_id_is_rejected_before_business_call(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.return_value = {
+            'tool_calls': [{'type': 'function', 'function': {
+                'name': 'project_capabilities', 'arguments': '{}',
+            }}],
+        }
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=[]), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool') as call:
+            result = mcp_assistant.process(login_user(), '列出能力')
+
+        self.assertFalse(result['success'])
+        self.assertIn('无效工具调用', result['message'])
+        call.assert_not_called()
+
 
 class MCPDatabaseTests(TestCase):
     def setUp(self):

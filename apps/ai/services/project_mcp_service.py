@@ -742,16 +742,9 @@ class ProjectMCPService:
 
     @staticmethod
     def _infer_operation_from_query(query_lower: str) -> str | None:
-        if any(marker in query_lower for marker in ('多少', '几个', '数量', '总数', '统计', '合计')):
-            return 'count'
-        if any(marker in query_lower for marker in ('详情', '明细')):
-            return 'detail'
-        if any(marker in query_lower for marker in (
-                '查询', '查看', '查一下', '查下', '看一下', '看下', '看看',
-                '有哪些', '列表', '记录', '待审批', '待办', '我发起的', '我提交的',
-                '已提交', '已审批', '已发布')):
-            return 'list'
-
+        # Write and workflow verbs must win over generic read words in compound
+        # requests such as "查询后修改客户"; otherwise a mutating request can
+        # be silently downgraded to a read-only plan.
         operation_markers = (
             ('withdraw', ('撤回审批', '撤回流程', '撤回申请')),
             ('reject', ('驳回审批', '拒绝审批', '退回审批')),
@@ -766,6 +759,16 @@ class ProjectMCPService:
         for operation, markers in operation_markers:
             if any(marker in query_lower for marker in markers):
                 return operation
+        if any(marker in query_lower for marker in ('多少', '几个', '数量', '总数', '统计', '合计')):
+            return 'count'
+        if any(marker in query_lower for marker in ('详情', '明细')):
+            return 'detail'
+        if any(marker in query_lower for marker in (
+                '查询', '查看', '查一下', '查下', '看一下', '看下', '看看',
+                '有哪些', '列出', '显示', '展示', '列表', '记录', '待审批', '待办', '我发起的', '我提交的',
+                '已提交', '已审批', '已发布')):
+            return 'list'
+
         return None
 
     def _public_capability(self, capability: dict[str, Any]) -> dict[str, Any]:

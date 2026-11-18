@@ -77,11 +77,25 @@ class MCPAssistant:
                     return self._error('AI 返回了多个并行操作，请拆分需求后重试')
                 messages.append({'role': 'assistant', 'content': message.get('content'), 'tool_calls': tool_calls})
                 call = tool_calls[0]
+                if not isinstance(call, dict) or not isinstance(call.get('id'), str) or not call.get('id'):
+                    return self._error('AI 返回了无效工具调用，请重试')
                 function = call.get('function') or {}
+                if not isinstance(function, dict) or not isinstance(function.get('name'), str) or not function.get('name'):
+                    return self._error('AI 返回了无效工具调用，请重试')
+                raw_arguments = function.get('arguments', {})
                 try:
-                    arguments = json.loads(function.get('arguments', '{}'))
+                    if isinstance(raw_arguments, str):
+                        arguments = json.loads(raw_arguments or '{}')
+                    elif isinstance(raw_arguments, dict):
+                        arguments = raw_arguments
+                    else:
+                        raise ValueError('工具参数必须是 JSON 对象')
+                    if not isinstance(arguments, dict):
+                        raise ValueError('工具参数必须是 JSON 对象')
                     result = project_mcp_runtime.call_tool(user, function.get('name'), arguments)
-                except (ValueError, PermissionError, KeyError) as exc:
+                except (ValueError, PermissionError, KeyError, TypeError) as exc:
+                    if isinstance(exc, (ValueError, TypeError)) and not isinstance(raw_arguments, dict):
+                        return self._error('AI 返回了无效工具参数，请重试')
                     result = {'success': False, 'message': str(exc)}
                 calls.append({'name': function.get('name'), 'success': result.get('success', True)})
                 if (result.get('requires_confirmation') and result.get('action_plan')) or result.get('requires_client_action'):
