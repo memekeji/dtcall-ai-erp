@@ -38,10 +38,28 @@ class ProjectMCPSemanticCoverageTests(SimpleTestCase):
             '客户总数是多少': 'count',
             '查看客户详情': 'detail',
             '列出最近的客户': 'list',
+            '查询未处理预警': 'list',
         }
         for query, expected in cases.items():
             with self.subTest(query=query):
                 self.assertEqual(project_mcp_service._infer_operation_from_query(query), expected)
+
+    def test_compound_alias_does_not_turn_reimbursement_into_monthly_report(self):
+        self.assertEqual(
+            project_mcp_service._collect_candidate_resources('查询本月报销', {}),
+            ['finance_expense'],
+        )
+
+    def test_compound_query_requires_every_explicit_read_resource(self):
+        from apps.ai.services.mcp_assistant import MCPAssistant
+
+        tools = [{'name': 'business_query', 'inputSchema': {
+            'properties': {'resource': {'enum': ['inventory', 'alert']}}
+        }}]
+        self.assertEqual(
+            MCPAssistant._required_query_resources('查询库存并列出未处理预警', tools),
+            {'inventory', 'alert'},
+        )
 
     def test_catalogue_schemas_reject_unknown_write_fields(self):
         from apps.ai.services.mcp_runtime import validate_input

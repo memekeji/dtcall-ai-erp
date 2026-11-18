@@ -5,6 +5,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 
 from apps.ai.models import AIChat, AIChatMessage, AIModelConfig
 from apps.ai.services.mcp_runtime import PROTOCOL_VERSION, active_user, project_mcp_runtime
+from apps.ai.services.project_mcp_service import project_mcp_service
 from apps.ai.utils.ai_client import AIClient
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class MCPAssistant:
                 '系统、库存、招聘、工资和财务原生流程通过 native_operation_schema 查看字段契约，再用 native_operation 调用已登记操作。'
                 'native_operation 的 arguments 必须按工具 schema 分为 data、query、path。原生业务写操作仅生成预览，用户明确确认后执行。'
                 '必须使用真实目录中的资源、目标ID和字段；缺少必填信息时向用户询问，禁止编造金额、日期、人员、编号、状态。'
+                '查询结果为空时，只能说明没有匹配记录并复述实际使用的筛选条件；禁止编造可能原因、建议筛选条件、泛化推荐或未执行的检查。'
                 'business_prepare 只生成变更预览，用户明确确认后才会执行。不得尝试自行确认。多条写操作逐条预览和确认。'
                 '查业务知识使用 knowledge_search，界面操作使用 ui_action。目录未接入的操作应明确说明，不能假装执行。'
                 '不能承诺所有操作都能回退。遇到权限拒绝或错误应如实说明。'
@@ -55,8 +57,11 @@ class MCPAssistant:
         messages.append({'role': 'user', 'content': query})
         components = []
         calls = []
+        called_query_resources = set()
         citations = []
         grounded = False
+        correction_attempted = False
+        required_query_resources = self._required_query_resources(query, native_tools)
         try:
             for _step in range(10):
                 message = client.tool_completion(messages, native_tools)
@@ -65,6 +70,19 @@ class MCPAssistant:
                     text = (message.get('content') or '').strip()
                     if not text:
                         return self._error('AI 未返回有效回复，请重试')
+                    missing_resources = required_query_resources - called_query_resources
+                    if missing_resources and not correction_attempted:
+                        correction_attempted = True
+                        labels = [project_mcp_service.RESOURCE_METADATA[item]['label']
+                                  for item in sorted(missing_resources)]
+                        messages.append({'role': 'assistant', 'content': text})
+                        messages.append({'role': 'user', 'content': (
+                            '你的回答缺少真实查询结果。请逐一调用 business_query 查询以下对象：'
+                            + '、'.join(labels) + '。禁止猜测、建议筛选条件或用未执行的查询代替结果。'
+                        )})
+                        continue
+                    if missing_resources:
+                        return self._error('请求涉及多个业务对象，但未能逐一取得真实数据，请拆分问题后重试')
                     return {
                         'success': True, 'intent_type': 'DATA_QUERY' if calls else 'AI_CHAT',
                         'message': text, 'result': text, 'ai_message': text,
@@ -93,6 +111,9 @@ class MCPAssistant:
                     if not isinstance(arguments, dict):
                         raise ValueError('工具参数必须是 JSON 对象')
                     result = project_mcp_runtime.call_tool(user, function.get('name'), arguments)
+                    if (function.get('name') == 'business_query' and arguments.get('resource')
+                            and result.get('success', True)):
+                        called_query_resources.add(arguments['resource'])
                 except (ValueError, PermissionError, KeyError, TypeError) as exc:
                     if isinstance(exc, (ValueError, TypeError)) and not isinstance(raw_arguments, dict):
                         return self._error('AI 返回了无效工具参数，请重试')
@@ -121,6 +142,23 @@ class MCPAssistant:
     def _error(message):
         return {'success': False, 'intent_type': None, 'source': 'unavailable', 'confidence': 0.0,
                 'requires_confirmation': False, 'ai_available': False, 'message': message, 'options': []}
+
+    @staticmethod
+    def _required_query_resources(query, tools):
+        """Require real results for every explicit read resource in a compound request."""
+        if project_mcp_service._infer_operation_from_query(str(query or '').lower()) in {
+                'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock'}:
+            return set()
+        readable = set()
+        for tool in tools:
+            function = tool.get('function') or {}
+            name = tool.get('name') or function.get('name')
+            if name == 'business_query':
+                schema = (tool.get('inputSchema') or tool.get('parameters') or
+                          function.get('parameters') or {})
+                readable.update(schema.get('properties', {}).get('resource', {}).get('enum') or [])
+        resources = project_mcp_service._collect_candidate_resources(str(query or '').lower(), {})
+        return {resource for resource in resources if resource in readable}
 
 
 mcp_assistant = MCPAssistant()

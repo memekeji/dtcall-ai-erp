@@ -715,10 +715,22 @@ class ProjectMCPService:
         if len(resources) > 1:
             return resources
         for resource, metadata in self.RESOURCE_METADATA.items():
-            if any(alias.lower() in query_lower for alias in metadata.get('aliases') or []):
+            if any(self._matches_resource_alias(query_lower, alias)
+                   for alias in metadata.get('aliases') or []):
                 if resource not in resources:
                     resources.append(resource)
         return resources
+
+    @staticmethod
+    def _matches_resource_alias(query_lower: str, alias: str) -> bool:
+        alias = str(alias or '').lower()
+        if not alias or alias not in query_lower:
+            return False
+        # “本月报销” contains “月报”, but it names reimbursement rather than
+        # a monthly report. Keep the short alias usable in “查询月报”.
+        if alias == '月报' and re.search(r'(?:本|上|下)月报销', query_lower):
+            return False
+        return True
 
     def _resolve_desired_operations(
             self,
@@ -757,6 +769,8 @@ class ProjectMCPService:
             ('submit', ('提交审批', '提交任务', '提交汇报', '送审', '提审')),
         )
         for operation, markers in operation_markers:
+            if operation == 'approve' and re.search(r'(?:未|待)处理预警', query_lower):
+                continue
             if any(marker in query_lower for marker in markers):
                 return operation
         if any(marker in query_lower for marker in ('多少', '几个', '数量', '总数', '统计', '合计')):

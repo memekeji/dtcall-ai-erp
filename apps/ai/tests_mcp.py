@@ -286,6 +286,32 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual(call.call_args.args[0].pk, 7)
         self.assertEqual(client.tool_completion.call_count, 2)
 
+    def test_compound_query_cannot_answer_before_each_resource_is_queried(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [{'id': 'inventory', 'type': 'function', 'function': {
+                'name': 'business_query', 'arguments': '{"resource":"inventory","operation":"list"}'}}]},
+            {'content': '库存没有预警，建议尝试其他筛选条件。'},
+            {'tool_calls': [{'id': 'alert', 'type': 'function', 'function': {
+                'name': 'business_query', 'arguments': '{"resource":"alert","operation":"list"}'}}]},
+            {'content': '库存和未处理预警均已查询。'},
+        ]
+        tools = [{'name': 'business_query', 'description': '', 'inputSchema': {
+            'type': 'object', 'properties': {'resource': {'type': 'string', 'enum': ['inventory', 'alert']}},
+            'required': ['resource'], 'additionalProperties': False,
+        }}]
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=tools), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', return_value={'success': True, 'data': {}}):
+            result = mcp_assistant.process(login_user(), '查询库存并列出未处理预警')
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['message'], '库存和未处理预警均已查询。')
+        self.assertEqual(client.tool_completion.call_count, 4)
+
     def test_malformed_tool_arguments_are_rejected_before_business_call(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
 
