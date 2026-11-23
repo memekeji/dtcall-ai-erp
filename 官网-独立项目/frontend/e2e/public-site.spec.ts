@@ -1,0 +1,70 @@
+import { expect, test } from 'playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/public/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const data = path.endsWith('/site') ? { siteName: 'DT 企业智能管理系统', logo: 'DT' }
+      : path.endsWith('/navigation') ? [{ path: '/updates', title: '更新中心', enabled: true }, { path: '/product', title: '产品能力', enabled: true }]
+      : path.includes('/pages/') ? { title: path.endsWith('/updates') ? '版本更新' : '', blocks: [] }
+      : path.endsWith('/resources') ? { resources: [], faqs: [] }
+      : path.endsWith('/releases') ? [{ id: 1, version: 'v2.4.0', title: '稳定版发布', summary: '更新日志', packageUrl: '/downloads/dt.zip', channel: 'stable' }]
+      : []
+    await route.fulfill({ json: { code: 200, data } })
+  })
+})
+
+test('滚动展示真实界面，移动端与减少动态效果时按顺序展示', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('企业一体化智能管理平台')
+  const desktop = test.info().project.name === 'chromium'
+  const opening = page.locator('.opening-window')
+  if (desktop) await expect(opening).toHaveCSS('transform', /matrix3d/)
+  await page.getByRole('link', { name: '滚动探索' }).click()
+  const stage = page.getByTestId('story-stage')
+  const inlineShot = page.getByRole('img', { name: '企业网盘真实界面' })
+  if (!desktop) {
+    await expect(opening).toHaveCSS('transform', 'none')
+    await expect(stage).toBeHidden()
+    await expect(inlineShot).toBeVisible()
+  } else {
+    await expect(stage).toHaveCSS('position', 'sticky')
+    await expect(stage).toHaveAttribute('data-active', '0')
+    await page.getByRole('heading', { name: '资料协同中心' }).scrollIntoViewIfNeeded()
+    await expect(stage).toHaveAttribute('data-active', '1')
+    await page.getByRole('heading', { name: '交付进度总览' }).scrollIntoViewIfNeeded()
+    await expect(stage).toHaveAttribute('data-active', '2')
+    await page.getByRole('heading', { name: '管理层看板' }).scrollIntoViewIfNeeded()
+    await expect(stage).toHaveAttribute('data-active', '0')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(stage).toBeHidden()
+    await expect(inlineShot).toBeVisible()
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth))
+})
+
+test('主导航可进入产品内页', async ({ page }) => {
+  await page.goto('/')
+  if (test.info().project.name === 'mobile') await page.getByLabel('官网菜单').press('Enter')
+  await page.getByRole('navigation').getByRole('link', { name: '产品能力' }).click()
+  await expect(page).toHaveURL(/\/product$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('产品能力')
+})
+
+test('公开更新入口显示实际版本和下载链接', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('banner').getByRole('link', { name: '更新中心' }).click()
+  await expect(page).toHaveURL(/\/updates$/)
+  await expect(page.getByText('v2.4.0', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '获取更新包' })).toHaveAttribute('href', '/downloads/dt.zip')
+})
+
+test('联系页预约表单提交到原线索接口', async ({ page }) => {
+  await page.route('**/api/public/leads', (route) => route.fulfill({ json: { code: 200, data: {} } }))
+  await page.goto('/contact')
+  await page.getByLabel('姓名').fill('演示访客')
+  await page.getByLabel('联系电话').fill('13800000000')
+  const request = page.waitForRequest((item) => item.url().endsWith('/api/public/leads') && item.method() === 'POST')
+  await page.getByRole('button', { name: '预约专属演示' }).click()
+  expect((await request).postDataJSON()).toMatchObject({ name: '演示访客', phone: '13800000000' })
+  await expect(page.getByRole('status')).toContainText('提交成功')
+})
