@@ -203,13 +203,6 @@ export function HomePage({ data }: HomePageProps) {
             ))}
           </div>
           <div className="story-stage" data-testid="story-stage" data-active={chapter}>
-            <nav className="story-nav" aria-label="工作台章节">
-              {productSurfaces.map((item, index) => (
-                <a key={item.id} href={`#${item.id}`} aria-current={chapter === index ? 'location' : undefined} onClick={() => setChapter(index)}>
-                  <span aria-hidden="true">0{index + 1}</span>{item.label}
-                </a>
-              ))}
-            </nav>
             <div className="story-meter" aria-hidden="true"><i className="story-progress" /></div>
             <figure className="story-screens" role="img" aria-label={`当前展示：${productSurfaces[chapter].label}`}>
               {productSurfaces.map((item, index) => (

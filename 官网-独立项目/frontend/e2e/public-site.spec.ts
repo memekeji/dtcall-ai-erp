@@ -27,6 +27,7 @@ test('滚动展示真实界面，移动端与减少动态效果时按顺序展�
   await page.getByRole('link', { name: '滚动探索' }).click()
   const stage = page.getByTestId('story-stage')
   const inlineShot = page.getByRole('img', { name: '企业网盘真实界面' })
+  await expect(page.getByRole('navigation', { name: '工作台章节' })).toHaveCount(0)
   if (!desktop) {
     await expect(opening).toHaveCSS('transform', 'none')
     await expect(stage.locator('.story-screens')).toBeHidden()
@@ -34,11 +35,8 @@ test('滚动展示真实界面，移动端与减少动态效果时按顺序展�
   } else {
     await expect(stage).toHaveCSS('position', 'sticky')
     await expect(stage).toHaveAttribute('data-active', '0')
-    const chapters = page.getByRole('navigation', { name: '工作台章节' })
-    await chapters.getByRole('link', { name: '企业网盘' }).focus()
-    await page.keyboard.press('Enter')
+    await page.getByRole('heading', { name: '资料协同中心' }).evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await expect(stage).toHaveAttribute('data-active', '1')
-    await expect(chapters.getByRole('link', { name: '企业网盘' })).toHaveAttribute('aria-current', 'location')
     await expect(stage.locator('.story-progress')).toHaveCSS('opacity', '1')
     await page.getByRole('heading', { name: '交付进度总览' }).evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await expect(stage).toHaveAttribute('data-active', '2')
@@ -48,7 +46,7 @@ test('滚动展示真实界面，移动端与减少动态效果时按顺序展�
     await expect(stage.locator('.story-screens')).toBeHidden()
     await expect(inlineShot).toBeVisible()
   }
-  await page.getByRole('navigation', { name: '工作台章节' }).getByRole('link', { name: '企业网盘' }).click()
+  await inlineShot.scrollIntoViewIfNeeded()
   await expect(inlineShot).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth))
 })
