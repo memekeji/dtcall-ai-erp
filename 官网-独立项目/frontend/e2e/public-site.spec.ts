@@ -19,26 +19,37 @@ test('滚动展示真实界面，移动端与减少动态效果时按顺序展�
   const desktop = test.info().project.name === 'chromium'
   const opening = page.locator('.opening-window')
   if (desktop) await expect(opening).toHaveCSS('transform', /matrix3d/)
+  if (desktop) {
+    const signal = page.locator('.stage-signal')
+    await page.mouse.move(820, 420)
+    await expect(signal).not.toHaveCSS('transform', 'none')
+  }
   await page.getByRole('link', { name: '滚动探索' }).click()
   const stage = page.getByTestId('story-stage')
   const inlineShot = page.getByRole('img', { name: '企业网盘真实界面' })
   if (!desktop) {
     await expect(opening).toHaveCSS('transform', 'none')
-    await expect(stage).toBeHidden()
+    await expect(stage.locator('.story-screens')).toBeHidden()
     await expect(inlineShot).toBeVisible()
   } else {
     await expect(stage).toHaveCSS('position', 'sticky')
     await expect(stage).toHaveAttribute('data-active', '0')
-    await page.getByRole('heading', { name: '资料协同中心' }).scrollIntoViewIfNeeded()
+    const chapters = page.getByRole('navigation', { name: '工作台章节' })
+    await chapters.getByRole('link', { name: '企业网盘' }).focus()
+    await page.keyboard.press('Enter')
     await expect(stage).toHaveAttribute('data-active', '1')
-    await page.getByRole('heading', { name: '交付进度总览' }).scrollIntoViewIfNeeded()
+    await expect(chapters.getByRole('link', { name: '企业网盘' })).toHaveAttribute('aria-current', 'location')
+    await expect(stage.locator('.story-progress')).toHaveCSS('opacity', '1')
+    await page.getByRole('heading', { name: '交付进度总览' }).evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await expect(stage).toHaveAttribute('data-active', '2')
-    await page.getByRole('heading', { name: '管理层看板' }).scrollIntoViewIfNeeded()
+    await page.getByRole('heading', { name: '管理层看板' }).evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await expect(stage).toHaveAttribute('data-active', '0')
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await expect(stage).toBeHidden()
+    await expect(stage.locator('.story-screens')).toBeHidden()
     await expect(inlineShot).toBeVisible()
   }
+  await page.getByRole('navigation', { name: '工作台章节' }).getByRole('link', { name: '企业网盘' }).click()
+  await expect(inlineShot).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth))
 })
 

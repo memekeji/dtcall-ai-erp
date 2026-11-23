@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "title": "Design System: DT 官网",
   "extensions": {
-    "shadows": [{ "name": "product-window", "value": "0 19px 65px #342c6133", "purpose": "Separate the hero product screenshot from its stage." }],
-    "motion": [{ "name": "screen-change", "value": "320ms ease", "purpose": "Crossfade the sticky product screenshots." }],
+    "shadows": [{ "name": "product-window", "value": "0 24px 80px #0009", "purpose": "Separate the hero product screenshot from its stage." }],
+    "motion": [{ "name": "screen-change", "value": "500ms cubic-bezier(.22, 1, .36, 1)", "purpose": "Reveal the active screenshot when the visitor changes chapters." }],
     "breakpoints": [{ "name": "scroll-story", "value": "900px" }, { "name": "compact", "value": "720px" }]
   },
   "components": [

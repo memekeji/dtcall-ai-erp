@@ -32,18 +32,21 @@ const trustSignals = [
 
 const productSurfaces = [
   {
+    id: 'workspace-overview',
     label: '经营总览',
     title: '管理层看板',
     text: '订单、合同、审批、项目状态集中呈现，让关键经营动作更容易被看见。',
     image: '/product-shots/dashboard-overview.png'
   },
   {
+    id: 'workspace-files',
     label: '企业网盘',
     title: '资料协同中心',
     text: '文件上传、下载、分享、收藏和回收在同一工作界面闭环处理。',
     image: '/product-shots/disk-center.png'
   },
   {
+    id: 'workspace-delivery',
     label: '项目交付',
     title: '交付进度总览',
     text: '项目状态、分类、计划与导出操作集中管理，适合持续推进交付过程。',
@@ -108,9 +111,13 @@ export function HomePage({ data }: HomePageProps) {
     () => {
       const media = gsap.matchMedia()
       media.add('(min-width: 900px) and (min-height: 560px) and (prefers-reduced-motion: no-preference)', () => {
-        gsap.fromTo('.opening-window', { scale: 0.91, y: 25, rotateX: 10, transformPerspective: 1200 }, {
-          scale: 1, y: 0, rotateX: 0, ease: 'none',
-          scrollTrigger: { trigger: '#home', start: 'top 64px', end: 'bottom 70%', scrub: true }
+        gsap.fromTo('.opening-window', { scale: 0.93, y: 30, rotateX: 17, transformPerspective: 1050 }, {
+          scale: 1, y: -38, rotateX: 0, ease: 'none',
+          scrollTrigger: { trigger: '#home', start: 'top 64px', end: 'bottom 60%', scrub: 0.45 }
+        })
+        gsap.fromTo('.story-progress', { scaleX: 0 }, {
+          scaleX: 1, ease: 'none',
+          scrollTrigger: { trigger: '.story-chapters', start: 'top 63%', end: 'bottom 63%', scrub: true }
         })
         pageRef.current?.querySelectorAll('.story-chapter').forEach((trigger, index) => {
           ScrollTrigger.create({
@@ -120,6 +127,26 @@ export function HomePage({ data }: HomePageProps) {
           })
         })
       })
+      media.add('(min-width: 900px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)', () => {
+        const opening = pageRef.current?.querySelector<HTMLElement>('.opening')
+        const signal = opening?.querySelector('.stage-signal')
+        if (!opening || !signal) return
+        const moveX = gsap.quickTo(signal, 'x', { duration: 0.65, ease: 'power3.out' })
+        const moveY = gsap.quickTo(signal, 'y', { duration: 0.65, ease: 'power3.out' })
+        const move = (event: PointerEvent) => {
+          if (event.pointerType !== 'mouse') return
+          const bounds = opening.getBoundingClientRect()
+          moveX((event.clientX - bounds.left) / bounds.width * 112 - 56)
+          moveY((event.clientY - bounds.top) / bounds.height * 68 - 34)
+        }
+        const reset = () => { moveX(0); moveY(0) }
+        opening.addEventListener('pointermove', move)
+        opening.addEventListener('pointerleave', reset)
+        return () => {
+          opening.removeEventListener('pointermove', move)
+          opening.removeEventListener('pointerleave', reset)
+        }
+      })
       return () => media.revert()
     },
     { scope: pageRef }
@@ -128,6 +155,7 @@ export function HomePage({ data }: HomePageProps) {
   return (
     <main ref={pageRef} id="main-content" className="public-home" tabIndex={-1}>
       <section id="home" className="opening">
+        <div className="stage-signal" aria-hidden="true"><i /><i /><i /></div>
         <div className="section-shell opening-inner">
           <div className="opening-copy">
             <h1>{heroTitle === '企业一体化智能管理平台' ? <><span>企业一体化</span><span>智能管理平台</span></> : heroTitle}</h1>
@@ -140,7 +168,6 @@ export function HomePage({ data }: HomePageProps) {
             </div>
           </div>
           <div className="opening-stage">
-            <span className="stage-mark" aria-hidden="true">{data.site.logo}</span>
             <figure className="opening-window">
               <figcaption className="window-bar"><i aria-hidden="true" /><span>{data.site.name}</span><strong>真实产品界面</strong></figcaption>
               <img src="/product-shots/dashboard-overview.png" alt="DT 经营总览，展示客户、合同、项目和审批指标" width={2000} height={1200} />
@@ -158,29 +185,39 @@ export function HomePage({ data }: HomePageProps) {
         ))}
       </section>
 
-      <section id="experience" className="section-shell product-story" aria-labelledby="experience-title">
-        <div className="section-heading">
+      <section id="experience" className="product-story" aria-labelledby="experience-title">
+        <div className="section-shell">
+        <div className="section-heading story-heading">
           <h2 id="experience-title">走进真实的 DT 工作台</h2>
           <p>{hero?.content || '从经营看板到文件协作和项目交付，关键工作都能在同一套系统中完成。'}</p>
         </div>
         <div className="story-layout">
           <div className="story-chapters">
             {productSurfaces.map((item, index) => (
-              <article className="story-chapter" key={item.title} data-current={chapter === index}>
+              <article className="story-chapter" id={item.id} key={item.id} data-current={chapter === index}>
+                <span className="chapter-index" aria-hidden="true">0{index + 1}</span>
                 <h3>{item.title}</h3>
                 <p>{item.text}</p>
                 <img className="story-inline" src={item.image} alt={`${item.label}真实界面`} loading="lazy" />
               </article>
             ))}
           </div>
-          <figure className="story-stage" data-testid="story-stage" data-active={chapter} aria-hidden="true">
-            <figcaption className="window-bar"><i />{productSurfaces[chapter].label}<strong>{chapter + 1} / {productSurfaces.length}</strong></figcaption>
-            <div className="story-screens">
+          <div className="story-stage" data-testid="story-stage" data-active={chapter}>
+            <nav className="story-nav" aria-label="工作台章节">
               {productSurfaces.map((item, index) => (
-                <img key={item.image} src={item.image} alt="" data-current={chapter === index} loading="lazy" />
+                <a key={item.id} href={`#${item.id}`} aria-current={chapter === index ? 'location' : undefined} onClick={() => setChapter(index)}>
+                  <span aria-hidden="true">0{index + 1}</span>{item.label}
+                </a>
               ))}
-            </div>
-          </figure>
+            </nav>
+            <div className="story-meter" aria-hidden="true"><i className="story-progress" /></div>
+            <figure className="story-screens" role="img" aria-label={`当前展示：${productSurfaces[chapter].label}`}>
+              {productSurfaces.map((item, index) => (
+                <img key={item.image} src={item.image} alt="" data-current={chapter === index} decoding="async" />
+              ))}
+            </figure>
+          </div>
+        </div>
         </div>
       </section>
 
