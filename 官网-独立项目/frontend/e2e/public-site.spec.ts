@@ -3,7 +3,7 @@ import { expect, test } from 'playwright/test'
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/public/**', async (route) => {
     const path = new URL(route.request().url()).pathname
-    const data = path.endsWith('/site') ? { siteName: 'DT 企业智能管理系统', logo: 'DT' }
+    const data = path.endsWith('/site') ? { siteName: 'DT 企业智能管理系统', logo: 'DT', company: '广州米姆信息科技有限公司', phone: '020-87581205/14737363737', email: 'sw@51miimu.com', address: '广州市天河区高普路38号405-415' }
       : path.endsWith('/navigation') ? [{ path: '/updates', title: '更新中心', enabled: true }, { path: '/product', title: '产品能力', enabled: true }]
       : path.includes('/pages/') ? { title: path.endsWith('/updates') ? '版本更新' : '', blocks: [] }
       : path.endsWith('/resources') ? { resources: [], faqs: [] }
@@ -72,6 +72,13 @@ test('公开更新入口显示实际版本和下载链接', async ({ page }) => 
 test('联系页预约表单提交到原线索接口', async ({ page }) => {
   await page.route('**/api/public/leads', (route) => route.fulfill({ json: { code: 200, data: {} } }))
   await page.goto('/contact')
+  for (const region of [page.getByRole('main'), page.getByRole('contentinfo')]) {
+    await expect(region.getByText('广州米姆信息科技有限公司')).toBeVisible()
+    await expect(region.getByText('广州市天河区高普路38号405-415')).toBeVisible()
+    await expect(region.getByRole('link', { name: '020-87581205' })).toHaveAttribute('href', 'tel:020-87581205')
+    await expect(region.getByRole('link', { name: '14737363737' })).toHaveAttribute('href', 'tel:14737363737')
+    await expect(region.getByRole('link', { name: 'sw@51miimu.com' })).toHaveAttribute('href', 'mailto:sw@51miimu.com')
+  }
   await page.getByLabel('姓名').fill('演示访客')
   await page.getByLabel('联系电话').fill('13800000000')
   const request = page.waitForRequest((item) => item.url().endsWith('/api/public/leads') && item.method() === 'POST')

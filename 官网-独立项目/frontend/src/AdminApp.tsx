@@ -302,7 +302,8 @@ function SitePanel({ site, update }: { site: SiteConfig; update: (site: SiteConf
     {field('副标题', site.subtitle, (subtitle) => update({ ...site, subtitle }))}
     {field('主标语', site.slogan, (slogan) => update({ ...site, slogan }))}
     {readonlyField('官网域名', 'https://www.dtcall.cn')}
-    {field('联系电话', site.phone, (phone) => update({ ...site, phone }))}
+    {field('运营公司', site.company, (company) => update({ ...site, company }))}
+    {field('联系电话（多个号码用 / 分隔）', site.phone, (phone) => update({ ...site, phone }))}
     {field('联系邮箱', site.email, (email) => update({ ...site, email }))}
     {field('地址', site.address, (address) => update({ ...site, address }))}
     {field('ICP备案', site.icp, (icp) => update({ ...site, icp }))}

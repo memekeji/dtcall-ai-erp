@@ -1,4 +1,4 @@
-import { FormEvent, useRef, useState } from 'react'
+import { FormEvent, Fragment, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { useGSAP } from '@gsap/react'
@@ -372,6 +372,12 @@ export function HomePage({ data }: HomePageProps) {
   )
 }
 
+export function PhoneLinks({ phone }: { phone: string }) {
+  return [...new Set(phone.split('/').map(number => number.trim()).filter(Boolean))].map((number, index) => (
+    <Fragment key={number}>{index > 0 && ' / '}<a href={`tel:${number.replace(/\s/g, '')}`}>{number}</a></Fragment>
+  ))
+}
+
 function ContactSection({ site, sourcePath }: { site: SiteConfig; sourcePath: string }) {
   const emptyLead = { name: '', phone: '', company: '', message: '', sourcePath }
   const [lead, setLead] = useState<Lead>(emptyLead)
@@ -400,7 +406,8 @@ function ContactSection({ site, sourcePath }: { site: SiteConfig; sourcePath: st
           <h2>预约产品演示</h2>
           <p>告诉我们你正在评估的业务场景或部署方式，我们会结合你的需求安排演示。</p>
           <ul>
-            {site.phone && <li>联系电话：<a href={`tel:${site.phone}`}>{site.phone}</a></li>}
+            {site.company && <li>公司名称：{site.company}</li>}
+            {site.phone && <li>联系电话：<PhoneLinks phone={site.phone} /></li>}
             {site.email && <li>联系邮箱：<a href={`mailto:${site.email}`}>{site.email}</a></li>}
             {site.address && <li>服务地址：{site.address}</li>}
           </ul>

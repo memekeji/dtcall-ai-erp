@@ -17,6 +17,7 @@ export type SEO = {
 
 export type SiteConfig = {
   name: string
+  company: string
   subtitle: string
   slogan: string
   description: string
@@ -277,6 +278,7 @@ export type BackupInfo = {
 
 type BackendSiteConfig = {
   siteName?: string
+  company?: string
   slogan?: string
   logo?: string
   favicon?: string
@@ -536,6 +538,7 @@ function fromSiteConfig(site: BackendSiteConfig): SiteConfig {
   const seo = siteSEO(site)
   return {
     name: site.siteName || 'DT 企业智能管理系统',
+    company: site.company || '',
     subtitle: site.slogan || '',
     slogan: site.slogan || '',
     description: site.seoDescription || seo.description,
@@ -554,6 +557,7 @@ function fromSiteConfig(site: BackendSiteConfig): SiteConfig {
 function toSiteConfig(site: SiteConfig): BackendSiteConfig {
   return {
     siteName: site.name,
+    company: site.company,
     slogan: site.slogan || site.subtitle,
     logo: site.logo,
     favicon: site.favicon || '',

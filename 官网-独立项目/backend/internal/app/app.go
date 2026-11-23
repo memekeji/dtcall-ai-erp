@@ -81,6 +81,7 @@ type SiteData struct {
 
 type SiteConfig struct {
 	SiteName       string `json:"siteName"`
+	Company        string `json:"company"`
 	Slogan         string `json:"slogan"`
 	Logo           string `json:"logo"`
 	Favicon        string `json:"favicon"`
@@ -660,6 +661,18 @@ func applyLegacySiteRefresh(data *SiteData) {
 }
 
 func refreshLegacySiteConfig(site *SiteConfig) {
+	if strings.TrimSpace(site.Company) == "" {
+		site.Company = defaultContactCompany
+	}
+	if strings.TrimSpace(site.Phone) == "400-888-2026" {
+		site.Phone = defaultContactPhone
+	}
+	if strings.EqualFold(strings.TrimSpace(site.Email), "business@dtcall.com") {
+		site.Email = defaultContactEmail
+	}
+	if strings.TrimSpace(site.Address) == "中国 · 企业数字化服务中心" {
+		site.Address = defaultContactAddress
+	}
 	if looksLocalDomain(site.Domain) || strings.TrimSpace(site.Domain) == "" {
 		site.Domain = defaultPublicDomain
 	}
@@ -2446,9 +2459,16 @@ func defaultSEO(title, desc, path string) SEO {
 	return SEO{Title: title, Keywords: keywords, Description: desc, Canonical: buildCanonical(path), OgTitle: title, OgDesc: desc, OgImage: ""}
 }
 
+const (
+	defaultContactCompany = "广州米姆信息科技有限公司"
+	defaultContactPhone   = "020-87581205/14737363737"
+	defaultContactEmail   = "sw@51miimu.com"
+	defaultContactAddress = "广州市天河区高普路38号405-415"
+)
+
 func defaultSiteData() SiteData {
 	now := nowString()
-	site := SiteConfig{SiteName: "DT 企业智能管理系统", Slogan: "轻奢蓝金未来科技风的一体化企业智能管理平台", Logo: "DT", Favicon: "", Phone: "400-888-2026", Email: "business@dtcall.com", Address: "中国 · 企业数字化服务中心", ICP: "", Domain: defaultPublicDomain, ThemePrimary: "#0D4FBE", SeoTitle: "DT 企业智能管理系统 - CRM、合同、财务、项目、OA 一体化企业管理平台", SeoKeywords: "企业管理系统,CRM系统,合同管理系统,财务管理系统,项目管理系统,OA系统,私有化部署,在线更新,企业一体化平台", SeoDescription: "DT 企业智能管理系统覆盖 CRM、合同、财务、项目、OA、AI 协同、私有化部署与官网更新中心，帮助企业构建统一流程、统一数据和持续升级能力。", OgImage: ""}
+	site := SiteConfig{SiteName: "DT 企业智能管理系统", Company: defaultContactCompany, Slogan: "轻奢蓝金未来科技风的一体化企业智能管理平台", Logo: "DT", Favicon: "", Phone: defaultContactPhone, Email: defaultContactEmail, Address: defaultContactAddress, ICP: "", Domain: defaultPublicDomain, ThemePrimary: "#0D4FBE", SeoTitle: "DT 企业智能管理系统 - CRM、合同、财务、项目、OA 一体化企业管理平台", SeoKeywords: "企业管理系统,CRM系统,合同管理系统,财务管理系统,项目管理系统,OA系统,私有化部署,在线更新,企业一体化平台", SeoDescription: "DT 企业智能管理系统覆盖 CRM、合同、财务、项目、OA、AI 协同、私有化部署与官网更新中心，帮助企业构建统一流程、统一数据和持续升级能力。", OgImage: ""}
 	return SiteData{Site: site, Navigation: defaultNavigation(), Pages: defaultPages(now), Products: defaultProducts(now), Solutions: defaultSolutions(now), Cases: defaultCases(now), News: defaultNews(now), Resources: defaultResources(now), FAQs: defaultFAQs(), Releases: defaultReleases(now), Users: defaultUsers(), Roles: defaultRoles(), Logs: []OperationLog{}, UpdatedAt: now, NextLeadID: 1, NextLogID: 1, NextItemID: 1000}
 }
 

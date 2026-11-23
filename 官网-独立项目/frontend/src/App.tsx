@@ -1,6 +1,6 @@
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { AdminApp } from './AdminApp'
-import { GenericPage, HomePage } from './HomePage'
+import { GenericPage, HomePage, PhoneLinks } from './HomePage'
 import { useDocumentSEO, usePublicData } from './hooks'
 import './styles.css'
 import './public-site.css'
@@ -71,9 +71,10 @@ function Footer({ data }: { data: NonNullable<ReturnType<typeof usePublicData>['
         <p>{data.site.description}</p>
       </div>
       <div>
-        <span>{data.site.phone}</span>
-        <span>{data.site.email}</span>
-        <span>{data.site.address}</span>
+        {data.site.company && <span>{data.site.company}</span>}
+        {data.site.phone && <span><PhoneLinks phone={data.site.phone} /></span>}
+        {data.site.email && <a href={`mailto:${data.site.email}`}>{data.site.email}</a>}
+        {data.site.address && <span>{data.site.address}</span>}
       </div>
       <div>
         <span>CRM / 合同 / 财务 / 项目 / OA 一体化</span>
