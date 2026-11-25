@@ -182,6 +182,7 @@ class ModelDiscoveryTests(SimpleTestCase):
 
     def test_batch_collection_update_is_rejected_before_preparing_any_write(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
+        from apps.ai.services.enhanced_intent_service import enhanced_intent_service
 
         user = SimpleNamespace(is_authenticated=True, is_active=True, status=1, is_superuser=True,
                                has_perm=lambda _permission: True)
@@ -199,7 +200,11 @@ class ModelDiscoveryTests(SimpleTestCase):
         self.assertIn('success', result, repr(result))
         self.assertFalse(result['success'])
         self.assertIn('批量写入请求', result['message'])
+        meta = enhanced_intent_service._build_recognition_meta(result)
+        self.assertEqual(meta['source_label'], '操作校验')
+        self.assertEqual(meta['status_label'], '模型未调用')
         call.assert_not_called()
+        client.tool_completion.assert_not_called()
 
     def test_collection_queries_require_finance_records_not_fulfillment_status(self):
         from apps.ai.services.mcp_assistant import mcp_assistant

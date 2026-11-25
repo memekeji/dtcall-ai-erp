@@ -92,7 +92,7 @@ class MCPAssistant:
             'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock'}
         batch_write_requested = write_requested and any(marker in str(query or '') for marker in ('所有', '全部', '每个', '每一', '批量'))
         if batch_write_requested:
-            return self._error('识别到批量写入请求。本助手当前只支持逐条生成变更预览并确认，暂不自动批量更新。请指定具体目标；订单收款须先核验真实回款记录，不能直接修改履约状态或财务同步状态代替收款。')
+            return self._validation_error('识别到批量写入请求。本助手当前只支持逐条生成变更预览并确认，暂不自动批量更新。请指定具体目标；订单收款须先核验真实回款记录，不能直接修改履约状态或财务同步状态代替收款。')
         try:
             for _step in range(10):
                 message = client.tool_completion(messages, native_tools)
@@ -273,6 +273,12 @@ class MCPAssistant:
                        f'模型服务调用失败（HTTP {exc.status_code}），请检查接口与工具调用能力' if exc.status_code else str(exc))
         result = self._error(message)
         result.update(error_code=exc.error_code, failure_reason=message)
+        return result
+
+    @staticmethod
+    def _validation_error(message):
+        result = MCPAssistant._error(message)
+        result['source'] = 'validation'
         return result
 
 
