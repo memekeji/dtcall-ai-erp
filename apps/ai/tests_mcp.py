@@ -192,16 +192,16 @@ class MCPAssistantTests(SimpleTestCase):
         )
         client = AIClient.from_config(config.to_runtime_config())
         response = SimpleNamespace(json=lambda: {
-            'choices': [{'finish_reason': 'tool_calls', 'message': {
-                'tool_calls': [{'id': 'call-1', 'type': 'function', 'function': {
-                    'name': 'project_capabilities', 'arguments': '{}',
-                }}],
-            }}],
+            'message': {'tool_calls': [{'id': 'call-1', 'function': {
+                'name': 'project_capabilities', 'arguments': {},
+            }}]},
         })
         with patch.object(client, '_make_request', return_value=response) as request:
             result = client.tool_completion([{'role': 'user', 'content': '有哪些功能'}], [])
 
         self.assertEqual(result['tool_calls'][0]['function']['name'], 'project_capabilities')
+        self.assertEqual(request.call_args.args[1], 'http://127.0.0.1:11434/api/chat')
+        self.assertFalse(request.call_args.kwargs['json']['think'])
         self.assertNotIn('Authorization', request.call_args.kwargs['headers'])
 
     def test_remote_openai_compatible_tool_request_still_requires_api_key(self):

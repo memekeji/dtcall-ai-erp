@@ -100,7 +100,7 @@ class ProjectMCPRuntime:
             result.append({**item, 'operations': operations})
         return result
 
-    def list_tools(self, user):
+    def list_tools(self, user, compact=False):
         if not active_user(user):
             return []
         capabilities = self.capabilities(user)
@@ -118,10 +118,10 @@ class ProjectMCPRuntime:
                 'operation': {'type': 'string', 'enum': ['list', 'count', 'summary']}, 'filters': {'type': 'object'},
             }, ['resource', 'operation']),
             ('business_action_schema', '查看写操作的允许字段和必填信息。必须先查询真实目标 ID，再准备操作。', {
-                'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string'},
+                'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string', 'enum': ['create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
             }, ['resource', 'operation']),
             ('business_prepare', '校验并预览新增、编辑、删除、审批等操作，每次一条记录。用户明确确认后才写入。缺失信息应询问用户。', {
-                'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string'},
+                'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string', 'enum': ['create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
                 'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'maxItems': 1},
                 'changes': {'type': 'object'},
             }, ['resource', 'operation']),
@@ -139,6 +139,10 @@ class ProjectMCPRuntime:
                 'operation_name': {'type': 'string', 'enum': sorted({item['resource'].removeprefix('native:') for item in capabilities if item['resource'].startswith('native:')})}, 'arguments': {'type': 'object'},
             }, ['operation_name', 'arguments']),
         ]
+        for definition in definitions:
+            if compact and definition[0] in {'native_operation', 'native_operation_schema'}:
+                definition[2]['operation_name'].pop('enum', None)
+                definition[2]['operation_name']['description'] = '必须使用 project_capabilities 返回的真实操作名称；执行时再次按当前用户权限校验。'
         return [{'name': name, 'description': description,
                  'inputSchema': {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False},
                  'annotations': {'readOnlyHint': name not in {'business_prepare', 'ui_action', 'native_operation'},

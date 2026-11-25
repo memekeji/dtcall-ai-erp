@@ -135,6 +135,7 @@ class ProjectMCPSemanticCoverageTests(SimpleTestCase):
             '提交这条审批申请': 'submit',
             '发布这条公告': 'publish',
             '撤回这条审批申请': 'withdraw',
+            '把订单收款状态改为已收款': 'update',
             '执行入库': 'stock',
             '查询未处理预警': 'list',
         }

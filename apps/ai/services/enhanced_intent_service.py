@@ -2160,6 +2160,9 @@ class EnhancedIntentService:
         if source == 'ai':
             source_label = 'AI识别'
             status_label = '模型可用'
+        elif source == 'unavailable':
+            source_label = '调用失败'
+            status_label = '模型不可用' if ai_configured else '未配置模型'
         else:
             source_label = '规则降级'
             status_label = '模型不可用' if ai_configured else '未配置模型'

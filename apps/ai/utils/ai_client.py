@@ -299,23 +299,104 @@ class OpenAIClient(BaseAIClient):
     def _rest_url(self, path: str) -> str:
         return self._join_url(path, "https://api.openai.com/v1")
 
+    def list_models(self):
+        if not self.api_key and not self._is_local_endpoint():
+            raise AIClientError('AI 密钥未配置')
+        response = self._make_request('GET', self._rest_url('/models'), headers=self._request_headers())
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get('data'), list):
+            raise AIClientError('模型服务未返回有效的模型列表')
+        names = []
+        for item in payload['data']:
+            name = item.get('id') if isinstance(item, dict) else None
+            if isinstance(name, str) and name.strip() and name.strip() not in names:
+                names.append(name.strip())
+        return names
+
+    def _is_ollama_endpoint(self):
+        parsed = urlparse(self.base_url or '')
+        return (parsed.hostname or '').lower() in {'localhost', '127.0.0.1', '::1'} and parsed.port == 11434
+
     def tool_completion(self, messages, tools):
         if not self.model_config.get('chat'):
             raise AIClientError('AI 模型未配置')
         if not self.api_key and not self._is_local_endpoint():
             raise AIClientError('AI 密钥未配置')
-        response = self._make_request(
-            'POST', self._rest_url('/chat/completions'),
-            headers=self._request_headers(), json={
-                'model': self.model_config['chat'], 'messages': messages,
-                'tools': tools, 'tool_choice': 'auto', 'parallel_tool_calls': False,
-                'temperature': 0.1, 'max_tokens': 2400,
-            },
-        )
+        if self._is_ollama_endpoint():
+            ollama_base = self.base_url.rstrip('/')
+            if ollama_base.endswith('/v1'):
+                ollama_base = ollama_base[:-3]
+            native_messages = []
+            tool_names = {}
+            for item in messages:
+                native_message = dict(item)
+                if item.get('tool_calls'):
+                    native_calls = []
+                    for index, call in enumerate(item['tool_calls']):
+                        function = call.get('function') or {}
+                        arguments = function.get('arguments') or {}
+                        if isinstance(arguments, str):
+                            try:
+                                arguments = json.loads(arguments)
+                            except json.JSONDecodeError:
+                                arguments = {}
+                        call_id = call.get('id')
+                        if call_id:
+                            tool_names[call_id] = function.get('name', '')
+                        native_calls.append({'function': {'name': function.get('name', ''),
+                                                           'arguments': arguments}, 'index': index})
+                    native_message['tool_calls'] = native_calls
+                if item.get('role') == 'tool':
+                    tool_name = tool_names.get(item.get('tool_call_id'))
+                    native_message.pop('tool_call_id', None)
+                    if tool_name:
+                        native_message['tool_name'] = tool_name
+                native_messages.append(native_message)
+            response = self._make_request('POST', ollama_base + '/api/chat',
+                                          headers=self._request_headers(), json={
+                'model': self.model_config['chat'], 'messages': native_messages,
+                'tools': tools, 'stream': False, 'think': False,
+            })
+            message = response.json().get('message') or {}
+            tool_calls = []
+            for index, item in enumerate(message.get('tool_calls') or []):
+                function = item.get('function') or {}
+                if not function.get('name'):
+                    continue
+                tool_calls.append({'id': item.get('id') or f'ollama-call-{index}', 'type': 'function',
+                                   'function': {'name': function['name'],
+                                                'arguments': function.get('arguments') or {}}})
+            content = message.get('content') or ''
+            if not content and not tool_calls:
+                raise AIClientError('Ollama 未返回文本或工具调用，请检查模型是否支持工具调用',
+                                    error_code='empty_response')
+            return {'content': content, 'tool_calls': tool_calls}
+        data = {
+            'model': self.model_config['chat'], 'messages': messages,
+            'tools': tools, 'tool_choice': 'auto', 'parallel_tool_calls': False,
+            'temperature': 0.1, 'max_tokens': 2400,
+        }
+        for attempt in range(4):
+            try:
+                response = self._make_request('POST', self._rest_url('/chat/completions'),
+                                              headers=self._request_headers(), json=data)
+                break
+            except AIClientError as exc:
+                detail = str(exc.detail).lower()
+                if exc.status_code != 400 or attempt == 3 or not any(
+                        marker in detail for marker in ('unsupported', 'not supported', 'only the default')):
+                    raise
+                rejected = next((key for key in ('parallel_tool_calls', 'temperature', 'max_tokens')
+                                 if key in data and key in detail), None)
+                if not rejected:
+                    raise
+                value = data.pop(rejected)
+                if rejected == 'max_tokens':
+                    data['max_completion_tokens'] = value
         payload = response.json()
         choices = payload.get('choices') or []
         if not choices or choices[0].get('finish_reason') not in {'stop', 'tool_calls'}:
-            raise AIClientError('AI 工具调用返回不完整，请重试')
+            raise AIClientError('模型回复被截断或未完成，请缩小请求范围后重试', error_code='incomplete_response')
         message = choices[0].get('message')
         if not isinstance(message, dict) or not (message.get('content') or message.get('tool_calls')):
             raise AIClientError('AI 未返回有效回复或工具调用')

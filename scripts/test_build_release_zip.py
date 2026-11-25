@@ -84,6 +84,8 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('manage.py repair_finance_expense_schema --check', script)
         self.assertNotIn('manage.py migrate_idempotent --noinput', script)
         self.assertIn('manage.py collectstatic --noinput', script)
+        self.assertIn('manage.py migrate --noinput', script)
+        self.assertLess(script.index('manage.py migrate --noinput'), script.index('manage.py collectstatic --noinput'))
         self.assertIn('manage.py check --deploy', script)
         self.assertIn('kill -HUP', script)
         self.assertLess(

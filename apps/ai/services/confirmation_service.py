@@ -138,6 +138,8 @@ class AIConfirmationService:
         return normalized_resource, merged_context
 
     def build_confirmation_payload(self, intent_result: dict, user=None) -> dict:
+        if intent_result.get('action') not in {'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock', 'execute'}:
+            return {}
         action_request = self.build_action_request(intent_result, user=user)
         if not action_request or not intent_result.get('requires_confirmation'):
             return {}

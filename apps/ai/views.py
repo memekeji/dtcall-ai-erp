@@ -187,6 +187,35 @@ class AIModelConfigListView(
             return super().get(request, *args, **kwargs)
 
 
+class AIModelDiscoveryView(LoginRequiredMixin, View):
+    permission_required = ('ai.add_aimodelconfig', 'ai.change_aimodelconfig')
+
+    def post(self, request):
+        if not any(request.user.has_perm(code) for code in ('ai.add_aimodelconfig', 'ai.change_aimodelconfig')):
+            return JsonResponse({'success': False, 'message': '没有模型配置权限'}, status=403)
+        form = AIModelConfigForm(data={
+            'name': 'model-discovery', 'model_names': 'model-discovery',
+            'api_base': request.POST.get('api_base', ''),
+            'api_key': request.POST.get('api_key', ''),
+        })
+        if not form.is_valid():
+            return JsonResponse({'success': False, 'message': '请检查接口地址和 API 密钥',
+                                 'errors': form.errors.get_json_data()}, status=400)
+        try:
+            client = AIClient.from_config({'api_base': form.cleaned_data['api_base'],
+                                          'api_key': form.cleaned_data.get('api_key', '')})
+            client.max_retries = 0
+            models = client.list_models()
+        except AIClientError as exc:
+            status = f'（HTTP {exc.status_code}）' if exc.status_code else ''
+            return JsonResponse({'success': False, 'message': f'获取模型列表失败{status}，请检查地址、密钥和模型服务',
+                                 'error_code': exc.error_code}, status=502)
+        except (ValueError, TypeError):
+            return JsonResponse({'success': False, 'message': '模型服务返回的数据格式无效'}, status=502)
+        return JsonResponse({'success': True, 'models': models,
+                             'message': f'已获取 {len(models)} 个模型' if models else '当前接口没有返回可用模型'})
+
+
 class AIModelConfigCreateView(
         LoginRequiredMixin,
         PermissionRequiredMixin,
@@ -864,6 +893,9 @@ class AIChatDetailView(
     template_name = 'ai/chat_detail.html'
     context_object_name = 'chat'
 
+    def get_queryset(self):
+        return AIChat.objects.filter(user=self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['messages'] = self.object.messages.order_by('created_at')
@@ -874,6 +906,8 @@ class AIChatDetailView(
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             chat = self.get_object()
             messages = chat.messages.order_by('created_at')
+            self.message_operations = {operation.ai_message_id: operation for operation in
+                                       AIOperation.objects.filter(chat=chat, user=request.user).order_by('created_at')}
 
             return JsonResponse({
                 'id': chat.id,
@@ -919,6 +953,18 @@ class AIChatDetailView(
             return payload
 
         task = payload.get('task')
+        operation = getattr(self, 'message_operations', {}).get(message.id)
+        if operation and isinstance(task, dict) and operation.status != 'preview':
+            status_text = {'executed': '本次操作已执行完成。需要更正时请重新发起业务操作。',
+                           'cancelled': '本次操作已取消，未写入业务数据。',
+                           'rolled_back': '本次操作已回退。',
+                           'failed': '本次操作执行失败，请核查后重新生成预览。',
+                           'confirmed': '本次操作已提交执行，请查询业务结果。'}.get(operation.status, '本次操作已处理。')
+            task = {**task, 'execution_status': operation.status, 'options': [],
+                    'message': status_text, 'safety_notice': status_text, 'can_rollback': False}
+            task.pop('confirmation_token', None)
+            return {**payload, 'task': task, 'options': [], 'requires_confirmation': False,
+                    'confirmation': {'required': False}}
         action = str(
             (payload.get('action') or (task.get('action') if isinstance(task, dict) else '') or '')
         ).lower()
@@ -2361,6 +2407,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
         operation = operation_service.get_latest_preview_operation(user, chat_id=chat_id)
         if not operation:
+            if command == 'confirm':
+                return {'success': False, 'status': 'error', 'requires_confirmation': False,
+                        'message': '当前会话没有待确认的操作。请先描述要修改的目标和字段，核对变更预览后再确认。',
+                        'options': []}
             return None
 
         if command == 'confirm':

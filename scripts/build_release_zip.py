@@ -238,6 +238,8 @@ $python_bin manage.py repair_finance_expense_schema --check
 # This command never scans or changes migrations from other applications.
 $python_bin manage.py repair_department_schema --record-migration
 $python_bin manage.py repair_department_schema --check
+# Include migrations from AI and every other shipped application before reload.
+$python_bin manage.py migrate --noinput
 $python_bin manage.py collectstatic --noinput
 $python_bin manage.py check --deploy
 

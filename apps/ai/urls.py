@@ -167,6 +167,7 @@ urlpatterns = [
     path('audit-logs/', AuditLogView.as_view(), name='audit_logs'),
 
     # 模型管理
+    path('model-config/discover-models/', views.AIModelDiscoveryView.as_view(), name='model_discovery'),
     path('models/list/', ModelListView.as_view(), name='model_list'),
 
     # 智能体中心

@@ -677,11 +677,11 @@ layui.use(['layer', 'jquery'], function() {
         if (!(task && task.operation_id && task.confirmation_token)) {
             return false;
         }
-        return ['executed', 'cancelled', 'rolled_back'].indexOf(task.execution_status) === -1;
+        return ['executed', 'cancelled', 'rolled_back', 'failed', 'confirmed'].indexOf(task.execution_status) === -1;
     }
 
     function isFinishedDialogTask(task) {
-        return !!(task && task.operation_id && ['executed', 'cancelled', 'rolled_back'].indexOf(task.execution_status) !== -1);
+        return !!(task && task.operation_id && ['executed', 'cancelled', 'rolled_back', 'failed', 'confirmed'].indexOf(task.execution_status) !== -1);
     }
 
     function normalizeTaskOptions(task, options) {
@@ -802,10 +802,14 @@ layui.use(['layer', 'jquery'], function() {
         return {event: eventName, data: payload};
     }
 
-    function consumeSSEBuffer(buffer, onEvent) {
+    function consumeSSEBuffer(buffer, onEvent, flush) {
         buffer = String(buffer || '').replace(/\r\n/g, '\n');
         var frames = buffer.split('\n\n');
         var remainder = frames.pop();
+        if (flush && remainder.trim()) {
+            frames.push(remainder);
+            remainder = '';
+        }
         frames.forEach(function(frame) {
             if (frame && frame.trim()) {
                 onEvent(parseSSEFrame(frame));
@@ -829,6 +833,8 @@ layui.use(['layer', 'jquery'], function() {
         var assistantMessage = appendAssistantStreamMessage();
         var streamController = new AbortController();
         activeChatStreamController = streamController;
+        var completed = false;
+        var timeout = setTimeout(function() { streamController.abort(); }, 180000);
 
         return fetch('/ai/chat/stream/', {
             method: 'POST',
@@ -854,7 +860,7 @@ layui.use(['layer', 'jquery'], function() {
             var decoder = new TextDecoder('utf-8');
             var buffer = '';
 
-            function processBuffer(finalChunk) {
+            function processBuffer(finalChunk, flush) {
                 buffer += finalChunk || '';
                 buffer = consumeSSEBuffer(buffer, function(frame) {
                     if (frame.event === 'thinking') {
@@ -867,6 +873,7 @@ layui.use(['layer', 'jquery'], function() {
                         return;
                     }
                     if (frame.event === 'done') {
+                        completed = true;
                         var payload = frame.data || {};
                         assistantText = payload.ai_message || payload.message || assistantText;
                         setAssistantStreamMessage(assistantMessage, assistantText || '已完成处理');
@@ -889,33 +896,36 @@ layui.use(['layer', 'jquery'], function() {
                         return;
                     }
                     if (frame.event === 'error') {
+                        completed = true;
                         var message = (frame.data && (frame.data.ai_message || frame.data.message)) || 'AI生成失败';
                         setAssistantStreamMessage(assistantMessage, message);
                         layer.msg(message);
                         window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
                     }
-                });
+                }, flush);
             }
 
             function readChunk() {
                 return reader.read().then(function(result) {
                     if (result.done) {
-                        processBuffer(decoder.decode());
-                        activeChatStreamController = null;
+                        processBuffer(decoder.decode(), true);
+                        if (!completed) throw new Error('回复连接已中断，请重新打开会话查看已保存的结果');
                         return;
                     }
                     processBuffer(decoder.decode(result.value, {stream: true}));
+                    if (completed) return reader.cancel();
                     return readChunk();
                 });
             }
 
             return readChunk();
         }).catch(function(error) {
-            window.parent.postMessage({type: 'digital_human_error', text: error.name === 'AbortError' ? '已停止生成回复' : 'AI 请求失败，请检查模型服务配置'}, window.location.origin);
-            if (error && error.name === 'AbortError') return;
-            setAssistantStreamMessage(assistantMessage, '抱歉，我暂时无法回答您的问题，请稍后再试。');
-            layer.msg('发送失败');
+            var message = error.name === 'AbortError' ? '回复等待已结束，请重新打开会话查看处理结果。' : (error.message || '发送失败，请重试');
+            window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
+            setAssistantStreamMessage(assistantMessage, message);
+            layer.msg(message);
         }).finally(function() {
+            clearTimeout(timeout);
             if (activeChatStreamController === streamController) {
                 activeChatStreamController = null;
             }
@@ -1264,6 +1274,7 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function openChat(chatId) {
+        abortActiveChatStream();
         currentChatId = chatId;
         $('#chatMessages').html('');
         $('#chatList .layui-menu-item').removeClass('layui-this');
@@ -1274,6 +1285,7 @@ layui.use(['layer', 'jquery'], function() {
             type: 'GET',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
             success: function(res) {
+                if (String(currentChatId) !== String(chatId)) return;
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
@@ -1339,6 +1351,10 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function sendMessage(forcedText) {
+        if (activeChatStreamController) {
+            layer.msg('当前回复仍在处理中，请等待完成后再发送');
+            return;
+        }
         if (voiceListening) {
             voiceEndingForSend = true;
             stopVoiceInput();
