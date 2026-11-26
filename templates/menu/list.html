@@ -116,6 +116,24 @@
             opacity: 0;
             transform: translateY(-10px);
         }
+        .drag-handle {
+            cursor: grab;
+            color: #5b6b7b;
+            margin-right: 10px;
+        }
+        .drag-handle:active {
+            cursor: grabbing;
+        }
+        .draggable-row.dragging {
+            opacity: 0.48;
+        }
+        .draggable-row.drag-over {
+            box-shadow: inset 0 2px 0 #1e9fff;
+        }
+        .menu-sort-saving .drag-handle {
+            cursor: wait;
+            opacity: 0.55;
+        }
     </style>
 </head>
 <body>
@@ -163,9 +181,9 @@
                                     {% if menus %}
                                     {% for menu in menus %}
                                     <!-- 顶级菜单 -->
-                                    <tr class="menu-item menu-level-0 draggable-row" data-id="{{ menu.id }}">
+                                    <tr class="menu-item menu-level-0 draggable-row" data-id="{{ menu.id }}" data-parent-id="" data-level="0">
                                         <td>
-                                            <i class="layui-icon layui-icon-rank" style="margin-right: 10px; cursor: move;"></i>
+                                            <i class="layui-icon layui-icon-rank drag-handle" title="拖动排序" aria-label="拖动排序"></i>
                                             {% if menu.submenus.all %}
                                             <i class="layui-icon toggle-icon" data-id="{{ menu.id }}"></i>
                                             {% else %}
@@ -326,6 +344,7 @@
                     });
                     
                     updateSyncTime();
+                    notifyMenuStructureUpdated();
                     
                     setTimeout(function() {
                         window.location.reload();
@@ -564,6 +583,9 @@
             initSyncFeature();
             initDragSortFeature();
             initMenuToggleFeature();
+            if (new URLSearchParams(window.location.search).get('refresh') === '1') {
+                notifyMenuStructureUpdated();
+            }
         });
         
         // 初始化菜单折叠/展开功能
@@ -619,35 +641,84 @@
             enableDragSort();
         }
         
-        // 拖拽排序相关变量
         let draggedElement = null;
-        let originalOrder = [];
+        let draggedRows = [];
+        let draggedParentId = '';
         let isSaving = false;
-        
-        // 保存原始排序
-        function saveOriginalOrder() {
-            originalOrder = [];
-            document.querySelectorAll('.draggable-row').forEach(row => {
-                originalOrder.push(row.getAttribute('data-id'));
+        const originalOrders = {};
+
+        function getSiblingRows(parentId) {
+            const normalizedParentId = parentId || '';
+            return Array.from(document.querySelectorAll('.draggable-row')).filter(function(row) {
+                return (row.dataset.parentId || '') === normalizedParentId;
             });
         }
-        
-        // 启用拖拽排序
+
+        function getDescendantRows(row) {
+            const rows = Array.from(document.querySelectorAll('.draggable-row'));
+            const rowIndex = rows.indexOf(row);
+            const level = Number(row.dataset.level || 0);
+            const descendants = [];
+            for (let index = rowIndex + 1; index < rows.length; index += 1) {
+                const candidate = rows[index];
+                if (Number(candidate.dataset.level || 0) <= level) {
+                    break;
+                }
+                descendants.push(candidate);
+            }
+            return descendants;
+        }
+
+        function getOrderKey(parentId) {
+            return parentId || '__root__';
+        }
+
+        function saveOriginalOrder(parentId) {
+            const normalizedParentId = parentId || '';
+            originalOrders[getOrderKey(normalizedParentId)] = getSiblingRows(normalizedParentId).map(function(row) {
+                return row.dataset.id;
+            });
+        }
+
+        function saveAllOriginalOrders() {
+            const parentIds = new Set(Array.from(document.querySelectorAll('.draggable-row')).map(function(row) {
+                return row.dataset.parentId || '';
+            }));
+            parentIds.forEach(saveOriginalOrder);
+        }
+
+        function updateSortNumbers(parentId) {
+            getSiblingRows(parentId).forEach(function(row, index) {
+                const sortCell = row.querySelector('.sort-value');
+                if (sortCell) {
+                    sortCell.textContent = index + 1;
+                }
+            });
+        }
+
+        function setSortingState(saving) {
+            isSaving = saving;
+            document.body.classList.toggle('menu-sort-saving', saving);
+            document.querySelectorAll('.draggable-row').forEach(function(row) {
+                row.draggable = !saving;
+            });
+        }
+
+        function clearDragStyles() {
+            document.querySelectorAll('.draggable-row').forEach(function(row) {
+                row.classList.remove('dragging', 'drag-over');
+            });
+        }
+
         function enableDragSort() {
-            const rows = document.querySelectorAll('.draggable-row');
-            
-            rows.forEach(row => {
-                row.setAttribute('draggable', 'true');
-                
-                // 移除现有的事件监听器（防止重复添加）
+            document.querySelectorAll('.draggable-row').forEach(function(row) {
+                row.draggable = !isSaving;
                 row.removeEventListener('dragstart', handleDragStart);
                 row.removeEventListener('dragend', handleDragEnd);
                 row.removeEventListener('dragover', handleDragOver);
                 row.removeEventListener('dragenter', handleDragEnter);
                 row.removeEventListener('dragleave', handleDragLeave);
                 row.removeEventListener('drop', handleDrop);
-                
-                // 添加拖拽事件监听
                 row.addEventListener('dragstart', handleDragStart);
                 row.addEventListener('dragend', handleDragEnd);
                 row.addEventListener('dragover', handleDragOver);
@@ -655,178 +726,143 @@
                 row.addEventListener('dragleave', handleDragLeave);
                 row.addEventListener('drop', handleDrop);
             });
-            
-            // 添加拖拽样式（如果不存在）
-            if (!document.getElementById('drag-sort-styles')) {
-                const style = document.createElement('style');
-                style.id = 'drag-sort-styles';
-                style.textContent = `
-                    .draggable-row.dragging {
-                        opacity: 0.5;
-                        background-color: #f0f0f0;
-                    }
-                    .draggable-row.drag-over {
-                        background-color: #e6f7ff;
-                        border: 1px dashed #1890ff;
-                    }
-                `;
-                document.head.appendChild(style);
-            }
         }
-        
-        // 拖拽事件处理函数
-        function handleDragStart(e) {
+
+        function handleDragStart(event) {
+            if (isSaving || !event.target.closest('.drag-handle')) {
+                event.preventDefault();
+                return;
+            }
             draggedElement = this;
-            setTimeout(() => {
-                this.classList.add('dragging');
-            }, 0);
-        }
-        
-        function handleDragEnd() {
-            draggedElement = null;
-            document.querySelectorAll('.draggable-row').forEach(el => {
-                el.classList.remove('dragging', 'drag-over');
+            draggedParentId = this.dataset.parentId || '';
+            draggedRows = [this].concat(getDescendantRows(this));
+            draggedRows.forEach(function(row) {
+                row.classList.add('dragging');
             });
-            updateSortNumbers();
+            event.dataTransfer.effectAllowed = 'move';
         }
-        
-        function handleDragOver(e) {
-            e.preventDefault();
-            return false;
+
+        function handleDragEnd() {
+            clearDragStyles();
+            draggedElement = null;
+            draggedRows = [];
+            draggedParentId = '';
         }
-        
-        function handleDragEnter(e) {
-            e.preventDefault();
-            if (this !== draggedElement) {
-                this.classList.add('drag-over');
-            }
+
+        function canDropOn(row) {
+            return draggedElement && row !== draggedElement && (row.dataset.parentId || '') === draggedParentId;
         }
-        
+
+        function handleDragOver(event) {
+            if (!canDropOn(this)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+        }
+
+        function handleDragEnter(event) {
+            if (!canDropOn(this)) return;
+            event.preventDefault();
+            this.classList.add('drag-over');
+        }
+
         function handleDragLeave() {
             this.classList.remove('drag-over');
         }
-        
-        function handleDrop(e) {
-            e.preventDefault();
-            
-            if (this !== draggedElement) {
-                const parent = draggedElement.parentNode;
-                const children = Array.from(parent.children);
-                const draggedIndex = children.indexOf(draggedElement);
-                const dropIndex = children.indexOf(this);
-                
-                if (draggedIndex < dropIndex) {
-                    this.parentNode.insertBefore(draggedElement, this.nextSibling);
-                } else {
-                    this.parentNode.insertBefore(draggedElement, this);
-                }
-            }
-            
-            document.querySelectorAll('.draggable-row').forEach(el => {
-                el.classList.remove('dragging', 'drag-over');
-            });
-            
-            updateSortNumbers();
-            
-            // 拖拽完成后自动保存排序结果
-            setTimeout(function() {
-                autoSaveMenuOrder();
-            }, 500);
-            
-            return false;
-        }
-        
-        // 更新排序数字
-        function updateSortNumbers() {
-            const rows = document.querySelectorAll('.draggable-row');
-            rows.forEach((row, index) => {
-                const sortCell = row.querySelector('.sort-value');
-                if (sortCell) {
-                    sortCell.textContent = index + 1;
-                }
-            });
-        }
-        
-        // 自动保存菜单排序
-        function autoSaveMenuOrder() {
-            // 避免短时间内多次保存
-            if (isSaving) {
+
+        function handleDrop(event) {
+            if (!canDropOn(this)) return;
+            event.preventDefault();
+            const target = this;
+            const moveAfterTarget = event.clientY > target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+            const targetDescendants = getDescendantRows(target);
+            const targetLastRow = targetDescendants[targetDescendants.length - 1] || target;
+            const draggedLastRow = draggedRows[draggedRows.length - 1];
+            if ((moveAfterTarget && targetLastRow.nextElementSibling === draggedElement) ||
+                (!moveAfterTarget && draggedLastRow.nextElementSibling === target)) {
+                clearDragStyles();
                 return;
             }
-            
-            const orderedMenuIds = Array.from(document.querySelectorAll('.draggable-row')).map(row => row.getAttribute('data-id'));
-            
-            // 检查排序是否有变化
-            if (JSON.stringify(orderedMenuIds) === JSON.stringify(originalOrder)) {
+            const insertionPoint = moveAfterTarget
+                ? targetLastRow.nextSibling
+                : target;
+            const fragment = document.createDocumentFragment();
+            draggedRows.forEach(function(row) {
+                fragment.appendChild(row);
+            });
+            target.parentNode.insertBefore(fragment, insertionPoint);
+            clearDragStyles();
+            updateSortNumbers(draggedParentId);
+            autoSaveMenuOrder(draggedParentId);
+        }
+
+        function getCsrfToken() {
+            if (window.DTCallCommon && window.DTCallCommon.getCookie) {
+                return window.DTCallCommon.getCookie('csrftoken');
+            }
+            return null;
+        }
+
+        function notifyMenuStructureUpdated() {
+            if (window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: 'menu_structure_updated' }, window.location.origin);
+            }
+        }
+
+        function autoSaveMenuOrder(parentId) {
+            if (isSaving) return;
+            const normalizedParentId = parentId || '';
+            const orderedMenuIds = getSiblingRows(normalizedParentId).map(function(row) {
+                return row.dataset.id;
+            });
+            if (JSON.stringify(orderedMenuIds) === JSON.stringify(originalOrders[getOrderKey(normalizedParentId)] || [])) {
                 return;
             }
-            
-            isSaving = true;
-            
-            // 构建表单数据
+
+            const csrftoken = getCsrfToken();
+            if (!csrftoken) {
+                layer.msg('登录状态已失效，请刷新页面后重试', {icon: 2});
+                window.setTimeout(function() { window.location.reload(); }, 1200);
+                return;
+            }
+
+            setSortingState(true);
             const formData = new FormData();
-            orderedMenuIds.forEach(id => {
+            orderedMenuIds.forEach(function(id) {
                 formData.append('menu_ids[]', id);
             });
-            formData.append('pid', ''); // 顶级菜单的pid为空
-            
-            // 获取CSRF令牌 - 使用Django推荐的方式
-            const getCookie = (window.DTCallCommon && window.DTCallCommon.getCookie) || function(name) {
-                let cookieValue = null;
-                if (document.cookie && document.cookie !== '') {
-                    const cookies = document.cookie.split(';');
-                    for (let i = 0; i < cookies.length; i++) {
-                        const cookie = cookies[i].trim();
-                        if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                            cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                            break;
-                        }
-                    }
-                }
-                return cookieValue;
-            };
-            
-            // 获取CSRF令牌，确保令牌不为空
-            const csrftoken = getCookie('csrftoken');
-            
-            // 确保我们有有效的CSRF令牌
-            if (!csrftoken) {
-                console.error('CSRF令牌未找到，请刷新页面重试');
-                return;
-            }
-            
-            // 发送请求，使用正确的HTTP头名称
+            formData.append('pid', normalizedParentId);
+
             fetch("{% url 'system:menu:menu_order' %}", {
                 method: 'POST',
-                credentials: 'same-origin', // 包含cookie
-                headers: {
-                    'X-CSRFToken': csrftoken,
-                },
+                credentials: 'same-origin',
+                headers: {'X-CSRFToken': csrftoken},
                 body: formData
             })
-            .then(response => response.json())
-            .then(data => {
-                if (data.status === 'success') {
-                    // 更新原始排序
-                    originalOrder = orderedMenuIds.slice();
-                    // 重新加载菜单数据以显示最新排序
-                    syncMenuData(false);
-                } else {
-                    console.error('保存菜单排序失败:', data.message);
+            .then(function(response) {
+                return response.json().then(function(data) {
+                    return {ok: response.ok, data: data};
+                });
+            })
+            .then(function(result) {
+                if (!result.ok || result.data.status !== 'success') {
+                    throw new Error(result.data.message || '菜单排序保存失败');
                 }
+                saveOriginalOrder(normalizedParentId);
+                notifyMenuStructureUpdated();
+                layer.msg('排序已保存', {icon: 1, time: 1200});
             })
-            .catch(error => {
+            .catch(function(error) {
                 console.error('保存菜单排序失败:', error);
+                layer.msg((error && error.message) || '排序保存失败，正在恢复原有顺序', {icon: 2});
+                window.setTimeout(function() { window.location.reload(); }, 1300);
             })
-            .finally(() => {
-                isSaving = false;
+            .finally(function() {
+                setSortingState(false);
             });
         }
-        
-        // 初始化拖拽排序功能
+
         function initDragSortFeature() {
-            // 页面加载时自动启用拖拽排序
-            saveOriginalOrder();
+            saveAllOriginalOrders();
             enableDragSort();
         }
     </script>

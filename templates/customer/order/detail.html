@@ -430,6 +430,7 @@
                 <span class="status-badge status-{{ order.status|default:'default' }}">
                     {{ order.get_status_display|default:"未知状态" }}
                 </span>
+                <span class="mini-badge status-default">{{ order.get_order_type_display }}</span>
             </div>
             <div class="order-subtitle">
                 <span><i class="layui-icon layui-icon-cart"></i> {{ order.product_name|default:"未填写产品名称" }}</span>
@@ -481,6 +482,10 @@
                         <div class="info-value">{{ order.order_number|default:"-" }}</div>
                     </div>
                     <div class="info-row">
+                        <div class="info-label">订单类型</div>
+                        <div class="info-value">{{ order.get_order_type_display }}</div>
+                    </div>
+                    <div class="info-row">
                         <div class="info-label">订单状态</div>
                         <div class="info-value">
                             <span class="status-badge status-{{ order.status|default:'default' }}">{{ order.get_status_display|default:"-" }}</span>
@@ -497,6 +502,10 @@
                         </div>
                     </div>
                     <div class="info-row">
+                        <div class="info-label">供应商</div>
+                        <div class="info-value">{{ order.supplier.name|default:"-" }}</div>
+                    </div>
+                    <div class="info-row">
                         <div class="info-label">产品名称</div>
                         <div class="info-value">{{ order.product_name|default:"-" }}</div>
                     </div>
@@ -507,6 +516,16 @@
                     <div class="info-row">
                         <div class="info-label">订单日期</div>
                         <div class="info-value">{{ order.order_date|date:'Y-m-d'|default:"-" }}</div>
+                    </div>
+                    <div class="info-row">
+                        <div class="info-label">到期日期</div>
+                        <div class="info-value">{{ order.expiry_date|date:'Y-m-d'|default:"-" }}</div>
+                    </div>
+                    <div class="info-row">
+                        <div class="info-label">提醒设置</div>
+                        <div class="info-value">
+                            {% if order.expiry_date %}提前 {{ order.remind_before_days }} 天；站内消息{% if 'email' in order.reminder_channels %}、邮件{% endif %}{% if 'sms' in order.reminder_channels %}、短信{% endif %}{% else %}-{% endif %}
+                        </div>
                     </div>
                     <div class="info-row">
                         <div class="info-label">关联合同</div>
@@ -537,6 +556,16 @@
                         <div class="info-value">{{ order.get_finance_status_display|default:"-" }}</div>
                     </div>
                     <div class="info-row">
+                        <div class="info-label">{{ order.get_order_type_display }}账款</div>
+                        <div class="info-value">
+                            {% if finance_account %}
+                                <a href="/finance/advanced/{{ finance_account_type }}/?keyword={{ finance_account.code|urlencode }}">{{ finance_account.code }}</a>
+                            {% else %}
+                                <span class="empty-text">同步中</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div class="info-row">
                         <div class="info-label">开票状态</div>
                         <div class="info-value">{{ order.get_invoice_request_status_display|default:"-" }}</div>
                     </div>
@@ -556,6 +585,24 @@
             </div>
         </section>
     </div>
+
+    {% if expiry_reminders %}
+    <section class="detail-card notes-card">
+        <div class="detail-card-header">
+            <h2 class="detail-card-title"><i class="layui-icon layui-icon-notice"></i> 到期提醒记录</h2>
+        </div>
+        <div class="detail-card-body">
+            <div class="info-list">
+                {% for reminder in expiry_reminders %}
+                <div class="info-row">
+                    <div class="info-label">{{ reminder.scheduled_date|date:'Y-m-d' }}</div>
+                    <div class="info-value">{{ reminder.get_trigger_display }} · {{ reminder.get_channel_display }} · {{ reminder.get_status_display }}{% if reminder.error %}（{{ reminder.error }}）{% endif %}</div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+    {% endif %}
 
     <section class="detail-card notes-card">
         <div class="detail-card-header">
@@ -592,9 +639,11 @@
         <a href="/customer/orders/{{ order.id }}/edit/" class="layui-btn layui-btn-normal">
             <i class="layui-icon layui-icon-edit"></i> 编辑订单
         </a>
-        <button type="button" class="layui-btn layui-btn-warm" data-order-id="{{ order.id }}" id="paymentBtn">
-            <i class="layui-icon layui-icon-rmb"></i> 收款操作
-        </button>
+        {% if finance_account %}
+        <a class="layui-btn layui-btn-warm" href="/finance/advanced/{{ finance_account_type }}/?keyword={{ finance_account.code|urlencode }}">
+            <i class="layui-icon layui-icon-rmb"></i> 查看{{ order.get_order_type_display }}账款
+        </a>
+        {% endif %}
         <button type="button" class="layui-btn layui-btn-danger" data-order-id="{{ order.id }}" id="deleteBtn">
             <i class="layui-icon layui-icon-delete"></i> 删除订单
         </button>
@@ -605,17 +654,11 @@
 {% block extra_js %}
 <script>
     if (typeof layui !== 'undefined') {
-        layui.use(['layer', 'form'], function() {
+        layui.use(['layer'], function() {
             var layer = layui.layer;
-            var form = layui.form;
             var $ = layui.jquery || window.jQuery || window.$;
 
             if (typeof $ !== 'undefined') {
-                $('#paymentBtn').on('click', function() {
-                    var orderId = $(this).data('order-id');
-                    showPaymentDialog(orderId);
-                });
-
                 $('#deleteBtn').on('click', function() {
                     var orderId = $(this).data('order-id');
                     deleteOrder(orderId);
@@ -672,127 +715,6 @@
                 });
             }
 
-            function showPaymentDialog(orderId) {
-                if (!layer || typeof layer.open !== 'function') {
-                    return;
-                }
-
-                layer.open({
-                    type: 1,
-                    title: '订单收款',
-                    area: [window.innerWidth < 640 ? '92%' : '560px', '520px'],
-                    shade: 0.25,
-                    resize: false,
-                    content: '<div class="layui-form order-payment-form">' +
-                        '<div class="layui-form-item">' +
-                            '<label class="layui-form-label">收款金额</label>' +
-                            '<div class="layui-input-block">' +
-                                '<input type="number" name="amount" placeholder="请输入收款金额" class="layui-input" min="0" step="0.01" required lay-verify="required|number">' +
-                            '</div>' +
-                        '</div>' +
-                        '<div class="layui-form-item">' +
-                            '<label class="layui-form-label">收款方式</label>' +
-                            '<div class="layui-input-block">' +
-                                '<select name="payment_method" lay-verify="required">' +
-                                    '<option value="">请选择收款方式</option>' +
-                                    '<option value="alipay">支付宝</option>' +
-                                    '<option value="wechat">微信支付</option>' +
-                                    '<option value="bank">银行转账</option>' +
-                                    '<option value="cash">现金</option>' +
-                                '</select>' +
-                            '</div>' +
-                        '</div>' +
-                        '<div class="layui-form-item">' +
-                            '<label class="layui-form-label">收款日期</label>' +
-                            '<div class="layui-input-block">' +
-                                '<input type="text" name="payment_date" class="layui-input" lay-verify="required" readonly placeholder="请选择收款日期">' +
-                            '</div>' +
-                        '</div>' +
-                        '<div class="layui-form-item">' +
-                            '<label class="layui-form-label">备注</label>' +
-                            '<div class="layui-input-block">' +
-                                '<textarea name="remark" placeholder="请输入收款备注" class="layui-textarea"></textarea>' +
-                            '</div>' +
-                        '</div>' +
-                        '<div class="payment-actions">' +
-                            '<button class="layui-btn layui-btn-normal" lay-submit lay-filter="submitPayment">确认收款</button>' +
-                            '<button type="button" class="layui-btn layui-btn-primary js-payment-cancel">取消</button>' +
-                        '</div>' +
-                    '</div>',
-                    success: function(layero, index) {
-                        if (layero && layero.find) {
-                            layero.find('.js-payment-cancel').on('click', function() {
-                                layer.close(index);
-                            });
-                        }
-
-                        try {
-                            if (typeof layui !== 'undefined') {
-                                layui.use('laydate', function() {
-                                    var laydate = layui.laydate;
-                                    if (laydate && typeof laydate.render === 'function' && layero && layero.find) {
-                                        laydate.render({
-                                            elem: layero.find('[name="payment_date"]')[0],
-                                            type: 'date',
-                                            value: new Date().toISOString().split('T')[0]
-                                        });
-                                    }
-                                });
-                            }
-                        } catch (e) {
-                            console.warn('日期选择器未加载:', e);
-                        }
-
-                        if (form && typeof form.on === 'function') {
-                            form.on('submit(submitPayment)', function(data) {
-                                var loadIndex;
-                                if (layer && typeof layer.load === 'function') {
-                                    loadIndex = layer.load(1);
-                                }
-
-                                var postData = Object.assign({}, data && data.field || {}, {
-                                    csrfmiddlewaretoken: '{{ csrf_token }}'
-                                });
-
-                                if (typeof $ !== 'undefined' && typeof $.ajax === 'function') {
-                                    $.ajax({
-                                        url: '/customer/orders/' + orderId + '/payment/',
-                                        type: 'post',
-                                        data: postData,
-                                        dataType: 'json',
-                                        success: function(res) {
-                                            if (layer && typeof layer.close === 'function') {
-                                                layer.close(loadIndex);
-                                            }
-                                            if (res && res.status === 'success') {
-                                                layer.msg(res.message || '收款操作成功！', {icon: 1}, function() {
-                                                    layer.close(index);
-                                                    window.location.reload();
-                                                });
-                                            } else if (layer && typeof layer.msg === 'function') {
-                                                layer.msg(res && res.message || '收款操作失败', {icon: 2});
-                                            }
-                                        },
-                                        error: function() {
-                                            if (layer && typeof layer.close === 'function') {
-                                                layer.close(loadIndex);
-                                            }
-                                            if (layer && typeof layer.msg === 'function') {
-                                                layer.msg('收款请求失败，请稍后重试', {icon: 2});
-                                            }
-                                        }
-                                    });
-                                }
-                                return false;
-                            });
-
-                            if (typeof form.render === 'function') {
-                                form.render();
-                            }
-                        }
-                    }
-                });
-            }
         });
     } else {
         console.warn('layui框架未加载，部分功能可能无法使用');

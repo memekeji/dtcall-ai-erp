@@ -135,6 +135,109 @@ a:hover {
     border-radius: var(--dt-radius-sm);
 }
 
+.dt-list-header {
+    padding: 12px 18px;
+}
+
+.dt-list-header-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.dt-list-title {
+    min-width: 160px;
+}
+
+.dt-list-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.dt-list-search-wrap {
+    margin: 0 0 16px;
+    padding: 12px;
+    border: 1px solid var(--dt-border);
+    border-radius: var(--dt-radius-sm);
+    background: var(--dt-surface-soft);
+}
+
+.dt-list-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.dt-list-search .layui-input-inline {
+    float: none;
+    margin: 0;
+}
+
+.dt-list-search .layui-input,
+.dt-list-search .layui-select {
+    height: 36px;
+}
+
+body.dt-popup-body {
+    min-height: 100%;
+    padding: 16px;
+    background: var(--dt-bg);
+}
+
+body.dt-popup-body form.layui-form {
+    max-width: 1120px;
+    margin: 0 auto;
+}
+
+body.dt-popup-body form.layui-form .layui-form-item {
+    margin-bottom: 18px;
+}
+
+body.dt-popup-body form.layui-form .layui-form-label {
+    width: 112px;
+    padding: 9px 12px 9px 0;
+    color: var(--dt-text-secondary);
+    font-weight: 600;
+    box-sizing: border-box;
+}
+
+body.dt-popup-body form.layui-form .layui-input-block {
+    margin-left: 124px;
+    min-height: 38px;
+}
+
+body.dt-popup-body form.layui-form .layui-input,
+body.dt-popup-body form.layui-form .layui-select,
+body.dt-popup-body form.layui-form .layui-textarea {
+    min-height: 38px;
+    border-color: var(--dt-border-strong);
+    border-radius: var(--dt-radius-sm);
+}
+
+body.dt-popup-body form.layui-form .layui-textarea {
+    min-height: 96px;
+    line-height: 1.6;
+}
+
+body.dt-popup-body form.layui-form .layui-elem-field {
+    margin: 0 0 20px;
+    padding: 14px 18px 2px;
+    border: 1px solid var(--dt-border);
+    border-radius: var(--dt-radius);
+    background: var(--dt-surface);
+}
+
+body.dt-popup-body form.layui-form .layui-elem-field legend {
+    padding: 0 8px;
+    color: var(--dt-text);
+    font-size: 15px;
+    font-weight: 700;
+}
+
 .badge,
 .layui-badge {
     border-radius: 999px;
@@ -316,6 +419,364 @@ a:hover {
 
     .layui-card-body {
         padding: 14px;
+    }
+
+    .dt-list-header-row {
+        display: block;
+    }
+
+    .dt-list-toolbar {
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        margin-top: 10px;
+    }
+
+    .dt-list-search {
+        align-items: stretch;
+    }
+
+    .dt-list-search .layui-input-inline,
+    .dt-list-search .layui-input,
+    .dt-list-search .layui-select,
+    .dt-list-search .layui-btn {
+        width: 100% !important;
+        box-sizing: border-box;
+    }
+
+    body.dt-popup-body {
+        padding: 10px;
+    }
+
+    body.dt-popup-body form.layui-form .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        padding: 0 0 6px;
+        text-align: left;
+    }
+
+    body.dt-popup-body form.layui-form .layui-input-block {
+        margin-left: 0;
+    }
+}
+
+/* Embedded edit forms use the frame width; their list and detail siblings keep their layout. */
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)),
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) body {
+    min-height: 100%;
+    margin: 0;
+    background: var(--dt-bg);
+}
+
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) body {
+    padding: 0;
+}
+
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-container,
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-fluid {
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 10px !important;
+    box-sizing: border-box;
+}
+
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-card {
+    margin: 0;
+    box-shadow: none;
+}
+
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-card-header {
+    min-height: 40px;
+    padding: 8px 12px;
+}
+
+html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-card-body {
+    padding: 12px;
+}
+
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+    align-items: start;
+}
+
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-row,
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-elem-field,
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-form-item:has(textarea),
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-form-item:has(.layui-table),
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-form-item:has(.employee-selector-container),
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-form-item:has(> .layui-input-block > .layui-btn),
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-bg-red,
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > h1,
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > h2,
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > h3,
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .form-section-title {
+    grid-column: 1 / -1;
+}
+
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > .layui-form-item {
+    min-width: 0;
+    margin: 0 0 10px;
+}
+
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) .layui-form-label {
+    width: 96px;
+    padding: 8px 8px 8px 0;
+}
+
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) .layui-input-block {
+    min-width: 0;
+    margin-left: 104px;
+}
+
+html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) .layui-textarea {
+    min-height: 82px;
+}
+
+@media (min-width: 760px) and (max-width: 991px) {
+    html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-col-md6 {
+        width: 50%;
+    }
+}
+
+@media (max-width: 759px) {
+    html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-container,
+    html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-fluid {
+        padding: 8px;
+    }
+
+    html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-card-body {
+        padding: 10px;
+    }
+
+    html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) {
+        grid-template-columns: minmax(0, 1fr);
+        column-gap: 0;
+    }
+
+    html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) > * {
+        grid-column: 1;
+    }
+
+    html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        padding: 0 0 5px;
+        text-align: left;
+    }
+
+    html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) .layui-input-block {
+        margin-left: 0;
+    }
+
+    html.dt-embedded-document:has(form.layui-form:not(#searchForm):not(.dt-list-search)) .layui-col-md6 {
+        width: 100%;
+    }
+}
+
+/* Production forms use a standalone template, so keep the same compact grid there. */
+.production-container:has(form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions)) {
+    padding: 10px !important;
+}
+
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+    align-items: start;
+}
+
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > .layui-row,
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > .layui-form-item:has(textarea),
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > .layui-form-item:has(.layui-table),
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > .layui-form-item:has(> .layui-input-block > .layui-btn),
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > .production-form-section-title {
+    grid-column: 1 / -1;
+}
+
+.production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > .layui-form-item {
+    min-width: 0;
+    margin-bottom: 10px;
+}
+
+@media (max-width: 759px) {
+    .production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) {
+        grid-template-columns: minmax(0, 1fr);
+        column-gap: 0;
+    }
+
+    .production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) > * {
+        grid-column: 1;
+    }
+
+    .production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        padding: 0 0 5px;
+        text-align: left;
+    }
+
+    .production-container form.layui-form:not([method="get"]):not(.production-list-toolbar):not(.production-inline-actions) .layui-input-block {
+        margin-left: 0;
+    }
+}
+
+/* Shared create/edit form layout used by full pages and iframe popups. */
+.layui-fluid form.layui-form:not(#searchForm),
+.iframe-content form.layui-form:not(#searchForm) {
+    color: var(--dt-text);
+}
+
+/* Card-based create/edit pages share the same two-column document rhythm. */
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+    align-items: start;
+}
+
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-row,
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-elem-field,
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(textarea),
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(.layui-table),
+.layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(> .layui-input-block > .layui-btn),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-row,
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-elem-field,
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(textarea),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(.layui-table),
+.iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > .layui-form-item:has(> .layui-input-block > .layui-btn) {
+    grid-column: 1 / -1;
+}
+
+@media (max-width: 759px) {
+    .layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search),
+    .iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) {
+        grid-template-columns: minmax(0, 1fr);
+        column-gap: 0;
+    }
+
+    .layui-fluid .layui-card form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > *,
+    .iframe-content form.layui-form:not([method="get"]):not(#searchForm):not(.dt-list-search) > * {
+        grid-column: 1;
+    }
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-form-item,
+.iframe-content form.layui-form:not(#searchForm) .layui-form-item {
+    margin-bottom: 18px;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-form-label,
+.iframe-content form.layui-form:not(#searchForm) .layui-form-label {
+    width: 112px;
+    padding: 9px 12px 9px 0;
+    color: var(--dt-text-secondary);
+    font-weight: 600;
+    box-sizing: border-box;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-input-block,
+.iframe-content form.layui-form:not(#searchForm) .layui-input-block {
+    margin-left: 124px;
+    min-height: 38px;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-input,
+.layui-fluid form.layui-form:not(#searchForm) .layui-select,
+.layui-fluid form.layui-form:not(#searchForm) .layui-textarea,
+.iframe-content form.layui-form:not(#searchForm) .layui-input,
+.iframe-content form.layui-form:not(#searchForm) .layui-select,
+.iframe-content form.layui-form:not(#searchForm) .layui-textarea {
+    min-height: 38px;
+    background-color: var(--dt-surface);
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-textarea,
+.iframe-content form.layui-form:not(#searchForm) .layui-textarea {
+    min-height: 96px;
+    line-height: 1.6;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-form-mid,
+.iframe-content form.layui-form:not(#searchForm) .layui-form-mid {
+    color: var(--dt-text-muted);
+    line-height: 20px;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-elem-field,
+.iframe-content form.layui-form:not(#searchForm) .layui-elem-field {
+    margin: 0 0 20px;
+    padding: 14px 18px 2px;
+    border: 1px solid var(--dt-border);
+    border-radius: var(--dt-radius);
+    background: var(--dt-surface);
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-elem-field legend,
+.iframe-content form.layui-form:not(#searchForm) .layui-elem-field legend {
+    padding: 0 8px;
+    color: var(--dt-text);
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-field-box,
+.iframe-content form.layui-form:not(#searchForm) .layui-field-box {
+    padding: 12px 0 2px;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-form-item:last-child,
+.iframe-content form.layui-form:not(#searchForm) .layui-form-item:last-child {
+    margin-bottom: 8px;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-form-item:has(> .layui-input-block > .layui-btn),
+.iframe-content form.layui-form:not(#searchForm) .layui-form-item:has(> .layui-input-block > .layui-btn) {
+    padding-top: 14px;
+    border-top: 1px solid var(--dt-border);
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-btn,
+.iframe-content form.layui-form:not(#searchForm) .layui-btn {
+    min-height: 34px;
+}
+
+.layui-fluid form.layui-form:not(#searchForm) .layui-form-danger,
+.iframe-content form.layui-form:not(#searchForm) .layui-form-danger {
+    border-color: var(--dt-danger) !important;
+}
+
+@media (max-width: 768px) {
+    .layui-fluid form.layui-form:not(#searchForm) .layui-form-label,
+    .iframe-content form.layui-form:not(#searchForm) .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        padding: 0 0 6px;
+        text-align: left;
+    }
+
+    .layui-fluid form.layui-form:not(#searchForm) .layui-input-block,
+    .iframe-content form.layui-form:not(#searchForm) .layui-input-block {
+        margin-left: 0;
+    }
+
+    .layui-fluid form.layui-form:not(#searchForm) .layui-elem-field,
+    .iframe-content form.layui-form:not(#searchForm) .layui-elem-field {
+        padding: 10px 12px 0;
+        margin-bottom: 14px;
+    }
+
+    .layui-fluid form.layui-form:not(#searchForm) .layui-form-item:has(> .layui-input-block > .layui-btn) .layui-input-block,
+    .iframe-content form.layui-form:not(#searchForm) .layui-form-item:has(> .layui-input-block > .layui-btn) .layui-input-block {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
     }
 }
 

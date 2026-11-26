@@ -152,7 +152,13 @@ def _get_step_handlers(step, approval=None):
             if dept:
                 leader_ids = [value for value in _split_ids(dept.leader_ids) if value.isdigit()]
                 users.extend(User.objects.filter(pk__in=leader_ids, is_active=True))
-            return _unique_users(users)
+            resolved = _unique_users(users)
+            if resolved:
+                return resolved
+        fallback = User.objects.filter(
+            is_superuser=True, is_active=True
+        ).order_by('id').first()
+        return [fallback] if fallback else []
 
     if step.step_type == 'department':
         dept_ids = [value for value in _split_ids(step.approver_department) if value.isdigit()]
@@ -1434,6 +1440,8 @@ def approval_detail(request, pk):
 @login_required
 def process_approval(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if approval.business_type == 'logistics_supplier_contract':
+        return redirect('contract:supplier_framework_contracts')
 
     if approval.status not in [0, 1]:
         messages.error(request, '该审批已处理完成')
@@ -1468,6 +1476,17 @@ def process_approval(request, pk):
 @require_POST
 def approval_action(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if approval.business_type == 'overdue_fulfillment' and request.method == 'POST':
+        try:
+            action = json.loads(request.body or '{}').get('action', '')
+        except (TypeError, ValueError, json.JSONDecodeError):
+            action = ''
+        if action == 'force_end':
+            return JsonResponse({
+                'success': False, 'message': '逾期配货必须由业务经理按审批节点处理，不能强制结束',
+            }, status=403, json_dumps_params={'ensure_ascii': False})
+    if approval.business_type == 'logistics_supplier_contract':
+        return JsonResponse({'success': False, 'message': '请在物流供应商框架合同页面核对当前版本并处理审批', 'action_url': '/contract/supplier/framework-contracts/'}, status=400)
 
     try:
         data = json.loads(request.body)
@@ -1487,6 +1506,8 @@ def approval_action(request, pk):
             }, json_dumps_params={'ensure_ascii': False})
 
         user = request.user
+        is_atomic_business_sync = approval.business_type == 'overdue_fulfillment'
+        from apps.approval.services.business_approval import sync_business_record
         with transaction.atomic():
             now = timezone.now()
 
@@ -1512,6 +1533,7 @@ def approval_action(request, pk):
                     action='withdraw',
                     comment=comment,
                     handler=user)
+
             elif action == 'force_end':
                 if not (user.is_superuser or user.is_staff):
                     return JsonResponse({
@@ -1529,6 +1551,9 @@ def approval_action(request, pk):
                     action='force_end',
                     comment=comment,
                     handler=user)
+                if is_atomic_business_sync:
+                    approval.refresh_from_db()
+                    sync_business_record(approval)
             elif action == 'urge':
                 if approval.status == 1:
                     _ensure_initial_tasks(approval)
@@ -1688,6 +1713,10 @@ def approval_action(request, pk):
                     comment=comment,
                     handler=user)
 
+                if is_atomic_business_sync and approval.status in (0, 2, 3, 4):
+                    approval.refresh_from_db()
+                    sync_business_record(approval)
+
         action_msg = {
             'approve': '审批已通过',
             'execute': '办理已完成',
@@ -1704,6 +1733,10 @@ def approval_action(request, pk):
             'urge': '催办已发送/记录',
             'timeout': '超时策略已执行',
         }.get(action, '操作成功')
+
+        approval.refresh_from_db()
+        if not is_atomic_business_sync:
+            sync_business_record(approval)
 
         return JsonResponse({
             'success': True,
@@ -1877,6 +1910,11 @@ def delete_item(request, model_name, pk):
 
     try:
         obj = get_object_or_404(model_class, pk=pk)
+        if isinstance(obj, ApprovalFlow) and obj.is_delete_protected:
+            return JsonResponse({
+                'success': False,
+                'message': '系统默认审批流程不能删除，但允许修改流程配置和节点',
+            }, status=400, json_dumps_params={'ensure_ascii': False})
         obj.delete()
         return JsonResponse({'success': True, 'message': '删除成功'},
                             json_dumps_params={'ensure_ascii': False})

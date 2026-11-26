@@ -22,7 +22,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -32,7 +33,7 @@
             
             table.render({
                 elem: '#warehouseTable',
-                url: '/api/inventory/warehouse/',
+                url: '/inventory/api/warehouse/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -68,7 +69,7 @@
                 } else if(obj.event === 'delete'){
                     layer.confirm('确定要删除该仓库吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/warehouse/' + obj.data.id + '/',
+                            url: '/inventory/api/warehouse/' + obj.data.id + '/',
                             type: 'DELETE',
                             success: function(res){
                                 if(res.code === 0){

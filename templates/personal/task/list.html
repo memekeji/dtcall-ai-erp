@@ -109,6 +109,10 @@
                                         {% if task.status != 'completed' %}
                                         <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="completeTask({{ task.pk }})">完成</button>
                                         {% endif %}
+                                        <form method="post" action="{% url 'personal:task_delete' task.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个任务吗？');">
+                                            {% csrf_token %}
+                                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                                        </form>
                                     </td>
                                 </tr>
                                 {% empty %}
@@ -157,11 +161,28 @@
                 layer.confirm('确定要标记这个任务为已完成吗？', {
                     btn: ['确定', '取消']
                 }, function(index) {
-                    layer.msg('完成功能待实现');
+                    var form = new FormData();
+                    form.append('csrfmiddlewaretoken', getCsrfToken());
+                    fetch('{% url "personal:task_toggle_status" 0 %}'.replace('0', id), {
+                        method: 'POST',
+                        headers: {'X-CSRFToken': getCsrfToken(), 'X-Requested-With': 'XMLHttpRequest'},
+                        body: form
+                    }).then(function(response) { return response.json(); }).then(function(data) {
+                        if (data.success) {
+                            layer.msg(data.message, {icon: 1}, function(){ window.location.reload(); });
+                        } else {
+                            layer.msg(data.message || '任务状态更新失败', {icon: 2});
+                        }
+                    }).catch(function(){ layer.msg('任务状态更新失败，请稍后重试', {icon: 2}); });
                     layer.close(index);
                 });
             };
         });
+
+        function getCsrfToken() {
+            var match = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+            return match ? decodeURIComponent(match[1]) : '';
+        }
 
         function searchData() {
             var search = document.querySelector('input[name="search"]').value;

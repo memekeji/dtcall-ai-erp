@@ -6,20 +6,20 @@
     <div class="layui-row layui-col-space15">
         <div class="layui-col-md12">
             <div class="layui-card">
-                <div class="layui-card-header">
-                    <div class="layui-row">
-                        <div class="layui-col-sm6 layui-col-md4">
+                <div class="layui-card-header dt-list-header">
+                    <div class="layui-row dt-list-header-row">
+                        <div class="layui-col-sm6 layui-col-md4 dt-list-title">
                             <h3>{{ page_title }}</h3>
                         </div>
-                        <div class="layui-col-sm6 layui-col-md8" style="text-align: right;">
+                        <div class="layui-col-sm6 layui-col-md8 dt-list-toolbar">
                             {% block toolbar %}
                             {% endblock %}
                         </div>
                     </div>
                 </div>
                 <div class="layui-card-body">
-                    <div class="layui-form-item" style="margin-bottom: 15px;">
-                        <form class="layui-form" id="searchForm" lay-filter="searchForm">
+                    <div class="layui-form-item dt-list-search-wrap">
+                        <form class="layui-form dt-list-search" id="searchForm" lay-filter="searchForm">
                             {% csrf_token %}
                             {% block search_form %}
                             {% endblock %}
@@ -105,14 +105,19 @@ layui.use(['table', 'form', 'layer', 'jquery'], function() {
         table.reload('dataTable');
     };
 
+    function getRightPopupOptions(onClose) {
+        var options = {onClose: onClose};
+        {% block right_popup_options %}
+        {% endblock %}
+        return options;
+    }
+
     window.addItem = function() {
         if (!API_URLS.add) {
             layer.msg('新增功能未配置');
             return;
         }
-        openRightPopup(layer, '新增', API_URLS.add, {
-            onClose: refreshTable
-        });
+        openRightPopup(layer, '新增', API_URLS.add, getRightPopupOptions(refreshTable));
     };
 
     window.editItem = function(id) {
@@ -121,9 +126,7 @@ layui.use(['table', 'form', 'layer', 'jquery'], function() {
             layer.msg('编辑功能未配置');
             return;
         }
-        openRightPopup(layer, '编辑', editUrl, {
-            onClose: refreshTable
-        });
+        openRightPopup(layer, '编辑', editUrl, getRightPopupOptions(refreshTable));
     };
 
     window.deleteItem = function(id) {

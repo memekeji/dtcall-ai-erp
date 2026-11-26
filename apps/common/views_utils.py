@@ -4,6 +4,34 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from datetime import datetime
 
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+MAX_PAGE_NUMBER = 100000
+
+
+def _parse_positive_int(value, default, maximum=None):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return default
+    if value < 1:
+        return default
+    return min(value, maximum) if maximum else value
+
+
+def normalize_page_size(value, default=DEFAULT_PAGE_SIZE):
+    """Return a positive, bounded page size for list endpoints."""
+    return _parse_positive_int(value, default, MAX_PAGE_SIZE)
+
+
+def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE, params=None):
+    """Return bounded positive pagination values for table data requests."""
+    params = params or request.GET
+    return (
+        _parse_positive_int(params.get('page'), 1, MAX_PAGE_NUMBER),
+        normalize_page_size(params.get('limit'), default_limit),
+    )
+
 
 def get_base_context(model_class, title, list_url):
     return {
@@ -51,8 +79,7 @@ def generic_list_view(
 
     objects = objects.order_by(f'-{time_field}')
 
-    page = int(request.GET.get('page', 1))
-    limit = int(request.GET.get('limit', 20))
+    page, limit = get_pagination_params(request)
     paginator = Paginator(objects, limit)
     page_obj = paginator.get_page(page)
 

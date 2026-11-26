@@ -15,8 +15,36 @@ from django.conf import settings
 from django.test import RequestFactory
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
-from apps.contract.models import Contract, ContractAIReview, ContractLegalConsultRecord
+from apps.contract.models import (
+    Contract,
+    ContractCate,
+    ContractAIReview,
+    ContractLegalConsultRecord,
+    Product,
+    ProductCategory,
+    PurchaseCategory,
+    Purchase,
+    PurchaseItem,
+    Service,
+    Supplier,
+    ServiceCategory,
+    SupplierFrameworkContract,
+    SupplierFrameworkContractRevision,
+)
+from apps.contract.forms import (
+    PurchaseCategoryForm,
+    PurchaseItemForm,
+    ServiceForm,
+    SupplierForm,
+)
+from apps.contract.views import (
+    PurchaseCategorySerializer,
+    PurchaseItemSerializer,
+    ServiceSerializer,
+    SupplierSerializer,
+)
 from apps.contract.ai_review_views import (
     ai_review_page,
     ai_review_history_page,
@@ -32,6 +60,7 @@ from apps.contract.ai_review_views import (
 )
 from apps.contract.contract_review_service import ContractReviewService, parse_contract_file
 from apps.user.models import Admin
+from apps.customer.models import Customer
 from unittest.mock import patch
 
 
@@ -64,6 +93,13 @@ class ContractScanUploadTests(TestCase):
         session['admin_name'] = self.user.name or self.user.username
         session['admin_username'] = self.user.username
         session.save()
+        customer_names = {
+            100: '测试客户', 101: '新客户', 102: '测试客户B', 103: '测试客户C',
+            104: '测试客户D', 105: '测试客户E', 106: '测试客户F', 109: '测试客户I',
+            110: '测试客户J',
+        }
+        for customer_id, name in customer_names.items():
+            Customer.objects.create(id=customer_id, name=name, belong_uid=self.user.id)
         self.factory = RequestFactory()
 
     def test_sales_contract_upload_saves_scan_file(self):
@@ -92,6 +128,722 @@ class ContractScanUploadTests(TestCase):
         self.assertTrue(contract.scan_file.name.startswith('contract_scans/'))
         with contract.scan_file.open('rb') as saved_file:
             self.assertEqual(saved_file.read(), b'%PDF-1.4 signed contract scan')
+
+    def test_sales_contract_add_submit_button_is_inside_form(self):
+        response = self.client.get(reverse('contract:contract_sales_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        form_start = html.index('<form class="layui-form"')
+        form_end = html.index('</form>', form_start)
+        submit_button = html.index('lay-submit lay-filter="contractForm"', form_start)
+
+        self.assertLess(submit_button, form_end)
+
+    def test_purchase_contract_due_date_is_saved_and_editable(self):
+        category = ContractCate.objects.create(title='采购合同类别')
+        response = self.client.post(reverse('contract:contract_purchase_add'), {
+            'code': 'PO-CONT-20261030-001',
+            'name': '付款约定采购合同',
+            'cate_id': str(category.id),
+            'types': '0',
+            'amount': '1200.00',
+            'sign_time': '2026-10-01',
+            'payment_due_date': '2026-11-15',
+            'start_time': '2026-10-01',
+            'end_time': '2026-12-01',
+        })
+        self.assertEqual(response.json()['code'], 0)
+        purchase = Purchase.objects.get(code='PO-CONT-20261030-001')
+        self.assertEqual(purchase.payment_due_date.isoformat(), '2026-11-15')
+
+        edit = self.client.get(reverse('contract:contract_purchase_edit', args=[purchase.id]))
+        self.assertContains(edit, 'name="payment_due_date"')
+        self.assertContains(edit, '2026-11-15')
+
+    def test_sales_contract_add_accepts_category_id_alias(self):
+        response = self.client.post(reverse('contract:contract_sales_add'), {
+            'code': 'HT-20260716-ALIAS-001',
+            'name': '分类别名合同',
+            'category_id': '12',
+            'types': '1',
+            'customer_id': '100',
+            'customer': '测试客户',
+            'cost': '1200.00',
+            'sign_time': '2026-07-16 09:00:00',
+            'start_time': '2026-07-16 09:00:00',
+            'end_time': '2026-08-16 09:00:00',
+        })
+
+        self.assertEqual(response.json()['code'], 0)
+        contract = Contract.objects.get(code='HT-20260716-ALIAS-001')
+        self.assertEqual(contract.cate_id, 12)
+
+    def test_sales_contract_update_page_prefills_editable_contract(self):
+        contract = Contract.objects.create(
+            code='HT-20260810-EDIT-001',
+            name='待编辑销售合同',
+            customer='测试客户',
+            customer_id=100,
+            subject_id='杭州示例科技有限公司',
+            contact_name='王经理',
+            cost='1200.00',
+            sign_time=1786323600,
+            start_time=1786323600,
+            end_time=1789002000,
+            admin_id=self.user.id,
+        )
+
+        response = self.client.get(
+            reverse('contract:contract_sales_update', args=[contract.id])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '编辑销售合同')
+        self.assertContains(response, 'HT-20260810-EDIT-001')
+        self.assertContains(response, '待编辑销售合同')
+        self.assertContains(response, '王经理')
+        self.assertContains(response, '杭州示例科技有限公司')
+
+    def test_sales_contract_update_accepts_form_data_and_scan_file(self):
+        contract = Contract.objects.create(
+            code='HT-20260810-UPDATE-001',
+            name='更新前合同',
+            customer='原客户',
+            customer_id=100,
+            cost='1200.00',
+            sign_time=1786323600,
+            start_time=1786323600,
+            end_time=1789002000,
+            admin_id=self.user.id,
+        )
+        scan_file = SimpleUploadedFile(
+            'updated-contract.pdf',
+            b'%PDF-1.4 updated contract scan',
+            content_type='application/pdf',
+        )
+
+        response = self.client.post(
+            reverse('contract:contract_sales_update', args=[contract.id]),
+            {
+                'code': 'HT-20260810-UPDATE-002',
+                'name': '更新后合同',
+                'customer_id': '101',
+                'customer': '新客户',
+                'contact_name': '李经理',
+                'cost': '2500.50',
+                'sign_time': '2026-08-10 09:00:00',
+                'start_time': '2026-08-10 09:00:00',
+                'end_time': '2026-09-10 09:00:00',
+                'scan_file': scan_file,
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        contract.refresh_from_db()
+        self.assertEqual(contract.code, 'HT-20260810-UPDATE-002')
+        self.assertEqual(contract.name, '更新后合同')
+        self.assertEqual(contract.customer, '新客户')
+        self.assertEqual(contract.contact_name, '李经理')
+        self.assertEqual(str(contract.cost), '2500.50')
+        self.assertTrue(contract.scan_file.name.startswith('contract_scans/'))
+
+    def test_sales_contract_scan_upload_saves_selected_file(self):
+        contract = Contract.objects.create(
+            code='HT-20260810-SCAN-001',
+            name='扫描件上传合同',
+            customer='测试客户',
+            customer_id=100,
+            cost='1200.00',
+            sign_time=1786323600,
+            start_time=1786323600,
+            end_time=1789002000,
+            admin_id=self.user.id,
+        )
+
+        response = self.client.post(
+            reverse('contract:contract_sales_scan_upload', args=[contract.id]),
+            {
+                'scan_file': SimpleUploadedFile(
+                    'contract-scan.png', b'png scan content', content_type='image/png'
+                )
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        contract.refresh_from_db()
+        self.assertTrue(contract.scan_file.name.startswith('contract_scans/'))
+
+    @patch('apps.contract.ai_review_views.parse_contract_file')
+    def test_ai_contract_file_parse_api_returns_form_data_for_autofill(self, mock_parse_contract_file):
+        mock_parse_contract_file.return_value = {
+            'text': (
+                '软件服务合同\n合同编号：HT-20260810-OCR-001\n'
+                '甲方：杭州示例科技有限公司\n乙方：深圳测试客户有限公司\n'
+                '合同金额：人民币128000元\n签订时间：2026年8月10日\n'
+                '服务期限自2026年8月11日至2027年8月10日'
+            ),
+            'parse_method': 'image_ocr',
+            'ocr_used': True,
+            'accuracy_notice': '请人工复核',
+        }
+
+        response = self.client.post(
+            reverse('contract:ai_contract_file_parse'),
+            {
+                'file': SimpleUploadedFile(
+                    'contract-scan.png', b'png scan content', content_type='image/png'
+                )
+            },
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        form_data = response.json()['data']['form_data']
+        self.assertEqual(form_data['code'], 'HT-20260810-OCR-001')
+        self.assertEqual(form_data['name'], '软件服务合同')
+        self.assertEqual(form_data['customer'], '深圳测试客户有限公司')
+        self.assertEqual(form_data['subject_id'], '杭州示例科技有限公司')
+        self.assertEqual(form_data['cost'], '128000.00')
+        self.assertEqual(form_data['sign_time'], '2026-08-10 00:00:00')
+        self.assertEqual(form_data['start_time'], '2026-08-11 00:00:00')
+        self.assertEqual(form_data['end_time'], '2027-08-10 00:00:00')
+
+    @patch('apps.contract.contract_review_service.AIAnalysisTool')
+    def test_parse_contract_image_uses_visual_ocr(self, mock_analysis_tool):
+        from PIL import Image
+
+        image = Image.new('RGB', (40, 20), color='white')
+        image_buffer = io.BytesIO()
+        image.save(image_buffer, format='PNG')
+        mock_analysis_tool.return_value.ai_client.provider = 'openai'
+        mock_analysis_tool.return_value.ai_client.chat_completion.return_value = '图片合同 OCR 正文'
+
+        result = parse_contract_file(
+            SimpleUploadedFile(
+                'contract-scan.png', image_buffer.getvalue(), content_type='image/png'
+            ),
+            include_meta=True,
+        )
+
+        self.assertEqual(result['text'], '图片合同 OCR 正文')
+        self.assertEqual(result['parse_method'], 'image_ocr')
+        self.assertTrue(result['ocr_used'])
+        self.assertIn('人工复核', result['accuracy_notice'])
+
+    def test_service_form_uses_ajax_submit_in_popup(self):
+        response = self.client.get(reverse('contract:service_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn("form.on('submit'", html)
+        self.assertIn('$.ajax', html)
+        self.assertIn('return false;', html)
+        self.assertNotIn('return true;', html)
+
+    def test_purchase_category_form_uses_ajax_submit_in_popup(self):
+        response = self.client.get(reverse('contract:purchase_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn("form.on('submit'", html)
+        self.assertIn('$.ajax', html)
+        self.assertIn('return false;', html)
+        self.assertNotIn('return true;', html)
+
+    def test_service_category_management_and_service_form_are_connected(self):
+        category_response = self.client.post(
+            reverse('contract:service_category_add'),
+            {
+                'name': '技术服务',
+                'code': 'SERVICE-TECH',
+                'parent': '',
+                'description': '',
+                'sort_order': '0',
+                'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(category_response.status_code, 200)
+        self.assertEqual(category_response.json()['code'], 0)
+        category = ServiceCategory.objects.get(code='SERVICE-TECH')
+
+        management_response = self.client.get(reverse('contract:service_category_list'))
+        self.assertEqual(management_response.status_code, 200)
+        self.assertContains(management_response, '服务分类管理')
+
+        service_response = self.client.get(reverse('contract:service_add'))
+        self.assertEqual(service_response.status_code, 200)
+        self.assertContains(service_response, f'value="{category.id}">技术服务</option>')
+
+    def test_purchase_category_add_prefills_editable_automatic_code(self):
+        response = self.client.get(reverse('contract:purchase_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="PURC-CAT-')
+        self.assertNotContains(response, 'name="code" required')
+
+    def test_purchase_category_code_is_generated_and_custom_code_is_preserved(self):
+        response = self.client.post(
+            reverse('contract:purchase_category_add'),
+            {'name': '办公用品', 'code': '', 'parent': '', 'sort_order': '0', 'is_active': 'on'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        category = PurchaseCategory.objects.get(name='办公用品')
+        self.assertRegex(category.code, r'^PURC-CAT-\d{8}-[0-9A-F]{12}$')
+
+        custom = PurchaseCategory.objects.create(name='定制分类', code='PURCHASE-CUSTOM')
+        self.assertEqual(custom.code, 'PURCHASE-CUSTOM')
+
+    def test_purchase_item_form_reads_active_purchase_categories(self):
+        category = PurchaseCategory.objects.create(name='生产物料', code='PURCHASE-MATERIAL')
+        form = PurchaseItemForm()
+
+        self.assertIn(category, form.fields['category'].queryset)
+
+    def test_four_basic_data_forms_allow_server_generated_codes(self):
+        for form_class in (PurchaseCategoryForm, PurchaseItemForm, SupplierForm, ServiceForm):
+            form = form_class()
+            self.assertFalse(form.fields['code'].required, form_class.__name__)
+            self.assertTrue(form.initial['code'], form_class.__name__)
+
+    def test_new_supplier_requires_license_payment_logistics_and_route(self):
+        form = SupplierForm(data={
+            'name': '准入供应商', 'code': '', 'contact_person': '联系人',
+            'contact_phone': '13800000000',
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            set(form.errors),
+            {'license_file', 'payment_method', 'preferred_logistics', 'preferred_routes'},
+        )
+        existing = Supplier.objects.create(
+            name='历史供应商', contact_person='联系人', contact_phone='13900000000',
+        )
+        edit_form = SupplierForm(instance=existing)
+        self.assertFalse(edit_form.fields['license_file'].required)
+        self.assertFalse(edit_form.fields['payment_method'].required)
+
+    def test_supplier_framework_contract_requires_real_dates_and_valid_range(self):
+        from apps.contract.forms import SupplierFrameworkContractForm
+        supplier = Supplier.objects.create(name='框架供应商', contact_person='联系人', contact_phone='13800000000')
+        form = SupplierFrameworkContractForm(data={
+            'supplier': supplier.pk, 'contract_type': 'our', 'name': '年度协议',
+            'start_date': '2026-12-01', 'end_date': '2026-11-30',
+        })
+        self.assertFalse(form.is_valid())
+        self.assertIn('end_date', form.errors)
+
+    def test_framework_contract_revision_is_parsed_and_only_logistics_manager_can_approve(self):
+        from django.contrib.auth.models import Group
+        from apps.approval.models import Approval
+        from apps.approval.services.default_flows import ensure_default_flows
+        supplier = Supplier.objects.create(name='协议供应商', contact_person='联系人', contact_phone='13800000000')
+        contract = SupplierFrameworkContract.objects.create(
+            supplier=supplier, contract_type='agent', name='年度代理协议', owner=self.user,
+            start_date='2026-01-01', end_date='2027-01-01',
+        )
+        upload = SimpleUploadedFile('agreement.txt', '服务期限至：2027-01-01'.encode(), content_type='text/plain')
+        response = self.client.post(reverse('contract:supplier_framework_contract_revision', args=[contract.pk]), {'change_notes': '调整线路价格', 'file': upload})
+        self.assertEqual(response.status_code, 200)
+        revision = contract.revisions.get(version=1)
+        self.assertIn('2027-01-01', revision.content)
+
+        flow = ensure_default_flows()['logistics_supplier_contract']
+        step = flow.steps.order_by('step_order').first()
+        step.step_type = 'specific_user'
+        step.approver = self.user
+        step.save(update_fields=['step_type', 'approver'])
+        manager_group = Group.objects.create(name='物流经理')
+        self.user.groups.add(manager_group)
+        submit = self.client.post(reverse('contract:supplier_framework_contract_approval', args=[contract.pk]), {'action': 'submit'})
+        self.assertEqual(submit.json()['code'], 0)
+        self.assertTrue(Approval.objects.filter(business_type='logistics_supplier_contract', business_id=contract.pk, status=1).exists())
+
+        final = SimpleUploadedFile('sealed.txt', b'approved and sealed', content_type='text/plain')
+        approved = self.client.post(reverse('contract:supplier_framework_contract_approval', args=[contract.pk]), {'action': 'approve', 'comment': '确认通过', 'approved_file': final})
+        self.assertEqual(approved.json()['code'], 0)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, SupplierFrameworkContract.STATUS_APPROVED)
+        download = self.client.get(reverse('contract:supplier_framework_final_download', args=[contract.pk]))
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(b''.join(download.streaming_content), b'approved and sealed')
+
+    def test_framework_expiry_reminder_sends_to_owner_and_manager_once_per_day(self):
+        from datetime import timedelta
+        from django.contrib.auth.models import Group
+        from django.core.management import call_command
+        from unittest.mock import patch
+        from apps.message.models import Message
+        supplier = Supplier.objects.create(name='到期供应商', contact_person='联系人', contact_phone='13800000000')
+        SupplierFrameworkContract.objects.create(
+            supplier=supplier, contract_type='our', name='即将到期协议', owner=self.user,
+            status=SupplierFrameworkContract.STATUS_APPROVED,
+            start_date='2026-01-01', end_date=timezone.now().date() + timedelta(days=30),
+        )
+        manager = Admin.objects.create_user(username='logistics-manager', password='password123')
+        manager.groups.add(Group.objects.create(name='物流经理'))
+        with patch('apps.contract.management.commands.send_supplier_framework_expiry_reminders.timezone.now', return_value=timezone.now()):
+            call_command('send_supplier_framework_expiry_reminders')
+            call_command('send_supplier_framework_expiry_reminders')
+        message = Message.objects.get(related_object_type='supplier_framework_contract')
+        self.assertEqual(set(message.user_relations.values_list('user_id', flat=True)), {self.user.pk, manager.pk})
+
+    def test_framework_list_renders_with_naive_datetimes_and_hides_other_owners(self):
+        from datetime import date
+        supplier = Supplier.objects.create(name='独立供应商', contact_person='联系人', contact_phone='13800000000')
+        mine = SupplierFrameworkContract.objects.create(supplier=supplier, name='本人协议', owner=self.user, contract_type='our', end_date=date.today())
+        other = Admin.objects.create_user(username='other-framework-owner')
+        SupplierFrameworkContract.objects.create(supplier=supplier, name='他人保密协议', owner=other, contract_type='our', end_date=date.today())
+        response = self.client.get(reverse('contract:supplier_framework_contracts'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, mine.name)
+        self.assertNotContains(response, '他人保密协议')
+
+    def test_framework_missing_manager_cannot_approve_automatically(self):
+        from datetime import date
+        supplier = Supplier.objects.create(name='无人审批供应商', contact_person='联系人', contact_phone='13800000000')
+        contract = SupplierFrameworkContract.objects.create(supplier=supplier, name='无人审批协议', owner=self.user, contract_type='our', start_date=date.today(), end_date=date.today())
+        SupplierFrameworkContractRevision.objects.create(contract=contract, version=1, file=SimpleUploadedFile('first.txt', b'first version'), content='first version', change_notes='初始版本', created_by=self.user)
+        response = self.client.post(reverse('contract:supplier_framework_contract_approval', args=[contract.pk]), {'action': 'submit'})
+        self.assertEqual(response.status_code, 400)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, 'draft')
+        self.assertIsNone(contract.approval_id)
+
+    def test_framework_new_revision_does_not_reuse_prior_approved_record(self):
+        from datetime import date
+        from django.contrib.auth.models import Group
+        from apps.approval.models import Approval
+        self.user.groups.add(Group.objects.create(name='物流经理'))
+        supplier = Supplier.objects.create(name='版本供应商', contact_person='联系人', contact_phone='13800000000')
+        contract = SupplierFrameworkContract.objects.create(supplier=supplier, name='版本协议', owner=self.user, contract_type='our', start_date=date.today(), end_date=date.today())
+        revision_url = reverse('contract:supplier_framework_contract_revision', args=[contract.pk])
+        approval_url = reverse('contract:supplier_framework_contract_approval', args=[contract.pk])
+        for number in (1, 2):
+            result = self.client.post(revision_url, {'file': SimpleUploadedFile('version.txt', f'version {number}'.encode()), 'change_notes': f'第{number}版'})
+            self.assertEqual(result.status_code, 200)
+            result = self.client.post(approval_url, {'action': 'submit'})
+            self.assertEqual(result.status_code, 200)
+            contract.refresh_from_db()
+            current = Approval.objects.get(pk=contract.approval_id)
+            self.assertEqual(current.status, 1)
+            if number == 1:
+                first_id = current.pk
+                result = self.client.post(approval_url, {'action': 'approve', 'comment': '同意', 'approved_file': SimpleUploadedFile('final.pdf', b'%PDF-1.4 approved')})
+                self.assertEqual(result.status_code, 200)
+            else:
+                self.assertNotEqual(first_id, current.pk)
+                self.assertEqual(Approval.objects.get(pk=first_id).status, 2)
+
+    def test_supplier_form_upload_persists_license_and_login_downloads_it(self):
+        license_file = SimpleUploadedFile('license.pdf', b'%PDF-1.4 license', content_type='application/pdf')
+        response = self.client.post(
+            reverse('contract:supplier_add'),
+            {
+                'name': '物流准入供应商', 'code': '', 'contact_person': '联系人',
+                'contact_phone': '13800000000', 'payment_method': '月结',
+                'preferred_logistics': '海运', 'preferred_routes': '上海-洛杉矶',
+                'is_active': 'on', 'license_file': license_file,
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        supplier = Supplier.objects.get(name='物流准入供应商')
+        self.assertTrue(supplier.license_file.name.startswith('supplier_licenses/'))
+        download = self.client.get(reverse('contract:supplier_license', args=[supplier.id]))
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(b''.join(download.streaming_content), b'%PDF-1.4 license')
+
+    def test_supplier_license_rejects_unsupported_file_type(self):
+        form = SupplierForm(data={
+            'name': '格式错误供应商', 'contact_person': '联系人', 'contact_phone': '13800000000',
+            'payment_method': '月结', 'preferred_logistics': '海运', 'preferred_routes': '上海-洛杉矶',
+        }, files={'license_file': SimpleUploadedFile('license.exe', b'not executable', content_type='application/octet-stream')})
+
+        self.assertFalse(form.is_valid())
+        self.assertIn('license_file', form.errors)
+
+    def test_basic_data_models_generate_codes_when_posted_without_code(self):
+        category = PurchaseCategory.objects.create(name='耗材')
+        supplier = Supplier.objects.create(
+            name='测试供应商', contact_person='联系人', contact_phone='13800000000'
+        )
+        item = PurchaseItem.objects.create(name='打印纸', category=category)
+        service = Service.objects.create(name='安装服务')
+
+        self.assertRegex(category.code, r'^PURC-CAT-\d{8}-[0-9A-F]{12}$')
+        self.assertRegex(supplier.code, r'^SUP-\d{8}-[0-9A-F]{12}$')
+        self.assertRegex(item.code, r'^PURC-ITEM-\d{8}-[0-9A-F]{12}$')
+        self.assertRegex(service.code, r'^SV-\d{8}-[0-9A-F]{12}$')
+
+    def test_basic_data_create_views_save_all_four_forms(self):
+        category_response = self.client.post(
+            reverse('contract:purchase_category_add'),
+            {'name': '办公耗材', 'code': 'OFFICE-SUPPLIES', 'parent': '', 'sort_order': '0', 'is_active': 'on'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(category_response.json()['code'], 0)
+        category = PurchaseCategory.objects.get(code='OFFICE-SUPPLIES')
+
+        supplier_response = self.client.post(
+            reverse('contract:supplier_add'),
+            {
+                'name': '华东供应商', 'code': '', 'contact_person': '张三',
+                'contact_phone': '13800000000', 'contact_email': '', 'address': '',
+                'tax_number': '', 'bank_account': '', 'bank_name': '',
+                'payment_method': '月结', 'preferred_logistics': '海运',
+                'preferred_routes': '上海-洛杉矶', 'credit_level': '',
+                'business_scope': '', 'is_active': 'on',
+                'license_file': SimpleUploadedFile('license.pdf', b'%PDF-1.4', content_type='application/pdf'),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(supplier_response.json()['code'], 0)
+        supplier = Supplier.objects.get(name='华东供应商')
+
+        item_response = self.client.post(
+            reverse('contract:purchase_item_add'),
+            {
+                'name': 'A4打印纸', 'code': '', 'category': category.id,
+                'specification': '80g', 'unit': '包', 'reference_price': '25.50',
+                'supplier': supplier.id, 'description': '办公耗材', 'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(item_response.json()['code'], 0)
+
+        service_response = self.client.post(
+            reverse('contract:service_add'),
+            {
+                'name': '设备安装', 'code': '', 'category': '', 'unit': '次',
+                'price': '100.00', 'duration': '1', 'description': '安装服务',
+                'requirements': '现场具备电源', 'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(service_response.json()['code'], 0)
+        self.assertTrue(Service.objects.filter(name='设备安装').exists())
+
+    def test_basic_data_edit_views_prefill_existing_values(self):
+        category = PurchaseCategory.objects.create(name='编辑分类', code='EDIT-CATEGORY')
+        supplier = Supplier.objects.create(
+            name='编辑供应商', code='EDIT-SUPPLIER', contact_person='李四', contact_phone='13900000000'
+        )
+        item = PurchaseItem.objects.create(
+            name='编辑采购项目', code='EDIT-ITEM', category=category, supplier=supplier
+        )
+        service = Service.objects.create(name='编辑服务', code='EDIT-SERVICE')
+
+        for url, expected in (
+            (reverse('contract:purchase_category_edit', args=[category.id]), '编辑分类'),
+            (reverse('contract:supplier_edit', args=[supplier.id]), '编辑供应商'),
+            (reverse('contract:purchase_item_edit', args=[item.id]), '编辑采购项目'),
+            (reverse('contract:service_edit', args=[service.id]), '编辑服务'),
+        ):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, expected)
+
+    def test_basic_data_api_serializers_allow_generated_codes(self):
+        category = PurchaseCategory.objects.create(name='接口分类')
+
+        payloads = (
+            (PurchaseCategorySerializer, {'name': '接口分类二'}),
+            (SupplierSerializer, {
+                'name': '接口供应商', 'contact_person': '王五', 'contact_phone': '13700000000',
+                'license_file': SimpleUploadedFile('license.pdf', b'%PDF-1.4', content_type='application/pdf'),
+                'payment_method': '月结', 'preferred_logistics': '海运', 'preferred_routes': '上海-洛杉矶',
+            }),
+            (PurchaseItemSerializer, {'name': '接口采购项目', 'category': category.id}),
+            (ServiceSerializer, {'name': '接口服务'}),
+        )
+
+        for serializer_class, payload in payloads:
+            serializer = serializer_class(data=payload)
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_product_category_add_prefills_an_automatic_code(self):
+        response = self.client.get(reverse('contract:product_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="PC-')
+        self.assertNotContains(response, 'name="code" required')
+
+    def test_product_category_form_serializes_the_native_form_on_submit(self):
+        response = self.client.get(reverse('contract:product_category_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn("new FormData(this)", html)
+        self.assertIn('processData: false', html)
+        self.assertIn('contentType: false', html)
+        self.assertNotIn('data: data.field', html)
+
+    def test_product_category_add_generates_code_when_client_submits_blank_value(self):
+        response = self.client.post(
+            reverse('contract:product_category_add'),
+            {
+                'name': '云计算代理',
+                'code': '',
+                'parent': '',
+                'description': '云服务产品分类',
+                'sort_order': '0',
+                'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        category = ProductCategory.objects.get(name='云计算代理')
+        self.assertRegex(category.code, r'^PC-\d{8}-[0-9A-F]{12}$')
+
+    def test_product_category_preserves_user_supplied_code(self):
+        category = ProductCategory.objects.create(
+            name='指定代码分类', code='CLOUD-AGENT'
+        )
+
+        self.assertEqual(category.code, 'CLOUD-AGENT')
+
+    def test_product_category_validation_response_names_the_invalid_field(self):
+        response = self.client.post(
+            reverse('contract:product_category_add'),
+            {
+                'name': '超长代码分类',
+                'code': 'X' * 51,
+                'parent': '',
+                'description': '',
+                'sort_order': '0',
+                'is_active': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        payload = response.json()
+        self.assertEqual(payload['code'], 1)
+        self.assertIn('code', payload['errors'])
+        self.assertIn('分类代码：', payload['msg'])
+
+    def test_product_add_prefills_an_editable_automatic_code(self):
+        response = self.client.get(reverse('contract:product_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="PR-')
+        self.assertContains(response, '自动生成，可修改')
+        self.assertNotContains(response, 'name="code" required')
+
+    def test_product_add_generates_code_and_saves_all_fields(self):
+        category = ProductCategory.objects.create(
+            name='云产品', code='PC-CLOUD-PRODUCT'
+        )
+
+        response = self.client.post(
+            reverse('contract:product_add'),
+            {
+                'name': '云主机',
+                'code': '',
+                'category': str(category.id),
+                'specs': '8核16G',
+                'unit': '台',
+                'price': '299.50',
+                'remark': '按月销售',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        product = Product.objects.get(name='云主机')
+        self.assertRegex(product.code, r'^PR-\d{8}-[0-9A-F]{12}$')
+        self.assertEqual(product.category_id, category.id)
+        self.assertEqual(product.specs, '8核16G')
+        self.assertEqual(product.unit, '台')
+        self.assertEqual(str(product.price), '299.50')
+        self.assertEqual(product.remark, '按月销售')
+        self.assertEqual(product.admin_id, self.user.id)
+
+    def test_product_manual_code_saves_and_reads_back_for_editing(self):
+        category = ProductCategory.objects.create(
+            name='软件产品', code='PC-SOFTWARE-PRODUCT'
+        )
+        payload = {
+            'name': '协同办公套件',
+            'code': 'OFFICE-SUITE-001',
+            'category': str(category.id),
+            'specs': '企业版',
+            'unit': '套',
+            'price': '1688.00',
+            'remark': '年度订阅',
+        }
+
+        response = self.client.post(
+            reverse('contract:product_add'),
+            payload,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        product = Product.objects.get(code=payload['code'])
+        edit_response = self.client.get(
+            reverse('contract:product_edit', kwargs={'id': product.id})
+        )
+        self.assertEqual(edit_response.status_code, 200)
+        self.assertContains(edit_response, 'value="OFFICE-SUITE-001"')
+        self.assertContains(edit_response, 'value="1688.00"')
+
+        payload.update({'name': '协同办公套件 Pro', 'price': '1888.00'})
+        update_response = self.client.post(
+            reverse('contract:product_edit', kwargs={'id': product.id}),
+            payload,
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(update_response.json()['code'], 0)
+        product.refresh_from_db()
+        self.assertEqual(product.name, '协同办公套件 Pro')
+        self.assertEqual(str(product.price), '1888.00')
+
+        list_response = self.client.get(
+            reverse('contract:product_datalist'),
+            {'page': 1, 'limit': 20},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        list_item = next(item for item in list_response.json()['data'] if item['id'] == product.id)
+        self.assertEqual(list_item['code'], 'OFFICE-SUITE-001')
+        self.assertEqual(list_item['category'], '软件产品')
+        self.assertEqual(list_item['price'], '1888.00')
+
+    def test_product_form_serializes_the_native_form_on_submit(self):
+        response = self.client.get(reverse('contract:product_add'))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn('new FormData(this)', html)
+        self.assertIn('processData: false', html)
+        self.assertIn('contentType: false', html)
+        self.assertNotIn('data: data.field', html)
+
+    def test_product_form_lists_categories_managed_by_product_category_page(self):
+        category = ProductCategory.objects.create(
+            name='云资源', code='PC-CLOUD-RESOURCE'
+        )
+
+        response = self.client.get(reverse('contract:product_add'))
+        self.assertContains(response, 'name="category"')
+        self.assertContains(response, f'value="{category.id}">云资源</option>')
+
+        category.name = '云资源服务'
+        category.is_active = False
+        category.save()
+
+        inactive_response = self.client.get(reverse('contract:product_add'))
+        self.assertNotContains(
+            inactive_response, f'value="{category.id}">云资源服务</option>'
+        )
 
     def test_sales_contract_list_exposes_scan_preview_state(self):
         contract = Contract.objects.create(
@@ -125,6 +877,7 @@ class ContractScanUploadTests(TestCase):
         response = self.client.get(reverse('contract:contract_sales'))
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['X-Frame-Options'], 'SAMEORIGIN')
         self.assertContains(response, 'contractToolBar')
 
     @patch('docx.Document', side_effect=Exception('not a standard docx'))

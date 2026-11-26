@@ -1,8 +1,10 @@
 import logging
 import json
+import hashlib
 
 from django.contrib.auth import logout as auth_logout
 from django.contrib.auth.decorators import login_required
+from django.db import connection
 from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import redirect
@@ -48,6 +50,68 @@ COMPLETED_ORDER_STATUSES = [
     'completed',
 ]
 
+DASHBOARD_SUMMARY_CACHE_TIMEOUT = 60
+
+
+def _dashboard_cache_key(user, filters, database_settings=None):
+    database_settings = database_settings or connection.settings_dict
+    identity = {
+        'alias': connection.alias,
+        'engine': database_settings.get('ENGINE', ''),
+        'name': database_settings.get('NAME', ''),
+        'host': database_settings.get('HOST', ''),
+        'port': database_settings.get('PORT', ''),
+        'user': database_settings.get('USER', ''),
+        'options': database_settings.get('OPTIONS', {}),
+    }
+    database_fingerprint = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, default=str).encode('utf-8')
+    ).hexdigest()[:16]
+    account_created = getattr(user, 'date_joined', None)
+    if account_created is None:
+        account_created = getattr(user, 'create_time', '')
+    account_created = account_created.isoformat() if hasattr(account_created, 'isoformat') else str(account_created)
+    account_fingerprint = hashlib.sha256(account_created.encode('utf-8')).hexdigest()[:8]
+    return (
+        f'dashboard_data_v3_{database_fingerprint}_{user.pk}_{account_fingerprint}_'
+        f'{timezone.now().date()}_{filters.start_date}_{filters.end_date}_'
+        f'{filters.department_id or "all"}'
+    )
+
+
+def _merge_overview_metrics(context, overview_metrics):
+    context.update(overview_metrics)
+    context['system_stats'] = {
+        **context.get('system_stats', {}),
+        **overview_metrics['system_stats'],
+    }
+    card_values = {
+        '总客户数': (
+            context['system_stats']['total_customers'],
+            f"本月新增 {context['system_stats']['new_customers_month']} 个",
+        ),
+        '总合同数': (
+            context['system_stats']['total_contracts'],
+            f"合同额 {_format_dashboard_amount(context['system_stats']['total_contract_amount'])}",
+        ),
+        '客户订单': (
+            context['system_stats']['total_orders'],
+            f"本月新增 {context['system_stats']['new_orders_month']} 单",
+        ),
+        '本月销售额': (
+            _format_dashboard_amount(context['system_stats']['month_sales_amount']),
+            f"待推进订单 {context['system_stats']['pending_orders']} 单",
+        ),
+        '进行中项目': (
+            context['system_stats']['ongoing_projects'],
+            '当前推进项目',
+        ),
+    }
+    for card in context.get('system_stat_cards', []):
+        if card['label'] in card_values:
+            card['value'], card['note'] = card_values[card['label']]
+    return context
+
 
 def _build_menu_tree(
         available_menus,
@@ -74,7 +138,7 @@ def _build_menu_tree(
             attach_children(child)
 
     if is_superuser:
-        top_menus = [menu for menu in available_menus if menu.pid is None]
+        top_menus = [menu for menu in available_menus if menu.pid_id is None]
         for menu in top_menus:
             attach_children(menu)
         return top_menus, available_menus
@@ -83,6 +147,9 @@ def _build_menu_tree(
         """检查是否有权限，支持view_*和add_*等权限"""
         if not codename:
             return False
+
+        if isinstance(codename, (list, tuple, set)):
+            return any(_check_permission(item) for item in codename)
 
         full_perm = f'user.{codename}' if not codename.startswith(
             'user.') else codename
@@ -156,7 +223,7 @@ def _build_menu_tree(
     filtered_menus = [
         menu for menu in available_menus if menu.id in authorized_menu_ids]
 
-    top_menus = [menu for menu in filtered_menus if menu.pid is None]
+    top_menus = [menu for menu in filtered_menus if menu.pid_id is None]
     for menu in top_menus:
         def attach_filtered_children(node):
             children = [item for item in filtered_menus if item.pid_id == node.id]
@@ -205,6 +272,15 @@ def _get_accessible_quick_menu_map(request):
         menu.id: menu for menu in menus
         if _is_clickable_menu(menu) and menu.is_available()
     }
+
+
+@login_required
+def menu_navigation(request):
+    """Return the current user's sidebar markup after a menu configuration change."""
+    top_menus, _ = _get_menus_for_user(request)
+    return render(request, 'home/_sidebar_menu.html', {
+        'database_menus': top_menus,
+    })
 
 
 def _parse_json_request(request):
@@ -357,7 +433,14 @@ def quick_menu_pin(request):
 
 @login_required
 def dashboard(request):
+    from apps.home.dashboard_metrics import (
+        build_overview_metrics,
+        dashboard_filter_context,
+        resolve_dashboard_filters,
+    )
+
     web_config = get_system_config('web', 'web_config')
+    dashboard_filters = resolve_dashboard_filters(request)
 
     try:
         top_menus, menus = _get_menus_for_user(request)
@@ -389,9 +472,82 @@ def dashboard(request):
 
     is_superuser = getattr(request.user, 'is_superuser', False)
 
-    cache_key = f'dashboard_data_v2_{request.user.id}_{timezone.now().date()}'
+    cache_key = _dashboard_cache_key(request.user, dashboard_filters)
 
-    cached_dashboard_data = cache.get(cache_key)
+    has_business_data = any((
+        queryset.exists()
+        for queryset in (
+            Customer.objects.filter(delete_time=0),
+            Contract.objects.filter(delete_time=0),
+            CustomerOrder.objects.filter(delete_time=0),
+            Project.objects.filter(delete_time__isnull=True),
+        )
+    ))
+    summary_cache_key = f'{cache_key}_summary'
+    layout_selected = [
+        {'row': 1, 'name': 'count'},
+        {'row': 1, 'name': 'event'},
+        {'row': 1, 'name': 'note'},
+        {'row': 2, 'name': 'fastentry'},
+        {'row': 2, 'name': 'approve'}
+    ]
+    if has_business_data:
+        cached_dashboard_data = cache.get(cache_key)
+    else:
+        cache.delete_many((cache_key, summary_cache_key))
+        cached_dashboard_data = None
+
+    if not has_business_data:
+        # Empty installations must not render derived business metrics or reuse
+        # a cache entry from a previous database. Keep the shell usable while
+        # the administrator enters the first customer, contract, order, or
+        # project.
+        empty_stats = {
+            'total_users': 0,
+            'total_customers': 0,
+            'total_contracts': 0,
+            'today_operations': 0,
+            'new_customers_month': 0,
+            'new_contracts_month': 0,
+            'total_orders': 0,
+            'new_orders_month': 0,
+            'pending_orders': 0,
+            'month_sales_amount': 0,
+            'total_contract_amount': 0,
+            'active_users_today': 0,
+            'ongoing_projects': 0,
+            'pending_approvals': 0,
+            'open_tasks': 0,
+            'unread_messages': 0,
+        }
+        empty_context = {
+            'web_config': web_config,
+            'database_menus': top_menus,
+            'layout_selected': layout_selected,
+            'statistics': [],
+            'recent_approvals': [],
+            'pending_tasks': [],
+            'login_admin': request.user,
+            'total_sales': 0,
+            'active_users': 0,
+            'ongoing_projects': 0,
+            'conversion_rate': 0,
+            'sales_growth': None,
+            'users_growth': None,
+            'projects_growth': None,
+            'conversion_growth': None,
+            'sales_trend': {'labels': '[]', 'data': '[]', 'target': '[]'},
+            'customer_source': {'labels': '[]', 'data': '[]'},
+            'project_status': [],
+            'total_projects': 0,
+            'recent_transactions': [],
+            'last_updated': datetime.datetime.now(),
+            'system_stats': empty_stats,
+            'system_stat_cards': [],
+            'business_data_available': False,
+        }
+        empty_context.update(dashboard_filter_context(request.user, dashboard_filters))
+        return render(request, 'home/dashboard.html', empty_context)
 
     if cached_dashboard_data:
         todo_count = cached_dashboard_data['todo_count']
@@ -681,27 +837,31 @@ def dashboard(request):
             logger.error(f'获取登录用户失败: {str(e)}')
             login_admin = None
 
-        cache.set(cache_key, {
-            'todo_count': todo_count,
-            'approval_count': approval_count,
-            'message_count': message_count,
-            'approval_processing': approval_processing,
-            'completed_task_count': completed_task_count,
-            'system_stats': system_stats,
-            'pie_data': pie_data,
-            'trend_data': trend_data,
-            'recent_approvals': recent_approvals,
-            'pending_tasks': pending_tasks,
-            'login_admin': login_admin
-        }, 2 * 60 * 60)
+        if has_business_data:
+            cache.set(cache_key, {
+                'todo_count': todo_count,
+                'approval_count': approval_count,
+                'message_count': message_count,
+                'approval_processing': approval_processing,
+                'completed_task_count': completed_task_count,
+                'system_stats': system_stats,
+                'pie_data': pie_data,
+                'trend_data': trend_data,
+                'recent_approvals': recent_approvals,
+                'pending_tasks': pending_tasks,
+                'login_admin': login_admin
+            }, 2 * 60 * 60)
 
-    layout_selected = [
-        {'row': 1, 'name': 'count'},
-        {'row': 1, 'name': 'event'},
-        {'row': 1, 'name': 'note'},
-        {'row': 2, 'name': 'fastentry'},
-        {'row': 2, 'name': 'approve'}
-    ]
+    cached_summary = cache.get(summary_cache_key) if has_business_data else None
+    if cached_summary is not None:
+        context = {
+            'web_config': web_config,
+            'database_menus': top_menus,
+            'layout_selected': layout_selected,
+        }
+        context.update(cached_summary)
+        context.update(dashboard_filter_context(request.user, dashboard_filters))
+        return render(request, 'home/dashboard.html', context)
 
     statistics = [
         {'name': '待办任务', 'value': todo_count},
@@ -905,7 +1065,7 @@ def dashboard(request):
 
         months.append(month_start.strftime('%Y-%m'))
         sales_trend_data.append(float(month_sales))
-        target_data.append(float(month_sales) * 1.2)
+        target_data.append(None)
 
     months.reverse()
     sales_trend_data.reverse()
@@ -1099,6 +1259,20 @@ def dashboard(request):
         'system_stats': system_stats,
         'system_stat_cards': system_stat_cards,
     }
+    _merge_overview_metrics(
+        context,
+        build_overview_metrics(request.user, dashboard_filters),
+    )
+    if has_business_data:
+        cache.set(
+            summary_cache_key,
+            {
+                key: value for key, value in context.items()
+                if key not in {'web_config', 'database_menus', 'layout_selected'}
+            },
+            DASHBOARD_SUMMARY_CACHE_TIMEOUT,
+        )
+    context.update(dashboard_filter_context(request.user, dashboard_filters))
     return render(request, 'home/dashboard.html', context)
 
 

@@ -1,6 +1,6 @@
 """
 AI 意图分类器
-统一负责模型驱动的意图识别、结构化校验和安全降级。
+统一负责模型驱动的意图识别、结构化校验和明确的失败状态。
 """
 
 import logging
@@ -270,7 +270,7 @@ class AIIntentClassifier:
         ('project_category', ['项目分类', '分类管理', '分类列表']),
         ('work_type', ['工作类型', '工作类别', '工时类型']),
         ('document', ['业务文档', '文档', '公文', '发文', '公函']),
-        ('order', ['订单', '销售单']),
+        ('order', ['订单', '销售单', '成交金额', '销售金额', '销售额']),
         ('customer', ['客户', '客资', '线索']),
         ('contact', ['客户联系人', '对接人', '联系人']),
         ('contract', ['合同', '协议']),
@@ -374,7 +374,7 @@ class AIIntentClassifier:
                     self.ai_client = AIClient.from_config(config)
                     self._client_loaded_at = now
                 else:
-                    logger.warning("没有找到有效的 AI 配置，AI 意图识别将进入安全降级模式")
+                    logger.warning("没有找到有效的 AI 配置，AI 意图识别不可用")
                     self.ai_config = None
                     self.ai_client = None
                     self._client_loaded_at = now
@@ -439,13 +439,13 @@ class AIIntentClassifier:
 
             ai_available = self.ai_client is not None
             if not ai_available:
-                result = self._safe_fallback_result(query, '当前未配置可用的 AI 模型')
+                result = self._unavailable_result(query, '当前未配置可用的 AI 模型')
                 return self._enhance_result(result, query)
 
             ai_result = self._ai_classify_intent(query)
 
             if ai_result is None:
-                result = self._safe_fallback_result(
+                result = self._unavailable_result(
                     query,
                     self._last_ai_failure_reason or 'AI 模型暂时不可用'
                 )
@@ -461,7 +461,7 @@ class AIIntentClassifier:
             logger.error(f"意图分类失败：{str(e)}")
             self._last_ai_failure_reason = self._summarize_ai_failure(e)
             return self._enhance_result(
-                self._safe_fallback_result(
+                self._unavailable_result(
                     original_query,
                     self._last_ai_failure_reason or '意图识别服务异常'
                 ),
@@ -495,6 +495,8 @@ class AIIntentClassifier:
 8. 界面操作仅限刷新、返回、打开助手、切换主题、总结页面，归类为 UI_ACTION。
 9. 不能确定时 intent 返回 AI_CHAT，action 返回 chat，confidence 不得超过 0.55。
 10. create/update/delete 的 requires_confirmation 必须为 true。
+11. 查询同时涉及多个业务数据类型时，data_type 返回最直接的查询对象，并在 entities.candidate_data_types 中按业务主次列出所有参与查询的数据类型；单一数据查询不要返回该字段。
+12. “每个客户对应的订单”“仓库及其库存”“项目的文档和工时”“审批的记录与待办”等表达属于关联组合查询，candidate_data_types 必须包含主对象和全部关联对象。
 
 {project_mcp_context}"""
 
@@ -507,7 +509,7 @@ class AIIntentClassifier:
   "confidence": 0.0,
   "action": "query|count|list|detail|summary|create|update|delete|approve|reject|submit|publish|withdraw|stock|chat|knowledge_search|ui_refresh|ui_back|ui_open_assistant|ui_theme_dark|ui_theme_light|ui_summarize_page|unknown",
   "data_type": null,
-  "entities": {{}},
+  "entities": {{"candidate_data_types": ["仅在多数据类型组合查询时填写所有参与查询的数据类型"]}},
   "time_range": null,
   "status": null,
   "customer_name": null,
@@ -715,301 +717,21 @@ class AIIntentClassifier:
         return cleaned[:max_length]
 
     def _safe_fallback_result(self, query: str, reason: str) -> Dict[str, Any]:
-        """模型不可用时的安全降级结果——提供更智能的业务引导"""
-        query_lower = (query or '').lower()
-        ai_configured = self.ai_config is not None
-        model_provider = self.ai_config.get('provider') if self.ai_config else None
-        model_name = self.ai_config.get('model_name') if self.ai_config else None
-        # 构造更友好的降级提示信息
-        if not ai_configured:
-            friendly_reason = 'AI 模型未配置，已使用规则引擎识别意图。您可前往AI模型配置页面添加模型以启用 AI 智能识别。'
-        elif '503' in str(reason) or 'channel' in str(reason).lower():
-            friendly_reason = 'AI 服务暂时不可用(503)，已使用规则引擎识别意图。请稍后重试或检查 AI 模型服务状态。'
-        elif '401' in str(reason) or 'token' in str(reason).lower() or 'key' in str(reason).lower():
-            friendly_reason = 'AI API 密钥无效，已使用规则引擎识别意图。请检查AI模型配置中的 API 密钥是否正确。'
-        elif 'timeout' in str(reason).lower():
-            friendly_reason = 'AI 请求超时，已使用规则引擎识别意图。请检查网络连接或 API 服务是否可达。'
-        else:
-            friendly_reason = reason
+        """模型不可用时明确失败，禁止猜测业务意图或执行操作。"""
+        return self._unavailable_result(query, reason)
 
-        fallback = {
-            'intent': 'AI_CHAT',
-            'confidence': 0.35,
-            'entities': {},
-            'action': 'chat',
-            'data_type': None,
-            'time_range': None,
-            'status': None,
-            'customer_name': None,
-            'requires_confirmation': True,
-            'fallback_options': [
-                {'text': '按普通对话继续', 'intent': 'AI_CHAT', 'action': 'select'},
-                {'text': '请补充要查询的数据范围', 'intent': 'DATA_QUERY', 'action': 'select'},
-                {'text': '打开完整 AI 助手', 'intent': 'UI_ACTION', 'action': 'ui_open_assistant'},
-            ],
-            'reasoning': friendly_reason,
-            'source': 'safe_fallback',
-            'ai_available': False,
-            'ai_configured': ai_configured,
-            'failure_reason': friendly_reason,
-            'model_provider': model_provider,
-            'model_name': model_name,
-        }
-
-        ui_intent_indicators = ['刷新', '重载', '返回', '后退', '上一页', '助手', 'ai', 'AI', '深色', '夜间', '黑夜', '暗色', '浅色', '白天', '亮色', '总结', '概括']
-        if any(indicator in query for indicator in ui_intent_indicators):
-            ui_action_map = [
-                ('ui_refresh', ['刷新', '重载']),
-                ('ui_back', ['返回', '后退', '上一页']),
-                ('ui_open_assistant', ['完整助手', '打开助手', 'ai助手', 'ai 助手', '聊天助手']),
-                ('ui_theme_dark', ['深色', '夜间', '黑夜', '暗色']),
-                ('ui_theme_light', ['浅色', '白天', '亮色']),
-                ('ui_summarize_page', ['总结页面', '页面总结', '概括页面', '总结当前页面']),
-            ]
-            for action, keywords in ui_action_map:
-                if any(keyword in query_lower for keyword in keywords):
-                    fallback.update({
-                        'intent': 'UI_ACTION',
-                        'confidence': 0.5,
-                        'action': action,
-                        'requires_confirmation': False,
-                        'reasoning': f'{reason}，仅识别为安全界面操作'
-                    })
-                    return fallback
-
-        business_result = self._build_rule_based_business_result(query, reason)
-        if business_result:
-            fallback.update(business_result)
-            return fallback
-
-        return fallback
-
-    def _build_rule_based_business_result(self, query: str, reason: str) -> Dict[str, Any] | None:
-        candidate_data_types = self._infer_candidate_data_types_from_query(query)
-        data_type = candidate_data_types[0] if candidate_data_types else None
-        action = self._infer_action_from_query(query)
-        if not data_type and action == 'chat':
-            return None
-
-        intent = self._intent_for_action(action)
-        confidence = 0.58 if data_type else 0.45
-        requires_confirmation = action in self.MUTATING_ACTIONS
-        if intent == 'DATA_QUERY':
-            requires_confirmation = confidence < self.CONFIDENCE_THRESHOLDS['MEDIUM']
-
-        entities = {}
-        if len(candidate_data_types) > 1:
-            entities['candidate_data_types'] = candidate_data_types
-        status = self._infer_business_status_from_query(query, data_type)
-
+    def _unavailable_result(self, query: str, reason: str) -> Dict[str, Any]:
+        """Return an explicit unavailable state; never invent a business intent."""
         return {
-            'intent': intent,
-            'confidence': confidence,
-            'action': action,
-            'data_type': data_type,
-            'entities': entities,
-            'status': status,
-            'requires_confirmation': requires_confirmation,
-            'reasoning': f'{reason}，已按业务关键词安全识别',
-            'fallback_options': [
-                {'text': '按当前识别继续', 'intent': intent, 'action': action},
-                {'text': '改为普通 AI 对话', 'intent': 'AI_CHAT', 'action': 'chat'},
-                {'text': '取消操作', 'intent': 'AI_CHAT', 'action': 'cancel'},
-            ],
+            'intent': 'AI_CHAT', 'confidence': 0.0, 'entities': {}, 'action': 'chat',
+            'data_type': None, 'time_range': None, 'status': None,
+            'customer_name': None, 'requires_confirmation': False,
+            'fallback_options': [], 'source': 'unavailable', 'ai_available': False,
+            'ai_configured': bool(self.ai_config), 'failure_reason': reason,
+            'model_provider': (self.ai_config or {}).get('provider'),
+            'model_name': (self.ai_config or {}).get('model_name'),
         }
 
-    def _infer_data_type_from_query(self, query: str) -> str | None:
-        candidate_data_types = self._infer_candidate_data_types_from_query(query)
-        return candidate_data_types[0] if candidate_data_types else None
-
-    def _infer_candidate_data_types_from_query(self, query: str) -> list[str]:
-        query_lower = (query or '').lower()
-        candidate_data_types = []
-        scored_matches = []
-        approval_request_type = self._infer_approval_request_type_from_query(query)
-        for data_type, keywords in self.DATA_TYPE_KEYWORDS:
-            matched_keywords = [keyword for keyword in keywords if keyword.lower() in query_lower]
-            if not matched_keywords:
-                continue
-            score = max(len(keyword) for keyword in matched_keywords)
-            if data_type in {'finance', 'production', 'customer', 'project', 'disk'}:
-                score -= 30
-            if data_type == 'customer' and '联系人' in query:
-                score -= 20
-            if data_type == 'personal_contact' and any(keyword in query for keyword in ['我的联系人', '个人通讯录', '私人通讯录', '私人联系人']):
-                score += 40
-            if data_type == 'approval_task' and any(keyword in query for keyword in ['待审批', '待办审批', '待办流程', '已审批', '我审批的', '审批过的流程']):
-                score += 70
-            if data_type == 'approval_flow' and any(keyword in query for keyword in ['审批流程', '审批流', '流程配置', '流程模板']):
-                score += 45
-            if data_type == 'meeting_minutes':
-                score += 35
-            if data_type in {'production_plan', 'production_task', 'production_equipment', 'production_procedure'}:
-                score += 20
-            if data_type in {'expense', 'income', 'payment'}:
-                score += 15
-            if data_type == 'finance_order_record':
-                score += 25
-            scored_matches.append((score, data_type))
-        for _, data_type in sorted(scored_matches, key=lambda item: item[0], reverse=True):
-            if data_type not in candidate_data_types:
-                candidate_data_types.append(data_type)
-        if '生产' in query_lower and not any(item in candidate_data_types for item in {'production_plan', 'production_task', 'production_equipment', 'production_procedure', 'production'}):
-            candidate_data_types.append('production')
-        if ('财务' in query_lower or '报销' in query_lower or '回款' in query_lower or '付款' in query_lower) and 'finance' not in candidate_data_types:
-            candidate_data_types.append('finance')
-        if approval_request_type and self._looks_like_approval_creation_request(query, query_lower, approval_request_type):
-            if 'approval' in candidate_data_types:
-                candidate_data_types.remove('approval')
-            candidate_data_types.insert(0, 'approval')
-        return candidate_data_types
-
-    def _infer_action_from_query(self, query: str) -> str:
-        query_lower = (query or '').lower()
-        approval_request_type = self._infer_approval_request_type_from_query(query)
-        if any(keyword.lower() in query_lower for keyword in self.QUERY_KEYWORDS):
-            if any(
-                    phrase in query_lower for phrase in [
-                        '待发布', '已发布', '未发布', '草稿',
-                        '待入库确认', '待出库确认', '已入库', '已出库',
-                        '已审批', '我审批的', '审批过的流程',
-                        '未结束', '进行中', '已暂停', '待完成',
-                    ]):
-                if any(keyword in query_lower for keyword in ['多少', '数量', '总数', '统计', '合计']):
-                    return 'count'
-                return 'list'
-        if '预警' in query_lower:
-            if any(keyword.lower() in query_lower for keyword in self.REJECT_KEYWORDS):
-                return 'reject'
-            if '未处理' not in query_lower and any(keyword in query_lower for keyword in ['处理一下', '处理这个', '处理该', '确认', '解除']):
-                return 'approve'
-        if any(keyword.lower() in query_lower for keyword in self.WITHDRAW_KEYWORDS):
-            return 'withdraw'
-        if any(keyword.lower() in query_lower for keyword in self.REJECT_KEYWORDS):
-            return 'reject'
-        if any(keyword.lower() in query_lower for keyword in self.PUBLISH_KEYWORDS):
-            return 'publish'
-        if any(keyword.lower() in query_lower for keyword in self.SUBMIT_KEYWORDS):
-            return 'submit'
-        if any(keyword.lower() in query_lower for keyword in self.STOCK_KEYWORDS):
-            return 'stock'
-        if any(keyword.lower() in query_lower for keyword in self.DELETE_KEYWORDS):
-            return 'delete'
-        if any(keyword.lower() in query_lower for keyword in self.CREATE_KEYWORDS):
-            return 'create'
-        if approval_request_type and self._looks_like_approval_creation_request(query, query_lower, approval_request_type):
-            return 'create'
-        if any(keyword.lower() in query_lower for keyword in self.QUERY_KEYWORDS):
-            if any(keyword in query_lower for keyword in ['多少', '数量', '总数', '统计', '合计']):
-                return 'count'
-            return 'list'
-        if any(keyword.lower() in query_lower for keyword in self.APPROVE_KEYWORDS):
-            return 'approve'
-        if any(keyword.lower() in query_lower for keyword in self.UPDATE_KEYWORDS):
-            return 'update'
-        # 如果识别到了具体的数据类型但没匹配到任何操作关键词，默认为查询
-        if self._infer_candidate_data_types_from_query(query):
-            return 'list'
-        return 'chat'
-
-    def _infer_business_status_from_query(self, query: str, data_type: str | None) -> str | None:
-        query_lower = (query or '').lower()
-        if data_type == 'approval_task':
-            if any(keyword in query_lower for keyword in ['待审批', '待办审批', '待办流程']):
-                return 'pending'
-            if any(keyword in query_lower for keyword in ['已审批', '我审批的', '审批过的流程']):
-                return 'completed'
-        if data_type == 'approval':
-            if any(keyword in query_lower for keyword in ['未结束', '进行中', '处理中', '还没结束']):
-                return 'ongoing'
-            if '已通过' in query_lower:
-                return 'approved'
-            if '已拒绝' in query_lower or '已驳回' in query_lower:
-                return 'rejected'
-            if '已取消' in query_lower or '已撤回' in query_lower:
-                return 'cancelled'
-        if data_type == 'approval_type':
-            if any(keyword in query_lower for keyword in ['启用', '可用', '正常']):
-                return 'active'
-            if any(keyword in query_lower for keyword in ['停用', '禁用', '未启用']):
-                return 'inactive'
-        if data_type == 'alert':
-            if '未处理' in query_lower or '待处理' in query_lower:
-                return 'pending'
-            if '已处理' in query_lower:
-                return 'processed'
-            if '已忽略' in query_lower or '忽略' in query_lower:
-                return 'ignored'
-        if data_type in {'stockin', 'stockout'}:
-            if '待入库确认' in query_lower or '待出库确认' in query_lower or '待执行入库' in query_lower or '待执行出库' in query_lower:
-                return 'approved'
-            if '已入库' in query_lower or '已出库' in query_lower:
-                return 'stocked'
-            if '待审核' in query_lower:
-                return 'pending'
-            if '已取消' in query_lower:
-                return 'cancelled'
-        if data_type == 'production_task':
-            if '已暂停' in query_lower:
-                return 'paused'
-            if '已完成' in query_lower:
-                return 'completed'
-            if '进行中' in query_lower:
-                return 'in_progress'
-            if '待完成' in query_lower or '未完成' in query_lower:
-                return 'unfinished'
-            if '待开始' in query_lower:
-                return 'pending'
-        if data_type == 'production_plan':
-            if '已审核' in query_lower:
-                return 'approved'
-            if '已完成' in query_lower:
-                return 'completed'
-            if '进行中' in query_lower:
-                return 'in_progress'
-            if '已暂停' in query_lower or '已挂起' in query_lower:
-                return 'paused'
-            if '待审核' in query_lower:
-                return 'pending'
-        if data_type == 'production_equipment':
-            if '维修中' in query_lower:
-                return 'maintenance'
-            if '停用' in query_lower:
-                return 'disabled'
-            if '报废' in query_lower:
-                return 'scrapped'
-            if '正常' in query_lower:
-                return 'normal'
-        if data_type == 'document':
-            if '待发布' in query_lower:
-                return 'approved'
-            if '已发布' in query_lower:
-                return 'published'
-            if '草稿' in query_lower or '未发布' in query_lower:
-                return 'draft'
-            if '待审核' in query_lower:
-                return 'pending'
-        if data_type == 'finance_order_record':
-            if '待付款' in query_lower:
-                return 'pending'
-            if '部分付款' in query_lower:
-                return 'partial'
-            if '已付款' in query_lower or '已付' in query_lower:
-                return 'paid'
-            if '逾期' in query_lower:
-                return 'overdue'
-        return None
-
-    def _intent_for_action(self, action: str) -> str:
-        if action == 'create':
-            return 'DATA_CREATE'
-        if action in {'update', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock'}:
-            return 'DATA_UPDATE'
-        if action == 'delete':
-            return 'DATA_DELETE'
-        if action in {'query', 'count', 'list', 'detail', 'summary'}:
-            return 'DATA_QUERY'
-        return 'AI_CHAT'
 
     def _validate_intent(self, intent: str) -> bool:
         """验证意图是否有效"""
@@ -1017,190 +739,23 @@ class AIIntentClassifier:
 
     def _enhance_result(
             self, result: Dict[str, Any], query: str) -> Dict[str, Any]:
-        """增强结果，提取更多实体信息"""
-        query_lower = (query or '').lower()
-        approval_request_type = self._infer_approval_request_type_from_query(query)
-
+        """Normalize model output without inferring or replacing business intent."""
+        if result.get('source') not in {None, 'ai'}:
+            return result
         result['intent'] = result.get('intent') if result.get('intent') in self.ALLOWED_INTENTS else 'AI_CHAT'
         result['action'] = result.get('action') if result.get('action') in self.ALLOWED_ACTIONS else self._default_action_for_intent(result['intent'])
         result['confidence'] = self._clamp_confidence(result.get('confidence', 0.0))
         result.setdefault('entities', {})
-        result.setdefault('fallback_options', [])
         result.setdefault('source', 'ai')
-        result.setdefault('ai_available', result.get('source') == 'ai')
-        result.setdefault('ai_configured', bool(result.get('model_provider') or result.get('model_name')))
+        result.setdefault('ai_available', True)
+        result.setdefault('ai_configured', bool(self.ai_config))
         result.setdefault('failure_reason', None)
         result.setdefault('model_provider', None)
         result.setdefault('model_name', None)
-
-        if not result.get('customer_name'):
-            customer_patterns = [
-                r'客户[：:]\s*([\u4e00-\u9fa5\w]+)',
-                r'客户名称[：:]\s*([\u4e00-\u9fa5\w]+)',
-                r'帮我.*客户\s+([\u4e00-\u9fa5]+)',
-            ]
-            for pattern in customer_patterns:
-                match = re.search(pattern, query or '')
-                if match:
-                    result['customer_name'] = match.group(1)[:80]
-                    break
-
-        # 提取金额实体
-        if not result.get('extracted_amount'):
-            amount_patterns = [
-                r'([0-9,.]+)\s*[万亿千百]?\s*[元块]',
-                r'金额[：:]\s*([0-9,.]+)',
-                r'[0-9,.]+[万亿千百]',
-            ]
-            for pattern in amount_patterns:
-                match = re.search(pattern, query or '')
-                if match:
-                    result['extracted_amount'] = match.group(0).strip()
-                    break
-
-        # 提取日期实体
-        if not result.get('extracted_date'):
-            date_patterns = [
-                r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2})',
-                r'(\d{1,2}月\d{1,2}[日号])',
-                r'(今天|昨天|明天|前天|后天)',
-                r'(本周[一二三四五六日]|上周[一二三四五六日]|下周[一二三四五六日])',
-            ]
-            for pattern in date_patterns:
-                match = re.search(pattern, query or '')
-                if match:
-                    result['extracted_date'] = match.group(0).strip()
-                    break
-
-        # 提取名称实体
-        if not result.get('extracted_name'):
-            name_patterns = [
-                r'(?:员工|同事|负责人|项目经理|联系人)[：:]*\s*([\u4e00-\u9fa5]{2,4})',
-                r'项目[：:]*\s*[“”「」]*([\u4e00-\u9fa5\w]{2,20})[“”「」]*',
-                r'(?:给|对|找|联系|叫)\s*([\u4e00-\u9fa5]{2,4})\s*(?:打电话|发消息|处理|审批|协调)',
-            ]
-            for pattern in name_patterns:
-                match = re.search(pattern, query or '')
-                if match:
-                    result['extracted_name'] = match.group(1).strip()
-                    break
-
-
-        candidate_data_types = self._infer_candidate_data_types_from_query(query)
-        if not result.get('data_type'):
-            result['data_type'] = candidate_data_types[0] if candidate_data_types else None
-        elif result.get('data_type') in {'finance', 'production', 'customer'}:
-            preferred = candidate_data_types[0] if candidate_data_types else None
-            if preferred and preferred != result.get('data_type'):
-                result['data_type'] = preferred
-        if len(candidate_data_types) > 1:
-            result['entities'].setdefault('candidate_data_types', candidate_data_types)
-
-        rule_action = self._infer_action_from_query(query)
-        approval_create_request = bool(
-            approval_request_type and
-            self._looks_like_approval_creation_request(
-                query, query_lower, approval_request_type)
-        )
-        if (
-                approval_create_request and
-                result.get('data_type') != 'approval'):
-            result['action'] = 'create'
-            result['intent'] = 'DATA_CREATE'
-            result['data_type'] = 'approval'
-            result['confidence'] = max(result['confidence'], 0.78)
-            result['entities'].setdefault('request_type', approval_request_type)
-            if result.get('reasoning') in {None, '', '按业务关键词修正意图'}:
-                result['reasoning'] = '按审批申请关键词修正意图'
-
-        if (
-                result.get('intent') == 'AI_CHAT' and
-                result.get('data_type') and
-                rule_action != 'chat'):
-            result['action'] = rule_action
-            result['intent'] = self._intent_for_action(rule_action)
-            result['confidence'] = max(result['confidence'], 0.6)
-            result['reasoning'] = result.get('reasoning') or '按业务关键词修正意图'
-
-        if result.get('data_type') == 'approval' and approval_request_type:
-            result['entities'].setdefault('request_type', approval_request_type)
-
-        if result.get('time_range') not in self.ALLOWED_TIME_RANGES:
-            result['time_range'] = None
-
-        if not result.get('time_range'):
-            time_map = [
-                ('today', ['今天', '今日']),
-                ('yesterday', ['昨天', '昨日']),
-                ('this_week', ['本周', '这周']),
-                ('last_week', ['上周']),
-                ('this_month', ['本月', '这个月']),
-                ('last_month', ['上月', '上个月']),
-                ('this_quarter', ['本季度', '这个季度']),
-                ('last_quarter', ['上季度']),
-                ('this_year', ['今年', '这一年']),
-                ('last_year', ['去年']),
-                ('recent', ['最近', '近期']),
-            ]
-            for time_range, keywords in time_map:
-                if any(keyword in query_lower for keyword in keywords):
-                    result['time_range'] = time_range
-                    break
-
-        if not result.get('status'):
-            if '成交' in query_lower or '签约' in query_lower:
-                result['status'] = 'deal'
-            elif '潜在' in query_lower:
-                result['status'] = 'potential'
-            elif '进行中' in query_lower:
-                result['status'] = 'in_progress'
-            elif '已完成' in query_lower:
-                result['status'] = 'completed'
-            else:
-                result['status'] = self._infer_business_status_from_query(query, result.get('data_type'))
-
-        if result['action'] in self.MUTATING_ACTIONS or result['intent'] in {'DATA_CREATE', 'DATA_UPDATE', 'DATA_DELETE'}:
-            result['requires_confirmation'] = True
-        elif result['intent'] == 'UI_ACTION' and result.get('source') == 'safe_fallback' and result['action'] in self.UI_ACTIONS:
-            result['requires_confirmation'] = False
-        else:
-            result['requires_confirmation'] = bool(result.get('requires_confirmation')) or result['confidence'] < self.CONFIDENCE_THRESHOLDS['MEDIUM']
-
-        if result['requires_confirmation'] and not result.get('fallback_options'):
-            result['fallback_options'] = [
-                {'text': '按当前识别继续', 'intent': result['intent'], 'action': result['action']},
-                {'text': '改为普通 AI 对话', 'intent': 'AI_CHAT', 'action': 'chat'},
-                {'text': '取消操作', 'intent': 'AI_CHAT', 'action': 'cancel'},
-            ]
-
+        result['requires_confirmation'] = result['action'] in self.MUTATING_ACTIONS or result['intent'] in {'DATA_CREATE', 'DATA_UPDATE', 'DATA_DELETE'}
+        result['fallback_options'] = []
         return result
 
-    def _infer_approval_request_type_from_query(self, query: str) -> str:
-        query_lower = (query or '').lower()
-        if not query_lower:
-            return ''
-        for request_type, keywords in self.APPROVAL_REQUEST_TYPE_KEYWORDS.items():
-            if any(keyword.lower() in query_lower for keyword in keywords):
-                return request_type
-        return ''
-
-    def _looks_like_approval_creation_request(
-            self, query: str, query_lower: str, approval_request_type: str) -> bool:
-        if not approval_request_type:
-            return False
-        if any(keyword in query_lower for keyword in self.APPROVAL_DISCUSSION_KEYWORDS):
-            return False
-        if any(keyword.lower() in query_lower for keyword in self.QUERY_KEYWORDS):
-            return False
-        request_markers = (
-            '帮我', '请帮我', '麻烦', '我要', '我想', '我得', '需要', '准备',
-            '打算', '申请', '发起', '提交', '请个', '请',
-        )
-        if any(marker in query_lower for marker in request_markers):
-            return True
-        if any(keyword.lower() in query_lower for keyword in self.APPROVAL_REQUEST_TYPE_KEYWORDS.get(approval_request_type, ())):
-            return len((query or '').strip()) <= 16
-        return False
 
     def _create_empty_result(self) -> Dict[str, Any]:
         """创建空结果"""
@@ -1226,29 +781,7 @@ class AIIntentClassifier:
 
     def _create_error_result(self, query: str) -> Dict[str, Any]:
         """创建错误结果"""
-        return {
-            'intent': 'AI_CHAT',
-            'confidence': 0.3,
-            'entities': {},
-            'action': 'chat',
-            'data_type': None,
-            'time_range': None,
-            'status': None,
-            'customer_name': None,
-            'requires_confirmation': True,
-            'fallback_options': [
-                {'text': '按普通对话继续', 'intent': 'AI_CHAT', 'action': 'select'},
-                {'text': '请补充要查询的数据范围', 'intent': 'DATA_QUERY', 'action': 'select'},
-                {'text': '取消操作', 'intent': 'AI_CHAT', 'action': 'cancel'},
-            ],
-            'reasoning': '分类失败，进入安全降级',
-            'source': 'safe_fallback',
-            'ai_available': False,
-            'ai_configured': self.ai_config is not None,
-            'failure_reason': '意图识别服务异常',
-            'model_provider': None,
-            'model_name': None
-        }
+        return self._unavailable_result(query, '意图识别服务异常')
 
     def get_intent_description(self, intent: str) -> str:
         """获取意图描述"""

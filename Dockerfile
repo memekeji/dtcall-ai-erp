@@ -1,3 +1,5 @@
+FROM docker:27-cli AS docker_cli
+
 FROM python:3.11-slim
 
 # 环境变量设置
@@ -12,7 +14,17 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     build-essential \
     libpq-dev \
+    postgresql-client \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+
+# Only the internal update-agent receives Docker socket access. Keeping the CLI
+# in this image allows that dedicated service to run Docker Compose on the host.
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker_cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
+RUN groupadd --system dtcall && \
+    useradd --system --gid dtcall --create-home --home-dir /home/dtcall dtcall
 
 # 安装 Python 依赖
 COPY requirements.txt /app/
@@ -22,12 +34,14 @@ RUN pip install --upgrade pip && \
 # 复制项目代码
 COPY . /app/
 
-# 收集静态文件并应用数据迁移 (通常在启动脚本中执行，此处仅做结构准备)
-# RUN python manage.py collectstatic --noinput
-
 # 启动脚本
 COPY docker-entrypoint.sh /app/
-RUN chmod +x /app/docker-entrypoint.sh
+RUN mkdir -p /app/media /app/staticfiles && \
+    chmod +x /app/docker-entrypoint.sh && \
+    chown -R dtcall:dtcall /app
+
+ENV HOME=/home/dtcall
+USER dtcall
 
 # 暴露端口
 EXPOSE 8000

@@ -1,0 +1,28 @@
+{% extends 'home/base.html' %}
+{% block content %}
+<div class="layui-fluid">
+  <div class="layui-card">
+    <div class="layui-card-header"><strong>物流供应商框架合同</strong> <a class="layui-btn layui-btn-sm" style="float:right" href="{% url 'contract:supplier_framework_contract_add' %}">新增框架合同</a></div>
+    <div class="layui-card-body">
+      <table class="layui-table"><thead><tr><th>供应商</th><th>合同名称</th><th>类型</th><th>状态</th><th>经办人</th><th>有效期</th><th>版本与修改说明</th><th>操作</th></tr></thead><tbody>
+      {% for item in contracts %}<tr {% if item.expired %}style="background:#fff2f0;color:#cf1322"{% endif %}>
+        <td>{{ item.supplier }}</td><td>{{ item.name }}</td><td>{{ item.type }}</td><td>{{ item.status }}</td><td>{{ item.owner }}</td><td>{{ item.start_date }} 至 {{ item.end_date }}</td>
+        <td>{% for revision in item.revisions %}<details><summary>V{{ revision.version }}：{{ revision.notes }}</summary><pre>{% for line in revision.diff %}<span class="diff-{{ line.kind }}">{{ line.text }}
+</span>{% endfor %}</pre><a href="{{ revision.url }}">下载本版</a></details>{% endfor %}</td>
+        <td><form method="post" enctype="multipart/form-data" action="{% url 'contract:supplier_framework_contract_approval' item.id %}">{% csrf_token %}
+          {% if item.can_submit %}<button name="action" value="submit" class="layui-btn layui-btn-xs">提交审批</button>{% endif %}
+          {% if item.can_approve %}<input name="comment" placeholder="审批意见"><input type="file" name="approved_file"><button name="action" value="approve" class="layui-btn layui-btn-xs">通过并归档</button><button name="action" value="reject" class="layui-btn layui-btn-xs layui-btn-danger">退回</button>{% endif %}
+          {% if item.approved_file %}<a href="{{ item.approved_file }}">下载审批版</a>{% endif %}</form>
+          {% if item.can_edit %}<a class="layui-btn layui-btn-xs layui-btn-primary" href="{% url 'contract:supplier_framework_contract_revision' item.id %}">在线批改 / 新版本</a>{% endif %}
+        </td></tr>{% empty %}<tr><td colspan="8">暂无框架合同</td></tr>{% endfor %}
+      </tbody></table>
+      <p>审批通过后上传的最终文件须为已完成加密/盖章的正式版本；系统不生成或伪造电子签章。</p>
+    </div>
+  </div>
+</div>
+<style>
+  pre { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff-plus { display: block; color: #237804; background: #f6ffed; }
+  .diff-minus { display: block; color: #a8071a; background: #fff1f0; }
+</style>
+{% endblock %}

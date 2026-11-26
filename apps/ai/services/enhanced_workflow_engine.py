@@ -9,7 +9,6 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional, Callable, Set
 from dataclasses import dataclass, field
 from enum import Enum
-from concurrent.futures import ThreadPoolExecutor
 from django.db import transaction
 from django.utils import timezone
 from asgiref.sync import sync_to_async
@@ -19,7 +18,6 @@ from apps.ai.models import (
     AIWorkflowExecution, NodeExecution
 )
 from apps.ai.processors import get_processor_for_node_type
-from apps.ai.services.ai_analysis_service import AIAnalysisService
 
 logger = logging.getLogger(__name__)
 
@@ -82,606 +80,229 @@ class NodeExecutionState:
 
 
 class EnhancedWorkflowEngine:
-    """增强型工作流引擎
+    """共享执行器：依赖就绪后执行节点，错误立即终止，不自动重放业务操作。"""
 
-    整合Dify和扣子的核心优势：
-    1. 支持同步/异步/并行三种执行模式
-    2. 完善的异常处理和重试机制
-    3. 细粒度的超时控制
-    4. 完整的执行链路追踪
-    5. 性能监控和优化
-    """
-
-    def __init__(self, max_workers: int = 10, default_timeout: int = 300):
+    def __init__(self, max_workers=10, default_timeout=300):
         self.max_workers = max_workers
         self.default_timeout = default_timeout
-        self.executor = ThreadPoolExecutor(max_workers=max_workers)
-        self.ai_service = AIAnalysisService()
-        self._node_locks: Dict[str, asyncio.Lock] = {}
-        self._execution_subscribers: Set[Callable] = set()
+        self._execution_subscribers = set()
 
-    def subscribe_execution(self, callback: Callable):
-        """订阅执行事件"""
+    def subscribe_execution(self, callback):
         self._execution_subscribers.add(callback)
 
-    def unsubscribe_execution(self, callback: Callable):
-        """取消订阅执行事件"""
+    def unsubscribe_execution(self, callback):
         self._execution_subscribers.discard(callback)
 
-    async def _notify_subscribers(self, event_type: str, data: Dict[str, Any]):
-        """通知订阅者"""
+    async def _notify_subscribers(self, event_type, data):
         for callback in self._execution_subscribers:
-            try:
-                if asyncio.iscoroutinefunction(callback):
-                    await callback(event_type, data)
-                else:
-                    callback(event_type, data)
-            except Exception as e:
-                logger.error(f"通知订阅者失败: {e}")
+            if asyncio.iscoroutinefunction(callback):
+                await callback(event_type, data)
+            else:
+                await sync_to_async(callback)(event_type, data)
+
+    def validate_workflow(self, workflow):
+        from graphlib import TopologicalSorter, CycleError
+        from apps.ai.processors import validate_node_config
+
+        nodes = {str(n.pk): n for n in workflow.nodes.filter(is_active=True)}
+        edges = list(workflow.connections.all())
+        if not nodes:
+            raise ValueError('工作流没有启用的节点')
+        incoming = {key: set() for key in nodes}
+        outgoing = {key: [] for key in nodes}
+        for edge in edges:
+            source, target = str(edge.source_node_id), str(edge.target_node_id)
+            if source not in nodes or target not in nodes:
+                raise ValueError('连接引用了其他工作流或未启用的节点')
+            incoming[target].add(source)
+            outgoing[source].append(edge)
+        try:
+            order = list(TopologicalSorter(incoming).static_order())
+        except CycleError as exc:
+            raise ValueError('工作流存在循环，请使用循环节点配置迭代') from exc
+        roots = [key for key in order if not incoming[key]]
+        if len(roots) != 1 or nodes[roots[0]].node_type not in {'start', 'data_input'}:
+            raise ValueError('工作流必须有且仅有一个未连接输入的开始节点，其他节点必须与其连接')
+        if not any(n.node_type in {'end', 'data_output'} and not outgoing[key] for key, n in nodes.items()):
+            raise ValueError('工作流缺少结束节点')
+        for node in nodes.values():
+            validation = validate_node_config(node.node_type, node.config)
+            if not validation['valid']:
+                raise ValueError(f"{node.name}: {'; '.join(validation['errors'])}")
+            if node.node_type in {'condition', 'switch', 'multi_condition'}:
+                for edge in outgoing[str(node.pk)]:
+                    if not edge.source_handle or edge.source_handle == 'output':
+                        raise ValueError(f'{node.name}: 请为分支连接指定输出端口')
+        return nodes, edges, incoming, outgoing, order
 
     @transaction.atomic
-    def create_execution(self,
-                         workflow_id: str,
-                         user_id: int,
-                         input_data: Dict[str,
-                                          Any]) -> AIWorkflowExecution:
-        """创建执行实例"""
-        workflow = AIWorkflow.objects.get(id=workflow_id)
-
-        execution = AIWorkflowExecution.objects.create(
-            workflow=workflow,
-            created_by_id=user_id,
-            input_data=input_data,
-            status='pending'
-        )
-
-        logger.info(f"创建工作流执行: {execution.id}")
-        return execution
-
-    async def execute_workflow(
-        self,
-        execution_id: str,
-        execution_mode: ExecutionMode = ExecutionMode.SYNC,
-        timeout: Optional[int] = None
-    ) -> AIWorkflowExecution:
-        """执行工作流
-
-        Args:
-            execution_id: 执行实例ID
-            execution_mode: 执行模式
-            timeout: 超时时间（秒）
-        """
-        execution = await sync_to_async(AIWorkflowExecution.objects.get)(id=execution_id)
-        workflow = await sync_to_async(lambda: execution.workflow)()
-
+    def create_execution(self, workflow_id, user_id, input_data):
+        from apps.ai.services.workflow_permission_security import permission_service
+        workflow = AIWorkflow.objects.get(pk=workflow_id)
+        if not permission_service.check_permission(user_id, workflow_id, 'execute'):
+            raise PermissionError('无权执行此工作流')
         if workflow.status != 'published':
-            raise ValueError("只能执行已发布的工作流")
+            raise ValueError('只能执行已发布的工作流')
+        if not isinstance(input_data, dict) or any(key.startswith('_') for key in input_data):
+            raise ValueError('工作流输入必须为 JSON 对象，不能包含保留变量')
+        self.validate_workflow(workflow)
+        return AIWorkflowExecution.objects.create(
+            workflow=workflow, created_by_id=user_id, input_data=input_data, status='pending')
 
-        timeout = timeout or self.default_timeout
-
-        execution.status = 'running'
-        execution.started_at = timezone.now()
-        await sync_to_async(execution.save)()
-
+    async def execute_workflow(self, execution_id, execution_mode=ExecutionMode.SYNC, timeout=None):
+        from time import monotonic
+        from copy import deepcopy
+        execution = await sync_to_async(AIWorkflowExecution.objects.select_related('workflow').get)(pk=execution_id)
+        timeout = self.default_timeout if timeout is None else timeout
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= 3600:
+            raise ValueError('执行超时必须在 1 到 3600 秒之间')
+        if not isinstance(execution_mode, ExecutionMode):
+            raise ValueError('未知执行模式')
+        if execution.status != 'pending':
+            raise ValueError('该执行记录已启动，不能重复执行')
+        context = ExecutionContext(str(execution.pk), str(execution.workflow_id), execution.input_data or {})
+        context.variables = deepcopy(context.input_data)
+        context.variables['_execution_user_id'] = execution.created_by_id
+        deadline = monotonic() + timeout
         try:
-            # 初始化执行上下文，将外部输入数据复制到variables中
-            input_data = execution.input_data or {}
-            context = ExecutionContext(
-                execution_id=str(execution.id),
-                workflow_id=str(workflow.id),
-                input_data=input_data,
-                variables=input_data.copy()  # 将外部输入数据复制到variables，供节点使用
-            )
+            from apps.ai.services.workflow_permission_security import permission_service
+            allowed = await sync_to_async(permission_service.check_permission)(execution.created_by_id, execution.workflow_id, 'execute')
+            if not allowed:
+                raise PermissionError('无权执行此工作流')
+            if execution.workflow.status != 'published':
+                raise ValueError('只能执行已发布的工作流')
+            nodes, edges, incoming, outgoing, order = await sync_to_async(self.validate_workflow)(execution.workflow)
+            execution.status = 'running'
+            execution.started_at = timezone.now()
+            await sync_to_async(execution.save)(update_fields=['status', 'started_at', 'updated_at'])
+            await self._notify_subscribers('workflow_started', {'execution_id': str(execution.pk)})
+            resolved, activated = set(), {order[0]}
+            while len(resolved) < len(nodes):
+                await sync_to_async(execution.refresh_from_db)(fields=['cancel_requested'])
+                if execution.cancel_requested:
+                    execution.status = 'cancelled'
+                    break
+                if monotonic() >= deadline:
+                    raise TimeoutError(f'工作流执行超时（{timeout}秒），已停止后续节点')
+                ready = [key for key in order if key not in resolved and incoming[key] <= resolved]
+                if execution_mode != ExecutionMode.PARALLEL:
+                    ready = ready[:1]
+                for key in list(ready):
+                    if key not in activated:
+                        await sync_to_async(NodeExecution.objects.create)(
+                            workflow_execution=execution, node=nodes[key], status='skipped', completed_at=timezone.now())
+                        resolved.add(key)
+                        ready.remove(key)
+                if not ready:
+                    continue
+                snapshot = deepcopy(context.variables)
 
-            await self._notify_subscribers('workflow_started', {
-                'execution_id': str(execution.id),
-                'workflow_id': str(workflow.id)
-            })
+                async def run(key):
+                    local = deepcopy(snapshot)
+                    state = await self._execute_node(nodes[key], context, local)
+                    return key, state, local
 
-            if execution_mode == ExecutionMode.SYNC:
-                result = await self._execute_sync(context, workflow, timeout)
-            elif execution_mode == ExecutionMode.ASYNC:
-                result = await self._execute_async(context, workflow, timeout)
-            elif execution_mode == ExecutionMode.PARALLEL:
-                result = await self._execute_parallel(context, workflow, timeout)
-            else:
-                result = await self._execute_sync(context, workflow, timeout)
-
-            if result.has_node_failures:
-                execution.status = 'failed'
-                error_summary = '; '.join([
-                    f"{n['node_name']}: {n['error']}"
-                    for n in result.failed_nodes
-                ])
-                execution.error_message = f"部分节点执行失败: {error_summary}"
+                results = await asyncio.gather(*(run(key) for key in ready), return_exceptions=True)
+                failures = [result for result in results if isinstance(result, BaseException)]
+                if failures:
+                    raise failures[0]
+                updates = {}
+                for key, state, local in results:
+                    for name, value in local.items():
+                        if name == '_execution_user_id':
+                            continue
+                        if name not in snapshot or snapshot[name] != value:
+                            if name in updates and updates[name] != value:
+                                raise ValueError(f'并行节点同时写入变量 {name}，请使用不同输出变量')
+                            updates[name] = value
+                    context.node_results[key] = state.output_data
+                    resolved.add(key)
+                    for edge in outgoing[key]:
+                        if self._edge_selected(edge, nodes[key], state.output_data, local):
+                            activated.add(str(edge.target_node_id))
+                    if nodes[key].node_type in {'end', 'data_output'} and not outgoing[key]:
+                        context.output_data = state.output_data.get('output_data', local).copy()
+                context.variables.update(updates)
             else:
                 execution.status = 'completed'
-
-            execution.output_data = result.output_data
-            execution.completed_at = timezone.now()
-
-            if result.has_node_failures:
-                await self._notify_subscribers('workflow_completed_with_errors', {
-                    'execution_id': str(execution.id),
-                    'output_data': result.output_data,
-                    'failed_nodes': result.failed_nodes
-                })
-            else:
-                await self._notify_subscribers('workflow_completed', {
-                    'execution_id': str(execution.id),
-                    'output_data': result.output_data
-                })
-
-        except asyncio.TimeoutError:
-            execution.status = 'timeout'
-            execution.error_message = f"工作流执行超时（{timeout}秒）"
-            execution.completed_at = timezone.now()
-
-            await self._notify_subscribers('workflow_timeout', {
-                'execution_id': str(execution.id),
-                'timeout': timeout
-            })
-
-        except Exception as e:
-            logger.error(f"工作流执行失败: {e}", exc_info=True)
+            execution.output_data = self._public_data(context.output_data)
+            if execution.status == 'completed' and monotonic() >= deadline:
+                raise TimeoutError(f'工作流执行超时（{timeout}秒）')
+        except Exception as exc:
+            logger.exception('工作流执行失败: %s', execution.pk)
             execution.status = 'failed'
-            execution.error_message = '工作流执行失败，请稍后重试'
-            execution.completed_at = timezone.now()
-
-            await self._notify_subscribers('workflow_failed', {
-                'execution_id': str(execution.id),
-                'error': '工作流执行失败，请稍后重试'
-            })
-
-        await sync_to_async(execution.save)()
+            execution.error_message = str(exc)
+        execution.completed_at = timezone.now()
+        await sync_to_async(execution.save)(update_fields=['status', 'output_data', 'error_message', 'completed_at', 'updated_at'])
+        await self._notify_subscribers('workflow_' + execution.status, {
+            'execution_id': str(execution.pk), 'error': execution.error_message, 'output_data': execution.output_data})
         return execution
 
-    async def _execute_sync(
-        self,
-        context: ExecutionContext,
-        workflow: AIWorkflow,
-        timeout: int
-    ) -> ExecutionContext:
-        """同步执行工作流"""
-        nodes_list = await sync_to_async(list)(workflow.nodes.filter(is_active=True))
-        nodes = {str(node.id): node for node in nodes_list}
-        connections = await sync_to_async(list)(workflow.connections.all())
+    @staticmethod
+    def _public_data(value):
+        if isinstance(value, dict):
+            return {key: EnhancedWorkflowEngine._public_data(item) for key, item in value.items() if not key.startswith('_')}
+        if isinstance(value, list):
+            return [EnhancedWorkflowEngine._public_data(item) for item in value]
+        return value
 
-        execution_graph = self._build_execution_graph(nodes, connections)
-
-        start_node = self._find_start_node(nodes)
-        if not start_node:
-            raise ValueError("工作流中找不到开始节点")
-
-        visited = set()
-
-        async def execute_node_recursive(node_id: str):
-            if node_id in visited:
-                return
-            visited.add(node_id)
-
-            node = nodes.get(node_id)
-            if not node:
-                return
-
-            await self._execute_node_with_retry(node, context, workflow, timeout)
-
-            for target_id, condition in execution_graph.get(node_id, []):
-                if self._evaluate_condition(condition, context):
-                    await execute_node_recursive(target_id)
-
-        await execute_node_recursive(str(start_node.id))
-
-        context.output_data = context.variables.copy()
-        return context
-
-    async def _execute_async(
-            self,
-            context: ExecutionContext,
-            workflow: AIWorkflow,
-            timeout: int):
-        """异步执行工作流"""
-        nodes_list = await sync_to_async(list)(workflow.nodes.filter(is_active=True))
-        nodes = {str(node.id): node for node in nodes_list}
-        connections = await sync_to_async(list)(workflow.connections.all())
-
-        execution_graph = self._build_execution_graph(nodes, connections)
-        start_node = self._find_start_node(nodes)
-
-        if not start_node:
-            raise ValueError("工作流中找不到开始节点")
-
-        task_queue = [str(start_node.id)]
-        visited = set()
-
-        while task_queue:
-            node_id = task_queue.pop(0)
-            if node_id in visited:
-                continue
-            visited.add(node_id)
-
-            node = nodes.get(node_id)
-            if not node:
-                continue
-
-            await self._execute_node_with_retry(node, context, workflow, timeout)
-
-            for target_id, condition in execution_graph.get(node_id, []):
-                if self._evaluate_condition(condition, context):
-                    task_queue.append(target_id)
-
-        context.output_data = context.variables.copy()
-        return context
-
-    async def _execute_parallel(
-            self,
-            context: ExecutionContext,
-            workflow: AIWorkflow,
-            timeout: int):
-        """并行执行工作流"""
-        nodes_list = await sync_to_async(list)(workflow.nodes.filter(is_active=True))
-        nodes = {str(node.id): node for node in nodes_list}
-        connections = await sync_to_async(list)(workflow.connections.all())
-
-        execution_graph = self._build_execution_graph(nodes, connections)
-        start_node = self._find_start_node(nodes)
-
-        if not start_node:
-            raise ValueError("工作流中找不到开始节点")
-
-        level_map = self._build_node_levels(
-            execution_graph, str(start_node.id))
-        max_level = max(level_map.values()) if level_map else 0
-
-        for level in range(max_level + 1):
-            level_nodes = [
-                nid for nid,
-                lvl in level_map.items() if lvl == level]
-            tasks = []
-
-            for node_id in level_nodes:
-                node = nodes.get(node_id)
-                if node:
-                    task = asyncio.create_task(
-                        self._execute_node_with_retry(
-                            node, context, workflow, timeout))
-                    tasks.append(task)
-
-            if tasks:
-                await asyncio.gather(*tasks)
-
-        context.output_data = context.variables.copy()
-        return context
-
-    async def _execute_node_with_retry(
-        self,
-        node: WorkflowNode,
-        context: ExecutionContext,
-        workflow: AIWorkflow,
-        timeout: int,
-        max_retries: int = 3
-    ) -> NodeExecutionState:
-        """执行节点（带重试机制）"""
-        node_state = NodeExecutionState(node_id=str(node.id))
-
-        await self._notify_subscribers('node_started', {
-            'execution_id': context.execution_id,
-            'node_id': str(node.id),
-            'node_name': node.name
-        })
-
-        for attempt in range(max_retries):
-            try:
-                node_state.status = NodeStatus.RUNNING
-                node_state.started_at = datetime.now()
-
-                node_execution = await sync_to_async(NodeExecution.objects.create)(
-                    workflow_execution_id=context.execution_id,
-                    node=node,
-                    status='running',
-                    input_data=context.variables.copy()
-                )
-
-                processor = get_processor_for_node_type(node.node_type)
-                if processor:
-                    # 检查处理器是否有execute_async方法
-                    if hasattr(processor, 'execute_async'):
-                        result = await asyncio.wait_for(
-                            processor.execute_async(
-                                node.config, context.variables),
-                            timeout=timeout
-                        )
-                    else:
-                        # 如果没有execute_async方法，使用同步的execute方法
-                        result = await asyncio.wait_for(
-                            asyncio.to_thread(
-                                processor.execute, node.config, context.variables),
-                            timeout=timeout
-                        )
-                else:
-                    result = await self._execute_node_legacy(node, context.variables)
-
-                node_state.status = NodeStatus.COMPLETED
-                node_state.output_data = result
-                node_state.completed_at = datetime.now()
-                node_state.execution_time = (
-                    node_state.completed_at -
-                    node_state.started_at).total_seconds()
-
-                context.node_results[str(node.id)] = result
-                context.variables.update(result)
-
-                node_execution.status = 'completed'
-                node_execution.output_data = result
-                node_execution.completed_at = timezone.now()
-                node_execution.execution_time = node_state.execution_time
-                await sync_to_async(node_execution.save)()
-
-                await self._notify_subscribers('node_completed', {
-                    'execution_id': context.execution_id,
-                    'node_id': str(node.id),
-                    'node_name': node.name,
-                    'execution_time': node_state.execution_time
-                })
-
-                return node_state
-
-            except asyncio.TimeoutError:
-                node_state.retry_count = attempt + 1
-                logger.warning(f"节点执行超时: {node.name}, 重试次数: {attempt + 1}")
-
-                if attempt >= max_retries - 1:
-                    node_state.status = NodeStatus.FAILED
-                    node_state.error_message = f"节点执行超时（{timeout}秒）"
-                    await self._handle_node_failure(node, context, node_state)
-
-            except Exception as e:
-                node_state.retry_count = attempt + 1
-                logger.error(
-                    f"节点执行失败: {node.name}, 错误: {e}, 重试次数: {attempt + 1}")
-
-                if attempt >= max_retries - 1:
-                    node_state.status = NodeStatus.FAILED
-                    node_state.error_message = '节点执行失败，请检查节点配置后重试'
-                    await self._handle_node_failure(node, context, node_state)
-
-                await asyncio.sleep(2 ** attempt)
-
-        return node_state
-
-    async def _handle_node_failure(
-        self,
-        node: WorkflowNode,
-        context: ExecutionContext,
-        node_state: NodeExecutionState
-    ):
-        """处理节点执行失败"""
-        node_execution = await sync_to_async(lambda: NodeExecution.objects.filter(
-            workflow_execution_id=context.execution_id,
-            node=node
-        ).order_by('-started_at').first())()
-
-        if node_execution:
-            node_execution.status = 'failed'
-            node_execution.error_message = node_state.error_message
-            node_execution.completed_at = timezone.now()
-            await sync_to_async(node_execution.save)()
-
-        context.has_node_failures = True
-        context.failed_nodes.append({
-            'node_id': str(node.id),
-            'node_name': node.name,
-            'error': node_state.error_message
-        })
-
-        await self._notify_subscribers('node_failed', {
-            'execution_id': context.execution_id,
-            'node_id': str(node.id),
-            'node_name': node.name,
-            'error': node_state.error_message
-        })
-
-    async def _execute_node_legacy(
-            self, node: WorkflowNode, context: Dict[str, Any]) -> Dict[str, Any]:
-        """遗留节点执行逻辑"""
-        node_type = node.node_type
-        config = node.config
-        output = {}
-
-        if node_type == 'start':
-            output = context.copy()
-        elif node_type == 'end':
-            output = context.copy()
-        elif node_type == 'ai_model':
-            model_name = config.get('model_name', 'gpt-3.5-turbo')
-            prompt = config.get('prompt', '')
-            for key, value in context.items():
-                prompt = prompt.replace(f'{{{{{key}}}}}', str(value))
-            result = self.ai_service.generate_content(prompt, model_name)
-            output['ai_result'] = result
-        elif node_type == 'condition':
-            config.get('condition_type', 'if_else')
-            condition_variable = config.get('condition_variable')
-            if condition_variable in context:
-                output[f'{condition_variable}_result'] = context[condition_variable]
-        elif node_type == 'api_call':
-            output = await self._execute_api_call(config, context)
-        elif node_type == 'data_input':
-            output = self._execute_data_input(config, context)
-        elif node_type == 'data_output':
-            output = self._execute_data_output(config, context)
-
-        return output
-
-    async def _execute_api_call(
-            self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        """执行API调用"""
-        import aiohttp
-
-        output = {}
+    async def _execute_node(self, node, context, variables):
+        from time import monotonic
+        from copy import deepcopy
+        from apps.ai.processors import validate_node_config
+        record = await sync_to_async(NodeExecution.objects.create)(
+            workflow_execution_id=context.execution_id, node=node, status='running',
+            input_data=self._public_data(deepcopy(variables)))
+        started = monotonic()
         try:
-            url = config.get('url', '')
-            method = config.get('method', 'GET')
-            headers = config.get('headers', {})
-            body = config.get('body', '')
+            validation = await sync_to_async(validate_node_config)(node.node_type, node.config)
+            if not validation['valid']:
+                raise ValueError('; '.join(validation['errors']))
+            processor = await sync_to_async(get_processor_for_node_type)(node.node_type)
+            result = await sync_to_async(processor.execute)(node.config, variables)
+            if not isinstance(result, dict):
+                raise ValueError('节点返回值必须为 JSON 对象')
+            if (result.get('success') is False or result.get('error') or result.get('error_message')
+                    or result.get('status') == 'failed' or result.get('errors')
+                    or any(value is False for key, value in result.items() if key.endswith('_success'))):
+                raise ValueError(result.get('error') or result.get('error_message') or '; '.join(result.get('errors') or []) or result.get('message') or '节点执行失败')
+            # 业务变量优先由处理器的 output_variable 写入，节点元数据保留在执行记录中。
+            reserved = {'success', 'message', 'output_data', 'output_variable', 'input_variable', 'output_type', 'input_type'}
+            variables.update({key: value for key, value in result.items() if key not in reserved and not key.startswith('_')})
+            record.status = 'completed'
+            record.output_data = self._public_data(result)
+            state = NodeExecutionState(str(node.pk), status=NodeStatus.COMPLETED, output_data=result)
+        except Exception as exc:
+            record.status = 'failed'
+            record.error_message = str(exc)
+            raise ValueError(f'{node.name}: {exc}') from exc
+        finally:
+            record.completed_at = timezone.now()
+            record.execution_time = monotonic() - started
+            await sync_to_async(record.save)()
+        await self._notify_subscribers('node_completed', {'execution_id': context.execution_id, 'node_id': str(node.pk)})
+        return state
 
-            for key, value in context.items():
-                url = url.replace(f'{{{{{key}}}}}', str(value))
-                if isinstance(body, str):
-                    body = body.replace(f'{{{{{key}}}}}', str(value))
+    def _edge_selected(self, edge, node, result, variables):
+        from apps.ai.processors.condition_processor import SafeExpressionEvaluator
+        branch = result.get('branch_selected', result.get('selected_branch'))
+        if node.node_type in {'condition', 'switch', 'multi_condition'} and str(edge.source_handle) != str(branch):
+            return False
+        condition = (edge.config or {}).get('condition')
+        return True if not condition else SafeExpressionEvaluator.safe_eval(condition, variables)
 
-            timeout = aiohttp.ClientTimeout(total=config.get('timeout', 30))
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.request(method, url, headers=headers, data=body) as response:
-                    output['status_code'] = response.status
-                    output['response_time'] = response.elapsed.total_seconds()
-                    content_type = response.headers.get('content-type', '')
-                    if 'application/json' in content_type:
-                        output['response_body'] = await response.json()
-                    else:
-                        output['response_body'] = await response.text()
-                    output['api_call_success'] = response.status < 400
-
-        except Exception as e:
-            logger.error(f"API调用失败: {e}")
-            output['api_call_success'] = False
-            output['error_message'] = 'API调用失败，请检查接口配置后重试'
-
-        return output
-
-    def _execute_data_input(
-            self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        """执行数据输入"""
-        output = {}
-        data_source = config.get('data_source', 'manual')
-        input_data = config.get('input_data', '')
-
-        if data_source == 'manual':
-            output['input_data'] = input_data
-        elif data_source == 'variable':
-            var_name = config.get('variable_name', '')
-            output['input_data'] = context.get(var_name)
-
-        output['data_input_success'] = True
-        return output
-
-    def _execute_data_output(
-            self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        """执行数据输出"""
-        output = {}
-        output_type = config.get('output_type', 'variable')
-        output_variable = config.get('output_variable', '')
-
-        if output_type == 'variable' and output_variable:
-            output['output'] = context.get(output_variable)
-
-        output['data_output_success'] = True
-        return output
-
-    def _build_execution_graph(self,
-                               nodes: Dict[str,
-                                           WorkflowNode],
-                               connections: List[WorkflowConnection]) -> Dict[str,
-                                                                              List[tuple]]:
-        """构建执行图"""
-        graph = {}
-
-        # 预构建节点ID映射，避免在异步上下文中访问related fields
-        node_id_map = {str(node.id): node for node in nodes.values()}
-
-        for conn in connections:
-            # 直接使用缓存的节点ID，避免触发数据库查询
-            source_id = str(conn.source_node_id)
-            target_id = str(conn.target_node_id)
-
-            if source_id not in graph:
-                graph[source_id] = []
-
-            condition = conn.config.get('condition') if conn.config else None
-            graph[source_id].append((target_id, condition))
-
-        return graph
-
-    def _build_node_levels(
-            self, graph: Dict[str, List[tuple]], start_node: str) -> Dict[str, int]:
-        """构建节点层级（用于并行执行）"""
-        levels = {}
-        queue = [(start_node, 0)]
-        visited = {start_node}
-
-        while queue:
-            node_id, level = queue.pop(0)
-            levels[node_id] = level
-
-            for target_id, _ in graph.get(node_id, []):
-                if target_id not in visited:
-                    visited.add(target_id)
-                    queue.append((target_id, level + 1))
-
-        return levels
-
-    def _find_start_node(
-            self, nodes: Dict[str, WorkflowNode]) -> Optional[WorkflowNode]:
-        """查找开始节点"""
-        for node in nodes.values():
-            if node.node_type == 'start' or node.node_type == 'data_input':
-                return node
-        return None
-
-    def _evaluate_condition(
-            self,
-            condition: Optional[str],
-            context: ExecutionContext) -> bool:
-        """评估条件"""
-        if not condition:
-            return True
-
-        try:
-            local_vars = context.variables.copy()
-            return eval(condition, {}, local_vars)
-        except Exception as e:
-            logger.warning(f"条件评估失败: {condition}, 错误: {e}")
-            return True
-
-    def get_execution_status(self, execution_id: str) -> Dict[str, Any]:
-        """获取执行状态"""
-        execution = AIWorkflowExecution.objects.get(id=execution_id)
-        node_executions = execution.node_executions.all()
-
+    def get_execution_status(self, execution_id):
+        execution = AIWorkflowExecution.objects.get(pk=execution_id)
+        records = execution.node_executions
         return {
-            'execution_id': str(
-                execution.id),
-            'workflow_id': str(
-                execution.workflow.id),
-            'status': execution.status,
-            'started_at': execution.started_at,
-            'completed_at': execution.completed_at,
-            'node_count': node_executions.count(),
-            'completed_count': node_executions.filter(
-                status='completed').count(),
-            'failed_count': node_executions.filter(
-                    status='failed').count()}
+            'execution_id': str(execution.pk), 'workflow_id': str(execution.workflow_id),
+            'status': execution.status, 'started_at': execution.started_at, 'completed_at': execution.completed_at,
+            'node_count': records.count(), 'completed_count': records.filter(status='completed').count(),
+            'failed_count': records.filter(status='failed').count(),
+        }
 
-    def cancel_execution(self, execution_id: str) -> bool:
-        """取消执行"""
-        try:
-            execution = AIWorkflowExecution.objects.get(id=execution_id)
-            if execution.status == 'running':
-                execution.status = 'cancelled'
-                execution.completed_at = timezone.now()
-                execution.save()
-
-                NodeExecution.objects.filter(
-                    workflow_execution=execution,
-                    status='running'
-                ).update(status='cancelled', completed_at=timezone.now())
-
-                logger.info(f"工作流执行已取消: {execution_id}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"取消执行失败: {e}")
-            return False
+    def cancel_execution(self, execution_id):
+        return bool(AIWorkflowExecution.objects.filter(pk=execution_id, status__in=['pending', 'running']).update(cancel_requested=True))
 
 
 class WorkflowDebugger:

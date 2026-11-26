@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timedelta, date
 from decimal import Decimal
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django.db import transaction
@@ -48,12 +48,12 @@ class Command(BaseCommand):
             help='生成用户数量(默认30)')
         parser.add_argument(
             '--clear', action='store_true',
-            help='是否先清空所有数据'
+            help='已禁用：此命令不会清空业务数据'
         )
 
     # ========== 16. 审批流程模块 ==========
     def create_approval_module(self):
-        self.stdout.write('\n[16/19] 创建审批流程模块数据...')
+        self.stdout.write('\n[16/24] 创建审批流程模块数据...')
         from apps.approval.models import (
             ApprovalType, ApprovalFlow, ApprovalStep, ApprovalFlowEdge,
             Approval, ApprovalRecord, ApprovalTask,
@@ -165,18 +165,22 @@ class Command(BaseCommand):
             '部门团建费用报销', '参加技术培训请假', '年度维护服务续约合同',
             '项目外包采购申请', '国庆节加班申请(3天)', '客户招待费报销',
         ]
+        flow_list = list(flows.values())
+        approval_statuses = [0, 1, 2, 2, 2]
         for i, title in enumerate(approval_titles):
-            flow = random.choice(list(flows.values()))
-            status = random.choice([0, 1, 2, 2, 2])
-            app = Approval.objects.create(
+            flow = flow_list[i % len(flow_list)]
+            status = approval_statuses[i % len(approval_statuses)]
+            app, _ = Approval.objects.get_or_create(
                 title=title,
-                flow=flow,
-                type_id=flow.approval_type_id if flow.approval_type_id else 1,
-                applicant_id=random.choice(self.USERS).id,
-                status=status,
-                content=f'{title}的申请内容: 申请人因工作需要，申请{title.replace("申请", "").replace("审批", "")}...',
-                reviewer=random.choice(self.USERS),
-                current_step_order=1 if status in [0, 1] else 3,
+                defaults={
+                    'flow': flow,
+                    'type_id': flow.approval_type_id if flow.approval_type_id else 1,
+                    'applicant_id': random.choice(self.USERS).id,
+                    'status': status,
+                    'content': f'{title}的申请内容: 申请人因工作需要，申请{title.replace("申请", "").replace("审批", "")}...',
+                    'reviewer': random.choice(self.USERS),
+                    'current_step_order': 1 if status in [0, 1] else 3,
+                },
             )
 
             # 审批记录
@@ -188,88 +192,89 @@ class Command(BaseCommand):
             elif status == 3:
                 record_actions.append('reject')
             for j, action in enumerate(record_actions):
-                ApprovalRecord.objects.create(
+                ApprovalRecord.objects.get_or_create(
                     approval=app,
                     step_order=j + 1,
-                    step_name=f'第{j + 1}步',
-                    action=action,
-                    comment='同意' if action in ('approve', 'submit') else '不通过',
-                    handler=random.choice(self.USERS),
+                    defaults={
+                        'step_name': f'第{j + 1}步',
+                        'action': action,
+                        'comment': '同意' if action in ('approve', 'submit') else '不通过',
+                        'handler': random.choice(self.USERS),
+                    },
                 )
 
             # 审批任务
+            flow_steps = list(flow.steps.order_by('step_order')[:2])
             for j in range(min(2, app.current_step_order)):
-                ApprovalTask.objects.create(
-                    approval=app,
-                    step=flow.steps.first() if flow.steps.exists() else None,
-                    handler=random.choice(self.USERS),
-                    status='completed' if j == 0 else random.choice(['pending', 'completed', 'completed']),
-                    result='通过',
-                    comment='同意申请',
-                    completed_at=timezone.now() - timedelta(hours=random.randint(1, 48)) if j == 0 else None,
-                )
+                step = flow_steps[j] if j < len(flow_steps) else None
+                if step and not ApprovalTask.objects.filter(approval=app, step=step).exists():
+                    ApprovalTask.objects.create(
+                        approval=app,
+                        step=step,
+                        handler=self.USERS[(i + j) % len(self.USERS)],
+                        status='completed' if j == 0 else random.choice(['pending', 'completed', 'completed']),
+                        result='通过',
+                        comment='同意申请',
+                        completed_at=timezone.now() - timedelta(hours=random.randint(1, 48)) if j == 0 else None,
+                    )
 
         self.stdout.write(f'  - 创建了 {len(types)} 个审批类型、{len(flows)} 个流程、{len(approval_titles)} 个审批申请')
 
     # ========== 17. AI智能模块 ==========
     def create_ai_module(self):
-        self.stdout.write('\n[17/19] 创建AI智能模块数据...')
-        try:
-            from apps.ai.models import AIModelConfig, AIIntentRecognition, WorkflowTemplate
-        except ImportError:
-            self.stdout.write('  - AI模块模型未就绪，跳过')
-            return
+        self.stdout.write('\n[17/24] 创建AI智能模块数据...')
+        from apps.ai.models import AIModelConfig, AIIntentRecognition, WorkflowTemplate
 
         admin = self._get_user()
 
         # AI模型配置
         model_data = [
-            ('gpt-default', 'GPT-4o默认配置', 'openai', 'gpt-4o', 0.7, 4096),
-            ('gpt-fast', 'GPT-4o-mini快速响应', 'openai', 'gpt-4o-mini', 0.5, 2048),
-            ('claude-analysis', 'Claude分析模型', 'anthropic', 'claude-3-sonnet', 0.8, 8192),
-            ('qwen-local', '通义千问本地推理', 'qwen', 'qwen-turbo', 0.7, 4096),
+            ('GPT-4o默认配置', 'https://api.openai.com/v1', ['gpt-4o']),
+            ('GPT-4o-mini快速响应', 'https://api.openai.com/v1', ['gpt-4o-mini']),
+            ('Claude分析模型', 'https://api.anthropic.com/v1', ['claude-3-sonnet']),
+            ('通义千问本地推理', 'https://dashscope.aliyuncs.com/compatible-mode/v1', ['qwen-turbo']),
         ]
-        models = {}
-        for code, name, provider, model_name, temp, max_tokens in model_data:
-            if hasattr(AIModelConfig, 'code'):
-                obj, _ = AIModelConfig.objects.get_or_create(
-                    code=code,
-                    defaults={'name': name, 'provider': provider, 'model_name': model_name,
-                              'temperature': temp, 'max_tokens': max_tokens, 'is_active': True}
-                )
-            else:
-                obj, _ = AIModelConfig.objects.get_or_create(
-                    name=name,
-                    defaults={'provider': provider, 'model_name': model_name,
-                              'temperature': temp, 'max_tokens': max_tokens, 'is_active': True}
-                )
-            models[code] = obj
+        for name, api_base, model_names in model_data:
+            AIModelConfig.objects.get_or_create(
+                name=name,
+                defaults={
+                    'api_base': api_base,
+                    'api_key': '',
+                    'model_names': model_names,
+                    'is_active': False,
+                },
+            )
 
         # 意图识别配置 (使用 intent_type 作为唯一标识)
         intent_data = [
-            ('expense_review', '报销审核意图', '识别并处理费用报销相关意图', True),
-            ('customer_intent', '客户意向识别', '识别客户意图和需求分类', True),
-            ('contract_risk', '合同风险识别', '识别合同中的风险条款', True),
-            ('sentiment_analysis', '情感分析', '分析文本中的情感倾向', True),
+            ('DATA_QUERY', '数据查询', ['查询', '统计'], ['查询本月销售额'], '识别系统数据查询请求'),
+            ('DATA_CREATE', '数据创建', ['新增', '创建'], ['新增一个客户'], '识别系统数据创建请求'),
+            ('inquiry', '询价', ['价格', '报价'], ['请提供产品价格'], '识别客户询价意图'),
+            ('complaint', '投诉', ['投诉', '问题'], ['我要反馈服务问题'], '识别客户投诉意图'),
         ]
-        for intent_type, name, desc, active in intent_data:
+        for intent_type, name, keywords, examples, desc in intent_data:
             AIIntentRecognition.objects.get_or_create(
                 intent_type=intent_type,
-                defaults={'description': desc, 'is_active': active}
+                defaults={
+                    'keywords': keywords,
+                    'examples': examples,
+                    'description': desc,
+                    'is_active': False,
+                },
             )
 
         # 工作流模板
         workflow_data = [
-            ('expense_approval_wf', '报销审批工作流', '自动化报销审批流程，包含AI审核节点', True),
-            ('contract_review_wf', '合同审查工作流', '智能合同审查和风险评估工作流', True),
-            ('data_analysis_wf', '数据分析工作流', '自动生成数据分析和报告', False),
+            ('报销审批工作流', '自动化报销审批流程，包含AI审核节点', 'other'),
+            ('合同审查工作流', '智能合同审查和风险评估工作流', 'other'),
+            ('数据分析工作流', '自动生成数据分析和报告', 'data_analysis'),
         ]
-        for _, name, desc, active in workflow_data:
+        for name, desc, category in workflow_data:
             WorkflowTemplate.objects.get_or_create(
                 name=name,
                 defaults={
-                    'description': desc, 'is_public': active,
-                    'category': 'other',
+                    'description': desc, 'is_public': False,
+                    'category': category,
                     'workflow_data': {'nodes': [], 'edges': []},
                     'created_by': admin,
                 }
@@ -279,7 +284,7 @@ class Command(BaseCommand):
 
     # ========== 18. 蜘蛛数据模块 ==========
     def create_spider_module(self):
-        self.stdout.write('\n[18/19] 创建蜘蛛数据模块...')
+        self.stdout.write('\n[18/24] 创建蜘蛛数据模块...')
         try:
             from apps.spider.models import Company
         except ImportError:
@@ -317,7 +322,7 @@ class Command(BaseCommand):
 
     # ========== 19. 公共基础数据模块 ==========
     def create_common_module(self):
-        self.stdout.write('\n[19/19] 创建公共基础数据...')
+        self.stdout.write('\n[19/24] 创建公共基础数据...')
         try:
             from apps.common.models import IndustryCategory
         except ImportError:
@@ -337,16 +342,207 @@ class Command(BaseCommand):
                 )
             self.stdout.write(f'  - 创建了 {len(industries)} 个行业分类')
 
+    # ========== 20. CRM模块 ==========
+    def create_crm_module(self):
+        self.stdout.write('\n[20/24] 创建CRM模块数据...')
+        from apps.crm.models import Lead, Opportunity, OpportunityStage, SalesPipeline
+        from apps.customer.models import Contact, Customer
+
+        pipeline, _ = SalesPipeline.objects.get_or_create(
+            code='TEST-SALES-PIPELINE',
+            defaults={'name': '测试销售流程', 'created_by': self._get_user()},
+        )
+        stages = []
+        for order, (code, name, probability) in enumerate((
+            ('discovery', '需求发现', 20),
+            ('proposal', '方案报价', 60),
+            ('negotiation', '商务谈判', 85),
+        ), start=1):
+            stage, _ = OpportunityStage.objects.get_or_create(
+                pipeline=pipeline,
+                code=code,
+                defaults={'name': name, 'sort_order': order, 'probability': probability},
+            )
+            stages.append(stage)
+
+        customers = list(Customer.objects.all()[:12])
+        for index in range(12):
+            owner = self.USERS[index % len(self.USERS)]
+            customer = customers[index % len(customers)] if customers else None
+            Lead.objects.get_or_create(
+                company_name=f'测试线索企业{index + 1:02d}',
+                defaults={
+                    'contact_name': self._random_name(),
+                    'phone': random_phone(),
+                    'source': random.choice(['官网', '展会', '转介绍', '电话咨询']),
+                    'industry': random.choice(['软件', '制造业', '物流']),
+                    'product_interest': random.choice(['ERP', 'CRM', '供应链']),
+                    'status': random.choice([
+                        status for status in Lead.Status.values
+                        if status != Lead.Status.CONVERTED
+                    ]),
+                    'score': random.randint(20, 95),
+                    'owner': owner,
+                    'created_by': owner,
+                    'department': self.DEPTS[index % len(self.DEPTS)],
+                },
+            )
+            if customer:
+                contact = Contact.objects.filter(customer=customer).first()
+                if contact:
+                    stage = stages[index % len(stages)]
+                    Opportunity.objects.get_or_create(
+                        name=f'{customer.name}测试商机{index + 1:02d}',
+                        defaults={
+                            'customer': customer,
+                            'primary_contact': contact,
+                            'pipeline': pipeline,
+                            'stage': stage,
+                            'owner': owner,
+                            'department': self.DEPTS[index % len(self.DEPTS)],
+                            'amount': Decimal(str(random.randint(50000, 800000))),
+                            'probability': stage.probability,
+                            'expected_close_date': date.today() + timedelta(days=random.randint(15, 120)),
+                            'description': '用于测试销售漏斗、阶段及预测分析。',
+                        },
+                    )
+
+    # ========== 21. 招聘模块 ==========
+    def create_hrbp_module(self):
+        self.stdout.write('\n[21/24] 创建招聘模块数据...')
+        from apps.hrbp.models import JobPosition
+
+        for index, department in enumerate(self.DEPTS[:6], start=1):
+            JobPosition.objects.get_or_create(
+                title=f'测试招聘岗位{index:02d}',
+                department=department,
+                defaults={
+                    'work_type': 'full_time',
+                    'location': '深圳市南山区',
+                    'salary_min': Decimal('8000'),
+                    'salary_max': Decimal('20000'),
+                    'headcount': 2,
+                    'description': '用于验证招聘岗位及招聘看板的测试数据。',
+                    'requirements': '具备相关岗位工作经验。',
+                    'responsibilities': '完成岗位职责范围内的工作。',
+                    'skills_required': '沟通协作、专业技能',
+                    'education_required': '本科',
+                    'experience_years': 2,
+                    'status': 'published',
+                    'publisher': self.USERS[index % len(self.USERS)],
+                    'published_at': timezone.now(),
+                    'deadline': date.today() + timedelta(days=60),
+                },
+            )
+
+    # ========== 22. 薪资模块 ==========
+    def create_payroll_module(self):
+        self.stdout.write('\n[22/24] 创建薪资模块数据...')
+        from apps.payroll.models import PayrollPeriod, Payslip
+
+        today = date.today()
+        period, _ = PayrollPeriod.objects.get_or_create(
+            year=today.year,
+            month=today.month,
+            defaults={'name': f'{today.year}年{today.month}月工资'},
+        )
+        for user in self.USERS:
+            salary = Decimal(str(random.randint(8000, 30000)))
+            overtime_amount = Decimal(str(random.randint(0, 2500)))
+            reward_amount = Decimal(str(random.choice([0, 0, 500, 1000])))
+            tax_amount = Decimal(str(random.randint(0, 1000)))
+            gross_salary = salary + overtime_amount + reward_amount
+            Payslip.objects.get_or_create(
+                period=period,
+                employee=user,
+                defaults={
+                    'department_id': user.did,
+                    'position_name': user.position_name,
+                    'base_salary': salary,
+                    'overtime_hours': Decimal(str(random.randint(0, 20))),
+                    'overtime_amount': overtime_amount,
+                    'reward_amount': reward_amount,
+                    'social_security': Decimal('800'),
+                    'housing_fund': Decimal('800'),
+                    'tax_amount': tax_amount,
+                    'gross_salary': gross_salary,
+                    'net_salary': gross_salary - Decimal('1600') - tax_amount,
+                },
+            )
+
+    # ========== 23. 营销模块 ==========
+    def create_marketing_module(self):
+        self.stdout.write('\n[23/24] 创建营销模块数据...')
+        from apps.marketing.models import MarketingCampaign
+
+        for index, channel in enumerate(('email', 'sms', 'wecom'), start=1):
+            MarketingCampaign.objects.get_or_create(
+                name=f'测试营销活动{index:02d}',
+                defaults={
+                    'objective': '用于验证营销活动管理与统计页面。',
+                    'status': MarketingCampaign.Status.DRAFT,
+                    'owner': self.USERS[index % len(self.USERS)],
+                    'created_by': self._get_user(),
+                    'target_definition': {'channel': channel},
+                    'policy': {'test_data': True},
+                },
+            )
+
+    # ========== 24. 供应链模块 ==========
+    def create_supply_chain_module(self):
+        self.stdout.write('\n[24/24] 创建供应链模块数据...')
+        from apps.contract.models import Product
+        from apps.supply_chain.models import (
+            DemandForecastPlan, DemandForecastResult, DemandForecastSnapshot,
+        )
+
+        product = Product.objects.first()
+        today = date.today()
+        plan, _ = DemandForecastPlan.objects.get_or_create(
+            code='TEST-FORECAST-PLAN-001',
+            defaults={
+                'name': '测试需求预测计划',
+                'product': product,
+                'period_start': today,
+                'period_end': today + timedelta(days=30),
+                'status': DemandForecastPlan.STATUS_GENERATED,
+                'summary': '供测试环境查看需求预测、历史数据及备料建议。',
+                'created_by': self._get_user(),
+            },
+        )
+        snapshot, _ = DemandForecastSnapshot.objects.get_or_create(
+            forecast_plan=plan,
+            defaults={
+                'product': product,
+                'shipped_quantity': Decimal('120'),
+                'inventory_quantity': Decimal('40'),
+                'inbound_quantity': Decimal('25'),
+                'notes': '测试预测快照',
+            },
+        )
+        DemandForecastResult.objects.get_or_create(
+            forecast_plan=plan,
+            defaults={
+                'predicted_quantity': Decimal('150'),
+                'safety_stock': Decimal('20'),
+                'recommended_quantity': Decimal('105'),
+                'confidence': Decimal('85'),
+                'risk_level': 'medium',
+                'summary': f'根据快照 {snapshot.pk} 生成的测试预测结果。',
+            },
+        )
+
 
     def handle(self, *args, **options):
         user_count = options['user_count']
         should_clear = options['clear']
 
         if should_clear:
-            self.stdout.write(self.style.WARNING('警告：将清空所有现有数据...'))
-            # 此处不自动清空，避免误操作
-            self.stdout.write(self.style.ERROR('请手动清理数据库后再运行此命令'))
-            return
+            raise CommandError('--clear 已禁用，避免误删现有业务数据；请在隔离的测试数据库中重新迁移后生成数据。')
+        if user_count < 1:
+            raise CommandError('--user-count 必须大于 0。')
+
+        random.seed('dtcall-test-data')
 
         self.stdout.write(self.style.SUCCESS('=' * 60))
         self.stdout.write(self.style.SUCCESS('开始为项目所有模块生成测试数据...'))
@@ -374,24 +570,29 @@ class Command(BaseCommand):
             ('17. AI模块', self.create_ai_module, []),
             ('18. 爬虫模块', self.create_spider_module, []),
             ('19. 通用模块', self.create_common_module, []),
+            ('20. CRM模块', self.create_crm_module, []),
+            ('21. 招聘模块', self.create_hrbp_module, []),
+            ('22. 薪资模块', self.create_payroll_module, []),
+            ('23. 营销模块', self.create_marketing_module, []),
+            ('24. 供应链模块', self.create_supply_chain_module, []),
         ]
 
-        success_count = 0
-        fail_count = 0
+        failures = []
         for module_name, method, args in module_methods:
             try:
                 with transaction.atomic():
                     method(*args)
-                success_count += 1
             except Exception as e:
-                fail_count += 1
+                failures.append(module_name)
                 self.stdout.write(self.style.ERROR(f'  [ERR] {module_name} : {e}'))
                 import traceback
                 self.stdout.write(self.style.WARNING(traceback.format_exc()))
 
         self.stdout.write(self.style.SUCCESS('\n' + '=' * 60))
-        self.stdout.write(self.style.SUCCESS(f'测试数据生成完成！成功: {success_count}/{len(module_methods)}, 失败: {fail_count}'))
+        self.stdout.write(self.style.SUCCESS(f'测试数据生成完成！成功: {len(module_methods) - len(failures)}/{len(module_methods)}, 失败: {len(failures)}'))
         self.stdout.write(self.style.SUCCESS('=' * 60))
+        if failures:
+            raise CommandError(f'以下模块生成失败：{", ".join(failures)}')
 
     # ========== 辅助方法 ==========
     def _get_user(self):
@@ -413,7 +614,7 @@ class Command(BaseCommand):
 
     # ========== 1. 用户与组织架构 ==========
     def create_users_and_org(self, user_count):
-        self.stdout.write('\n[1/19] 创建用户与组织架构...')
+        self.stdout.write('\n[1/24] 创建用户与组织架构...')
 
         # 导入模型
         from apps.department.models import Department
@@ -521,9 +722,29 @@ class Command(BaseCommand):
         self.DEPTS = all_departments
         self.POSITIONS = all_positions
 
+        from apps.user.models.employee import EmployeeFile
+
+        for index, user in enumerate(created_users, start=1):
+            EmployeeFile.objects.get_or_create(
+                employee=user,
+                defaults={
+                    'id_card': f'44030119900101{index:04d}',
+                    'birth_date': date(1990, 1, 1) + timedelta(days=index),
+                    'gender': 'male' if index % 2 else 'female',
+                    'native_place': '广东深圳',
+                    'address': f'深圳市南山区测试路{index}号',
+                    'education': 'bachelor',
+                    'graduate_school': '测试大学',
+                    'major': '计算机科学与技术',
+                    'marital_status': 'single',
+                    'emergency_contact': f'紧急联系人{index}',
+                    'emergency_phone': random_phone(),
+                },
+            )
+
     # ========== 2. 企业信息 ==========
     def create_enterprise(self):
-        self.stdout.write('\n[2/19] 创建企业信息...')
+        self.stdout.write('\n[2/24] 创建企业信息...')
         from apps.enterprise.models import Enterprise
 
         enterprise_names = [
@@ -549,11 +770,11 @@ class Command(BaseCommand):
 
     # ========== 3. 合同模块 ==========
     def create_contract_module(self):
-        self.stdout.write('\n[3/19] 创建合同模块数据...')
+        self.stdout.write('\n[3/24] 创建合同模块数据...')
         from apps.contract.models import (
             ContractCategory, ProductCategory, ServiceCategory,
             Service, Supplier, PurchaseCategory, PurchaseItem,
-            ContractCate, Contract, Product, ProductCate, Services
+            ContractCate, Contract, Product, Services
         )
 
         # 合同分类
@@ -565,9 +786,13 @@ class Command(BaseCommand):
 
         # 产品分类
         pc_names = ['软件产品', '硬件产品', '服务产品', '耗材配件']
-        for name in pc_names:
-            ProductCate.objects.get_or_create(title=name, defaults={'status': 1})
-        product_cates = list(ProductCate.objects.all())
+        product_cates = []
+        for index, name in enumerate(pc_names, start=1):
+            category, _ = ProductCategory.objects.get_or_create(
+                name=name,
+                defaults={'code': f'PC-SEED-{index:03d}', 'is_active': True},
+            )
+            product_cates.append(category)
 
         # 产品
         products_data = [
@@ -582,7 +807,7 @@ class Command(BaseCommand):
             Product.objects.get_or_create(
                 name=name, defaults={
                     'code': code,
-                    'cate': random.choice(product_cates) if product_cates else None,
+                    'category': random.choice(product_cates) if product_cates else None,
                     'unit': random.choice(['套', '台', '个', '年']),
                     'price': Decimal(str(random.randint(5000, 500000))),
                     'admin': admin_user,
@@ -644,7 +869,7 @@ class Command(BaseCommand):
 
     # ========== 4. 客户模块 ==========
     def create_customer_module(self):
-        self.stdout.write('\n[4/19] 创建客户模块数据...')
+        self.stdout.write('\n[4/24] 创建客户模块数据...')
         from apps.customer.models import (
             Customer, Contact, FollowRecord, CustomerOrder,
             CustomerContract, CustomerInvoice, CustomerGrade,
@@ -713,10 +938,7 @@ class Command(BaseCommand):
         cities = ['深圳', '广州', '上海', '北京', '杭州', '成都', '武汉', '南京', '西安', '重庆']
 
         for i in range(40):
-            cust_name = f'{random.choice(["深圳市","广州市","上海市"])}' \
-                       f'{random.choice(["创新","智联","华信","博达","天元","瑞丰"])}' \
-                       f'{random.choice(["科技","信息技术","软件","数据"])}' \
-                       f'{random.choice(["有限公司","股份有限公司"])}'
+            cust_name = f'测试客户企业{i + 1:03d}'
             follow_ts = random_ts(180)
 
             Customer.objects.get_or_create(
@@ -743,10 +965,10 @@ class Command(BaseCommand):
         all_customers = list(Customer.objects.filter(delete_time=0))
 
         # 联系人
-        for cust in all_customers[:20]:
-            for _ in range(random.randint(1, 3)):
+        for customer_index, cust in enumerate(all_customers[:20]):
+            for contact_index in range(2):
                 Contact.objects.get_or_create(
-                    customer=cust, contact_person=self._random_name(),
+                    customer=cust, contact_person=f'测试联系人-{customer_index + 1:02d}-{contact_index + 1}',
                     defaults={
                         'phone': random_phone(),
                         'position': random.choice(['总经理', '采购经理', '技术总监', 'IT经理']),
@@ -756,16 +978,18 @@ class Command(BaseCommand):
                 )
 
         # 跟进记录
-        for cust in all_customers[:25]:
-            for _ in range(random.randint(1, 4)):
-                ft = random.choice(['phone', 'visit', 'email', 'meeting', 'other'])
-                FollowRecord.objects.create(
+        for customer_index, cust in enumerate(all_customers[:25]):
+            for follow_index in range(3):
+                ft = ['phone', 'visit', 'email'][follow_index]
+                FollowRecord.objects.get_or_create(
                     customer=cust,
                     follow_type=ft,
-                    content=f'与客户沟通了{random.choice(["产品需求","项目进度","报价方案","合同条款"])}相关事宜。',
-                    follow_user=random.choice(self.USERS),
-                    next_follow_time=timezone.now() + timedelta(days=random.randint(1, 30)),
-                    create_time=timezone.now() - timedelta(days=random.randint(1, 90)),
+                    content=f'测试跟进-{cust.pk}-{follow_index}',
+                    defaults={
+                        'follow_user': random.choice(self.USERS),
+                        'next_follow_time': timezone.now() + timedelta(days=random.randint(1, 30)),
+                        'create_time': timezone.now() - timedelta(days=random.randint(1, 90)),
+                    },
                 )
 
         # 客户合同
@@ -789,11 +1013,11 @@ class Command(BaseCommand):
 
         # 客户订单
         order_status_choices = ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'completed']
-        for cust in all_customers[:12]:
-            for _ in range(random.randint(1, 2)):
+        for customer_index, cust in enumerate(all_customers[:12]):
+            for order_index in range(2):
                 CustomerOrder.objects.get_or_create(
                     customer=cust,
-                    order_number=f'DD-{timezone.now().year}-{random.randint(20001,39999)}',
+                    order_number=f'TEST-DD-{timezone.now().year}-{customer_index + 1:03d}-{order_index + 1}',
                     defaults={
                         'product_name': random.choice(['ERP系统', 'OA系统', 'CRM系统', '云服务器', '安全服务']),
                         'amount': Decimal(str(random.randint(10000, 300000))),
@@ -824,22 +1048,25 @@ class Command(BaseCommand):
 
         # 拨号记录
         for cust in all_customers[:10]:
-            for _ in range(random.randint(1, 3)):
-                CallRecord.objects.create(
-                    phone=random_phone(),
-                    customer_name=cust.name,
-                    customer=cust,
-                    duration=random.randint(30, 1200),
-                    status=random.choice([0, 1, 1, 1, 2]),
-                    call_count=random.randint(1, 5),
-                    create_user=random.choice(self.USERS),
+            for call_index in range(2):
+                CallRecord.objects.get_or_create(
+                    flow_id=f'TEST-CALL-{cust.pk}-{call_index}',
+                    defaults={
+                        'phone': random_phone(),
+                        'customer_name': cust.name,
+                        'customer': cust,
+                        'duration': random.randint(30, 1200),
+                        'status': random.choice([0, 1, 1, 1, 2]),
+                        'call_count': random.randint(1, 5),
+                        'create_user': random.choice(self.USERS),
+                    },
                 )
 
         self.stdout.write(f'  - 创建了 {len(all_customers)} 个客户及相关数据')
 
     # ========== 5. 财务模块 ==========
     def create_finance_module(self):
-        self.stdout.write('\n[5/19] 创建财务模块数据...')
+        self.stdout.write('\n[5/24] 创建财务模块数据...')
         from apps.finance.models import (
             Expense, Income, Invoice, Payment, InvoiceRequest,
             TaxRecord, ChartOfAccount, FinanceAccount, FinanceBudget,
@@ -891,23 +1118,27 @@ class Command(BaseCommand):
 
         # 报销 (混合新旧数据，确保本月有数据)
         expense_code_prefixes = ['BX', 'CL', 'CG']
+        expenses = []
         for i in range(20):
             # 前5条为本月数据，其余为过去1-180天
             if i < 5:
                 expense_ts = now - random.randint(0, 28) * 86400
             else:
                 expense_ts = now - random.randint(1, 180) * 86400
-            Expense.objects.create(
-                code=f'{random.choice(expense_code_prefixes)}-{timezone.now().year}-{1001 + i:04d}',
-                admin_id=random.choice(self.USERS).id,
-                did=random.choice(self.DEPTS).id,
-                cost=Decimal(str(random.randint(500, 50000))),
-                expense_time=expense_ts,
-                check_status=random.choice([0, 1, 2, 2, 2]),
-                pay_status=random.choice([0, 1]),
-                create_time=expense_ts,
-                remark=f'报销事项{i + 1}',
+            expense, _ = Expense.objects.get_or_create(
+                code=f'{expense_code_prefixes[i % len(expense_code_prefixes)]}-{timezone.now().year}-{1001 + i:04d}',
+                defaults={
+                    'admin_id': random.choice(self.USERS).id,
+                    'did': random.choice(self.DEPTS).id,
+                    'cost': Decimal(str(random.randint(500, 50000))),
+                    'expense_time': expense_ts,
+                    'check_status': random.choice([0, 1, 2, 2, 2]),
+                    'pay_status': random.choice([0, 1]),
+                    'create_time': expense_ts,
+                    'remark': f'报销事项{i + 1}',
+                },
             )
+            expenses.append(expense)
 
         # 发票 (混合新旧数据)
         for i in range(15):
@@ -915,156 +1146,183 @@ class Command(BaseCommand):
                 invoice_ts = now - random.randint(0, 28) * 86400
             else:
                 invoice_ts = now - random.randint(1, 200) * 86400
-            Invoice.objects.create(
+            Invoice.objects.get_or_create(
                 code=f'FP-{timezone.now().year}-{20001 + i:04d}',
-                customer_id=0,
-                amount=Decimal(str(random.randint(10000, 500000))),
-                admin_id=admin_id,
-                open_status=random.choice([0, 1, 1]),
-                types=1,
-                invoice_type=random.choice([1, 2, 3]),
-                invoice_title=f'客户公司{chr(65 + i)}',
-                invoice_tax=f'914403{random.randint(10000000, 99999999):08d}',
-                enter_status=random.choice([0, 1, 2]),
-                check_status=2,
-                create_time=invoice_ts,
+                defaults={
+                    'customer_id': 0,
+                    'amount': Decimal(str(random.randint(10000, 500000))),
+                    'admin_id': admin_id,
+                    'open_status': random.choice([0, 1, 1]),
+                    'types': 1,
+                    'invoice_type': random.choice([1, 2, 3]),
+                    'invoice_title': f'测试客户公司{i + 1:02d}',
+                    'invoice_tax': f'914403{10000000 + i:08d}',
+                    'enter_status': random.choice([0, 1, 2]),
+                    'check_status': 2,
+                    'create_time': invoice_ts,
+                },
             )
+        invoices = [Invoice.objects.get(code=f'FP-{timezone.now().year}-{20001 + i:04d}') for i in range(15)]
 
         # 回款 (混合新旧数据)
         for i in range(12):
-            if i < 4:
-                income_days = random.randint(0, 28)
-            else:
-                income_days = random.randint(30, 150)
-            Income.objects.create(
-                invoice_id=random.randint(1, 15),
-                amount=Decimal(str(random.randint(5000, 200000))),
-                income_date=timezone.now() - timedelta(days=income_days),
-                create_time=now - income_days * 86400,
+            income_days = i * 12 if i < 4 else 30 + (i - 4) * 12
+            income_date = datetime.combine(
+                date.today() - timedelta(days=income_days), datetime.min.time()
+            )
+            Income.objects.get_or_create(
+                invoice_id=invoices[i % len(invoices)].id,
+                income_date=income_date,
+                defaults={
+                    'amount': Decimal(str(random.randint(5000, 200000))),
+                    'create_time': now - income_days * 86400,
+                    'remark': f'测试回款-{i + 1:02d}',
+                },
             )
 
         # 付款 (混合新旧数据)
         for i in range(10):
-            if i < 3:
-                pay_days = random.randint(0, 28)
-            else:
-                pay_days = random.randint(30, 120)
-            Payment.objects.create(
-                expense_id=random.randint(1, 20),
-                amount=Decimal(str(random.randint(500, 30000))),
-                payment_date=timezone.now() - timedelta(days=pay_days),
-                create_time=now - pay_days * 86400,
+            pay_days = i * 10 if i < 3 else 30 + (i - 3) * 10
+            payment_date = datetime.combine(
+                date.today() - timedelta(days=pay_days), datetime.min.time()
+            )
+            Payment.objects.get_or_create(
+                expense_id=expenses[i % len(expenses)].id,
+                payment_date=payment_date,
+                defaults={
+                    'amount': Decimal(str(random.randint(500, 30000))),
+                    'create_time': now - pay_days * 86400,
+                    'remark': f'测试付款-{i + 1:02d}',
+                },
             )
 
         # 税务记录
         tax_types = ['vat', 'income_tax', 'surtax', 'stamp']
         for i in range(8):
-            TaxRecord.objects.create(
+            TaxRecord.objects.get_or_create(
                 period=f'{(timezone.now() - timedelta(days=30*(i+1))).strftime("%Y-%m")}',
-                tax_type=random.choice(tax_types),
-                taxable_amount=Decimal(str(random.randint(50000, 800000))),
-                tax_rate=Decimal(str(random.choice([6, 9, 13, 25]))),
-                tax_amount=Decimal(str(random.randint(3000, 100000))),
-                status=random.choice(['declared', 'paid']),
-                create_time=now,
+                tax_type=tax_types[i % len(tax_types)],
+                defaults={
+                    'taxable_amount': Decimal(str(random.randint(50000, 800000))),
+                    'tax_rate': Decimal(str(random.choice([6, 9, 13, 25]))),
+                    'tax_amount': Decimal(str(random.randint(3000, 100000))),
+                    'status': random.choice(['declared', 'paid']),
+                    'create_time': now,
+                },
             )
 
         # 应收
         for i in range(8):
-            AccountsReceivable.objects.create(
+            AccountsReceivable.objects.get_or_create(
                 code=f'YS-{timezone.now().year}-{1001 + i:04d}',
-                customer_id=0,
-                amount=Decimal(str(random.randint(20000, 300000))),
-                received_amount=Decimal(str(random.randint(0, 200000))),
-                status=random.choice(['pending', 'partial', 'settled']),
-                create_time=now,
+                defaults={
+                    'customer_id': 0,
+                    'amount': Decimal(str(random.randint(20000, 300000))),
+                    'received_amount': Decimal(str(random.randint(0, 200000))),
+                    'status': random.choice(['pending', 'partial', 'settled']),
+                    'create_time': now,
+                },
             )
 
         # 应付
         for i in range(6):
-            AccountsPayable.objects.create(
+            AccountsPayable.objects.get_or_create(
                 code=f'YF-{timezone.now().year}-{1001 + i:04d}',
-                supplier_id=0,
-                amount=Decimal(str(random.randint(10000, 200000))),
-                paid_amount=Decimal(str(random.randint(0, 150000))),
-                status=random.choice(['pending', 'partial', 'settled']),
-                create_time=now,
+                defaults={
+                    'supplier_id': 0,
+                    'amount': Decimal(str(random.randint(10000, 200000))),
+                    'paid_amount': Decimal(str(random.randint(0, 150000))),
+                    'status': random.choice(['pending', 'partial', 'settled']),
+                    'create_time': now,
+                },
             )
 
         # 预算
         for i in range(5):
-            FinanceBudget.objects.create(
-                name=f'{timezone.now().year}年{random.choice(["Q1","Q2","Q3","Q4"])}部门预算',
-                department_id=random.choice(self.DEPTS).id,
-                period_type=random.choice(['quarter', 'year']),
-                start_date=date(timezone.now().year, 1, 1),
-                end_date=date(timezone.now().year, 12, 31),
-                budget_amount=Decimal(str(random.randint(100000, 1000000))),
-                used_amount=Decimal(str(random.randint(20000, 500000))),
-                status='active',
-                create_time=now,
+            department = self.DEPTS[i % len(self.DEPTS)]
+            FinanceBudget.objects.get_or_create(
+                name=f'{timezone.now().year}年部门预算-{department.id}-{i + 1:02d}',
+                defaults={
+                    'department_id': department.id,
+                    'period_type': 'year',
+                    'start_date': date(timezone.now().year, 1, 1),
+                    'end_date': date(timezone.now().year, 12, 31),
+                    'budget_amount': Decimal(str(random.randint(100000, 1000000))),
+                    'used_amount': Decimal(str(random.randint(20000, 500000))),
+                    'status': 'active',
+                    'create_time': now,
+                },
             )
 
         # 银行流水 (混合新旧数据)
         for fa in fin_accounts:
-            for idx in range(random.randint(3, 8)):
+            for idx in range(5):
                 if idx < 2:
                     tx_days = random.randint(0, 28)
                 else:
                     tx_days = random.randint(1, 90)
-                BankTransaction.objects.create(
-                    account=fa,
-                    transaction_date=timezone.now() - timedelta(days=tx_days),
-                    direction=random.choice(['in', 'out']),
-                    amount=Decimal(str(random.randint(1000, 50000))),
-                    counterparty=f'交易方{random.randint(1,50)}',
-                    transaction_no=f'TXN{random.randint(1000000, 9999999)}',
-                    match_status=random.choice(['unmatched', 'matched']),
-                    create_time=now,
+                BankTransaction.objects.get_or_create(
+                    transaction_no=f'TEST-TXN-{fa.id}-{idx + 1:02d}',
+                    defaults={
+                        'account': fa,
+                        'transaction_date': timezone.now() - timedelta(days=tx_days),
+                        'direction': random.choice(['in', 'out']),
+                        'amount': Decimal(str(random.randint(1000, 50000))),
+                        'counterparty': f'测试交易方{idx + 1:02d}',
+                        'match_status': random.choice(['unmatched', 'matched']),
+                        'create_time': now,
+                    },
                 )
 
         # 财务报表
         for i in range(3):
-            FinancialReport.objects.create(
+            FinancialReport.objects.get_or_create(
                 report_no=f'CWBB-{timezone.now().year}-{1001 + i:04d}',
-                report_type=random.choice(['balance_sheet', 'income_statement', 'cash_flow']),
-                period=f'{(timezone.now() - timedelta(days=90*(i+1))).strftime("%Y")}',
-                total_assets=Decimal(str(random.randint(5000000, 50000000))),
-                total_liabilities=Decimal(str(random.randint(1000000, 20000000))),
-                revenue_amount=Decimal(str(random.randint(2000000, 10000000))),
-                profit_amount=Decimal(str(random.randint(100000, 3000000))),
-                status='generated',
-                create_time=now,
+                defaults={
+                    'report_type': ['balance_sheet', 'income_statement', 'cash_flow'][i],
+                    'period': f'{timezone.now().year - i}',
+                    'total_assets': Decimal(str(random.randint(5000000, 50000000))),
+                    'total_liabilities': Decimal(str(random.randint(1000000, 20000000))),
+                    'revenue_amount': Decimal(str(random.randint(2000000, 10000000))),
+                    'profit_amount': Decimal(str(random.randint(100000, 3000000))),
+                    'status': 'generated',
+                    'create_time': now,
+                },
             )
 
         # 总账凭证
         for i in range(15):
             vouch_date = date(timezone.now().year, random.randint(1, 6), random.randint(1, 28))
-            voucher = LedgerVoucher.objects.create(
+            voucher_amount = Decimal(str(random.randint(10000, 200000)))
+            voucher, _ = LedgerVoucher.objects.get_or_create(
                 voucher_no=f'PZ-{timezone.now().year}-{1001 + i:04d}',
-                voucher_date=vouch_date,
-                summary=f'第{i + 1}号凭证',
-                debit_amount=Decimal(str(random.randint(10000, 200000))),
-                credit_amount=Decimal(str(random.randint(10000, 200000))),
-                status=random.choice(['draft', 'posted']),
-                create_time=now,
+                defaults={
+                    'voucher_date': vouch_date,
+                    'summary': f'测试凭证-{i + 1:02d}',
+                    'debit_amount': voucher_amount,
+                    'credit_amount': voucher_amount,
+                    'status': random.choice(['draft', 'posted']),
+                    'create_time': now,
+                },
             )
             # 凭证明细
-            for _ in range(2):
-                LedgerVoucherLine.objects.create(
+            for line_index in range(2):
+                LedgerVoucherLine.objects.get_or_create(
                     voucher=voucher,
-                    account=random.choice(all_accounts),
-                    summary=f'摘要{random.randint(1,20)}',
-                    debit_amount=Decimal(str(random.randint(1000, 50000))),
-                    credit_amount=Decimal('0'),
-                    create_time=now,
+                    summary=f'测试凭证明细-{line_index + 1}',
+                    defaults={
+                        'account': all_accounts[(i + line_index) % len(all_accounts)],
+                        'debit_amount': voucher_amount if line_index == 0 else Decimal('0'),
+                        'credit_amount': voucher_amount if line_index == 1 else Decimal('0'),
+                        'create_time': now,
+                    },
                 )
 
         self.stdout.write('  - 创建了完整的财务模块数据（科目、账户、发票、报销、回款、凭证等）')
 
     # ========== 6. 项目模块 ==========
     def create_project_module(self):
-        self.stdout.write('\n[6/19] 创建项目模块数据...')
+        self.stdout.write('\n[6/24] 创建项目模块数据...')
         from apps.project.models import (
             Project, ProjectStep, Task, WorkHour,
             ProjectCategory, ProjectStage, WorkType,
@@ -1127,79 +1385,82 @@ class Command(BaseCommand):
                 }
             )
             # 项目阶段
-            for s_idx, sname in enumerate(stage_names[:random.randint(2, 5)]):
+            for s_idx, sname in enumerate(stage_names[:5]):
                 s_start = start_d + timedelta(days=s_idx * 30)
-                ProjectStep.objects.create(
+                ProjectStep.objects.get_or_create(
                     project=project,
                     name=sname,
-                    manager=random.choice(self.USERS),
-                    start_date=s_start,
-                    end_date=s_start + timedelta(days=28),
-                    sort=s_idx + 1,
-                    is_current=(s_idx == 1),
-                    progress=random.randint(0, 100),
+                    defaults={
+                        'manager': random.choice(self.USERS),
+                        'start_date': s_start,
+                        'end_date': s_start + timedelta(days=28),
+                        'sort': s_idx + 1,
+                        'is_current': (s_idx == 1),
+                        'progress': random.randint(0, 100),
+                    },
                 )
 
             # 项目成员
             project.members.add(*random.sample(self.USERS, min(4, len(self.USERS))))
 
             # 任务
-            for t in range(random.randint(3, 8)):
+            for t in range(5):
                 t_start = start_d + timedelta(days=t * 7)
-                task = Task.objects.create(
+                task, _ = Task.objects.get_or_create(
                     title=f'{pname}-任务{t + 1}',
                     project=project,
-                    assignee=random.choice(self.USERS),
-                    start_date=t_start,
-                    end_date=t_start + timedelta(days=random.randint(7, 30)),
-                    estimated_hours=random.randint(8, 160),
-                    actual_hours=random.randint(4, 140),
-                    status=random.choice([1, 2, 2, 3]),
-                    priority=random.choice([1, 2, 2, 3]),
-                    progress=random.randint(0, 100),
-                    creator=admin,
+                    defaults={
+                        'assignee': random.choice(self.USERS),
+                        'start_date': t_start,
+                        'end_date': t_start + timedelta(days=random.randint(7, 30)),
+                        'estimated_hours': random.randint(8, 160),
+                        'actual_hours': random.randint(4, 140),
+                        'status': random.choice([1, 2, 2, 3]),
+                        'priority': random.choice([1, 2, 2, 3]),
+                        'progress': random.randint(0, 100),
+                        'creator': admin,
+                    },
                 )
 
                 # 工时记录
-                for _ in range(random.randint(1, 5)):
-                    WorkHour.objects.create(
+                for hour_index in range(3):
+                    WorkHour.objects.get_or_create(
                         task=task,
-                        user=random.choice(self.USERS),
-                        work_date=random_date(90),
-                        hours=Decimal(str(round(random.uniform(1, 8), 1))),
-                        description=f'任务{t + 1}的工作记录',
+                        description=f'测试工时-{hour_index + 1}',
+                        defaults={
+                            'user': self.USERS[(t + hour_index) % len(self.USERS)],
+                            'work_date': random_date(90),
+                            'hours': Decimal(str(round(random.uniform(1, 8), 1))),
+                        },
                     )
 
             # 项目文档
-            for _ in range(random.randint(1, 3)):
-                ProjectDocument.objects.create(
+            for doc_index, doc_type in enumerate(['需求规格说明书', '设计文档', '测试报告'], start=1):
+                ProjectDocument.objects.get_or_create(
                     project=project,
-                    title=f'{pname}-{random.choice(["需求规格说明书","设计文档","测试报告","用户手册"])}',
-                    content='文档内容...',
-                    creator=random.choice(self.USERS),
+                    title=f'{pname}-{doc_type}',
+                    defaults={'content': '文档内容...', 'creator': self.USERS[doc_index % len(self.USERS)]},
                 )
 
             # 评论
             project_ct = ContentType.objects.get_for_model(Project)
-            for _ in range(random.randint(2, 5)):
-                Comment.objects.create(
+            for comment_index, content in enumerate([
+                '项目进展顺利，按计划推进中。',
+                '需要协调更多资源，时间较紧。',
+                '已完成的模块质量不错，继续保持。',
+            ], start=1):
+                Comment.objects.get_or_create(
                     content_type=project_ct,
                     object_id=project.id,
-                    user=random.choice(self.USERS),
-                    content=random.choice([
-                        '项目进展顺利，按计划推进中。',
-                        '需要协调更多资源，时间较紧。',
-                        '已完成的模块质量不错，继续保持。',
-                        '下周需要和客户确认需求变更。',
-                        '注意风险控制，特别是第三方接口对接。',
-                    ]),
+                    content=f'测试评论-{comment_index}: {content}',
+                    defaults={'user': self.USERS[comment_index % len(self.USERS)]},
                 )
 
         self.stdout.write(f'  - 创建了 {len(project_names)} 个项目及相关数据')
 
     # ========== 7. 定时任务模块 ==========
     def create_task_module(self):
-        self.stdout.write('\n[7/19] 创建定时任务模块数据...')
+        self.stdout.write('\n[7/24] 创建定时任务模块数据...')
         from apps.task.models import Task
 
         task_data = [
@@ -1223,7 +1484,7 @@ class Command(BaseCommand):
 
     # ========== 8. 生产模块 ==========
     def create_production_module(self):
-        self.stdout.write('\n[8/19] 创建生产模块数据...')
+        self.stdout.write('\n[8/24] 创建生产模块数据...')
         from apps.production.models import (
             ProductionProcedure, ProcedureSet, ProcedureSetItem,
             BOM, BOMItem, Equipment, ProductionPlan,
@@ -1262,7 +1523,7 @@ class Command(BaseCommand):
                     'creator': admin,
                 }
             )
-            for seq, proc in enumerate(procedures[:random.randint(3, 6)], 1):
+            for seq, proc in enumerate(procedures[:5], 1):
                 ProcedureSetItem.objects.get_or_create(
                     procedure_set=ps,
                     procedure=proc,
@@ -1302,14 +1563,16 @@ class Command(BaseCommand):
                     'creator': admin,
                 }
             )
-            for j in range(random.randint(3, 6)):
-                BOMItem.objects.create(
+            for j in range(5):
+                BOMItem.objects.get_or_create(
                     bom=bom,
-                    material_name=f'物料{chr(65+j)}',
                     material_code=f'MAT-{i+1:02d}{j+1:02d}',
-                    unit=random.choice(['个','kg','m','套']),
-                    quantity=Decimal(str(round(random.uniform(1, 20), 2))),
-                    unit_cost=Decimal(str(random.randint(10, 500))),
+                    defaults={
+                        'material_name': f'测试物料{chr(65+j)}',
+                        'unit': ['个', 'kg', 'm', '套'][j % 4],
+                        'quantity': Decimal(str(round(random.uniform(1, 20), 2))),
+                        'unit_cost': Decimal(str(random.randint(10, 500))),
+                    },
                 )
 
         # 生产计划
@@ -1332,7 +1595,7 @@ class Command(BaseCommand):
                 }
             )
             # 生产任务
-            for j in range(random.randint(1, 4)):
+            for j in range(3):
                 proc = random.choice(procedures)
                 task_quant = Decimal(str(random.randint(50, 1000)))
                 comp_quant = task_quant if random.random() > 0.6 else Decimal(str(random.randint(0, int(task_quant))))
@@ -1356,13 +1619,15 @@ class Command(BaseCommand):
                 )
                 # 质量检查
                 if comp_quant > 0:
-                    QualityCheck.objects.create(
+                    QualityCheck.objects.get_or_create(
                         task=task,
-                        check_quantity=comp_quant,
-                        qualified_quantity=comp_quant * Decimal('0.95'),
-                        defective_quantity=comp_quant * Decimal('0.05'),
-                        result=random.choice([1, 1, 1, 2]),
-                        created_by=random.choice(self.USERS),
+                        defaults={
+                            'check_quantity': comp_quant,
+                            'qualified_quantity': comp_quant * Decimal('0.95'),
+                            'defective_quantity': comp_quant * Decimal('0.05'),
+                            'result': random.choice([1, 1, 1, 2]),
+                            'created_by': random.choice(self.USERS),
+                        },
                     )
 
             # SOP
@@ -1383,7 +1648,7 @@ class Command(BaseCommand):
 
     # ========== 9. 库存模块 ==========
     def create_inventory_module(self):
-        self.stdout.write('\n[9/19] 创建库存模块数据...')
+        self.stdout.write('\n[9/24] 创建库存模块数据...')
         from apps.inventory.models import (
             Warehouse, WarehouseLocation, InventoryCategory,
             InventoryItem, Inventory, StockTransaction,
@@ -1482,12 +1747,12 @@ class Command(BaseCommand):
             all_items.append(obj)
 
         # 库存记录
-        for item in all_items:
-            wh = random.choice(warehouses)
+        for item_index, item in enumerate(all_items):
+            wh = warehouses[item_index % len(warehouses)]
             Inventory.objects.get_or_create(
                 item=item,
                 warehouse=wh,
-                batch_number=f'BATCH-{timezone.now().strftime("%Y%m")}-{random.randint(1,10):02d}',
+                batch_number=f'TEST-BATCH-{timezone.now().year}-{item_index + 1:03d}',
                 defaults={
                     'quantity': Decimal(str(random.randint(100, 5000))),
                     'unit_cost': item.standard_cost,
@@ -1496,20 +1761,22 @@ class Command(BaseCommand):
             )
 
         # 库存交易记录
-        for _ in range(30):
+        for tx_index in range(30):
             item = random.choice(all_items)
             qty = Decimal(str(round(random.uniform(10, 200), 2)))
-            StockTransaction.objects.create(
-                transaction_type=random.choice(['stock_in', 'stock_out', 'adjustment']),
-                transaction_code=f'STX-{random.randint(10000, 99999)}',
-                item=item,
-                warehouse=random.choice(warehouses),
-                quantity=qty,
-                unit_cost=item.standard_cost,
-                total_cost=qty * item.standard_cost,
-                before_quantity=Decimal(str(random.randint(100, 3000))),
-                after_quantity=Decimal(str(random.randint(100, 3000))),
-                operator=admin,
+            StockTransaction.objects.get_or_create(
+                transaction_code=f'TEST-STX-{timezone.now().year}-{tx_index + 1:03d}',
+                defaults={
+                    'transaction_type': ['stock_in', 'stock_out', 'adjustment'][tx_index % 3],
+                    'item': item,
+                    'warehouse': warehouses[tx_index % len(warehouses)],
+                    'quantity': qty,
+                    'unit_cost': item.standard_cost,
+                    'total_cost': qty * item.standard_cost,
+                    'before_quantity': Decimal(str(random.randint(100, 3000))),
+                    'after_quantity': Decimal(str(random.randint(100, 3000))),
+                    'operator': admin,
+                },
             )
 
         # 入库单
@@ -1525,15 +1792,17 @@ class Command(BaseCommand):
                     'stocker': admin,
                 }
             )
-            for _ in range(random.randint(1, 3)):
-                item = random.choice(all_items)
+            for line_index in range(3):
+                item = all_items[(i * 3 + line_index) % len(all_items)]
                 qty = Decimal(str(random.randint(50, 500)))
-                StockInItem.objects.create(
+                StockInItem.objects.get_or_create(
                     stock_in=stock_in,
                     item=item,
-                    quantity=qty,
-                    unit_cost=item.standard_cost,
-                    amount=qty * item.standard_cost,
+                    defaults={
+                        'quantity': qty,
+                        'unit_cost': item.standard_cost,
+                        'amount': qty * item.standard_cost,
+                    },
                 )
 
         # 出库单
@@ -1549,34 +1818,38 @@ class Command(BaseCommand):
                     'stocker': admin,
                 }
             )
-            for _ in range(random.randint(1, 3)):
-                item = random.choice(all_items)
+            for line_index in range(3):
+                item = all_items[(i * 3 + line_index) % len(all_items)]
                 qty = Decimal(str(random.randint(10, 200)))
-                StockOutItem.objects.create(
+                StockOutItem.objects.get_or_create(
                     stock_out=stock_out,
                     item=item,
-                    quantity=qty,
-                    unit_cost=item.standard_cost,
-                    amount=qty * item.standard_cost,
+                    defaults={
+                        'quantity': qty,
+                        'unit_cost': item.standard_cost,
+                        'amount': qty * item.standard_cost,
+                    },
                 )
 
         # 库存预警
-        for item in random.sample(all_items, 5):
-            InventoryAlert.objects.create(
+        for alert_index, item in enumerate(all_items[:5]):
+            InventoryAlert.objects.get_or_create(
                 item=item,
-                warehouse=random.choice(warehouses),
-                alert_type=random.choice(['low_stock', 'over_stock', 'reorder']),
-                current_quantity=Decimal(str(random.randint(0, 50))),
-                threshold_value=item.reorder_point,
-                message=f'{item.name}库存不足，请及时补货',
-                status=random.choice([1, 1, 2]),
+                warehouse=warehouses[alert_index % len(warehouses)],
+                alert_type='low_stock',
+                defaults={
+                    'current_quantity': Decimal(str(random.randint(0, 50))),
+                    'threshold_value': item.reorder_point,
+                    'message': f'{item.name}库存不足，请及时补货',
+                    'status': random.choice([1, 1, 2]),
+                },
             )
 
         self.stdout.write(f'  - 创建了 {len(warehouses)} 个仓库、{len(all_items)} 种物料及入库出库数据')
 
     # ========== 10. OA办公模块 ==========
     def create_oa_module(self):
-        self.stdout.write('\n[10/19] 创建OA办公模块数据...')
+        self.stdout.write('\n[10/24] 创建OA办公模块数据...')
         from apps.oa.models import (
             MeetingRoom, MeetingRecord, OAMessage,
             ApprovalFlow, ApprovalStep, ApprovalRequest, ApprovalRecord,
@@ -1621,37 +1894,43 @@ class Command(BaseCommand):
             start = timezone.now() - timedelta(days=random.randint(1, 60))
             room = random.choice(rooms)
             participants = random.sample(self.USERS, min(5, len(self.USERS)))
-            meeting = MeetingRecord.objects.create(
+            meeting, _ = MeetingRecord.objects.get_or_create(
                 title=title,
-                meeting_type=random.choice(['regular', 'project', 'training', 'strategic', 'emergency']),
-                meeting_date=start,
-                meeting_end_time=start + timedelta(minutes=random.choice([30, 60, 90, 120])),
-                room=room,
-                location=room.location,
-                host=random.choice(self.USERS),
-                recorder=random.choice(self.USERS),
-                department=random.choice(user_depts) if user_depts else None,
-                status=random.choice(['completed', 'completed', 'completed', 'in_progress', 'confirmed']),
-                content=f'{title}的会议记录...',
-                summary=f'{title}的纪要摘要',
+                defaults={
+                    'meeting_type': ['regular', 'project', 'training', 'strategic', 'emergency'][i % 5],
+                    'meeting_date': start,
+                    'meeting_end_time': start + timedelta(minutes=60),
+                    'room': room,
+                    'location': room.location,
+                    'host': self.USERS[i % len(self.USERS)],
+                    'recorder': self.USERS[(i + 1) % len(self.USERS)],
+                    'department': user_depts[i % len(user_depts)] if user_depts else None,
+                    'status': 'completed' if i % 4 else 'confirmed',
+                    'content': f'{title}的会议记录...',
+                    'summary': f'{title}的纪要摘要',
+                },
             )
-            meeting.participants.add(*participants)
+            if not meeting.participants.exists():
+                meeting.participants.add(*participants)
 
         # OA消息
         msg_types = ['system', 'notice', 'personal']
         for i in range(15):
-            msg = OAMessage.objects.create(
-                title=random.choice([
+            message_title = [
                     '系统升级通知', '假期安排通知', '培训报名通知',
                     '制度更新提醒', '业绩通报', '活动通知',
                     '安全提醒', '福利发放通知',
-                ]),
-                content=f'消息内容{i + 1}...',
-                message_type=random.choice(msg_types),
+                ][i % 8]
+            msg, _ = OAMessage.objects.get_or_create(
+                title=message_title,
+                content=f'测试消息内容{i + 1}...',
                 sender=admin,
-                receiver_type=random.choice(['user', 'department', 'all']),
-                priority=random.choice([1, 2, 2, 2, 3]),
-                send_time=timezone.now() - timedelta(days=random.randint(1, 30)),
+                defaults={
+                    'message_type': msg_types[i % len(msg_types)],
+                    'receiver_type': ['user', 'department', 'all'][i % 3],
+                    'priority': [1, 2, 3][i % 3],
+                    'send_time': timezone.now() - timedelta(days=i + 1),
+                },
             )
 
         # 审批流程
@@ -1687,47 +1966,54 @@ class Command(BaseCommand):
         # 审批申请
         all_flows = list(ApprovalFlow.objects.all())
         for i in range(12):
-            flow = random.choice(all_flows)
-            req = ApprovalRequest.objects.create(
+            flow = all_flows[i % len(all_flows)]
+            req, _ = ApprovalRequest.objects.get_or_create(
                 title=f'{flow.name}申请{i + 1}',
-                content=f'申请内容{i + 1}...',
-                applicant=random.choice(self.USERS),
-                department=random.choice(user_depts) if user_depts else None,
-                flow=flow,
-                status=random.choice(['pending', 'in_review', 'approved', 'approved', 'approved']),
+                defaults={
+                    'content': f'测试申请内容{i + 1}...',
+                    'applicant': self.USERS[i % len(self.USERS)],
+                    'department': user_depts[i % len(user_depts)] if user_depts else None,
+                    'flow': flow,
+                    'status': ['pending', 'in_review', 'approved'][i % 3],
+                },
             )
             # 审批记录
             for step in flow.steps.all()[:1]:
-                ApprovalRecord.objects.create(
+                ApprovalRecord.objects.get_or_create(
                     request=req,
                     step=step,
-                    approver=random.choice(self.USERS),
-                    result=random.choice(['approved', 'approved', 'approved', 'rejected']),
-                    comment=random.choice(['同意', '无异议', '通过', '请补充说明']),
+                    defaults={
+                        'approver': self.USERS[(i + 1) % len(self.USERS)],
+                        'result': 'approved' if req.status == 'approved' else 'pending',
+                        'comment': '测试审批记录：同意' if req.status == 'approved' else '',
+                    },
                 )
 
         # 工作日程
         for i in range(20):
-            start = timezone.now() - timedelta(days=random.randint(0, 30))
-            Schedule.objects.create(
-                title=random.choice([
+            start = datetime.combine(date.today() - timedelta(days=i), datetime.min.time())
+            schedule_title = [
                     '拜访客户', '技术方案编写', '项目验收', '产品培训',
                     '部门会议', '报表制作', '合同审核', '需求调研',
-                ]),
+                ][i % 8]
+            Schedule.objects.get_or_create(
+                title=schedule_title,
                 start_time=start,
-                end_time=start + timedelta(hours=random.randint(1, 4)),
-                labor_time=round(random.uniform(1, 4), 1),
-                admin_id=random.choice(self.USERS).id,
-                did=random.choice(self.DEPTS).id,
-                content='工作内容描述...',
-                create_time=int(start.timestamp()),
+                admin_id=self.USERS[i % len(self.USERS)].id,
+                defaults={
+                    'end_time': start + timedelta(hours=2),
+                    'labor_time': 2,
+                    'did': self.DEPTS[i % len(self.DEPTS)].id,
+                    'content': f'测试日程-{i + 1:02d}',
+                    'create_time': int(start.timestamp()),
+                },
             )
 
         self.stdout.write(f'  - 创建了 {len(rooms)} 个会议室、{len(flow_names)} 个审批流程等OA数据')
 
     # ========== 11. 系统管理模块 ==========
     def create_system_module(self):
-        self.stdout.write('\n[11/19] 创建系统管理模块数据...')
+        self.stdout.write('\n[11/24] 创建系统管理模块数据...')
         from apps.system.models import (
             AssetCategory, AssetBrand, Asset, AssetRepair,
             Vehicle, VehicleMaintenance, VehicleFee, VehicleOil,
@@ -1772,13 +2058,15 @@ class Command(BaseCommand):
 
         # 资产报修
         all_assets = list(Asset.objects.all())
-        for _ in range(5):
-            AssetRepair.objects.create(
-                asset=random.choice(all_assets),
-                reporter=random.choice(self.USERS),
-                fault_description=f'设备故障{random.randint(1,10)}',
-                status=random.choice(['pending', 'processing', 'completed']),
-                repair_cost=Decimal(str(random.randint(100, 3000))),
+        for repair_index, asset in enumerate(all_assets[:5]):
+            AssetRepair.objects.get_or_create(
+                asset=asset,
+                fault_description=f'测试设备故障-{repair_index + 1:02d}',
+                defaults={
+                    'reporter': self.USERS[repair_index % len(self.USERS)],
+                    'status': ['pending', 'processing', 'completed'][repair_index % 3],
+                    'repair_cost': Decimal(str(random.randint(100, 3000))),
+                },
             )
 
         # 车辆
@@ -1804,18 +2092,21 @@ class Command(BaseCommand):
         # 公告
         for i in range(8):
             pub_time = timezone.now() - timedelta(days=random.randint(1, 90))
-            Notice.objects.create(
-                title=random.choice([
+            notice_title = [
                     '关于公司放假的通知', '年度体检安排通知',
                     '新系统上线公告', '员工培训计划通知',
                     '安全生产提醒', '年度总结大会通知',
                     '制度更新公告', '优秀员工表彰通知',
-                ]),
-                content=f'公告详细内容{i + 1}...',
-                notice_type=random.choice(['company', 'system', 'urgent']),
-                is_published=True,
-                publish_time=pub_time,
-                author=admin,
+                ][i]
+            Notice.objects.get_or_create(
+                title=f'测试公告-{timezone.now().year}-{notice_title}',
+                defaults={
+                    'content': f'测试公告详细内容{i + 1}...',
+                    'notice_type': ['company', 'system', 'urgent'][i % 3],
+                    'is_published': True,
+                    'publish_time': pub_time,
+                    'author': admin,
+                },
             )
 
         # 印章
@@ -1834,14 +2125,16 @@ class Command(BaseCommand):
 
         # 用章申请
         for i in range(6):
-            SealApplication.objects.create(
-                seal=random.choice(seals),
-                applicant=random.choice(self.USERS),
-                purpose=f'合同签订用章{i + 1}',
-                document_title=f'用章文件{i + 1}',
-                use_date=random_date(30),
-                status=random.choice(['approved', 'used', 'pending']),
-                approver=random.choice(self.USERS),
+            SealApplication.objects.get_or_create(
+                document_title=f'测试用章文件-{timezone.now().year}-{i + 1:02d}',
+                applicant=self.USERS[i % len(self.USERS)],
+                defaults={
+                    'seal': seals[i % len(seals)],
+                    'purpose': f'测试合同签订用章{i + 1}',
+                    'use_date': date.today() + timedelta(days=i + 1),
+                    'status': ['approved', 'used', 'pending'][i % 3],
+                    'approver': self.USERS[(i + 1) % len(self.USERS)],
+                },
             )
 
         # 公文分类
@@ -1882,7 +2175,7 @@ class Command(BaseCommand):
 
     # ========== 12. 网盘模块 ==========
     def create_disk_module(self):
-        self.stdout.write('\n[12/19] 创建网盘模块数据...')
+        self.stdout.write('\n[12/24] 创建网盘模块数据...')
         from apps.disk.models import DiskFolder, DiskFile
 
         admin = self._get_user()
@@ -1943,7 +2236,7 @@ class Command(BaseCommand):
 
     # ========== 13. 消息模块 ==========
     def create_message_module(self):
-        self.stdout.write('\n[13/19] 创建消息模块数据...')
+        self.stdout.write('\n[13/24] 创建消息模块数据...')
         from apps.message.models import Message, MessageCategory, MessageUserRelation, NotificationPreference
 
         # 消息分类
@@ -1993,7 +2286,7 @@ class Command(BaseCommand):
         messages = []
         for i, (cat_code, title, content) in enumerate(msg_templates):
             is_broadcast = cat_code in ('announcement', 'system')
-            sender = random.choice(self.USERS)
+            sender = self.USERS[i % len(self.USERS)]
             receiver = None if is_broadcast else self.USERS[(i + 1) % len(self.USERS)]
             msg, _ = Message.objects.get_or_create(
                 title=title,
@@ -2058,7 +2351,7 @@ class Command(BaseCommand):
 
     # ========== 14. 个人模块 ==========
     def create_personal_module(self):
-        self.stdout.write('\n[14/19] 创建个人模块数据...')
+        self.stdout.write('\n[14/24] 创建个人模块数据...')
         from apps.personal.models import WorkRecord, WorkReport, PersonalNote, PersonalTask, PersonalContact, MeetingMinutes
 
         # 工作记录
@@ -2069,12 +2362,12 @@ class Command(BaseCommand):
             '配合完成系统部署', '编写API接口文档', '参加产品需求评审',
         ]
         for i in range(20):
-            wd = random_date(90, 1)
+            wd = date.today() - timedelta(days=i)
             start_h = random.randint(8, 16)
             dur = random.choice([1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0])
             WorkRecord.objects.get_or_create(
-                title=f'工作记录{i + 1}: {random.choice(work_contents)}',
-                user=random.choice(self.USERS),
+                title=f'测试工作记录{i + 1:02d}: {work_contents[i % len(work_contents)]}',
+                user=self.USERS[i % len(self.USERS)],
                 work_date=wd,
                 defaults={
                     'content': f'详细工作内容记录{i + 1}...',
@@ -2095,8 +2388,8 @@ class Command(BaseCommand):
         rpt_types = ['daily', 'weekly', 'monthly', 'project', 'special']
         for i in range(15):
             rpt_type = random.choice(rpt_types)
-            rpt_date = random_date(90, 1)
-            rpt_user = random.choice(self.USERS)
+            rpt_date = date.today() - timedelta(days=i)
+            rpt_user = self.USERS[i % len(self.USERS)]
             WorkReport.objects.get_or_create(
                 title=f'{dict(WorkReport.REPORT_TYPES).get(rpt_type, "汇报")} - {rpt_date}',
                 user=rpt_user,
@@ -2115,7 +2408,12 @@ class Command(BaseCommand):
                 }
             )
             # 添加接收人
-            report = WorkReport.objects.last()
+            report = WorkReport.objects.filter(
+                title=f'{dict(WorkReport.REPORT_TYPES).get(rpt_type, "汇报")} - {rpt_date}',
+                user=rpt_user,
+                report_date=rpt_date,
+                report_type=rpt_type,
+            ).first()
             if report and report.is_submitted:
                 recipients = random.sample(self.USERS, min(3, len(self.USERS)))
                 report.recipient_users.add(*recipients)
@@ -2130,7 +2428,7 @@ class Command(BaseCommand):
         for i, title in enumerate(note_titles):
             PersonalNote.objects.get_or_create(
                 title=title,
-                user=random.choice(self.USERS),
+                user=self.USERS[i % len(self.USERS)],
                 defaults={
                     'content': f'{title}的详细内容...',
                     'category': random.choice(['work', 'study', 'meeting', 'idea', 'other']),
@@ -2149,11 +2447,11 @@ class Command(BaseCommand):
             '准备演示材料', '更新项目计划', '分析竞品功能',
         ]
         for i, title in enumerate(task_titles):
-            due = timezone.now() + timedelta(days=random.randint(-15, 30))
+            due = timezone.now() + timedelta(days=i - 7)
             status = 'completed' if due < timezone.now() else random.choice(['todo', 'in_progress', 'in_progress', 'in_progress', 'completed'])
             PersonalTask.objects.get_or_create(
                 title=title,
-                user=random.choice(self.USERS),
+                user=self.USERS[i % len(self.USERS)],
                 defaults={
                     'description': f'{title}的详细描述...',
                     'priority': random.choice([1, 2, 3, 3, 4]),
@@ -2179,10 +2477,10 @@ class Command(BaseCommand):
             ('马老师', '职业技术学院', '教授', '13500009999'),
             ('胡总', '建筑工程有限公司', '副总经理', '13700001110'),
         ]
-        for name, company, pos, phone in contact_data:
+        for contact_index, (name, company, pos, phone) in enumerate(contact_data):
             PersonalContact.objects.get_or_create(
                 name=name,
-                user=random.choice(self.USERS),
+                user=self.USERS[contact_index % len(self.USERS)],
                 defaults={
                     'company': company,
                     'position': pos,
@@ -2205,7 +2503,7 @@ class Command(BaseCommand):
         for i, title in enumerate(meeting_titles):
             MeetingMinutes.objects.get_or_create(
                 title=title,
-                user=random.choice(self.USERS),
+                user=self.USERS[i % len(self.USERS)],
                 defaults={
                     'meeting_type': random.choice(['regular', 'emergency', 'project', 'training']),
                     'meeting_date': timezone.now() - timedelta(days=random.randint(1, 90)),
@@ -2225,7 +2523,7 @@ class Command(BaseCommand):
 
     # ========== 15. 工作分类模块 ==========
     def create_work_module(self):
-        self.stdout.write('\n[15/19] 创建工作分类模块数据...')
+        self.stdout.write('\n[15/24] 创建工作分类模块数据...')
         from apps.work.models import WorkCate
 
         work_cates = [

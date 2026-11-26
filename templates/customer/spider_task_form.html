@@ -4,475 +4,190 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>添加爬虫任务</title>
+    <title>新建客户采集任务</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
     <style>
-        .form-container { width: 100%; height: 100%; margin: 0; background: #fff; padding: 25px; overflow-y: auto; scroll-behavior: smooth; }
-        .layui-form-item { margin-bottom: 20px; }
-        .industry-tag { display: inline-block; background: #e6e6e6; padding: 2px 8px; border-radius: 12px; margin-right: 5px; margin-bottom: 5px; font-size: 12px; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f4f6f8; color: #1f2937; }
+        .task-form-shell { width: min(760px, 100%); margin: 0 auto; padding: 28px 24px; }
+        .task-form-header { margin-bottom: 24px; }
+        .task-form-header h1 { margin: 0; font-size: 22px; font-weight: 600; }
+        .task-form { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 24px; }
+        .field-label { display: block; margin-bottom: 9px; font-weight: 600; }
+        .target-input { min-height: 132px; resize: vertical; line-height: 1.7; }
+        .quantity-row { display: grid; grid-template-columns: minmax(160px, 220px) 1fr; gap: 18px; align-items: end; }
+        .selector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .selector-panel { min-width: 0; border: 1px solid #e5e7eb; padding: 12px; }
+        .source-status { margin: 8px 0 0; color: #6b7280; font-size: 12px; }
+        .preview-panel { display: none; margin-top: 20px; border-top: 1px solid #e5e7eb; padding-top: 18px; }
+        .preview-panel.is-visible { display: block; }
+        .preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; }
+        .preview-item { min-width: 0; }
+        .preview-item dt { color: #6b7280; font-size: 12px; }
+        .preview-item dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+        .form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+        .field-errors { margin-top: 8px; color: #b91c1c; font-size: 13px; white-space: pre-line; }
+        @media (max-width: 640px) {
+            .task-form-shell { padding: 18px 12px; }
+            .task-form { padding: 18px 14px; }
+            .quantity-row, .preview-grid, .selector-grid { grid-template-columns: 1fr; }
+        }
     </style>
 </head>
 <body>
-    <div class="form-container">
-        <form class="layui-form" id="taskForm">
+    <main class="task-form-shell">
+        <header class="task-form-header"><h1>{% if legacy_task %}设置爬虫任务{% else %}新建客户采集任务{% endif %}</h1></header>
+        <form class="task-form layui-form" id="acquisition-form" method="post" data-entry-mode="{{ spider_entry_mode|default:'website' }}">
             {% csrf_token %}
-            <input type="hidden" name="id" value="{{ form.instance.id|default:'' }}">
-            <input type="hidden" name="status" value="{{ form.status.value|default:'2' }}">
-
             <div class="layui-form-item">
-                <label class="layui-form-label">任务名称</label>
-                <div class="layui-input-block">
-                    <input type="text" name="task_name" placeholder="请输入任务名称" class="layui-input" value="{{ form.task_name.value|default:'' }}">
-                </div>
+                <label class="field-label" for="id_target_description">目标客户</label>
+                <textarea
+                    id="id_target_description"
+                    name="target_description"
+                    class="layui-textarea target-input"
+                    maxlength="2000"
+                    required
+                    placeholder="例如：采集上海近三年有招标记录、员工50人以上的自动化设备企业"
+                >{{ legacy_task.spider_keywords|default:'' }}</textarea>
             </div>
-
+            {% if legacy_task %}
             <div class="layui-form-item">
-                <label class="layui-form-label">创建时间</label>
-                <div class="layui-input-block">
-                    <input type="text" name="create_time" value="{% now 'Y-m-d H:i:s' %}" disabled class="layui-input">
+                <label class="field-label">采集来源</label>
+                <div class="selector-grid">
+                    <label class="selector-panel"><input type="radio" name="entry_mode" value="website" {% if spider_entry_mode != 'keyword' %}checked{% endif %}> 官网 URL 采集</label>
+                    <label class="selector-panel"><input type="radio" name="entry_mode" value="keyword" {% if spider_entry_mode == 'keyword' %}checked{% endif %}> 企业关键词搜索</label>
+                </div>
+                <p class="source-status" id="keyword-source-status">{% if keyword_source_configured %}企业关键词数据源已配置{% else %}企业关键词数据源尚未配置，<a href="{% url 'system:service_config_list' %}">去配置数据源</a>{% endif %}</p>
+            </div>
+            <div class="selector-grid">
+                <div class="selector-panel"><label class="field-label" for="industry-limit">行业范围</label><input class="layui-input" id="industry-limit" name="industry_limit" value="{{ legacy_task.industry_limit|default:'' }}" aria-label="行业代码"></div>
+                <div class="selector-panel"><label class="field-label" for="province">地区范围</label><input class="layui-input" id="province" name="province" value="{{ legacy_task.province|default:'' }}" aria-label="地区代码"><input type="hidden" name="data_region" value="{{ legacy_task.data_region|default:'' }}"></div>
+            </div>
+            {% endif %}
+            <div class="quantity-row">
+                <div class="layui-form-item" style="margin-bottom: 0;">
+                    <label class="field-label" for="id_target_count">期望数量</label>
+                    <input
+                        id="id_target_count"
+                        name="target_count"
+                        type="number"
+                        min="1"
+                        max="1000"
+                        value="{{ legacy_task.target_count|default:100 }}"
+                        class="layui-input"
+                        required
+                    >
+                </div>
+                <div class="form-actions" style="margin-top: 0;">
+                    <button type="button" class="layui-btn layui-btn-primary" id="preview-button">
+                        <i class="layui-icon layui-icon-search"></i> 预览条件
+                    </button>
+                    <button type="submit" class="layui-btn" id="submit-button">
+                        <i class="layui-icon layui-icon-play"></i> 启动采集
+                    </button>
                 </div>
             </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">爬虫关键词</label>
-                <div class="layui-input-block">
-                    <input type="text" name="spider_keywords" placeholder="请输入爬虫关键词，多个关键词用逗号分隔" class="layui-input" value="{{ form.spider_keywords.value|default:'' }}">
-                </div>
-            </div>
-
-<div class="layui-form-item">
-                <label class="layui-form-label">行业限制</label>
-                <div class="layui-input-block">
-                    <!-- 树形选择器容器 -->
-                    <div id="industryTree" style="width: 300px; border: 1px solid #e6e6e6; border-radius: 4px;"></div>
-                    <!-- 隐藏字段存储选中值 -->
-                    <input type="hidden" name="industry_limit" id="industryValue">
-                    <!-- 选择结果显示区域 -->
-                    <div id="selectedIndustries" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
-                        <strong>已选择:</strong>
-                        <div id="selectedItems"></div>
-                    </div>
-                    <div id="industryDebug" style="margin-top:10px; padding:10px; background:#f5f5f5; display:none;">
-                        <h4>行业数据解析结果:</h4>
-                        <pre id="industryDataPre"></pre>
-                        <h4>生成的选项HTML:</h4>
-                        <pre id="optionsHtmlPre"></pre>
-                    </div>
-                </div>
-            </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">省份地区</label>
-                <div class="layui-input-block">
-                    <!-- 树形选择器容器 -->
-                    <div id="regionTree" style="width: 300px; border: 1px solid #e6e6e6; border-radius: 4px;"></div>
-                    <!-- 隐藏字段存储选中值 -->
-                    <input type="hidden" name="province" id="regionValue">
-<input type="hidden" name="data_region" id="dataRegionValue">
-                    <!-- 选择结果显示区域 -->
-                    <div id="selectedRegions" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
-                        <strong>已选择:</strong>
-                        <div id="selectedRegionItems"></div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">参保人数</label>
-                <div class="layui-input-block">
-                    <select name="insured_count">
-                        <option value="">请选择参保人数</option>
-                        <option value="不限" {% if form.insured_count.value == '不限' %}selected{% endif %}>不限</option>
-                        <option value="0" {% if form.insured_count.value == '0' %}selected{% endif %}>0</option>
-                        <option value="1-49" {% if form.insured_count.value == '1-49' %}selected{% endif %}>1-49</option>
-                        <option value="50-99" {% if form.insured_count.value == '50-99' %}selected{% endif %}>50-99</option>
-                        <option value="100-999" {% if form.insured_count.value == '100-999' %}selected{% endif %}>100-999</option>
-                        <option value="1000-4999" {% if form.insured_count.value == '1000-4999' %}selected{% endif %}>1000-4999</option>
-                        <option value="5000以上" {% if form.insured_count.value == '5000以上' %}selected{% endif %}>5000以上</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="layui-form-item">
-                <label class="layui-form-label">联系电话</label>
-                <div class="layui-input-block">
-                    <select name="contact_phone">
-                        <option value="">请选择联系电话类型</option>
-                        <option value="不限" {% if form.contact_phone.value == '不限' %}selected{% endif %}>不限</option>
-                        <option value="有有效手机号" {% if form.contact_phone.value == '有有效手机号' %}selected{% endif %}>有有效手机号</option>
-                        <option value="有固定电话" {% if form.contact_phone.value == '有固定电话' %}selected{% endif %}>有固定电话</option>
-                        <option value="有400/800电话" {% if form.contact_phone.value == '有400/800电话' %}selected{% endif %}>有400/800电话</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="layui-form-item" style="text-align: center; margin-top: 30px;">
-                <button class="layui-btn" lay-submit lay-filter="formSubmit"><i class="layui-icon">&#xe605;</i> 提交</button>
-                <button type="button" class="layui-btn layui-btn-primary" onclick="parent.layer.closeAll()"><i class="layui-icon">&#xe60a;</i> 取消</button>
-            </div>
+            <div class="field-errors" id="field-errors" role="alert"></div>
+            <section class="preview-panel" id="preview-panel" aria-live="polite">
+                <dl class="preview-grid">
+                    <div class="preview-item"><dt>地区</dt><dd id="preview-regions">-</dd></div>
+                    <div class="preview-item"><dt>行业</dt><dd id="preview-industries">-</dd></div>
+                    <div class="preview-item"><dt>员工下限</dt><dd id="preview-employees">-</dd></div>
+                    <div class="preview-item"><dt>业务信号</dt><dd id="preview-signals">-</dd></div>
+                    <div class="preview-item"><dt>联系方式</dt><dd id="preview-contacts">-</dd></div>
+                    <div class="preview-item"><dt>期望数量</dt><dd id="preview-count">-</dd></div>
+                </dl>
+            </section>
         </form>
-    </div>
-
+    </main>
     <script src="{% static 'layui/layui.js' %}"></script>
-    <script src="{% static 'js/common.js' %}"></script>
-<script>
-        // 获取CSRF token
-        var getCookie = (window.DTCallCommon && window.DTCallCommon.getCookie) || function(name) {
-            var cookieValue = null;
-            if (document.cookie && document.cookie !== '') {
-                var cookies = document.cookie.split(';');
-                for (var i = 0; i < cookies.length; i++) {
-                    var cookie = cookies[i].trim();
-                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                        break;
-                    }
-                }
+    <script>
+        layui.use(['layer'], function () {
+            const layer = layui.layer;
+            const form = document.getElementById('acquisition-form');
+            const previewPanel = document.getElementById('preview-panel');
+            const errors = document.getElementById('field-errors');
+            const previewUrl = '{% url "spider:task_preview" %}';
+            const legacyTaskId = '{{ legacy_task.pk|default:"" }}';
+            const createUrl = legacyTaskId ? '/customer/spider_task/' + legacyTaskId + '/edit/' : '{% url "spider:task_create" %}';
+            const listUrl = '{% url "customer:spider_task_list" %}';
+            layui.use(['form'], function () { layui.form.render(); });
+
+            function csrfToken() {
+                return form.querySelector('[name=csrfmiddlewaretoken]').value;
             }
-            return cookieValue;
-        };
 
-        var csrftoken = getCookie('csrftoken');
+            function formData() {
+                return new FormData(form);
+            }
 
-        // 检查layui是否加载
-        if (typeof layui !== 'undefined') {
-            layui.use(['form', 'layer', 'tree', 'jquery'], function() {
-                // 检查每个模块是否加载成功
-                var form = layui.form;
-                var layer = layui.layer;
-                var $ = layui.jquery;
-                var tree = layui.tree;
+            function showErrors(payload) {
+                const values = Object.values(payload.errors || {}).flat();
+                errors.textContent = values.join('\n') || payload.msg || '请求失败';
+            }
 
-                $.ajaxSetup({
-                    beforeSend: function(xhr, settings) {
-                        if (!/^(GET|HEAD|OPTIONS|TRACE)$/i.test(settings.type) && !this.crossDomain) {
-                            xhr.setRequestHeader('X-CSRFToken', csrftoken);
-                        }
-                    }
+            function renderPreview(data) {
+                const spec = data.spec || {};
+                const signals = (spec.signals || []).map(function (item) { return item.type; });
+                const contact = spec.contact_requirement || {};
+                document.getElementById('preview-regions').textContent = (spec.regions || []).join('、') || '不限';
+                document.getElementById('preview-industries').textContent = (spec.industry_terms || []).join('、') || '自动识别';
+                document.getElementById('preview-employees').textContent = spec.employee_min ? spec.employee_min + ' 人' : '不限';
+                document.getElementById('preview-signals').textContent = signals.join('、') || '无';
+                document.getElementById('preview-contacts').textContent = (contact.channels || []).join('、') || (contact.required ? '需要公开业务联系方式' : '不限');
+                document.getElementById('preview-count').textContent = data.target_count;
+                previewPanel.classList.add('is-visible');
+            }
+
+            async function post(url) {
+                errors.textContent = '';
+                const payloadData = formData();
+                if (legacyTaskId) {
+                    payloadData.set('task_name', document.getElementById('id_target_description').value.slice(0, 100));
+                    payloadData.set('spider_keywords', document.getElementById('id_target_description').value);
+                    payloadData.set('data_region', payloadData.get('data_region') || '');
+                    payloadData.set('insured_count', '');
+                    payloadData.set('contact_phone', '');
+                    payloadData.delete('target_description');
+                    payloadData.delete('target_count');
+                }
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: {'X-CSRFToken': csrfToken()},
+                    body: payloadData
                 });
-
-                // 初始化表单，添加安全检查
-                if (form && typeof form.render === 'function') {
-                    form.render('select'); // 显式渲染select元素
-                } else {
-                    console.warn('form模块未加载或render方法不存在');
+                const payload = await response.json();
+                if (!response.ok || payload.code !== 0) {
+                    showErrors(payload);
+                    throw new Error(payload.msg || '请求失败');
                 }
-
-            // 加载行业数据并渲染树形结构
-            function loadIndustryData() {
-                $.ajax({
-                    url: '{% static "json/industry_categories.json" %}',
-                    dataType: 'json',
-                    success: function(data) {
-
-                        // 转换数据格式为Layui Tree所需格式
-                        function convertToTreeFormat(data) {
-                            return data.map(function(item) {
-                                return {
-                                    title: item.name,
-                                    id: item.code,
-                                    children: item.children && item.children.length ? convertToTreeFormat(item.children) : []
-                                };
-                            });
-                        }
-
-                        // 渲染树形组件
-                        layui.tree.render({
-                            elem: '#industryTree',
-                            filter: 'industryTree', // 添加filter属性
-                            data: convertToTreeFormat(data), // 根节点作为第一级
-                            showLine: true,  // 显示连接线
-                            showCheckbox: true,  // 启用复选框，支持多选
-                            onlyIconControl: true, // 仅允许点击图标展开
-                            checkStrictly: true, // 取消父子关联选择
-                            oncheck: function(obj) {
-                                handleIndustryCheck(obj);
-                            }
-                        });
-                    },
-                    error: function(xhr, status, error) {
-                        console.error('加载行业数据失败:', error);
-                        layer.msg('行业数据加载失败，请刷新页面重试', {icon: 5});
-                    }
-                });
+                return payload;
             }
 
-            // 加载地区数据
-            function loadRegionData() {
-                var regionUrl = '{% static "json/全国省市区.json" %}';
-                $.ajax({
-                    url: regionUrl,
-                    dataType: 'json',
-                    success: function(data) {
-                        try {
-                            // 尝试解析数据，处理可能的编码问题
-                            var parsedData = typeof data === 'string' ? JSON.parse(data) : data;
-                            var treeData = convertRegionDataToTree(parsedData);
-                            layui.tree.render({
-                                elem: '#regionTree',
-                                filter: 'regionTree', // 添加filter属性
-                                data: treeData,
-                                showLine: true,
-                                showCheckbox: true,
-                                onlyIconControl: true,
-                                checkStrictly: true,
-                                oncheck: function(obj) {
-                                    handleRegionCheck(obj);
-                                }
-                            });
-                        } catch (parseError) {
-                            console.error('地区数据解析失败:', parseError);
-                            layer.msg('地区数据格式错误，请联系管理员', {icon: 5});
-                        }
-                    },
-                    error: function(xhr, status, error) {
-                        // 添加页面错误信息显示
-                        var errorDetails = '地区数据加载失败详情:\n状态码: ' + xhr.status + '\n错误信息: ' + error + '\n请求URL: ' + regionUrl;
-                        var regionErrorDiv = document.createElement('div');
-                        regionErrorDiv.style.color = 'red';
-                        regionErrorDiv.style.marginTop = '10px';
-                        regionErrorDiv.textContent = errorDetails;
-                        document.querySelector('#regionTree').parentNode.appendChild(regionErrorDiv);
-                    }
-                });
-            }
-
-            // 将地区数据转换为树形结构
-            function convertRegionDataToTree(regionData) {
-                var tree = [];
-                // 添加全国根节点
-                tree.push({
-                    id: '00',
-                    title: '全国',
-                    spread: true,
-                    children: []
-                });
-                
-                // 获取省份数据
-                var provinces = regionData['00'];
-                
-                // 遍历省份
-                for (var code in provinces) {
-                    if (provinces.hasOwnProperty(code)) {
-                        var provinceName = provinces[code];
-                        var provinceNode = {
-                            id: code,
-                            title: provinceName,
-                            spread: false,
-                            children: []
-                        };
-                        
-                        // 获取城市数据
-                        var cities = regionData[code];
-                        if (cities) {
-                            for (var cityCode in cities) {
-                                if (cities.hasOwnProperty(cityCode)) {
-                                    provinceNode.children.push({
-                                        id: cityCode,
-                                        title: cities[cityCode],
-                                        spread: false
-                                    });
-                                }
-                            }
-                        }
-                        
-                        tree[0].children.push(provinceNode);
-                    }
+            document.getElementById('preview-button').addEventListener('click', async function () {
+                try {
+                    const payload = await post(previewUrl);
+                    renderPreview(payload.data);
+                } catch (error) {
+                    layer.msg(error.message, {icon: 2});
                 }
-                
-                return tree;
-            }
-
-            // 处理地区选择逻辑
-            function handleRegionCheck(obj) {
-                var checkedData = layui.tree.getChecked('regionTree'); // 获取所有选中节点
-                
-                // 提取选中的ID和名称
-                var selectedIds = [];
-                var selectedNames = [];
-                
-                // 递归处理选中节点
-                function processCheckedNodes(nodes) {
-                    nodes.forEach(function(node) {
-                        // 如果是叶子节点（没有子节点），直接添加
-                        // 无论是否有子节点，只要选中就添加当前节点ID
-                        if (node.checked) {
-                            selectedIds.push(node.id);
-                            selectedNames.push(node.title);
-                        }
-                        // 递归处理子节点
-                        if (node.children && node.children.length > 0) {
-                            processCheckedNodes(node.children);
-                        }
-                    });
-                }
-                
-                processCheckedNodes(checkedData);
-                
-                // 去重处理
-                selectedIds = Array.from(new Set(selectedIds));
-                selectedNames = Array.from(new Set(selectedNames));
-                
-                // 设置隐藏字段值
-                var regionValue = selectedIds.join(',');
-                $('#regionValue').val(regionValue);
-                $('#dataRegionValue').val(selectedNames.join(','));
-                
-                // 显示选择结果
-                var selectedItems = $('#selectedRegionItems');
-                var selectedRegions = $('#selectedRegions');
-                
-                if (selectedNames.length > 0) {
-                    selectedItems.html(selectedNames.map(function(name) {
-                        return '<span class="industry-tag">' + name + '</span>';
-                    }).join(' '));
-                    selectedRegions.show();
-                } else {
-                    selectedItems.html('');
-                    selectedRegions.hide();
-                }
-            }
-
-            // 页面加载完成后加载数据
-            $(document).ready(function() {
-                loadIndustryData();
-                loadRegionData();
             });
 
-            // 处理行业选择逻辑
-            function handleIndustryCheck(obj) {
-                var checkedData = layui.tree.getChecked('industryTree'); // 获取所有选中节点
-                
-                // 提取选中的ID和名称
-                var selectedIds = [];
-                var selectedNames = [];
-                
-                // 递归处理选中节点
-                function processCheckedNodes(nodes) {
-                    nodes.forEach(function(node) {
-                        // 如果是叶子节点（没有子节点），直接添加
-                        // 无论是否有子节点，只要选中就添加当前节点ID
-                        if (node.checked) {
-                            selectedIds.push(node.id);
-                            selectedNames.push(node.title);
-                        }
-                        // 递归处理子节点
-                        if (node.children && node.children.length > 0) {
-                            processCheckedNodes(node.children);
-                        }
-                    });
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                const button = document.getElementById('submit-button');
+                button.disabled = true;
+                try {
+                    const payload = await post(createUrl);
+                    layer.msg(payload.msg, {icon: 1});
+                    window.location.assign(listUrl);
+                } catch (error) {
+                    layer.msg(error.message, {icon: 2});
+                } finally {
+                    button.disabled = false;
                 }
-                
-                processCheckedNodes(checkedData);
-                
-                // 去重处理
-                selectedIds = Array.from(new Set(selectedIds));
-                selectedNames = Array.from(new Set(selectedNames));
-                
-                // 设置隐藏字段值
-                var industryValue = selectedIds.join(',');
-                $('#industryValue').val(industryValue);
-                
-                // 显示选择结果
-                var selectedItems = $('#selectedItems');
-                var selectedIndustries = $('#selectedIndustries');
-                
-                if (selectedNames.length > 0) {
-                    selectedItems.html(selectedNames.map(function(name) {
-                        return '<span class="industry-tag">' + name + '</span>';
-                    }).join(' '));
-                    selectedIndustries.show();
-                } else {
-                    selectedItems.html('');
-                    selectedIndustries.hide();
-                }
-            }
-
-            form.on('submit(formSubmit)', function(data) {
-                // 显式获取隐藏字段值
-                var industryValue = $('#industryValue').val();
-                var regionValue = $('#regionValue').val();
-
-// 全面验证所有必填字段
-                // 仅验证模型中真正必填的字段
-                var requiredFields = [
-                    {name: 'task_name', label: '任务名称', value: data.field.task_name},
-                    {name: 'spider_keywords', label: '爬虫关键词', value: data.field.spider_keywords},
-                    {name: 'insured_count', label: '参保人数', value: data.field.insured_count},
-                    {name: 'contact_phone', label: '联系电话', value: data.field.contact_phone}
-                ];
-                var missingFields = requiredFields.filter(function(field) {
-                    return !field.value || field.value.trim() === '';
-                });
-                if (missingFields.length > 0) {
-                    var errorMsg = '以下必填项未填写：\n';
-                    missingFields.forEach(function(field) {
-                        errorMsg += '- ' + field.label + '\n';
-                    });
-                    layer.msg(errorMsg, {icon: 2, time: 5000});
-                    return false;
-                }
-                
-                // 构造提交数据
-                var postData = Object.assign({}, data.field, {
-                    industry_limit: industryValue,
-                    province: regionValue,
-                    data_region: $('#dataRegionValue').val()
-                });
-
-// 确保隐藏字段在表单数据中
-                // 行业和地区字段为非必填，移除强制验证
-
-$.ajax({
-                    url: '{{ request.path }}',
-                    type: 'post',
-                    data: postData,
-                    success: function(res) {
-                        if (res.code === 0) {
-                            parent.layer.msg(res.msg || '任务创建成功', {icon: 1});
-                            parent.layui.table.reload('spiderTaskTable');
-                            parent.layer.closeAll();
-                        } else {
-                            // 显示后端返回的具体错误信息
-                            var errorMsg = res.msg || res.message || '创建失败';
-                            if (res.errors) {
-                                // 如果有字段错误详情，拼接显示
-                                errorMsg += '\n';
-                                for (var field in res.errors) {
-                                    errorMsg += '- ' + res.errors[field] + '\n';
-                                }
-                            }
-                            layer.msg(errorMsg, {icon: 2, time: 5000});
-                        }
-                    },
-                    error: function(xhr, status, error) {
-                        console.error('表单提交失败:', error);
-                        console.error('响应状态:', xhr.status);
-                        console.error('响应文本:', xhr.responseText);
-                        
-                        // 显示HTTP错误详情
-                        var errorDetails = '服务器错误: ' + xhr.status + ' ' + xhr.statusText;
-                        try {
-                            var errorResponse = JSON.parse(xhr.responseText);
-                            if (errorResponse.msg) errorDetails += '\n' + errorResponse.msg;
-                            if (errorResponse.errors) {
-                                for (var field in errorResponse.errors) {
-                                    errorDetails += '\n- ' + errorResponse.errors[field];
-                                }
-                            }
-                        } catch (e) {
-                            errorDetails += '\n响应内容: ' + xhr.responseText;
-                        }
-                        layer.msg(errorDetails, {icon: 2, time: 15000});
-                        console.error('AJAX错误详情:', xhr);
-                    }
-                });
-                return false;
             });
         });
-    } else {
-        console.warn('layui框架未加载，部分功能可能无法使用');
-    }
     </script>
 </body>
 </html>

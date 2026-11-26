@@ -568,8 +568,6 @@ class DiskModuleAdapter(AIBaseModuleAdapter):
         return fields
 
     def _create_share(self, action, user, share_type):
-        from apps.disk.models import DiskShare
-
         item = self._get_share_item_for_action(action, user)
         share = DiskShare(
             share_type=share_type,
@@ -702,15 +700,11 @@ class DiskModuleAdapter(AIBaseModuleAdapter):
         return snapshot
 
     def _get_file_for_action(self, file_id, user, deleted=False):
-        from apps.disk.models import DiskFile
-
         lookup = {'id': file_id, 'owner': user}
         lookup['delete_time__isnull'] = not deleted
         return DiskFile.objects.get(**lookup)
 
     def _get_folder_for_action(self, folder_id, user, deleted=False):
-        from apps.disk.models import DiskFolder
-
         lookup = {'id': folder_id, 'owner': user}
         lookup['delete_time__isnull'] = not deleted
         return DiskFolder.objects.get(**lookup)
@@ -723,8 +717,6 @@ class DiskModuleAdapter(AIBaseModuleAdapter):
         return self._get_file_for_action(item_id, user, deleted=deleted)
 
     def _get_share_for_action(self, action, user):
-        from apps.disk.models import DiskShare
-
         return DiskShare.objects.get(id=action.object_ids[0], creator=user)
 
     def _get_permission_target_for_action(self, action, user, deleted=False):
@@ -761,8 +753,6 @@ class DiskModuleAdapter(AIBaseModuleAdapter):
         return []
 
     def _generate_share_code(self):
-        from apps.disk.models import DiskShare
-
         while True:
             code = hashlib.md5(os.urandom(16)).hexdigest()[:8].upper()
             if not DiskShare.objects.filter(share_code=code).exists():

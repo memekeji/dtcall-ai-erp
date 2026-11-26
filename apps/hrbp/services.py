@@ -6,7 +6,6 @@ import json
 import logging
 from datetime import datetime
 from django.utils import timezone
-from django.utils import timezone
 import requests
 from apps.ai.utils.ai_client import AIClient
 from apps.ai.models import AIModelConfig
@@ -247,7 +246,14 @@ class ResumeAnalysisService:
         submission.save(update_fields=['status'])
 
         service = cls()
-        full = _os.path.join(_settings.MEDIA_ROOT, submission.file_path)
+        media_root = _os.path.realpath(_settings.MEDIA_ROOT)
+        full = _os.path.realpath(_os.path.join(media_root, submission.file_path))
+        try:
+            within_media_root = _os.path.commonpath([full, media_root]) == media_root
+        except ValueError:
+            within_media_root = False
+        if not within_media_root:
+            raise ValueError('简历文件路径非法')
         text = service.extract_text_from_file(full, submission.file_type)
         analysis = service.analyze_resume(text, submission.position)
         extracted = analysis.get('extracted_info', {})
@@ -326,7 +332,7 @@ class RecruitmentPipelineService:
     @classmethod
     def advance_stage(cls, pipeline, operator=None, auto_advance=False):
         """推进到下一阶段，根据配置决定执行方式"""
-        from .models import PipelineStageLog
+        from .models import CandidatePipeline, PipelineStageLog
 
         current_idx = cls.STAGE_ORDER.index(pipeline.current_stage) if pipeline.current_stage in cls.STAGE_ORDER else -1
         if current_idx < 0 or current_idx >= len(cls.STAGE_ORDER) - 1:

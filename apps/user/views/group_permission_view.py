@@ -37,6 +37,8 @@ def _resolve_menu_permission_codename(menu):
 def _resolve_permission_id_by_codename(codename, permission_cache=None):
     if not codename:
         return None
+    if isinstance(codename, (list, tuple, set)):
+        return None
     if permission_cache is None:
         permission_cache = {}
     normalized_codename = (
@@ -412,6 +414,7 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
         '客户订单': 'customer_order',
         '跟进记录': 'follow_record',
         '拨号记录': 'call_record',
+        '客户字段管理': 'customer_field',
         '客户字段': 'customer_field',
         '客户来源': 'customer_source',
         '客户等级': 'customer_grade',
@@ -582,7 +585,8 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
     def _get_view_permission(self, menu, group_permission_ids):
         permission_codename = _resolve_menu_permission_codename(menu)
-        if not permission_codename:
+        if not permission_codename or isinstance(
+                permission_codename, (list, tuple, set)):
             return None
         normalized_codename = (
             permission_codename.split('.', 1)[1]
@@ -668,10 +672,19 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
                     return True
             return False
 
-        for module_key, module_config in PERMISSION_NODES.items():
-            module_name = module_config.get('name', module_key)
-            if find_and_collect(module_key, module_config, module_name):
-                break
+        if menu_code == 'customer_field_management':
+            customer_nodes = PERMISSION_NODES['customer']['children']
+            for field_node in (
+                    'customer_field', 'customer_source', 'customer_grade',
+                    'customer_intent', 'follow_field', 'order_field'):
+                field_config = customer_nodes[field_node]
+                collect_permissions_from_config(
+                    field_config, field_config['name'])
+        else:
+            for module_key, module_config in PERMISSION_NODES.items():
+                module_name = module_config.get('name', module_key)
+                if find_and_collect(module_key, module_config, module_name):
+                    break
 
         if not related_perms:
             all_perms = Permission.objects.all()

@@ -67,7 +67,7 @@ class JobPositionCreateView(CustomLoginRequiredMixin, CreateView):
         form.instance.publisher = self.request.user
         if form.instance.status == 'published':
             form.instance.published_at = timezone.now()
-        response = super().form_valid(form)
+        self.object = form.save()
         return JsonResponse({
             'success': True,
             'message': '岗位创建成功',
@@ -91,7 +91,7 @@ class JobPositionUpdateView(CustomLoginRequiredMixin, UpdateView):
     def form_valid(self, form):
         if form.instance.status == 'published' and not form.instance.published_at:
             form.instance.published_at = timezone.now()
-        response = super().form_valid(form)
+        self.object = form.save()
         return JsonResponse({
             'success': True,
             'message': '岗位更新成功'
@@ -239,6 +239,21 @@ class ResumeListView(CustomLoginRequiredMixin, ListView):
         return context
 
 
+class ResumeRetryView(CustomLoginRequiredMixin, View):
+    """重新分析失败的简历。"""
+
+    def post(self, request, pk):
+        submission = get_object_or_404(ResumeSubmission, pk=pk)
+        if submission.status not in ('failed', 'pending'):
+            return JsonResponse({'success': False, 'message': '当前状态无需重试'}, status=400)
+        try:
+            ResumeAnalysisService.complete_analysis(submission)
+        except Exception as exc:
+            logger.exception('重新分析简历失败: %s', exc)
+            return JsonResponse({'success': False, 'message': '重新分析失败，请查看服务日志'}, status=500)
+        return JsonResponse({'success': True, 'message': '重新分析完成'})
+
+
 class ResumeReportView(CustomLoginRequiredMixin, DetailView):
     """简历分析报告视图"""
     model = ResumeSubmission
@@ -357,26 +372,23 @@ class SendInterviewInvitationView(CustomLoginRequiredMixin, View):
         """发送通知"""
         try:
             resume = report.resume
-            
-            # TODO: 集成实际的通知服务（邮件、短信、SIP）
-            # 当前返回模拟成功，实际项目中需要对接相应服务
-            
             if invitation.notification_type == 'email':
-                # 发送邮件 - 需要配置邮件服务
-                if resume.candidate_email:
-                    logger.info(f"模拟发送邮件到: {resume.candidate_email}")
-                    return True
-            elif invitation.notification_type == 'sms':
-                # 发送短信 - 需要配置短信服务
-                if resume.candidate_phone:
-                    logger.info(f"模拟发送短信到: {resume.candidate_phone}")
-                    return True
-            elif invitation.notification_type == 'sip':
-                # SIP电话通知 - 需要配置SIP服务
-                if resume.candidate_phone:
-                    logger.info(f"模拟SIP呼叫: {resume.candidate_phone}")
-                    return True
-            
+                if not resume.candidate_email:
+                    logger.warning('面试邀请发送失败：候选人未填写邮箱')
+                    return False
+                from django.conf import settings
+                from django.core.mail import send_mail
+
+                return bool(send_mail(
+                    f'面试邀请 - {resume.position.title}',
+                    invitation.message_content,
+                    getattr(settings, 'DEFAULT_FROM_EMAIL', None),
+                    [resume.candidate_email],
+                    fail_silently=False,
+                ))
+
+            if invitation.notification_type in {'sms', 'sip'}:
+                logger.warning('面试邀请发送失败：当前未配置可用的%s网关', invitation.get_notification_type_display())
             return False
         except Exception as e:
             logger.error(f"通知发送失败: {str(e)}")
@@ -1090,10 +1102,8 @@ class QuestionBankGroupCreateView(CustomLoginRequiredMixin, View):
         if form.is_valid():
             group = form.save(commit=False)
             # Parse function_tags and tags from comma-separated strings
-            ftags = request.POST.get('function_tags', '')
-            group.function_tags = [t.strip() for t in ftags.split(',') if t.strip()]
-            gtags = request.POST.get('tags', '')
-            group.tags = [t.strip() for t in gtags.split(',') if t.strip()]
+            group.function_tags = form.cleaned_data.get('function_tags') or []
+            group.tags = form.cleaned_data.get('tags') or []
             group.creator = request.user
             group.save()
             form.save_m2m()
@@ -1118,10 +1128,8 @@ class QuestionBankGroupEditView(CustomLoginRequiredMixin, View):
         form = QuestionBankGroupForm(request.POST, instance=group)
         if form.is_valid():
             group = form.save(commit=False)
-            ftags = request.POST.get('function_tags', '')
-            group.function_tags = [t.strip() for t in ftags.split(',') if t.strip()]
-            gtags = request.POST.get('tags', '')
-            group.tags = [t.strip() for t in gtags.split(',') if t.strip()]
+            group.function_tags = form.cleaned_data.get('function_tags') or []
+            group.tags = form.cleaned_data.get('tags') or []
             group.save()
             return JsonResponse({'success': True, 'message': '题库分组更新成功'})
         return JsonResponse({'success': False, 'message': '表单验证失败', 'errors': form.errors}, status=400)
@@ -1271,8 +1279,7 @@ class QuestionBankAddQuestionView(CustomLoginRequiredMixin, View):
         form = ExamQuestionForm(request.POST)
         if form.is_valid():
             question = form.save(commit=False)
-            tags_str = request.POST.get('tags', '')
-            question.tags = [t.strip() for t in tags_str.split(',') if t.strip()]
+            question.tags = form.cleaned_data.get('tags') or []
             # 题库分组题目可以不关联具体考核
             question.bank_group = group
             question.save()

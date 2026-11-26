@@ -1,0 +1,46 @@
+{% extends 'home/iframe_base.html' %}
+{% load static %}
+{% block css %}<link rel="stylesheet" href="/static/css/crm-workspace.css">{% endblock %}
+{% block content %}
+<main class="campaign-page">
+    <header class="campaign-head">
+        <h1>营销活动</h1>
+        <a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'customer:crm_workbench' %}">销售工作台</a>
+    </header>
+    <div class="campaign-layout">
+        <section class="campaign-form">
+            <h2>新建活动</h2>
+            <form id="campaign-form">
+                <label for="campaign-name">名称</label><input id="campaign-name" class="layui-input" name="name" required>
+                <label for="campaign-channel">渠道</label><select id="campaign-channel" class="layui-select" name="channel">{% for value, label in channel_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+                <label for="campaign-status">状态</label><select id="campaign-status" class="layui-select" name="status">{% for value, label in status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+                <label for="campaign-objective">目标</label><input id="campaign-objective" class="layui-input" name="objective">
+                <label for="campaign-content">内容</label><textarea id="campaign-content" class="layui-textarea" name="content_template" required></textarea>
+                <button class="layui-btn layui-btn-sm" type="submit">创建活动</button>
+            </form>
+        </section>
+        <section class="campaign-table-wrap">
+            <table class="campaign-table">
+                <thead><tr><th>活动</th><th>渠道 / 状态</th><th>受众</th><th>负责人</th><th>操作</th></tr></thead>
+                <tbody>{% for row in campaign_rows %}<tr>
+                    <td><strong>{{ row.campaign.name }}</strong><div class="campaign-meta">{{ row.campaign.objective|default:"未填写目标" }}</div></td>
+                    <td>{{ row.campaign.get_channel_display }}<div class="campaign-meta">{{ row.campaign.get_status_display }}</div></td>
+                    <td>{{ row.member_count }} 人<div class="campaign-meta">抑制 {{ row.suppressed_count }} · 已排队 {{ row.queued_count }}</div></td>
+                    <td>{% if row.campaign.owner %}{{ row.campaign.owner.name|default:row.campaign.owner.username }}{% else %}未分配{% endif %}</td>
+                    <td><div class="campaign-actions"><button class="layui-btn layui-btn-primary layui-btn-xs campaign-audience" data-url="{% url 'customer:crm_campaign_build_audience' row.campaign.id %}" type="button">构建受众</button>{% if row.campaign.status == 'active' %}<button class="layui-btn layui-btn-xs campaign-queue" data-url="{% url 'customer:crm_campaign_queue_delivery' row.campaign.id %}" type="button">排队投递</button>{% endif %}</div></td>
+                </tr>{% empty %}<tr><td colspan="5">暂无营销活动</td></tr>{% endfor %}</tbody>
+            </table>
+        </section>
+    </div>
+</main>
+<script>
+(function () {
+    function cookie(name) { var value = '; ' + document.cookie; var parts = value.split('; ' + name + '='); return parts.length === 2 ? parts.pop().split(';').shift() : ''; }
+    function post(url, payload) { return fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': cookie('csrftoken') }, body: JSON.stringify(payload || {}) }).then(function (response) { return response.json().then(function (body) { return { ok: response.ok, body: body }; }); }); }
+    function run(url) { post(url).then(function (result) { if (result.ok) { window.location.reload(); } else { window.alert(result.body.message || '操作失败'); } }); }
+    document.getElementById('campaign-form').addEventListener('submit', function (event) { event.preventDefault(); var data = {}; new FormData(event.currentTarget).forEach(function (value, key) { data[key] = value; }); post('{% url "customer:crm_campaign_create" %}', data).then(function (result) { if (result.ok) { window.location.reload(); } else { window.alert(result.body.message || '创建失败'); } }); });
+    document.querySelectorAll('.campaign-audience').forEach(function (button) { button.addEventListener('click', function () { run(button.dataset.url); }); });
+    document.querySelectorAll('.campaign-queue').forEach(function (button) { button.addEventListener('click', function () { run(button.dataset.url); }); });
+}());
+</script>
+{% endblock %}

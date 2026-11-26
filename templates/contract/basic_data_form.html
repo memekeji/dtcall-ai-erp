@@ -1,0 +1,232 @@
+{% extends 'include/popup.html' %}
+
+{% block title %}{{ page_title }}{% endblock %}
+
+{% block head %}
+<style>
+    html, body {
+        background: #f5f7fa;
+    }
+
+    .basic-form-shell {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 24px;
+    }
+
+    .basic-form-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+        padding: 0 2px;
+    }
+
+    .basic-form-header h1 {
+        margin: 0;
+        color: #1f2937;
+        font-size: 20px;
+        font-weight: 600;
+    }
+
+    .basic-form-header p {
+        margin: 4px 0 0;
+        color: #667085;
+        font-size: 13px;
+    }
+
+    .basic-form {
+        padding: 24px 26px 8px;
+        background: #fff;
+        border: 1px solid #e5e6eb;
+        border-radius: 6px;
+        box-shadow: 0 4px 14px rgba(31, 35, 41, .05);
+    }
+
+    .basic-form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 24px;
+    }
+
+    .basic-form-item {
+        min-width: 0;
+        margin-bottom: 18px;
+    }
+
+    .basic-form-item.full-width {
+        grid-column: 1 / -1;
+    }
+
+    .basic-form-item .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        padding: 0 0 7px;
+        color: #4e5969;
+        text-align: left;
+        line-height: 20px;
+    }
+
+    .basic-form-item .layui-input-block {
+        min-height: 0;
+        margin-left: 0;
+    }
+
+    .basic-form-item .layui-input,
+    .basic-form-item .layui-select,
+    .basic-form-item .layui-textarea {
+        border-color: #c9cdd4;
+        border-radius: 4px;
+    }
+
+    .basic-form-item .layui-textarea {
+        min-height: 90px;
+        resize: vertical;
+    }
+
+    .basic-form-item .layui-form-mid {
+        display: block;
+        float: none;
+        min-height: 18px;
+        padding: 4px 0 0;
+        color: #f53f3f;
+        line-height: 18px;
+    }
+
+    .basic-form-item .layui-form-checkbox,
+    .basic-form-item .layui-form-switch {
+        margin-top: 0;
+    }
+
+    .basic-form-hint {
+        margin-top: 6px;
+        color: #667085;
+        font-size: 12px;
+        line-height: 18px;
+    }
+
+    .basic-form-errors {
+        grid-column: 1 / -1;
+        margin-bottom: 18px;
+        padding: 10px 12px;
+        color: #d03050;
+        background: #fff2f0;
+        border: 1px solid #ffccc7;
+        border-radius: 4px;
+    }
+
+    .basic-form-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        margin: 4px -2px 16px;
+        padding-top: 18px;
+        border-top: 1px solid #f0f1f3;
+    }
+
+    .basic-form-actions .layui-btn {
+        min-width: 92px;
+        border-radius: 4px;
+    }
+
+    @media (max-width: 680px) {
+        .basic-form-shell {
+            padding: 16px;
+        }
+
+        .basic-form {
+            padding: 18px 16px 4px;
+        }
+
+        .basic-form-grid {
+            display: block;
+        }
+
+        .basic-form-actions {
+            justify-content: stretch;
+        }
+
+        .basic-form-actions .layui-btn {
+            flex: 1;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="basic-form-shell">
+    <div class="basic-form-header">
+        <div>
+            <h1>{{ page_title }}</h1>
+            <p>{% block form_description %}请填写完整信息后保存，代码可按业务规则修改。{% endblock %}</p>
+        </div>
+    </div>
+
+    <form class="layui-form basic-form" method="post" {% block form_enctype %}{% endblock %}>
+        {% csrf_token %}
+        <div class="basic-form-grid">
+            {% if form.non_field_errors %}
+            <div class="basic-form-errors">
+                {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+            </div>
+            {% endif %}
+            {% block form_fields %}{% endblock %}
+        </div>
+        <div class="basic-form-actions">
+            <button type="button" class="layui-btn layui-btn-primary" onclick="closePopup()">取消</button>
+            <button type="submit" class="layui-btn layui-btn-normal" lay-submit lay-filter="basicDataSubmit">保存</button>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+layui.use(['form', 'layer'], function () {
+    var form = layui.form;
+    var layer = layui.layer;
+
+    form.render();
+
+    form.on('submit', function (data) {
+        var $form = $(data.form);
+        var $submit = $form.find('button[lay-submit]');
+        $submit.prop('disabled', true).addClass('layui-btn-disabled');
+
+        var hasFileInput = $form.find('input[type=file]').length > 0;
+        $.ajax({
+            url: '{{ request.path }}',
+            type: 'POST',
+            data: hasFileInput ? new FormData($form[0]) : data.field,
+            processData: !hasFileInput,
+            contentType: hasFileInput ? false : 'application/x-www-form-urlencoded; charset=UTF-8',
+            dataType: 'json',
+            headers: {
+                'X-CSRFToken': $form.find('input[name=csrfmiddlewaretoken]').val(),
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            success: function (res) {
+                if (res.code === 0) {
+                    layer.msg(res.msg || '保存成功', {icon: 1, time: 1200}, function () {
+                        if (window.parent && window.parent.layui && window.parent.layui.table) {
+                            window.parent.layui.table.reload('dataTable');
+                        }
+                        closePopup();
+                    });
+                    return;
+                }
+                layer.msg(res.msg || '表单验证失败', {icon: 2, time: 2200});
+                $submit.prop('disabled', false).removeClass('layui-btn-disabled');
+            },
+            error: function () {
+                layer.msg('网络错误，请稍后重试', {icon: 2, time: 2200});
+                $submit.prop('disabled', false).removeClass('layui-btn-disabled');
+            }
+        });
+        return false;
+    });
+});
+</script>
+{% endblock %}

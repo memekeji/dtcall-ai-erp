@@ -30,6 +30,7 @@ from apps.system.update_center_service import (  # noqa: F401
     perform_rollback,
     read_manifest,
     release_dir,
+    save_uploaded_package,
     save_update_state,
     sha256_of_file,
     stage_release_to_version_dir,

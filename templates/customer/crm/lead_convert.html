@@ -1,0 +1,75 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>转化线索</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #fff; color: #1f2937; }
+        .convert { max-width: 720px; margin: 0 auto; padding: 26px 22px; }
+        .convert h1 { margin: 0 0 18px; font-size: 20px; letter-spacing: 0; }
+        .summary { border-top: 1px solid #e5e7eb; border-bottom: 1px solid #e5e7eb; }
+        .summary-row { display: grid; grid-template-columns: 120px 1fr; gap: 14px; padding: 12px 0; border-bottom: 1px solid #eef0f3; }
+        .summary-row:last-child { border-bottom: 0; }
+        .summary-label { color: #6b7280; }
+        .summary-value { overflow-wrap: anywhere; }
+        .notice { margin-top: 18px; padding: 12px 14px; border-left: 3px solid #0f766e; background: #f0fdfa; color: #115e59; }
+        .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+        .actions .layui-btn { margin: 0; border-radius: 4px; }
+        @media (max-width: 768px) {
+            .convert { padding: 18px 14px; }
+            .summary-row { grid-template-columns: 88px 1fr; }
+            .actions { display: grid; grid-template-columns: 1fr 1fr; }
+            .actions .layui-btn { width: 100%; }
+        }
+    </style>
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="/static/css/crm-workspace.css">
+</head>
+<body>
+<main class="convert">
+    <h1>确认转化为客户</h1>
+    <div class="summary">
+        <div class="summary-row"><span class="summary-label">企业</span><span class="summary-value">{{ lead.company_name|default:'未填写' }}</span></div>
+        <div class="summary-row"><span class="summary-label">联系人</span><span class="summary-value">{{ lead.contact_name|default:'未填写' }}</span></div>
+        <div class="summary-row"><span class="summary-label">电话</span><span class="summary-value">{{ lead.phone|default:'未填写' }}</span></div>
+        <div class="summary-row"><span class="summary-label">邮箱</span><span class="summary-value">{{ lead.email|default:'未填写' }}</span></div>
+    </div>
+    <div class="notice">系统会匹配现有企业与联系人；无法唯一匹配时将停止转化并提示处理。</div>
+    <form method="post" id="convertForm">
+        {% csrf_token %}
+        <div class="actions">
+            <button class="layui-btn layui-btn-primary" type="button" id="cancelButton">取消</button>
+            <button class="layui-btn" type="submit"><i class="layui-icon layui-icon-transfer"></i> 确认转化</button>
+        </div>
+    </form>
+</main>
+<script src="{% static 'layui/layui.js' %}"></script>
+<script>
+layui.use(['layer'], function () {
+    const layer = layui.layer;
+    function closeWindow() {
+        const index = parent.layer ? parent.layer.getFrameIndex(window.name) : null;
+        if (index !== null && index !== undefined) parent.layer.close(index);
+    }
+    document.getElementById('cancelButton').addEventListener('click', closeWindow);
+    document.getElementById('convertForm').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const response = await fetch(window.location.href, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value}
+        });
+        const payload = await response.json();
+        if (!response.ok) return layer.alert(payload.message || '转化失败');
+        layer.msg(payload.message);
+        if (parent.layui && parent.layui.table) parent.layui.table.reload('leadTable');
+        window.setTimeout(closeWindow, 500);
+    });
+});
+</script>
+</body>
+</html>

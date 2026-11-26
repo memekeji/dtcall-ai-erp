@@ -1,288 +1,80 @@
-{% extends 'include/popup.html' %}
-{% load static %}
+{% extends 'contract/basic_data_form.html' %}
 
-{% block title %}{{ page_title }}{% endblock %}
+{% block form_description %}维护供应商档案，采购项目可直接关联已启用的供应商。{% endblock %}
+{% block form_enctype %}enctype="multipart/form-data"{% endblock %}
 
-{% block head %}
-<style>
-.layui-form {
-    max-width: 800px;
-    margin: 20px auto;
-    padding: 20px;
-    background: #fff;
-    border-radius: 5px;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-}
-
-.layui-form-item {
-    margin-bottom: 15px;
-}
-
-.layui-form-label {
-    width: 120px;
-    text-align: right;
-    padding-right: 15px;
-}
-
-.layui-input-block {
-    margin-left: 120px;
-}
-
-.form-buttons {
-    text-align: center;
-    margin-top: 30px;
-}
-
-.form-buttons .layui-btn {
-    margin: 0 10px;
-}
-</style>
-{% endblock %}
-
-{% block content %}
-<div class="layui-card">
-    <div class="layui-card-header">
-        <h2>{{ page_title }}</h2>
-    </div>
-    <div class="layui-card-body">
-        <form class="layui-form" method="post">
-            {% csrf_token %}
-            
-            {% if form.non_field_errors %}
-            <div class="layui-form-item">
-                <div class="layui-input-block">
-                    <div class="layui-elem-field layui-field-error">
-                        <div class="layui-field-box">
-                            {% for error in form.non_field_errors %}
-                            <p>{{ error }}</p>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </div>
-            </div>
-            {% endif %}
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.name.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.name }}
-                    {% if form.name.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.name.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.code.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.code }}
-                    {% if form.code.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.code.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.contact_person.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.contact_person }}
-                    {% if form.contact_person.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.contact_person.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.contact_phone.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.contact_phone }}
-                    {% if form.contact_phone.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.contact_phone.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.contact_email.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.contact_email }}
-                    {% if form.contact_email.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.contact_email.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.address.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.address }}
-                    {% if form.address.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.address.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.tax_number.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.tax_number }}
-                    {% if form.tax_number.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.tax_number.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.bank_account.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.bank_account }}
-                    {% if form.bank_account.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.bank_account.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.bank_name.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.bank_name }}
-                    {% if form.bank_name.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.bank_name.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.credit_level.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.credit_level }}
-                    {% if form.credit_level.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.credit_level.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.business_scope.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.business_scope }}
-                    {% if form.business_scope.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.business_scope.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.is_active.label }}</label>
-                <div class="layui-input-block">
-                    {{ form.is_active }}
-                    {% if form.is_active.errors %}
-                    <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.is_active.errors %}
-                        {{ error }}
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <div class="form-buttons">
-                <button type="submit" class="layui-btn layui-btn-normal">保存</button>
-                <button type="button" class="layui-btn layui-btn-primary" onclick="closePopup()">返回</button>
-            </div>
-        </form>
+{% block form_fields %}
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.name.label }}</label>
+    <div class="layui-input-block">{{ form.name }}{{ form.name.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.code.label }}</label>
+    <div class="layui-input-block">
+        {{ form.code }}
+        <div class="basic-form-hint">系统自动生成，可修改，必须保持唯一。</div>
+        {{ form.code.errors }}
     </div>
 </div>
-{% endblock %}
-
-{% block script %}
-<script>
-layui.use(['form', 'layer'], function(){
-    var form = layui.form;
-    var layer = layui.layer;
-    
-    // 表单验证
-    form.verify({
-        name: function(value){
-            if(value.length < 1){
-                return '请输入供应商名称';
-            }
-        }
-    });
-    
-    // 表单提交
-    form.on('submit', function(data){
-        $.ajax({
-            url: '{{ request.path }}',
-            type: 'POST',
-            data: data.field,
-            dataType: 'json',
-            headers: {
-                'X-CSRFToken': $('input[name=csrfmiddlewaretoken]').val(),
-                'X-Requested-With': 'XMLHttpRequest'
-            },
-            success: function(res) {
-                if(res.code == 0) {
-                    layer.msg(res.msg, {icon: 1, time: 1500}, function() {
-                        if (window.parent && window.parent.layui && window.parent.layui.table) {
-                            window.parent.layui.table.reload('dataTable');
-                        }
-                        closePopup();
-                    });
-                } else {
-                    layer.msg(res.msg, {icon: 2, time: 1500});
-                }
-            },
-            error: function() {
-                layer.msg('保存失败，请检查供应商信息后重试', {icon: 2, time: 1500});
-            }
-        });
-        return false;
-    });
-});
-</script>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.contact_person.label }}</label>
+    <div class="layui-input-block">{{ form.contact_person }}{{ form.contact_person.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.contact_phone.label }}</label>
+    <div class="layui-input-block">{{ form.contact_phone }}{{ form.contact_phone.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.contact_email.label }}</label>
+    <div class="layui-input-block">{{ form.contact_email }}{{ form.contact_email.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.credit_level.label }}</label>
+    <div class="layui-input-block">{{ form.credit_level }}{{ form.credit_level.errors }}</div>
+</div>
+<div class="basic-form-item full-width">
+    <label class="layui-form-label">{{ form.address.label }}</label>
+    <div class="layui-input-block">{{ form.address }}{{ form.address.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.tax_number.label }}</label>
+    <div class="layui-input-block">{{ form.tax_number }}{{ form.tax_number.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.bank_name.label }}</label>
+    <div class="layui-input-block">{{ form.bank_name }}{{ form.bank_name.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.bank_account.label }}</label>
+    <div class="layui-input-block">{{ form.bank_account }}{{ form.bank_account.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.license_file.label }}</label>
+    <div class="layui-input-block">
+        {% if object.license_file %}<a href="{% url 'contract:supplier_license' object.id %}">查看已上传营业执照</a>{% endif %}
+        {{ form.license_file }}
+        <div class="basic-form-hint">新建供应商必传，支持 PDF、JPG、PNG，最大 5MB。</div>
+        {{ form.license_file.errors }}
+    </div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.payment_method.label }}</label>
+    <div class="layui-input-block">{{ form.payment_method }}{{ form.payment_method.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.preferred_logistics.label }}</label>
+    <div class="layui-input-block">{{ form.preferred_logistics }}{{ form.preferred_logistics.errors }}</div>
+</div>
+<div class="basic-form-item full-width">
+    <label class="layui-form-label">{{ form.preferred_routes.label }}</label>
+    <div class="layui-input-block">{{ form.preferred_routes }}{{ form.preferred_routes.errors }}</div>
+</div>
+<div class="basic-form-item">
+    <label class="layui-form-label">{{ form.is_active.label }}</label>
+    <div class="layui-input-block">{{ form.is_active }}{{ form.is_active.errors }}</div>
+</div>
+<div class="basic-form-item full-width">
+    <label class="layui-form-label">{{ form.business_scope.label }}</label>
+    <div class="layui-input-block">{{ form.business_scope }}{{ form.business_scope.errors }}</div>
+</div>
 {% endblock %}

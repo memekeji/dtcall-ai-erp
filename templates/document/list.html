@@ -89,7 +89,10 @@
                             <a href="{% url 'system:admin_office:document_update' document.pk %}" class="layui-btn layui-btn-xs layui-btn-normal">编辑</a>
                         {% endif %}
                         {% if document.author == request.user %}
-                            <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteDocument({{ document.pk }})">删除</button>
+                            <form method="post" action="{% url 'system:admin_office:document_delete' document.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个公文吗？');">
+                                {% csrf_token %}
+                                <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                            </form>
                         {% endif %}
                     </td>
                 </tr>
@@ -124,13 +127,4 @@
     </div>
 </div>
 
-<script>
-function deleteDocument(id) {
-    layer.confirm('确定要删除这个公文吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        layer.msg('删除功能待实现');
-    });
-}
-</script>
 {% endblock %}

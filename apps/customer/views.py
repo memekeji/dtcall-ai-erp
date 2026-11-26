@@ -5,22 +5,30 @@ import os
 import time
 import uuid
 import ast
+import csv
+import io
 import operator
 import re
 import requests
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, date
+from urllib.parse import urlsplit, urlunsplit
 
 # Django核心导入
+from django.apps import apps as django_apps
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import models, transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, models, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Prefetch, Q, Count
 from django.http import JsonResponse, HttpResponseRedirect, HttpResponse
-from django.shortcuts import render, get_object_or_404
-from django.urls import reverse_lazy
+from django.shortcuts import render, get_object_or_404, redirect
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.http import require_POST
 from django.views.generic import (
     View, ListView, CreateView, DetailView, 
@@ -32,7 +40,10 @@ from apps.user.models import SystemLog, SystemConfiguration
 from apps.common.cache_service import SystemCache
 from apps.common.constants import CUSTOMER_INDUSTRY_CHOICES
 from apps.common.services import CommonService
+from apps.common.views_utils import get_pagination_params
 from apps.system.config_service import config_service
+from apps.crm.models import Quote, SalesActivity, SalesTask
+from apps.customer.access import visible_customer_queryset
 
 # 本地应用导入
 from .models import (
@@ -47,8 +58,16 @@ from apps.user.models.admin import Admin
 from .forms import CustomerForm, ContactFormSet, CustomerFieldForm, FollowFieldForm, OrderFieldForm
 from .forms import CustomerSourceForm, CustomerGradeForm, CustomerIntentForm
 from .serializers import CustomerFieldSerializer
+from .crm.permissions import (
+    customer_scope,
+    exact_legacy_share_ids,
+    get_scoped_customer,
+    opportunity_scope,
+)
+from .crm.services import opportunity_risk_signals
 
 logger = logging.getLogger(__name__)
+ORDER_REMINDER_CHANNELS = frozenset({'email', 'sms'})
 CUSTOMER_FORMULA_TOKEN_PATTERN = re.compile(r'\{([a-zA-Z0-9_]+)\}')
 CUSTOMER_LIST_COLUMN_CONFIG_KEY_TEMPLATE = 'customer_list_columns_user_{user_id}'
 CUSTOMER_SAFE_FORMULA_OPERATORS = {
@@ -61,6 +80,204 @@ CUSTOMER_SAFE_UNARY_OPERATORS = {
     ast.UAdd: lambda value: value,
     ast.USub: lambda value: -value,
 }
+CUSTOMER_INDUSTRY_KEYWORDS = (
+    (1, ("互联网", "软件", "信息技术", "数据服务", "云计算", "人工智能", "网络科技")),
+    (2, ("金融", "银行", "证券", "保险", "基金", "投资管理")),
+    (3, ("制造", "生产", "工业", "装备", "电子制造", "机械")),
+    (4, ("零售", "商贸", "销售", "电商", "电子商务")),
+    (5, ("医疗", "医药", "生物科技", "健康")),
+    (6, ("教育", "培训", "学校")),
+    (7, ("房地产", "物业", "置业")),
+    (8, ("物流", "运输", "供应链", "仓储")),
+    (9, ("餐饮", "食品服务")),
+    (10, ("旅游", "旅行", "酒店")),
+    (11, ("能源", "电力", "新能源", "石油", "煤炭")),
+    (12, ("农业", "林业", "畜牧", "渔业")),
+    (13, ("媒体", "传媒", "出版", "广告")),
+    (14, ("娱乐", "文化", "影视", "游戏")),
+    (15, ("体育", "健身")),
+    (16, ("汽车", "车辆")),
+    (17, ("建筑", "工程", "施工", "装饰")),
+    (18, ("法律", "律师")),
+    (19, ("咨询", "企业管理")),
+    (20, ("服务业", "商务服务", "居民服务")),
+)
+MUNICIPALITIES = ("北京市", "上海市", "天津市", "重庆市")
+
+
+def _normalize_public_website_url(value):
+    raw_url = str(value or '').strip()
+    if not raw_url or any(char.isspace() for char in raw_url):
+        return ''
+    if raw_url.startswith('//'):
+        raw_url = f'https:{raw_url}'
+    parsed = urlsplit(raw_url)
+    if not parsed.scheme:
+        raw_url = f'https://{raw_url}'
+        parsed = urlsplit(raw_url)
+    if parsed.scheme.casefold() not in {'http', 'https'}:
+        return ''
+    try:
+        hostname = parsed.hostname
+        parsed.port
+    except ValueError:
+        return ''
+    if (
+        not hostname
+        or '.' not in hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return ''
+    return urlunsplit((
+        parsed.scheme.casefold(),
+        parsed.netloc,
+        parsed.path or '/',
+        parsed.query,
+        '',
+    ))
+
+
+def _is_public_url(value):
+    return bool(_normalize_public_website_url(value))
+
+
+def _spider_keyword_source_configured():
+    from apps.spider.spiders.tianyancha_spider import TianyanchaSpider
+
+    return TianyanchaSpider().access_configured
+
+
+def _is_generated_spider_remark(value):
+    lines = str(value or '').lstrip().splitlines()
+    return bool(lines and lines[0].strip().startswith('来源任务:'))
+
+
+def _contact_from_candidate(candidate):
+    value = dict(candidate.value)
+    value['source_url'] = candidate.source_url
+    value['evidence_snippet'] = candidate.evidence_snippet
+    return value
+
+
+def _has_contact_channel(contact):
+    return bool((contact.get('phone') or '').strip() or (contact.get('email') or '').strip())
+
+
+def _infer_customer_region(address):
+    address = re.sub(r'\s+', '', str(address or ''))
+    if not address:
+        return '', '', ''
+
+    province_match = re.match(
+        r'^(北京市|上海市|天津市|重庆市|香港特别行政区|澳门特别行政区|'
+        r'.{2,8}?省|.{2,10}?自治区)',
+        address,
+    )
+    province = province_match.group(1) if province_match else ''
+    remainder = address[len(province):] if province else address
+
+    if province in MUNICIPALITIES:
+        city = province
+    else:
+        city_match = re.match(r'^(.{2,10}?(?:市|自治州|地区|盟))', remainder)
+        city = city_match.group(1) if city_match else ''
+        if city:
+            remainder = remainder[len(city):]
+
+    district_match = re.match(r'^(.{2,10}?(?:新区|区|县|旗|县级市))', remainder)
+    district = district_match.group(1) if district_match else ''
+    return province, city, district
+
+
+def _infer_customer_industry_id(industry_name, business_scope=''):
+    text = f'{industry_name or ""} {business_scope or ""}'
+    for industry_id, keywords in CUSTOMER_INDUSTRY_KEYWORDS:
+        if any(keyword in text for keyword in keywords):
+            return industry_id
+    return 0
+
+
+def _public_profile_customer_values(profile):
+    address = profile.get('operating_address') or profile.get('registered_address') or ''
+    province, city, district = _infer_customer_region(address)
+    return {
+        'address': address[:255],
+        'province': province,
+        'city': city,
+        'district': district,
+        'industry_id': _infer_customer_industry_id(
+            profile.get('industry_name'),
+            profile.get('business_scope'),
+        ),
+        'tax_address': (profile.get('registered_address') or '')[:255],
+        'tax_num': (profile.get('unified_credit_code') or '')[:50],
+        'content': profile.get('registration_status', ''),
+        'market': profile.get('business_scope', ''),
+    }
+
+
+def collect_public_website_customer(url, company_name=''):
+    from apps.spider.connectors.website import WebsiteConnector
+
+    connector = WebsiteConnector(max_pages=6, max_depth=1)
+    try:
+        discovered, _ = connector.discover(
+            {
+                'website_url': url,
+                'company_name': company_name,
+            }
+        )
+        contacts = []
+        profile = {}
+        records = {}
+        first_document = None
+        for candidate in discovered:
+            document = connector.fetch(candidate)
+            if first_document is None:
+                first_document = document
+            for field_name, value in connector.extract_enterprise_profile(document).items():
+                if value not in (None, ''):
+                    if field_name == 'extended_fields' and isinstance(value, dict):
+                        profile.setdefault(field_name, {}).update(value)
+                        continue
+                    profile.setdefault(field_name, value)
+            contacts.extend(
+                _contact_from_candidate(contact)
+                for contact in connector.extract(document)
+            )
+            for record_name, record_values in connector.extract_enterprise_records(document).items():
+                records.setdefault(record_name, []).extend(record_values)
+    finally:
+        connector.close()
+
+    contacts = list({(
+        contact.get('name', ''),
+        contact.get('position', ''),
+        contact.get('phone', ''),
+        contact.get('email', ''),
+    ): contact for contact in contacts}.values())
+    source_url = (
+        contacts[0].get('source_url')
+        if contacts
+        else (first_document.source_url if first_document else url)
+    )
+    inferred_name = ''
+    if first_document is not None:
+        inferred_name = str(first_document.metadata.get('site_identity', '')).strip()
+    if not inferred_name:
+        inferred_name = (urlsplit(url).hostname or url).strip()
+    source_urls = list(dict.fromkeys(candidate.source_url for candidate in discovered))
+    if source_urls:
+        profile['source_urls'] = source_urls
+    return {
+        'name': (company_name or profile.get('name') or inferred_name).strip(),
+        'source_url': source_url,
+        'contacts': contacts,
+        'profile': profile,
+        'records': records,
+        'evidence_count': len(discovered),
+    }
 
 
 def _sip_get(url, **kwargs):
@@ -243,10 +460,34 @@ def _get_customer_list_column_settings(user, custom_fields, is_superuser=False):
         try:
             parsed_value = json.loads(saved_value)
         except (TypeError, ValueError):
-            parsed_value = []
+            parsed_value = None
+
+        allowed_keys = {item['key'] for item in options}
+        known_keys = None
         if isinstance(parsed_value, list):
-            allowed_keys = {item['key'] for item in options}
             visible_keys = [key for key in parsed_value if key in allowed_keys]
+        elif isinstance(parsed_value, dict):
+            stored_visible_keys = parsed_value.get('visible_keys', [])
+            stored_known_keys = parsed_value.get('known_keys', [])
+            if isinstance(stored_visible_keys, list):
+                visible_keys = [key for key in stored_visible_keys if key in allowed_keys]
+            if isinstance(stored_known_keys, list):
+                known_keys = {key for key in stored_known_keys if isinstance(key, str)}
+
+        if known_keys is None:
+            # 旧配置只保存可见列，无法判断缺失的自定义列是否被用户主动隐藏。
+            # 将后来新增的列表字段默认补入，下一次保存后会升级为可区分隐藏状态的新格式。
+            newly_added_default_keys = [
+                item['key'] for item in options
+                if item.get('is_custom') and item.get('default') and item['key'] not in visible_keys
+            ]
+        else:
+            newly_added_default_keys = [
+                key for key in default_keys
+                if key not in known_keys and key not in visible_keys
+            ]
+
+        visible_keys.extend(newly_added_default_keys)
 
     locked_keys = [item['key'] for item in options if item.get('locked')]
     for key in locked_keys:
@@ -295,7 +536,10 @@ def save_customer_list_column_settings(request):
         SystemConfiguration.objects.update_or_create(
             key=_get_customer_list_column_config_key(request.user.id),
             defaults={
-                'value': json.dumps(normalized_keys, ensure_ascii=False),
+                'value': json.dumps({
+                    'visible_keys': normalized_keys,
+                    'known_keys': sorted(allowed_keys),
+                }, ensure_ascii=False),
                 'description': f'客户列表列显示配置(User:{request.user.id})',
                 'is_active': True,
             }
@@ -544,23 +788,10 @@ class CustomerListView(LoginRequiredMixin, ListView):
     
     def get_queryset(self):
         # 只返回未删除的客户记录，并预加载关联外键以解决 N+1 查询问题
-        queryset = super().get_queryset().select_related('customer_source')
-        queryset = queryset.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        return customer_scope(
+            self.request.user,
+            super().get_queryset().select_related('customer_source'),
         )
-        
-        return queryset
         
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -650,7 +881,7 @@ class CustomerListDataView(LoginRequiredMixin, View):
     def get(self, request):
         try:
             # 获取客户列表数据，并使用annotate添加实体关联计数
-            queryset = Customer.objects.filter(delete_time=0)
+            queryset = customer_scope(request.user)
             
             # 添加实体关联计数
             queryset = queryset.annotate(
@@ -664,21 +895,9 @@ class CustomerListDataView(LoginRequiredMixin, View):
                 invoice_count=Count('invoices', filter=models.Q(invoices__delete_time=0))
             )
             
-            # 添加数据权限过滤
-            user = self.request.user
-            
-            # 数据权限过滤：
-            # 1. 超级管理员：可以查看所有客户，但不包括已移入公海的客户（belong_uid=0）
-            # 2. 普通用户：只能查看自己的客户及共享给自己的客户
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员：排除已移入公海的客户
-                queryset = queryset.filter(belong_uid__gt=0)
-            else:
-                # 普通用户：只能查看自己的客户及共享给自己的客户
-                queryset = queryset.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                )
+            # Customer visibility is shared with details, APIs, AI and actions.
+            # Keep the historical list behavior of hiding public-pool records.
+            queryset = queryset.filter(belong_uid__gt=0)
             
             # 获取视图类型（列表视图或卡片视图）
             view_type = request.GET.get('view_type', 'list')  # 默认为列表视图
@@ -749,7 +968,11 @@ class CustomerListDataView(LoginRequiredMixin, View):
             
             # 添加预取操作
             queryset = queryset.prefetch_related(
-                'contacts',
+                Prefetch(
+                    'contacts',
+                    queryset=Contact.objects.order_by('-is_primary', 'id'),
+                    to_attr='list_contacts',
+                ),
                 Prefetch('custom_fields',
                     queryset=CustomerCustomFieldValue.objects.select_related('field'),
                     to_attr='custom_field_values'
@@ -761,7 +984,7 @@ class CustomerListDataView(LoginRequiredMixin, View):
             )
 
             # 处理分页
-            page = int(request.GET.get('page', 1))
+            page, _ = get_pagination_params(request)
             limit = CommonService.get_page_size(request, 20)
             start = (page - 1) * limit
             end = start + limit
@@ -786,16 +1009,19 @@ class CustomerListDataView(LoginRequiredMixin, View):
                 SystemCache.set_dict('customer_intents', intents_map)
             
             # 构建用户ID到姓名的映射
-            user_ids = list(queryset.values_list('belong_uid', flat=True).distinct())
+            paginated_queryset = list(paginated_queryset)
+            user_ids = {
+                item.belong_uid for item in paginated_queryset
+                if item.belong_uid and item.belong_uid > 0
+            }
             users_map = {u.id: u.name for u in Admin.objects.filter(id__in=user_ids)}
             
             # 格式化数据
             items = []
             for item in paginated_queryset:
                 # 获取主要联系人信息
-                primary_contact = item.contacts.filter(is_primary=True).first()
-                if not primary_contact:
-                    primary_contact = item.contacts.first()
+                contacts = getattr(item, 'list_contacts', [])
+                primary_contact = contacts[0] if contacts else None
                 
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 phone = primary_contact.phone if primary_contact else ''
@@ -904,7 +1130,14 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
             # 设置归属时间为当前时间
             form.instance.belong_time = int(timezone.now().timestamp())
             
-            self.object = form.save()
+            try:
+                with transaction.atomic():
+                    self.object = form.save()
+            except IntegrityError:
+                if Customer.objects.filter(name=form.cleaned_data.get('name')).exists():
+                    form.add_error('name', '客户名称已存在')
+                    return self.form_invalid(form)
+                raise
             
             # 处理主要联系人的单选逻辑
             primary_contact_value = self.request.POST.get('primary_contact')
@@ -964,9 +1197,16 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
                 action='创建客户',
                 content=f'成功创建客户: {self.object.name}',
                 ip_address=self.request.META.get('REMOTE_ADDR'),
-                user_agent=self.request.META.get('HTTP_USER_AGENT')
+                user_agent=self.request.META.get('HTTP_USER_AGENT', '')
             )
         
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 0,
+                'msg': '客户添加成功',
+                'data': {'customer_id': self.object.id},
+            })
+
         messages.success(self.request, '客户添加成功！')
         # 直接使用reverse生成URL进行重定向，确保重定向正确执行
         from django.urls import reverse
@@ -1049,6 +1289,12 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
                 logger.error(f"创建项目记录失败: {e}")
     
     def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 1,
+                'msg': '表单验证失败，请检查输入信息',
+                'errors': form.errors.get_json_data(),
+            }, status=400)
         messages.error(self.request, '表单验证失败，请检查输入信息')
         return super().form_invalid(form)
     
@@ -1076,22 +1322,14 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
     success_url = reverse_lazy('customer:customer_list')
     
     def get_queryset(self):
-        queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        queryset = customer_scope(self.request.user).select_related(
+            'enterprise_profile'
         )
-        
-        return queryset
+        return visible_customer_queryset(
+            self.request.user,
+            queryset,
+            require_detail_permission=True,
+        )
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1120,7 +1358,14 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
         contact_formset = context['contact_formset']
         
         with transaction.atomic():
-            self.object = form.save()
+            try:
+                with transaction.atomic():
+                    self.object = form.save()
+            except IntegrityError:
+                if Customer.objects.filter(name=form.cleaned_data.get('name')).exclude(pk=self.object.pk).exists():
+                    form.add_error('name', '客户名称已存在')
+                    return self.form_invalid(form)
+                raise
             
             # 处理主要联系人的单选逻辑
             primary_contact_value = self.request.POST.get('primary_contact')
@@ -1168,15 +1413,28 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
                 action='更新客户',
                 content=f'成功更新客户: {self.object.name}',
                 ip_address=self.request.META.get('REMOTE_ADDR'),
-                user_agent=self.request.META.get('HTTP_USER_AGENT')
+                user_agent=self.request.META.get('HTTP_USER_AGENT', '')
             )
         
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 0,
+                'msg': '客户信息更新成功',
+                'data': {'customer_id': self.object.id},
+            })
+
         messages.success(self.request, '客户信息更新成功！')
         # 直接使用reverse生成URL进行重定向，确保重定向正确执行
         from django.urls import reverse
         return HttpResponseRedirect(reverse('customer:customer_list'))
     
     def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'code': 1,
+                'msg': '表单验证失败，请检查输入信息',
+                'errors': form.errors.get_json_data(),
+            }, status=400)
         messages.error(self.request, '表单验证失败，请检查输入信息')
         return super().form_invalid(form)
     
@@ -1203,23 +1461,20 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
     redirect_field_name = 'next'
     
     def get_queryset(self):
-        # 基础过滤：只返回未删除的客户
         queryset = Customer.objects.filter(delete_time=0)
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
+        private_customers = customer_scope(self.request.user, queryset)
+        public_customers = visible_customer_queryset(
+            self.request.user,
+            queryset.filter(belong_uid=0, discard_time=0),
+            require_detail_permission=True,
+        ).distinct()
+        # Keep the visibility scopes as subqueries. Combining the QuerySets
+        # directly fails when one scope is distinct (team joins) and the other
+        # is not, which is valid for administrators and raises in Django.
+        return queryset.filter(
+            Q(pk__in=private_customers.values('pk'))
+            | Q(pk__in=public_customers.values('pk'))
         )
-        
-        return queryset
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1262,6 +1517,92 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         context['customer_grade'] = customer_grade
         context['customer_industry'] = CUSTOMER_INDUSTRY_CHOICES.get(self.object.industry_id, '未设置')
         context['customer_intent'] = customer_intent
+        context['enterprise_profile'] = getattr(self.object, 'enterprise_profile', None)
+        if context['enterprise_profile']:
+            from apps.spider.models import (
+                EnterpriseAppStoreListing,
+                EnterpriseAnnualReport,
+                EnterpriseCertificate,
+                EnterpriseDigitalProduct,
+                EnterpriseFinancing,
+                EnterpriseFiling,
+                EnterpriseIPAsset,
+                EnterpriseJobPosting,
+                EnterpriseKeyPerson,
+                EnterpriseNews,
+                EnterprisePatent,
+                EnterprisePublicRecord,
+                EnterpriseShareholder,
+                EnterpriseSoftwareCopyright,
+                EnterpriseTender,
+                EnterpriseTrademark,
+                EnterpriseLegalRisk,
+                EnterprisePublicChannel,
+                EnterpriseRelationship,
+                EnterpriseWebAsset,
+                EnterpriseWebsiteResolution,
+            )
+            profile = context['enterprise_profile']
+            context['enterprise_evidence'] = profile.field_evidence.select_related(
+                'document',
+            ).order_by('-is_current', '-observed_at', 'id')[:100]
+            filings = EnterpriseFiling.objects.filter(profile=profile).prefetch_related(
+                'extra_field_rows',
+            )
+            context['enterprise_records'] = {
+                'shareholders': EnterpriseShareholder.objects.filter(profile=profile),
+                'key_persons': EnterpriseKeyPerson.objects.filter(profile=profile),
+                'job_postings': EnterpriseJobPosting.objects.filter(profile=profile),
+                'tenders': EnterpriseTender.objects.filter(profile=profile),
+                'news': EnterpriseNews.objects.filter(profile=profile),
+                'public_records': EnterprisePublicRecord.objects.filter(
+                    profile=profile,
+                ).order_by('-record_date', 'category', 'id'),
+                'ip_assets': EnterpriseIPAsset.objects.filter(profile=profile),
+                'filings': filings,
+                'current_filings': filings.filter(is_current=True).order_by(
+                    '-review_date', 'domain', 'id',
+                ),
+                'historical_filings': filings.filter(is_current=False).order_by(
+                    '-change_date', '-expiry_date', 'domain', 'id',
+                ),
+                'website_resolutions': EnterpriseWebsiteResolution.objects.filter(
+                    profile=profile,
+                ).order_by('-is_current', '-resolved_at', 'domain', 'ip_address'),
+                'software_copyrights': EnterpriseSoftwareCopyright.objects.filter(
+                    profile=profile,
+                ).order_by('-approval_date', 'name', 'id'),
+                'patents': EnterprisePatent.objects.filter(profile=profile).order_by(
+                    '-application_date', 'name', 'id',
+                ),
+                'trademarks': EnterpriseTrademark.objects.filter(profile=profile).order_by(
+                    '-application_date', 'name', 'id',
+                ),
+                'app_store_listings': EnterpriseAppStoreListing.objects.filter(
+                    profile=profile,
+                ).order_by('platform', 'marketplace', 'name', 'id'),
+                'relationships': EnterpriseRelationship.objects.filter(
+                    profile=profile,
+                ).order_by('relationship_type', 'name', 'id'),
+                'annual_reports': EnterpriseAnnualReport.objects.filter(
+                    profile=profile,
+                ).order_by('-report_year', 'id'),
+                'legal_risks': EnterpriseLegalRisk.objects.filter(
+                    profile=profile,
+                ).order_by('-decision_date', '-filing_date', 'risk_type', 'id'),
+                'web_assets': EnterpriseWebAsset.objects.filter(
+                    profile=profile,
+                ).order_by('asset_type', 'domain', 'name', 'id'),
+                'public_channels': EnterprisePublicChannel.objects.filter(
+                    profile=profile,
+                ).order_by('channel_type', 'platform', 'name', 'id'),
+                'financings': EnterpriseFinancing.objects.filter(profile=profile),
+                'certificates': EnterpriseCertificate.objects.filter(profile=profile),
+                'digital_products': EnterpriseDigitalProduct.objects.filter(profile=profile),
+            }
+        else:
+            context['enterprise_records'] = {}
+            context['enterprise_evidence'] = []
         context['contacts'] = self.object.contacts.all()
         context['follow_records'] = self.object.follow_records.all()[:10]  # 最近10条跟进记录
         context['orders'] = self.object.orders.filter(delete_time=0)[:5]  # 最近5个订单
@@ -1423,6 +1764,47 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
             context['projects'] = Project.objects.filter(customer_id=self.object.id, delete_time__isnull=True)[:5]  # 最近5个项目
         except:
             context['projects'] = []
+
+        crm_opportunities = list(
+            opportunity_scope(self.request.user).filter(customer_id=self.object.id).select_related(
+                'pipeline', 'stage', 'owner', 'primary_contact'
+            )
+        )
+        crm_activities = list(
+            SalesActivity.active.filter(customer_id=self.object.id).select_related(
+                'opportunity', 'owner'
+            )[:50]
+        )
+        crm_tasks = list(
+            SalesTask.active.filter(customer_id=self.object.id).select_related(
+                'opportunity', 'owner'
+            )[:50]
+        )
+        risk_rows = []
+        for opportunity in crm_opportunities:
+            signals = opportunity_risk_signals(opportunity)
+            if signals:
+                risk_rows.append({'opportunity': opportunity, 'signals': signals})
+        context['crm_360'] = {
+            'opportunities': crm_opportunities,
+            'quotes': list(Quote.active.filter(customer_id=self.object.id).select_related('opportunity')[:20]),
+            'activities': crm_activities,
+            'tasks': crm_tasks,
+            'risks': risk_rows,
+            'renewals': self.object.contracts.filter(
+                delete_time=0,
+                end_date__isnull=False,
+                end_date__lte=date.today() + timedelta(days=90),
+            ).exclude(status__in=('terminated', 'completed')).order_by('end_date')[:20],
+            'revenue': {
+                'order_amount': self.object.orders.filter(delete_time=0).aggregate(
+                    total=models.Sum('amount')
+                )['total'] or Decimal('0.00'),
+                'contract_amount': self.object.contracts.filter(delete_time=0).aggregate(
+                    total=models.Sum('amount')
+                )['total'] or Decimal('0.00'),
+            },
+        }
         
         return context
 
@@ -1430,10 +1812,11 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
 class CustomerDetailApiView(LoginRequiredMixin, View):
     login_url = '/user/login/'
     redirect_field_name = 'next'
+    permission_required = 'customer.view_customer'
     
     def get(self, request, pk):
         try:
-            customer = get_object_or_404(Customer, id=pk, delete_time=0)
+            customer = get_scoped_customer(request.user, id=pk)
             
             # 获取主要联系人信息
             primary_contact = customer.contacts.filter(is_primary=True).first()
@@ -1444,7 +1827,7 @@ class CustomerDetailApiView(LoginRequiredMixin, View):
                 'id': customer.id,
                 'name': customer.name,
                 'contact_person': contact_person,
-                'phone': contact_phone or customer.phone or '',
+                'phone': contact_phone or customer.tax_mobile or '',
                 'address': customer.address or '',
             }
             
@@ -1460,24 +1843,7 @@ class CustomerDeleteView(LoginRequiredMixin, View):
     
     def post(self, request, pk):
         try:
-            customer = Customer.objects.get(id=pk, delete_time=0)
-            
-            # 检查当前用户是否有删除权限
-            # 1. 超级管理员可以删除任何客户
-            # 2. 客户归属人可以删除自己的客户
-            # 3. 共享用户可以删除共享给自己的客户
-            if not (hasattr(request.user, 'is_superuser') and request.user.is_superuser):
-                # 检查是否是归属人
-                is_owner = customer.belong_uid == request.user.id
-                
-                # 检查是否是共享用户
-                is_shared = False
-                if customer.share_ids:
-                    shared_ids = customer.share_ids.split(',')
-                    is_shared = str(request.user.id) in shared_ids
-                
-                if not (is_owner or is_shared):
-                    return JsonResponse({'status': 'error', 'msg': '您没有权限删除此客户'}, status=403)
+            customer = get_scoped_customer(request.user, id=pk)
             
             # 保存客户名称用于日志记录
             customer_name = customer.name
@@ -1522,18 +1888,13 @@ class CustomerBatchDeleteView(LoginRequiredMixin, View):
             if not ids:
                 return JsonResponse({'status': 'error', 'message': '未提供客户ID列表'}, status=400)
 
-            # 获取当前用户可操作的客户
-            if hasattr(request.user, 'is_superuser') and request.user.is_superuser:
-                # 超级管理员可以操作所有客户
-                customers = Customer.objects.filter(id__in=ids, delete_time=0)
-            else:
-                # 普通用户只能操作自己的客户或共享给自己的客户
-                customers = Customer.objects.filter(
-                    Q(id__in=ids) &
-                    Q(delete_time=0) &
-                    (Q(belong_uid=request.user.id) | 
-                     Q(share_ids__contains=str(request.user.id)))
-                )
+            requested_ids = {int(value) for value in ids if str(value).isdigit()}
+            if not requested_ids:
+                return JsonResponse({'status': 'error', 'message': '客户ID格式无效'}, status=400)
+
+            customers = customer_scope(request.user).filter(id__in=requested_ids)
+            if customers.count() != len(requested_ids):
+                return JsonResponse({'status': 'error', 'message': '客户不存在或无权操作'}, status=404)
 
             # 批量将客户移入公海：
             # 1. 清除归属人ID
@@ -1606,8 +1967,25 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
+            from apps.customer.access import count_unique_public_contacts
+            from apps.spider.models import (
+                EnterpriseContact,
+                EnterpriseProfile,
+                EnterpriseTender,
+            )
+
             # 公海客户：没有归属人且未废弃的客户
-            queryset = Customer.objects.filter(delete_time=0, belong_uid=0, discard_time=0)
+            queryset = Customer.objects.filter(
+                delete_time=0,
+                belong_uid=0,
+                discard_time=0,
+            ).select_related('customer_source', 'enterprise_profile').prefetch_related(
+                Prefetch(
+                    'contacts',
+                    queryset=Contact.objects.order_by('-is_primary', 'id'),
+                    to_attr='public_list_contacts',
+                )
+            )
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -1615,7 +1993,7 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                 queryset = queryset.filter(name__icontains=search)
             
             # 分页
-            page = int(request.GET.get('page', 1))
+            page, _ = get_pagination_params(request)
             limit = CommonService.get_page_size(request, 20)
             start = (page - 1) * limit
             end = start + limit
@@ -1623,26 +2001,62 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
             total_count = queryset.count()
             paginated_queryset = queryset[start:end]
             
+            paginated_queryset = list(paginated_queryset)
+            grade_ids = {
+                customer.grade_id for customer in paginated_queryset
+                if customer.grade_id > 0
+            }
+            grades_map = {
+                grade.id: grade.title
+                for grade in CustomerGrade.objects.filter(id__in=grade_ids)
+            }
+            customer_ids = [customer.id for customer in paginated_queryset]
+            profiles = {
+                profile.customer_id: profile
+                for profile in EnterpriseProfile.objects.filter(
+                    customer_id__in=customer_ids
+                )
+            }
+            profile_ids = [profile.id for profile in profiles.values()]
+            contact_rows = {}
+            for profile_id, phone, email, name, position in (
+                EnterpriseContact.objects.filter(
+                    profile_id__in=profile_ids,
+                    verification_status=EnterpriseContact.VerificationStatus.VERIFIED,
+                ).values_list("profile_id", "phone", "email", "name", "position")
+            ):
+                contact_rows.setdefault(profile_id, []).append(
+                    (phone, email, name, position)
+                )
+            signal_keys = {}
+            for profile_id, project, tender_date, purchaser, bidder in (
+                EnterpriseTender.objects.filter(profile_id__in=profile_ids)
+                .values_list(
+                    "profile_id", "project_name", "tender_date", "purchaser",
+                    "winning_bidder",
+                )
+            ):
+                signal_keys.setdefault(profile_id, set()).add(
+                    (project, tender_date, purchaser, bidder)
+                )
             data = []
             for customer in paginated_queryset:
                 # 获取客户等级名称
-                grade_name = ''
-                if customer.grade_id > 0:
-                    try:
-                        from apps.customer.models import CustomerGrade
-                        grade = CustomerGrade.objects.filter(id=customer.grade_id).first()
-                        grade_name = grade.title if grade else ''
-                    except:
-                        pass
+                grade_name = grades_map.get(customer.grade_id, '')
                 
                 # 获取客户来源名称
                 source_name = customer.customer_source.title if customer.customer_source else ''
                 
                 # 获取主要联系人
-                from apps.customer.models import Contact
-                primary_contact = Contact.objects.filter(customer=customer, is_primary=True).first()
+                contacts = getattr(customer, 'public_list_contacts', [])
+                primary_contact = contacts[0] if contacts else None
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 contact_phone = primary_contact.phone if primary_contact else ''
+                profile = profiles.get(customer.id)
+                dossier_url = (
+                    reverse("spider:enterprise_dossier", args=[customer.id])
+                    if profile else ""
+                )
                 
                 data.append({
                     'id': customer.id,
@@ -1657,6 +2071,18 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
                     'content': customer.content[:50] + '...' if customer.content and len(customer.content) > 50 else customer.content,
                     'contact_name': contact_name,
                     'contact_phone': contact_phone,
+                    'dossier_completeness': float(profile.completeness) if profile else 0,
+                    'dossier_confidence': float(profile.confidence) if profile else 0,
+                    'verified_contact_count': (
+                        count_unique_public_contacts(contact_rows.get(profile.id, []))
+                        if profile else 0
+                    ),
+                    'business_signal_count': len(signal_keys.get(profile.id, ())) if profile else 0,
+                    'enterprise_dossier_url': dossier_url,
+                    'dossier_last_refreshed_at': (
+                        profile.updated_at.strftime('%Y-%m-%d %H:%M:%S')
+                        if profile else ''
+                    ),
                     'market': customer.market[:50] + '...' if customer.market and len(customer.market) > 50 else customer.market,
                     'remark': customer.remark[:50] + '...' if customer.remark and len(customer.remark) > 50 else customer.remark,
                     'create_time': customer.create_time.strftime('%Y-%m-%d %H:%M:%S') if customer.create_time else '',
@@ -1673,6 +2099,30 @@ class PublicCustomerListDataView(LoginRequiredMixin, View):
             return JsonResponse({'code': 1, 'msg': f'获取失败: {str(e)}'})
 
 # 爬虫任务管理视图
+class SpiderTaskFormContextMixin:
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        task = getattr(self, 'object', None)
+        entry_value = self.request.POST.get(
+            'spider_keywords',
+            task.spider_keywords if task else '',
+        )
+        entries = [
+            item.strip()
+            for item in str(entry_value or '').replace('，', ',').split(',')
+            if item.strip()
+        ]
+        requested_mode = self.request.POST.get('entry_mode')
+        if requested_mode in {'website', 'keyword'}:
+            entry_mode = requested_mode
+        else:
+            entry_mode = 'website' if not entries or all(_is_public_url(item) for item in entries) else 'keyword'
+        context['spider_entry_mode'] = entry_mode
+        context['keyword_source_configured'] = _spider_keyword_source_configured()
+        context['legacy_task'] = task
+        return context
+
+
 class SpiderTaskListView(LoginRequiredMixin, ListView):
     """爬虫任务列表视图"""
     login_url = '/user/login/'
@@ -1696,7 +2146,7 @@ class SpiderTaskListDataView(LoginRequiredMixin, View):
                 tasks = tasks.filter(task_name__icontains=search)
             
             # 分页
-            page = int(request.GET.get('page', 1))
+            page, _ = get_pagination_params(request)
             limit = CommonService.get_page_size(request, 20)
             start = (page - 1) * limit
             end = start + limit
@@ -1725,7 +2175,7 @@ class SpiderTaskListDataView(LoginRequiredMixin, View):
         except Exception as e:
             return JsonResponse({'code': 1, 'msg': f'获取失败: {str(e)}'})
 
-class SpiderTaskCreateView(LoginRequiredMixin, CreateView):
+class SpiderTaskCreateView(SpiderTaskFormContextMixin, LoginRequiredMixin, CreateView):
     """创建爬虫任务视图"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
@@ -1742,7 +2192,7 @@ class SpiderTaskCreateView(LoginRequiredMixin, CreateView):
     def form_invalid(self, form):
         return JsonResponse({'code': 1, 'msg': '任务创建失败', 'errors': form.errors}, status=400)
 
-class SpiderTaskUpdateView(LoginRequiredMixin, UpdateView):
+class SpiderTaskUpdateView(SpiderTaskFormContextMixin, LoginRequiredMixin, UpdateView):
     """编辑爬虫任务视图"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
@@ -1779,9 +2229,19 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                 result = self._run_spider_task(task, request.user)
                 task.status = 2
                 task.save(update_fields=['status'])
+                message = (
+                    f"任务执行完成，获取{result['fetched_count']}条，新增{result['saved_count']}条，"
+                    f"更新{result.get('updated_count', 0)}条公海客户，跳过{result['skipped_count']}条"
+                )
+                if result.get('failed_count'):
+                    first_failure = (result.get('failures') or [{}])[0]
+                    reason = str(first_failure.get('reason') or '').strip()
+                    message += f"，官网失败{result['failed_count']}条"
+                    if reason:
+                        message += f"（{reason[:80]}）"
                 return JsonResponse({
                     'code': 0,
-                    'msg': f"任务执行完成，获取{result['fetched_count']}条，新增{result['saved_count']}条公海客户，跳过{result['skipped_count']}条",
+                    'msg': message,
                     'data': result
                 })
             elif action == 'stop':
@@ -1811,8 +2271,8 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         if not keywords:
             raise ValueError('爬虫关键词不能为空')
 
-        spider = TianyanchaSpider()
         saved_count = 0
+        updated_count = 0
         skipped_count = 0
         fetched_count = 0
         source = CustomerSource.objects.filter(title='公开数据', delete_time=0).first()
@@ -1820,6 +2280,117 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
             source = CustomerSource.objects.filter(title='爬虫获客', delete_time=0).first()
 
         existing_names = set(Customer.objects.filter(delete_time=0).values_list('name', flat=True))
+        website_entries = [
+            (keyword, _normalize_public_website_url(keyword))
+            for keyword in keywords
+        ]
+        public_urls = [url for _, url in website_entries if url]
+        website_failures = []
+        for public_url in public_urls:
+            try:
+                collected = collect_public_website_customer(public_url)
+            except Exception as exc:
+                logger.warning('官网 URL 采集失败: %s: %s', public_url, exc)
+                website_failures.append({
+                    'url': public_url,
+                    'reason': str(exc).strip() or '无法访问公开网站',
+                })
+                skipped_count += 1
+                continue
+            fetched_count += max(collected.get('evidence_count', 0), 1)
+            name = (collected.get('name') or '').strip()
+            contacts = collected.get('contacts') or []
+            contacts = [contact for contact in contacts if _has_contact_channel(contact)]
+            if not name or not contacts:
+                skipped_count += 1
+                website_failures.append({
+                    'url': public_url,
+                    'reason': '未发现含公开电话或邮箱的业务联系信息',
+                })
+                continue
+            collected = {**collected, 'contacts': contacts}
+            profile = collected.get('profile') or {}
+            existing_customer = Customer.objects.filter(
+                name=name,
+                delete_time=0,
+            ).first()
+            profile_customer_values = _public_profile_customer_values(profile)
+            with transaction.atomic():
+                if existing_customer is None:
+                    customer = Customer.objects.create(
+                        name=name,
+                        customer_source=source,
+                        admin_id=user.id,
+                        belong_uid=0,
+                        remark='',
+                        **profile_customer_values,
+                    )
+                else:
+                    customer = existing_customer
+                    changed_fields = []
+                    for field_name, value in profile_customer_values.items():
+                        if value and not getattr(customer, field_name):
+                            setattr(customer, field_name, value)
+                            changed_fields.append(field_name)
+                    if source and not customer.customer_source_id:
+                        customer.customer_source = source
+                        changed_fields.append('customer_source')
+                    if _is_generated_spider_remark(customer.remark):
+                        customer.remark = ''
+                        changed_fields.append('remark')
+                    if changed_fields:
+                        customer.save(update_fields=changed_fields + ['update_time'])
+                self._save_public_website_profile(customer, profile, collected)
+                self._save_public_website_records(customer, collected.get('records') or {}, collected)
+                for index, contact_data in enumerate(contacts):
+                    self._save_public_website_contact(
+                        customer,
+                        contact_data,
+                        is_primary=index == 0,
+                    )
+            if existing_customer is None:
+                existing_names.add(name)
+                saved_count += 1
+            else:
+                updated_count += 1
+
+        keywords = [keyword for keyword, url in website_entries if not url]
+        if not keywords:
+            if saved_count == 0 and updated_count == 0:
+                if website_failures:
+                    no_contact_reason = '未发现含公开电话或邮箱的业务联系信息'
+                    if all(
+                        failure['reason'] == no_contact_reason
+                        for failure in website_failures
+                    ):
+                        raise ValueError(
+                            '官网 URL 已访问，但未发现可入库的公开联系方式。'
+                            '请填写企业官网的联系我们页面 URL，或确认页面公开了有效电话或邮箱'
+                        )
+                    details = '；'.join(
+                        f"{failure['url']}（{failure['reason']}）"
+                        for failure in website_failures[:3]
+                    )
+                    raise ValueError(f'官网 URL 采集失败：{details}')
+                raise ValueError(
+                    '官网 URL 已访问，但未发现可入库的公开联系方式。'
+                    '请填写企业官网的联系我们页面 URL，或确认页面公开了有效电话或邮箱'
+                )
+            return {
+                'saved_count': saved_count,
+                'updated_count': updated_count,
+                'skipped_count': skipped_count,
+                'fetched_count': fetched_count,
+                'failed_count': len(website_failures),
+                'failures': website_failures,
+            }
+
+        spider = TianyanchaSpider()
+        if not spider.access_configured:
+            raise ValueError(
+                '当前任务使用企业关键词搜索。关键词搜索需要先配置天眼查 Cookie、Token 或代理；'
+                '如需直接采集公开网站，请将采集入口填写为完整官网 URL'
+            )
         max_pages = self._get_task_max_pages(task)
         region = task.data_region or task.province or ''
         industry = task.industry_limit or ''
@@ -1866,7 +2437,7 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
                             belong_uid=0,
                             content=company_data.get('registration_status', ''),
                             market=company_data.get('business_scope', ''),
-                            remark=self._build_spider_remark(task, keyword, company_data),
+                            remark='',
                         )
                         self._save_customer_contact(customer, company_data)
                     existing_names.add(name)
@@ -1877,7 +2448,14 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         if saved_count == 0 and skipped_count == 0:
             raise ValueError('未获取到公开数据，请检查关键词、筛选条件或公开数据源访问状态')
 
-        return {'saved_count': saved_count, 'skipped_count': skipped_count, 'fetched_count': fetched_count}
+        return {
+            'saved_count': saved_count,
+            'updated_count': updated_count,
+            'skipped_count': skipped_count,
+            'fetched_count': fetched_count,
+            'failed_count': len(website_failures),
+            'failures': website_failures,
+        }
 
     def _get_task_max_pages(self, task):
         insured_count = task.insured_count or '不限'
@@ -1899,38 +2477,568 @@ class SpiderTaskActionView(LoginRequiredMixin, View):
         return True
 
     def _save_customer_contact(self, customer, company_data):
-        phone = company_data.get('phone', '')
-        email = company_data.get('email', '')
+        phone = company_data.get("phone", "")
+        email = company_data.get("email", "")
         if not phone and not email:
             return
         Contact.objects.create(
             customer=customer,
-            contact_person=company_data.get('legal_person') or customer.name,
-            phone=phone or '未公开',
+            contact_person=company_data.get("legal_person") or customer.name,
+            phone=phone,
             email=email or None,
-            is_primary=True
+            is_primary=True,
         )
 
-    def _build_spider_remark(self, task, keyword, company_data):
-        remark_items = [
-            f'来源任务: {task.task_name}',
-            f'关键词: {keyword}',
-        ]
-        if company_data.get('legal_person'):
-            remark_items.append(f"法定代表人: {company_data.get('legal_person')}")
-        if company_data.get('registered_capital'):
-            remark_items.append(f"注册资本: {company_data.get('registered_capital')}")
-        if company_data.get('establishment_date'):
-            remark_items.append(f"成立日期: {company_data.get('establishment_date')}")
-        if company_data.get('registration_status'):
-            remark_items.append(f"登记状态: {company_data.get('registration_status')}")
-        if company_data.get('business_scope'):
-            remark_items.append(f"经营范围: {company_data.get('business_scope')}")
-        if company_data.get('tianyancha_url'):
-            remark_items.append(f"公开数据链接: {company_data.get('tianyancha_url')}")
-        if company_data.get('address'):
-            remark_items.append(f"注册地址: {company_data.get('address')}")
-        return '\n'.join(remark_items)
+    def _save_public_website_contact(self, customer, contact_data, is_primary=False):
+        phone = contact_data.get('phone', '')
+        email = contact_data.get('email', '')
+        if not phone and not email:
+            return
+        if customer.contacts.filter(
+            phone=phone,
+            email=email or None,
+            source_url=contact_data.get('source_url', ''),
+        ).exists():
+            return
+        Contact.objects.create(
+            customer=customer,
+            contact_person=contact_data.get('name') or '',
+            phone=phone,
+            email=email or None,
+            position=contact_data.get('position') or None,
+            is_primary=is_primary,
+            source_url=contact_data.get('source_url', ''),
+            public_purpose=contact_data.get('public_purpose', ''),
+            source_verification_status=contact_data.get('verification_status', ''),
+        )
+
+    def _save_public_website_profile(self, customer, profile_data, collected):
+        from apps.spider.models import EnterpriseProfile
+
+        if not profile_data:
+            return None
+        profile_fields = {
+            field.name
+            for field in EnterpriseProfile._meta.fields
+            if field.name not in {
+                'id', 'customer', 'created_at', 'updated_at',
+                'normalized_name', 'normalized_credit_code',
+            }
+        }
+        values = {
+            key: value
+            for key, value in profile_data.items()
+            if key in profile_fields and value not in (None, '')
+        }
+        values['name'] = (values.get('name') or customer.name)[:255]
+        if values.get('establishment_date'):
+            try:
+                values['establishment_date'] = date.fromisoformat(
+                    str(values['establishment_date'])[:10]
+                )
+            except ValueError:
+                values.pop('establishment_date')
+        for date_field in ('approval_date',):
+            if values.get(date_field):
+                try:
+                    values[date_field] = date.fromisoformat(
+                        str(values[date_field])[:10]
+                    )
+                except ValueError:
+                    values.pop(date_field)
+        if values.get('insured_employee_count') not in (None, ''):
+            try:
+                values['insured_employee_count'] = int(values['insured_employee_count'])
+            except (TypeError, ValueError):
+                values.pop('insured_employee_count')
+        values.setdefault('website', collected.get('source_url', ''))
+        values['last_refreshed_at'] = timezone.now()
+        profile, _ = EnterpriseProfile.objects.update_or_create(
+            customer=customer,
+            defaults=values,
+        )
+        return profile
+
+    def _save_public_website_records(self, customer, records, collected):
+        from apps.spider.models import (
+            EnterpriseCertificate,
+            EnterpriseDigitalProduct,
+            EnterpriseFinancing,
+            EnterpriseFiling,
+            EnterpriseFilingExtraField,
+            EnterpriseIPAsset,
+            EnterpriseJobPosting,
+            EnterpriseKeyPerson,
+            EnterpriseNews,
+            EnterpriseAppStoreListing,
+            EnterpriseAnnualReport,
+            EnterpriseLegalRisk,
+            EnterprisePatent,
+            EnterprisePublicRecord,
+            EnterprisePublicChannel,
+            EnterpriseRelationship,
+            EnterpriseShareholder,
+            EnterpriseSoftwareCopyright,
+            EnterpriseTender,
+            EnterpriseTrademark,
+            EnterpriseWebAsset,
+            EnterpriseWebsiteResolution,
+        )
+
+        profile = getattr(customer, 'enterprise_profile', None)
+        if profile is None:
+            return
+
+        def parse_date(value):
+            match = re.search(r'(\d{4})\D+(\d{1,2})\D+(\d{1,2})', str(value or ''))
+            if not match:
+                return None
+            try:
+                return date(*(int(part) for part in match.groups()))
+            except ValueError:
+                return None
+
+        def parse_int(value):
+            match = re.search(r"\d+", str(value or "").replace(',', ''))
+            return int(match.group()) if match else None
+
+        def parse_bool(value):
+            if value in (None, ''):
+                return None
+            if isinstance(value, bool):
+                return value
+            return str(value).strip() not in {'否', '无', '未认证', 'false', '0'}
+
+        def upsert(model, row, identity_fields, defaults):
+            source_url = (row.get('source_url') or collected.get('source_url') or '').strip()
+            if not source_url:
+                return None
+            identity = {
+                'profile': profile,
+                'source_url': source_url,
+            }
+            for field_name in identity_fields:
+                value = row.get(field_name)
+                if value not in (None, ''):
+                    identity[field_name] = value
+            existing = model.objects.filter(**identity).first()
+            if existing is None:
+                identity_values = {
+                    key: value
+                    for key, value in identity.items()
+                    if key not in {'profile', 'source_url'}
+                }
+                return model.objects.create(
+                    profile=profile,
+                    source_url=source_url,
+                    **{**identity_values, **defaults},
+                )
+            changed = []
+            for field_name, value in defaults.items():
+                if value not in (None, '') and getattr(existing, field_name) != value:
+                    setattr(existing, field_name, value)
+                    changed.append(field_name)
+            if changed:
+                existing.save(update_fields=changed + ['updated_at'])
+            return existing
+
+        def sync_filing_extra_fields(filing, extra_fields):
+            if filing is None or not isinstance(extra_fields, dict):
+                return
+            for name, value in extra_fields.items():
+                name = str(name or '').strip()
+                if not name or value in (None, ''):
+                    continue
+                if isinstance(value, (dict, list)):
+                    value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+                else:
+                    value = str(value)
+                EnterpriseFilingExtraField.objects.update_or_create(
+                    filing=filing,
+                    name=name[:255],
+                    defaults={'value': value},
+                )
+
+        for row in records.get('shareholders', []):
+            ratio = row.get('ownership_ratio')
+            try:
+                ratio = Decimal(str(ratio).replace('%', '').strip()) if ratio not in (None, '') else None
+            except (InvalidOperation, ValueError):
+                ratio = None
+            upsert(
+                EnterpriseShareholder,
+                row,
+                ('name',),
+                {
+                    'name': row.get('name', '').strip(),
+                    'ownership_ratio': ratio,
+                    'subscribed_capital': row.get('subscribed_capital', '').strip(),
+                },
+            )
+        for row in records.get('key_persons', []):
+            upsert(
+                EnterpriseKeyPerson,
+                row,
+                ('name', 'position'),
+                {'name': row.get('name', '').strip(), 'position': row.get('position', '').strip()},
+            )
+        for row in records.get('job_postings', []):
+            upsert(
+                EnterpriseJobPosting,
+                row,
+                ('title',),
+                {field: row.get(field, '').strip() for field in ('title', 'salary', 'education', 'experience', 'location', 'status')},
+            )
+        for row in records.get('tenders', []):
+            amount = row.get('amount')
+            try:
+                amount = Decimal(str(amount).replace(',', '').strip()) if amount not in (None, '') else None
+            except (InvalidOperation, ValueError):
+                amount = None
+            upsert(
+                EnterpriseTender,
+                row,
+                ('project_name',),
+                {
+                    'project_name': row.get('project_name', '').strip(),
+                    'tender_date': parse_date(row.get('tender_date')),
+                    'purchaser': row.get('purchaser', '').strip(),
+                    'winning_bidder': row.get('winning_bidder', '').strip(),
+                    'amount': amount,
+                    'contact_name': row.get('contact_name', '').strip(),
+                    'contact_phone': row.get('contact_phone', '').strip(),
+                },
+            )
+        for row in records.get('news', []):
+            published_date = parse_date(row.get('published_at'))
+            published_at = datetime.combine(published_date, datetime.min.time()) if published_date else None
+            if published_at and settings.USE_TZ:
+                published_at = timezone.make_aware(published_at)
+            upsert(
+                EnterpriseNews,
+                row,
+                ('title',),
+                {
+                    'title': row.get('title', '').strip(),
+                    'published_at': published_at,
+                    'sentiment': row.get('sentiment', '').strip(),
+                    'risk_tag': row.get('risk_tag', '').strip(),
+                },
+            )
+        for row in records.get('ip_assets', []):
+            upsert(
+                EnterpriseIPAsset,
+                row,
+                ('asset_type', 'name'),
+                {
+                    'asset_type': row.get('asset_type', '').strip() or '其他',
+                    'name': row.get('name', '').strip(),
+                    'registration_number': row.get('registration_number', '').strip(),
+                    'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('filings', []):
+            filing = upsert(
+                EnterpriseFiling,
+                row,
+                ('domain', 'filing_number'),
+                {
+                    'website_name': row.get('website_name', '').strip(),
+                    'domain': row.get('domain', '').strip(),
+                    'filing_number': row.get('filing_number', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'filing_subject': row.get('filing_subject', '').strip(),
+                    'subject_type': row.get('subject_type', '').strip(),
+                    'responsible_person': row.get('responsible_person', '').strip(),
+                    'responsible_phone': row.get('responsible_phone', '').strip(),
+                    'responsible_email': row.get('responsible_email', '').strip(),
+                    'first_filed_date': parse_date(row.get('first_filed_date')),
+                    'review_date': parse_date(row.get('review_date')),
+                    'change_date': parse_date(row.get('change_date')),
+                    'expiry_date': parse_date(row.get('expiry_date')),
+                    'is_current': bool(row.get('is_current', True)),
+                    'change_type': row.get('change_type', '').strip(),
+                },
+            )
+            sync_filing_extra_fields(filing, row.get('extra_fields'))
+        for row in records.get('website_resolutions', []):
+            resolved_at = row.get('resolved_at')
+            if resolved_at:
+                resolved_at = parse_datetime(str(resolved_at))
+            if resolved_at and settings.USE_TZ and timezone.is_naive(resolved_at):
+                resolved_at = timezone.make_aware(resolved_at)
+            elif resolved_at and not settings.USE_TZ and timezone.is_aware(resolved_at):
+                resolved_at = timezone.make_naive(
+                    resolved_at,
+                    timezone.get_default_timezone(),
+                )
+            upsert(
+                EnterpriseWebsiteResolution,
+                row,
+                ('domain', 'ip_address'),
+                {
+                    'domain': row.get('domain', '').strip(),
+                    'ip_address': row.get('ip_address', '').strip(),
+                    'ip_version': row.get('ip_version', '').strip(),
+                    'operator': row.get('operator', '').strip(),
+                    'country': row.get('country', '').strip(),
+                    'region': row.get('region', '').strip(),
+                    'province': row.get('province', '').strip(),
+                    'city': row.get('city', '').strip(),
+                    'is_current': bool(row.get('is_current', True)),
+                    'resolved_at': resolved_at,
+                    'extra_fields': row.get('extra_fields') or {},
+                },
+            )
+        for row in records.get('financings', []):
+            upsert(
+                EnterpriseFinancing,
+                row,
+                ('round', 'financing_date', 'investor_name'),
+                {
+                    'round': row.get('round', '').strip(),
+                    'financing_date': parse_date(row.get('financing_date')),
+                    'amount': row.get('amount', '').strip(),
+                    'investor_name': row.get('investor_name', '').strip(),
+                },
+            )
+        for row in records.get('certificates', []):
+            upsert(
+                EnterpriseCertificate,
+                row,
+                ('name', 'certificate_number'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'certificate_number': row.get('certificate_number', '').strip(),
+                    'valid_from': parse_date(row.get('valid_from')),
+                    'valid_until': parse_date(row.get('valid_until')),
+                    'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('digital_products', []):
+            upsert(
+                EnterpriseDigitalProduct,
+                row,
+                ('product_type', 'name'),
+                {
+                    'product_type': row.get('product_type', '').strip() or '其他',
+                    'name': row.get('name', '').strip(),
+                    'public_url': row.get('public_url', '').strip(),
+                    'public_account': row.get('public_account', '').strip(),
+                    'status': row.get('status', '').strip(),
+                },
+            )
+        for row in records.get('software_copyrights', []):
+            upsert(
+                EnterpriseSoftwareCopyright,
+                row,
+                ('registration_number', 'name', 'version'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'short_name': row.get('short_name', '').strip(),
+                    'version': row.get('version', '').strip(),
+                    'registration_number': row.get('registration_number', '').strip(),
+                    'classification_number': row.get('classification_number', '').strip(),
+                    'development_date': parse_date(row.get('development_date')),
+                    'first_publication_date': parse_date(row.get('first_publication_date')),
+                    'approval_date': parse_date(row.get('approval_date')),
+                    'copyright_owner': row.get('copyright_owner', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('patents', []):
+            upsert(
+                EnterprisePatent,
+                row,
+                ('application_number', 'name', 'publication_number'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'patent_type': row.get('patent_type', '').strip(),
+                    'application_number': row.get('application_number', '').strip(),
+                    'publication_number': row.get('publication_number', '').strip(),
+                    'application_date': parse_date(row.get('application_date')),
+                    'publication_date': parse_date(row.get('publication_date')),
+                    'grant_date': parse_date(row.get('grant_date')),
+                    'applicant': row.get('applicant', '').strip(),
+                    'inventor': row.get('inventor', '').strip(),
+                    'legal_status': row.get('legal_status', '').strip(),
+                    'ipc_classification': row.get('ipc_classification', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('trademarks', []):
+            upsert(
+                EnterpriseTrademark,
+                row,
+                ('application_number', 'registration_number', 'name', 'international_class'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'application_number': row.get('application_number', '').strip(),
+                    'registration_number': row.get('registration_number', '').strip(),
+                    'international_class': row.get('international_class', '').strip(),
+                    'application_date': parse_date(row.get('application_date')),
+                    'preliminary_announcement_date': parse_date(row.get('preliminary_announcement_date')),
+                    'registration_announcement_date': parse_date(row.get('registration_announcement_date')),
+                    'exclusive_right_period': row.get('exclusive_right_period', '').strip(),
+                    'applicant': row.get('applicant', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'image_url': row.get('image_url', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('app_store_listings', []):
+            upsert(
+                EnterpriseAppStoreListing,
+                row,
+                ('marketplace', 'package_id', 'name', 'detail_url'),
+                {
+                    'name': row.get('name', '').strip(),
+                    'package_id': row.get('package_id', '').strip(),
+                    'platform': row.get('platform', '').strip(),
+                    'marketplace': row.get('marketplace', '').strip(),
+                    'developer': row.get('developer', '').strip(),
+                    'category': row.get('category', '').strip(),
+                    'version': row.get('version', '').strip(),
+                    'release_date': parse_date(row.get('release_date')),
+                    'updated_date': parse_date(row.get('updated_date')),
+                    'download_count': row.get('download_count', '').strip(),
+                    'rating': row.get('rating', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'detail_url': row.get('detail_url', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
+        for row in records.get('relationships', []):
+            ratio = row.get('ownership_ratio')
+            try:
+                ratio = Decimal(str(ratio).replace('%', '').strip()) if ratio not in (None, '') else None
+            except (InvalidOperation, ValueError):
+                ratio = None
+            upsert(
+                EnterpriseRelationship,
+                row,
+                ('relationship_type', 'name', 'unified_credit_code'),
+                {
+                    'relationship_type': row.get('relationship_type', '').strip() or 'other',
+                    'name': row.get('name', '').strip(),
+                    'unified_credit_code': row.get('unified_credit_code', '').strip(),
+                    'legal_person': row.get('legal_person', '').strip(),
+                    'ownership_ratio': ratio,
+                    'subscribed_capital': row.get('subscribed_capital', '').strip(),
+                    'invested_amount': row.get('invested_amount', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'address': row.get('address', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('annual_reports', []):
+            report_year = parse_int(row.get('report_year'))
+            if not report_year:
+                continue
+            upsert(
+                EnterpriseAnnualReport,
+                row,
+                ('report_year',),
+                {
+                    'report_year': report_year,
+                    'report_date': parse_date(row.get('report_date')),
+                    'assets': row.get('assets', '').strip(),
+                    'liabilities': row.get('liabilities', '').strip(),
+                    'revenue': row.get('revenue', '').strip(),
+                    'profit': row.get('profit', '').strip(),
+                    'tax': row.get('tax', '').strip(),
+                    'employee_count': parse_int(row.get('employee_count')),
+                    'social_security_count': parse_int(row.get('social_security_count')),
+                    'websites': row.get('websites') if isinstance(row.get('websites'), list) else [],
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('legal_risks', []):
+            upsert(
+                EnterpriseLegalRisk,
+                row,
+                ('risk_type', 'title', 'case_number'),
+                {
+                    'risk_type': row.get('risk_type', '').strip() or 'other',
+                    'title': row.get('title', '').strip(),
+                    'case_number': row.get('case_number', '').strip(),
+                    'court': row.get('court', '').strip(),
+                    'filing_date': parse_date(row.get('filing_date')),
+                    'decision_date': parse_date(row.get('decision_date')),
+                    'amount': row.get('amount', '').strip(),
+                    'subject': row.get('subject', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'content': row.get('content', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('web_assets', []):
+            upsert(
+                EnterpriseWebAsset,
+                row,
+                ('asset_type', 'name', 'domain', 'endpoint'),
+                {
+                    'asset_type': row.get('asset_type', '').strip() or 'other',
+                    'name': row.get('name', '').strip(),
+                    'domain': row.get('domain', '').strip(),
+                    'url': row.get('url', '').strip(),
+                    'endpoint': row.get('endpoint', '').strip(),
+                    'provider': row.get('provider', '').strip(),
+                    'operator': row.get('operator', '').strip(),
+                    'asn': row.get('asn', '').strip(),
+                    'certificate_issuer': row.get('certificate_issuer', '').strip(),
+                    'valid_from': parse_date(row.get('valid_from')),
+                    'valid_until': parse_date(row.get('valid_until')),
+                    'technology': row.get('technology', '').strip(),
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('public_channels', []):
+            upsert(
+                EnterprisePublicChannel,
+                row,
+                ('channel_type', 'platform', 'name', 'account_id', 'url'),
+                {
+                    'channel_type': row.get('channel_type', '').strip() or 'other',
+                    'platform': row.get('platform', '').strip(),
+                    'name': row.get('name', '').strip(),
+                    'account_id': row.get('account_id', '').strip(),
+                    'url': row.get('url', '').strip(),
+                    'followers': row.get('followers', '').strip(),
+                    'verified': parse_bool(row.get('verified')),
+                    'status': row.get('status', '').strip(),
+                    'extra_fields': row.get('extra_fields') if isinstance(row.get('extra_fields'), dict) else {},
+                },
+            )
+        for row in records.get('public_records', []):
+            upsert(
+                EnterprisePublicRecord,
+                row,
+                ('category', 'title'),
+                {
+                    'category': row.get('category', '').strip() or 'other',
+                    'title': row.get('title', '').strip(),
+                    'record_date': parse_date(row.get('record_date')),
+                    'status': row.get('status', '').strip(),
+                    'amount': row.get('amount', '').strip(),
+                    'counterparty': row.get('counterparty', '').strip(),
+                    'content': row.get('content', '').strip(),
+                    'extra_fields': row.get('extra_fields')
+                    if isinstance(row.get('extra_fields'), dict)
+                    else {},
+                },
+            )
 
 # 获取员工列表视图
 @login_required
@@ -1953,12 +3061,9 @@ def get_shared_employees(request, customer_id):
     获取指定客户已共享的员工ID列表
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         # 解析share_ids字段，获取已共享的员工ID列表
-        shared_ids = customer.share_ids.split(',') if customer.share_ids else []
-        # 过滤空字符串并转换为整数
-        shared_ids = [int(id) for id in shared_ids if id]
-        return JsonResponse(shared_ids, safe=False)
+        return JsonResponse(sorted(exact_legacy_share_ids(customer.share_ids)), safe=False)
     except Customer.DoesNotExist:
         return JsonResponse([], safe=False)
     except Exception as e:
@@ -1974,7 +3079,7 @@ def set_customer_share(request, customer_id):
         # 获取当前用户
         user = request.user
         # 获取客户对象
-        customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
+        customer = get_scoped_customer(user, id=customer_id)
         
         # 检查权限：只有客户归属人可以设置共享
         if customer.belong_uid != user.id and not (hasattr(user, 'is_superuser') and user.is_superuser):
@@ -2004,6 +3109,8 @@ def set_customer_share(request, customer_id):
         )
         
         return JsonResponse({'status': 'success', 'msg': '客户共享设置成功'})
+    except Customer.DoesNotExist:
+        return JsonResponse({'status': 'error', 'msg': '客户不存在'}, status=404)
     except Exception as e:
         logger.error(f"设置客户共享失败: {str(e)}")
         return JsonResponse({'status': 'error', 'msg': f'操作失败: {str(e)}'}, status=500)
@@ -2015,17 +3122,19 @@ def claim_public_customer(request, customer_id):
     认领公海客户
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
-        
-        # 检查客户是否在公海（没有归属人）
-        if customer.belong_uid != 0:
-            return JsonResponse({'status': 'error', 'msg': '该客户已被认领'})
-        
-        # 设置客户归属人为当前用户
-        customer.belong_uid = request.user.id
-        customer.belong_did = request.user.main_department_id if hasattr(request.user, 'main_department_id') else 0
-        customer.belong_time = int(timezone.now().timestamp())
-        customer.save()
+        # A public customer intentionally sits outside personal visibility.
+        # Lock the row so two concurrent claims cannot both succeed.
+        with transaction.atomic():
+            customer = Customer.objects.select_for_update().get(
+                id=customer_id,
+                delete_time=0,
+            )
+            if customer.belong_uid != 0:
+                return JsonResponse({'status': 'error', 'msg': '该客户已被认领'})
+            customer.belong_uid = request.user.id
+            customer.belong_did = getattr(request.user, 'did', 0) or 0
+            customer.belong_time = int(timezone.now().timestamp())
+            customer.save(update_fields=['belong_uid', 'belong_did', 'belong_time', 'update_time'])
         
         return JsonResponse({'status': 'success', 'msg': '客户认领成功'})
     except Customer.DoesNotExist:
@@ -2041,7 +3150,7 @@ def discard_customer(request, customer_id):
     将客户移入废弃列表
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         
         # 将客户移入废弃列表：
         # 1. 设置discard_time为当前时间戳
@@ -2063,7 +3172,7 @@ def restore_customer(request, customer_id):
     将废弃客户恢复至公海
     """
     try:
-        customer = Customer.objects.get(id=customer_id, delete_time=0)
+        customer = get_scoped_customer(request.user, id=customer_id)
         
         # 将废弃客户恢复至公海：
         # 1. 清除discard_time
@@ -2079,6 +3188,87 @@ def restore_customer(request, customer_id):
     except Exception as e:
         logger.error(f'恢复客户失败: {str(e)}')
         return JsonResponse({'status': 'error', 'msg': f'操作失败: {str(e)}'})
+
+
+@login_required
+@require_POST
+def permanently_delete_customer(request, customer_id):
+    """Permanently delete one discarded customer after explicit confirmation."""
+    if not (
+        getattr(request.user, 'is_superuser', False)
+        or request.user.has_perm('user.permanently_delete_customer')
+    ):
+        return JsonResponse({'status': 'error', 'msg': '没有彻底删除客户的权限'}, status=403)
+
+    try:
+        with transaction.atomic():
+            customer = Customer.objects.select_for_update().filter(
+                pk=customer_id,
+                delete_time=0,
+                discard_time__gt=0,
+            ).first()
+            if not customer:
+                return JsonResponse(
+                    {'status': 'error', 'msg': '只能彻底删除未被删除的废弃客户'},
+                    status=404,
+                )
+
+            confirm_name = str(request.POST.get('confirm_name', '')).strip()
+            if confirm_name != customer.name:
+                return JsonResponse(
+                    {'status': 'error', 'msg': '客户名称确认不匹配，未执行删除'},
+                    status=400,
+                )
+
+            # Legacy modules store customer_id as an integer instead of a real
+            # FK. Refuse deletion when those records exist so no orphaned data is
+            # left behind; normal FK relations are handled by Django's collector.
+            legacy_references = []
+            for model in django_apps.get_models():
+                if not model._meta.managed or model._meta.db_table == Customer._meta.db_table:
+                    continue
+                for field in model._meta.concrete_fields:
+                    if field.name != 'customer_id' or field.is_relation:
+                        continue
+                    count = model._base_manager.filter(customer_id=customer.id).count()
+                    if count:
+                        legacy_references.append(
+                            f'{model._meta.verbose_name} {count} 条'
+                        )
+
+            if legacy_references:
+                return JsonResponse(
+                    {
+                        'status': 'error',
+                        'msg': (
+                            '该客户仍存在业务关联，无法彻底删除：'
+                            + '、'.join(legacy_references)
+                        ),
+                    },
+                    status=409,
+                )
+
+            customer_name = customer.name
+            customer.delete()
+            SystemLog.objects.create(
+                user=request.user,
+                log_type='delete',
+                module='客户管理',
+                action='彻底删除客户',
+                content=f'永久删除客户 "{customer_name}"（ID: {customer_id}）',
+                ip_address=request.META.get('REMOTE_ADDR', '0.0.0.0'),
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+            )
+
+        return JsonResponse({'status': 'success', 'msg': '客户已彻底删除'})
+    except ProtectedError:
+        return JsonResponse(
+            {'status': 'error', 'msg': '该客户仍被受保护的业务记录引用，无法彻底删除'},
+            status=409,
+        )
+    except Exception as e:
+        logger.error(f'彻底删除客户失败: {str(e)}', exc_info=True)
+        return JsonResponse({'status': 'error', 'msg': f'彻底删除失败: {str(e)}'}, status=500)
 
 # 废弃客户清理视图
 @login_required
@@ -2217,6 +3407,31 @@ class AbandonedCustomerListDataView(LoginRequiredMixin, View):
         except Exception as e:
             return JsonResponse({'code': 1, 'msg': f'获取失败: {str(e)}'})
 
+def _order_expiry_settings(
+        data, *, order_date, get_channels, current_expiry=None,
+        current_days=7, current_channels=None):
+    expiry_text = str(data.get('expiry_date') or '').strip()
+    expiry_date = parse_date(expiry_text) if 'expiry_date' in data and expiry_text else current_expiry
+    if expiry_text and expiry_date is None:
+        raise ValueError('到期日期格式错误')
+    if expiry_date and expiry_date < order_date:
+        raise ValueError('到期日期不能早于订单日期')
+    try:
+        remind_before_days = int(data.get('remind_before_days', current_days))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('提前提醒天数必须是整数') from exc
+    if not 0 <= remind_before_days <= 365:
+        raise ValueError('提前提醒天数必须在 0 至 365 天之间')
+    channels = (
+        list(dict.fromkeys(get_channels()))
+        if 'reminder_channels_present' in data or 'reminder_channels' in data
+        else list(current_channels or [])
+    )
+    if any(channel not in ORDER_REMINDER_CHANNELS for channel in channels):
+        raise ValueError('客户提醒方式无效')
+    return expiry_date, remind_before_days, channels
+
+
 # 客户订单管理视图
 class CustomerOrderListView(LoginRequiredMixin, ListView):
     """客户订单列表视图"""
@@ -2227,22 +3442,10 @@ class CustomerOrderListView(LoginRequiredMixin, ListView):
     context_object_name = 'orders'
 
     def get_queryset(self):
-        # 获取当前用户有权限查看的客户ID列表
-        user = self.request.user
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            # 超级管理员可以查看所有订单
-            return CustomerOrder.objects.select_related('customer').filter(delete_time=0)
-        else:
-            # 获取当前用户有权限查看的客户
-            allowed_customers = Customer.objects.filter(
-                models.Q(belong_uid=user.id) | 
-                models.Q(share_ids__contains=str(user.id))
-            ).filter(delete_time=0)
-            # 只显示这些客户的订单
-            return CustomerOrder.objects.select_related('customer').filter(
-                customer__in=allowed_customers,
-                delete_time=0
-            )
+        return CustomerOrder.objects.select_related('customer', 'supplier').filter(
+            customer__in=customer_scope(self.request.user),
+            delete_time=0,
+        )
 
 class CustomerOrderListDataView(LoginRequiredMixin, View):
     """客户订单列表数据API"""
@@ -2251,27 +3454,34 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
-            # 获取当前用户有权限查看的客户
-            user = self.request.user
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员可以查看所有订单
-                orders = CustomerOrder.objects.filter(delete_time=0).select_related('customer').order_by('-create_time')
-            else:
-                # 获取当前用户有权限查看的客户
-                allowed_customers = Customer.objects.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                ).filter(delete_time=0)
-                # 只显示这些客户的订单
-                orders = CustomerOrder.objects.filter(
-                    customer__in=allowed_customers,
-                    delete_time=0
-                ).select_related('customer').order_by('-create_time')
+            orders = CustomerOrder.objects.filter(
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            ).select_related('customer', 'supplier').order_by('-create_time')
             
             # 处理搜索
             search = request.GET.get('search', '')
             if search:
-                orders = orders.filter(Q(order_number__icontains=search) | Q(customer__name__icontains=search))
+                orders = orders.filter(
+                    Q(order_number__icontains=search)
+                    | Q(customer__name__icontains=search)
+                    | Q(supplier__name__icontains=search)
+                )
+            order_type = request.GET.get('order_type')
+            if order_type in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                orders = orders.filter(order_type=order_type)
+            status = request.GET.get('status')
+            if status in dict(CustomerOrder.STATUS_CHOICES):
+                orders = orders.filter(status=status)
+            expiry_scope = request.GET.get('expiry_scope')
+            now = timezone.now()
+            today = timezone.localdate(now) if timezone.is_aware(now) else now.date()
+            if expiry_scope == 'expiring_7':
+                orders = orders.filter(expiry_date__range=(today, today + timedelta(days=7))).order_by('expiry_date', 'id')
+            elif expiry_scope == 'expiring_30':
+                orders = orders.filter(expiry_date__range=(today, today + timedelta(days=30))).order_by('expiry_date', 'id')
+            elif expiry_scope == 'expired_30':
+                orders = orders.filter(expiry_date__range=(today - timedelta(days=30), today - timedelta(days=1))).order_by('-expiry_date', '-id')
             
             # 分页
             page = int(request.GET.get('page', 1))
@@ -2288,11 +3498,16 @@ class CustomerOrderListDataView(LoginRequiredMixin, View):
                     'id': order.id,
                     'order_number': order.order_number,
                     'customer_name': order.customer.name,
+                    'supplier_name': order.supplier.name if order.supplier else '',
+                    'order_type': order.order_type,
+                    'order_type_display': order.get_order_type_display(),
                     'product_name': order.product_name,
                     'amount': str(order.amount),
                     'status': order.status,
                     'status_display': order.get_status_display(),
                     'order_date': order.order_date.strftime('%Y-%m-%d') if order.order_date else '',
+                    'expiry_date': order.expiry_date.strftime('%Y-%m-%d') if order.expiry_date else '',
+                    'days_remaining': (order.expiry_date - today).days if order.expiry_date else None,
                     'create_time': order.create_time.strftime('%Y-%m-%d %H:%M:%S')
                 })
             
@@ -2311,62 +3526,27 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
     
     def get(self, request):
-        customer_id = request.GET.get('customer_id')
-        if customer_id:
-            try:
-                # 获取当前用户
-                user = request.user
-                # 检查客户是否存在且当前用户有权限查看
-                customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-                
-                # 检查权限
-                if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                    if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                        return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
-                        
-                # 获取客户的合同列表
-                contracts = customer.contracts.filter(delete_time=0)
-                
-                # 获取产品分类和产品数据
-                from apps.contract.models import ProductCate
-                product_categories = ProductCate.objects.filter(status=1).prefetch_related('product_set')
-                
-                # 获取所有启用的自定义订单字段
-                from apps.customer.models import OrderField
-                order_fields = OrderField.objects.filter(is_active=True)
-                
-                # 生成默认订单编号
-                import time
-                default_order_number = f'ORD{int(time.time())}{customer.id}'
-                
-                # 初始化空的现有值字典，避免模板中访问不存在的变量
-                existing_values = {}
-                
-                # 导入 datetime 模块获取当前时间
-                from datetime import datetime
-                now = datetime.now()
-                
-                return render(request, 'customer/customer_order_form.html', {
-                    'customer': customer,
-                    'contracts': contracts,
-                    'product_categories': product_categories,
-                    'default_order_number': default_order_number,
-                    'order_fields': order_fields,
-                    'existing_values': existing_values,
-                    'now': now  # 传递当前时间到模板
-                })
-            except Customer.DoesNotExist:
-                return JsonResponse({'status': 'error', 'message': '客户不存在'}, json_dumps_params={'ensure_ascii': False})
-        # 初始化空的现有值字典，避免模板中访问不存在的变量
-        existing_values = {}
-        
-        # 导入 datetime 模块获取当前时间
-        from datetime import datetime
-        now = datetime.now()
-        
+        from apps.contract.models import Product, ProductCategory, Supplier
+
+        customers = customer_scope(request.user).order_by('name', 'id')
+        customer = None
+        if request.GET.get('customer_id'):
+            customer = get_object_or_404(customers, pk=request.GET['customer_id'])
+        contracts = CustomerContract.objects.filter(customer__in=customers, delete_time=0)
+        if customer:
+            contracts = contracts.filter(customer=customer)
         return render(request, 'customer/customer_order_form.html', {
-            'existing_values': existing_values,
-            'now': now  # 传递当前时间到模板
+            'customer': customer,
+            'customers': customers,
+            'contracts': contracts,
+            'product_categories': ProductCategory.objects.filter(is_active=True).prefetch_related(
+                Prefetch('products', queryset=Product.objects.filter(delete_time__isnull=True)),
+            ),
+            'order_fields': OrderField.objects.filter(is_active=True),
+            'default_order_number': f'ORD{timezone.now():%Y%m%d%H%M%S}{uuid.uuid4().hex[:6].upper()}',
+            'existing_values': {},
+            'suppliers': Supplier.objects.filter(is_active=True).order_by('name', 'id'),
+            'now': timezone.now(),
         })
     
     def post(self, request):
@@ -2376,7 +3556,12 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             product_name = request.POST.get('product_name')
             amount = request.POST.get('amount')
             order_date = request.POST.get('order_date')
+            settlement_status = request.POST.get('settlement_status', 'pending')
+            settlement_amount = request.POST.get('settlement_amount', '0')
+            settlement_date = request.POST.get('settlement_date') or order_date
             status = request.POST.get('status')
+            order_type = request.POST.get('order_type', 'sales')
+            supplier_id = request.POST.get('supplier_id')
             contract_id = request.POST.get('contract_id')  # 新增合同关联
             description = request.POST.get('description', '')
             remark = request.POST.get('remark', '')
@@ -2398,38 +3583,104 @@ class CustomerOrderCreateView(LoginRequiredMixin, View):
             
             if missing_fields:
                 return JsonResponse({'status': 'error', 'message': f'必填字段不能为空: {", ".join(missing_fields)}'})
+
+            if order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                return JsonResponse({'status': 'error', 'message': '订单类型无效'})
+
+            if status not in dict(CustomerOrder.STATUS_CHOICES):
+                return JsonResponse({'status': 'error', 'message': '订单状态无效'})
+
+            supplier = None
+            if order_type == 'purchase':
+                from apps.contract.models import Supplier
+
+                supplier = Supplier.objects.filter(id=supplier_id, is_active=True).first()
+                if not supplier:
+                    return JsonResponse({'status': 'error', 'message': '采购订单必须选择有效供应商'})
             
-            # 获取当前用户
-            user = request.user
-            # 检查客户是否存在且当前用户有权限查看
-            customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-            
-            # 检查权限
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                    return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+            customer = get_scoped_customer(request.user, id=customer_id)
+            parsed_order_date = parse_date(order_date)
+            if parsed_order_date is None:
+                return JsonResponse({'status': 'error', 'message': '订单日期格式错误'})
+            try:
+                amount_field = CustomerOrder._meta.get_field('amount')
+                order_amount = amount_field.clean(amount, None)
+                initial_settlement = amount_field.clean(settlement_amount or '0', None)
+            except (ValidationError, InvalidOperation, TypeError, ValueError):
+                return JsonResponse({'status': 'error', 'message': '订单及收付款金额必须为有效金额，最多两位小数且不超过13位整数'})
+            if order_amount <= 0:
+                return JsonResponse({'status': 'error', 'message': '订单金额必须大于0'})
+            valid_settlement_statuses = {'pending', 'partial', 'settled'}
+            if settlement_status not in valid_settlement_statuses:
+                return JsonResponse({'status': 'error', 'message': '初始收付款状态无效'})
+            if settlement_status == 'pending':
+                if initial_settlement != 0:
+                    return JsonResponse({'status': 'error', 'message': '未收付款状态的金额必须为0'})
+            elif settlement_status == 'settled':
+                initial_settlement = order_amount
+            elif initial_settlement <= 0 or initial_settlement >= order_amount:
+                return JsonResponse({'status': 'error', 'message': '部分收付款金额必须大于0且小于订单金额'})
+            parsed_settlement_date = parse_date(settlement_date)
+            if parsed_settlement_date is None:
+                return JsonResponse({'status': 'error', 'message': '收付款日期格式错误'})
+            if initial_settlement > 0 and status == 'cancelled':
+                return JsonResponse({'status': 'error', 'message': '已取消订单不能登记初始收付款'})
+            expiry_date, remind_before_days, reminder_channels = _order_expiry_settings(
+                request.POST,
+                order_date=parsed_order_date,
+                get_channels=lambda: request.POST.getlist('reminder_channels'),
+            )
             
             # 获取关联合同（如果选择了）
             contract = None
             if contract_id:
                 try:
                     contract = customer.contracts.get(id=contract_id, delete_time=0)
-                except:
-                    pass
+                except CustomerContract.DoesNotExist:
+                    return JsonResponse({'status': 'error', 'message': '所选合同不属于当前客户或已删除'})
             
-            # 创建订单
-            order = CustomerOrder.objects.create(
-                customer=customer,
-                contract=contract,
-                order_number=order_number,
-                product_name=product_name,
-                amount=amount,
-                order_date=order_date,
-                status=status,
-                description=description,
-                remark=remark,
-                create_user=request.user
-            )
+            # 订单和自动账款必须同时成功，不能留下未同步订单。
+            from apps.finance.services import FinanceLinkageService
+
+            with transaction.atomic():
+                order = CustomerOrder.objects.create(
+                    customer=customer,
+                    contract=contract,
+                    supplier=supplier,
+                    order_number=order_number,
+                    order_type=order_type,
+                    product_name=product_name,
+                    amount=order_amount,
+                    order_date=parsed_order_date,
+                    expiry_date=expiry_date,
+                    remind_before_days=remind_before_days,
+                    reminder_channels=reminder_channels,
+                    status=status,
+                    description=description,
+                    remark=remark,
+                    create_user=request.user
+                )
+                FinanceLinkageService.ensure_customer_order_account(order)
+                if initial_settlement > 0:
+                    settlement_remark = '订单创建时登记的初始收付款'
+                    if order_type == 'sales':
+                        from apps.finance.services import IncomeService
+
+                        IncomeService.create_income({
+                            'order_id': order.id,
+                            'amount': initial_settlement,
+                            'income_date': parsed_settlement_date,
+                            'remark': settlement_remark,
+                        })
+                    else:
+                        from apps.finance.services import PaymentService
+
+                        PaymentService.create_payment({
+                            'order_id': order.id,
+                            'amount': initial_settlement,
+                            'payment_date': parsed_settlement_date,
+                            'remark': settlement_remark,
+                        }, request.user)
             
             # 处理自定义字段值
             from apps.customer.models import OrderField
@@ -2520,9 +3771,21 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
     redirect_field_name = 'next'
     model = CustomerOrder
     template_name = 'customer/order/edit.html'
-    fields = ['customer', 'order_number', 'product_name', 'amount', 'order_date', 'status', 'description', 'remark']
+    fields = [
+        'order_type', 'supplier', 'product_name', 'amount', 'order_date',
+        'expiry_date', 'remind_before_days', 'status', 'description', 'remark',
+    ]
     context_object_name = 'order'
     success_url = reverse_lazy('customer:customer_order_list')
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        # Keep older clients that do not know about order types editable.
+        form.fields['order_type'].required = False
+        form.fields['order_type'].initial = self.object.order_type
+        form.fields['remind_before_days'].required = False
+        form.fields['remind_before_days'].initial = self.object.remind_before_days
+        return form
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -2533,42 +3796,108 @@ class CustomerOrderUpdateView(LoginRequiredMixin, UpdateView):
         context['custom_field_values'] = {}
         for custom_value in self.object.custom_fields.all():
             context['custom_field_values'][custom_value.field_id] = custom_value.value
+        from apps.contract.models import Supplier
+        context['suppliers'] = Supplier.objects.filter(is_active=True).order_by('name', 'id')
         return context
     
-    def post(self, request, *args, **kwargs):
-        # 获取订单对象
-        self.object = self.get_object()
-        
-        # 使用父类的post方法处理常规字段
-        response = super().post(request, *args, **kwargs)
-        
-        # 处理自定义字段值
-        from apps.customer.models import OrderField
+    def form_valid(self, form):
+        stored_order = CustomerOrder.objects.only(
+            'order_type', 'expiry_date', 'remind_before_days', 'reminder_channels'
+        ).get(pk=self.object.pk)
+        try:
+            expiry_date, remind_before_days, reminder_channels = _order_expiry_settings(
+                self.request.POST,
+                order_date=form.cleaned_data['order_date'],
+                get_channels=lambda: self.request.POST.getlist('reminder_channels'),
+                current_expiry=stored_order.expiry_date,
+                current_days=stored_order.remind_before_days,
+                current_channels=stored_order.reminder_channels,
+            )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+        form.instance.expiry_date = expiry_date
+        form.instance.remind_before_days = remind_before_days
+        form.instance.reminder_channels = reminder_channels
+        order_type = form.cleaned_data.get('order_type') or self.object.order_type
+        supplier = form.cleaned_data.get('supplier')
+        if 'supplier' not in self.request.POST:
+            supplier = self.object.supplier
+        form.cleaned_data['order_type'] = order_type
+        form.cleaned_data['supplier'] = supplier
+        form.instance.order_type = order_type
+        form.instance.supplier = supplier
+        if order_type == 'purchase' and not supplier:
+            form.add_error('supplier', '采购订单必须选择供应商')
+            return self.form_invalid(form)
+        previous_type = stored_order.order_type
+        if previous_type != order_type:
+            from apps.finance.models import AccountsPayable, AccountsReceivable
+
+            if (
+                    order_type == 'purchase'
+                and AccountsReceivable.objects.filter(order_id=self.object.id).exclude(received_amount=0).exists()
+            ):
+                form.add_error('order_type', '订单已有收款记录，不能改为采购订单')
+                return self.form_invalid(form)
+            if (
+                    order_type == 'sales'
+                and AccountsPayable.objects.filter(order_id=self.object.id).exclude(paid_amount=0).exists()
+            ):
+                form.add_error('order_type', '订单已有付款记录，不能改为销售订单')
+                return self.form_invalid(form)
+        if order_type == 'sales':
+            form.instance.supplier = None
+        try:
+            with transaction.atomic():
+                self.object = form.save()
+                from apps.finance.services import FinanceLinkageService
+
+                FinanceLinkageService.ensure_customer_order_account(self.object)
+                self._replace_custom_field_values()
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'status': 'success',
+                'message': '订单已保存',
+                'data': {'id': self.object.id},
+            })
+        return HttpResponseRedirect(self.get_success_url())
+
+    def form_invalid(self, form):
+        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            errors = [
+                message
+                for messages in form.errors.values()
+                for message in messages
+            ]
+            return JsonResponse({
+                'status': 'error',
+                'message': errors[0] if errors else '订单信息校验失败',
+                'errors': form.errors,
+            }, status=400)
+        return super().form_invalid(form)
+
+    def _replace_custom_field_values(self):
         order_fields = OrderField.objects.filter(is_active=True)
-        
-        # 删除现有的自定义字段值
         self.object.custom_fields.all().delete()
-        
-        # 添加新的自定义字段值
         for field in order_fields:
             field_key = f'custom_field_{field.id}'
-            if field_key in request.POST:
-                # 对于复选框类型，值可能是列表
+            if field_key in self.request.POST:
                 if field.field_type == 'checkbox':
-                    values = request.POST.getlist(field_key)
+                    values = self.request.POST.getlist(field_key)
                     value = ','.join(values)
                 else:
-                    value = request.POST.get(field_key)
-                
+                    value = self.request.POST.get(field_key)
                 if value:
-                    # 保存自定义字段值
                     CustomerOrderCustomFieldValue.objects.create(
                         order=self.object,
                         field=field,
                         value=value
                     )
-        
-        return response
 
 class CustomerOrderDeleteView(LoginRequiredMixin, DeleteView):
     """删除客户订单视图"""
@@ -2586,16 +3915,40 @@ class CustomerOrderDetailView(LoginRequiredMixin, DetailView):
     template_name = 'customer/order/detail.html'
     context_object_name = 'order'
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if self.object.order_type == 'purchase':
+            from apps.finance.models import AccountsPayable
+
+            context['finance_account'] = AccountsPayable.objects.filter(
+                order_id=self.object.id
+            ).first()
+            context['finance_account_type'] = 'payable'
+        else:
+            from apps.finance.models import AccountsReceivable
+
+            context['finance_account'] = AccountsReceivable.objects.filter(
+                order_id=self.object.id
+            ).first()
+            context['finance_account_type'] = 'receivable'
+        context['expiry_reminders'] = self.object.expiry_reminders.all()[:20]
+        return context
+
 
 class CustomerOrderPaymentView(LoginRequiredMixin, View):
-    """订单收款视图"""
+    """订单收款/付款视图，按订单类型写入对应财务记录。"""
     login_url = '/user/login/'
     redirect_field_name = 'next'
 
     def post(self, request, pk):
         try:
             # 获取订单对象
-            order = get_object_or_404(CustomerOrder, pk=pk)
+            order = get_object_or_404(
+                CustomerOrder,
+                pk=pk,
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            )
             
             # 获取请求数据
             amount = request.POST.get('amount')
@@ -2608,11 +3961,11 @@ class CustomerOrderPaymentView(LoginRequiredMixin, View):
                 return JsonResponse({'status': 'error', 'message': '收款金额不能为空'})
             
             try:
-                amount = float(amount)
+                amount = Decimal(str(amount))
                 if amount <= 0:
-                    return JsonResponse({'status': 'error', 'message': '收款金额必须大于0'})
-            except ValueError:
-                return JsonResponse({'status': 'error', 'message': '收款金额格式不正确'})
+                    return JsonResponse({'status': 'error', 'message': '金额必须大于0'})
+            except (InvalidOperation, ValueError):
+                return JsonResponse({'status': 'error', 'message': '金额格式不正确'})
             
             if not payment_method:
                 return JsonResponse({'status': 'error', 'message': '请选择付款方式'})
@@ -2620,26 +3973,40 @@ class CustomerOrderPaymentView(LoginRequiredMixin, View):
             if not payment_date:
                 return JsonResponse({'status': 'error', 'message': '请选择收款日期'})
             
-            # 使用事务处理收款操作
             with transaction.atomic():
-                # 更新订单状态和收款信息
-                # 根据模型中的字段进行更新
-                order.finance_status = 'synced'  # 更新为已同步状态
-                
-                # 记录收款信息到备注中
+                payment_date_value = parse_datetime(payment_date)
+                if payment_date_value is None:
+                    try:
+                        payment_date_value = datetime.strptime(payment_date, '%Y-%m-%d')
+                    except ValueError:
+                        return JsonResponse({'status': 'error', 'message': '日期格式不正确'})
+                finance_remark = f'收付款方式：{payment_method}'
                 if remark:
-                    current_remark = order.remark or ''
-                    payment_info = f"\n--- 收款信息 ---\n收款金额: {amount}\n付款方式: {payment_method}\n收款日期: {payment_date}\n备注: {remark}\n--- 收款信息结束 ---".strip()
-                    order.remark = current_remark + ("\n" if current_remark else "") + payment_info
-                
-                # 更新订单状态为已完成
-                order.status = 'completed'
-                order.save()
-                
-                # 这里可以根据实际需求添加更复杂的业务逻辑
-                # 例如创建收款记录、更新财务系统等
-                
-            return JsonResponse({'status': 'success', 'message': '收款操作成功'})
+                    finance_remark += f'；{remark}'
+                if order.order_type == 'purchase':
+                    from apps.finance.services import PaymentService
+
+                    PaymentService.create_payment({
+                        'order_id': order.id,
+                        'customer_id': order.customer_id,
+                        'amount': amount,
+                        'payment_date': payment_date_value,
+                        'remark': finance_remark,
+                    }, request.user)
+                    message = '付款操作成功'
+                else:
+                    from apps.finance.services import IncomeService
+
+                    IncomeService.create_income({
+                        'order_id': order.id,
+                        'amount': amount,
+                        'income_date': payment_date_value,
+                        'remark': finance_remark,
+                    })
+                    message = '收款操作成功'
+            return JsonResponse({'status': 'success', 'message': message})
+        except ValueError as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc)})
         except Exception as e:
             logger.error(f"订单收款失败 (订单ID: {pk}): {str(e)}")
             return JsonResponse({'status': 'error', 'message': '收款操作失败，请稍后重试'})
@@ -2657,12 +4024,126 @@ class CustomerOrderBatchDeleteView(LoginRequiredMixin, View):
             if not ids:
                 return JsonResponse({'status': 'error', 'message': '请选择要删除的订单'})
             
-            CustomerOrder.objects.filter(id__in=ids).delete()
+            requested_ids = {int(value) for value in ids if str(value).isdigit()}
+            orders = CustomerOrder.objects.filter(
+                id__in=requested_ids,
+                customer__in=customer_scope(request.user),
+            )
+            if len(requested_ids) != orders.count():
+                return JsonResponse({'status': 'error', 'message': '订单不存在或无权操作'}, status=404)
+            orders.delete()
             return JsonResponse({'status': 'success', 'message': f'成功删除{len(ids)}个订单'})
         except json.JSONDecodeError:
             return JsonResponse({'status': 'error', 'message': '无效的请求数据'})
         except Exception as e:
             return JsonResponse({'status': 'error', 'message': str(e)})
+
+
+class CustomerOrderBatchImportView(LoginRequiredMixin, View):
+    """导入订单基础字段；每一行独立校验和提交，避免整批数据丢失。"""
+    login_url = '/user/login/'
+    redirect_field_name = 'next'
+    max_file_size = 5 * 1024 * 1024
+    max_rows = 1000
+    required_headers = {'order_number', 'customer_name', 'product_name', 'amount', 'order_date'}
+
+    def post(self, request):
+        upload = request.FILES.get('file')
+        if not upload:
+            return JsonResponse({'status': 'error', 'message': '请选择 CSV 文件'}, status=400)
+        if upload.size > self.max_file_size:
+            return JsonResponse({'status': 'error', 'message': '文件不能超过 5 MB'}, status=400)
+        try:
+            reader = csv.DictReader(io.StringIO(upload.read().decode('utf-8-sig')))
+            headers = {str(header or '').strip() for header in (reader.fieldnames or [])}
+            if not self.required_headers.issubset(headers):
+                missing = ', '.join(sorted(self.required_headers - headers))
+                return JsonResponse({'status': 'error', 'message': f'缺少必需列：{missing}'}, status=400)
+            rows = list(reader)
+        except (UnicodeDecodeError, csv.Error):
+            return JsonResponse({'status': 'error', 'message': '文件格式错误，请使用 UTF-8 编码的 CSV'}, status=400)
+        if len(rows) > self.max_rows:
+            return JsonResponse({'status': 'error', 'message': f'单次最多导入 {self.max_rows} 行'}, status=400)
+
+        from apps.contract.models import Supplier
+        imported = 0
+        errors = []
+        visible_customers = customer_scope(request.user)
+        for row_number, row in enumerate(rows, start=2):
+            row = {str(key or '').strip(): str(value or '').strip() for key, value in row.items()}
+            try:
+                order_number = row.get('order_number', '')
+                if not order_number or len(order_number) > 100:
+                    raise ValueError('订单编号不能为空且不能超过100个字符')
+                if CustomerOrder.objects.filter(order_number=order_number).exists():
+                    raise ValueError('订单编号已存在')
+                matches = visible_customers.filter(name=row.get('customer_name', ''))
+                if not row.get('customer_name') or matches.count() != 1:
+                    raise ValueError('客户名称不存在或不唯一，请检查客户可见范围')
+                customer = matches.first()
+                order_type = row.get('order_type') or 'sales'
+                status = row.get('status') or 'pending'
+                if order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                    raise ValueError('订单类型无效')
+                if status not in dict(CustomerOrder.STATUS_CHOICES):
+                    raise ValueError('订单状态无效')
+                product_name = row.get('product_name', '')
+                if not product_name or len(product_name) > 255:
+                    raise ValueError('产品名称不能为空且不能超过255个字符')
+                amount = Decimal(row.get('amount', ''))
+                if not amount.is_finite() or amount < 0:
+                    raise ValueError('订单金额必须是非负数')
+                order_date = parse_date(row.get('order_date', ''))
+                if not order_date:
+                    raise ValueError('订单日期格式错误，请使用 YYYY-MM-DD')
+                expiry_text = row.get('expiry_date', '')
+                expiry_date = parse_date(expiry_text) if expiry_text else None
+                if expiry_text and expiry_date is None:
+                    raise ValueError('到期日期格式错误，请使用 YYYY-MM-DD')
+                if expiry_date and expiry_date < order_date:
+                    raise ValueError('到期日期不能早于订单日期')
+                remind_days = int(row.get('remind_before_days') or 7)
+                if not 0 <= remind_days <= 365:
+                    raise ValueError('提前提醒天数必须在 0 至 365 天之间')
+                supplier = None
+                if order_type == 'purchase':
+                    supplier_name = row.get('supplier_name', '')
+                    suppliers = Supplier.objects.filter(name=supplier_name, is_active=True)
+                    if not supplier_name or suppliers.count() != 1:
+                        raise ValueError('采购订单的供应商名称不存在或不唯一')
+                    supplier = suppliers.first()
+
+                with transaction.atomic():
+                    order = CustomerOrder.objects.create(
+                        customer=customer,
+                        supplier=supplier,
+                        order_number=order_number,
+                        order_type=order_type,
+                        product_name=product_name,
+                        amount=amount,
+                        order_date=order_date,
+                        expiry_date=expiry_date,
+                        remind_before_days=remind_days,
+                        reminder_channels=[],
+                        status=status,
+                        description=row.get('description', ''),
+                        remark=row.get('remark', ''),
+                        create_user=request.user,
+                    )
+                imported += 1
+            except (ValueError, InvalidOperation) as exc:
+                errors.append({'row': row_number, 'message': str(exc)})
+            except Exception as exc:
+                logger.exception('客户订单导入失败，第 %s 行', row_number)
+                errors.append({'row': row_number, 'message': '数据保存失败，请检查关联信息'})
+
+        return JsonResponse({
+            'status': 'success',
+            'message': f'导入完成：成功 {imported} 行，失败 {len(errors)} 行',
+            'imported': imported,
+            'failed': len(errors),
+            'errors': errors,
+        })
 
 # 机会线索管理视图
 class OpportunityListView(LoginRequiredMixin, ListView):
@@ -2675,22 +4156,7 @@ class OpportunityListView(LoginRequiredMixin, ListView):
 
     def get_queryset(self):
         # 机会线索：意向状态为高意向的客户
-        queryset = Customer.objects.filter(delete_time=0, intent_status__in=[1, 2, 3])
-        
-        # 添加数据权限过滤
-        user = self.request.user
-        
-        # 超级管理员可以查看所有客户
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return queryset
-        
-        # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-        queryset = queryset.filter(
-            models.Q(belong_uid=user.id) | 
-            models.Q(share_ids__contains=str(user.id))
-        )
-        
-        return queryset
+        return customer_scope(self.request.user).filter(intent_status__in=[1, 2, 3])
 
 class OpportunityListDataView(LoginRequiredMixin, View):
     """机会线索列表数据API"""
@@ -2699,18 +4165,7 @@ class OpportunityListDataView(LoginRequiredMixin, View):
 
     def get(self, request):
         try:
-            queryset = Customer.objects.filter(delete_time=0, intent_status__in=[1, 2, 3])
-            
-            # 添加数据权限过滤
-            user = self.request.user
-            
-            # 超级管理员可以查看所有客户
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                # 数据权限过滤：只能查看自己的客户及共享给自己的客户
-                queryset = queryset.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                )
+            queryset = customer_scope(request.user).filter(intent_status__in=[1, 2, 3])
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -2759,21 +4214,10 @@ class FollowRecordListView(LoginRequiredMixin, ListView):
 
     def get_queryset(self):
         # 获取当前用户有权限查看的客户ID列表
-        user = self.request.user
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            # 超级管理员可以查看所有跟进记录
-            return FollowRecord.objects.filter(delete_time=0)
-        else:
-            # 获取当前用户有权限查看的客户
-            allowed_customers = Customer.objects.filter(
-                models.Q(belong_uid=user.id) | 
-                models.Q(share_ids__contains=str(user.id))
-            ).filter(delete_time=0)
-            # 只显示这些客户的跟进记录
-            return FollowRecord.objects.filter(
-                customer__in=allowed_customers,
-                delete_time=0
-            )
+        return FollowRecord.objects.filter(
+            customer__in=customer_scope(self.request.user),
+            delete_time=0,
+        )
 
 class FollowRecordListDataView(LoginRequiredMixin, View):
     """跟进记录列表数据API"""
@@ -2785,21 +4229,10 @@ class FollowRecordListDataView(LoginRequiredMixin, View):
             # 获取当前用户
             user = self.request.user
             
-            # 根据用户权限获取可查看的跟进记录
-            if hasattr(user, 'is_superuser') and user.is_superuser:
-                # 超级管理员可以查看所有跟进记录
-                records = FollowRecord.objects.filter(delete_time=0).select_related('customer', 'follow_user').order_by('-follow_time')
-            else:
-                # 获取当前用户有权限查看的客户
-                allowed_customers = Customer.objects.filter(
-                    models.Q(belong_uid=user.id) | 
-                    models.Q(share_ids__contains=str(user.id))
-                ).filter(delete_time=0)
-                # 只显示这些客户的跟进记录
-                records = FollowRecord.objects.filter(
-                    customer__in=allowed_customers,
-                    delete_time=0
-                ).select_related('customer', 'follow_user').order_by('-follow_time')
+            records = FollowRecord.objects.filter(
+                customer__in=customer_scope(request.user),
+                delete_time=0,
+            ).select_related('customer', 'follow_user').order_by('-follow_time')
             
             # 处理搜索
             search = request.GET.get('search', '')
@@ -2849,12 +4282,7 @@ class FollowRecordCreateView(LoginRequiredMixin, View):
                 # 获取当前用户
                 user = request.user
                 # 检查客户是否存在且当前用户有权限查看
-                customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-                
-                # 检查权限
-                if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                    if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                        return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+                customer = get_scoped_customer(user, id=customer_id)
                         
                 # 获取客户的联系人列表
                 contacts = customer.contacts.all()
@@ -2897,12 +4325,7 @@ class FollowRecordCreateView(LoginRequiredMixin, View):
             # 获取当前用户
             user = request.user
             # 检查客户是否存在且当前用户有权限查看
-            customer = get_object_or_404(Customer, id=customer_id, delete_time=0)
-            
-            # 检查权限
-            if not (hasattr(user, 'is_superuser') and user.is_superuser):
-                if customer.belong_uid != user.id and str(user.id) not in customer.share_ids.split(','):
-                    return JsonResponse({'status': 'error', 'message': '您没有权限访问此客户'}, json_dumps_params={'ensure_ascii': False})
+            customer = get_scoped_customer(user, id=customer_id)
             
             # 创建跟进记录
             follow_record = FollowRecord.objects.create(
@@ -2966,11 +4389,11 @@ class FollowRecordUpdateView(LoginRequiredMixin, UpdateView):
         """获取上下文数据，添加自定义跟进字段"""
         context = super().get_context_data(**kwargs)
         # 获取所有启用的自定义跟进字段
-        from customer.models import FollowField
+        from apps.customer.models import FollowField
         context['follow_fields'] = FollowField.objects.filter(is_active=True)
         
         # 获取现有的自定义字段值
-        from customer.models import FollowRecordCustomFieldValue
+        from apps.customer.models import FollowRecordCustomFieldValue
         record = self.object
         existing_values = {}
         if record:
@@ -2988,7 +4411,7 @@ class FollowRecordUpdateView(LoginRequiredMixin, UpdateView):
         
         if self.object:
             # 处理自定义字段值
-            from customer.models import FollowField, FollowRecordCustomFieldValue
+            from apps.customer.models import FollowField, FollowRecordCustomFieldValue
             follow_fields = FollowField.objects.filter(is_active=True)
             
             # 删除旧的自定义字段值
@@ -3182,8 +4605,6 @@ class CallRecordListDataView(LoginRequiredMixin, View):
 
 # 批量导入相关功能
 from django.core.cache import cache
-from django.conf import settings
-
 def _get_pandas():
     try:
         import pandas as pd
@@ -4483,6 +5904,10 @@ class MarketingRobotService:
     def execute(cls, robot_type, request):
         if robot_type not in cls.ROBOTS:
             return {'code': 1, 'msg': '未知营销机器人类型'}
+        if robot_type in {'email_marketing', 'sms_marketing', 'wechat'}:
+            return {'code': 1, 'msg': '该营销活动执行器已停用，请通过营销活动管理执行'}
+        if request is None or not getattr(request, 'user', None):
+            return {'code': 1, 'msg': '执行营销任务需要有效的用户请求'}
         config = cls.get_config().get(robot_type, cls.ROBOTS[robot_type]['fields'])
         validation = cls.validate_robot(robot_type, config)
         if not validation['ready']:
@@ -4494,9 +5919,6 @@ class MarketingRobotService:
         handlers = {
             'customer_service': cls.run_customer_service,
             'telemarketing': cls.run_telemarketing,
-            'email_marketing': cls.run_email_marketing,
-            'sms_marketing': cls.run_sms_marketing,
-            'wechat': cls.run_wechat,
         }
         result = handlers[robot_type](request, config)
         cls.write_log(request, cls.ROBOTS[robot_type]['name'], result['msg'])
@@ -4548,42 +5970,6 @@ class MarketingRobotService:
             )
             created_count += 1
         return {'msg': f'已创建{created_count}个电话营销外呼任务', 'processed_count': created_count}
-
-    @classmethod
-    def run_email_marketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'email')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='email',
-                content=f'邮件营销任务：{config.get("subject", "客户关怀提醒")}；模板：{config.get("template", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个邮件营销任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_sms_marketing(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'短信营销任务：{config.get("signature", "")} {config.get("template", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个短信营销任务', 'processed_count': len(customers)}
-
-    @classmethod
-    def run_wechat(cls, request, config):
-        customers = cls.get_target_customers(int(config.get('batch_size') or 20), 'phone')
-        for customer in customers:
-            FollowRecord.objects.create(
-                customer=customer,
-                follow_type='other',
-                content=f'微信触达任务：{config.get("robot_name", "微信机器人")}；欢迎语：{config.get("welcome_text", "")}',
-                follow_user=request.user,
-            )
-        return {'msg': f'已创建{len(customers)}个微信触达任务', 'processed_count': len(customers)}
 
     @classmethod
     def write_log(cls, request, robot_name, content):
@@ -4748,10 +6134,58 @@ class SpiderTaskStopView(LoginRequiredMixin, View):
 
 
 # 客户字段管理视图
+_FIELD_MANAGEMENT_EMBEDDED_PARAM = '_field_management_embedded'
+
+
+def _field_management_url(tab_id):
+    return f"{reverse('customer:customer_field_management')}?tab={tab_id}"
+
+
+def _is_embedded_field_management_request(request):
+    return request.GET.get(_FIELD_MANAGEMENT_EMBEDDED_PARAM) == '1'
+
+
 @login_required
 def customer_field_page(request):
     """客户字段页面"""
-    return render(request, 'customer/customer_field_list.html')
+    return redirect(_field_management_url('customer-field'))
+
+
+@login_required
+def customer_field_management(request):
+    """统一承载客户、跟进和订单的字段配置页面。"""
+    tab_definitions = (
+        ('customer-field', '客户字段', 'view_customer_field', 'customer:customer_field_list'),
+        ('customer-source', '客户来源', 'view_customer_source', 'customer:customer_source_list'),
+        ('customer-grade', '客户等级', 'view_customer_grade', 'customer:customer_grade_list'),
+        ('customer-intent', '客户意向', 'view_customer_intent', 'customer:customer_intent_list'),
+        ('follow-field', '跟进字段', 'view_follow_field', 'customer:follow_field_list'),
+        ('order-field', '订单字段', 'view_order_field', 'customer:order_field_list'),
+    )
+    is_superuser = getattr(request.user, 'is_superuser', False)
+    tabs = [
+        {
+            'id': tab_id,
+            'title': title,
+            'url': (
+                f"{reverse(url_name)}?{_FIELD_MANAGEMENT_EMBEDDED_PARAM}=1"
+                '&embedded=1'
+            ),
+        }
+        for tab_id, title, permission, url_name in tab_definitions
+        if is_superuser or request.user.has_perm(f'user.{permission}')
+    ]
+
+    requested_tab = request.GET.get('tab', '')
+    available_tab_ids = {tab['id'] for tab in tabs}
+    active_tab = requested_tab if requested_tab in available_tab_ids else ''
+    if not active_tab and tabs:
+        active_tab = tabs[0]['id']
+
+    return render(request, 'customer/field_management.html', {
+        'tabs': tabs,
+        'active_tab': active_tab,
+    })
 
 
 @login_required
@@ -5010,38 +6444,6 @@ def update_call_status(request):
         logger.error(f'更新通话状态失败: {str(e)}')
         return JsonResponse({'code': 1, 'msg': f'更新通话状态失败: {str(e)}'})
 
-# 跟进字段管理视图
-@login_required
-def follow_field_list(request):
-    """跟进字段列表"""
-    from django.shortcuts import render
-    
-    # 准备上下文，使用静态URL路径
-    context = {
-        'page_title': '跟进字段管理',
-        'list_url': '/customer/follow/field/list/data/',
-        'add_url': '/customer/follow/field/form/',
-        'edit_url': '/customer/follow/field/form/{id}/',
-        'delete_url': '/customer/follow/field/delete/{id}/'
-    }
-    
-    return render(request, 'customer/follow_field_list.html', context)
-
-@login_required
-def follow_field_form(request, pk=None):
-    """跟进字段表单"""
-    from apps.common.views_utils import generic_form_view
-    from .models import FollowField
-    from .forms import FollowFieldForm
-    return generic_form_view(
-        request,
-        FollowField,
-        FollowFieldForm,
-        'customer/follow_field_form.html',
-        'customer:follow_field_list',
-        pk
-    )
-
 @login_required
 def follow_field_list_data(request):
     """跟进字段列表数据API"""
@@ -5207,38 +6609,6 @@ def order_field_delete(request, pk):
         return JsonResponse({'code': 1, 'msg': f'删除失败: {str(e)}'})
 
 @login_required
-def order_field_list(request):
-    """订单字段列表"""
-    from django.shortcuts import render
-    
-    # 准备上下文，使用静态URL路径
-    context = {
-        'page_title': '订单字段管理',
-        'list_url': '/customer/order/field/list/data/',
-        'add_url': '/customer/order/field/form/',
-        'edit_url': '/customer/order/field/form/{id}/',
-        'delete_url': '/customer/order/field/delete/{id}/'
-    }
-    
-    return render(request, 'customer/order_field_list.html', context)
-
-@login_required
-def order_field_form(request, pk=None):
-    """订单字段表单"""
-    from apps.common.views_utils import generic_form_view
-    from .models import OrderField
-    from .forms import OrderFieldForm
-    return generic_form_view(
-        request,
-        OrderField,
-        OrderFieldForm,
-        'customer/order_field_form.html',
-        'customer:order_field_list',
-        pk
-    )
-
-
-@login_required
 def follow_field_sync(request):
     """同步跟进字段配置"""
     from django.http import JsonResponse
@@ -5377,7 +6747,7 @@ class ContractAddView(LoginRequiredMixin, View):
         
         if customer_id:
             try:
-                customer = Customer.objects.get(id=customer_id, delete_time=0)
+                customer = get_scoped_customer(request.user, id=customer_id)
                 context['customer'] = customer
                 return render(request, 'customer/add_contract.html', context)
             except Customer.DoesNotExist:
@@ -5407,7 +6777,7 @@ class ContractAddView(LoginRequiredMixin, View):
             
             # 验证客户是否存在
             try:
-                customer = Customer.objects.get(id=customer_id, delete_time=0)
+                customer = get_scoped_customer(request.user, id=customer_id)
             except Customer.DoesNotExist:
                 return JsonResponse({
                     'code': 1,
@@ -5511,11 +6881,20 @@ class CustomerSelectView(LoginRequiredMixin, View):
         try:
             # 获取查询参数
             search = request.POST.get('search', '')
-            page = int(request.POST.get('page', 1))
-            limit = int(request.POST.get('limit', 10))
+            page, limit = get_pagination_params(
+                request,
+                default_limit=10,
+                params=request.POST,
+            )
             
             # 构建查询条件
-            queryset = Customer.objects.filter(delete_time=0)
+            queryset = Customer.objects.filter(delete_time=0).prefetch_related(
+                Prefetch(
+                    'contacts',
+                    queryset=Contact.objects.order_by('-is_primary', 'id'),
+                    to_attr='select_list_contacts',
+                )
+            )
             
             if search:
                 queryset = queryset.filter(
@@ -5528,15 +6907,14 @@ class CustomerSelectView(LoginRequiredMixin, View):
             total_count = queryset.count()
             start = (page - 1) * limit
             end = start + limit
-            customers = queryset[start:end]
+            customers = list(queryset[start:end])
             
             # 构建返回数据
             data = []
             for customer in customers:
                 # 获取主要联系人信息
-                primary_contact = customer.contacts.filter(is_primary=True).first()
-                if not primary_contact:
-                    primary_contact = customer.contacts.first()
+                contacts = getattr(customer, 'select_list_contacts', [])
+                primary_contact = contacts[0] if contacts else None
                 
                 contact_name = primary_contact.contact_person if primary_contact else ''
                 phone = primary_contact.phone if primary_contact else ''
@@ -5638,7 +7016,7 @@ class CustomerContractListView(LoginRequiredMixin, View):
         """获取客户合同列表HTML片段"""
         try:
             # 获取客户信息
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 获取客户的最近合同（最多5个）
             contracts = customer.contracts.filter(delete_time=0).order_by('-create_time')[:5]
@@ -5656,22 +7034,14 @@ class CustomerContractListView(LoginRequiredMixin, View):
             return HttpResponse('<p style="text-align: center; color: #999; padding: 20px;">获取合同列表失败</p>')
 
 
-from django.shortcuts import render, get_object_or_404
-from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
-from django.db.models import Q
-from django.utils import timezone
 from django.core.paginator import Paginator
-from datetime import datetime
-import json
-
-from .models import CustomerSource, CustomerGrade, CustomerIntent, FollowField, OrderField
-from .forms import CustomerSourceForm, CustomerGradeForm, CustomerIntentForm, FollowFieldForm, OrderFieldForm
 from apps.common.views_utils import generic_list_view, generic_form_view
 
 
 @login_required
 def customer_source_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-source'))
     return generic_list_view(
         request,
         CustomerSource,
@@ -5757,6 +7127,8 @@ def customer_source_delete(request, pk):
 
 @login_required
 def customer_grade_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-grade'))
     return generic_list_view(
         request,
         CustomerGrade,
@@ -5842,6 +7214,8 @@ def customer_grade_delete(request, pk):
 
 @login_required
 def customer_intent_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-intent'))
     return generic_list_view(
         request,
         CustomerIntent,
@@ -5959,6 +7333,8 @@ def customer_intent_batch_update_sort(request):
 
 @login_required
 def customer_field_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('customer-field'))
     return generic_list_view(
         request,
         CustomerField,
@@ -6057,6 +7433,8 @@ def customer_field_delete(request, pk):
 
 @login_required
 def follow_field_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('follow-field'))
     return generic_list_view(
         request,
         FollowField,
@@ -6083,6 +7461,8 @@ def follow_field_form(request, pk=None):
 
 @login_required
 def order_field_list(request):
+    if not _is_embedded_field_management_request(request):
+        return redirect(_field_management_url('order-field'))
     return generic_list_view(
         request,
         OrderField,
@@ -6105,6 +7485,5 @@ def order_field_form(request, pk=None):
         'customer:order_field_list',
         pk
     )
-
 
 

@@ -5,8 +5,6 @@
 DT企业智能管理系统是一套基于Django 5.2框架开发的企业级数字化管理平台，旨在为企业提供全方位的智能化管理解决方案。该系统集成了用户管理、客户关系管理、合同管理、财务管理、生产管理、项目管理、办公自动化、人工智能、任务管理、消息管理、企业管理、公共模块、部门管理、岗位管理、企业网盘、个人办公、系统管理、蜘蛛爬虫、工作流、新财务模块、审批模块、首页等二十二个核心功能模块，通过深度融合人工智能技术，帮助企业实现业务流程的智能化升级，提升管理效率，降低运营成本。
 
 系统采用模块化架构设计，各功能模块之间高内聚低耦合，既可独立运行又能协同工作，便于企业根据实际需求进行灵活配置和扩展。系统同时支持私有化部署和云端部署，能够适应不同规模和类型企业的管理需求。无论是中小型企业的日常管理，还是大型集团的复杂业务流程，DT企业智能管理系统都能提供成熟稳定的解决方案。
-<img width="1920" height="911" alt="image" src="https://github.com/user-attachments/assets/0e01d229-5150-4db2-9de2-ff15a6d2fb70" />
-
 
 ## 技术架构
 
@@ -34,6 +32,16 @@ DT企业智能管理系统深度集成了多种主流云存储服务，包括阿
 
 ## 核心功能模块
 
+### 离线中文语音
+
+数字助手默认使用 Sherpa-ONNX 运行 SenseVoice 中文识别和 Kokoro 中文神经语音合成，不需要 API 密钥、外部免费额度或联网调用。完整发布包包含校验过的模型与许可文件，部署时安装 `requirements.txt` 和系统依赖 `ffmpeg`；Docker 镜像和宝塔更新脚本已包含这些步骤。源码部署可运行 `python manage.py setup_voice` 下载固定版本模型，安装后离线使用。
+
+浏览器通过 HTTPS 或 localhost 获取麦克风权限，录音最长 60 秒。点击麦克风开始/结束录音，识别内容提交给现有 AI 助手，回复自动播报。对话理解仍使用项目配置的 AI 模型；语音识别及合成本身在本机完成。播报设置提供自然、舒缓、明快三种语速，数字人嘴型随实际音量变化。
+
+模型按需加载并在每个 Gunicorn worker 内缓存；`VOICE_NUM_THREADS` 默认 2。模型文件约数百 MB，实际内存及延迟取决于 CPU、文本长度和并发 worker 数量，部署时应预留相应资源。不能把免费模型理解为服务器资源免费。
+
+模型来源与许可：SenseVoice 源项目 [FunAudioLLM/SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（MIT）；Kokoro 源项目 [hexgrad/kokoro](https://github.com/hexgrad/kokoro)（Apache-2.0）；推理库及 ONNX 模型发行 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）。原始许可随模型保留在 `runtime/voice`。
+
 ### 用户与权限管理模块
 
 用户与权限管理是企业级应用的基础模块，DT系统在这方面提供了完整成熟的解决方案。用户认证支持用户名密码登录、验证码验证以及多因素认证等多种方式，有效保障账户安全。系统采用基于RBAC（角色权限控制）的权限模型，支持细粒度的权限分配，可精确到菜单、按钮乃至数据字段级别。
@@ -54,7 +62,7 @@ DT企业智能管理系统深度集成了多种主流云存储服务，包括阿
 
 发票管理功能支持发票的开具、作废以及回款跟踪，与财务模块深度集成。拨号记录功能记录了每一次电话沟通的详情，支持通话状态追踪和拨打结果统计。自定义字段功能允许企业根据自身业务需求，在客户、跟进记录、订单等实体上添加自定义字段，灵活扩展系统能力。
 
-此外，系统还集成了天眼查等数据源的爬虫任务，支持自动获取潜在客户的企业信息，辅助销售团队快速了解客户背景，提高商机转化效率。
+此外，系统提供可插拔公开数据源采集架构，首期接入国家企业信用信息公示、ICP备案、公开招投标、公开招聘与企业官网等合法来源。受限来源只有在完成授权、限流与现场验证后才可启用，系统不会把未验证连接器标记为采集成功。
 
 ### 合同管理模块
 
@@ -130,9 +138,9 @@ AI聊天功能提供了智能对话能力，用户可与AI助手进行自然语�
 
 AI意图识别功能支持询价、比价、投诉、复购等多种客户意图的自动识别，帮助企业快速响应客户需求。AI情绪分析功能分析客户反馈的情绪倾向，为服务质量评估和客户关系管理提供数据支持。AI合规检查功能实现敏感词检测和内容合规审核，降低企业合规风险。AI自动触发功能支持基于条件的自动化行动触发，实现业务流程的智能化编排。A/B测试功能支持AI模型效果的对比测试，帮助企业选择最优的AI服务配置。
 
-### 蜘蛛爬虫模块
+### 公开数据采集模块
 
-蜘蛛爬虫模块提供了数据采集任务的管理能力，支持配置爬虫任务、定时执行、数据存储等功能。系统已集成天眼查等数据源的爬虫模板，可自动获取企业工商信息、股东信息、经营异常等数据，为客户开发和风险评估提供数据支撑。
+公开数据采集模块提供目标解析、来源编排、字段证据、企业合并、质量判定和公海入池闭环。每个字段保留来源网址、采集时间与证据状态；任务区分成功、无数据、来源不可用、限流、无效数据和失败，不使用演示数据填补真实采集结果。
 
 ### 工作流模块
 
@@ -196,7 +204,6 @@ export DATABASE_PORT=''              # 留空时 PostgreSQL 默认 5432，MySQL 
 export DATABASE_NAME='dtcall'
 export DATABASE_USER='dtcall_user'
 export DATABASE_PASSWORD='<your-database-password>'
-export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'  # 仅 MySQL/MariaDB 使用；不要再额外包单引号
 ```
 
 也可以使用 `DATABASE_URL` 统一配置数据库连接：
@@ -205,8 +212,6 @@ export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'  # 仅 MySQL/MariaDB 使用；�
 export DATABASE_URL='postgresql://dtcall_user:password@127.0.0.1:5432/dtcall'
 # 或
 export DATABASE_URL='mysql://dtcall_user:password@127.0.0.1:3306/dtcall'
-# 如需指定 MySQL SQL_MODE，可额外设置：
-# export MYSQL_INIT_COMMAND='STRICT_TRANS_TABLES'
 ```
 
 Redis缓存环境变量配置如下：
@@ -255,13 +260,15 @@ python manage.py runserver
 
 对于生产环境部署，不建议使用Django自带的开发服务器。建议使用Gunicorn或uWSGI作为WSGI服务器，它们是高性能的Python WSGI服务器，能够更好地处理并发请求。
 
+如果日志里出现 `Watching for file changes with StatReloader`，说明当前进程仍然是 `python manage.py runserver`。这会启用开发态自动重载，并在文件变化、子进程重启、数据库连接重建等场景下造成服务中断，因此不应承载生产流量。
+
 使用Gunicorn部署时，推荐走项目提供的 `docker-entrypoint.sh` 或在自己的进程管理脚本中先执行迁移，再启动服务：
 
 ```bash
 pip install gunicorn
 python manage.py migrate --noinput
 python manage.py collectstatic --noinput
-gunicorn dtcall.wsgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} --workers ${GUNICORN_WORKERS:-4} --timeout 120
+gunicorn dtcall.asgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} --worker-class uvicorn.workers.UvicornWorker --workers ${GUNICORN_WORKERS:-2} --timeout ${GUNICORN_TIMEOUT:-120}
 ```
 
 建议配置Nginx作为反向代理服务器和静态文件服务器，Nginx可以提供静态文件的快速响应、请求负载均衡、SSL终端等功能。以下是Nginx配置的关键配置项示例：
@@ -270,17 +277,17 @@ gunicorn dtcall.wsgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} -
 server {
     listen 80;
     server_name your_domain;
-    
+
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
-    
+
     location /static/ {
         alias /path/to/dtcall/static/;
     }
-    
+
     location /media/ {
         alias /path/to/dtcall/media/;
     }
@@ -309,7 +316,37 @@ ONLYOFFICE_CALLBACK_BASE_URL=https://erp.example.com
 
 `ONLYOFFICE_CALLBACK_BASE_URL` 可以留空，此时运行时会回退到当前请求域名；前提是本机 ONLYOFFICE 服务也能解析并访问这个同域地址。
 
-`docker-compose.yml` 已包含 `onlyoffice` 服务；手工 Linux 部署请参考：
+管理员也可以在系统页面配置：进入「系统管理 / 系统配置」，点击「服务配置」，新增「文档协同服务」并选择「ONLYOFFICE」。启用后系统会优先读取页面配置；`.env` 仍作为部署默认值和兜底配置保留。
+
+页面字段建议：
+
+```json
+{
+  "接口地址": "/office/",
+  "API密钥": "与 ONLYOFFICE Document Server 相同的 JWT_SECRET",
+  "额外配置": {
+    "callback_base_url": "https://erp.example.com",
+    "server_url": "http://127.0.0.1:8082",
+    "verify_ssl": false
+  }
+}
+```
+
+基础容器默认不启动 ONLYOFFICE：
+
+```bash
+docker compose up -d
+```
+
+该命令会同时启动内部 `update-agent`。它只在 Docker 内网访问宿主发布目录和 Docker Socket，Web 服务不具备这些权限；完成首次部署后，后续在线或离线升级均可在系统页面完成。
+
+启用 ONLYOFFICE 时，先设置 `ONLYOFFICE_JWT_SECRET`，再使用唯一的 override 命令：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml up -d
+```
+
+ONLYOFFICE 仅绑定宿主机 `127.0.0.1`；手工 Linux 部署请参考：
 
 - [ONLYOFFICE Manual Linux Deployment](</E:/研发/dtcall/docs/deployment/onlyoffice-manual-linux.md>)
 - [Nginx Example](</E:/研发/dtcall/docs/deployment/onlyoffice-nginx.conf.example>)
@@ -331,7 +368,69 @@ python manage.py check_onlyoffice
 
 它会检查 iframe、回调域名、公共代理路径，以及可选的 ONLYOFFICE 服务连通性。
 
-生产环境必须启用HTTPS以确保数据传输安全，建议使用Let's Encrypt获取免费的SSL证书。还需要配置定期数据库备份策略，建议每日全量备份并保留最近30天的备份文件。此外，建议部署监控系统监控服务器资源使用情况和应用运行状态，及时发现和处理异常情况。
+### 自动获客与营销上线
+
+本地使用 `python manage.py runserver` 时会自动启动采集 Worker，确保页面创建的
+任务立即进入执行。可通过 `AUTO_START_ACQUISITION_WORKER=false` 关闭，轮询间隔由
+`ACQUISITION_WORKER_POLL_SECONDS` 控制，默认 5 秒。
+
+生产环境必须把采集和营销 Worker 作为独立常驻服务运行，不能放进
+Web 进程：
+
+```bash
+python manage.py run_acquisition_worker \
+  --poll-seconds ${ACQUISITION_WORKER_POLL_SECONDS:-5}
+python manage.py run_marketing_worker \
+  --poll-interval ${MARKETING_WORKER_POLL_SECONDS:-2}
+python manage.py run_knowledge_worker \
+  --poll-seconds ${KNOWLEDGE_WORKER_POLL_SECONDS:-2}
+```
+
+上线前生成独立的渠道凭证加密密钥，并通过密钥管理系统注入环境变量：
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+将输出写入 `MARKETING_CREDENTIAL_KEY`。轮换时递增
+`MARKETING_CREDENTIAL_KEY_VERSION`，旧密钥只放入
+`MARKETING_CREDENTIAL_PREVIOUS_KEYS` 用于解密历史凭证。日志、工单和
+截图中不得记录明文凭证。
+
+首次启用步骤：
+
+1. 逐项确认国家企业信用信息公示、ICP备案、招投标、招聘和企业官网的
+   使用条款、访问许可、域名白名单与限流策略；未确认的来源保持 disabled。
+2. 分别启动两个 Worker，执行 `check_acquisition_readiness --json` 和
+   `check_marketing_readiness --json`。没有近期成功记录或受控试发证据时，
+   `degraded`、`disabled` 和 `blocked` 都不得解释为成功。
+3. 在营销工作台配置渠道凭证，先做健康验证，再向内部测试地址受控试发。
+   只有服务商返回消息 ID 且 `last_live_test_at` 已记录后，渠道才为 ready。
+4. 配置服务商 HTTPS 回调地址和签名密钥，验证 accepted、delivered、
+   bounced、replied、unsubscribed、complained 事件均可审计且重复回调幂等。
+5. 创建最小受众活动，完成受众冻结、人工审批、启动、暂停和取消验收；
+   首个生产活动不得跳过审批。
+
+建议每天运行数据保留任务，先用 `--dry-run` 查看影响范围：
+
+```bash
+python manage.py purge_source_documents --dry-run
+python manage.py purge_source_documents
+python manage.py purge_marketing_payloads --dry-run
+python manage.py purge_marketing_payloads
+```
+
+来源正文默认保留 90 天，Webhook 原始 payload 默认保留 30 天。清理后仍会
+保留来源 URL、内容哈希、字段证据关系、服务商事件 ID、签名结果、处理状态和
+错误摘要。生产监控应告警 Worker 心跳过期、租约积压、来源熔断、渠道验证
+失败、Webhook 拒绝和活动失败率。回滚时先暂停活动并停止 Worker，再回滚 Web
+版本；不要删除受众快照、抑制名单、投递尝试或 Webhook 审计记录。
+
+自动备份调度器应至少每分钟调用一次 `python manage.py auto_backup`。命令会补跑最近到期槽并防止并发重复，备份文件原子发布且记录 SHA-256；下载和还原前会再次校验。生产还原必须先完成隔离恢复演练，再由系统管理员输入完整备份名称确认。PostgreSQL 部署需要 `pg_dump`、`pg_restore`、`createdb`、`dropdb` 与 `psql` 客户端。
+
+生产环境必须启用HTTPS以确保数据传输安全，建议使用Let's Encrypt获取免费的SSL证书。建议每日全量备份、保留至少30天并同步到独立存储，同时监控 Web、采集 Worker、营销 Worker、知识库 Worker、备份调度器、Redis、数据库和渠道回调。
+
+完整上线门禁与回测记录见 [商业化上线检查清单](docs/release/commercial-readiness-checklist.md)。
 
 ## 目录结构
 
@@ -405,7 +504,12 @@ DT企业智能管理系统在设计上遵循高内聚低耦合的原则，具备
 
 **云存储集成**：系统集成了主流云存储服务，提供统一的文件管理接口，支持阿里云OSS、腾讯云COS、百度云BOS、七牛云Kodo、AWS S3以及WebDAV协议存储，满足企业多样化的存储需求。
 
-**多智能体全栈 AI 升级 (v2.0)**：系统引入了轻量级运行时 Agent SDK 实现无障碍智能交互与语音指令，同时构建了独立解耦的多智能体编排层 (`ai-orchestrator`) 负责自动化营销决策，并配置了 AI 异常检测的 CI/CD 自动化流水线。
+### 近期功能更新
+
+- **AI 业务助手**：支持围绕企业业务数据进行自然语言查询，并通过 MCP 工具调用已授权的业务能力。
+- **安全操作确认**：AI 发起的业务写入先生成操作预览，用户确认后再执行；支持对列表结果多选、全选并确认批量操作。
+- **离线中文语音**：数字助手可使用本地语音识别与语音合成能力，降低对外部语音 API 和网络服务的依赖。
+- **企业业务模块**：持续完善客户、订单、合同、财务、库存、生产、项目、审批及协同办公等模块之间的业务流程。
 
 ## 常见问题
 

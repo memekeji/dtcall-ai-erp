@@ -6,35 +6,15 @@
 import os
 import logging
 import json
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+from threading import Lock
 from typing import Optional, Dict, Any
 import requests
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
-
-
-def get_stt_config_from_db():
-    """从数据库获取语音转文字配置"""
-    try:
-        from apps.ai.models import AIModelConfig
-        active_configs = AIModelConfig.get_active_runtime_configs()
-        for config in active_configs:
-            provider = config.get('provider')
-            if provider in ['openai', 'alibaba', 'deepseek', 'doubao', 'tencent', 'azure']:
-                if provider in ['alibaba', 'deepseek', 'doubao', 'tencent']:
-                    provider = 'openai'
-                model_name = config.get('model_name') or ''
-                if 'whisper' not in model_name.lower():
-                    model_name = 'whisper-1'
-                return {
-                    'service_type': provider,
-                    'api_key': config.get('api_key'),
-                    'base_url': config.get('api_base') or config.get('base_url'),
-                    'model': model_name or 'whisper-1'
-                }
-    except Exception as e:
-        logger.warning(f"从数据库获取AI配置失败: {str(e)}")
-
-    return None
 
 
 def get_configured_stt_service():
@@ -46,19 +26,22 @@ def get_configured_stt_service():
                 category=ServiceCategory.STT,
                 is_enabled=True,
             )
-            .exclude(api_key='')
             .order_by('-updated_at', '-created_at')
             .first()
         )
         if not config:
             return None
+        if not config.api_key:
+            raise STTError('已启用的语音识别服务缺少API密钥，请完善服务配置或停用该服务以使用本地识别')
 
         extra = {}
         if config.extra_config:
             try:
                 extra = json.loads(config.extra_config)
-            except json.JSONDecodeError:
-                extra = {}
+            except json.JSONDecodeError as exc:
+                raise STTError('语音识别服务的扩展配置不是有效JSON') from exc
+        if not isinstance(extra, dict):
+            raise STTError('语音识别服务的扩展配置必须是JSON对象')
 
         provider = (config.provider or '').lower()
         if provider in ['aliyun', 'tencent', 'azure', 'custom']:
@@ -75,9 +58,11 @@ def get_configured_stt_service():
         if config.api_secret:
             service_config['secret_key'] = config.api_secret
         return service_config
-    except Exception as e:
-        logger.warning(f"从系统服务配置获取STT配置失败: {str(e)}")
-    return None
+    except STTError:
+        raise
+    except Exception as exc:
+        logger.exception('读取语音识别服务配置失败')
+        raise STTError('无法读取语音识别服务配置，请检查数据库及系统服务配置') from exc
 
 
 class STTService:
@@ -113,18 +98,8 @@ class OpenAISTTService(STTService):
             model: Optional[str] = None):
         super().__init__()
         self.model = model or 'whisper-1'
-        # 优先使用传入的参数，其次从数据库获取
-        if api_key:
-            self.api_key = api_key
-        else:
-            db_config = get_stt_config_from_db()
-            self.api_key = db_config.get('api_key') if db_config else None
-
-        if base_url:
-            self.base_url = base_url
-        else:
-            db_config = get_stt_config_from_db()
-            self.base_url = (db_config.get('base_url') if db_config else None) or 'https://api.openai.com/v1'
+        self.api_key = api_key
+        self.base_url = base_url or 'https://api.openai.com/v1'
 
     def transcribe_audio(self, audio_file_path: str, **kwargs) -> str:
         """使用OpenAI Whisper API进行语音转文字"""
@@ -181,18 +156,8 @@ class BaiduSTTService(STTService):
             api_key: Optional[str] = None,
             secret_key: Optional[str] = None):
         super().__init__()
-        # 优先使用传入的参数，其次从数据库获取
-        if api_key:
-            self.api_key = api_key
-        else:
-            db_config = get_stt_config_from_db()
-            self.api_key = db_config.get('api_key') if db_config else None
-
-        if secret_key:
-            self.secret_key = secret_key
-        else:
-            db_config = get_stt_config_from_db()
-            self.secret_key = db_config.get('secret_key') if db_config else None
+        self.api_key = api_key
+        self.secret_key = secret_key
         self.token_url = "https://aip.baidubce.com/oauth/2.0/token"
         self.stt_url = "https://aip.baidubce.com/rpc/2.0/aasr/v1/create"
 
@@ -270,211 +235,59 @@ class BaiduSTTService(STTService):
         return format_map.get(ext, 'wav')
 
 
+@lru_cache(maxsize=1)
+def _load_local_recognizer(model_path, num_threads):
+    import sherpa_onnx
+
+    root = Path(os.path.relpath(model_path))
+    if not (root / 'model.int8.onnx').is_file() or not (root / 'tokens.txt').is_file():
+        raise STTError('离线识别模型缺失，请安装包含语音模型的完整发布包或运行 setup_voice')
+    recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=str(root / 'model.int8.onnx'), tokens=str(root / 'tokens.txt'),
+        num_threads=num_threads, language='auto', use_itn=True,
+    )
+    return recognizer, Lock()
+
+
 class LocalSTTService(STTService):
-    """本地语音转文字服务（使用开源模型）"""
+    """SenseVoice 中文离线识别，无API额度或外部识别请求。"""
 
-    def __init__(self, model_path: Optional[str] = None):
+    def __init__(self, model_path=None):
         super().__init__()
-        self.model_path = model_path
-        self._recognizer = None
-        self._init_recognizer()
+        self.model_path = str(model_path or settings.LOCAL_STT_MODEL_PATH)
 
-    def _init_recognizer(self):
-        """初始化语音识别器"""
+    def transcribe_audio(self, audio_file_path, **kwargs):
+        import numpy as np
+
+        if not os.path.isfile(audio_file_path):
+            raise STTError('音频文件不存在')
+        if os.path.getsize(audio_file_path) > settings.STT_MAX_FILE_SIZE:
+            raise STTError('音频文件不能超过25MB')
         try:
-            import speech_recognition as sr
-            self._recognizer = sr.Recognizer()
-            logger.info("本地语音识别器初始化成功")
-        except ImportError as e:
-            logger.error(f"SpeechRecognition库未安装: {str(e)}")
-            raise STTError("SpeechRecognition库未安装，请安装依赖")
-        except Exception as e:
-            logger.error(f"语音识别器初始化失败: {str(e)}")
-            raise STTError("语音识别器初始化失败，请检查本地语音识别环境")
-
-    def _convert_audio_format(self, audio_file_path: str) -> str:
-        """将音频文件转换为WAV格式（如果需要）"""
-        try:
-            from pydub import AudioSegment
-            import tempfile
-            import os
-
-            # 检查文件格式
-            file_ext = os.path.splitext(audio_file_path)[1].lower()
-
-            # 如果已经是WAV格式，直接返回原路径
-            if file_ext == '.wav':
-                return audio_file_path
-
-            # 创建临时WAV文件
-            temp_dir = tempfile.gettempdir()
-            temp_wav_path = os.path.join(
-                temp_dir, f"temp_converted_{os.path.basename(audio_file_path)}.wav")
-
-            # 转换音频格式
-            audio = AudioSegment.from_file(audio_file_path)
-            audio = audio.set_frame_rate(16000)  # 设置采样率为16kHz
-            audio = audio.set_channels(1)  # 设置为单声道
-            audio.export(temp_wav_path, format='wav')
-
-            logger.info(f"音频文件已转换为WAV格式: {temp_wav_path}")
-            return temp_wav_path
-
-        except ImportError:
-            logger.warning("pydub库未安装，跳过音频格式转换")
-            return audio_file_path
-        except Exception as e:
-            logger.warning(f"音频格式转换失败: {str(e)}")
-            return audio_file_path
-
-    def transcribe_audio(self, audio_file_path: str, **kwargs) -> str:
-        """使用本地模型进行语音转文字"""
-        if not os.path.exists(audio_file_path):
-            raise STTError("音频文件不存在，请检查音频文件配置")
-
-        try:
-            import speech_recognition as sr
-
-            # 转换音频格式为WAV（如果需要）
-            converted_path = self._convert_audio_format(audio_file_path)
-
-            # 使用SpeechRecognition进行语音识别
-            with sr.AudioFile(converted_path) as source:
-                # 调整环境噪音
-                self._recognizer.adjust_for_ambient_noise(source, duration=0.5)
-
-                # 读取音频数据
-                audio_data = self._recognizer.record(source)
-
-                # 尝试使用离线识别（PocketSphinx）
-                try:
-                    text = self._recognizer.recognize_sphinx(
-                        audio_data, language='zh-CN')
-                    logger.info("使用PocketSphinx离线识别成功")
-                    return text
-                except sr.UnknownValueError:
-                    logger.warning("PocketSphinx无法识别音频内容")
-                    raise STTError("本地离线语音识别未识别到内容，请检查音频质量或配置内网语音识别服务")
-                except Exception as e:
-                    logger.warning(f"PocketSphinx识别失败: {str(e)}")
-                    raise STTError("本地离线语音识别失败，请检查音频文件或配置内网语音识别服务")
-
-        except ImportError as e:
-            logger.error(f"语音识别库未安装: {str(e)}")
-            raise STTError("语音识别库未安装，请安装依赖")
-        except Exception as e:
-            logger.error(f"本地语音转文字失败: {str(e)}")
-            raise STTError("本地语音转文字失败，请检查音频文件或本地识别环境")
-        finally:
-            # 清理临时文件
-            if 'converted_path' in locals() and converted_path != audio_file_path:
-                try:
-                    if os.path.exists(converted_path):
-                        os.remove(converted_path)
-                        logger.info(f"已清理临时文件: {converted_path}")
-                except Exception as e:
-                    logger.warning(f"清理临时文件失败: {str(e)}")
-
-
-class FreeSTTService(STTService):
-    """免费语音转文字服务（使用开源API或本地模型）"""
-
-    def __init__(self, service_type: str = None):
-        super().__init__()
-        # 优先使用传入的service_type，其次使用settings中的配置
-        if service_type is None:
-            self.service_type = getattr(
-                settings, 'FREE_STT_SERVICE_TYPE', 'local')
-        else:
-            self.service_type = service_type
-        self._fallback_services = []
-        # 初始化备用服务
-        self._init_fallback_services()
-
-    def _init_fallback_services(self):
-        """初始化备用服务列表"""
-        # 按优先级顺序添加备用服务
-        if self.service_type == 'local':
-            # 优先尝试本地服务
-            try:
-                # 检查是否安装了SpeechRecognition库
-                pass
-                # 优先使用本地离线识别
-                self._fallback_services.append('local_offline')
-            except ImportError:
-                logger.warning("SpeechRecognition库未安装，无法使用本地语音识别")
-
-        # 添加其他可能的免费服务
-        self._fallback_services.append('mock')  # 模拟服务作为最后备选
-
-    def transcribe_audio(self, audio_file_path: str, **kwargs) -> str:
-        """使用免费服务进行语音转文字"""
-        if not os.path.exists(audio_file_path):
-            raise STTError("音频文件不存在，请检查音频文件配置")
-
-        # 检查文件大小
-        file_size = os.path.getsize(audio_file_path)
-        max_size = getattr(settings, 'STT_MAX_FILE_SIZE', 25 * 1024 * 1024)
-        if file_size > max_size:
-            raise STTError(f"音频文件过大，超过{max_size // (1024 * 1024)}MB限制")
-
-        # 按优先级尝试不同的免费服务
-        for service_name in self._fallback_services:
-            try:
-                if service_name == 'local_offline':
-                    return self._transcribe_local_offline(
-                        audio_file_path, **kwargs)
-                elif service_name == 'speech_recognition':
-                    return self._transcribe_with_speech_recognition(
-                        audio_file_path, **kwargs)
-                elif service_name == 'mock':
-                    return self._transcribe_with_mock(
-                        audio_file_path, **kwargs)
-            except Exception as e:
-                logger.warning(f"免费语音转文字服务 {service_name} 失败: {str(e)}")
-                continue
-
-        # 所有服务都失败
-        raise STTError("所有免费语音转文字服务均不可用")
-
-    def _transcribe_local_offline(self, audio_file_path: str, **kwargs) -> str:
-        """使用本地离线语音识别（PocketSphinx）"""
-        try:
-            import speech_recognition as sr
-
-            # 创建识别器
-            r = sr.Recognizer()
-
-            # 使用WAV文件
-            with sr.AudioFile(audio_file_path) as source:
-                # 调整环境噪音
-                r.adjust_for_ambient_noise(source, duration=0.5)
-                audio = r.record(source)
-
-            # 使用Sphinx离线识别
-            text = r.recognize_sphinx(audio, language='zh-CN')
-            logger.info("本地离线语音识别成功")
-            return text
-
-        except sr.UnknownValueError:
-            raise STTError("本地离线识别无法识别音频内容")
-        except Exception as e:
-            logger.warning(f"本地离线语音识别失败: {str(e)}")
-            raise STTError("本地离线语音识别失败，请检查音频文件或本地识别环境")
-
-    def _transcribe_with_speech_recognition(
-            self, audio_file_path: str, **kwargs) -> str:
-        """使用SpeechRecognition库进行语音转文字（兼容旧版本）"""
-        try:
-            # 优先尝试本地离线识别
-            return self._transcribe_local_offline(audio_file_path, **kwargs)
-        except Exception as e:
-            logger.warning(f"本地离线识别失败: {str(e)}")
-            raise STTError("本地离线语音识别失败，请配置内网语音识别服务")
-
-    def _transcribe_with_mock(self, audio_file_path: str, **kwargs) -> str:
-        """语音转文字服务（已移除模拟实现）"""
-        raise STTError("模拟服务已移除，请使用正式的语音转文字服务")
+            decoded = subprocess.run(
+                ['ffmpeg', '-v', 'error', '-nostdin', '-i', str(audio_file_path),
+                 '-t', '61', '-f', 'f32le', '-ac', '1', '-ar', '16000', 'pipe:1'],
+                capture_output=True, check=True, timeout=25,
+            )
+            samples = np.frombuffer(decoded.stdout, dtype='<f4')
+            if not samples.size or samples.size > 60 * 16000:
+                raise STTError('录音内容为空或超过60秒，请分段录音')
+            recognizer, lock = _load_local_recognizer(self.model_path, settings.VOICE_NUM_THREADS)
+            # ponytail: serialize inference per worker; use a dedicated inference worker if concurrency grows.
+            with lock:
+                stream = recognizer.create_stream()
+                stream.accept_waveform(16000, samples)
+                recognizer.decode_stream(stream)
+                return stream.result.text.strip()
+        except STTError:
+            raise
+        except FileNotFoundError as exc:
+            raise STTError('缺少 ffmpeg 音频解码器，请安装发布包要求的系统依赖') from exc
+        except (subprocess.SubprocessError, ValueError) as exc:
+            raise STTError('录音格式无法解码，请检查音频内容') from exc
+        except Exception as exc:
+            logger.exception('本地语音识别失败')
+            raise STTError('离线识别失败，请检查语音模型和 sherpa-onnx 依赖') from exc
 
 
 class STTServiceFactory:
@@ -503,14 +316,8 @@ class STTServiceFactory:
                 api_key=kwargs.get('api_key'),
                 secret_key=kwargs.get('secret_key')
             )
-        elif service_type == 'local':
+        elif service_type in ('local', 'free'):
             return LocalSTTService(model_path=kwargs.get('model_path'))
-        elif service_type == 'free':
-            # FreeSTTService只接受service_type参数，过滤掉其他参数
-            service_kwargs = {}
-            if 'service_type' in kwargs:
-                service_kwargs['service_type'] = kwargs['service_type']
-            return FreeSTTService(**service_kwargs)
         else:
             raise ValueError(f"不支持的语音转文字服务类型: {service_type}")
 
@@ -535,7 +342,7 @@ def transcribe_audio_file(
         str: 转写后的文本
     """
     if service_type == 'auto':
-        configured_service = get_configured_stt_service() or get_stt_config_from_db()
+        configured_service = get_configured_stt_service()
         if configured_service:
             service_type = configured_service.pop('service_type', 'openai')
             kwargs = {**configured_service, **kwargs}
@@ -543,11 +350,4 @@ def transcribe_audio_file(
             service_type = getattr(settings, 'DEFAULT_STT_SERVICE', 'free')
 
     service = STTServiceFactory.create_service(service_type, **kwargs)
-    try:
-        return service.transcribe_audio(audio_file_path, **kwargs)
-    except STTError as exc:
-        if service_type == 'free':
-            raise STTError(
-                "当前未配置可用的语音转文字服务。请在系统服务配置中启用STT服务，或配置支持音频转写的AI模型。"
-            ) from exc
-        raise
+    return service.transcribe_audio(audio_file_path, **kwargs)

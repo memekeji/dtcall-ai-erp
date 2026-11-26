@@ -7,10 +7,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% if is_edit %}编辑任务{% else %}新建任务{% endif %}</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <style>
+        body { background: #f7f8fa; }
+        .task-form-shell { max-width: 900px; margin: 0 auto; padding: 24px; }
+        .task-form-panel { background: #fff; border: 1px solid #e8eaf0; border-radius: 8px; padding: 24px 24px 8px; }
+        .task-form-title { margin: 0 0 20px; font-size: 18px; font-weight: 600; color: #1f2329; }
+        .task-form-panel .layui-form-label { width: 92px; padding-left: 0; }
+        .task-form-panel .layui-input-block { margin-left: 112px; }
+        @media (max-width: 768px) {
+            .task-form-shell { padding: 12px; }
+            .task-form-panel { padding: 16px 12px 4px; }
+            .task-form-panel .layui-form-label { width: 82px; }
+            .task-form-panel .layui-input-block { margin-left: 102px; }
+        }
+    </style>
 </head>
 
 <body>
-    <div class="layui-container" style="padding: 20px;">
+    <div class="layui-container task-form-shell">
+        <div class="task-form-panel">
+        <h1 class="task-form-title">{% if is_edit %}编辑任务{% else %}新建任务{% endif %}</h1>
         <form class="layui-form" lay-filter="taskForm">
             {% csrf_token %}
             <div class="layui-row layui-col-space15">
@@ -31,25 +48,12 @@
                         <label class="layui-form-label">所属项目</label>
                         <div class="layui-input-block">
                             {% if task and task.project_id %}
-                                <!-- 编辑任务时，显示任务关联的项目 -->
                                 <input type="text" name="project_name" value="{{ task.project.name }}" class="layui-input" readonly>
                                 <input type="hidden" name="project_id" value="{{ task.project.id }}">
-                            {% elif current_project_id %}
-                                <!-- 新增任务时，显示URL参数传递的项目 -->
-                                <!-- 修复：使用更可靠的条件判断，避免类型转换问题 -->
-                                {% for project in projects %}
-                                    {% if project.id|stringformat:"s" == current_project_id %}
-                                        <input type="text" name="project_name" value="{{ project.name }}" class="layui-input" readonly>
-                                        <input type="hidden" name="project_id" value="{{ project.id }}">
-                                    {% endif %}
-                                {% endfor %}
-                                <!-- 备选方案：如果找不到项目，显示URL参数 -->
-                                {% if not projects|length %}
-                                    <input type="text" name="project_name" value="项目ID: {{ current_project_id }}" class="layui-input" readonly>
-                                    <input type="hidden" name="project_id" value="{{ current_project_id }}">
-                                {% endif %}
+                            {% elif current_project %}
+                                <input type="text" name="project_name" value="{{ current_project.name }}" class="layui-input" readonly>
+                                <input type="hidden" name="project_id" value="{{ current_project.id }}">
                             {% else %}
-                                <!-- 保留原逻辑，防止意外情况 -->
                                 <select name="project_id">
                                     <option value="">请选择项目</option>
                                     {% for project in projects %}

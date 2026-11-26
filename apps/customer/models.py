@@ -1,5 +1,12 @@
+from decimal import Decimal
+
 from django.db import models
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db.models import Sum
+from django.db.models.functions import Coalesce, Length, Trim
+from django.db.models.lookups import GreaterThan
 from apps.user.models import Admin
 
 
@@ -69,26 +76,95 @@ class SpiderTask(models.Model):
 
 class Contact(models.Model):
     customer = models.ForeignKey(
-        'Customer',
+        "Customer",
         on_delete=models.CASCADE,
-        related_name='contacts',
-        verbose_name='关联客户')
-    contact_person = models.CharField(max_length=100, verbose_name='联系人姓名')
-    phone = models.CharField(max_length=20, verbose_name='联系电话')
-    is_primary = models.BooleanField(default=False, verbose_name='是否主要联系人')
+        related_name="contacts",
+        verbose_name="关联客户",
+    )
+    contact_person = models.CharField(
+        max_length=100, blank=True, verbose_name="联系人姓名"
+    )
+    phone = models.CharField(max_length=100, blank=True, verbose_name="联系电话")
+    is_primary = models.BooleanField(default=False, verbose_name="是否主要联系人")
     position = models.CharField(
-        max_length=100,
-        blank=True,
+        max_length=100, blank=True, null=True, verbose_name="职位"
+    )
+    email = models.EmailField(blank=True, null=True, verbose_name="电子邮箱")
+    source_enterprise_contact = models.OneToOneField(
+        "spider.EnterpriseContact",
+        on_delete=models.SET_NULL,
         null=True,
-        verbose_name='职位')
-    email = models.EmailField(blank=True, null=True, verbose_name='电子邮箱')
+        blank=True,
+        related_name="customer_contact",
+        verbose_name="来源企业联系人",
+    )
+    source_verification_status = models.CharField(
+        max_length=20, blank=True, verbose_name="来源验证状态"
+    )
+    source_url = models.URLField(max_length=1000, blank=True, verbose_name="来源 URL")
+    public_purpose = models.CharField(
+        max_length=255, blank=True, verbose_name="公开业务用途"
+    )
+    source_observed_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="来源采集时间"
+    )
+    legacy_missing_channel = models.BooleanField(
+        default=False,
+        editable=False,
+        verbose_name="历史缺失联系渠道",
+    )
 
     class Meta:
-        verbose_name = '客户联系人'
-        verbose_name_plural = '客户联系人'
+        verbose_name = "客户联系人"
+        verbose_name_plural = "客户联系人"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(legacy_missing_channel=True)
+                    | GreaterThan(
+                        Coalesce(
+                            Length(Trim(models.F("phone"))),
+                            models.Value(0),
+                        ),
+                        0,
+                    )
+                    | GreaterThan(
+                        Coalesce(
+                            Length(Trim(models.F("email"))),
+                            models.Value(0),
+                        ),
+                        0,
+                    )
+                ),
+                name="customer_contact_phone_or_email",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.legacy_missing_channel:
+            manager = type(self)._base_manager
+            database = kwargs.get("using") or self._state.db
+            if database:
+                manager = manager.using(database)
+            is_existing_legacy = (
+                not self._state.adding
+                and manager.filter(
+                    pk=self.pk,
+                    legacy_missing_channel=True,
+                ).exists()
+            )
+            if not is_existing_legacy:
+                raise ValidationError(
+                    {
+                        "legacy_missing_channel": (
+                            "历史缺失联系渠道标记只能由数据迁移设置。"
+                        )
+                    }
+                )
+        super().save(*args, **kwargs)
 
     def __str__(self):
-        return f'{self.contact_person} - {self.phone}'
+        return f"{self.contact_person} - {self.phone}"
 
 
 class CallRecord(models.Model):
@@ -159,6 +235,7 @@ class Customer(models.Model):
         max_length=255,
         default='',
         blank=True,
+        unique=True,
         verbose_name='客户名称')
 
     customer_source = models.ForeignKey(
@@ -271,7 +348,6 @@ class Customer(models.Model):
         verbose_name = '客户表'
         verbose_name_plural = verbose_name
         indexes = [
-            models.Index(fields=['name'], name='idx_customer_name'),
             models.Index(
                 fields=['create_time'],
                 name='idx_customer_create_time'),
@@ -291,6 +367,11 @@ class Customer(models.Model):
 
     def __str__(self):
         return self.name or f'客户#{self.id}'
+
+    def save(self, *args, **kwargs):
+        # Treat leading/trailing whitespace as input noise before enforcing uniqueness.
+        self.name = (self.name or '').strip()
+        return super().save(*args, **kwargs)
 
     @property
     def is_deleted(self):
@@ -476,6 +557,32 @@ class CustomerField(models.Model):
         return self.name
 
 
+class CustomerCreditProfile(models.Model):
+    """客户授信额度及启用状态；实际占用由应收账款实时汇总。"""
+    customer = models.OneToOneField(
+        Customer, on_delete=models.CASCADE, related_name='credit_profile', verbose_name='客户')
+    credit_limit = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='授信额度')
+    is_active = models.BooleanField(default=True, verbose_name='启用授信控制')
+    approved_by = models.ForeignKey(
+        Admin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='approved_customer_credits', verbose_name='审批人')
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name='审批时间')
+    remark = models.TextField(blank=True, verbose_name='备注')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'customer_credit_profile'
+        verbose_name = '客户授信'
+        verbose_name_plural = verbose_name
+
+    def remaining_limit(self):
+        from apps.finance.models import AccountsReceivable
+        used = AccountsReceivable.objects.filter(customer_id=self.customer_id).exclude(
+            status='settled').aggregate(total=Sum('amount') - Sum('received_amount'))
+        return max(Decimal('0'), self.credit_limit - (used['total'] or Decimal('0')))
+
+
 class CustomerCustomFieldValue(models.Model):
     customer = models.ForeignKey(
         Customer,
@@ -547,6 +654,11 @@ class FollowRecord(models.Model):
 
 class CustomerOrder(models.Model):
     """客户订单模型"""
+    ORDER_TYPE_CHOICES = [
+        ('sales', '销售订单'),
+        ('purchase', '采购订单'),
+    ]
+
     STATUS_CHOICES = [
         ('pending', '待处理'),
         ('confirmed', '已确认'),
@@ -575,6 +687,13 @@ class CustomerOrder(models.Model):
         on_delete=models.CASCADE,
         related_name='orders',
         verbose_name='关联客户')
+    supplier = models.ForeignKey(
+        'contract.Supplier',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='customer_orders',
+        verbose_name='关联供应商')
     contract = models.ForeignKey(
         'CustomerContract',
         on_delete=models.SET_NULL,
@@ -583,12 +702,25 @@ class CustomerOrder(models.Model):
         verbose_name='关联合同')
     order_number = models.CharField(
         max_length=100, unique=True, verbose_name='订单编号')
+    order_type = models.CharField(
+        max_length=20,
+        choices=ORDER_TYPE_CHOICES,
+        default='sales',
+        verbose_name='订单类型')
     product_name = models.CharField(max_length=255, verbose_name='产品名称')
     amount = models.DecimalField(
         max_digits=15,
         decimal_places=2,
         verbose_name='订单金额')
     order_date = models.DateField(verbose_name='订单日期')
+    expiry_date = models.DateField(
+        blank=True, null=True, db_index=True, verbose_name='到期日期')
+    remind_before_days = models.PositiveSmallIntegerField(
+        default=7,
+        validators=[MinValueValidator(0), MaxValueValidator(365)],
+        verbose_name='提前提醒天数')
+    reminder_channels = models.JSONField(
+        default=list, blank=True, verbose_name='客户提醒方式')
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -631,9 +763,83 @@ class CustomerOrder(models.Model):
         verbose_name = '客户订单'
         verbose_name_plural = verbose_name
         ordering = ['-order_date']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(remind_before_days__lte=365),
+                name='customer_order_remind_days_lte_365',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(expiry_date__isnull=True)
+                    | models.Q(expiry_date__gte=models.F('order_date'))
+                ),
+                name='customer_order_expiry_not_before_order',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.customer.name} - {self.order_number}'
+
+    def clean(self):
+        super().clean()
+        if self.expiry_date and self.order_date and self.expiry_date < self.order_date:
+            raise ValidationError({'expiry_date': '到期日期不能早于订单日期'})
+        channels = self.reminder_channels
+        if not isinstance(channels, list) or any(
+                channel not in ('email', 'sms') for channel in channels):
+            raise ValidationError({'reminder_channels': '客户提醒方式无效'})
+
+
+class CustomerOrderReminder(models.Model):
+    """订单到期提醒的幂等投递记录。"""
+    TRIGGER_CHOICES = [
+        ('pre_expiry', '到期前提醒'),
+        ('expired', '到期提醒'),
+    ]
+    CHANNEL_CHOICES = [
+        ('employee', '站内消息'),
+        ('email', '邮件'),
+        ('sms', '短信'),
+    ]
+    STATUS_CHOICES = [
+        ('processing', '处理中'),
+        ('accepted', '已受理'),
+        ('suppressed', '已跳过'),
+        ('failed', '失败'),
+    ]
+
+    order = models.ForeignKey(
+        CustomerOrder,
+        on_delete=models.CASCADE,
+        related_name='expiry_reminders',
+        verbose_name='订单')
+    trigger = models.CharField(
+        max_length=20, choices=TRIGGER_CHOICES, verbose_name='提醒节点')
+    channel = models.CharField(
+        max_length=20, choices=CHANNEL_CHOICES, verbose_name='提醒方式')
+    scheduled_date = models.DateField(verbose_name='计划提醒日期')
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='processing', verbose_name='状态')
+    attempt_count = models.PositiveSmallIntegerField(default=0, verbose_name='尝试次数')
+    provider_message_id = models.CharField(
+        max_length=255, blank=True, verbose_name='渠道消息ID')
+    error = models.TextField(blank=True, verbose_name='结果说明')
+    last_attempt_at = models.DateTimeField(null=True, blank=True, verbose_name='最近尝试时间')
+    sent_at = models.DateTimeField(null=True, blank=True, verbose_name='受理时间')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'mimu_customer_order_reminder'
+        verbose_name = '订单到期提醒'
+        verbose_name_plural = verbose_name
+        ordering = ['-scheduled_date', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['order', 'trigger', 'channel', 'scheduled_date'],
+                name='customer_order_reminder_once',
+            ),
+        ]
 
 
 class CustomerContract(models.Model):

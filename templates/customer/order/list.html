@@ -89,9 +89,6 @@
         <div class="layui-row layui-col-space15">
             <div class="layui-col-md12">
                 <div class="layui-card">
-                    <div class="layui-card-header">
-                        <h3>客户订单管理</h3>
-                    </div>
                     <div class="layui-card-body">
                         <!-- 操作按钮和搜索表单 -->
                         <div class="toolbar-container">
@@ -114,7 +111,12 @@
                             <div class="search-group">
                                 <form class="layui-form" id="searchForm">
                                     <div class="search-inputs">
-                                        <input type="text" name="search" placeholder="订单号/产品名/客户名" class="layui-input">
+                                        <input type="text" name="search" placeholder="订单号/客户/供应商" class="layui-input">
+                                        <select name="order_type" class="layui-input">
+                                            <option value="">全部类型</option>
+                                            <option value="sales">销售订单</option>
+                                            <option value="purchase">采购订单</option>
+                                        </select>
                                         <select name="status" class="layui-input">
                                             <option value="">全部状态</option>
                                             <option value="pending">待处理</option>
@@ -125,7 +127,13 @@
                                             <option value="completed">已完成</option>
                                             <option value="cancelled">已取消</option>
                                         </select>
-                                        <button type="submit" class="layui-btn layui-btn-sm search-btn">
+                                        <select name="expiry_scope" class="layui-input">
+                                            <option value="">全部到期状态</option>
+                                            <option value="expiring_7">7 天内到期</option>
+                                            <option value="expiring_30">30 天内到期</option>
+                                            <option value="expired_30">近 30 天已到期</option>
+                                        </select>
+                                        <button type="submit" class="layui-btn layui-btn-sm search-btn" lay-submit lay-filter="orderSearch">
                                             <i class="layui-icon layui-icon-search"></i> 搜索
                                         </button>
                                         <button type="reset" class="layui-btn layui-btn-sm layui-btn-primary search-btn">
@@ -150,14 +158,16 @@
     </script>
 
     <!-- 行工具栏模板 -->
+    {% verbatim %}
     <script type="text/html" id="barDemo">
         <div class="action-buttons">
             <a class="layui-btn layui-btn-xs" lay-event="detail">详情</a>
             <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
-            <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="pay">收款</a>
+            <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="pay">{{# if(d.order_type === 'purchase'){ }}付款{{# } else { }}收款{{# } }}</a>
             <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="del">删除</a>
         </div>
     </script>
+    {% endverbatim %}
 
     <script src="/static/js/jquery.min.js"></script>
     <script src="/static/layui/layui.js"></script>
@@ -193,9 +203,15 @@
                                 {type: 'checkbox', fixed: 'left'},
                                 {field: 'id', title: 'ID', width: 80, fixed: 'left', sort: true},
                                 {field: 'order_number', title: '订单号', width: 150, sort: true},
+                                {field: 'order_type_display', title: '订单类型', width: 100, templet: function(d) {
+                                    return d && d.order_type_display ? d.order_type_display : '-';
+                                }},
                                 {field: 'customer_name', title: '客户名称', width: 200, templet: function(d) {
                                     return d && d.customer_name ? 
                                         d.customer_name : '-';
+                                }},
+                                {field: 'supplier_name', title: '供应商', width: 180, templet: function(d) {
+                                    return d && d.supplier_name ? d.supplier_name : '-';
                                 }},
                                 {field: 'product_name', title: '产品名称', width: 200},
                                 {field: 'amount', title: '订单金额', width: 120, sort: true, templet: function(d){
@@ -217,6 +233,12 @@
                                     return '<span class="layui-badge ' + statusClass + '">' + (d.status_display || '') + '</span>';
                                 }},
                                 {field: 'order_date', title: '订单日期', width: 120, sort: true},
+                                {field: 'expiry_date', title: '到期日期', width: 150, sort: true, templet: function(d) {
+                                    if (!d || !d.expiry_date) return '-';
+                                    if (d.days_remaining < 0) return '<span class="layui-badge layui-bg-red">' + d.expiry_date + '</span>';
+                                    if (d.days_remaining <= 7) return '<span class="layui-badge layui-bg-orange">' + d.expiry_date + '</span>';
+                                    return d.expiry_date;
+                                }},
                                 {field: 'create_time', title: '创建时间', width: 160, sort: true},
                                 {field: 'description', title: '订单描述', minWidth: 200},
                                 {title: '操作', width: 200, fixed: 'right', align: 'center', toolbar: '#barDemo'}
@@ -259,20 +281,18 @@
                 }
             
                 // 搜索表单提交
-                if (form && typeof form.on === 'function') {
-                    try {
-                        form.on('submit()', function(data) {
-                            if (table && typeof table.reload === 'function') {
-                                table.reload('orderTable', {
-                                    where: data && data.field ? data.field : {},
-                                    page: {curr: 1}
-                                });
-                            }
-                            return false;
-                        });
-                    } catch (e) {
-                        console.error('表单提交事件绑定失败:', e);
-                    }
+                if (typeof $ !== 'undefined') {
+                    $('#searchForm').on('submit', function(event) {
+                        event.preventDefault();
+                        if (table && typeof table.reload === 'function') {
+                            var query = $.param(getSearchParams());
+                            table.reload('orderTable', {
+                                url: '{% url "customer:customer_order_list_data" %}' + (query ? '?' + query : ''),
+                                where: {},
+                                page: {curr: 1}
+                            });
+                        }
+                    });
                 }
             
                 // 重置表单
@@ -283,6 +303,7 @@
                                 $('#searchForm')[0].reset();
                                 if (table && typeof table.reload === 'function') {
                                     table.reload('orderTable', {
+                                        url: '{% url "customer:customer_order_list_data" %}',
                                         where: {},
                                         page: {curr: 1}
                                     });
@@ -395,9 +416,38 @@
             
                 // 显示导入对话框
                 function showImportDialog() {
-                    if (layer && typeof layer.msg === 'function') {
-                        layer.msg('订单批量导入功能开发中');
-                    }
+                    var columns = 'order_number,customer_name,product_name,amount,order_date,order_type,status,expiry_date,remind_before_days,supplier_name,description,remark';
+                    var example = 'ORD-2026-001,示例客户,服务项目,1000.00,2026-11-06,sales,pending,2026-12-31,7,,合同约定的服务项目,备注';
+                    var template = document.createElement('a');
+                    template.href = URL.createObjectURL(new Blob(['\ufeff' + columns + '\n' + example], {type: 'text/csv;charset=utf-8;'}));
+                    template.download = '客户订单导入模板.csv';
+                    template.click();
+                    URL.revokeObjectURL(template.href);
+
+                    var input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = '.csv,text/csv';
+                    input.onchange = function() {
+                        if (!input.files || !input.files[0]) return;
+                        var formData = new FormData();
+                        formData.append('file', input.files[0]);
+                        formData.append('csrfmiddlewaretoken', $('[name=csrfmiddlewaretoken]').val());
+                        var loading = layer.load(1);
+                        fetch('{% url "customer:customer_order_batch_import" %}', {method: 'POST', body: formData, credentials: 'same-origin'})
+                            .then(function(response) { return response.json().then(function(body) { return {ok: response.ok, body: body}; }); })
+                            .then(function(result) {
+                                var body = result.body;
+                                var details = (body.errors || []).slice(0, 20).map(function(error) { return '第 ' + error.row + ' 行：' + error.message; }).join('\n');
+                                if ((body.errors || []).length > 20) details += '\n其余错误请修正后重新导入。';
+                                layer.alert((body.message || '导入失败') + (details ? '\n' + details : ''), {title: '订单导入结果', area: ['560px', '420px']}, function(index) {
+                                    layer.close(index);
+                                    if (result.ok && body.imported) table.reload('orderTable');
+                                });
+                            })
+                            .catch(function() { layer.msg('导入失败，请检查网络后重试', {icon: 2}); })
+                            .finally(function() { layer.close(loading); });
+                    };
+                    input.click();
                 }
             
                 // 批量删除
@@ -464,7 +514,7 @@
                                         editOrder(data.id);
                                         break;
                                     case 'pay':
-                                        showPaymentDialog(data.id);
+                                        showPaymentDialog(data.id, data.order_type);
                                         break;
                                     case 'del':
                                         deleteOrder(data.id);
@@ -546,14 +596,14 @@
                 }
             
                 // 收款操作
-                function showPaymentDialog(orderId) {
+                function showPaymentDialog(orderId, orderType) {
                     if (!orderId) return;
                     
                     if (layer && typeof layer.open === 'function') {
                         try {
                             layer.open({
                                 type: 1,
-                                title: '订单收款',
+                                title: orderType === 'purchase' ? '订单付款' : '订单收款',
                                 area: ['80%', '100%'],
                                 shade: 0.3,
                                 offset: 'r',
@@ -561,17 +611,17 @@
                                 content: `
                                     <div class="layui-form" style="padding: 20px;">
                                         <div class="layui-form-item">
-                                            <label class="layui-form-label">收款金额</label>
+                                            <label class="layui-form-label">${orderType === 'purchase' ? '付款金额' : '收款金额'}</label>
                                             <div class="layui-input-block">
-                                                <input type="number" name="amount" placeholder="请输入收款金额" 
+                                                <input type="number" name="amount" placeholder="请输入${orderType === 'purchase' ? '付款' : '收款'}金额"
                                                        class="layui-input" min="0" step="0.01" required lay-verify="required|number">
                                             </div>
                                         </div>
                                         <div class="layui-form-item">
-                                            <label class="layui-form-label">收款方式</label>
+                                            <label class="layui-form-label">${orderType === 'purchase' ? '付款方式' : '收款方式'}</label>
                                             <div class="layui-input-block">
                                                 <select name="payment_method" lay-verify="required">
-                                                    <option value="">请选择收款方式</option>
+                                                    <option value="">请选择${orderType === 'purchase' ? '付款' : '收款'}方式</option>
                                                     <option value="alipay">支付宝</option>
                                                     <option value="wechat">微信支付</option>
                                                     <option value="bank">银行转账</option>
@@ -580,21 +630,21 @@
                                             </div>
                                         </div>
                                         <div class="layui-form-item">
-                                            <label class="layui-form-label">收款日期</label>
+                                            <label class="layui-form-label">${orderType === 'purchase' ? '付款日期' : '收款日期'}</label>
                                             <div class="layui-input-block">
                                                 <input type="text" name="payment_date" class="layui-input" 
-                                                       lay-verify="required" readonly placeholder="请选择收款日期">
+                                                       lay-verify="required" readonly placeholder="请选择${orderType === 'purchase' ? '付款' : '收款'}日期">
                                             </div>
                                         </div>
                                         <div class="layui-form-item">
                                             <label class="layui-form-label">备注</label>
                                             <div class="layui-input-block">
-                                                <textarea name="remark" placeholder="请输入收款备注" 
+                                                <textarea name="remark" placeholder="请输入收付款备注"
                                                           class="layui-textarea"></textarea>
                                             </div>
                                         </div>
                                         <div class="layui-form-item" style="text-align: center; margin-top: 30px;">
-                                            <button class="layui-btn layui-btn-normal" lay-submit lay-filter="submitPayment">确认收款</button>
+                                            <button class="layui-btn layui-btn-normal" lay-submit lay-filter="submitPayment">确认${orderType === 'purchase' ? '付款' : '收款'}</button>
                                             <button type="button" class="layui-btn layui-btn-primary" onclick="if (window.layer && window.layer.closeAll) window.layer.closeAll()">取消</button>
                                         </div>
                                     </div>

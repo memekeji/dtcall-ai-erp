@@ -13,6 +13,279 @@ from django.utils import timezone
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 
+class DigitalHumanTTSAPIViewTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True)
+
+    def post(self, payload):
+        request = self.factory.post(
+            '/ai/voice/tts/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        request.user = self.user
+
+        from apps.ai.views import DigitalHumanTTSAPIView
+
+        return DigitalHumanTTSAPIView.as_view()(request)
+
+    def test_returns_wav_audio_from_configured_tts_service(self):
+        audio = b'RIFF' + b'0' * 32
+
+        with patch(
+            'apps.ai.views.LocalTTSService.synthesize_wav',
+            return_value=audio,
+        ):
+            response = self.post({'text': '请播报本周待跟进商机。'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'audio/wav')
+        self.assertEqual(response.content, audio)
+
+    def test_returns_mpeg_audio_when_tts_service_returns_mp3(self):
+        audio = b'ID3' + b'0' * 32
+
+        with patch(
+            'apps.ai.views.LocalTTSService.synthesize_wav',
+            return_value=audio,
+        ):
+            response = self.post({'text': '播报测试。'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'audio/mpeg')
+
+    def test_rejects_empty_tts_text(self):
+        response = self.post({'text': '   '})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)['message'], '播报内容不能为空')
+
+    def test_returns_service_unavailable_when_tts_fails(self):
+        from apps.ai.utils.tts_service import TTSError
+
+        with patch(
+            'apps.ai.views.LocalTTSService.synthesize_wav',
+            side_effect=TTSError('TTS服务不可用'),
+        ):
+            response = self.post({'text': '播报测试。'})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)['message'], 'TTS服务不可用')
+
+
+    def test_rejects_unknown_voice_style_and_empty_audio(self):
+        with patch('apps.ai.views.LocalTTSService.synthesize_wav', return_value=b'') as synthesize:
+            self.assertEqual(self.post({'text': '测试', 'voice_style': 'unknown'}).status_code, 400)
+            synthesize.assert_not_called()
+            self.assertEqual(self.post({'text': '测试'}).status_code, 503)
+
+
+class DigitalHumanVoiceServiceTests(SimpleTestCase):
+    def test_configured_tts_has_priority_and_failure_never_changes_provider(self):
+        from apps.ai.utils.tts_service import LocalTTSService, TTSError
+
+        service = LocalTTSService()
+        config = SimpleNamespace(provider='custom')
+        with patch.object(service, '_get_enabled_tts_config', return_value=config), \
+                patch.object(service, '_synthesize_http_tts', return_value=b'voice') as configured, \
+                patch.object(service, '_synthesize_offline_tts') as offline:
+            self.assertEqual(service.synthesize_wav('你好'), b'voice')
+            configured.assert_called_once()
+            offline.assert_not_called()
+            configured.side_effect = ValueError('bad credentials')
+            with self.assertRaises(TTSError):
+                service.synthesize_wav('你好')
+            offline.assert_not_called()
+            configured.side_effect = None
+            configured.return_value = b''
+            with self.assertRaises(TTSError):
+                service.synthesize_wav('你好')
+            offline.assert_not_called()
+
+    def test_neural_tts_uses_selected_prosody(self):
+        import io
+        import wave
+        from threading import Lock
+        import numpy as np
+        from apps.ai.utils.tts_service import LocalTTSService
+
+        engine = MagicMock()
+        engine.generate.return_value = SimpleNamespace(samples=np.array([.1, -.1] * 100), sample_rate=24000)
+        service = LocalTTSService()
+        with patch.object(service, '_get_enabled_tts_config', return_value=None), \
+                patch('apps.ai.utils.tts_service._load_local_tts', return_value=(engine, Lock())):
+            audio = service.synthesize_wav('你好', voice_style='calm')
+        engine.generate.assert_called_once_with('你好', sid=3, speed=.92)
+        with wave.open(io.BytesIO(audio)) as wav:
+            self.assertEqual(wav.getnframes(), 200)
+            self.assertEqual(wav.getframerate(), 24000)
+
+    def test_azure_friendly_ssml_is_escaped_and_valid(self):
+        from xml.etree import ElementTree
+        from apps.ai.utils.tts_service import LocalTTSService
+
+        ssml = LocalTTSService()._build_azure_ssml('欢迎 <用户> & 同事', 'zh-CN-XiaoxiaoNeural', 'natural')
+        root = ElementTree.fromstring(ssml)
+        self.assertIn('欢迎 <用户> & 同事', ''.join(root.itertext()))
+        self.assertIn('style="friendly"', ssml)
+
+
+class LocalSTTAPIViewTests(SimpleTestCase):
+    def post(self, audio=None):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.ai.views import LocalSTTAPIView
+
+        request = RequestFactory().post('/ai/voice/stt/', {'audio': SimpleUploadedFile('voice.webm', audio)} if audio is not None else {})
+        request.user = SimpleNamespace(is_authenticated=True)
+        return LocalSTTAPIView.as_view()(request)
+
+    def test_transcribes_actual_upload_and_always_removes_temporary_file(self):
+        def transcribe(path, service_type):
+            self.assertEqual(Path(path).read_bytes(), b'recorded-audio')
+            self.assertEqual(service_type, 'auto')
+            self.path = path
+            return '  查询订单  '
+
+        with patch('apps.ai.utils.stt_service.transcribe_audio_file', side_effect=transcribe):
+            response = self.post(b'recorded-audio')
+        self.assertEqual(json.loads(response.content)['text'], '查询订单')
+        self.assertFalse(Path(self.path).exists())
+
+    def test_reports_stt_and_file_errors_instead_of_false_success(self):
+        from apps.ai.utils.stt_service import STTError
+
+        self.assertEqual(self.post().status_code, 400)
+        self.assertEqual(self.post(b'').status_code, 400)
+        with patch('apps.ai.utils.stt_service.transcribe_audio_file', side_effect=STTError('未配置STT')):
+            response = self.post(b'audio')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)['message'], '未配置STT')
+        with patch('tempfile.NamedTemporaryFile', side_effect=OSError('disk error')):
+            self.assertEqual(self.post(b'audio').status_code, 500)
+        with patch('apps.ai.utils.stt_service.transcribe_audio_file', return_value=' '):
+            self.assertEqual(self.post(b'audio').status_code, 422)
+
+
+class OfflineSpeechModelTests(SimpleTestCase):
+    def test_sdk_cancels_pending_permission_and_delivers_to_existing_chat(self):
+        import shutil
+        import subprocess
+
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('Node.js is required for the browser SDK regression check')
+        sdk_path = Path(__file__).parents[2] / 'static/js/ai-agent-sdk.js'
+        script = r"""
+        const assert = require('node:assert/strict');
+        let layout;
+        global.window = {addEventListener() {}, location: {origin: 'http://localhost'},
+          sessionStorage: {setItem() {}, removeItem() {}}, aiAssistantLayerIndex: 1,
+          innerWidth: 390, innerHeight: 844,
+          layui: {layer: {style(index, value) { layout = value; }}}};
+        let resolvePermission;
+        Object.defineProperty(global, 'navigator', {value: {mediaDevices: {getUserMedia: () => new Promise(r => resolvePermission = r)}}, configurable: true});
+        global.MediaRecorder = class {
+          constructor() { this.state = 'inactive'; }
+          start() { this.state = 'recording'; }
+          stop() { this.state = 'inactive'; }
+          static isTypeSupported() { return true; }
+        };
+        window.MediaRecorder = global.MediaRecorder;
+        require('node:vm').runInThisContext(require('node:fs').readFileSync(process.argv[1], 'utf8') + '\nglobal.TestSDK = AIAgentSDK;');
+        (async () => {
+          const sdk = Object.create(TestSDK.prototype);
+          sdk.updateVoiceButtonState = sdk.updateDigitalHumanVoiceStatus = sdk.showLayerMessage = () => {};
+          const pending = sdk.startServerVoiceInput();
+          const firstPermission = resolvePermission;
+          sdk.stopVoiceInput();
+          const next = sdk.startServerVoiceInput();
+          let oldStopped = false;
+          firstPermission({getTracks: () => [{stop: () => oldStopped = true}]});
+          await pending;
+          assert.ok(oldStopped);
+          assert.equal(sdk.voiceInputPhase, 'starting');
+          let nextStopped = false;
+          resolvePermission({getTracks: () => [{stop: () => nextStopped = true}]});
+          await next;
+          assert.equal(sdk.voiceInputPhase, 'recording');
+          const recorder = sdk.voiceMediaRecorder;
+          sdk.stopServerVoiceInput();
+          assert.equal(sdk.voiceInputPhase, 'transcribing');
+          sdk.cleanupServerVoiceInput();
+          sdk.resetVoiceButton();
+          assert.ok(nextStopped);
+          assert.equal(recorder.onstop, null);
+          assert.equal(sdk.voiceInputPhase, 'idle');
+          let delivered;
+          global.document = {getElementById: () => ({}), querySelector: () => ({
+            contentDocument: {readyState: 'complete'},
+            contentWindow: {postMessage: (data, origin) => delivered = {data, origin}}})};
+          sdk.getPageBusinessContext = () => ({});
+          sdk.buildPageBusinessSummary = () => ({text: ''});
+          sdk.openAIAssistant('第二条语音消息');
+          assert.deepEqual(delivered, {data: {type: 'ai_voice_message', text: '第二条语音消息'}, origin: 'http://localhost'});
+          assert.deepEqual(layout, {left: 0, top: 0, width: '390px', height: '844px'});
+          window.innerWidth = 1304;
+          sdk.openAIAssistant();
+          assert.deepEqual(layout, {left: 261, top: 0, width: '1043px', height: '844px'});
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+        """
+        result = subprocess.run([node, '-e', script, str(sdk_path)], capture_output=True, text=True, encoding='utf-8', timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_setup_verifies_archive_and_reuses_checked_installation(self):
+        import io
+        import hashlib
+        import tarfile
+        from tempfile import TemporaryDirectory
+        from django.core.management import call_command
+        from django.test import override_settings
+
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w:bz2') as archive:
+            for name, content in [('model.onnx', b'model'), ('LICENSE', b'license')]:
+                member = tarfile.TarInfo('test-model/' + name)
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+        data = buffer.getvalue()
+        response = MagicMock(status_code=206)
+        response.headers = {'Content-Range': f'bytes 0-{len(data)-1}/{len(data)}'}
+        response.iter_content.return_value = [data]
+        packages = ((1, 'test-model', len(data), hashlib.sha256(data).hexdigest()),)
+        with TemporaryDirectory() as directory, override_settings(VOICE_MODEL_ROOT=directory), \
+                patch('apps.ai.management.commands.setup_voice.MODEL_PACKAGES', packages), \
+                patch('apps.ai.management.commands.setup_voice.MODEL_LICENSES', {'test-model': 'test/source'}), \
+                patch('apps.ai.management.commands.setup_voice.requests.get', return_value=response) as download:
+            call_command('setup_voice', stdout=io.StringIO())
+            self.assertEqual(Path(directory, 'test-model/model.onnx').read_bytes(), b'model')
+            self.assertEqual(Path(directory, 'test-model/LICENSE').read_bytes(), b'license')
+            self.assertIn('https://github.com/test/source', Path(directory, 'test-model/SOURCE.txt').read_text())
+            call_command('setup_voice', stdout=io.StringIO())
+            download.assert_called_once()
+            Path(directory, 'test-model/model.onnx').write_bytes(b'tampered')
+            call_command('setup_voice', stdout=io.StringIO())
+            self.assertEqual(download.call_count, 2)
+
+    def test_local_recognizer_decodes_upload_and_rejects_excess_duration(self):
+        import numpy as np
+        from tempfile import NamedTemporaryFile
+        from threading import Lock
+        from apps.ai.utils.stt_service import LocalSTTService, STTError
+
+        recognizer = MagicMock()
+        recognizer.create_stream.return_value.result.text = '查询客户订单'
+        with NamedTemporaryFile() as audio_file, \
+                patch('apps.ai.utils.stt_service.subprocess.run') as decode, \
+                patch('apps.ai.utils.stt_service._load_local_recognizer', return_value=(recognizer, Lock())):
+            decode.return_value.stdout = np.zeros(16000, dtype='<f4').tobytes()
+            self.assertEqual(LocalSTTService().transcribe_audio(audio_file.name), '查询客户订单')
+            recognizer.decode_stream.assert_called_once()
+            decode.return_value.stdout = np.zeros(61 * 16000, dtype='<f4').tobytes()
+            with self.assertRaises(STTError):
+                LocalSTTService().transcribe_audio(audio_file.name)
+
+
 class AIModelRegistryTests(SimpleTestCase):
     def test_enhanced_workflow_models_are_registered(self):
         expected_models = {
@@ -110,6 +383,25 @@ class AIServiceSourceQualityTests(SimpleTestCase):
 
 
 class AILegacyWritePathCompatibilityTests(SimpleTestCase):
+    def test_production_ai_code_has_no_business_page_write_rejection(self):
+        ai_root = Path(__file__).parent
+        obsolete_phrases = (
+            '需要在对应业务页面核对并确认后执行',
+            '需要在业务页面中确认后执行',
+            '不会直接新增业务数据',
+            'AI工具执行已被安全策略禁用',
+        )
+        offenders = []
+        for path in ai_root.rglob('*.py'):
+            if path.name == 'tests.py':
+                continue
+            source = path.read_text(encoding='utf-8')
+            for phrase in obsolete_phrases:
+                if phrase in source:
+                    offenders.append(f'{path.relative_to(ai_root)}: {phrase}')
+
+        self.assertEqual(offenders, [])
+
     def test_legacy_data_assistant_returns_unified_confirmation_plan(self):
         from apps.ai.services.intelligent_assistant import IntelligentDataAssistant
 
@@ -817,6 +1109,8 @@ class AIChatExecutionPayloadTests(SimpleTestCase):
         with patch('apps.ai.services.intent_recognition_service.intent_recognition_service.process_request', return_value=intent_result), \
                 patch('apps.ai.services.operation_service.AIOperation.objects.create', return_value=SimpleNamespace(id=55, confirmation_token='token-55')), \
                 patch('apps.ai.services.operation_service.AIOperationConfirmation.objects.create'), \
+                patch('django.db.transaction.Atomic.__enter__'), \
+                patch('django.db.transaction.Atomic.__exit__', return_value=False), \
                 patch.object(
                     AIChatStreamView,
                     'save_chat_record',
@@ -1137,92 +1431,28 @@ class AIChatStreamingResponseTests(SimpleTestCase):
 
         self.assertEqual(chunks, ['你', '好'])
 
-    def test_stream_user_request_does_not_reclassify_non_ai_requests(self):
+    def test_stream_user_request_calls_mcp_once_without_legacy_classification(self):
         from apps.ai.services.enhanced_intent_service import enhanced_intent_service
 
-        user = SimpleNamespace(
-            is_authenticated=True,
-            is_superuser=False,
-            pk=7,
-            has_perm=lambda perm: True,
-        )
-        intent_result = {
-            'intent': 'DATA_QUERY',
-            'confidence': 0.92,
-            'action': 'list',
-            'data_type': 'customer',
-            'entities': {},
-            'requires_confirmation': False,
-            'source': 'ai',
-            'ai_available': True,
-            'ai_configured': True,
-            'model_provider': 'openai',
-            'model_name': 'gpt-5.5',
-        }
+        user = SimpleNamespace(is_authenticated=True, pk=7)
+        payload = {'success': True, 'message': '共有4个客户', 'source': 'ai'}
+        with patch('apps.ai.services.mcp_assistant.mcp_assistant.process', return_value=payload) as process, \
+                patch.object(enhanced_intent_service.classifier, 'classify_intent') as classify:
+            events = list(enhanced_intent_service.stream_user_request(user, '查客户数量'))
+        self.assertEqual([event['type'] for event in events], ['chunk', 'done'])
+        self.assertEqual(events[-1]['payload'], payload)
+        process.assert_called_once()
+        self.assertIs(process.call_args.args[0], user)
+        classify.assert_not_called()
 
-        with patch.object(
-            enhanced_intent_service.classifier,
-            'classify_intent',
-            return_value=intent_result,
-        ) as classify_intent, \
-                patch.object(
-                    enhanced_intent_service.query_service,
-                    'process_query',
-                    return_value={'success': True, 'result': 'ok', 'specific_intent': 'customer_list'},
-                ):
-            events = list(enhanced_intent_service.stream_user_request(user, '查一下客户', chat_id=None))
-
-        self.assertEqual(classify_intent.call_count, 1)
-        self.assertEqual(events[-1]['type'], 'done')
-
-    def test_stream_user_request_keeps_successful_ai_chat_when_model_stream_succeeds(self):
+    def test_stream_user_request_preserves_mcp_failure(self):
         from apps.ai.services.enhanced_intent_service import enhanced_intent_service
-        from apps.ai.services.ai_intent_classifier import ai_intent_classifier
 
-        user = SimpleNamespace(
-            is_authenticated=True,
-            is_superuser=True,
-            pk=7,
-            has_perm=lambda perm: True,
-        )
-        intent_result = {
-            'intent': 'AI_CHAT',
-            'confidence': 0.96,
-            'source': 'ai',
-            'ai_available': True,
-            'ai_configured': True,
-            'model_provider': 'openai',
-            'model_name': 'gpt-5.5',
-        }
-        ai_client = SimpleNamespace(
-            stream_chat_completion=MagicMock(return_value=iter(['上游', '成功']))
-        )
-
-        with patch.object(
-            enhanced_intent_service.classifier,
-            'classify_intent',
-            return_value=intent_result,
-        ), patch.object(
-            ai_intent_classifier,
-            '_ensure_ai_client',
-        ), patch.object(
-            ai_intent_classifier,
-            'ai_config',
-            {'provider': 'openai', 'model_name': 'gpt-5.5'},
-        ), patch.object(
-            ai_intent_classifier,
-            'ai_client',
-            ai_client,
-        ):
-            events = list(enhanced_intent_service.stream_user_request(user, '帮我解释一下当前页面', chat_id=None))
-
-        self.assertEqual([event['type'] for event in events], ['chunk', 'chunk', 'done'])
-        self.assertEqual(''.join(event.get('content', '') for event in events), '上游成功')
-        payload = events[-1]['payload']
-        self.assertEqual(payload['source'], 'ai')
-        self.assertTrue(payload['ai_available'])
-        self.assertNotEqual(payload.get('source'), 'safe_fallback')
-        self.assertEqual(payload['message'], '上游成功')
+        payload = {'success': False, 'message': '模型不可用', 'source': 'unavailable'}
+        with patch('apps.ai.services.mcp_assistant.mcp_assistant.process', return_value=payload):
+            events = list(enhanced_intent_service.stream_user_request(SimpleNamespace(pk=7), '删除客户'))
+        self.assertEqual(events[-1], {'type': 'error', 'payload': payload})
+        self.assertFalse(events[-1]['payload']['success'])
 
     def test_generate_streaming_response_emits_thinking_chunk_and_done_events(self):
         from apps.ai.views import AIChatStreamView
@@ -1243,6 +1473,23 @@ class AIChatStreamingResponseTests(SimpleTestCase):
         self.assertIn('event: chunk', stream_text)
         self.assertIn('event: done', stream_text)
         self.assertIn('"chat_id": 3', stream_text)
+
+    def test_stream_event_serializes_decimal_composite_data(self):
+        from apps.ai.views import AIChatStreamView
+
+        stream_text = AIChatStreamView()._serialize_stream_event(
+            'done',
+            {
+                'success': True,
+                'data': {
+                    'type': 'composite',
+                    'items': [{'amount': Decimal('1200.50')}],
+                },
+            },
+        )
+
+        self.assertIn('event: done', stream_text)
+        self.assertIn('"amount": "1200.50"', stream_text)
 
     def test_stream_view_returns_streaming_http_response(self):
         from apps.ai.views import AIChatStreamView
@@ -1693,7 +1940,9 @@ class AIOperationPreviewServiceTests(SimpleTestCase):
         operation = SimpleNamespace(id=101, confirmation_token='token-101')
 
         with patch('apps.ai.services.operation_service.AIOperation.objects.create', return_value=operation) as create_operation, \
-                patch('apps.ai.services.operation_service.AIOperationConfirmation.objects.create') as create_confirmation:
+                patch('apps.ai.services.operation_service.AIOperationConfirmation.objects.create') as create_confirmation, \
+                patch('django.db.transaction.Atomic.__enter__'), \
+                patch('django.db.transaction.Atomic.__exit__', return_value=False):
             created = operation_service.create_preview_operation(
                 user=user,
                 chat=None,
@@ -1710,6 +1959,20 @@ class AIOperationPreviewServiceTests(SimpleTestCase):
 
 
 class AIConfirmationServiceTests(SimpleTestCase):
+    def test_build_action_request_normalizes_order_update_status(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        request = confirmation_service.build_action_request({
+            'action': 'update',
+            'data_type': 'order',
+            'entities': {
+                'object_ids': [55],
+                'status': '已完成',
+            },
+        })
+
+        self.assertEqual(request.changes['status'], 'completed')
+
     def test_build_action_request_uses_entity_name_for_customer_create(self):
         from apps.ai.services.confirmation_service import confirmation_service
 
@@ -2251,86 +2514,40 @@ class AIApprovalConversationExecutionTests(TestCase):
             ApprovalTask.objects.filter(approval=approval, status='pending').exists()
         )
 
-    def test_confirm_operation_repairs_legacy_empty_approval_preview(self):
+    def test_confirmation_does_not_invent_missing_approval_fields(self):
         from django.contrib.auth import get_user_model
         from apps.ai.models import AIChat, AIChatMessage
         from apps.ai.services.operation_service import operation_service
-        from apps.approval.models import Approval, ApprovalFlow, ApprovalStep, ApprovalType
+        from apps.approval.models import Approval
 
-        user_model = get_user_model()
-        user = user_model.objects.create_user(
-            username='approval-ai-legacy-preview',
-            password='test-pass-123',
-            is_superuser=True,
-        )
-        approval_type = ApprovalType.objects.create(
-            name='请假审批',
-            code='LEAVE-TYPE-LEGACY-AI',
-            is_active=True,
-        )
-        flow = ApprovalFlow.objects.create(
-            name='请假审批流程',
-            code='LEAVE-FLOW-LEGACY-AI',
-            approval_type=approval_type,
-            is_active=True,
-        )
-        ApprovalStep.objects.create(
-            flow=flow,
-            step_name='人事审批',
-            step_order=1,
-            step_type='specific_user',
-            action_type='approve',
-            approver=user,
+        user = get_user_model().objects.create_user(
+            username='approval-ai-legacy-preview', password='test-pass-123', is_superuser=True,
         )
         chat = AIChat.objects.create(user=user, title='legacy-preview')
-        user_message = AIChatMessage.objects.create(chat=chat, role='user', content='帮我请个假')
         ai_message = AIChatMessage.objects.create(
-            chat=chat,
-            role='assistant',
-            content='已识别到新增审批意图。AI 只负责识别和带您进入业务页面，不会直接新增业务数据，请在页面内核对后再保存。',
-            runtime_payload={
-                'success': True,
-                'requires_confirmation': True,
-                'intent_type': 'DATA_CREATE',
-                'action': 'create',
-                'data_type': 'approval',
-                'entities': {'request_type': '请假'},
-            },
+            chat=chat, role='assistant', content='待确认',
+            runtime_payload={'action': 'create', 'data_type': 'approval', 'entities': {'request_type': '请假'}},
         )
-        operation = operation_service.create_preview_operation(
-            user=user,
-            chat=chat,
-            user_message=user_message,
-            ai_message=ai_message,
-            payload={
-                'action_plan': {
-                    'resource': 'approval',
-                    'operation': 'create',
-                    'object_ids': [],
-                    'changes': {},
-                    'filters': {},
-                    'context': {},
-                },
-                'confirmation': {'required': True, 'message': '待确认'},
-            },
-        )
-
-        result = operation_service.confirm_operation(
-            operation.id,
-            operation.confirmation_token,
-            user,
-        )
-
-        self.assertTrue(result['success'])
+        operation = operation_service.create_preview_operation(user, chat, None, ai_message, {
+            'action_plan': {'resource': 'approval', 'operation': 'create', 'changes': {}},
+            'confirmation': {'required': True},
+        })
+        result = operation_service.confirm_operation(operation.id, operation.confirmation_token, user)
+        self.assertFalse(result['success'])
         operation.refresh_from_db()
-        self.assertEqual(operation.preview_payload['changes']['flow_id'], flow.id)
-        self.assertEqual(operation.preview_payload['changes']['title'], '请假申请')
-        approval = Approval.objects.get(applicant_id=user.id)
-        self.assertEqual(approval.flow_id, flow.id)
-        self.assertEqual(approval.type_id, approval_type.id)
+        self.assertEqual(operation.preview_payload['changes'], {})
+        self.assertFalse(Approval.objects.filter(applicant_id=user.pk).exists())
 
 
 class AIOperationConfirmServiceTests(SimpleTestCase):
+    def setUp(self):
+        atomic = patch('apps.ai.services.operation_service.transaction.atomic')
+        atomic.start()
+        self.addCleanup(atomic.stop)
+        rollback = patch('apps.ai.services.operation_service.transaction.set_rollback')
+        rollback.start()
+        self.addCleanup(rollback.stop)
+
     def test_confirm_operation_validates_token_and_updates_status(self):
         try:
             from apps.ai.services.operation_service import operation_service
@@ -2348,17 +2565,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             gateway = gateway_cls.return_value
             gateway.execute_confirmed_action.return_value = {'success': True, 'message': 'done'}
             operation.confirmation = confirmation
@@ -2393,11 +2611,12 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related:
-            select_related.return_value.get.return_value = operation
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update:
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
 
             result = operation_service.confirm_operation(
@@ -2426,6 +2645,7 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
@@ -2447,12 +2667,12 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
             ],
         }
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.AIOperationChangeSet.objects.create') as create_change_set, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway = gateway_cls.return_value
             gateway.execute_confirmed_action.return_value = gateway_result
@@ -2485,17 +2705,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway_cls.return_value.execute_confirmed_action.return_value = {
                 'success': True,
@@ -2509,7 +2730,7 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
                 user=user,
             )
 
-        select_related.return_value.get.assert_called_once_with(id=9, user=user)
+        select_for_update.return_value.get.assert_called_once_with(id=9, user=user)
 
     def test_confirm_operation_rejects_cancelled_preview(self):
         from apps.ai.services.operation_service import operation_service
@@ -2525,12 +2746,13 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
 
             result = operation_service.confirm_operation(
@@ -2557,17 +2779,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic'), \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway_cls.return_value.execute_confirmed_action.return_value = {
                 'success': False,
@@ -2598,17 +2821,18 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(
             token='token-9',
+            expires_at=None,
             is_used=False,
             confirmed_by=None,
             confirmed_at=None,
             save=MagicMock(),
         )
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related, \
+        with patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as select_for_update, \
                 patch('apps.ai.services.operation_service.timezone.now', return_value='NOW'), \
                 patch('apps.ai.services.operation_service.transaction.atomic') as atomic, \
                 patch('apps.ai.services.operation_service.AIActionGateway') as gateway_cls:
-            select_related.return_value.get.return_value = operation
+            select_for_update.return_value.get.return_value = operation
             operation.confirmation = confirmation
             gateway_cls.return_value.execute_confirmed_action.return_value = {
                 'success': True,
@@ -2622,7 +2846,7 @@ class AIOperationConfirmServiceTests(SimpleTestCase):
                 user=user,
             )
 
-        atomic.assert_called_once()
+        self.assertEqual(atomic.call_count, 2)
 
 
 class AIOperationCancelServiceTests(SimpleTestCase):
@@ -2647,7 +2871,9 @@ class AIOperationCancelServiceTests(SimpleTestCase):
         )
         confirmation = SimpleNamespace(token='token-9')
 
-        with patch('apps.ai.services.operation_service.AIOperation.objects.select_related') as select_related:
+        with patch('apps.ai.services.operation_service.transaction.atomic'), \
+                patch('apps.ai.services.operation_service.AIOperation.objects.select_for_update') as lock:
+            select_related = lock.return_value.select_related
             select_related.return_value.get.return_value = operation
             operation.confirmation = confirmation
 
@@ -2782,51 +3008,30 @@ class AIIntentCoverageTests(SimpleTestCase):
 
         self.assertEqual(result['data_type'], 'finance_account')
 
-    def test_rule_fallback_recognizes_work_report_without_unpack_error(self):
+    def test_model_failure_never_guesses_business_actions(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result('帮我看一下本周周报', 'AI 模型暂时不可用')
+        for query in [
+            '帮我看一下本周周报', '新增订单，客户是阿里云国际站，金额1100',
+            '帮我查一下网盘分享链接', '我要发起报销审批流程', '起草质量巡检公文',
+            '录入库存物料MAT-001', '发布这份公文', '审核这张入库单',
+            '处理库存预警', '查一下我的联系人', '看看今天的生产任务',
+            '查订单财务记录', '看看未处理的库存预警', '看看我已审批的流程',
+            '看待入库确认的入库单', '查已暂停生产任务', '看待发布公文', '看维修中的设备',
+        ]:
+            with self.subTest(query=query):
+                result = classifier._safe_fallback_result(query, '模型不可用')
+                self.assertEqual(result['source'], 'unavailable')
+                self.assertEqual(result['confidence'], 0)
+                self.assertIsNone(result['data_type'])
+                self.assertFalse(result['requires_confirmation'])
+                self.assertEqual(result['fallback_options'], [])
 
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'work_report')
 
-    def test_rule_fallback_prefers_order_for_create_query_with_customer_name(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '帮我添加一个订单，客户是阿里云国际站，订单金额：1100',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'order')
-
-    def test_rule_fallback_recognizes_disk_share_query(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result('帮我查一下网盘分享链接', '未配置模型')
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'disk_share')
-
-    def test_rule_fallback_recognizes_approval_create_as_confirmable(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result('我要发起一个报销审批流程', '未配置模型')
-
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'approval_flow')
-        self.assertTrue(result['requires_confirmation'])
-
-    def test_enhance_corrects_ai_chat_when_business_query_is_clear(self):
+    def test_enhance_does_not_guess_query_when_model_returns_chat(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -2838,11 +3043,11 @@ class AIIntentCoverageTests(SimpleTestCase):
             'data_type': None,
         }, '看一下我的待审批流程')
 
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'approval_task')
+        self.assertEqual(result['intent'], 'AI_CHAT')
+        self.assertEqual(result['action'], 'chat')
+        self.assertIsNone(result['data_type'])
 
-    def test_enhance_repairs_leave_request_ai_chat_to_confirmable_approval_create(self):
+    def test_enhance_does_not_invent_approval_from_leave_keywords(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -2854,13 +3059,13 @@ class AIIntentCoverageTests(SimpleTestCase):
             'data_type': None,
         }, '帮我请假')
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'approval')
-        self.assertEqual(result['entities']['request_type'], 'leave_request')
-        self.assertTrue(result['requires_confirmation'])
+        self.assertEqual(result['intent'], 'AI_CHAT')
+        self.assertEqual(result['action'], 'chat')
+        self.assertIsNone(result['data_type'])
+        self.assertEqual(result['entities'], {})
+        self.assertFalse(result['requires_confirmation'])
 
-    def test_enhance_overrides_wrong_ai_data_type_for_leave_request(self):
+    def test_enhance_preserves_model_target_for_leave_request(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
         classifier = AIIntentClassifier()
@@ -2875,8 +3080,8 @@ class AIIntentCoverageTests(SimpleTestCase):
 
         self.assertEqual(result['intent'], 'DATA_CREATE')
         self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'approval')
-        self.assertEqual(result['entities']['request_type'], 'leave_request')
+        self.assertEqual(result['data_type'], 'employee_care')
+        self.assertEqual(result['entities'], {})
         self.assertTrue(result['requires_confirmation'])
 
     def test_safe_fallback_marks_configured_service_failure(self):
@@ -2896,202 +3101,20 @@ class AIIntentCoverageTests(SimpleTestCase):
         self.assertEqual(result['model_provider'], 'openai')
         self.assertEqual(result['model_name'], 'gpt-5.4')
 
-    def test_rule_fallback_collects_candidate_data_types_for_ambiguous_write_query(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '帮我添加一个订单，客户是阿里云国际站，订单金额：1100',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['data_type'], 'order')
-        self.assertEqual(result['entities']['candidate_data_types'], ['order', 'customer'])
 
-    def test_rule_fallback_recognizes_document_create_from_office_terms(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '起草一份公文，标题是质量巡检通知',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'document')
-        self.assertTrue(result['requires_confirmation'])
 
-    def test_rule_fallback_recognizes_inventory_create_from_material_terms(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '录入一个库存物料，编码 MAT-001',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_CREATE')
-        self.assertEqual(result['action'], 'create')
-        self.assertEqual(result['data_type'], 'inventory')
-        self.assertTrue(result['requires_confirmation'])
 
-    def test_rule_fallback_recognizes_document_publish_action(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '发布这份公文',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_UPDATE')
-        self.assertEqual(result['action'], 'publish')
-        self.assertEqual(result['data_type'], 'document')
-        self.assertTrue(result['requires_confirmation'])
 
-    def test_rule_fallback_recognizes_stockin_approve_action(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '审核这张入库单',
-            'AI 模型暂时不可用',
-        )
 
-        self.assertEqual(result['intent'], 'DATA_UPDATE')
-        self.assertEqual(result['action'], 'approve')
-        self.assertEqual(result['data_type'], 'stockin')
-        self.assertTrue(result['requires_confirmation'])
-
-    def test_rule_fallback_recognizes_alert_approve_action(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '处理一下这个库存预警',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_UPDATE')
-        self.assertEqual(result['action'], 'approve')
-        self.assertEqual(result['data_type'], 'alert')
-        self.assertTrue(result['requires_confirmation'])
-
-    def test_rule_fallback_prefers_personal_contact_for_my_contacts(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '查一下我的联系人',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'personal_contact')
-
-    def test_rule_fallback_prefers_production_task_over_generic_production(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看看今天的生产任务',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'production_task')
-
-    def test_rule_fallback_recognizes_finance_order_record_query(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '查一下订单财务记录',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['action'], 'list')
-        self.assertEqual(result['data_type'], 'finance_order_record')
-
-    def test_rule_fallback_recognizes_pending_alert_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看看未处理的库存预警',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'alert')
-        self.assertEqual(result['status'], 'pending')
-
-    def test_rule_fallback_recognizes_completed_approval_task_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看看我已审批的流程',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'approval_task')
-        self.assertEqual(result['status'], 'completed')
-
-    def test_rule_fallback_recognizes_stockin_pending_stock_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看一下待入库确认的入库单',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'stockin')
-        self.assertEqual(result['status'], 'approved')
-
-    def test_rule_fallback_recognizes_paused_production_task_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '查一下已暂停的生产任务',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'production_task')
-        self.assertEqual(result['status'], 'paused')
-
-    def test_rule_fallback_recognizes_pending_publish_document_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看一下待发布公文',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'document')
-        self.assertEqual(result['status'], 'approved')
-
-    def test_rule_fallback_recognizes_maintenance_equipment_query_status(self):
-        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
-
-        classifier = AIIntentClassifier()
-        result = classifier._safe_fallback_result(
-            '看一下维修中的设备',
-            'AI 模型暂时不可用',
-        )
-
-        self.assertEqual(result['intent'], 'DATA_QUERY')
-        self.assertEqual(result['data_type'], 'production_equipment')
-        self.assertEqual(result['status'], 'maintenance')
 
     def test_summarize_ai_failure_identifies_unavailable_model(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
@@ -3545,6 +3568,21 @@ class AIConfigurationSourceTests(SimpleTestCase):
 
         self.assertEqual(matched[0]['id'], 'write.document.publish')
 
+    def test_project_mcp_infers_create_operation_from_plain_language(self):
+        from apps.ai.services.project_mcp_service import project_mcp_service
+
+        matched = project_mcp_service.match_capabilities('新增数据采集')
+
+        self.assertEqual([item['id'] for item in matched], ['write.datacollection.create'])
+
+    def test_project_mcp_keeps_status_question_in_query_mode(self):
+        from apps.ai.services.project_mcp_service import project_mcp_service
+
+        matched = project_mcp_service.match_capabilities('停用设备有哪些')
+
+        self.assertTrue(matched)
+        self.assertTrue(all(item['intent_mode'] == 'query' for item in matched))
+
     def test_ai_intent_prompt_includes_project_mcp_capability_context(self):
         from apps.ai.services.ai_intent_classifier import AIIntentClassifier
 
@@ -3570,6 +3608,8 @@ class AIConfigurationSourceTests(SimpleTestCase):
         self.assertIn('项目MCP能力目录', combined_prompt)
         self.assertIn('approval_task', combined_prompt)
         self.assertIn('order', combined_prompt)
+        self.assertIn('candidate_data_types', combined_prompt)
+        self.assertIn('所有参与查询的数据类型', combined_prompt)
 
     def test_config_manager_only_uses_database_configs(self):
         from apps.ai.utils.ai_config_manager import AIConfigManager
@@ -4590,7 +4630,7 @@ class AIConfigurationSourceTests(SimpleTestCase):
 
         factory = RequestFactory()
         request = factory.get('/ai/project-mcp/capabilities/?q=待审批流程')
-        request.user = SimpleNamespace(is_authenticated=True, has_perm=lambda perm: True)
+        request.user = SimpleNamespace(is_authenticated=True, is_superuser=False, username='tester', has_perm=lambda perm: True)
 
         response = ProjectMCPCapabilityAPIView.as_view()(request)
         payload = json.loads(response.content.decode('utf-8'))
@@ -4600,19 +4640,550 @@ class AIConfigurationSourceTests(SimpleTestCase):
         self.assertEqual(payload['protocol'], 'project-mcp')
         self.assertTrue(any(item['resource'] == 'approval_task' for item in payload['matched_capabilities']))
 
+    def test_project_mcp_capability_api_matches_plain_write_request(self):
+        from apps.ai.views import ProjectMCPCapabilityAPIView
+
+        factory = RequestFactory()
+        request = factory.get('/ai/project-mcp/capabilities/?q=新增数据采集')
+        request.user = SimpleNamespace(is_authenticated=True, is_superuser=False, username='tester', has_perm=lambda perm: True)
+
+        response = ProjectMCPCapabilityAPIView.as_view()(request)
+        payload = json.loads(response.content.decode('utf-8'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['id'] for item in payload['matched_capabilities']],
+            ['write.datacollection.create'],
+        )
+
 
 class STTDatabaseOnlyConfigTests(SimpleTestCase):
     def test_openai_stt_does_not_fallback_to_settings_when_database_missing(self):
         from apps.ai.utils.stt_service import OpenAISTTService
 
-        with patch('apps.ai.utils.stt_service.get_stt_config_from_db', return_value=None):
-            service = OpenAISTTService()
+        service = OpenAISTTService()
 
         self.assertIsNone(service.api_key)
         self.assertEqual(service.base_url, 'https://api.openai.com/v1')
 
 
+class AIChatStructuredResultTemplateTests(SimpleTestCase):
+    def test_chat_template_renders_structured_result_components(self):
+        from pathlib import Path
+        from django.conf import settings
+
+        template = Path(settings.BASE_DIR, 'templates', 'ai', 'chat.html').read_text(
+            encoding='utf-8'
+        )
+
+        self.assertIn("static 'js/simple-chart.js'", template)
+        self.assertIn('renderResultComponents', template)
+        self.assertIn('setAssistantStreamComponents', template)
+        self.assertIn('min-width: 560px', template)
+        self.assertIn('.ai-result-chart-section {', template)
+        self.assertIn('@media (max-width: 991px)', template)
+        self.assertIn('layui-col-md3 ai-chat-sidebar', template)
+        self.assertIn('layui-col-md9 ai-chat-main', template)
+        self.assertIn("var messageWidth = isUser ? 'auto' : '96%'", template)
+        self.assertIn('width:96%;max-width:96%;box-sizing:border-box', template)
+
+    def test_structured_table_hides_internal_identifier_fields(self):
+        from apps.ai.services.query_service import QueryService
+
+        component = QueryService()._build_table_component(
+            [{
+                'id': 7,
+                'customer_id': 12,
+                'parent_id': 3,
+                'name': '华东科技有限公司',
+                'status': '正常',
+            }],
+            title='客户明细',
+        )
+
+        self.assertEqual(
+            [column['key'] for column in component['columns']],
+            ['name', 'status'],
+        )
+        self.assertEqual(component['rows'], [{'name': '华东科技有限公司', 'status': '正常'}])
+
+
 class AIQueryServiceIntentCoverageTests(SimpleTestCase):
+    def test_classifier_does_not_merge_keyword_candidates(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+        classifier = AIIntentClassifier()
+        warehouse_result = classifier._enhance_result(
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'warehouse',
+                'confidence': 0.9,
+                'entities': {
+                    'candidate_data_types': ['warehouse', 'inventory', 'stockin', 'stockout'],
+                },
+            },
+            '每个仓库的库存、入库单、出库单和库存预警',
+        )
+        project_result = classifier._enhance_result(
+            classifier._safe_fallback_result('每个项目的项目文档和工时总数', '测试降级'),
+            '每个项目的项目文档和工时总数',
+        )
+
+        self.assertNotIn('alert', warehouse_result['entities']['candidate_data_types'])
+        self.assertEqual(project_result['entities'], {})
+
+    def test_classifier_preserves_model_create_target(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+        result = AIIntentClassifier()._enhance_result(
+            {
+                'intent': 'DATA_CREATE',
+                'action': 'create',
+                'data_type': 'contact',
+                'confidence': 0.98,
+                'entities': {'candidate_data_types': ['contact', 'customer']},
+            },
+            '新增一个客户，名称叫华东测试科技，联系人王强，电话13800138000',
+        )
+
+        self.assertEqual(result['data_type'], 'contact')
+        self.assertEqual(result['entities']['candidate_data_types'][0], 'contact')
+
+    def test_classifier_preserves_model_update_target(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+        result = AIIntentClassifier()._enhance_result(
+            {
+                'intent': 'DATA_UPDATE',
+                'action': 'update',
+                'data_type': 'enterprise',
+                'confidence': 0.92,
+                'entities': {'customer_name': '华东科技有限公司'},
+            },
+            '把华东科技有限公司的客户负责人改成张三',
+        )
+
+        self.assertEqual(result['data_type'], 'enterprise')
+
+    def test_classifier_does_not_invent_order_candidates_for_ranking(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+        result = AIIntentClassifier()._enhance_result(
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'confidence': 0.95,
+                'entities': {},
+                'source': 'ai',
+            },
+            '成交金额最高的前3个客户',
+        )
+
+        self.assertEqual(result['data_type'], 'order')
+        self.assertEqual(result['entities'], {})
+
+    def test_project_mcp_plans_relation_filters_sorts_and_aggregates(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        service = ProjectMCPService()
+        intent = {
+            'intent': 'DATA_QUERY',
+            'action': 'list',
+            'data_type': 'order',
+            'entities': {'candidate_data_types': ['order', 'customer']},
+        }
+
+        missing_plan = service.build_query_plan('哪些客户没有订单', intent)
+        top_plan = service.build_query_plan('订单最多的前5个客户', intent)
+        aggregate_plan = service.build_query_plan(
+            '每个客户的订单总金额是多少',
+            {**intent, 'action': 'summary'},
+        )
+
+        self.assertEqual(missing_plan['relation_filters'], {'order': 'missing'})
+        self.assertEqual(top_plan['relation_sort']['resource'], 'order')
+        self.assertEqual(top_plan['relation_sort']['metric'], 'count')
+        self.assertEqual(top_plan['limit'], 5)
+        self.assertEqual(aggregate_plan['relation_aggregates'], {'order': ['amount']})
+
+        amount_rank_plan = service.build_query_plan(
+            '按订单金额排前10的客户，同时显示负责人和订单数',
+            intent,
+        )
+        self.assertEqual(amount_rank_plan['relation_sort']['resource'], 'order')
+        self.assertEqual(amount_rank_plan['relation_sort']['metric'], 'amount')
+        self.assertEqual(amount_rank_plan['limit'], 10)
+
+    def test_project_mcp_plans_latest_relation_and_inventory_conditions(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        service = ProjectMCPService()
+        latest_plan = service.build_query_plan(
+            '每个客户最近一笔订单的金额和状态分别是什么',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'order',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+        inventory_plan = service.build_query_plan(
+            '列出各仓库可用库存为0并且还有未处理预警的物料',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'inventory',
+                'entities': {
+                    'candidate_data_types': ['warehouse', 'inventory', 'alert'],
+                },
+            },
+        )
+
+        self.assertEqual(latest_plan['relation_limits'], {'order': 1})
+        self.assertEqual(latest_plan['relation_orders']['order']['field'], 'order_date')
+        self.assertEqual(
+            inventory_plan['relation_item_filters']['inventory'],
+            {'available_quantity__lte': 0},
+        )
+        self.assertEqual(
+            inventory_plan['relation_item_filters']['alert'],
+            {'status': 'pending'},
+        )
+        self.assertEqual(
+            inventory_plan['relation_item_join'],
+            {'resources': ['inventory', 'alert'], 'field': 'item_code'},
+        )
+
+    def test_project_mcp_plans_order_status_time_and_deal_amount_ranking(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        service = ProjectMCPService()
+        base_intent = {
+            'intent': 'DATA_QUERY',
+            'action': 'summary',
+            'data_type': 'order',
+            'entities': {'candidate_data_types': ['customer', 'order']},
+        }
+        plain_plan = service.build_query_plan(
+            '上个月每个客户已完成订单的总金额',
+            base_intent,
+        )
+        entity_plan = service.build_query_plan(
+            '每个客户的订单金额',
+            {
+                **base_intent,
+                'status': '已取消',
+                'time_range': 'this_month',
+            },
+        )
+        rank_plan = service.build_query_plan(
+            '成交金额最高的前3个客户',
+            base_intent,
+        )
+
+        self.assertEqual(
+            plain_plan['relation_item_filters']['order'],
+            {'status': 'completed', 'time_range': 'last_month'},
+        )
+        self.assertEqual(plain_plan['relation_filters'], {'order': 'exists'})
+        self.assertEqual(
+            entity_plan['relation_item_filters']['order'],
+            {'status': 'cancelled', 'time_range': 'this_month'},
+        )
+        self.assertEqual(
+            rank_plan['relation_sort'],
+            {'resource': 'order', 'metric': 'amount', 'direction': 'desc'},
+        )
+        self.assertEqual(rank_plan['relation_item_filters']['order']['status'], 'completed')
+        self.assertEqual(rank_plan['limit'], 3)
+
+    def test_project_mcp_infers_department_root_and_project_metrics(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        service = ProjectMCPService()
+        department_plan = service.build_query_plan(
+            '销售部和研发部各有多少员工，本月报销总额分别是多少',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'query',
+                'data_type': 'finance_expense',
+                'entities': {
+                    'candidate_data_types': ['employee', 'finance_expense'],
+                },
+            },
+        )
+        project_plan = service.build_query_plan(
+            '每个项目的预算、累计工时和关联合同金额都列出来',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'project',
+                'entities': {
+                    'candidate_data_types': [
+                        'project', 'finance_budget', 'workhour', 'contract',
+                    ],
+                },
+            },
+        )
+
+        self.assertEqual(department_plan['root_resource'], 'department')
+        self.assertEqual(department_plan['mode'], 'related')
+        self.assertNotIn('finance_budget', project_plan['resources'])
+        self.assertIn('contract', project_plan['resources'])
+        self.assertEqual(project_plan['relation_aggregates']['workhour'], ['hours'])
+        self.assertEqual(project_plan['relation_aggregates']['contract'], ['amount'])
+
+        generic_expense_plan = service.build_query_plan(
+            '各部门员工人数和本月报销总额分别是多少',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'count',
+                'data_type': 'expense',
+                'entities': {
+                    'candidate_data_types': ['expense', 'employee', 'department', 'finance'],
+                },
+            },
+        )
+        self.assertIn('finance_expense', generic_expense_plan['resources'])
+        self.assertEqual(
+            generic_expense_plan['relation_aggregates']['finance_expense'],
+            ['cost'],
+        )
+
+    def test_project_mcp_plans_mixed_resource_actions_as_parallel(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        plan = ProjectMCPService().build_query_plan(
+            '客户有多少，订单总金额是多少',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'query',
+                'data_type': 'order',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertEqual(plan['mode'], 'parallel')
+        self.assertEqual(plan['resource_actions']['customer'], 'count')
+        self.assertEqual(plan['resource_actions']['order'], 'summary')
+
+    def test_project_mcp_supports_department_employee_expense_relation(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        plan = ProjectMCPService().build_query_plan(
+            '各部门员工人数和本月报销金额',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'department',
+                'entities': {
+                    'candidate_data_types': ['department', 'employee', 'finance_expense'],
+                },
+            },
+        )
+
+        self.assertEqual(plan['mode'], 'related')
+        self.assertEqual(plan['root_resource'], 'department')
+        self.assertEqual(plan['resource_actions']['employee'], 'count')
+        self.assertEqual(plan['resource_actions']['finance_expense'], 'summary')
+
+    def test_resolve_specific_intent_builds_customer_order_composite_query(self):
+        from apps.ai.services.query_service import QueryService
+
+        intent, entities = QueryService().resolve_specific_intent(
+            '查询全部客户以及每个客户对应的订单',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['order', 'customer']},
+            },
+        )
+
+        self.assertEqual(intent, 'composite_query')
+        self.assertEqual(entities['composite_query']['root_resource'], 'customer')
+        self.assertEqual(entities['composite_query']['resources'], ['customer', 'order'])
+        self.assertEqual(entities['composite_query']['mode'], 'related')
+        self.assertEqual(entities['page_size'], 50)
+
+    def test_resolve_composite_query_limits_partial_plain_language(self):
+        from apps.ai.services.query_service import QueryService
+
+        intent, entities = QueryService().resolve_specific_intent(
+            '把部分客户和他们的订单、合同、项目一起列出来',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': ['order', 'contract', 'customer', 'project'],
+                },
+            },
+        )
+
+        self.assertEqual(intent, 'composite_query')
+        self.assertEqual(entities['page_size'], 5)
+
+    def test_classifier_does_not_extract_entities_after_model_failure(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+
+        classifier = AIIntentClassifier()
+        query = '帮我看看阿里云国际站这个客户有哪些订单'
+        result = classifier._enhance_result(
+            classifier._safe_fallback_result(query, '测试安全降级'),
+            query,
+        )
+
+        self.assertIsNone(result['customer_name'])
+        self.assertEqual(result['entities'], {})
+
+    def test_project_mcp_exposes_composite_query_plan(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        intent_result = {
+            'intent': 'DATA_QUERY',
+            'action': 'list',
+            'data_type': 'order',
+            'entities': {'candidate_data_types': ['order', 'customer']},
+        }
+
+        context = ProjectMCPService().build_runtime_context(
+            '查询全部客户以及每个客户对应的订单',
+            intent_result,
+        )
+
+        self.assertEqual(context['query_plan']['type'], 'composite')
+        self.assertEqual(context['query_plan']['mode'], 'related')
+        self.assertEqual(context['query_plan']['root_resource'], 'customer')
+        self.assertEqual(context['query_plan']['resources'], ['customer', 'order'])
+
+    def test_project_mcp_uses_parallel_plan_for_unrelated_resources(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        intent_result = {
+            'intent': 'DATA_QUERY',
+            'action': 'list',
+            'data_type': 'customer',
+            'entities': {'candidate_data_types': ['customer', 'inventory']},
+        }
+
+        plan = ProjectMCPService().build_query_plan(
+            '把客户和库存数据一起列出来',
+            intent_result,
+        )
+
+        self.assertEqual(plan['type'], 'composite')
+        self.assertEqual(plan['mode'], 'parallel')
+        self.assertEqual(plan['resources'], ['customer', 'inventory'])
+
+    def test_project_mcp_uses_parallel_plan_for_separate_related_counts(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        for query in (
+                '客户和订单分别有多少',
+                '客户和订单各有多少',
+                '客户和订单各自有多少',
+                '客户和订单单独统计',
+                '客户和订单分开统计'):
+            with self.subTest(query=query):
+                plan = ProjectMCPService().build_query_plan(
+                    query,
+                    {
+                        'intent': 'DATA_QUERY',
+                        'action': 'count',
+                        'data_type': 'customer',
+                        'entities': {'candidate_data_types': ['customer', 'order']},
+                    },
+                )
+
+                self.assertEqual(plan['type'], 'composite')
+                self.assertEqual(plan['mode'], 'parallel')
+                self.assertIsNone(plan['root_resource'])
+                self.assertEqual(plan['resources'], ['customer', 'order'])
+
+    def test_project_mcp_keeps_related_plan_for_per_customer_counts(self):
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        plan = ProjectMCPService().build_query_plan(
+            '每个客户各有多少订单',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'count',
+                'data_type': 'order',
+                'entities': {'candidate_data_types': ['order', 'customer']},
+            },
+        )
+
+        self.assertEqual(plan['type'], 'composite')
+        self.assertEqual(plan['mode'], 'related')
+        self.assertEqual(plan['root_resource'], 'customer')
+        self.assertEqual(plan['resources'], ['customer', 'order'])
+
+    def test_composite_query_checks_every_resource_permission(self):
+        from apps.ai.services.query_service import QueryService
+
+        user = SimpleNamespace(
+            id=7,
+            username='customer-only-user',
+            is_authenticated=True,
+            is_superuser=False,
+            has_perm=lambda permission: permission == 'customer.view_customer',
+        )
+
+        result = QueryService().process_query(
+            user,
+            '查询全部客户以及每个客户对应的订单',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['order', 'customer']},
+            },
+        )
+
+        self.assertFalse(result['success'])
+        self.assertIn('订单', result['message'])
+
+    def test_legacy_query_does_not_guess_write_confirmation_plan(self):
+        from apps.ai.services.query_service import QueryService
+
+        user = SimpleNamespace(id=7, is_authenticated=True)
+
+        result = QueryService().process_query(
+            user,
+            '新增客户，名称为全链路测试客户',
+        )
+
+        self.assertFalse(result['success'])
+        self.assertFalse(result['requires_confirmation'])
+        self.assertNotIn('action_plan', result)
+        self.assertIn('MCP', result['message'])
+
+    def test_misrouted_write_query_cannot_bypass_mcp(self):
+        from apps.ai.services.enhanced_intent_service import EnhancedIntentService
+
+        service = EnhancedIntentService()
+        user = SimpleNamespace(id=7, is_authenticated=True)
+
+        result = service._handle_data_query(
+            user,
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'query',
+                'confidence': 0.4,
+            },
+            '新增客户，名称为全链路测试客户',
+        )
+
+        self.assertFalse(result['success'])
+        self.assertFalse(result.get('requires_confirmation'))
+        self.assertNotIn('action_plan', result)
+
     def test_recognize_disk_share_plain_language(self):
         from apps.ai.services.query_service import QueryService
 
@@ -7398,8 +7969,12 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         result = QueryService().handle_approval_type_list({'status': 'active'}, user)
         codes = {item['code'] for item in result['items']}
 
-        self.assertEqual(result['total'], 1)
-        self.assertEqual(codes, {'TYPE-ACTIVE'})
+        self.assertEqual(
+            result['total'],
+            ApprovalType.objects.filter(is_active=True).count(),
+        )
+        self.assertIn('TYPE-ACTIVE', codes)
+        self.assertNotIn('TYPE-INACTIVE', codes)
 
     def test_meeting_minutes_list_scope_only_returns_owned_minutes(self):
         from django.contrib.auth import get_user_model
@@ -7439,13 +8014,13 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='approval-step-user')
         approval_type = ApprovalType.objects.create(name='流程类型', code='FLOW-TYPE')
-        purchase_flow = ApprovalFlow.objects.create(name='采购审批流程', code='FLOW-PURCHASE', approval_type=approval_type)
+        purchase_flow = ApprovalFlow.objects.create(name='测试采购审批流程', code='FLOW-PURCHASE', approval_type=approval_type)
         leave_flow = ApprovalFlow.objects.create(name='请假审批流程', code='FLOW-LEAVE', approval_type=approval_type)
 
         ApprovalStep.objects.create(flow=purchase_flow, step_name='采购经理审批', step_order=1, step_type='specific_user')
         ApprovalStep.objects.create(flow=leave_flow, step_name='人事审批', step_order=1, step_type='specific_user')
 
-        result = QueryService().handle_approval_step_list({'flow_name': '采购'}, user)
+        result = QueryService().handle_approval_step_list({'flow_name': '测试采购'}, user)
         step_names = {item['step_name'] for item in result['items']}
 
         self.assertEqual(result['total'], 1)
@@ -8832,6 +9407,23 @@ class AICustomerAdapterTests(SimpleTestCase):
         self.assertFalse(result['success'])
         self.assertIn('delete_time', result['message'])
 
+    def test_customer_adapter_rejects_nested_contact_fields_for_update(self):
+        from apps.ai.services.action_contracts import AIActionRequest
+        from apps.ai.services.module_adapters.customer import CustomerModuleAdapter
+
+        action = AIActionRequest(
+            resource='customer',
+            operation='update',
+            object_ids=[12],
+            changes={'contact_person': '新联系人', 'phone': '13800138000'},
+        )
+
+        result = CustomerModuleAdapter().validate(action)
+
+        self.assertFalse(result['success'])
+        self.assertIn('contact_person', result['message'])
+        self.assertIn('phone', result['message'])
+
     def test_customer_adapter_builds_change_set_for_name_update(self):
         try:
             from apps.ai.services.action_contracts import AIActionRequest
@@ -8882,6 +9474,65 @@ class AIActionGatewayCustomerDispatchTests(SimpleTestCase):
 
 
 class AIActionGatewayProjectCoverageTests(SimpleTestCase):
+    def test_recognizable_resources_are_write_capable_or_explicitly_read_only(self):
+        from apps.ai.services.ai_intent_classifier import AIIntentClassifier
+        from apps.ai.services.enhanced_intent_service import EnhancedIntentService
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+
+        recognizable = {data_type for data_type, _keywords in AIIntentClassifier.DATA_TYPE_KEYWORDS}
+        write_capable = set(EnhancedIntentService.BUSINESS_HANDOFF_CONFIG)
+        aliases = {'expense', 'finance', 'income', 'production'}
+        uncovered = recognizable - write_capable - aliases
+
+        self.assertEqual(
+            uncovered,
+            ProjectMCPService.READ_ONLY_RESOURCES,
+        )
+
+    def test_datacollection_create_has_schema_and_executable_adapter(self):
+        from apps.ai.services.action_contracts import AIActionRequest
+        from apps.ai.services.action_gateway import AIActionGateway
+        from apps.ai.services.project_mcp_service import project_mcp_service
+
+        capability = next(
+            item for item in project_mcp_service.get_capability_catalog()
+            if item['id'] == 'write.datacollection.create'
+        )
+        self.assertEqual(
+            set(capability['input_schema']['required']),
+            {'task_id', 'equipment_id', 'parameter_name', 'parameter_value', 'unit'},
+        )
+        self.assertNotIn('created_by_id', capability['input_schema']['properties'])
+
+        adapter = AIActionGateway().get_adapter('datacollection')
+        action = AIActionRequest(
+            resource='datacollection',
+            operation='create',
+            changes={
+                'task_id': 3,
+                'equipment_id': 5,
+                'parameter_name': '温度',
+                'parameter_value': '36.5000',
+                'unit': '℃',
+                'created_by_id': 999,
+            },
+        )
+        with patch.object(
+            adapter.permission_guard,
+            'check_action_permission',
+            return_value=SimpleNamespace(allowed=True, reason='allowed'),
+        ):
+            result = adapter.preview(
+                action,
+                user=SimpleNamespace(id=7, is_authenticated=True),
+            )
+
+        self.assertTrue(result['success'])
+        change_set = result['change_set'][0]
+        self.assertEqual(change_set['model_name'], 'DataCollection')
+        self.assertEqual(change_set['change_type'], 'create')
+        self.assertEqual(change_set['after_snapshot']['created_by_id'], 7)
+
     def test_every_mcp_write_resource_has_an_action_adapter(self):
         from apps.ai.services.action_gateway import AIActionGateway
         from apps.ai.services.project_mcp_service import project_mcp_service
@@ -8904,25 +9555,28 @@ class AIActionGatewayProjectCoverageTests(SimpleTestCase):
     def test_every_mcp_write_operation_is_supported_by_its_adapter(self):
         from apps.ai.services.action_contracts import AIActionRequest
         from apps.ai.services.action_gateway import AIActionGateway
-        from apps.ai.services.project_mcp_service import project_mcp_service
+        from apps.ai.services.mcp_runtime import project_mcp_runtime
+        from apps.ai.services.confirmation_service import confirmation_service
 
         gateway = AIActionGateway()
         unsupported = []
         errors = []
-        capabilities = [
-            item for item in project_mcp_service.get_capability_catalog()
-            if item.get('intent_mode') == 'write'
-        ]
+        with patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True):
+            capabilities = [item for item in project_mcp_runtime.capabilities(
+                SimpleNamespace(is_authenticated=True, is_active=True, status=1, is_superuser=True, username='admin'))
+                if item.get('intent_mode') == 'write' and not item.get('resource', '').startswith('native:')]
         for capability in capabilities:
             adapter = gateway.get_adapter(capability['resource'])
             required = getattr(adapter, 'required_create_fields', None) or set()
             if isinstance(required, dict):
                 required = required.get(capability['resource']) or set()
+            resource, context = confirmation_service._normalize_resource(capability['resource'], {})
             action = AIActionRequest(
-                resource=capability['resource'],
+                resource=resource,
                 operation=capability['operations'][0],
                 object_ids=[1],
                 changes={field: '1' for field in required},
+                context=context,
             )
             try:
                 result = adapter.validate(action)
@@ -9440,12 +10094,16 @@ class AIProjectAdapterTests(SimpleTestCase):
             self.fail(f'Missing project adapter dependency: {exc}')
 
         adapter = ProjectModuleAdapter()
+        from apps.project.models import Project
         project = SimpleNamespace(
             id=31,
             name='旧项目',
             status=1,
             progress=20,
             delete_time=None,
+            _meta=Project._meta,
+            start_date=None,
+            end_date=None,
         )
         action = AIActionRequest(
             resource='project',
@@ -9455,7 +10113,7 @@ class AIProjectAdapterTests(SimpleTestCase):
         )
 
         with patch.object(adapter, '_get_project_for_action', return_value=project):
-            result = adapter.preview(action, user=SimpleNamespace(id=7))
+            result = adapter.preview(action, user=SimpleNamespace(id=7, is_authenticated=True, is_superuser=True))
 
         self.assertTrue(result['success'])
         self.assertEqual(result['change_set'][0]['before_snapshot']['name'], '旧项目')
@@ -9487,7 +10145,7 @@ class AIProjectAdapterTests(SimpleTestCase):
 
         with patch.object(adapter, '_get_project_for_action', return_value=project), \
                 patch('apps.ai.services.module_adapters.project.timezone.now', return_value='NOW'):
-            result = adapter.execute(action, user=SimpleNamespace(id=7), operation=None)
+            result = adapter.execute(action, user=SimpleNamespace(id=7, is_authenticated=True, is_superuser=True), operation=None)
 
         self.assertTrue(result['success'])
         self.assertEqual(project.delete_time, 'NOW')
@@ -9838,7 +10496,7 @@ class AIProductAdapterTests(SimpleTestCase):
             unit='套',
             price=Decimal('199.00'),
             remark='',
-            cate_id=None,
+            category_id=None,
             admin_id=7,
             delete_time=None,
             save=MagicMock(),
@@ -12213,15 +12871,14 @@ class AIModelConfigCompatibilityTests(SimpleTestCase):
 
 
 class AIDatabaseManagedServiceTests(SimpleTestCase):
-    def test_rag_services_use_database_managed_clients(self):
+    def test_rag_services_lazily_create_database_managed_clients(self):
         from apps.ai.services.rag_service import EnhancedRAGService, RAGService
 
         with patch('apps.ai.services.rag_service.AIClient', return_value=MagicMock()) as client_class:
             EnhancedRAGService()
             RAGService()
 
-        self.assertEqual(client_class.call_count, 3)
-        self.assertTrue(all(not item.args and not item.kwargs for item in client_class.call_args_list))
+        client_class.assert_not_called()
 
     def test_vector_generation_service_uses_database_managed_client(self):
         from apps.ai.services.vector_generation_service import VectorGenerationService
@@ -12334,6 +12991,31 @@ class AIModelConfigValidateViewTests(SimpleTestCase):
 
 
 class STTServiceSelectionTests(SimpleTestCase):
+    def test_invalid_enabled_stt_config_does_not_silently_use_offline_service(self):
+        from apps.ai.utils.stt_service import get_configured_stt_service, STTError
+
+        config = SimpleNamespace(api_key='', extra_config='{}')
+        with patch('apps.system.models.ServiceConfiguration.objects.filter') as query:
+            query.return_value.order_by.return_value.first.return_value = config
+            with self.assertRaises(STTError):
+                get_configured_stt_service()
+            config.api_key = 'key'
+            config.extra_config = '[]'
+            with self.assertRaises(STTError):
+                get_configured_stt_service()
+            query.side_effect = RuntimeError('database unavailable')
+            with self.assertRaises(STTError):
+                get_configured_stt_service()
+
+    def test_local_service_uses_django_settings_for_defaults(self):
+        from django.conf import settings
+        from apps.ai.utils.stt_service import STTServiceFactory, LocalSTTService
+
+        service = STTServiceFactory.create_service('local')
+
+        self.assertIsInstance(service, LocalSTTService)
+        self.assertEqual(service.model_path, str(settings.LOCAL_STT_MODEL_PATH))
+
     @patch('apps.ai.utils.stt_service.STTServiceFactory.create_service')
     @patch('apps.ai.utils.stt_service.get_configured_stt_service')
     @patch('apps.ai.utils.stt_service.os.path.exists', return_value=True)
@@ -12361,18 +13043,11 @@ class STTServiceSelectionTests(SimpleTestCase):
         )
 
     @patch('apps.ai.utils.stt_service.STTServiceFactory.create_service')
-    @patch('apps.ai.utils.stt_service.get_stt_config_from_db')
     @patch('apps.ai.utils.stt_service.get_configured_stt_service', return_value=None)
     @patch('apps.ai.utils.stt_service.os.path.exists', return_value=True)
-    def test_auto_uses_audio_ai_model_before_free_fallback(self, exists, get_service_config, get_ai_config, create_service):
+    def test_auto_uses_offline_model_without_guessing_chat_model_audio_support(self, exists, get_service_config, create_service):
         from apps.ai.utils.stt_service import transcribe_audio_file
 
-        get_ai_config.return_value = {
-            'provider': 'openai',
-            'api_key': 'ai-key',
-            'base_url': 'https://api.example.com/v1',
-            'model': 'whisper-1',
-        }
         service = MagicMock()
         service.transcribe_audio.return_value = '语音文本'
         create_service.return_value = service
@@ -12380,13 +13055,7 @@ class STTServiceSelectionTests(SimpleTestCase):
         result = transcribe_audio_file('voice.webm', service_type='auto')
 
         self.assertEqual(result, '语音文本')
-        create_service.assert_called_once_with(
-            'openai',
-            provider='openai',
-            api_key='ai-key',
-            base_url='https://api.example.com/v1',
-            model='whisper-1',
-        )
+        create_service.assert_called_once_with('local')
 
 
 class BusinessAIResultNormalizationTests(SimpleTestCase):
@@ -12730,7 +13399,7 @@ class BusinessAIFeedbackTests(SimpleTestCase):
             self.assertEqual(get_business_ai_task_type(scenario), task_type)
 
 
-class EnterpriseAgentRegistryTests(SimpleTestCase):
+class EnterpriseAgentRegistryTests(TestCase):
     def test_registry_exposes_phase_one_enterprise_agents_with_mixed_execution_modes(self):
         try:
             from apps.ai.services.enterprise_agents import enterprise_agent_service
@@ -12781,7 +13450,7 @@ class EnterpriseAgentRegistryTests(SimpleTestCase):
         }.issubset(action_ids))
 
 
-class EnterpriseAgentExecutionServiceTests(SimpleTestCase):
+class EnterpriseAgentExecutionServiceTests(TestCase):
     def test_analysis_action_returns_business_result_payload(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
 
@@ -13039,83 +13708,71 @@ class EnterpriseAgentActionBuilderTests(SimpleTestCase):
         self.assertEqual(request.changes, {'status': '0', 'is_lock': '1'})
 
 
-class EnterpriseAgentAnalysisTests(SimpleTestCase):
-    def test_document_flow_analysis_returns_business_result(self):
+class EnterpriseAgentAnalysisTests(TestCase):
+    def setUp(self):
+        from apps.user.models import Admin
+        self.user = Admin.objects.create_superuser(username='agent-analysis', password='test-pass')
+        self.valid = {'summary': '依据当前记录分析', 'risk_level': 'low', 'risk_points': [],
+                      'suggestions': ['核对主数据后处理'], 'next_actions': []}
+
+    def test_all_summary_agents_read_real_queries_and_persist_model_result(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.ai.models import AITask
+        for handler in enterprise_agent_service.ANALYSIS_QUERIES:
+            with self.subTest(handler=handler), \
+                    patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value={'id': 'configured-model'}), \
+                    patch('apps.ai.utils.ai_client.AIClient.from_config') as factory:
+                factory.return_value.chat_completion.return_value = json.dumps(self.valid)
+                result = enterprise_agent_service._analyze(handler, 'general', self.user, {})
+                self.assertEqual(result['summary'], self.valid['summary'])
+                self.assertEqual(result['model_config_id'], 'configured-model')
+                self.assertIn('coverage', result['evidence'])
+                task = AITask.objects.get(pk=result['task_id'])
+                self.assertEqual(task.status, 'completed')
+                prompt = factory.return_value.chat_completion.call_args.kwargs['messages'][1]['content']
+                self.assertIn('evidence', json.loads(prompt))
 
-        user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
-        queryset = MagicMock()
-        queryset.order_by.return_value = queryset
-        queryset.count.return_value = 12
-        queryset.filter.side_effect = [
-            MagicMock(count=MagicMock(return_value=4)),
-            MagicMock(count=MagicMock(return_value=5)),
-            MagicMock(count=MagicMock(return_value=2)),
-        ]
-        queryset.__getitem__.return_value = [
-            SimpleNamespace(
-                title='关于客户回访安排的通知',
-                get_status_display=lambda: '审核中',
-                get_urgency_display=lambda: '紧急',
-            )
-        ]
-
-        with patch('apps.ai.services.enterprise_agents.Document.objects.select_related', return_value=queryset), \
-                patch('apps.ai.services.enterprise_agents.build_business_ai_result', side_effect=lambda raw_result, **kwargs: {'raw_result': raw_result, **kwargs}):
-            result = enterprise_agent_service._execute_document_flow_analysis(user, {})
-
-        self.assertIn('待审核/流转 4 份', result['raw_result']['summary'])
-        self.assertEqual(result['raw_result']['risk_level'], 'medium')
-        self.assertEqual(result['scenario'], 'general')
-
-    def test_disk_asset_analysis_returns_business_result(self):
+    def test_provider_error_records_failed_task_and_never_returns_fixed_analysis(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.ai.models import AITask
+        with patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value={'id': 'configured-model'}), \
+                patch('apps.ai.utils.ai_client.AIClient.from_config') as factory:
+            factory.return_value.chat_completion.side_effect = ValueError('模型服务拒绝请求')
+            with self.assertRaisesMessage(ValueError, '模型服务拒绝请求'):
+                enterprise_agent_service._execute_disk_asset_analysis(self.user, {})
+        task = AITask.objects.get(user=self.user)
+        self.assertEqual(task.status, 'failed')
+        self.assertIsNone(task.result)
 
-        user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
-        file_queryset = MagicMock()
-        file_queryset.count.return_value = 30
-        file_queryset.order_by.return_value.__getitem__.return_value = [
-            SimpleNamespace(name='客户报价单.pdf', get_full_path=lambda: '销售资料/客户报价单.pdf')
-        ]
-        folder_queryset = MagicMock()
-        folder_queryset.count.return_value = 8
-        share_queryset = MagicMock()
-        share_queryset.count.return_value = 6
-        share_queryset.filter.return_value.count.return_value = 2
-
-        with patch('apps.ai.services.enterprise_agents.DiskFile.objects.filter', return_value=file_queryset), \
-                patch('apps.ai.services.enterprise_agents.DiskFolder.objects.filter', return_value=folder_queryset), \
-                patch('apps.ai.services.enterprise_agents.DiskShare.objects.filter', return_value=share_queryset), \
-                patch('apps.ai.services.enterprise_agents.build_business_ai_result', side_effect=lambda raw_result, **kwargs: {'raw_result': raw_result, **kwargs}):
-            result = enterprise_agent_service._execute_disk_asset_analysis(user, {})
-
-        self.assertIn('有效分享 6 条', result['raw_result']['summary'])
-        self.assertEqual(result['raw_result']['risk_level'], 'medium')
-        self.assertEqual(result['scenario'], 'general')
-
-    def test_employee_masterdata_analysis_returns_business_result(self):
+    def test_malformed_model_response_fails_instead_of_using_plain_text(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.ai.models import AITask
+        with patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value={'id': 'configured-model'}), \
+                patch('apps.ai.utils.ai_client.AIClient.from_config') as factory:
+            factory.return_value.chat_completion.return_value = '看起来没有问题'
+            with self.assertRaises(ValueError):
+                enterprise_agent_service._execute_document_flow_analysis(self.user, {})
+        self.assertEqual(AITask.objects.get(user=self.user).status, 'failed')
 
-        user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
-        queryset = MagicMock()
-        queryset.count.return_value = 20
-        queryset.filter.side_effect = [
-            MagicMock(count=MagicMock(return_value=15)),
-            MagicMock(count=MagicMock(return_value=2)),
-            MagicMock(count=MagicMock(return_value=3)),
-            MagicMock(count=MagicMock(return_value=1)),
-        ]
-        queryset.order_by.return_value.__getitem__.return_value = [
-            SimpleNamespace(name='王敏', username='wangmin', position_name='')
-        ]
+    def test_missing_config_does_not_claim_success(self):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        with patch('apps.ai.models.AIModelConfig.get_latest_chat_runtime_config', return_value=None):
+            with self.assertRaisesMessage(ValueError, '启用可用模型'):
+                enterprise_agent_service._execute_employee_masterdata_analysis(self.user, {})
 
-        with patch('apps.ai.services.enterprise_agents.Admin.objects.filter', return_value=queryset), \
-                patch('apps.ai.services.enterprise_agents.build_business_ai_result', side_effect=lambda raw_result, **kwargs: {'raw_result': raw_result, **kwargs}):
-            result = enterprise_agent_service._execute_employee_masterdata_analysis(user, {})
+    def test_analysis_requires_data_permissions(self):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        from apps.user.models import Admin
+        user = Admin.objects.create_user(username='agent-no-permission', password='test-pass')
+        with self.assertRaises(PermissionError):
+            enterprise_agent_service._execute_document_flow_analysis(user, {})
 
-        self.assertIn('在岗 15 人', result['raw_result']['summary'])
-        self.assertEqual(result['raw_result']['risk_level'], 'medium')
-        self.assertEqual(result['scenario'], 'general')
+    def test_action_params_rejected_before_business_execution(self):
+        from apps.ai.services.enterprise_agents import enterprise_agent_service
+        with self.assertRaisesMessage(ValueError, '不能为空'):
+            enterprise_agent_service.execute(self.user, 'customer_followup_agent', 'create_followup_task', {})
+        with self.assertRaisesMessage(ValueError, '未知动作参数'):
+            enterprise_agent_service.execute(self.user, 'customer_followup_agent', 'create_followup_task', {'title': '任务', 'unsafe': 'value'})
 
 
 class AgentCenterApiViewTests(SimpleTestCase):
@@ -13576,7 +14233,7 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         )
         follow_record = SimpleNamespace(
             follow_type='call',
-            follow_content='客户关注交付周期',
+            content='客户关注交付周期',
             follow_time=None,
             next_follow_time=None,
             follow_user=SimpleNamespace(username='sales'),
@@ -13584,7 +14241,7 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         follow_queryset = MagicMock()
         follow_queryset.order_by.return_value.__getitem__.return_value = [follow_record]
 
-        with patch('apps.customer.ai_views.Customer.objects.get', return_value=customer), \
+        with patch('apps.customer.ai_views.get_scoped_customer', return_value=customer), \
                 patch('apps.customer.ai_views.Contact.objects.filter', return_value=[contact]), \
                 patch('apps.customer.ai_views.FollowRecord.objects.filter', return_value=follow_queryset), \
                 patch('apps.customer.ai_views.default_customer_analysis_tool.generate_customer_profile') as profile:
@@ -13871,6 +14528,1245 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         self.assertEqual(payload['code'], 0)
         self._assert_business_result_contract(payload['data'], 'task_estimation')
         self.assertEqual(payload['data']['summary'], '预计需要 6 小时完成。')
+
+
+class AICompositeQueryExecutionTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from apps.customer.models import Customer, CustomerOrder
+
+        self.user = get_user_model().objects.create_user(
+            username='composite-query-admin',
+            is_superuser=True,
+        )
+        self.alpha_customer = Customer.objects.create(
+            name='华东科技有限公司',
+            belong_uid=self.user.id,
+            delete_time=0,
+        )
+        self.beta_customer = Customer.objects.create(
+            name='华南数据有限公司',
+            belong_uid=self.user.id,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-ORDER-001',
+            product_name='企业服务',
+            amount=Decimal('1200.00'),
+            order_date=date.today(),
+            status='confirmed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.beta_customer,
+            order_number='HN-ORDER-001',
+            product_name='数据服务',
+            amount=Decimal('2600.00'),
+            order_date=date.today(),
+            status='processing',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+    @staticmethod
+    def _intent_result(customer_name=None):
+        result = {
+            'intent': 'DATA_QUERY',
+            'action': 'list',
+            'data_type': 'order',
+            'source': 'ai',
+            'confidence': 0.93,
+            'entities': {'candidate_data_types': ['order', 'customer']},
+        }
+        if customer_name:
+            result['customer_name'] = customer_name
+            result['entities']['customer_name'] = customer_name
+        return result
+
+    def test_process_query_returns_orders_grouped_under_each_customer(self):
+        from apps.ai.services.query_service import QueryService
+
+        result = QueryService().process_query(
+            self.user,
+            '查询全部客户以及每个客户对应的订单',
+            self._intent_result(),
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['specific_intent'], 'composite_query')
+        self.assertEqual(result['data']['type'], 'composite')
+        self.assertEqual(result['data']['root_resource'], 'customer')
+        self.assertEqual(result['data']['total'], 2)
+        grouped = {
+            item['root']['name']: item['relations']['order']
+            for item in result['data']['items']
+        }
+        self.assertEqual(grouped['华东科技有限公司']['total'], 1)
+        self.assertEqual(grouped['华东科技有限公司']['items'][0]['order_number'], 'HD-ORDER-001')
+        self.assertEqual(grouped['华南数据有限公司']['items'][0]['order_number'], 'HN-ORDER-001')
+        self.assertIn('华东科技有限公司', result['result'])
+        self.assertIn('HD-ORDER-001', result['result'])
+
+    def test_process_query_filters_related_results_by_plain_customer_name(self):
+        from apps.ai.services.query_service import QueryService
+
+        result = QueryService().process_query(
+            self.user,
+            '只看华东科技这个客户和它的订单',
+            self._intent_result('华东科技'),
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['data']['total'], 1)
+        self.assertEqual(result['data']['items'][0]['root']['name'], '华东科技有限公司')
+        self.assertEqual(
+            result['data']['items'][0]['relations']['order']['items'][0]['order_number'],
+            'HD-ORDER-001',
+        )
+
+    def test_customer_composite_query_filters_missing_relations(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer
+
+        Customer.objects.create(
+            name='无订单客户',
+            belong_uid=self.user.id,
+            delete_time=0,
+        )
+        result = QueryService().process_query(
+            self.user,
+            '哪些客户没有订单',
+            self._intent_result(),
+        )
+
+        names = [item['root']['name'] for item in result['data']['items']]
+        self.assertEqual(names, ['无订单客户'])
+
+    def test_customer_composite_filters_recent_customers_without_followups(self):
+        from django.utils import timezone
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer, FollowRecord
+
+        recent_without_followup = Customer.objects.create(
+            name='近期未跟进客户', belong_uid=self.user.id, delete_time=0)
+        recent_with_followup = Customer.objects.create(
+            name='近期已跟进客户', belong_uid=self.user.id, delete_time=0)
+        old_without_followup = Customer.objects.create(
+            name='历史未跟进客户', belong_uid=self.user.id, delete_time=0)
+        Customer.objects.filter(pk=old_without_followup.pk).update(
+            create_time=timezone.now() - timedelta(days=60)
+        )
+        FollowRecord.objects.create(
+            customer=recent_with_followup,
+            follow_type='phone',
+            content='已完成跟进',
+            follow_user=self.user,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '最近30天新增但一直没有跟进记录的客户',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'followup',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': ['customer', 'followup'],
+                },
+            },
+        )
+
+        names = {item['root']['name'] for item in result['data']['items']}
+        self.assertIn(recent_without_followup.name, names)
+        self.assertNotIn(recent_with_followup.name, names)
+        self.assertNotIn(old_without_followup.name, names)
+
+    def test_customer_composite_query_sorts_by_relation_count(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer, CustomerOrder
+        from django.utils import timezone
+
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-ORDER-002',
+            product_name='扩容服务',
+            amount=Decimal('800.00'),
+            order_date=date.today(),
+            status='confirmed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        Customer.objects.filter(pk=self.beta_customer.pk).update(
+            create_time=timezone.now() + timedelta(days=1),
+        )
+        result = QueryService().process_query(
+            self.user,
+            '订单最多的前1个客户',
+            self._intent_result(),
+        )
+
+        self.assertEqual(result['data']['items'][0]['root']['name'], '华东科技有限公司')
+        self.assertEqual(result['data']['items'][0]['relations']['order']['total'], 2)
+
+    def test_customer_composite_query_summarizes_relation_amount(self):
+        from apps.ai.services.query_service import QueryService
+
+        intent = self._intent_result()
+        intent['action'] = 'summary'
+        result = QueryService().process_query(
+            self.user,
+            '每个客户的订单总金额是多少',
+            intent,
+        )
+
+        relations = {
+            item['root']['name']: item['relations']['order']
+            for item in result['data']['items']
+        }
+        self.assertEqual(relations['华东科技有限公司']['aggregates']['amount'], Decimal('1200.00'))
+        self.assertIn('金额合计', result['result'])
+
+    def test_customer_composite_query_returns_table_and_chart_components(self):
+        import json
+        from apps.ai.services.query_service import QueryService
+
+        intent = self._intent_result()
+        intent['action'] = 'summary'
+        result = QueryService().process_query(
+            self.user,
+            '每个客户的订单总金额是多少',
+            intent,
+        )
+
+        component_types = [component['type'] for component in result['components']]
+        self.assertIn('table', component_types)
+        self.assertIn('chart', component_types)
+        chart = next(
+            component for component in result['components']
+            if component['type'] == 'chart'
+        )
+        self.assertLessEqual(len(chart['labels']), 8)
+        json.dumps(result['components'])
+        chart = next(
+            component for component in result['components']
+            if component['type'] == 'chart'
+        )
+        self.assertEqual(chart['chart_type'], 'bar')
+        self.assertEqual(chart['datasets'][0]['key'], 'order_amount')
+
+    def test_parallel_composite_query_uses_resource_specific_actions(self):
+        from apps.ai.services.query_service import QueryService
+
+        result = QueryService().process_query(
+            self.user,
+            '客户有多少，订单总金额是多少',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'query',
+                'data_type': 'order',
+                'source': 'ai',
+                'confidence': 0.94,
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertEqual(result['data']['mode'], 'parallel')
+        self.assertEqual(result['data']['sections']['customer']['type'], 'count')
+        self.assertEqual(result['data']['sections']['order']['type'], 'sum')
+        self.assertEqual(result['data']['sections']['order']['value'], Decimal('3800.00'))
+
+    def test_confirmation_resolves_order_number_to_object_id(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        request = confirmation_service.build_action_request(
+            {
+                'action': 'update',
+                'data_type': 'order',
+                'original_query': '把订单HD-ORDER-001状态改成已完成',
+                'entities': {'changes': {'status': 'completed'}},
+            },
+            user=self.user,
+        )
+
+        order_id = self.alpha_customer.orders.get(order_number='HD-ORDER-001').id
+        self.assertEqual(request.object_ids, [order_id])
+
+    def test_enhanced_intent_resolves_order_number_before_business_handoff(self):
+        from apps.ai.services.enhanced_intent_service import enhanced_intent_service
+
+        response = enhanced_intent_service._create_confirmation_response(
+            {
+                'intent': 'DATA_UPDATE',
+                'action': 'update',
+                'data_type': 'order',
+                'confidence': 0.98,
+                'source': 'ai',
+                'requires_confirmation': True,
+                'entities': {'changes': {'status': 'completed'}},
+            },
+            '把订单HD-ORDER-001状态改成已完成',
+            self.user,
+        )
+
+        order_id = self.alpha_customer.orders.get(order_number='HD-ORDER-001').id
+        self.assertEqual(response['entities']['object_ids'], [order_id])
+        self.assertTrue(response['task']['enabled'])
+        self.assertIn(str(order_id), response['task']['target_url'])
+
+    def test_parallel_summary_returns_project_budget_and_contract_amount(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Contract
+        from apps.project.models import Project
+
+        Project.objects.create(
+            name='预算汇总项目',
+            code='BUDGET-PROJECT-001',
+            budget=Decimal('5000.00'),
+            manager=self.user,
+            creator=self.user,
+        )
+        Contract.objects.create(
+            name='金额汇总合同',
+            code='SUMMARY-CONTRACT-001',
+            cost=Decimal('3200.00'),
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '项目和合同的总金额分别是多少',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'contract',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['project', 'contract']},
+            },
+        )
+
+        self.assertEqual(result['data']['sections']['project']['field'], 'budget')
+        self.assertEqual(result['data']['sections']['project']['value'], Decimal('5000.00'))
+        self.assertEqual(result['data']['sections']['contract']['value'], Decimal('3200.00'))
+
+    def test_department_composite_groups_employee_count_and_expense_amount(self):
+        import time
+        from apps.ai.services.query_service import QueryService
+        from apps.department.models import Department
+        from apps.finance.models import Expense
+        from django.contrib.auth import get_user_model
+
+        department = Department.objects.create(name='销售部')
+        employee = get_user_model().objects.create_user(
+            username='department-composite-employee',
+            name='销售员工',
+            did=department.id,
+            status=1,
+        )
+        Expense.objects.create(
+            code='EXP-DEPARTMENT-001',
+            admin_id=employee.id,
+            did=department.id,
+            cost=Decimal('680.00'),
+            create_time=int(time.time()),
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '各部门员工人数和本月报销金额',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'department',
+                'time_range': 'this_month',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': ['department', 'employee', 'finance_expense'],
+                },
+            },
+        )
+
+        sales_department = next(
+            item for item in result['data']['items']
+            if item['root']['name'] == '销售部'
+        )
+        self.assertEqual(sales_department['relations']['employee']['total'], 1)
+        self.assertEqual(
+            sales_department['relations']['finance_expense']['aggregates']['cost'],
+            Decimal('680.00'),
+        )
+
+    def test_parallel_composite_query_keeps_each_resource_section(self):
+        from apps.ai.services.query_service import QueryService
+
+        service = QueryService()
+        service.intent_handlers['customer_list'] = lambda entities, user: {
+            'type': 'list',
+            'items': [{'id': 1, 'name': '客户A'}],
+            'total': 1,
+            'data_type': 'customer',
+        }
+        service.intent_handlers['inventory_list'] = lambda entities, user: {
+            'type': 'list',
+            'items': [{'id': 2, 'item_name': '物料B'}],
+            'total': 1,
+            'data_type': 'inventory',
+        }
+
+        result = service.handle_composite_query(
+            {
+                'composite_query': {
+                    'type': 'composite',
+                    'mode': 'parallel',
+                    'resources': ['customer', 'inventory'],
+                    'root_resource': None,
+                    'action': 'list',
+                },
+            },
+            self.user,
+        )
+
+        self.assertEqual(result['type'], 'composite')
+        self.assertEqual(result['mode'], 'parallel')
+        self.assertEqual(set(result['sections']), {'customer', 'inventory'})
+        self.assertEqual(result['sections']['customer']['total'], 1)
+        self.assertEqual(result['sections']['inventory']['total'], 1)
+
+    def test_customer_composite_query_groups_multiple_related_resources(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.project.models import Project
+
+        Project.objects.create(
+            name='华东交付项目',
+            code='HD-PROJECT-001',
+            customer=self.alpha_customer,
+            manager=self.user,
+            creator=self.user,
+        )
+        intent_result = self._intent_result('华东科技')
+        intent_result['entities']['candidate_data_types'] = ['order', 'project', 'customer']
+
+        result = QueryService().process_query(
+            self.user,
+            '查询华东科技客户对应的订单和项目',
+            intent_result,
+        )
+
+        relations = result['data']['items'][0]['relations']
+        self.assertEqual(relations['order']['total'], 1)
+        self.assertEqual(relations['project']['total'], 1)
+        self.assertEqual(relations['project']['items'][0]['code'], 'HD-PROJECT-001')
+
+    def test_customer_composite_query_filters_multiple_plain_names(self):
+        from apps.ai.services.query_service import QueryService
+
+        result = QueryService().process_query(
+            self.user,
+            '华东科技和华南数据各有多少订单',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'order',
+                'source': 'ai',
+                'customer_name': '华东科技,华南数据',
+                'entities': {
+                    'candidate_data_types': ['customer', 'order'],
+                    'customer_name': '华东科技,华南数据',
+                },
+            },
+        )
+
+        self.assertEqual(
+            {item['root']['name'] for item in result['data']['items']},
+            {'华东科技有限公司', '华南数据有限公司'},
+        )
+
+    def test_customer_composite_infers_multiple_names_when_model_omits_entities(self):
+        from apps.ai.services.query_service import QueryService
+
+        result = QueryService().process_query(
+            self.user,
+            '华东科技和华南数据各有多少订单、订单总金额多少、分别有几个项目',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'query',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': ['customer', 'order', 'project'],
+                },
+            },
+        )
+
+        self.assertEqual(result['data']['mode'], 'related')
+        self.assertEqual(
+            {item['root']['name'] for item in result['data']['items']},
+            {'华东科技有限公司', '华南数据有限公司'},
+        )
+
+    def test_customer_composite_query_keeps_latest_order_per_customer(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-ORDER-LATEST',
+            product_name='最新服务',
+            amount=Decimal('9900.00'),
+            order_date=date.today() + timedelta(days=1),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        result = QueryService().process_query(
+            self.user,
+            '每个客户最近一笔订单的金额和状态分别是什么',
+            self._intent_result(),
+        )
+
+        alpha_orders = next(
+            item['relations']['order'] for item in result['data']['items']
+            if item['root']['name'] == '华东科技有限公司'
+        )
+        self.assertEqual(len(alpha_orders['items']), 1)
+        self.assertEqual(alpha_orders['items'][0]['order_number'], 'HD-ORDER-LATEST')
+
+    def test_customer_contract_relation_falls_back_to_customer_name(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Contract
+
+        Contract.objects.create(
+            code='HD-CONTRACT-001',
+            name='华东服务合同',
+            customer_id=999999,
+            customer=self.alpha_customer.name,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '查询华东科技客户对应的合同',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'contract',
+                'source': 'ai',
+                'confidence': 0.94,
+                'customer_name': '华东科技',
+                'entities': {
+                    'candidate_data_types': ['contract', 'customer'],
+                    'customer_name': '华东科技',
+                },
+            },
+        )
+
+        contracts = result['data']['items'][0]['relations']['contract']
+        self.assertEqual(contracts['total'], 1)
+        self.assertEqual(contracts['items'][0]['contract_number'], 'HD-CONTRACT-001')
+
+    def test_warehouse_composite_query_groups_inventory_movements_and_alerts(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.inventory.models import (
+            Inventory,
+            InventoryAlert,
+            InventoryCategory,
+            InventoryItem,
+            StockIn,
+            Warehouse,
+        )
+
+        warehouse = Warehouse.objects.create(name='华东仓', code='WH-EAST')
+        category = InventoryCategory.objects.create(name='原材料', code='RAW')
+        item = InventoryItem.objects.create(
+            name='测试物料',
+            code='ITEM-001',
+            category=category,
+            unit='件',
+        )
+        Inventory.objects.create(
+            item=item,
+            warehouse=warehouse,
+            quantity=Decimal('30'),
+            locked_quantity=Decimal('2'),
+        )
+        StockIn.objects.create(
+            code='IN-001',
+            stock_in_type='purchase',
+            warehouse=warehouse,
+            total_quantity=Decimal('30'),
+        )
+        InventoryAlert.objects.create(
+            item=item,
+            warehouse=warehouse,
+            alert_type='low_stock',
+            current_quantity=Decimal('3'),
+            threshold_value=Decimal('5'),
+            message='库存不足',
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '列出每个仓库对应的库存、入库单和库存预警',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'inventory',
+                'source': 'ai',
+                'confidence': 0.94,
+                'entities': {
+                    'candidate_data_types': ['inventory', 'stockin', 'alert', 'warehouse'],
+                },
+            },
+        )
+
+        self.assertEqual(result['data']['root_resource'], 'warehouse')
+        relations = result['data']['items'][0]['relations']
+        self.assertEqual(relations['inventory']['items'][0]['item_code'], 'ITEM-001')
+        self.assertEqual(relations['stockin']['items'][0]['code'], 'IN-001')
+        self.assertEqual(relations['alert']['items'][0]['message'], '库存不足')
+
+    def test_warehouse_composite_filters_zero_available_inventory_with_pending_alert(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.inventory.models import (
+            Inventory,
+            InventoryAlert,
+            InventoryCategory,
+            InventoryItem,
+            Warehouse,
+        )
+
+        warehouse = Warehouse.objects.create(name='零库存仓', code='WH-ZERO')
+        category = InventoryCategory.objects.create(name='成品', code='FINISHED')
+        matched_item = InventoryItem.objects.create(
+            name='缺货物料', code='ITEM-ZERO', category=category, unit='件')
+        unrelated_item = InventoryItem.objects.create(
+            name='正常物料', code='ITEM-NORMAL', category=category, unit='件')
+        Inventory.objects.create(
+            item=matched_item,
+            warehouse=warehouse,
+            quantity=Decimal('10'),
+            locked_quantity=Decimal('10'),
+            available_quantity=Decimal('0'),
+        )
+        Inventory.objects.create(
+            item=unrelated_item,
+            warehouse=warehouse,
+            quantity=Decimal('10'),
+            available_quantity=Decimal('10'),
+        )
+        InventoryAlert.objects.create(
+            item=matched_item,
+            warehouse=warehouse,
+            alert_type='low_stock',
+            current_quantity=Decimal('0'),
+            threshold_value=Decimal('5'),
+            message='缺货待处理',
+            status=1,
+        )
+        InventoryAlert.objects.create(
+            item=unrelated_item,
+            warehouse=warehouse,
+            alert_type='low_stock',
+            current_quantity=Decimal('2'),
+            threshold_value=Decimal('5'),
+            message='已处理预警',
+            status=2,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '列出各仓库可用库存为0并且还有未处理预警的物料',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'inventory',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': ['warehouse', 'inventory', 'alert'],
+                },
+            },
+        )
+
+        warehouse_item = next(
+            item for item in result['data']['items']
+            if item['root']['name'] == '零库存仓'
+        )
+        self.assertEqual(
+            [item['item_code'] for item in warehouse_item['relations']['inventory']['items']],
+            ['ITEM-ZERO'],
+        )
+        self.assertEqual(
+            [item['item_code'] for item in warehouse_item['relations']['alert']['items']],
+            ['ITEM-ZERO'],
+        )
+
+    def test_confirmation_builds_customer_owner_update_plan(self):
+        from django.contrib.auth import get_user_model
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        owner = get_user_model().objects.create_user(username='owner-zhang', name='张三')
+        request = confirmation_service.build_action_request(
+            {
+                'action': 'update',
+                'data_type': 'customer',
+                'original_query': '把华东科技有限公司的客户负责人改成张三',
+                'entities': {'customer_name': '华东科技有限公司'},
+            },
+            user=self.user,
+        )
+
+        self.assertEqual(request.object_ids, [self.alpha_customer.id])
+        self.assertEqual(request.changes['principal_id'], owner.id)
+
+    def test_confirmation_keeps_nested_contact_for_customer_create(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        request = confirmation_service.build_action_request(
+            {
+                'action': 'create',
+                'data_type': 'customer',
+                'original_query': '新增客户北辰科技，联系人李四，手机号13800138000',
+                'entities': {
+                    'customer_name': '北辰科技',
+                    'candidate_data_types': ['customer', 'contact'],
+                },
+            },
+            user=self.user,
+        )
+
+        self.assertEqual(request.changes['name'], '北辰科技')
+        self.assertEqual(request.changes['contact_person'], '李四')
+        self.assertEqual(request.changes['phone'], '13800138000')
+
+    def test_customer_adapter_executes_nested_contact_in_same_change_set(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+        from apps.ai.services.module_adapters.customer import CustomerModuleAdapter
+        from apps.customer.models import Contact, Customer
+
+        request = confirmation_service.build_action_request(
+            {
+                'action': 'create',
+                'data_type': 'customer',
+                'original_query': '新增客户北辰科技，联系人李四，手机号13800138000',
+                'entities': {'customer_name': '北辰科技'},
+            },
+            user=self.user,
+        )
+        result = CustomerModuleAdapter().execute(request, self.user)
+
+        customer = Customer.objects.get(name='北辰科技')
+        contact = Contact.objects.get(customer=customer)
+        self.assertEqual(contact.contact_person, '李四')
+        self.assertEqual(contact.phone, '13800138000')
+        self.assertEqual(len(result['change_set']), 2)
+
+    def test_confirmation_builds_executable_followup_create_plan(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        request = confirmation_service.build_action_request(
+            {
+                'action': 'create',
+                'data_type': 'followup',
+                'original_query': '给华东科技有限公司新增一条电话跟进，内容是已确认下周签约',
+                'entities': {'customer_name': '华东科技有限公司'},
+            },
+            user=self.user,
+        )
+
+        self.assertEqual(request.changes['customer_id'], self.alpha_customer.id)
+        self.assertEqual(request.changes['follow_type'], 'phone')
+        self.assertEqual(request.changes['content'], '已确认下周签约')
+
+    def test_project_composite_query_groups_documents_and_workhours(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.project.models import Project, ProjectDocument, Task, WorkHour
+
+        project = Project.objects.create(
+            name='组合查询项目',
+            code='PROJECT-COMPOSITE-001',
+            manager=self.user,
+            creator=self.user,
+        )
+        ProjectDocument.objects.create(
+            project=project,
+            title='项目实施方案',
+            creator=self.user,
+        )
+        task = Task.objects.create(
+            project=project,
+            title='接口联调',
+            assignee=self.user,
+            creator=self.user,
+        )
+        WorkHour.objects.create(
+            task=task,
+            user=self.user,
+            work_date=date.today(),
+            hours=Decimal('4.5'),
+            description='完成组合查询联调',
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '查询每个项目对应的项目文档和工时',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'project_document',
+                'source': 'ai',
+                'confidence': 0.94,
+                'entities': {
+                    'candidate_data_types': ['project_document', 'workhour', 'project'],
+                },
+            },
+        )
+
+        self.assertEqual(result['data']['root_resource'], 'project')
+        relations = result['data']['items'][0]['relations']
+        self.assertEqual(relations['project_document']['items'][0]['title'], '项目实施方案')
+        self.assertEqual(relations['workhour']['items'][0]['hours'], Decimal('4.5'))
+
+    def test_project_composite_includes_budget_and_linked_contract_amount(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerContract
+        from apps.project.models import Project
+
+        contract = CustomerContract.objects.create(
+            customer=self.alpha_customer,
+            contract_number='PROJECT-CONTRACT-001',
+            name='项目关联合同',
+            amount=Decimal('7600.00'),
+            sign_date=date.today(),
+            create_user=self.user,
+            delete_time=0,
+        )
+        Project.objects.create(
+            name='预算合同项目',
+            code='PROJECT-BUDGET-CONTRACT-001',
+            customer=self.alpha_customer,
+            contract=contract,
+            budget=Decimal('10000.00'),
+            manager=self.user,
+            creator=self.user,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '每个项目的预算、累计工时和关联合同金额都列出来',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'project',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': [
+                        'project', 'finance_budget', 'workhour', 'contract',
+                    ],
+                },
+            },
+        )
+
+        project_item = next(
+            item for item in result['data']['items']
+            if item['root']['name'] == '预算合同项目'
+        )
+        self.assertEqual(project_item['root']['budget'], Decimal('10000.00'))
+        self.assertEqual(
+            project_item['relations']['contract']['aggregates']['amount'],
+            Decimal('7600.00'),
+        )
+
+    def test_approval_composite_query_groups_records_and_tasks(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.approval.models import (
+            Approval,
+            ApprovalFlow,
+            ApprovalRecord,
+            ApprovalStep,
+            ApprovalTask,
+        )
+
+        flow = ApprovalFlow.objects.create(name='组合审批流', code='FLOW-COMPOSITE')
+        step = ApprovalStep.objects.create(
+            flow=flow,
+            step_name='主管审批',
+            step_order=1,
+            approver=self.user,
+        )
+        approval = Approval.objects.create(
+            title='采购审批申请',
+            flow=flow,
+            applicant_id=self.user.id,
+            reviewer=self.user,
+        )
+        ApprovalRecord.objects.create(
+            approval=approval,
+            step_name='发起申请',
+            action='submit',
+            handler=self.user,
+        )
+        ApprovalTask.objects.create(
+            approval=approval,
+            step=step,
+            handler=self.user,
+            status='pending',
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '查询每个审批对应的审批记录和待办任务',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'approval_record',
+                'source': 'ai',
+                'confidence': 0.94,
+                'entities': {
+                    'candidate_data_types': ['approval_record', 'approval_task', 'approval'],
+                },
+            },
+        )
+
+        self.assertEqual(result['data']['root_resource'], 'approval')
+        relations = result['data']['items'][0]['relations']
+        self.assertEqual(relations['approval_record']['items'][0]['action'], 'submit')
+        self.assertEqual(relations['approval_task']['items'][0]['status'], 'pending')
+
+    def test_approval_composite_intersects_created_by_me_and_pending_handler(self):
+        from django.contrib.auth import get_user_model
+        from apps.ai.services.query_service import QueryService
+        from apps.approval.models import Approval, ApprovalFlow, ApprovalStep, ApprovalTask
+
+        other = get_user_model().objects.create_user(username='approval-other-user')
+        flow = ApprovalFlow.objects.create(name='交集审批流', code='FLOW-INTERSECTION')
+        my_step = ApprovalStep.objects.create(
+            flow=flow, step_name='我的审批', step_order=1, approver=self.user)
+        other_step = ApprovalStep.objects.create(
+            flow=flow, step_name='他人审批', step_order=2, approver=other)
+        matched = Approval.objects.create(
+            title='我发起且待我审批', flow=flow, applicant_id=self.user.id)
+        created_only = Approval.objects.create(
+            title='我发起但待他人审批', flow=flow, applicant_id=self.user.id)
+        handled_only = Approval.objects.create(
+            title='他人发起但待我审批', flow=flow, applicant_id=other.id)
+        ApprovalTask.objects.create(
+            approval=matched, step=my_step, handler=self.user, status='pending')
+        ApprovalTask.objects.create(
+            approval=created_only, step=other_step, handler=other, status='pending')
+        ApprovalTask.objects.create(
+            approval=handled_only, step=my_step, handler=self.user, status='pending')
+
+        result = QueryService().process_query(
+            self.user,
+            '我发起并且现在还轮到我审批的流程有哪些',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'approval',
+                'source': 'ai',
+                'entities': {
+                    'candidate_data_types': ['approval', 'approval_task'],
+                },
+            },
+        )
+
+        self.assertEqual(
+            [item['root']['name'] for item in result['data']['items']],
+            ['我发起且待我审批'],
+        )
+
+    def test_customer_composite_applies_order_status_and_last_month_filters(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        current_month_start = date.today().replace(day=1)
+        last_month_date = (current_month_start - timedelta(days=1)).replace(day=15)
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-LAST-MONTH-COMPLETED',
+            product_name='上月已完成服务',
+            amount=Decimal('5100.00'),
+            order_date=last_month_date,
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-LAST-MONTH-CANCELLED',
+            product_name='上月已取消服务',
+            amount=Decimal('9900.00'),
+            order_date=last_month_date,
+            status='cancelled',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-THIS-MONTH-COMPLETED',
+            product_name='本月已完成服务',
+            amount=Decimal('8800.00'),
+            order_date=date.today(),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '上个月每个客户已完成订单的总金额',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['data']['total'], 1)
+        alpha_orders = result['data']['items'][0]['relations']['order']
+        self.assertEqual(alpha_orders['total'], 1)
+        self.assertEqual(alpha_orders['aggregates']['amount'], Decimal('5100.00'))
+        self.assertEqual(alpha_orders['items'][0]['order_number'], 'HD-LAST-MONTH-COMPLETED')
+
+    def test_customer_composite_sorts_top_customers_by_completed_order_amount(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-DEAL-ORDER',
+            product_name='华东成交服务',
+            amount=Decimal('800.00'),
+            order_date=date.today(),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=self.beta_customer,
+            order_number='HN-DEAL-ORDER',
+            product_name='华南成交服务',
+            amount=Decimal('7200.00'),
+            order_date=date.today(),
+            status='completed',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '成交金额最高的前1个客户',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['data']['items']), 1)
+        self.assertEqual(result['data']['items'][0]['root']['name'], '华南数据有限公司')
+        self.assertEqual(
+            result['data']['items'][0]['relations']['order']['aggregates']['amount'],
+            Decimal('7200.00'),
+        )
+
+    def test_composite_query_rejects_when_any_related_resource_is_unauthorized(self):
+        from apps.ai.services.query_service import QueryService
+
+        service = QueryService()
+        allowed_intents = {'data_query', 'customer'}
+        with patch.object(
+            service,
+            'check_permission',
+            side_effect=lambda user, intent: intent in allowed_intents,
+        ):
+            result = service.process_query(
+                self.user,
+                '查询全部客户以及每个客户对应的订单',
+                self._intent_result(),
+            )
+
+        self.assertFalse(result['success'])
+        self.assertEqual(result['message'], '您没有权限访问客户订单数据')
+
+    def test_customer_composite_respects_non_superuser_data_scope(self):
+        from django.contrib.auth import get_user_model
+        from django.core.serializers.json import DjangoJSONEncoder
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer, CustomerOrder
+
+        scoped_user = get_user_model().objects.create_user(username='composite-scoped-user')
+        other_user = get_user_model().objects.create_user(username='composite-other-user')
+        visible_customer = Customer.objects.create(
+            name='范围内客户', belong_uid=scoped_user.id, delete_time=0)
+        hidden_customer = Customer.objects.create(
+            name='范围外客户', belong_uid=other_user.id, delete_time=0)
+        CustomerOrder.objects.create(
+            customer=visible_customer,
+            order_number='VISIBLE-ORDER',
+            product_name='可见服务',
+            amount=Decimal('100.00'),
+            order_date=date.today(),
+            create_user=scoped_user,
+            delete_time=0,
+        )
+        CustomerOrder.objects.create(
+            customer=hidden_customer,
+            order_number='HIDDEN-ORDER',
+            product_name='不可见服务',
+            amount=Decimal('9999.00'),
+            order_date=date.today(),
+            create_user=other_user,
+            delete_time=0,
+        )
+
+        service = QueryService()
+        with patch.object(service, 'check_permission', return_value=True):
+            result = service.process_query(
+                scoped_user,
+                '查询全部客户以及每个客户对应的订单',
+                self._intent_result(),
+            )
+
+        customer_names = {
+            item['root']['name'] for item in result['data']['items']
+        }
+        serialized_result = json.dumps(result['data'], ensure_ascii=False, cls=DjangoJSONEncoder)
+        self.assertEqual(customer_names, {'范围内客户'})
+        self.assertNotIn('HIDDEN-ORDER', serialized_result)
+
+    def test_customer_composite_applies_model_supplied_order_filters(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import CustomerOrder
+
+        CustomerOrder.objects.create(
+            customer=self.alpha_customer,
+            order_number='HD-CANCELLED-ORDER',
+            product_name='已取消服务',
+            amount=Decimal('4500.00'),
+            order_date=date.today(),
+            status='cancelled',
+            create_user=self.user,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '每个客户的订单金额',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'summary',
+                'data_type': 'order',
+                'status': '已取消',
+                'time_range': 'this_month',
+                'source': 'ai',
+                'entities': {'candidate_data_types': ['customer', 'order']},
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['data']['items']), 1)
+        relation = result['data']['items'][0]['relations']['order']
+        self.assertEqual(relation['total'], 1)
+        self.assertEqual(relation['aggregates']['amount'], Decimal('4500.00'))
+        self.assertEqual(relation['items'][0]['order_number'], 'HD-CANCELLED-ORDER')
+
+    def test_customer_composite_groups_all_supported_crm_relations(self):
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Contract
+        from apps.customer.models import Contact, FollowRecord
+
+        Contact.objects.create(
+            customer=self.alpha_customer,
+            contact_person='王经理',
+            phone='13800138001',
+            is_primary=True,
+        )
+        FollowRecord.objects.create(
+            customer=self.alpha_customer,
+            follow_type='visit',
+            content='现场确认实施范围',
+            follow_user=self.user,
+        )
+        Contract.objects.create(
+            code='HD-CRM-CONTRACT',
+            name='华东综合服务合同',
+            customer_id=self.alpha_customer.id,
+            customer=self.alpha_customer.name,
+            cost=Decimal('6300.00'),
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+
+        result = QueryService().process_query(
+            self.user,
+            '查询华东科技客户的联系人、跟进记录、订单和合同',
+            {
+                'intent': 'DATA_QUERY',
+                'action': 'list',
+                'data_type': 'customer',
+                'customer_name': '华东科技',
+                'source': 'ai',
+                'entities': {
+                    'customer_name': '华东科技',
+                    'candidate_data_types': [
+                        'customer', 'contact', 'followup', 'order', 'contract',
+                    ],
+                },
+            },
+        )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['data']['items']), 1)
+        relations = result['data']['items'][0]['relations']
+        self.assertEqual(relations['contact']['items'][0]['name'], '王经理')
+        self.assertEqual(relations['followup']['items'][0]['content'], '现场确认实施范围')
+        self.assertEqual(relations['order']['items'][0]['order_number'], 'HD-ORDER-001')
+        self.assertEqual(relations['contract']['items'][0]['contract_number'], 'HD-CRM-CONTRACT')
+
+    def test_confirmation_blocks_ambiguous_or_incomplete_write_requests(self):
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        cases = [
+            {
+                'action': 'update',
+                'data_type': 'order',
+                'original_query': '把订单状态改成已完成',
+                'entities': {'changes': {'status': 'completed'}},
+            },
+            {
+                'action': 'delete',
+                'data_type': 'customer',
+                'original_query': '删除客户',
+                'entities': {},
+            },
+            {
+                'action': 'create',
+                'data_type': 'customer',
+                'original_query': '新增一个客户',
+                'entities': {},
+            },
+        ]
+
+        for intent_result in cases:
+            with self.subTest(query=intent_result['original_query']):
+                self.assertEqual(
+                    confirmation_service.build_confirmation_payload(
+                        intent_result,
+                        user=self.user,
+                    ),
+                    {},
+                )
 
 
 

@@ -17,21 +17,21 @@
             text-align: center;
             padding: 20px;
             border-radius: 8px;
-            background: linear-gradient(135deg, #1677ff 0%, #06b6d4 100%);
+            background: #155eef;
             color: white;
             margin-bottom: 10px;
         }
 
         .stat-card.success {
-            background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+            background: #0f766e;
         }
 
         .stat-card.warning {
-            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            background: #b42318;
         }
 
         .stat-card.info {
-            background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
+            background: #334155;
         }
 
         .stat-number {
@@ -171,7 +171,7 @@
                         </button>
                         <button type="button" class="layui-btn layui-btn-primary layui-btn-sm" id="exportTaskBtn"
                             style="margin-left: 8px; position: relative; z-index: 100;">
-                            <i class="layui-icon layui-icon-export"></i> 导出
+                            <i class="layui-icon layui-icon-export"></i> 导出当前页 CSV
                         </button>
                     </div>
                     <div class="layui-col-md6" style="text-align: right;">
@@ -372,8 +372,20 @@
                     });
                 } else if (layEvent === 'delete') {
                     layer.confirm('确定删除这个任务吗？', function (index) {
-                        // 这里添加删除逻辑
-                        layer.msg('删除功能开发中...', { icon: 0 });
+                        $.ajax({
+                            url: '/adm/task/delete/' + data.id + '/',
+                            type: 'POST',
+                            headers: {'X-CSRFToken': getCookie('csrftoken')},
+                            success: function (res) {
+                                if (res && res.code === 0) {
+                                    layer.msg('删除成功', {icon: 1});
+                                    table.reload('taskTable');
+                                } else {
+                                    layer.msg((res && res.msg) || '删除失败', {icon: 2});
+                                }
+                            },
+                            error: function () { layer.msg('网络错误，请稍后重试', {icon: 2}); }
+                        });
                         layer.close(index);
                     });
                 }
@@ -402,10 +414,17 @@
 
         // 导出任务
         function exportTask() {
-            layui.use(['layer'], function () {
-                var layer = layui.layer;
-                layer.msg('导出功能开发中...', { icon: 0 });
-            });
+            exportTableCsv('taskTable', '项目任务.csv');
+        }
+
+        function getCookie(name) {
+            var match = document.cookie.match('(^|;)\\s*' + name + '=([^;]*)');
+            return match ? decodeURIComponent(match[2]) : '';
+        }
+
+        function exportTableCsv(tableId, filename) {
+            if (!(layui.table.cache[tableId] || []).length) { layui.layer.msg('暂无可导出的数据'); return; }
+            layui.table.exportFile(tableId, null, {type: 'csv', title: filename.replace(/\.csv$/, '')});
         }
 
         // 搜索任务

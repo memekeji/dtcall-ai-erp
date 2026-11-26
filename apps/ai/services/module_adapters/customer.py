@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.ai.services.module_adapters.base import AIBaseModuleAdapter
-from apps.ai.services.permission_guard import AIPermissionGuard, build_csv_membership_q
+from apps.ai.services.permission_guard import AIPermissionGuard
 
 
 class CustomerModuleAdapter(AIBaseModuleAdapter):
     resource = 'customer'
     permission_guard = AIPermissionGuard()
     required_create_fields = {'name'}
+    nested_contact_fields = {'contact_person', 'phone'}
     allowed_fields = {
         'name',
         'province',
@@ -26,7 +26,10 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
         'tax_num',
         'tax_mobile',
         'tax_address',
+        'principal_id',
+        'belong_uid',
     }
+    allowed_create_fields = allowed_fields | nested_contact_fields
 
     def validate(self, action):
         if action.operation not in {'create', 'update', 'delete'}:
@@ -38,10 +41,28 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
             ]
             if missing:
                 return {'success': False, 'message': f'客户创建缺少必填字段: {", ".join(missing)}'}
+            contact_values = {
+                field: action.changes.get(field) for field in self.nested_contact_fields
+            }
+            if any(value not in (None, '') for value in contact_values.values()):
+                missing_contact_fields = [
+                    field for field, value in contact_values.items()
+                    if value in (None, '')
+                ]
+                if missing_contact_fields:
+                    return {
+                        'success': False,
+                        'message': f'客户联系人缺少必填字段: {", ".join(sorted(missing_contact_fields))}',
+                    }
         elif not action.object_ids:
             return {'success': False, 'message': '客户操作缺少目标记录'}
         if action.operation != 'delete':
-            invalid_fields = sorted(set((action.changes or {}).keys()) - self.allowed_fields)
+            allowed_fields = (
+                self.allowed_create_fields
+                if action.operation == 'create'
+                else self.allowed_fields
+            )
+            invalid_fields = sorted(set((action.changes or {}).keys()) - allowed_fields)
             if invalid_fields:
                 return {
                     'success': False,
@@ -60,19 +81,31 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
 
         if action.operation == 'create':
             after_snapshot = self._build_create_snapshot(action.changes or {}, user)
+            change_set = [
+                {
+                    'app_label': 'customer',
+                    'model_name': 'Customer',
+                    'object_pk': 'NEW',
+                    'change_type': 'create',
+                    'before_snapshot': None,
+                    'after_snapshot': after_snapshot,
+                    'changed_fields': sorted(after_snapshot.keys()),
+                }
+            ]
+            contact_snapshot = self._build_contact_snapshot(action.changes or {}, customer_id='NEW')
+            if contact_snapshot:
+                change_set.append({
+                    'app_label': 'customer',
+                    'model_name': 'Contact',
+                    'object_pk': 'NEW',
+                    'change_type': 'create',
+                    'before_snapshot': None,
+                    'after_snapshot': contact_snapshot,
+                    'changed_fields': sorted(contact_snapshot.keys()),
+                })
             return {
                 'success': True,
-                'change_set': [
-                    {
-                        'app_label': 'customer',
-                        'model_name': 'Customer',
-                        'object_pk': 'NEW',
-                        'change_type': 'create',
-                        'before_snapshot': None,
-                        'after_snapshot': after_snapshot,
-                        'changed_fields': sorted(after_snapshot.keys()),
-                    }
-                ],
+                'change_set': change_set,
             }
 
         customer = self._get_customer_for_update(action.object_ids[0], user)
@@ -121,24 +154,41 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
         if not preview.get('success'):
             return preview
 
-        from apps.customer.models import Customer
+        from apps.customer.models import Contact, Customer
 
         if action.operation == 'create':
             customer = Customer.objects.create(**self._build_create_payload(action.changes or {}, user))
+            customer_snapshot = self._snapshot_customer(customer)
+            change_set = [
+                {
+                    'app_label': 'customer',
+                    'model_name': 'Customer',
+                    'object_pk': str(customer.id),
+                    'change_type': 'create',
+                    'before_snapshot': None,
+                    'after_snapshot': customer_snapshot,
+                    'changed_fields': sorted(customer_snapshot.keys()),
+                }
+            ]
+            contact_snapshot = self._build_contact_snapshot(
+                action.changes or {}, customer_id=customer.id
+            )
+            if contact_snapshot:
+                contact = Contact.objects.create(**contact_snapshot)
+                contact_snapshot = self._snapshot_contact(contact)
+                change_set.append({
+                    'app_label': 'customer',
+                    'model_name': 'Contact',
+                    'object_pk': str(contact.id),
+                    'change_type': 'create',
+                    'before_snapshot': None,
+                    'after_snapshot': contact_snapshot,
+                    'changed_fields': sorted(contact_snapshot.keys()),
+                })
             return {
                 'success': True,
                 'message': 'created',
-                'change_set': [
-                    {
-                        'app_label': 'customer',
-                        'model_name': 'Customer',
-                        'object_pk': str(customer.id),
-                        'change_type': 'create',
-                        'before_snapshot': None,
-                        'after_snapshot': self._snapshot_customer(customer),
-                        'changed_fields': sorted(self._snapshot_customer(customer).keys()),
-                    }
-                ],
+                'change_set': change_set,
             }
 
         customer = self._get_customer_for_update(action.object_ids[0], user)
@@ -207,6 +257,31 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
     def _build_create_snapshot(self, changes, user):
         return self._snapshot_customer(type('CustomerPreview', (), self._build_create_payload(changes, user))())
 
+    def _build_contact_snapshot(self, changes, customer_id):
+        contact_person = (changes or {}).get('contact_person')
+        phone = (changes or {}).get('phone')
+        if contact_person in (None, '') and phone in (None, ''):
+            return None
+        return {
+            'customer_id': customer_id,
+            'contact_person': contact_person,
+            'phone': phone,
+            'is_primary': True,
+            'position': '',
+            'email': None,
+        }
+
+    @staticmethod
+    def _snapshot_contact(contact):
+        return {
+            'customer_id': getattr(contact, 'customer_id', None),
+            'contact_person': getattr(contact, 'contact_person', ''),
+            'phone': getattr(contact, 'phone', ''),
+            'is_primary': getattr(contact, 'is_primary', False),
+            'position': getattr(contact, 'position', ''),
+            'email': getattr(contact, 'email', None),
+        }
+
     def _snapshot_customer(self, customer):
         return {
             'id': getattr(customer, 'id', None),
@@ -224,6 +299,7 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
             'tax_num': getattr(customer, 'tax_num', ''),
             'tax_mobile': getattr(customer, 'tax_mobile', ''),
             'tax_address': getattr(customer, 'tax_address', ''),
+            'principal_id': getattr(customer, 'principal_id', None),
             'admin_id': getattr(customer, 'admin_id', 0),
             'belong_uid': getattr(customer, 'belong_uid', 0),
             'belong_did': getattr(customer, 'belong_did', 0),
@@ -238,13 +314,6 @@ class CustomerModuleAdapter(AIBaseModuleAdapter):
         }
 
     def _get_customer_for_update(self, customer_id, user):
-        from apps.customer.models import Customer
+        from apps.customer.crm.permissions import customer_scope
 
-        queryset = Customer.objects.filter(delete_time=0)
-        if getattr(user, 'is_superuser', False):
-            return queryset.get(id=customer_id)
-        user_id = str(getattr(user, 'id', '') or '')
-        return queryset.filter(
-            Q(belong_uid=getattr(user, 'id', None)) |
-            build_csv_membership_q('share_ids', user_id)
-        ).distinct().get(id=customer_id)
+        return customer_scope(user).get(id=customer_id)

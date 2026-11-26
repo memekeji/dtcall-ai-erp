@@ -13,6 +13,7 @@ from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from django.utils import timezone
+from apps.ai.processors.condition_processor import SafeExpressionEvaluator
 
 
 class DebugCommand(Enum):
@@ -257,16 +258,7 @@ class WorkflowDebugger:
         if not condition:
             return True
 
-        try:
-            # 安全地替换变量
-            eval_context = {}
-            for key, value in context.items():
-                eval_context[key] = value
-
-            # 简单的条件评估
-            return bool(eval(condition, {"__builtins__": {}}, eval_context))
-        except Exception:
-            return False
+        return SafeExpressionEvaluator.safe_eval(condition, context)
 
     @classmethod
     def create_frame(cls,

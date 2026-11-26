@@ -112,6 +112,12 @@ class AIActionGateway:
             raise KeyError(f'No AI module adapter registered for resource: {resource}') from exc
 
     def execute_confirmed_action(self, operation, user):
+        context = (operation.confirmed_payload or {}).get('context') or {}
+        if context.get('execution_source') == 'native_mcp':
+            from apps.ai.services.native_mcp import native_mcp_registry
+
+            return native_mcp_registry.execute(user, context['native_operation'],
+                                               (operation.confirmed_payload or {}).get('changes') or {})
         adapter = self.get_adapter(operation.resource_type)
         normalized_resource = self.RESOURCE_ALIASES.get(operation.resource_type, operation.resource_type)
         action = AIActionRequest(

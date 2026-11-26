@@ -5,6 +5,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.urls import reverse_lazy
 from django.http import JsonResponse, HttpResponseRedirect
 from django.db.models import Prefetch
+from django.db import transaction
 from django.contrib.sessions.exceptions import SessionInterrupted
 import logging
 
@@ -29,7 +30,7 @@ class MenuListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
 
             # 创建下一级的Prefetch对象
             next_level = prefetch_submenus(level + 1)
-            query = Menu.objects.filter(status=1).order_by('sort')
+            query = Menu.objects.all().order_by('sort', 'id')
 
             if next_level:
                 query = query.prefetch_related(next_level)
@@ -37,7 +38,7 @@ class MenuListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
             return Prefetch('submenus', queryset=query)
 
         # 获取顶级菜单并预取所有级别的子菜单
-        queryset = Menu.objects.filter(pid=None, status=1).order_by('sort')
+        queryset = Menu.objects.filter(pid=None).order_by('sort', 'id')
         queryset = queryset.prefetch_related(prefetch_submenus())
         return queryset
 
@@ -72,10 +73,7 @@ class MenuCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
         return form
 
     def form_valid(self, form):
-        response = super().form_valid(form)
-        from apps.user.models.menu import clear_menu_cache_data
-        clear_menu_cache_data()
-        return response
+        return super().form_valid(form)
 
 
 class MenuUpdateView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
@@ -100,10 +98,7 @@ class MenuUpdateView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
         return form
 
     def form_valid(self, form):
-        response = super().form_valid(form)
-        from apps.user.models.menu import clear_menu_cache_data
-        clear_menu_cache_data()
-        return response
+        return super().form_valid(form)
 
 
 class MenuDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteView):
@@ -120,8 +115,6 @@ class MenuDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteView):
         try:
             self.object = self.get_object()
             self.object.delete()
-            from apps.user.models.menu import clear_menu_cache_data
-            clear_menu_cache_data()
             return HttpResponseRedirect(self.get_success_url())
         except SessionInterrupted:
             logger.warning("会话在删除菜单操作中被中断，用户可能已登出或会话已过期")
@@ -177,26 +170,79 @@ class MenuOrderAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         try:
-            # 获取排序数据
-            ordered_menu_ids = request.POST.getlist('menu_ids[]', [])
-            pid = request.POST.get('pid')
+            if request.content_type.startswith('application/json'):
+                import json
+                payload = json.loads(request.body or '{}')
+                ordered_menu_ids = payload.get('menu_ids', [])
+                pid = payload.get('pid')
+            else:
+                ordered_menu_ids = request.POST.getlist('menu_ids[]', [])
+                pid = request.POST.get('pid')
 
-            # 转换pid为整数或None
-            pid = int(pid) if pid else None
+            if not isinstance(ordered_menu_ids, list) or not ordered_menu_ids:
+                return JsonResponse({
+                    'status': 'error',
+                    'message': '请提交完整的同级菜单排序',
+                }, status=400)
 
-            # 更新菜单排序
-            for index, menu_id in enumerate(ordered_menu_ids):
-                try:
-                    menu = Menu.objects.get(id=int(menu_id))
-                    menu.sort = index + 1
-                    menu.save()
-                except Menu.DoesNotExist:
-                    continue
+            try:
+                ordered_menu_ids = [int(menu_id) for menu_id in ordered_menu_ids]
+                parent_id = int(pid) if pid not in (None, '', 'null') else None
+            except (TypeError, ValueError):
+                return JsonResponse({
+                    'status': 'error',
+                    'message': '菜单排序参数无效',
+                }, status=400)
 
-            from apps.user.models.menu import clear_menu_cache_data
-            clear_menu_cache_data()
+            if len(set(ordered_menu_ids)) != len(ordered_menu_ids):
+                return JsonResponse({
+                    'status': 'error',
+                    'message': '菜单排序中存在重复项，请刷新后重试',
+                }, status=400)
 
-            return JsonResponse({'status': 'success', 'message': '菜单排序更新成功'})
+            changed_menus = []
+            with transaction.atomic():
+                if parent_id is not None and not Menu.objects.filter(pk=parent_id).exists():
+                    return JsonResponse({
+                        'status': 'error',
+                        'message': '父级菜单不存在，请刷新后重试',
+                    }, status=400)
+
+                siblings = list(Menu.objects.select_for_update().filter(
+                    pid_id=parent_id).order_by('sort', 'id'))
+                sibling_ids = [menu.id for menu in siblings]
+                if set(ordered_menu_ids) != set(sibling_ids):
+                    return JsonResponse({
+                        'status': 'error',
+                        'message': '菜单结构已变化，请刷新后重新排序',
+                    }, status=409)
+
+                sibling_by_id = {menu.id: menu for menu in siblings}
+                for index, menu_id in enumerate(ordered_menu_ids, start=1):
+                    menu = sibling_by_id[menu_id]
+                    if menu.sort != index:
+                        menu.sort = index
+                        changed_menus.append(menu)
+
+                if changed_menus:
+                    Menu.objects.bulk_update(changed_menus, ['sort'])
+
+            if changed_menus:
+                from apps.user.models.menu import clear_menu_cache_data
+                cache_version = clear_menu_cache_data()
+            else:
+                from django.core.cache import cache
+                cache_version = cache.get('menu_cache_version', 1)
+
+            return JsonResponse({
+                'status': 'success',
+                'message': '菜单排序已保存',
+                'data': {
+                    'parent_id': parent_id,
+                    'changed_count': len(changed_menus),
+                    'menu_cache_version': cache_version,
+                },
+            })
         except Exception:
             logger.exception('菜单排序更新失败')
             return JsonResponse({'status': 'error', 'message': '菜单排序更新失败，请稍后重试'}, status=500)

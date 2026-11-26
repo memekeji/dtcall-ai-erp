@@ -6,6 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
     <link href="/static/layui/css/layui.css" rel="stylesheet">
     <link href="/static/css/common.css" rel="stylesheet">
+    <style>
+        #searchBtn, #exportBtn { color: #1f2937; }
+    </style>
 </head>
 <body>
     <div class="layui-fluid">
@@ -38,7 +41,7 @@
                         <i class="layui-icon">&#xe615;</i> 查询
                     </button>
                     <button class="layui-btn layui-btn-warm" id="exportBtn">
-                        <i class="layui-icon">&#xe67c;</i> 导出
+                        <i class="layui-icon">&#xe67c;</i> 导出当前页
                     </button>
                 </div>
                 <table id="inventoryTable" lay-filter="inventoryTable"></table>
@@ -46,7 +49,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -59,7 +63,7 @@
             
             table.render({
                 elem: '#inventoryTable',
-                url: '/api/inventory/',
+                url: '/inventory/api/inventory/',
                 page: true,
                 where: itemId ? {item_id: itemId} : {},
                 cols: [[
@@ -67,7 +71,9 @@
                     {field: 'item_code', title: '物料编码', width: 120},
                     {field: 'item_name', title: '物料名称', width: 150},
                     {field: 'category_name', title: '分类', width: 100},
-                    {field: 'warehouse_name', title: '仓库', width: 120},
+                    {field: 'warehouse_name', title: '仓库/港口', width: 140, templet: function(d){
+                        return '<a href="javascript:;" class="layui-table-link fee-rule-link" data-id="' + d.warehouse_id + '" data-name="' + layui.util.escape(d.warehouse_name) + '">' + layui.util.escape(d.warehouse_name) + '</a>';
+                    }},
                     {field: 'location_name', title: '库位', width: 100},
                     {field: 'batch_number', title: '批次号', width: 100},
                     {field: 'quantity', title: '库存数量', width: 100},
@@ -94,7 +100,7 @@
             
             function loadWarehouses(){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -121,7 +127,48 @@
             });
             
             $('#exportBtn').click(function(){
-                layer.msg('导出功能开发中');
+                var rows = table.cache.inventoryTable || [];
+                inventoryExportCsv('库存列表.csv',
+                    ['物料编码', '物料名称', '分类', '仓库', '库位', '批次号', '库存数量', '锁定数量', '可用数量', '单位成本', '总成本', '状态', '过期日期'],
+                    rows.map(function(item){
+                        return [item.item_code, item.item_name, item.category_name, item.warehouse_name,
+                            item.location_name, item.batch_number, item.quantity, item.locked_quantity,
+                            item.available_quantity, item.unit_cost, item.total_cost, item.status_display,
+                            item.expiry_date];
+                    }));
+            });
+
+            $(document).on('click', '.fee-rule-link', function(){
+                var warehouseId = $(this).data('id');
+                var warehouseName = $(this).data('name');
+                var content = '<div style="padding:16px 16px 0">' +
+                    '<form class="layui-form" id="feeRuleFilter">' +
+                    '<div class="layui-inline"><input type="date" name="start_date" class="layui-input" placeholder="开始日期"></div>' +
+                    '<div class="layui-inline"><input type="date" name="end_date" class="layui-input" placeholder="结束日期"></div>' +
+                    '<button type="submit" class="layui-btn layui-btn-sm">查询</button></form>' +
+                    '<table id="feeRuleTable" lay-filter="feeRuleTable"></table></div>';
+                layer.open({type: 1, title: warehouseName + ' 收费标准', area: ['760px', '520px'], content: content,
+                    success: function(layero, index){
+                        var tableId = 'feeRuleTable-' + index;
+                        layero.find('#feeRuleTable').attr('id', tableId);
+                        function loadRules(where){
+                            table.render({elem: '#' + tableId, url: '/inventory/api/warehouse/' + warehouseId + '/fee-rules/', where: where || {}, page: false,
+                                cols: [[
+                                    {field: 'fee_type_display', title: '费用类型', width: 120},
+                                    {field: 'free_days', title: '免收天数', width: 100},
+                                    {field: 'unit_price', title: '超期单价', width: 110},
+                                    {field: 'effective_from', title: '生效日期', width: 120},
+                                    {field: 'effective_to', title: '失效日期', width: 120, templet: function(d){ return d.effective_to || '长期有效'; }},
+                                    {field: 'remark', title: '备注', minWidth: 160}
+                                ]]});
+                        }
+                        loadRules();
+                        layero.find('#feeRuleFilter').on('submit', function(e){
+                            e.preventDefault();
+                            loadRules({start_date: this.start_date.value, end_date: this.end_date.value});
+                        });
+                    }
+                });
             });
         });
     </script>

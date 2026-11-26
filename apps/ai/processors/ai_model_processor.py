@@ -41,16 +41,9 @@ class AIModelProcessor(BaseNodeProcessor):
     def _resolve_ai_config(config_manager, model_config_value):
         if model_config_value:
             ai_config = config_manager.get_config(model_config_value)
-            if ai_config:
+            if ai_config and ai_config.get('is_active'):
                 return ai_config
-
-        if ':' in (model_config_value or ''):
-            provider, _ = model_config_value.split(':', 1)
-            ai_config = config_manager.get_config_by_provider(provider)
-            if ai_config:
-                return ai_config
-
-        return config_manager.get_active_config()
+        raise ValueError('所选 AI 模型配置不存在或未启用，请重新选择模型')
 
     @classmethod
     def get_display_name(cls):
@@ -147,6 +140,8 @@ class AIModelProcessor(BaseNodeProcessor):
         for key, value in context.items():
             placeholder = f'{{{{{key}}}}}'
             prompt = prompt.replace(placeholder, str(value))
+        if '{{' in prompt or '}}' in prompt:
+            raise ValueError('提示词引用的变量不存在')
 
         # 调用AI服务
         try:
@@ -162,6 +157,8 @@ class AIModelProcessor(BaseNodeProcessor):
                 temperature=temperature,
                 max_tokens=max_tokens
             )
+            if not isinstance(result, str) or not result.strip():
+                raise ValueError('模型返回空内容')
 
             return {
                 'ai_result': result,

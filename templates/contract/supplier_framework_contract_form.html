@@ -1,0 +1,9 @@
+{% extends 'home/base.html' %}
+{% block content %}
+<div class="layui-fluid"><div class="layui-card"><div class="layui-card-header">{% if contract %}修订框架合同：{{ contract.name }}{% else %}新增物流供应商框架合同{% endif %}</div><div class="layui-card-body">
+<form method="post" enctype="multipart/form-data" class="layui-form">{% csrf_token %}
+{{ form.non_field_errors }}
+{% for field in form %}<div class="layui-form-item"><label class="layui-form-label">{{ field.label }}</label><div class="layui-input-block">{{ field }}{{ field.errors }}</div></div>{% endfor %}
+<div class="layui-form-item"><div class="layui-input-block"><button class="layui-btn">保存{% if contract %}新版本{% else %}框架合同{% endif %}</button><a class="layui-btn layui-btn-primary" href="{% url 'contract:supplier_framework_contracts' %}">返回</a></div></div>
+</form></div></div></div>
+{% endblock %}

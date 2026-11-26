@@ -1,0 +1,39 @@
+{% extends 'home/iframe_base.html' %}
+{% load static %}
+{% block css %}<link rel="stylesheet" href="/static/css/crm-workspace.css">{% endblock %}
+{% block content %}
+<main class="success-page">
+    <header class="success-head">
+        <h1>客户成功</h1>
+        <a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'customer:crm_workbench' %}">销售工作台</a>
+    </header>
+    <section class="success-metrics">
+        <div class="success-metric"><span>待续约计划</span><strong>{{ renewal_count }}</strong></div>
+        <div class="success-metric"><span>风险客户</span><strong>{{ risk_count }}</strong></div>
+    </section>
+    <section class="success-section">
+        <h2>续约计划</h2>
+        <div class="success-table-wrap"><table class="success-table">
+            <thead><tr><th>客户</th><th>合同</th><th>到期日</th><th>目标金额</th><th>健康度</th><th>负责人</th><th>下一步</th></tr></thead>
+            <tbody>{% for plan in renewal_plans %}<tr>
+                <td>{{ plan.customer.name }}</td><td>{{ plan.contract.name }}</td>
+                <td>{{ plan.renewal_date|date:"Y-m-d" }}</td><td>{{ plan.target_amount }}</td>
+                <td>{% if plan.health_snapshot %}<span class="health-level {{ plan.health_snapshot.level }}">{{ plan.health_snapshot.score }} / {{ plan.health_snapshot.get_level_display }}</span>{% else %}-{% endif %}</td>
+                <td>{% if plan.owner %}{{ plan.owner.name|default:plan.owner.username }}{% else %}未分配{% endif %}</td>
+                <td>{{ plan.next_action }}</td>
+            </tr>{% empty %}<tr><td colspan="7">暂无续约计划</td></tr>{% endfor %}</tbody>
+        </table></div>
+    </section>
+    <section class="success-section">
+        <h2>客户健康度</h2>
+        <div class="success-table-wrap"><table class="success-table">
+            <thead><tr><th>客户</th><th>快照日期</th><th>评分</th><th>等级</th><th>逾期应收</th><th>近期互动</th></tr></thead>
+            <tbody>{% for snapshot in health_snapshots %}<tr>
+                <td>{{ snapshot.customer.name }}</td><td>{{ snapshot.snapshot_date|date:"Y-m-d" }}</td>
+                <td>{{ snapshot.score }}</td><td><span class="health-level {{ snapshot.level }}">{{ snapshot.get_level_display }}</span></td>
+                <td>{{ snapshot.facts.overdue_receivable_amount }}</td><td>{{ snapshot.facts.recent_activity_count }}</td>
+            </tr>{% empty %}<tr><td colspan="6">暂无健康快照</td></tr>{% endfor %}</tbody>
+        </table></div>
+    </section>
+</main>
+{% endblock %}

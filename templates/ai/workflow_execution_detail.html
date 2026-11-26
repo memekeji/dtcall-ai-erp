@@ -1,217 +1,60 @@
-{% extends 'home/base.html' %}
-{% load static %}
+{% extends 'home/iframe_base.html' %}
 
-{% block title %}AI任务详情 - {{ execution.id }} - DTCALL管理后台{% endblock %}
+{% block title %}AI任务详情{% endblock %}
 
 {% block content %}
-<div class="layui-fluid">
-    <div class="layui-card">
-        <div class="layui-card-header">
-            <div class="layui-row">
-                <div class="layui-col-md8">
-                    <h2>AI任务详情</h2>
-                </div>
-                <div class="layui-col-md4 text-right">
-                    <a href="{% url 'ai:ai_task_list' %}" class="layui-btn layui-btn-primary">
-                        <i class="layui-icon layui-icon-left"></i> 返回列表
-                    </a>
-                </div>
-            </div>
-        </div>
-        
-        <div class="layui-card-body">
-            <!-- 基本信息 -->
-            <div class="layui-row layui-col-space15">
-                <div class="layui-col-md12">
-                    <div class="layui-card">
-                        <div class="layui-card-header">
-                            <h3>基本信息</h3>
-                        </div>
-                        <div class="layui-card-body">
-                            <div class="layui-row">
-                                <div class="layui-col-md4">
-                                    <div class="layui-form-item">
-                                        <label class="layui-form-label">任务ID：</label>
-                                        <div class="layui-input-block">
-                                            <span class="layui-form-text">{{ execution.id }}</span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="layui-col-md4">
-                                    <div class="layui-form-item">
-                                        <label class="layui-form-label">所属工作流：</label>
-                                        <div class="layui-input-block">
-                                            <span class="layui-form-text">
-                                                <a href="{% url 'ai:workflow_detail' execution.workflow.id %}">{{ execution.workflow.name }}</a>
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="layui-col-md4">
-                                    <div class="layui-form-item">
-                                        <label class="layui-form-label">执行状态：</label>
-                                        <div class="layui-input-block">
-                                            <span class="layui-form-text">
-                                                {% if execution.status == 'running' %}
-                                                <span class="layui-badge layui-bg-green">执行中</span>
-                                                {% elif execution.status == 'completed' %}
-                                                <span class="layui-badge layui-bg-blue">已完成</span>
-                                                {% elif execution.status == 'failed' %}
-                                                <span class="layui-badge layui-bg-red">执行失败</span>
-                                                {% elif execution.status == 'cancelled' %}
-                                                <span class="layui-badge layui-bg-gray">已取消</span>
-                                                {% else %}
-                                                <span class="layui-badge layui-bg-orange">待执行</span>
-                                                {% endif %}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="layui-row">
-                                <div class="layui-col-md4">
-                                    <div class="layui-form-item">
-                                        <label class="layui-form-label">开始时间：</label>
-                                        <div class="layui-input-block">
-                                            <span class="layui-form-text">{{ execution.started_at|date:'Y-m-d H:i:s' }}</span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="layui-col-md4">
-                                    <div class="layui-form-item">
-                                        <label class="layui-form-label">完成时间：</label>
-                                        <div class="layui-input-block">
-                                            <span class="layui-form-text">
-                                                {% if execution.completed_at %}
-                                                {{ execution.completed_at|date:'Y-m-d H:i:s' }}
-                                                {% else %}
-                                                -尚未完成-
-                                                {% endif %}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="layui-col-md4">
-                                    <div class="layui-form-item">
-                                        <label class="layui-form-label">执行时长：</label>
-                                        <div class="layui-input-block">
-                                            <span class="layui-form-text">
-                                                {% if execution.completed_at %}
-                                                {% with duration=execution.completed_at|timeuntil:execution.started_at %}
-                                                {{ duration }}
-                                                {% endwith %}
-                                                {% else %}
-                                                -执行中-
-                                                {% endif %}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 输入输出数据 -->
-            <div class="layui-row layui-col-space15" style="margin-top: 20px;">
-                <div class="layui-col-md6">
-                    <div class="layui-card">
-                        <div class="layui-card-header">
-                            <h3>输入数据</h3>
-                        </div>
-                        <div class="layui-card-body">
-                            {% if execution.input_data %}
-                            <pre style="background-color: #f5f5f5; padding: 10px; border-radius: 4px; overflow-x: auto;">{{ execution.input_data|pprint }}</pre>
-                            {% else %}
-                            <div class="text-center" style="color: #999; padding: 20px;">暂无输入数据</div>
-                            {% endif %}
-                        </div>
-                    </div>
-                </div>
-                <div class="layui-col-md6">
-                    <div class="layui-card">
-                        <div class="layui-card-header">
-                            <h3>输出数据</h3>
-                        </div>
-                        <div class="layui-card-body">
-                            {% if execution.output_data %}
-                            <pre style="background-color: #f5f5f5; padding: 10px; border-radius: 4px; overflow-x: auto;">{{ execution.output_data|pprint }}</pre>
-                            {% else %}
-                            <div class="text-center" style="color: #999; padding: 20px;">
-                                {% if execution.status == 'completed' %}
-                                执行完成，但无输出数据
-                                {% else %}
-                                任务尚未完成或执行失败
-                                {% endif %}
-                            </div>
-                            {% endif %}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 错误信息 -->
-            {% if execution.status == 'failed' and execution.error_message %}
-            <div class="layui-row layui-col-space15" style="margin-top: 20px;">
-                <div class="layui-col-md12">
-                    <div class="layui-card layui-bg-red">
-                        <div class="layui-card-header">
-                            <h3 style="color: white;">错误信息</h3>
-                        </div>
-                        <div class="layui-card-body">
-                            <pre style="background-color: rgba(0,0,0,0.1); padding: 10px; border-radius: 4px; overflow-x: auto; color: white;">{{ execution.error_message }}</pre>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            {% endif %}
-
-            <!-- 操作按钮 -->
-            <div class="layui-row" style="margin-top: 20px;">
-                <div class="layui-col-md12 text-center">
-                    <div class="layui-btn-group">
-                        {% if execution.status == 'running' %}
-                        <button class="layui-btn layui-btn-danger" onclick="cancelExecution('{{ execution.id }}')">
-                            <i class="layui-icon layui-icon-close"></i> 取消执行
-                        </button>
-                        {% elif execution.status == 'failed' %}
-                        <button class="layui-btn layui-btn-normal" onclick="retryExecution('{{ execution.id }}')">
-                            <i class="layui-icon layui-icon-refresh"></i> 重试执行
-                        </button>
-                        {% endif %}
-                        <a href="{% url 'ai:ai_task_list' %}" class="layui-btn layui-btn-primary">
-                            <i class="layui-icon layui-icon-list"></i> 返回列表
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
+<style>
+    .task-detail { padding:18px; color:#172033; }
+    .detail-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
+    .detail-head h1 { margin:0; font-size:20px; letter-spacing:0; }
+    .detail-back { color:#475467; }
+    .detail-summary { display:grid; grid-template-columns:minmax(0,2fr) repeat(3,minmax(120px,1fr)); border:1px solid #e5e9f0; background:#fff; }
+    .detail-summary > div { min-height:82px; padding:14px 16px; border-right:1px solid #e5e9f0; }
+    .detail-summary > div:last-child { border-right:0; }
+    .detail-label { color:#667085; font-size:12px; margin-bottom:7px; }
+    .detail-value { font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+    .detail-title { font-size:17px; }
+    .detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+    .detail-panel { border:1px solid #e5e9f0; background:#fff; min-width:0; }
+    .detail-panel h2 { height:42px; line-height:42px; margin:0; padding:0 14px; border-bottom:1px solid #e5e9f0; font-size:14px; letter-spacing:0; }
+    .detail-panel pre { min-height:180px; max-height:430px; margin:0; padding:14px; overflow:auto; background:#f7f9fb; color:#344054; font:12px/1.65 Consolas, monospace; white-space:pre-wrap; word-break:break-word; }
+    .detail-error { grid-column:1 / -1; border-color:#efc9cc; }
+    .detail-error h2 { color:#b4232c; background:#fff7f7; border-color:#efc9cc; }
+    .detail-error pre { min-height:80px; color:#9f1e28; background:#fffafa; }
+    .detail-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+    .detail-actions .layui-btn { margin:0; border-radius:4px; }
+    @media(max-width:760px){ .task-detail{padding:12px}.detail-summary{grid-template-columns:1fr 1fr}.detail-summary>div{border-bottom:1px solid #e5e9f0}.detail-grid{grid-template-columns:1fr}.detail-error{grid-column:auto} }
+</style>
+<main class="task-detail">
+    <header class="detail-head"><h1>AI任务详情</h1><a class="detail-back" href="{% url 'ai:ai_task_list' %}"><i class="layui-icon layui-icon-left"></i> 返回任务中心</a></header>
+    <section class="detail-summary">
+        <div><div class="detail-label">任务</div><div class="detail-value detail-title">{{ task_row.title }}</div><div class="detail-label" style="margin:6px 0 0">{{ task_row.key }}</div></div>
+        <div><div class="detail-label">来源 / 类型</div><div class="detail-value">{{ task_row.source_label }}</div><div class="detail-label" style="margin:6px 0 0">{{ task_row.task_type_label }}</div></div>
+        <div><div class="detail-label">状态</div><div class="detail-value">{{ task_row.status_label }}</div><div class="detail-label" style="margin:6px 0 0">重试 {{ task_row.retry_count }} 次</div></div>
+        <div><div class="detail-label">发起与耗时</div><div class="detail-value">{{ task_row.user_name }}</div><div class="detail-label" style="margin:6px 0 0">{% if task_row.duration_seconds != None %}{{ task_row.duration_seconds }} 秒{% else %}尚未开始{% endif %}</div></div>
+    </section>
+    <section class="detail-grid">
+        <article class="detail-panel"><h2>输入数据</h2><pre>{% if is_business_task %}{{ task_object.task_params|pprint }}{% else %}{{ task_object.input_data|pprint }}{% endif %}</pre></article>
+        <article class="detail-panel"><h2>输出数据</h2><pre>{% if is_business_task %}{{ task_object.result|pprint }}{% else %}{{ task_object.output_data|pprint }}{% endif %}</pre></article>
+        {% if task_row.error_message %}<article class="detail-panel detail-error"><h2>失败诊断</h2><pre>{{ task_row.error_message }}</pre></article>{% endif %}
+    </section>
+    <div class="detail-actions">
+        {% if task_row.can_retry %}<button class="layui-btn layui-btn-normal" type="button" onclick="taskAction('retry')"><i class="layui-icon layui-icon-refresh"></i> 重试任务</button>{% endif %}
+        {% if task_row.can_cancel %}<button class="layui-btn layui-btn-danger" type="button" onclick="taskAction('cancel')"><i class="layui-icon layui-icon-close"></i> 取消任务</button>{% endif %}
     </div>
-</div>
+</main>
+{% endblock %}
 
+{% block script %}
 <script>
-layui.use(['layer'], function() {
-    var layer = layui.layer;
-    
-    // 取消执行
-    window.cancelExecution = function(executionId) {
-        layer.confirm('确定要取消这个执行任务吗？', {
-            title: '取消确认',
-            btn: ['确定取消', '取消']
-        }, function(index) {
-            layer.msg('取消执行功能尚未实现', {icon: 2});
-            layer.close(index);
-        });
-    };
-    
-    // 重试执行
-    window.retryExecution = function(executionId) {
-        layer.confirm('确定要重试这个执行任务吗？', {
-            title: '重试确认',
-            btn: ['确定重试', '取消']
-        }, function(index) {
-            layer.msg('重试执行功能尚未实现', {icon: 2});
+layui.use(['layer'], function(){
+    var layer=layui.layer;
+    window.taskAction=function(action){
+        layer.confirm(action==='retry'?'确认使用原始输入重试？':'确认取消该任务？',{title:action==='retry'?'重试任务':'取消任务'},function(index){
+            fetch('{% url "ai:ai_task_action" %}',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':'{{ csrf_token }}'},body:JSON.stringify({task_key:'{{ task_row.key }}',action:action})})
+                .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d};});})
+                .then(function(result){if(!result.ok||!result.data.success)throw new Error(result.data.message||'操作失败');layer.msg(result.data.message,{icon:1,time:1000},function(){location.href='{% url "ai:ai_task_list" %}';});})
+                .catch(function(error){layer.msg(error.message,{icon:2});});
             layer.close(index);
         });
     };

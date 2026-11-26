@@ -26,8 +26,10 @@ document.addEventListener('DOMContentLoaded', function() {
             const parsed = new URL(url, window.location.origin);
             const normalizedPath = parsed.pathname.replace(/\/+$/g, '') || '/';
             const path = normalizedPath === '/disk/permission/manage' ? '/disk/permission' : normalizedPath;
+            parsed.searchParams.delete('embedded');
+            parsed.searchParams.delete('_ts');
             const query = Array.from(parsed.searchParams.entries())
-                .map(([key, value]) => `${key}=${value}`)
+                .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
                 .sort()
                 .join('&');
             return `tab-${path}${query ? `?${query}` : ''}`;
@@ -57,24 +59,24 @@ document.addEventListener('DOMContentLoaded', function() {
 
         try {
             const parsed = new URL(url, window.location.origin);
+            parsed.searchParams.set('embedded', '1');
             if (shouldForceRefreshTab(parsed.pathname + parsed.search + parsed.hash)) {
                 parsed.searchParams.set('_ts', Date.now().toString());
             }
             return parsed.pathname + parsed.search + parsed.hash;
         } catch (error) {
-            if (!shouldForceRefreshTab(url)) {
-                return url;
-            }
             const separator = String(url).indexOf('?') >= 0 ? '&' : '?';
-            return `${url}${separator}_ts=${Date.now()}`;
+            const embeddedUrl = `${url}${separator}embedded=1`;
+            if (!shouldForceRefreshTab(url)) {
+                return embeddedUrl;
+            }
+            return `${embeddedUrl}&_ts=${Date.now()}`;
         }
     }
 
     function getTabIframe(tabId) {
-        if (!tabId) {
-            return null;
-        }
-        return document.querySelector(`.layui-tab-content .layui-tab-item[lay-id="${tabId}"] iframe`);
+        const content = getTabContentElement(tabId);
+        return content ? content.querySelector('iframe') : null;
     }
 
     function syncActiveTabState(tabId) {
@@ -100,6 +102,10 @@ document.addEventListener('DOMContentLoaded', function() {
         });
 
         localStorage.setItem('activeTabId', tabId);
+        const selected = getTabTitleElement(tabId);
+        if (selected) {
+            selected.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        }
     }
 
     function activateTab(tabId) {
@@ -107,7 +113,7 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
 
-        const tabTitle = document.querySelector(`.layui-tab-title li[lay-id="${tabId}"]`);
+        const tabTitle = getTabTitleElement(tabId);
         if (tabTitle) {
             tabTitle.click();
             return;
@@ -573,6 +579,80 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     window.openQuickMenuManager = openQuickMenuManager;
+
+    function initMenuSearch() {
+        const dialog = document.getElementById('menuSearchDialog');
+        if (!dialog) return;
+        const input = document.getElementById('menuSearchInput');
+        const results = document.getElementById('menuSearchResults');
+        const status = document.getElementById('menuSearchStatus');
+
+        function render() {
+            const terms = input.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+            results.replaceChildren();
+            document.querySelectorAll('.layui-nav-tree[lay-filter="main-menu"] a[data-menu-id]').forEach(link => {
+                const url = link.getAttribute('data-menu-url') || link.getAttribute('href');
+                if (!url || url === '#' || url.startsWith('javascript:') ||
+                    Array.from(link.parentElement.children).some(child => child.classList.contains('layui-nav-child'))) return;
+                const label = link.querySelector('.menu-text');
+                const title = (label || link).textContent.trim();
+                const parents = [];
+                let item = link.parentElement.parentElement.closest('li, dd');
+                while (item) {
+                    const parentLabel = item.querySelector(':scope > a .menu-text');
+                    if (parentLabel) parents.unshift(parentLabel.textContent.trim());
+                    item = item.parentElement.closest('li, dd');
+                }
+                const path = parents.join(' / ');
+                if (!terms.every(term => `${title} ${path}`.toLocaleLowerCase().includes(term))) return;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'menu-search-result';
+                const name = document.createElement('span');
+                name.textContent = title;
+                button.appendChild(name);
+                if (path) {
+                    const detail = document.createElement('small');
+                    detail.textContent = path;
+                    button.appendChild(detail);
+                }
+                button.addEventListener('click', function() {
+                    dialog.close();
+                    window.addTab(url, title);
+                    recordQuickMenuUsage(link.getAttribute('data-menu-id'));
+                });
+                results.appendChild(button);
+            });
+            status.textContent = results.children.length ? `共 ${results.children.length} 个菜单` : '没有匹配的菜单';
+            results.scrollTop = 0;
+        }
+
+        document.getElementById('menuSearchTrigger').addEventListener('click', function() {
+            input.value = '';
+            render();
+            dialog.showModal();
+            input.focus();
+        });
+        document.getElementById('menuSearchClose').addEventListener('click', () => dialog.close());
+        input.addEventListener('input', render);
+        input.addEventListener('keydown', function(event) {
+            if (event.isComposing) return;
+            if (event.key === 'Enter' || event.key === 'ArrowDown') {
+                const first = results.firstElementChild;
+                if (!first) return;
+                event.preventDefault();
+                if (event.key === 'Enter') first.click();
+                else first.focus();
+            }
+        });
+        results.addEventListener('keydown', function(event) {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            const buttons = Array.from(results.children);
+            const next = buttons.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
+            event.preventDefault();
+            (buttons[next] || input).focus();
+        });
+    }
     
     // 菜单点击事件处理 - 使用原生JavaScript实现，避免jQuery和LayUI的冲突
     function handleMenuClick(e) {
@@ -614,62 +694,9 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
         
-        // 检查是否已经加载了LayUI
-        if (typeof layui === 'undefined') {
-            console.error('LayUI未加载，无法处理菜单点击');
-            return;
-        }
-        
-        // 使用LayUI的element模块处理标签页
-        layui.use(['element'], function() {
-            const element = layui.element;
-            
-            // 获取菜单标题
-            const title = target.textContent.trim();
-            const openUrl = menuUrl || url;
-            const id = buildTabId(openUrl, title);
-            
-            // 检查标签页容器是否存在
-            const tabContainer = document.querySelector('.layui-tab[lay-filter="main-tab"]');
-            if (!tabContainer) {
-                console.error('未找到标签页容器');
-                return;
-            }
-            
-            // 检查标签页是否已存在
-            const tabTitleContainer = tabContainer.querySelector('.layui-tab-title');
-            const existingTab = tabTitleContainer.querySelector(`[lay-id="${id}"]`);
-            
-            // 如果标签页不存在，创建新标签页
-            if (!existingTab) {
-                // 创建标签页标题
-                const tabTitle = document.createElement('li');
-                tabTitle.setAttribute('lay-id', id);
-                tabTitle.innerHTML = `${title}<i class="layui-icon layui-icon-close layui-unselect layui-tab-close"></i>`;
-                tabTitleContainer.appendChild(tabTitle);
-                
-                // 创建标签页内容
-                const tabContentContainer = tabContainer.querySelector('.layui-tab-content');
-                const tabContent = document.createElement('div');
-                tabContent.className = 'layui-tab-item';
-                tabContent.setAttribute('lay-id', id);
-                tabContent.innerHTML = `<iframe src="${openUrl}" style="width:100%;height:100%;border:none;"></iframe>`;
-                tabContentContainer.appendChild(tabContent);
-                
-                // 渲染标签页
-                element.render('tab');
-            }
-            
-            // 切换到对应的标签页
-            element.tabChange('main-tab', id);
-            activateTab(id);
-
-            const menuId = target.getAttribute('data-menu-id');
-            recordQuickMenuUsage(menuId);
-            
-            // 保存标签页状态到localStorage
-            saveTabs();
-        });
+        const label = target.querySelector('.menu-text');
+        window.addTab(menuUrl || url, (label || target).textContent.trim());
+        recordQuickMenuUsage(target.getAttribute('data-menu-id'));
     }
 
     document.addEventListener('click', function(e) {
@@ -724,20 +751,28 @@ document.addEventListener('DOMContentLoaded', function() {
             const tabContentContainer = tabContainer.querySelector('.layui-tab-content');
             
             // 检查标签页是否已存在
-            const existingTab = tabTitleContainer.querySelector(`[lay-id="${id}"]`);
+            const existingTab = getTabTitleElement(id);
             
             if (!existingTab) {
                 // 创建标签页标题
                 const tabTitle = document.createElement('li');
                 tabTitle.setAttribute('lay-id', id);
-                tabTitle.innerHTML = `${title}<i class="layui-icon layui-icon-close layui-unselect layui-tab-close"></i>`;
+                tabTitle.appendChild(document.createTextNode(String(title || '')));
+                const closeIcon = document.createElement('i');
+                closeIcon.className = 'layui-icon layui-icon-close layui-unselect layui-tab-close';
+                tabTitle.appendChild(closeIcon);
                 tabTitleContainer.appendChild(tabTitle);
                 
                 // 创建标签页内容
                 const tabContent = document.createElement('div');
                 tabContent.className = 'layui-tab-item';
                 tabContent.setAttribute('lay-id', id);
-                tabContent.innerHTML = `<iframe src="${buildIframeSrc(url)}" style="width:100%;height:100%;border:none;"></iframe>`;
+                const iframe = document.createElement('iframe');
+                iframe.setAttribute('src', buildIframeSrc(url));
+                iframe.style.width = '100%';
+                iframe.style.height = '100%';
+                iframe.style.border = 'none';
+                tabContent.appendChild(iframe);
                 tabContentContainer.appendChild(tabContent);
                 
                 // 渲染标签页
@@ -825,6 +860,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     // 从localStorage恢复标签页
                     const savedTabs = JSON.parse(localStorage.getItem('layuiTabs') || '[]');
                     const activeTabId = localStorage.getItem('activeTabId');
+                    const activeSavedTab = savedTabs.find(tab => tab.id === activeTabId);
 
                     if (forceOpenDashboard) {
                         sessionStorage.removeItem(LOGIN_REDIRECT_MARKER_KEY);
@@ -835,17 +871,26 @@ document.addEventListener('DOMContentLoaded', function() {
                     // 恢复保存的标签页
                     savedTabs.forEach(tab => {
                         const normalizedUrl = normalizeSavedTabUrl(tab.url);
+                        tab.id = buildTabId(normalizedUrl, tab.title);
                         // 创建标签页标题
                         const tabTitle = document.createElement('li');
                         tabTitle.setAttribute('lay-id', tab.id);
-                        tabTitle.innerHTML = `${tab.title}<i class="layui-icon layui-icon-close layui-unselect layui-tab-close"></i>`;
+                        tabTitle.appendChild(document.createTextNode(String(tab.title || '')));
+                        const closeIcon = document.createElement('i');
+                        closeIcon.className = 'layui-icon layui-icon-close layui-unselect layui-tab-close';
+                        tabTitle.appendChild(closeIcon);
                         tabTitleContainer.appendChild(tabTitle);
                         
                         // 创建标签页内容
                         const tabContent = document.createElement('div');
                         tabContent.className = 'layui-tab-item';
                         tabContent.setAttribute('lay-id', tab.id);
-                        tabContent.innerHTML = `<iframe src="${buildIframeSrc(normalizedUrl)}" style="width:100%;height:100%;border:none;"></iframe>`;
+                        const iframe = document.createElement('iframe');
+                        iframe.setAttribute('src', buildIframeSrc(normalizedUrl));
+                        iframe.style.width = '100%';
+                        iframe.style.height = '100%';
+                        iframe.style.border = 'none';
+                        tabContent.appendChild(iframe);
                         tabContentContainer.appendChild(tabContent);
                     });
                     
@@ -856,11 +901,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     let targetTabId = null;
                     
                     // 优先使用保存的activeTabId
-                    if (activeTabId) {
+                    const restoredActiveTabId = activeSavedTab ? activeSavedTab.id : activeTabId;
+                    if (restoredActiveTabId) {
                         // 检查保存的activeTabId是否存在于当前标签页列表中
-                        const tabExists = document.querySelector(`[lay-id="${activeTabId}"]`);
+                        const tabExists = getTabTitleElement(restoredActiveTabId);
                         if (tabExists) {
-                            targetTabId = activeTabId;
+                            targetTabId = restoredActiveTabId;
                         }
                     }
                     
@@ -892,13 +938,17 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!contextMenu) {
             return;
         }
+
+        function hideContextMenu() {
+            contextMenu.style.display = 'none';
+        }
         
         // 右键点击标签页标题显示菜单
         document.addEventListener('contextmenu', function(e) {
             const tabTitle = e.target.closest('.layui-tab-title li');
             if (!tabTitle) {
                 // 点击其他区域隐藏菜单
-                contextMenu.style.display = 'none';
+                hideContextMenu();
                 return;
             }
             
@@ -911,9 +961,39 @@ document.addEventListener('DOMContentLoaded', function() {
             contextMenu.style.display = 'block';
         });
         
-        // 点击其他区域隐藏菜单
-        document.addEventListener('click', function() {
-            contextMenu.style.display = 'none';
+        // 在父页面任意位置按下时关闭，菜单本身的操作点击除外。
+        document.addEventListener('pointerdown', function(e) {
+            if (!contextMenu.contains(e.target)) {
+                hideContextMenu();
+            }
+        }, true);
+
+        // 保留 click 回退，兼容不支持 Pointer Events 的浏览器。
+        document.addEventListener('click', function(e) {
+            if (!contextMenu.contains(e.target)) {
+                hideContextMenu();
+            }
+        });
+
+        // 点击标签页的嵌入内容会使父窗口失焦，事件不会冒泡到 document。
+        window.addEventListener('blur', function() {
+            window.setTimeout(function() {
+                if (document.activeElement && document.activeElement.tagName === 'IFRAME') {
+                    hideContextMenu();
+                }
+            }, 0);
+        });
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                hideContextMenu();
+            }
+        });
+
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden) {
+                hideContextMenu();
+            }
         });
         
         // 刷新当前标签
@@ -921,13 +1001,13 @@ document.addEventListener('DOMContentLoaded', function() {
         if (refreshTabBtn) {
             refreshTabBtn.addEventListener('click', function() {
                 if (currentTabId) {
-                    const iframe = document.querySelector(`div[lay-id="${currentTabId}"] iframe`);
+                    const iframe = getTabIframe(currentTabId);
                     if (iframe) {
                         // 使用更可靠的刷新方法，兼容所有浏览器
                         iframe.contentWindow.location.reload(true);
                     }
                 }
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
         
@@ -936,7 +1016,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (closeTabBtn) {
             closeTabBtn.addEventListener('click', function() {
                 closeTabById(currentTabId);
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
         
@@ -945,7 +1025,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (closeOtherTabsBtn) {
             closeOtherTabsBtn.addEventListener('click', function() {
                 closeOtherTabs(currentTabId);
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
         
@@ -954,7 +1034,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (closeAllTabsBtn) {
             closeAllTabsBtn.addEventListener('click', function() {
                 closeAllTabs();
-                contextMenu.style.display = 'none';
+                hideContextMenu();
             });
         }
     }
@@ -981,6 +1061,13 @@ document.addEventListener('DOMContentLoaded', function() {
     function initTabNavigationButtons() {
         const backBtn = document.getElementById('current-tab-back');
         const forwardBtn = document.getElementById('current-tab-forward');
+        const refreshBtn = document.getElementById('current-tab-refresh');
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', function() {
+                const iframe = getTabIframe(getActiveTabId());
+                if (iframe) iframe.contentWindow.location.reload();
+            });
+        }
 
         if (backBtn) {
             backBtn.addEventListener('click', function(e) {
@@ -1016,11 +1103,13 @@ document.addEventListener('DOMContentLoaded', function() {
         // 遍历所有当前存在的标签页
         tabTitles.forEach(title => {
             const id = title.getAttribute('lay-id');
-            const tabContent = document.querySelector(`.layui-tab-content [lay-id="${id}"] iframe`);
+            const tabContent = getTabIframe(id);
             if (tabContent) {
                 const url = tabContent.getAttribute('src');
                 // 正确获取标签页标题文本，移除关闭按钮图标和多余空格
-                const titleText = title.textContent.replace(/\s*\[.+\]\s*/g, '').replace(/\s*×\s*/g, '').trim();
+                const titleText = Array.from(title.childNodes)
+                    .filter(node => node.nodeType === Node.TEXT_NODE)
+                    .map(node => node.textContent).join('').trim();
                 tabs.push({
                     id: id,
                     title: titleText,
@@ -1051,6 +1140,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 初始化当前标签页前进/后退按钮
     initTabNavigationButtons();
+    initMenuSearch();
     renderQuickMenus();
 
     const quickMenuManageBtn = document.getElementById('quickMenuManageBtn');
@@ -1070,7 +1160,7 @@ document.addEventListener('DOMContentLoaded', function() {
             // 监听标签页切换事件
             element.on('tab(main-tab)', function(data) {
                 const activeTabId = this.getAttribute('lay-id');
-                localStorage.setItem('activeTabId', activeTabId);
+                syncActiveTabState(activeTabId);
                 saveTabs();
             });
             

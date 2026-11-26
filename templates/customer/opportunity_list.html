@@ -1,111 +1,88 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <title>机会线索</title>
-    <meta name="renderer" content="webkit">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-    <link rel="stylesheet" href="/static/layui/css/layui.css" media="all">
-</head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>商机管道</title>
+    <link rel="stylesheet" href="/static/layui/css/layui.css">
+    <style>
+        body { background: #f5f7fa; color: #1f2937; }
+        .page { max-width: 1600px; margin: 0 auto; padding: 18px; }
+        .toolbar, .pipeline { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; }
+        .toolbar { display: flex; gap: 10px; align-items: center; padding: 12px; margin-bottom: 14px; }
+        .toolbar h1 { font-size: 20px; margin: 0 auto 0 0; font-weight: 600; }
+        .toolbar input, .toolbar select { height: 34px; min-width: 150px; }
+        .pipeline { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(270px, 1fr); overflow-x: auto; padding: 12px; gap: 12px; min-height: 430px; }
+        .stage { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 5px; min-width: 270px; }
+        .stage-head { padding: 10px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; }
+        .stage-items { padding: 8px; min-height: 330px; }
+        .opportunity { display: block; color: inherit; text-decoration: none; background: #fff; border: 1px solid #dbe3ec; border-radius: 4px; padding: 10px; margin-bottom: 8px; }
+        .opportunity:hover { border-color: #1677ff; }
+        .opportunity-name { font-weight: 600; margin-bottom: 6px; word-break: break-word; }
+        .opportunity-meta { color: #64748b; font-size: 12px; display: grid; gap: 3px; }
+        .risk { color: #c2410c; font-size: 12px; margin-top: 6px; }
+        .empty { color: #94a3b8; text-align: center; padding: 36px 8px; }
+        @media (max-width: 768px) { .page { padding: 10px; } .toolbar { flex-wrap: wrap; } .toolbar h1 { width: 100%; } .toolbar input, .toolbar select { flex: 1 1 130px; min-width: 0; } }
+    </style>
+<link rel="stylesheet" href="/static/css/dtcall-ui.css"><link rel="stylesheet" href="/static/css/crm-workspace.css"></head>
 <body>
-    <div class="layui-fluid">
-        <div class="layui-row layui-col-space15">
-            <div class="layui-col-md12">
-                <div class="layui-card">
-                    <div class="layui-card-header">
-                        <h3>机会线索</h3>
-                    </div>
-                    <div class="layui-card-body">
-                        <!-- 搜索表单 -->
-                        <form class="layui-form" id="searchForm" style="margin-bottom: 15px;">
-                            {% csrf_token %}
-                            <div class="layui-row layui-col-space10">
-                                <div class="layui-col-md4">
-                                    <input type="text" name="search" placeholder="客户名称" class="layui-input">
-                                </div>
-                                <div class="layui-col-md2">
-                                    <button type="submit" class="layui-btn">
-                                        <i class="layui-icon layui-icon-search"></i> 搜索
-                                    </button>
-                                </div>
-                            </div>
-                        </form>
-                        
-                        <!-- 数据表格 -->
-                        <table class="layui-hide" id="opportunityTable" lay-filter="opportunityTable"></table>
-                    </div>
-                </div>
-            </div>
+    <main class="page">
+        <div class="toolbar">
+            <h1>商机管道</h1>
+            <label class="layui-hide" for="pipeline-filter">销售流程</label>
+            <select id="pipeline-filter" class="layui-input">
+                <option value="">全部流程</option>
+                {% for pipeline in pipelines %}<option value="{{ pipeline.id }}"{% if selected_pipeline_id == pipeline.id|stringformat:"s" %} selected{% endif %}>{{ pipeline.name }}</option>{% endfor %}
+            </select>
+            <label class="layui-hide" for="search-input">搜索商机</label>
+            <input id="search-input" class="layui-input" placeholder="商机或客户名称">
+            <button id="search-button" class="layui-btn layui-btn-sm" type="button">查询</button>
+            <a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'customer:crm_workbench' %}">销售工作台</a>
         </div>
-    </div>
-
-    <script src="/static/layui/layui.js"></script>
+        <section id="pipeline" class="pipeline" aria-live="polite"></section>
+    </main>
     <script>
-        // 检查layui是否加载
-        if (typeof layui !== 'undefined') {
-            layui.use(['table', 'form'], function(){
-            var table = layui.table;
-            var form = layui.form;
-            
-            // 初始化表格
-            if (table && table.render) {
-                table.render({
-                elem: '#opportunityTable',
-                url: '{% url "customer:opportunity_list_data" %}',
-                cols: [[
-                    {field: 'id', title: 'ID', width: 80},
-                    {field: 'name', title: '客户名称', width: 200},
-                    {field: 'province', title: '省份', width: 100},
-                    {field: 'city', title: '城市', width: 100},
-                    {field: 'intent_status', title: '意向状态', width: 100},
-                    {field: 'follow_time', title: '最新跟进', width: 160},
-                    {field: 'next_time', title: '下次跟进', width: 160},
-                    {field: 'create_time', title: '创建时间', width: 160}
-                ]],
-                page: true,
-                limits: [10, 20, 50],
-                limit: 20,
-                loading: true,
-                text: {
-                    none: '暂无相关数据'
-                },
-                parseData: function(res) {
-                    if (res) {
-                        return {
-                            "code": res.code,
-                            "msg": res.msg,
-                            "count": res.count,
-                            "data": res.data
-                        };
-                    }
-                    return {"code": 0, "msg": "", "count": 0, "data": []};
-                }
-            });
-            } else {
-                console.warn('table模块未正确加载');
+        (function () {
+            var container = document.getElementById('pipeline');
+            var pipeline = document.getElementById('pipeline-filter');
+            var search = document.getElementById('search-input');
+            function text(element, value) { element.textContent = value || ''; return element; }
+            function load() {
+                var params = new URLSearchParams({view: 'kanban', pipeline_id: pipeline.value, q: search.value});
+                fetch('{% url "customer:crm_opportunity_list_data" %}?' + params.toString(), {credentials: 'same-origin'})
+                    .then(function (response) { return response.json(); })
+                    .then(render).catch(function () { container.innerHTML = '<p class="empty">加载商机数据失败</p>'; });
             }
-            
-            // 搜索表单提交
-            if (form && form.on) {
-                form.on('submit()', function(data) {
-                    if (table && table.reload && data && data.field) {
-                        table.reload('opportunityTable', {
-                            where: data.field,
-                            page: {curr: 1}
-                        });
-                    } else {
-                        console.warn('表格重载失败：table模块未加载或数据无效');
-                    }
-                    return false;
+            function render(payload) {
+                container.innerHTML = '';
+                if (!payload.stages || !payload.stages.length) { container.innerHTML = '<p class="empty">暂无可用销售流程</p>'; return; }
+                payload.stages.forEach(function (stage) {
+                    var column = document.createElement('section'); column.className = 'stage';
+                    var head = document.createElement('div'); head.className = 'stage-head';
+                    head.appendChild(text(document.createElement('strong'), stage.name));
+                    head.appendChild(text(document.createElement('span'), stage.opportunities.length + ' 项'));
+                    var items = document.createElement('div'); items.className = 'stage-items';
+                    if (!stage.opportunities.length) { var empty = text(document.createElement('p'), '暂无商机'); empty.className = 'empty'; items.appendChild(empty); }
+                    stage.opportunities.forEach(function (opportunity) {
+                        var item = document.createElement('a'); item.className = 'opportunity';
+                        item.href = '/customer/crm/opportunities/' + opportunity.id + '/';
+                        var name = text(document.createElement('div'), opportunity.name); name.className = 'opportunity-name'; item.appendChild(name);
+                        var meta = document.createElement('div'); meta.className = 'opportunity-meta';
+                        meta.appendChild(text(document.createElement('span'), opportunity.customer_name));
+                        meta.appendChild(text(document.createElement('span'), opportunity.currency + ' ' + opportunity.amount + ' · ' + opportunity.probability + '%'));
+                        meta.appendChild(text(document.createElement('span'), '负责人：' + opportunity.owner_name));
+                        item.appendChild(meta);
+                        if (opportunity.risks && opportunity.risks.length) { var risk = text(document.createElement('div'), opportunity.risks.length + ' 个风险信号'); risk.className = 'risk'; item.appendChild(risk); }
+                        items.appendChild(item);
+                    });
+                    column.appendChild(head); column.appendChild(items); container.appendChild(column);
                 });
-            } else {
-                console.warn('form模块未正确加载');
             }
-        });
-        } else {
-            console.warn('layui框架未加载，部分功能可能无法使用');
-        }
+            document.getElementById('search-button').addEventListener('click', load);
+            pipeline.addEventListener('change', load);
+            search.addEventListener('keydown', function (event) { if (event.key === 'Enter') { load(); } });
+            load();
+        }());
     </script>
 </body>
 </html>

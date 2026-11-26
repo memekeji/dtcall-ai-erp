@@ -81,7 +81,10 @@
                     </td>
                     <td>
                         <a href="{% url 'personal:work_record_edit' record.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteRecord({{ record.pk }})">删除</button>
+                        <form method="post" action="{% url 'personal:work_record_delete' record.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这条工作记录吗？');">
+                            {% csrf_token %}
+                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                        </form>
                     </td>
                 </tr>
                 {% empty %}
@@ -119,14 +122,5 @@
 layui.use(['element'], function(){
     var element = layui.element;
 });
-
-function deleteRecord(id) {
-    layer.confirm('确定要删除这条工作记录吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        // 这里应该发送删除请求
-        layer.msg('删除功能待实现');
-    });
-}
 </script>
 {% endblock %}

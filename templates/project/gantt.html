@@ -42,13 +42,13 @@
         .loading {
             text-align: center;
             padding: 100px;
-            color: #999;
+            color: #586174;
         }
         
         .error {
             text-align: center;
             padding: 100px;
-            color: #ff4d4f;
+            color: #b42318;
         }
         
         .task-form {
@@ -268,8 +268,15 @@
                     if (!this.ganttChart || this.tasks.length === 0) return;
                     
                     // 准备甘特图数据
-                    const categories = this.tasks.map(task => task.title);
-                    const seriesData = this.tasks.map((task, index) => {
+                    const rangeStart = this.timeRange.start ? new Date(this.timeRange.start).getTime() : -Infinity;
+                    const rangeEnd = this.timeRange.end ? new Date(this.timeRange.end).getTime() : Infinity;
+                    const visibleTasks = this.tasks.filter(task => {
+                        const taskStart = new Date(task.start_date).getTime();
+                        const taskEnd = new Date(task.end_date).getTime();
+                        return taskEnd >= rangeStart && taskStart <= rangeEnd;
+                    });
+                    const categories = visibleTasks.map(task => task.title);
+                    const seriesData = visibleTasks.map((task, index) => {
                         return {
                             name: task.title,
                             value: [
@@ -289,7 +296,7 @@
                     const option = {
                         tooltip: {
                             formatter: (params) => {
-                                const task = this.tasks.find(t => t.id === params.data.taskId);
+                                const task = visibleTasks.find(t => t.id === params.data.taskId);
                                 return `
                                     <div><strong>${task.title}</strong></div>
                                     <div>开始日期: ${task.start_date}</div>
@@ -461,8 +468,15 @@
                 
                 // 更新时间范围
                 updateTimeRange() {
-                    // 这里可以根据时间范围过滤任务
-                    layer.msg('时间范围更新功能开发中...', { icon: 0 });
+                    if (!this.timeRange.start || !this.timeRange.end) {
+                        layer.msg('请选择完整的日期范围', {icon: 0});
+                        return;
+                    }
+                    if (this.timeRange.start > this.timeRange.end) {
+                        layer.msg('开始日期不能晚于结束日期', {icon: 0});
+                        return;
+                    }
+                    this.renderGanttChart();
                 },
                 
                 // 刷新甘特图

@@ -367,7 +367,8 @@
             // 渲染员工表格
             table.render({
                 elem: '#employeeTable',
-                url: '/user/admin/list/',
+                url: '/user/admin/list/?_=' + Date.now(),
+                cache: false,
                 page: true,
                 cols: [[
                     { field: 'id', title: 'ID', width: 80 },
@@ -406,80 +407,7 @@
                         }
                     });
                 } else if (obj.event === 'edit') {
-                    $('#panelTitle').text('编辑员工 - ' + data.name);
-                    $('#slidePanelContent').load('/user/employee/update/' + data.id + '/', function(response, status, xhr) {
-                        if (status === 'success') {
-                            // 提取表单内容 - 匹配form.html的实际结构
-                            var formContent = $(response).find('.employee-form-container').html();
-                            if (formContent) {
-                                $('#slidePanelContent').html(formContent);
-                            }
-                            
-                            // 显示弹窗
-                            $('#slidePanelOverlay').addClass('active');
-                            $('#slidePanelWrapper').addClass('active');
-                            $('body').addClass('slide-panel-open');
-                            
-                            // 等待DOM加载完成后初始化组件
-                            setTimeout(function() {
-                                // 重新初始化layui表单
-                                layui.form.render();
-                                // 初始化Select2组件
-                                if (window.initSelect2Components) {
-                                    window.initSelect2Components();
-                                } else {
-                                    // 如果函数未暴露，尝试直接调用
-                                    var iframe = document.createElement('iframe');
-                                    iframe.style.display = 'none';
-                                    document.body.appendChild(iframe);
-                                    iframe.contentWindow.$ = $;
-                                    iframe.contentWindow.jQuery = $;
-                                    iframe.contentWindow.layui = layui;
-                                    // 直接在当前窗口初始化Select2
-                                    $('select[name="did"], select[name="position_id"], select[name="pid"], select[name="secondary_departments"], select[name="type"], select[name="is_staff"], select[name="status"], select[name="sex"]').select2({
-                                        theme: 'bootstrap-5',
-                                        placeholder: '请选择',
-                                        allowClear: true,
-                                        width: '100%'
-                                    });
-                                    document.body.removeChild(iframe);
-                                }
-                                // 加载员工数据到主管选择框
-                                $.ajax({
-                                    url: '/user/admin/list/',
-                                    type: 'GET',
-                                    data: {
-                                        limit: 1000,
-                                        status: 1
-                                    },
-                                    success: function(response) {
-                                        if (response.code === 0 && response.data && response.data.length > 0) {
-                                            var managerSelect = $('select[name="pid"]');
-                                            managerSelect.html('');
-                                            managerSelect.append('<option value="">请选择上级主管</option>');
-                                            $.each(response.data, function(index, employee) {
-                                                var displayText = employee.name;
-                                                if (employee.job_number) {
-                                                    displayText += ' (' + employee.job_number + ')';
-                                                }
-                                                if (employee.department_name) {
-                                                    displayText += ' - ' + employee.department_name;
-                                                }
-                                                managerSelect.append('<option value="' + employee.id + '">' + displayText + '</option>');
-                                            });
-                                            // 重新初始化Select2
-                                            managerSelect.select2({
-                                                theme: 'bootstrap-5',
-                                                placeholder: '请选择上级主管',
-                                                allowClear: true,
-                                                width: '100%'
-                                            });
-                                        }
-                                    }
-                                });
-                            }, 200);
-                        }
-                    });
+                    loadEmployeeForm('/user/employee/update/' + data.id + '/', '编辑员工 - ' + data.name);
                 } else if (obj.event === 'resetPwd') {
                     // 先关闭可能打开的侧边弹窗
                     closePanel();
@@ -628,13 +556,24 @@
 
         // 加载员工编辑页面
         function loadEmployeeEdit(employeeId) {
-            $.get('/user/employee/update/' + employeeId + '/', function(response) {
-                // 提取表单内容
-                var formContent = $(response).find('.layui-container > .layui-row').html();
-                if (formContent) {
-                    $('#slidePanelContent').html(formContent);
+            loadEmployeeForm('/user/employee/update/' + employeeId + '/', '编辑员工');
+        }
+
+        function loadEmployeeForm(url, title) {
+            $('#panelTitle').text(title);
+            $('#slidePanelContent').load(url, function(response, status) {
+                if (status !== 'success') {
+                    layer.msg('员工表单加载失败，请重试');
+                    return;
                 }
-                layui.form.render();
+
+                // .load() 已将服务端渲染的表单和脚本放入面板；二次抽取会丢失编辑值和事件绑定。
+                $('#slidePanelOverlay').addClass('active');
+                $('#slidePanelWrapper').addClass('active');
+                $('body').addClass('slide-panel-open');
+                setTimeout(function() {
+                    layui.form.render();
+                }, 0);
             });
         }
         
@@ -643,80 +582,7 @@
         
         // 添加员工按钮
         $('#addBtn').click(function() {
-            $('#panelTitle').text('添加员工');
-            $('#slidePanelContent').load('/user/employee/create/', function(response, status, xhr) {
-                if (status === 'success') {
-                    // 提取表单内容 - 匹配form.html的实际结构
-                    var formContent = $(response).find('.employee-form-container').html();
-                    if (formContent) {
-                        $('#slidePanelContent').html(formContent);
-                    }
-                    
-                    // 显示弹窗
-                    $('#slidePanelOverlay').addClass('active');
-                    $('#slidePanelWrapper').addClass('active');
-                    $('body').addClass('slide-panel-open');
-                    
-                    // 等待DOM加载完成后初始化组件
-                    setTimeout(function() {
-                        // 重新初始化layui表单
-                        layui.form.render();
-                        // 初始化Select2组件
-                        if (window.initSelect2Components) {
-                            window.initSelect2Components();
-                        } else {
-                            // 如果函数未暴露，尝试直接调用
-                            var iframe = document.createElement('iframe');
-                            iframe.style.display = 'none';
-                            document.body.appendChild(iframe);
-                            iframe.contentWindow.$ = $;
-                            iframe.contentWindow.jQuery = $;
-                            iframe.contentWindow.layui = layui;
-                            // 直接在当前窗口初始化Select2
-                            $('select[name="did"], select[name="position_id"], select[name="pid"], select[name="secondary_departments"], select[name="type"], select[name="is_staff"], select[name="status"], select[name="sex"]').select2({
-                                theme: 'bootstrap-5',
-                                placeholder: '请选择',
-                                allowClear: true,
-                                width: '100%'
-                            });
-                            document.body.removeChild(iframe);
-                        }
-                        // 加载员工数据到主管选择框
-                        $.ajax({
-                            url: '/user/admin/list/',
-                            type: 'GET',
-                            data: {
-                                limit: 1000,
-                                status: 1
-                            },
-                            success: function(response) {
-                                if (response.code === 0 && response.data && response.data.length > 0) {
-                                    var managerSelect = $('select[name="pid"]');
-                                    managerSelect.html('');
-                                    managerSelect.append('<option value="">请选择上级主管</option>');
-                                    $.each(response.data, function(index, employee) {
-                                        var displayText = employee.name;
-                                        if (employee.job_number) {
-                                            displayText += ' (' + employee.job_number + ')';
-                                        }
-                                        if (employee.department_name) {
-                                            displayText += ' - ' + employee.department_name;
-                                        }
-                                        managerSelect.append('<option value="' + employee.id + '">' + displayText + '</option>');
-                                    });
-                                    // 重新初始化Select2
-                                    managerSelect.select2({
-                                        theme: 'bootstrap-5',
-                                        placeholder: '请选择上级主管',
-                                        allowClear: true,
-                                        width: '100%'
-                                    });
-                                }
-                            }
-                        });
-                    }, 200);
-                }
-            });
+            loadEmployeeForm('/user/employee/create/', '添加员工');
         });
 
             // 批量导入按钮

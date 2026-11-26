@@ -17,7 +17,13 @@
     }
 
     .ai-chat-form .layui-input {
-        flex: 1;
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    .ai-chat-form .layui-btn {
+        flex: 0 0 auto;
+        margin: 0;
     }
 
     .ai-voice-btn {
@@ -79,13 +85,117 @@
         color: #ad6800;
         border-color: #ffe7ba;
     }
+
+    .ai-result-components {
+        margin-top: 12px;
+        display: grid;
+        gap: 14px;
+    }
+
+    .ai-result-component-title {
+        margin-bottom: 8px;
+        color: #262626;
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .ai-result-table-section,
+    .ai-result-chart-section {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .ai-result-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 10px;
+    }
+
+    .ai-result-metric {
+        min-width: 0;
+        padding: 10px 0;
+        border-top: 2px solid #1677ff;
+        border-bottom: 1px solid #e8e8e8;
+    }
+
+    .ai-result-metric-label {
+        color: #737373;
+        font-size: 12px;
+    }
+
+    .ai-result-metric-value {
+        margin-top: 4px;
+        color: #141414;
+        font-size: 20px;
+        line-height: 1.3;
+        word-break: break-word;
+    }
+
+    .ai-result-table-wrap {
+        max-width: 100%;
+        overflow-x: auto;
+        border: 1px solid #e8e8e8;
+    }
+
+    .ai-result-table {
+        width: 100%;
+        min-width: 560px;
+        border-collapse: collapse;
+        background: #fff;
+        font-size: 12px;
+    }
+
+    .ai-result-table th,
+    .ai-result-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #f0f0f0;
+        text-align: left;
+        white-space: nowrap;
+    }
+
+    .ai-result-table th {
+        position: sticky;
+        top: 0;
+        background: #fafafa;
+        color: #595959;
+        font-weight: 600;
+    }
+
+    .ai-result-chart {
+        width: 100%;
+        min-height: 250px;
+        overflow-x: auto;
+    }
+
+    .ai-result-chart canvas {
+        display: block;
+        width: 100%;
+        min-width: 560px;
+        height: 250px;
+    }
+
+    @media (max-width: 991px) {
+        .ai-chat-layout {
+            height: auto !important;
+        }
+
+        .ai-chat-sidebar {
+            height: 120px !important;
+            margin-bottom: 12px;
+        }
+
+        .ai-chat-main {
+            height: calc(100dvh - 190px) !important;
+            min-height: 320px;
+        }
+    }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="layui-fluid">
-    <div class="layui-row layui-col-space15" style="height: calc(100vh - 80px);">
-        <div class="layui-col-md3" style="height: 100%;">
+    <div class="layui-row layui-col-space15 ai-chat-layout" style="height: calc(100vh - 80px);">
+        <div class="layui-col-md3 ai-chat-sidebar" style="height: 100%;">
             <div class="layui-card" style="height: 100%; display: flex; flex-direction: column;">
                 <div class="layui-card-header" style="display:flex;align-items:center;justify-content:space-between;">
                     <span>会话列表</span>
@@ -96,12 +206,12 @@
                 </div>
             </div>
         </div>
-        <div class="layui-col-md9" style="height: 100%;">
+        <div class="layui-col-md9 ai-chat-main" style="height: 100%;">
             <div class="layui-card" style="height: 100%; display: flex; flex-direction: column;">
                 <div class="layui-card-header" id="chatHeader">请选择一个会话</div>
                 <div class="layui-card-body" id="chatMessages" style="flex: 1; overflow: auto; background: #fafafa;"></div>
                 <div class="ai-chat-input-panel">
-                    <form class="layui-form ai-chat-form" id="chatForm">
+                    <form class="ai-chat-form" id="chatForm">
                         {% csrf_token %}
                         <input type="text" id="chatInput" autocomplete="off" placeholder="输入消息，回车发送" class="layui-input">
                         <button type="button" class="layui-btn layui-btn-primary ai-voice-btn" id="btnVoice" title="语音输入" aria-label="语音输入">
@@ -119,6 +229,7 @@
 
 {% block extra_js %}
 <script src="{% static 'js/jquery.min.js' %}"></script>
+<script src="{% static 'js/simple-chart.js' %}"></script>
 <script>
 layui.use(['layer', 'jquery'], function() {
     var layer = layui.layer;
@@ -128,11 +239,12 @@ layui.use(['layer', 'jquery'], function() {
     var currentChatId = null;
     var csrfToken = $('#chatForm input[name="csrfmiddlewaretoken"]').val();
     var pendingMessageConsumed = false;
-    var voiceRecognition = null;
     var voiceListening = false;
+    var voiceInputPhase = 'idle';
+    var voiceRecordingTimer = null;
+    var voiceAttempt = 0;
     var voiceBaseText = '';
     var voiceFinalText = '';
-    var voiceInterimText = '';
     var voiceEndingForSend = false;
     var voiceMediaRecorder = null;
     var voiceAudioChunks = [];
@@ -181,8 +293,121 @@ layui.use(['layer', 'jquery'], function() {
             '</div>';
     }
 
+    function formatResultValue(value, format) {
+        if (value === null || typeof value === 'undefined' || value === '') return '-';
+        if (format === 'currency') {
+            var currencyValue = Number(value);
+            return Number.isFinite(currencyValue)
+                ? ('¥' + currencyValue.toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2}))
+                : String(value);
+        }
+        if (format === 'percent') {
+            return String(value).indexOf('%') >= 0 ? String(value) : (String(value) + '%');
+        }
+        if (format === 'number') {
+            var numberValue = Number(value);
+            return Number.isFinite(numberValue) ? numberValue.toLocaleString('zh-CN') : String(value);
+        }
+        return String(value);
+    }
+
+    function renderResultComponents(components) {
+        if (!Array.isArray(components) || !components.length) return '';
+        var html = '<div class="ai-result-components">';
+        components.forEach(function(component) {
+            if (!component || !component.type) return;
+            if (component.type === 'metric') {
+                html += '<div class="ai-result-metrics"><div class="ai-result-metric">' +
+                    '<div class="ai-result-metric-label">' + escapeHtml(component.label || component.title || '指标') + '</div>' +
+                    '<div class="ai-result-metric-value">' + escapeHtml(formatResultValue(component.value, component.format)) + '</div>' +
+                    '</div></div>';
+                return;
+            }
+            if (component.type === 'metrics') {
+                html += '<div class="ai-result-metrics">';
+                (component.items || []).forEach(function(item) {
+                    html += '<div class="ai-result-metric">' +
+                        '<div class="ai-result-metric-label">' + escapeHtml(item.label || '指标') + '</div>' +
+                        '<div class="ai-result-metric-value">' + escapeHtml(formatResultValue(item.value, item.format)) + '</div>' +
+                        '</div>';
+                });
+                html += '</div>';
+                return;
+            }
+            if (component.type === 'empty_state') {
+                html += '<div class="ai-result-empty">' +
+                    '<div class="ai-result-component-title">' + escapeHtml(component.title || '暂无数据') + '</div>' +
+                    '<div style="color:#8c8c8c;font-size:12px;">' + escapeHtml(component.message || '当前条件下没有可显示的数据。') + '</div>' +
+                    '</div>';
+                return;
+            }
+            if (component.type === 'table') {
+                var columns = Array.isArray(component.columns) ? component.columns : [];
+                var rows = Array.isArray(component.rows) ? component.rows : [];
+                html += '<div class="ai-result-table-section">' +
+                    '<div class="ai-result-component-title">' + escapeHtml(component.title || '数据明细') + '</div>' +
+                    '<div class="ai-result-table-wrap"><table class="ai-result-table"><thead><tr>';
+                columns.forEach(function(column) {
+                    html += '<th>' + escapeHtml(column.label || column.key || '') + '</th>';
+                });
+                html += '</tr></thead><tbody>';
+                rows.forEach(function(row) {
+                    html += '<tr>';
+                    columns.forEach(function(column) {
+                        html += '<td>' + escapeHtml(formatResultValue(row[column.key], column.format)) + '</td>';
+                    });
+                    html += '</tr>';
+                });
+                if (!rows.length) {
+                    html += '<tr><td colspan="' + Math.max(columns.length, 1) + '">暂无数据</td></tr>';
+                }
+                html += '</tbody></table></div></div>';
+                return;
+            }
+            if (component.type === 'chart') {
+                var chartConfig = {
+                    type: component.chart_type || 'bar',
+                    data: {
+                        labels: component.labels || [],
+                        datasets: (component.datasets || []).map(function(dataset, index) {
+                            return {
+                                label: dataset.label || '数值',
+                                data: dataset.data || [],
+                                borderColor: index === 0 ? '#1677ff' : '#52c41a',
+                                backgroundColor: ['#1677ff', '#52c41a', '#faad14', '#13c2c2', '#722ed1', '#eb2f96']
+                            };
+                        })
+                    },
+                    options: {responsive: true}
+                };
+                html += '<div class="ai-result-chart-section">' +
+                    '<div class="ai-result-component-title">' + escapeHtml(component.title || '数据对比') + '</div>' +
+                    '<div class="ai-result-chart"><canvas class="ai-result-chart-canvas" data-chart-config="' +
+                    escapeHtml(JSON.stringify(chartConfig)) + '"></canvas></div></div>';
+            }
+        });
+        return html + '</div>';
+    }
+
+    function initializeResultCharts(root) {
+        if (!window.Chart) return;
+        var $root = root && root.jquery ? root : $(root || document);
+        $root.find('.ai-result-chart-canvas').each(function() {
+            var $canvas = $(this);
+            if ($canvas.attr('data-chart-ready') === '1') return;
+            var rawConfig = $canvas.attr('data-chart-config');
+            if (!rawConfig) return;
+            try {
+                new window.Chart(this.getContext('2d'), JSON.parse(rawConfig));
+                $canvas.attr('data-chart-ready', '1');
+            } catch (error) {
+                $canvas.closest('.ai-result-chart').text('图表渲染失败');
+            }
+        });
+    }
+
     function joinVoiceText() {
-        return [voiceBaseText, voiceFinalText, voiceInterimText]
+        return [voiceBaseText, voiceFinalText]
             .map(function(part) { return (part || '').trim(); })
             .filter(Boolean)
             .join(' ');
@@ -200,6 +425,8 @@ layui.use(['layer', 'jquery'], function() {
         $button.toggleClass('listening', voiceListening);
         $button.attr('title', voiceListening ? '停止语音输入' : '语音输入');
         $button.attr('aria-label', voiceListening ? '停止语音输入' : '语音输入');
+        $button.attr('aria-pressed', String(voiceListening));
+        $button.prop('disabled', voiceInputPhase === 'transcribing');
         $button.html(voiceListening
             ? '<i class="layui-icon layui-icon-pause"></i>'
             : '<i class="layui-icon layui-icon-voice"></i>');
@@ -210,104 +437,22 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function ensureVoiceRecognition() {
-        var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRecognition) {
-            if (!voiceRecognition || voiceRecognition.type !== 'browser-speech-recognition') {
-                var recognition = new SpeechRecognition();
-                recognition.lang = 'zh-CN';
-                recognition.continuous = false;
-                recognition.interimResults = true;
-                recognition.maxAlternatives = 1;
-                recognition.type = 'browser-speech-recognition';
-                recognition.onresult = function(event) {
-                    var finalText = '';
-                    var interimText = '';
-                    for (var i = event.resultIndex; i < event.results.length; i++) {
-                        var transcript = event.results[i][0] ? event.results[i][0].transcript : '';
-                        if (event.results[i].isFinal) {
-                            finalText += transcript;
-                        } else {
-                            interimText += transcript;
-                        }
-                    }
-                    if (finalText) voiceFinalText += finalText;
-                    voiceInterimText = interimText;
-                    updateInputFromVoice();
-                    var preview = joinVoiceText();
-                    setVoiceStatus(preview ? ('正在识别：' + preview) : '正在识别语音...', true);
-                };
-                recognition.onerror = function(event) {
-                    var message = event && event.error === 'not-allowed'
-                        ? '无法访问麦克风，请允许浏览器麦克风权限'
-                        : '语音识别失败，请重试或检查麦克风';
-                    setVoiceStatus(message);
-                    setVoiceButtonState(false);
-                    voiceEndingForSend = false;
-                };
-                recognition.onend = function() {
-                    var recognizedText = joinVoiceText();
-                    setVoiceButtonState(false);
-                    voiceInterimText = '';
-                    updateInputFromVoice();
-                    if (recognizedText) {
-                        setVoiceStatus(voiceEndingForSend ? '语音识别完成，正在发送...' : '语音识别完成，可继续编辑或发送');
-                        if (voiceEndingForSend) {
-                            voiceEndingForSend = false;
-                            sendMessage(recognizedText);
-                        }
-                    } else {
-                        setVoiceStatus('未识别到语音内容，请重新尝试');
-                        voiceEndingForSend = false;
-                    }
-                };
-                voiceRecognition = recognition;
-            }
-            return voiceRecognition;
-        }
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
-            if (!voiceRecognition) {
-                voiceRecognition = {type: 'server-media-recorder'};
-            }
-            return voiceRecognition;
+            return true;
         }
         $('#btnVoice').prop('disabled', true).attr('title', '当前浏览器不支持本地录音，请使用支持 MediaRecorder 的浏览器');
-        setVoiceStatus('当前浏览器不支持本地录音');
-        return null;
+        setVoiceStatus(window.isSecureContext ? '当前浏览器不支持录音，请使用新版浏览器' : '麦克风需要 HTTPS 或 localhost，请使用安全地址访问');
+        return false;
     }
 
     function startVoiceInput() {
-        var recognition = ensureVoiceRecognition();
-        if (!recognition || voiceListening) return;
-
-        if (recognition.type === 'server-media-recorder') {
-            startServerVoiceInput();
-            return;
-        }
-
-        voiceBaseText = $('#chatInput').val().trim();
-        voiceFinalText = '';
-        voiceInterimText = '';
-        setVoiceButtonState(true);
-        setVoiceStatus('正在启动语音识别...', true);
-        try {
-            recognition.start();
-        } catch (e) {
-            setVoiceButtonState(false);
-            setVoiceStatus('语音输入启动失败，请稍后重试');
-        }
+        if (!ensureVoiceRecognition() || voiceListening) return;
+        startServerVoiceInput();
     }
 
     function stopVoiceInput() {
-        if (!voiceRecognition || !voiceListening) return;
-        if (voiceRecognition.type === 'server-media-recorder') {
-            stopServerVoiceInput();
-            return;
-        }
-        try {
-            voiceRecognition.stop();
-        } catch (e) {
-            setVoiceButtonState(false);
-        }
+        if (!voiceListening || voiceInputPhase === 'transcribing') return;
+        stopServerVoiceInput();
     }
 
     function getSupportedVoiceMimeType() {
@@ -334,6 +479,12 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function cleanupServerVoiceInput(clearChunks) {
+        voiceAttempt += 1;
+        clearTimeout(voiceRecordingTimer);
+        if (voiceMediaRecorder) {
+            voiceMediaRecorder.onstop = null;
+            if (voiceMediaRecorder.state !== 'inactive') voiceMediaRecorder.stop();
+        }
         if (voiceRecordingStream) {
             voiceRecordingStream.getTracks().forEach(function(track) { track.stop(); });
         }
@@ -345,17 +496,22 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function startServerVoiceInput() {
+        var attempt = ++voiceAttempt;
         voiceBaseText = $('#chatInput').val().trim();
         voiceFinalText = '';
-        voiceInterimText = '';
         voiceAudioChunks = [];
+        voiceInputPhase = 'starting';
         setVoiceButtonState(true);
-        setVoiceStatus('正在录音，再次点击麦克风结束识别', true);
+        setVoiceStatus('正在请求麦克风权限', true);
 
-        navigator.mediaDevices.getUserMedia({audio: true}).then(function(stream) {
+        navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}).then(function(stream) {
+            if (!voiceListening || attempt !== voiceAttempt) {
+                stream.getTracks().forEach(function(track) { track.stop(); });
+                return;
+            }
             var mimeType = getSupportedVoiceMimeType();
-            var recorder = new MediaRecorder(stream, mimeType ? {mimeType: mimeType} : undefined);
             voiceRecordingStream = stream;
+            var recorder = new MediaRecorder(stream, mimeType ? {mimeType: mimeType} : undefined);
             voiceMediaRecorder = recorder;
             recorder.ondataavailable = function(event) {
                 if (event.data && event.data.size > 0) {
@@ -365,26 +521,36 @@ layui.use(['layer', 'jquery'], function() {
             recorder.onerror = function() {
                 setVoiceStatus('录音失败，请检查麦克风权限或设备状态');
                 cleanupServerVoiceInput();
+                voiceInputPhase = 'idle';
                 setVoiceButtonState(false);
             };
             recorder.onstop = function() {
                 submitServerVoiceInput(mimeType || recorder.mimeType || 'audio/webm');
             };
             recorder.start();
+            voiceInputPhase = 'recording';
+            setVoiceStatus('正在录音，再次点击麦克风结束识别', true);
+            voiceRecordingTimer = setTimeout(stopServerVoiceInput, 60000);
         }).catch(function() {
+            if (attempt !== voiceAttempt) return;
             setVoiceStatus('无法访问麦克风，请允许浏览器麦克风权限');
             cleanupServerVoiceInput();
+            voiceInputPhase = 'idle';
             setVoiceButtonState(false);
         });
     }
 
     function stopServerVoiceInput() {
         if (voiceMediaRecorder && voiceMediaRecorder.state !== 'inactive') {
+            voiceInputPhase = 'transcribing';
+            setVoiceButtonState(true);
             setVoiceStatus('录音已结束，正在进行服务端语音识别...', true);
             voiceMediaRecorder.stop();
             return;
         }
         cleanupServerVoiceInput();
+        voiceInputPhase = 'idle';
+        setVoiceStatus('已取消录音');
         setVoiceButtonState(false);
     }
 
@@ -393,6 +559,8 @@ layui.use(['layer', 'jquery'], function() {
         cleanupServerVoiceInput(false);
         if (!chunks.length) {
             setVoiceStatus('未录到语音内容，请重新尝试');
+            voiceInputPhase = 'idle';
+            voiceEndingForSend = false;
             setVoiceButtonState(false);
             return;
         }
@@ -405,15 +573,16 @@ layui.use(['layer', 'jquery'], function() {
             data: formData,
             processData: false,
             contentType: false,
+            timeout: 90000,
             headers: {'X-CSRFToken': csrfToken},
             success: function(res) {
                 var text = res && res.status === 'success' ? String(res.text || '').trim() : '';
                 if (text) {
                     voiceFinalText = text;
-                    voiceInterimText = '';
                     updateInputFromVoice();
                     setVoiceStatus(voiceEndingForSend ? '语音识别完成，正在发送...' : '语音识别完成，可继续编辑或发送');
                     if (voiceEndingForSend) {
+                        voiceInputPhase = 'idle';
                         setVoiceButtonState(false);
                         voiceEndingForSend = false;
                         sendMessage(joinVoiceText());
@@ -432,6 +601,7 @@ layui.use(['layer', 'jquery'], function() {
             complete: function() {
                 voiceAudioChunks = [];
                 voiceEndingForSend = false;
+                voiceInputPhase = 'idle';
                 setVoiceButtonState(false);
             }
         });
@@ -445,7 +615,7 @@ layui.use(['layer', 'jquery'], function() {
         }
     }
 
-    function renderMessage(role, content, createdAt, task, options, recognitionMeta) {
+    function renderMessage(role, content, createdAt, task, options, recognitionMeta, components, citations) {
         var isUser = role === 'user';
         var align = isUser ? 'right' : 'left';
         var bg = isUser ? '#e6f4ff' : '#fff';
@@ -455,13 +625,19 @@ layui.use(['layer', 'jquery'], function() {
         var displayContent = isUser ? escapeHtml(content) : escapeHtml(content).replace(/\n/g, '<br>');
         var recognitionHtml = !isUser ? renderRecognitionMeta(recognitionMeta) : '';
         var taskHtml = !isUser && task && task.type === 'business_handoff' ? renderTaskCard(task, options || task.options || []) : '';
+        var componentsHtml = !isUser ? renderResultComponents(components) : '';
+        var maxWidth = isUser ? '80%' : '96%';
+        var messageWidth = isUser ? 'auto' : '96%';
+        var citationHtml = !isUser ? renderCitations(citations) : '';
 
         return '' +
             '<div style="margin-bottom:12px;text-align:' + align + ';">' +
-                '<div style="display:inline-block;max-width:80%;text-align:left;background:' + bg + ';border:1px solid #eee;border-radius:8px;padding:10px 12px;">' +
+                '<div style="display:inline-block;width:' + messageWidth + ';max-width:' + maxWidth + ';box-sizing:border-box;text-align:left;background:' + bg + ';border:1px solid #eee;border-radius:8px;padding:10px 12px;">' +
                     '<div style="font-size:12px;color:#666;margin-bottom:6px;">' + title + '</div>' +
                     '<div style="word-break:break-word;">' + displayContent + '</div>' +
+                    componentsHtml +
                     recognitionHtml +
+                    citationHtml +
                     taskHtml +
                     timeText +
                 '</div>' +
@@ -470,6 +646,7 @@ layui.use(['layer', 'jquery'], function() {
 
     function appendRenderedMessage(html) {
         $('#chatMessages').append(html);
+        initializeResultCharts($('#chatMessages'));
         scrollMessagesToBottom();
     }
 
@@ -480,10 +657,12 @@ layui.use(['layer', 'jquery'], function() {
     function appendAssistantStreamMessage() {
         var $message = $(
             '<div class="ai-stream-message" style="margin-bottom:12px;text-align:left;">' +
-                '<div style="display:inline-block;max-width:80%;text-align:left;background:#fff;border:1px solid #eee;border-radius:8px;padding:10px 12px;">' +
+                '<div style="display:inline-block;width:96%;max-width:96%;box-sizing:border-box;text-align:left;background:#fff;border:1px solid #eee;border-radius:8px;padding:10px 12px;">' +
                     '<div style="font-size:12px;color:#666;margin-bottom:6px;">AI</div>' +
                     '<div class="ai-stream-message-content" style="word-break:break-word;white-space:pre-wrap;">正在思考....</div>' +
+                    '<div class="ai-stream-message-components"></div>' +
                     '<div class="ai-stream-message-meta"></div>' +
+                    '<div class="ai-stream-message-citations"></div>' +
                     '<div class="ai-stream-message-task"></div>' +
                     '<div class="ai-stream-message-time" style="font-size:12px;color:#999;margin-top:6px;"></div>' +
                 '</div>' +
@@ -498,11 +677,11 @@ layui.use(['layer', 'jquery'], function() {
         if (!(task && task.operation_id && task.confirmation_token)) {
             return false;
         }
-        return ['executed', 'cancelled', 'rolled_back'].indexOf(task.execution_status) === -1;
+        return ['executed', 'cancelled', 'rolled_back', 'failed', 'confirmed'].indexOf(task.execution_status) === -1;
     }
 
     function isFinishedDialogTask(task) {
-        return !!(task && task.operation_id && ['executed', 'cancelled', 'rolled_back'].indexOf(task.execution_status) !== -1);
+        return !!(task && task.operation_id && ['executed', 'cancelled', 'rolled_back', 'failed', 'confirmed'].indexOf(task.execution_status) !== -1);
     }
 
     function normalizeTaskOptions(task, options) {
@@ -558,6 +737,14 @@ layui.use(['layer', 'jquery'], function() {
         }
     }
 
+    function setAssistantStreamComponents($message, components) {
+        if (!$message || !$message.length) return;
+        var $components = $message.find('.ai-stream-message-components');
+        $components.html(renderResultComponents(components));
+        initializeResultCharts($components);
+        scrollMessagesToBottom();
+    }
+
     function setAssistantStreamRecognitionMeta($message, recognitionMeta) {
         if (!$message || !$message.length) return;
         var $meta = $message.find('.ai-stream-message-meta');
@@ -566,6 +753,26 @@ layui.use(['layer', 'jquery'], function() {
         if (html) {
             $meta.append(html);
         }
+    }
+
+    function renderCitations(citations) {
+        if (!Array.isArray(citations) || !citations.length) return '';
+        var html = '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #edf0f4;font-size:12px;color:#667085;">';
+        citations.forEach(function(citation) {
+            var label = '[' + escapeHtml(citation.number || '') + '] ' + escapeHtml(citation.title || '知识来源');
+            var detail = escapeHtml(citation.knowledge_base || '') + (citation.heading ? ' · ' + escapeHtml(citation.heading) : '');
+            if (citation.file_url) {
+                html += '<a href="' + escapeHtml(citation.file_url) + '" target="_blank" rel="noopener" style="display:block;color:#1769e0;margin-top:4px;">' + label + '<span style="color:#8a94a6;margin-left:6px;">' + detail + '</span></a>';
+            } else {
+                html += '<div style="margin-top:4px;color:#475467;">' + label + '<span style="color:#8a94a6;margin-left:6px;">' + detail + '</span></div>';
+            }
+        });
+        return html + '</div>';
+    }
+
+    function setAssistantStreamCitations($message, citations) {
+        if (!$message || !$message.length) return;
+        $message.find('.ai-stream-message-citations').html(renderCitations(citations));
     }
 
     function setAssistantStreamTime($message, createdAt) {
@@ -595,10 +802,14 @@ layui.use(['layer', 'jquery'], function() {
         return {event: eventName, data: payload};
     }
 
-    function consumeSSEBuffer(buffer, onEvent) {
+    function consumeSSEBuffer(buffer, onEvent, flush) {
         buffer = String(buffer || '').replace(/\r\n/g, '\n');
         var frames = buffer.split('\n\n');
         var remainder = frames.pop();
+        if (flush && remainder.trim()) {
+            frames.push(remainder);
+            remainder = '';
+        }
         frames.forEach(function(frame) {
             if (frame && frame.trim()) {
                 onEvent(parseSSEFrame(frame));
@@ -622,6 +833,8 @@ layui.use(['layer', 'jquery'], function() {
         var assistantMessage = appendAssistantStreamMessage();
         var streamController = new AbortController();
         activeChatStreamController = streamController;
+        var completed = false;
+        var timeout = setTimeout(function() { streamController.abort(); }, 180000);
 
         return fetch('/ai/chat/stream/', {
             method: 'POST',
@@ -647,7 +860,7 @@ layui.use(['layer', 'jquery'], function() {
             var decoder = new TextDecoder('utf-8');
             var buffer = '';
 
-            function processBuffer(finalChunk) {
+            function processBuffer(finalChunk, flush) {
                 buffer += finalChunk || '';
                 buffer = consumeSSEBuffer(buffer, function(frame) {
                     if (frame.event === 'thinking') {
@@ -660,11 +873,14 @@ layui.use(['layer', 'jquery'], function() {
                         return;
                     }
                     if (frame.event === 'done') {
+                        completed = true;
                         var payload = frame.data || {};
                         assistantText = payload.ai_message || payload.message || assistantText;
                         setAssistantStreamMessage(assistantMessage, assistantText || '已完成处理');
                         var options = payload.options || (payload.task && payload.task.options) || [];
+                        setAssistantStreamComponents(assistantMessage, payload.components || []);
                         setAssistantStreamRecognitionMeta(assistantMessage, payload.recognition_meta);
+                        setAssistantStreamCitations(assistantMessage, payload.citations);
                         setAssistantStreamTask(assistantMessage, payload.task, options);
                         setAssistantStreamTime(assistantMessage, payload.ai_message_created_at || '');
                         bindRenderedTaskCards();
@@ -675,38 +891,86 @@ layui.use(['layer', 'jquery'], function() {
                             window.parent.postMessage({
                                 type: 'digital_human_speak',
                                 text: assistantText || payload.message || ''
-                            }, '*');
+                            }, window.location.origin);
                         }
                         return;
                     }
                     if (frame.event === 'error') {
+                        completed = true;
                         var message = (frame.data && (frame.data.ai_message || frame.data.message)) || 'AI生成失败';
                         setAssistantStreamMessage(assistantMessage, message);
                         layer.msg(message);
+                        window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
                     }
-                });
+                }, flush);
             }
 
             function readChunk() {
                 return reader.read().then(function(result) {
                     if (result.done) {
-                        processBuffer(decoder.decode());
-                        activeChatStreamController = null;
+                        processBuffer(decoder.decode(), true);
+                        if (!completed) throw new Error('回复连接已中断，请重新打开会话查看已保存的结果');
                         return;
                     }
                     processBuffer(decoder.decode(result.value, {stream: true}));
+                    if (completed) return reader.cancel();
                     return readChunk();
                 });
             }
 
             return readChunk();
         }).catch(function(error) {
-            if (error && error.name === 'AbortError') return;
-            setAssistantStreamMessage(assistantMessage, '抱歉，我暂时无法回答您的问题，请稍后再试。');
-            layer.msg('发送失败');
+            var message = error.name === 'AbortError' ? '回复等待已结束，请重新打开会话查看处理结果。' : (error.message || '发送失败，请重试');
+            window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
+            setAssistantStreamMessage(assistantMessage, message);
+            layer.msg(message);
         }).finally(function() {
+            clearTimeout(timeout);
             if (activeChatStreamController === streamController) {
                 activeChatStreamController = null;
+            }
+        });
+    }
+
+    function renderBatchSelection(task) {
+        if (!Array.isArray(task.batch_items)) return '';
+        var finished = isFinishedDialogTask(task);
+        var selected = task.selected_keys || [];
+        var html = '<div class="ai-batch-selector" style="margin-top:12px;">';
+        if (!finished) {
+            html += '<label style="display:inline-flex;gap:6px;align-items:center;padding:8px 0;"><input type="checkbox" class="ai-batch-all" lay-ignore>全选本列表</label>' +
+                '<span class="ai-batch-count" role="status" aria-live="polite" style="margin-left:12px;">已选 0 / ' + task.batch_items.length + ' 条</span>';
+        }
+        html += '<div tabindex="0" aria-label="批量操作候选数据" style="max-height:420px;overflow:auto;"><table class="layui-table" style="min-width:560px;table-layout:fixed;">' +
+            '<thead><tr><th style="width:56px;">选择</th><th>目标数据</th><th>变更前</th><th>变更后</th></tr></thead><tbody>';
+        task.batch_items.forEach(function(item) {
+            var before = [], after = [];
+            (item.previews || []).forEach(function(component) {
+                (component.rows || []).forEach(function(row) {
+                    var field = row.field || '';
+                    before.push(field + '：' + formatResultValue(row.before));
+                    after.push(field + '：' + formatResultValue(row.after));
+                });
+            });
+            var choice = finished ? (selected.indexOf(item.key) >= 0 ? '已执行' : '未选') :
+                '<input type="checkbox" class="ai-batch-row" lay-ignore value="' + escapeHtml(item.key) + '" aria-label="选择 ' + escapeHtml(item.record) + '">';
+            html += '<tr><td>' + choice + '</td><td style="overflow-wrap:anywhere;">' + escapeHtml(item.record) + '<br>' + escapeHtml(item.action) + '</td>' +
+                '<td style="white-space:pre-wrap;overflow-wrap:anywhere;">' + escapeHtml(before.join('\n')) + '</td>' +
+                '<td style="white-space:pre-wrap;overflow-wrap:anywhere;">' + escapeHtml(after.join('\n')) + '</td></tr>';
+        });
+        return html + '</tbody></table></div></div>';
+    }
+
+    function syncBatchSelection($card) {
+        var total = $card.find('.ai-batch-row').length;
+        var count = $card.find('.ai-batch-row:checked').length;
+        $card.find('.ai-batch-all').prop('checked', count === total && total > 0).prop('indeterminate', count > 0 && count < total);
+        $card.find('.ai-batch-count').text('已选 ' + count + ' / ' + total + ' 条');
+        $card.find('.ai-task-option').each(function() {
+            var options = $card.data('options') || [];
+            var option = options[Number($(this).attr('data-option-index'))];
+            if (option && option.action === 'confirm_operation') {
+                $(this).prop('disabled', count === 0).text('确认执行所选 ' + count + ' 条');
             }
         });
     }
@@ -718,7 +982,7 @@ layui.use(['layer', 'jquery'], function() {
         var html = '' +
             '<div class="ai-task-card" data-task-payload="' + taskPayload + '" data-options-payload="' + optionsPayload + '" style="margin-top:10px;padding:12px;border:1px solid #d8e8ff;border-radius:8px;background:#f6fbff;">' +
                 '<div style="font-weight:600;margin-bottom:6px;">' + escapeHtml(task.title || '业务操作') + '</div>' +
-                '<div style="font-size:12px;color:#666;margin-top:4px;">' + escapeHtml((task.module || '业务模块') + ' · ' + (task.data_type || '未确定类型') + ' · ' + (task.action || '待处理')) + '</div>';
+                '<div style="font-size:12px;color:#666;margin-top:4px;">' + escapeHtml((task.module || '业务模块') + ' · ' + (task.resource_label || task.data_type || '未确定类型') + ' · ' + (task.action_label || task.action || '待处理')) + '</div>';
         if (task.permission_required && task.permission_required.name) {
             html += '<div style="font-size:12px;color:#666;margin-top:4px;">需要权限：' + escapeHtml(task.permission_required.name) + '</div>';
         }
@@ -728,9 +992,10 @@ layui.use(['layer', 'jquery'], function() {
         if (task.disabled_reason) {
             html += '<div style="font-size:12px;color:#d46b08;margin-top:4px;">' + escapeHtml(task.disabled_reason) + '</div>';
         }
+        html += renderBatchSelection(task);
         html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">';
         safeOptions.forEach(function(option, index) {
-            var disabled = option.enabled === false ? ' disabled' : '';
+            var disabled = option.enabled === false || (task.batch_items && option.action === 'confirm_operation') ? ' disabled' : '';
             var cls = option.action === 'cancel' ? ' layui-btn-primary' : '';
             if (option.action === 'confirm_operation') {
                 cls = ' layui-btn-normal';
@@ -792,6 +1057,17 @@ layui.use(['layer', 'jquery'], function() {
             layer.msg('缺少确认信息，无法执行');
             return;
         }
+        var requestData = {operation_id: operationId, token: token};
+        if (task && Array.isArray(task.batch_items)) {
+            var $batchCard = $('.ai-task-card').filter(function() { return $(this).data('task') === task; }).first();
+            requestData.selected_keys = $batchCard.find('.ai-batch-row:checked').map(function() { return this.value; }).get();
+            if (!requestData.selected_keys.length) {
+                layer.msg('请先选择要操作的数据');
+                return;
+            }
+        }
+        if (task && task.submitting) return;
+        if (task) task.submitting = true;
         var loadingIndex = layer.load(1, {shade: [0.06, '#fff']});
         $.ajax({
             url: '/ai/operation/confirm/',
@@ -799,7 +1075,7 @@ layui.use(['layer', 'jquery'], function() {
             contentType: 'application/json',
             dataType: 'json',
             headers: {'X-CSRFToken': csrfToken},
-            data: JSON.stringify({operation_id: operationId, token: token}),
+            data: JSON.stringify(requestData),
             success: function(response) {
                 layer.close(loadingIndex);
                 if (!response.success) {
@@ -809,17 +1085,20 @@ layui.use(['layer', 'jquery'], function() {
                 layer.msg('已执行完成', {icon: 1});
                 if (task) {
                     task.execution_status = 'executed';
-                    task.can_rollback = true;
+                    if (requestData.selected_keys) task.selected_keys = response.selected_keys || requestData.selected_keys;
+                    task.can_rollback = response.can_rollback === true;
                     task.operation_result = response.gateway_result || {};
-                    task.safety_notice = '本次操作已执行完成，支持按单条记录回退。';
+                    task.safety_notice = task.can_rollback
+                        ? '本次操作已执行完成，支持按单条记录回退。'
+                        : '本次操作已执行完成。需要更正时请重新发起业务操作。';
                     task.message = response.message || task.message;
-                    task.options = [{
+                    task.options = task.can_rollback ? [{
                         text: '回退本次操作',
                         intent: 'AI_OPERATION_ROLLBACK',
                         action: 'rollback_operation',
                         operation_id: operationId,
                         enabled: true
-                    }];
+                    }] : [];
                 }
                 if (task) {
                     var $card = $('.ai-task-card').filter(function() {
@@ -834,6 +1113,9 @@ layui.use(['layer', 'jquery'], function() {
             error: function(xhr) {
                 layer.close(loadingIndex);
                 layer.msg((xhr.responseJSON && xhr.responseJSON.message) || '确认执行失败', {icon: 2});
+            },
+            complete: function() {
+                if (task) task.submitting = false;
             }
         });
     }
@@ -967,6 +1249,7 @@ layui.use(['layer', 'jquery'], function() {
                     $(this).data('options', JSON.parse(optionsPayload));
                 } catch (e) {}
             }
+            if ($(this).find('.ai-batch-selector').length) syncBatchSelection($(this));
         });
     }
 
@@ -1051,6 +1334,7 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function openChat(chatId) {
+        abortActiveChatStream();
         currentChatId = chatId;
         $('#chatMessages').html('');
         $('#chatList .layui-menu-item').removeClass('layui-this');
@@ -1061,13 +1345,15 @@ layui.use(['layer', 'jquery'], function() {
             type: 'GET',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
             success: function(res) {
+                if (String(currentChatId) !== String(chatId)) return;
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
-                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta);
+                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.components, m.citations);
                 });
                 $('#chatMessages').html(html);
                 bindRenderedTaskCards();
+                initializeResultCharts($('#chatMessages'));
                 scrollMessagesToBottom();
                 sendPendingMessageIfNeeded();
             },
@@ -1125,6 +1411,10 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function sendMessage(forcedText) {
+        if (activeChatStreamController) {
+            layer.msg('当前回复仍在处理中，请等待完成后再发送');
+            return;
+        }
         if (voiceListening) {
             voiceEndingForSend = true;
             stopVoiceInput();
@@ -1164,6 +1454,15 @@ layui.use(['layer', 'jquery'], function() {
     $('#chatList').on('click', '.layui-menu-item', function() {
         var id = $(this).data('id');
         if (id) openChat(id);
+    });
+
+    $('#chatMessages').on('change', '.ai-batch-all', function() {
+        var $card = $(this).closest('.ai-task-card');
+        $card.find('.ai-batch-row').prop('checked', this.checked);
+        syncBatchSelection($card);
+    });
+    $('#chatMessages').on('change', '.ai-batch-row', function() {
+        syncBatchSelection($(this).closest('.ai-task-card'));
     });
 
     $('#chatMessages').on('click', '.ai-task-option', function() {
@@ -1210,7 +1509,21 @@ layui.use(['layer', 'jquery'], function() {
             sendMessage();
         }
     });
-    window.addEventListener('beforeunload', stopVoiceInput);
+    window.addEventListener('pagehide', function() { cleanupServerVoiceInput(); });
+
+    window.addEventListener('message', function(event) {
+        if (event.origin !== window.location.origin || event.source !== window.parent || !event.data || event.data.type !== 'ai_voice_message') return;
+        var text = String(event.data.text || '').trim();
+        if (!text) return;
+        if (activeChatStreamController || voiceListening) {
+            $('#chatInput').val(text);
+            setVoiceStatus('上一条消息正在处理，语音内容已保留在输入框');
+            window.parent.postMessage({type: 'digital_human_error', text: '上一条消息正在处理，语音内容已保留在输入框'}, window.location.origin);
+            return;
+        }
+        clearPendingMessage();
+        sendMessage(text);
+    });
 
     ensureVoiceRecognition();
     loadChats();

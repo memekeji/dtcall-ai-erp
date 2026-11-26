@@ -255,88 +255,18 @@ class DataSyncService:
     @classmethod
     @transaction.atomic
     def sync_customer_order_to_finance(cls, order_id):
-        """同步客户订单到财务模块，确保订单与财务数据深度集成，维护数据一致性"""
+        """通过统一财务联动服务同步客户订单。"""
         try:
-            # 检查必要的模型是否可用
-            if 'CustomerOrder' not in globals() or 'Invoice' not in globals(
-            ) or 'OrderFinanceRecord' not in globals():
+            if CustomerOrder is None:
                 logger.warning("缺少必要的模型，无法同步订单到财务")
                 return
-
-            # 获取订单并验证状态
             order = CustomerOrder.objects.get(id=order_id)
-
-            # 只有有效的订单（未被删除）才进行同步
-            if hasattr(order, 'delete_time') and order.delete_time > 0:
-                logger.warning(f"订单 {order_id} 已被删除，跳过财务同步")
-                # 考虑将关联的财务记录标记为无效或取消
-                try:
-                    finance_record = OrderFinanceRecord.objects.filter(
-                        order_id=order_id).first()
-                    if finance_record and hasattr(
-                            finance_record, 'status') and finance_record.status != 'cancelled':
-                        finance_record.status = 'cancelled'
-                        finance_record.save()
-                        logger.info(f"已将被删除订单 {order_id} 的财务记录标记为已取消")
-                except Exception as e:
-                    logger.warning(f"取消已删除订单的财务记录时发生警告: {str(e)}")
+            if order.delete_time:
                 return
+            from apps.finance.services import FinanceLinkageService
 
-            # 确保订单有关联的客户
-            if not order.customer:
-                logger.warning(f"订单 {order_id} 没有关联客户，无法创建财务记录")
-                return
-
-            # 检查是否已存在关联的财务记录
-            finance_record = OrderFinanceRecord.objects.filter(
-                order_id=order_id).first()
-
-            # 订单状态映射到支付状态
-            status_map = {
-                'created': 'pending',         # 已创建 -> 待付款
-                'paid': 'paid',              # 已支付 -> 已付款
-                'partial_paid': 'partial',   # 部分支付 -> 部分付款
-                'refunded': 'refunded',      # 已退款 -> 已退款
-                'cancelled': 'cancelled'     # 已取消 -> 已取消
-            }
-            payment_status = status_map.get(order.status, 'pending')
-
-            # 准备财务记录数据（使用OrderFinanceRecord实际字段名）
-            finance_data = {
-                'order_id': order_id,
-                'total_amount': order.amount,
-                'payment_status': payment_status,
-                'paid_amount': order.amount if payment_status == 'paid' else Decimal('0'),
-            }
-
-            # 添加到期日（如果有订单日期）
-            if hasattr(order, 'order_date') and order.order_date:
-                finance_data['due_date'] = order.order_date + timedelta(days=30)
-
-            if not finance_record:
-                # 创建新的财务记录
-                finance_record = OrderFinanceRecord.objects.create(
-                    **finance_data)
-                logger.info(f"为订单 {order_id} 创建了新的财务记录 {finance_record.id}")
-
-            else:
-                # 更新现有财务记录
-                for key, value in finance_data.items():
-                    if hasattr(finance_record, key):
-                        setattr(finance_record, key, value)
-
-                finance_record.save()
-                logger.info(
-                    f"更新了订单 {order_id} 的关联财务记录 {finance_record.id}，状态更新为: {payment_status}")
-
-            # 触发客户业务数据同步
-            try:
-                if 'DataSyncService' in globals() and hasattr(
-                        DataSyncService, 'sync_customer_business'):
-                    DataSyncService.sync_customer_business(order.customer.id)
-                    logger.info(f"已更新客户 {order.customer.id} 的业务数据")
-            except Exception as e:
-                logger.warning(f"同步客户业务数据时发生警告: {str(e)}")
+            FinanceLinkageService.ensure_customer_order_account(order)
+            cls.sync_customer_business(order.customer_id)
 
         except CustomerOrder.DoesNotExist:
             logger.error(f"订单 {order_id} 不存在")
@@ -986,14 +916,11 @@ def register_signal_handlers():
     if CustomerOrder is not None:
         try:
             @receiver(post_save, sender=CustomerOrder)
-            def sync_order_to_finance_on_save(
+            def sync_customer_business_on_order_save(
                     sender, instance, created, **kwargs):
-                """客户订单保存时同步到财务模块"""
-                # 同步订单到财务
-                DataSyncService.sync_customer_order_to_finance(instance.id)
-                # 更新相关客户的业务数据
-                DataSyncService.sync_customer_business(instance.customer.id)
-            signal_handlers.append('sync_order_to_finance_on_save')
+                """客户订单保存时刷新客户汇总，财务同步由 common.signals 统一处理。"""
+                DataSyncService.sync_customer_business(instance.customer_id)
+            signal_handlers.append('sync_customer_business_on_order_save')
         except Exception as e:
             logger.warning(f"注册客户订单同步信号失败: {e}")
 
@@ -1121,13 +1048,17 @@ class CommonService:
         Returns:
             int: 分页大小
         """
+        from apps.common.views_utils import normalize_page_size
         from apps.system.config_service import config_service
 
-        page_size_param = request.GET.get('limit')
-        if page_size_param and page_size_param.isdigit():
-            return int(page_size_param)
-
-        return config_service.get_int_config('default_page_size', default)
+        configured_size = normalize_page_size(
+            config_service.get_int_config('default_page_size', default),
+            default,
+        )
+        return normalize_page_size(
+            request.GET.get('limit'),
+            configured_size,
+        )
 
     @staticmethod
     def get_paginated_data(queryset, request, page_size=None, context=None):
@@ -1143,16 +1074,17 @@ class CommonService:
             dict: 包含分页对象和上下文数据的字典
         """
         from django.core.paginator import Paginator
+        from apps.common.views_utils import normalize_page_size
         from apps.system.config_service import config_service
 
         # 如果page_size为None，从系统配置读取
         if page_size is None:
             page_size = config_service.get_int_config('default_page_size', 20)
+        page_size = normalize_page_size(page_size)
 
         # 处理page_size参数
         page_size_param = request.GET.get('page_size')
-        if page_size_param and page_size_param.isdigit():
-            page_size = int(page_size_param)
+        page_size = normalize_page_size(page_size_param, page_size)
 
         paginator = Paginator(queryset, page_size)
         page_number = request.GET.get('page')
@@ -1516,7 +1448,7 @@ class DataQualityMonitor:
         try:
             # 检查已付款但发票未更新的情况
             try:
-                from customer.models import CustomerInvoice
+                from apps.customer.models import CustomerInvoice
                 paid_finances_with_unpaid_invoices = OrderFinanceRecord.objects.filter(
                     status='paid').exclude(
                     order_id__in=CustomerInvoice.objects.filter(

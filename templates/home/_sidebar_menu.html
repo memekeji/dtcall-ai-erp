@@ -1,0 +1,53 @@
+{% load static %}
+{% for menu in database_menus %}
+<li class="layui-nav-item">
+    <a href="{% if menu.submenus_list %}javascript:;{% else %}{{ menu.src }}{% endif %}" data-menu-id="{{ menu.id }}" data-menu-url="{{ menu.src }}" title="{{ menu.title }}"{% if menu.src == '/message/conversations/page/' or menu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
+        <img src="{% static 'img/icon/功能节点.png' %}" class="menu-icon lazy-icon" alt="">
+        <span class="menu-text">{{ menu.title }}</span>
+        {% if menu.src == '/message/conversations/page/' or menu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
+    </a>
+    {% if menu.submenus_list %}
+    <dl class="layui-nav-child">
+        {% for submenu in menu.submenus_list|dictsort:'sort' %}
+        {% if submenu.submenus_list %}
+        <dd class="layui-nav-item">
+            <a href="javascript:;" data-menu-id="{{ submenu.id }}" data-menu-url="{{ submenu.src }}" title="{{ submenu.title }}"{% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
+                <img src="{% static 'img/icon/功能节点.png' %}" class="menu-icon lazy-icon" alt="">
+                <span class="menu-text">{{ submenu.title }}</span>
+                {% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
+            </a>
+            <dl class="layui-nav-child">
+                {% for thirdmenu in submenu.submenus_list|dictsort:'sort' %}
+                <dd class="{% if thirdmenu.submenus_list %}layui-nav-item{% endif %}">
+                    <a href="{% if thirdmenu.submenus_list %}javascript:;{% else %}{{ thirdmenu.src }}{% endif %}" data-menu-id="{{ thirdmenu.id }}" data-menu-url="{{ thirdmenu.src }}" title="{{ thirdmenu.title }}"{% if thirdmenu.src == '/message/conversations/page/' or thirdmenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
+                        <img src="{% static 'img/icon/功能节点.png' %}" class="menu-icon lazy-icon" alt="">
+                        <span class="menu-text">{{ thirdmenu.title }}</span>
+                        {% if thirdmenu.src == '/message/conversations/page/' or thirdmenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
+                    </a>
+                    {% if thirdmenu.submenus_list %}
+                    <dl class="layui-nav-child">
+                        {% for fourthmenu in thirdmenu.submenus_list|dictsort:'sort' %}
+                        <dd><a href="{{ fourthmenu.src }}" data-menu-id="{{ fourthmenu.id }}" data-menu-url="{{ fourthmenu.src }}" title="{{ fourthmenu.title }}"{% if fourthmenu.src == '/message/conversations/page/' or fourthmenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
+                            <img src="{% static 'img/icon/功能节点.png' %}" class="menu-icon lazy-icon" alt="">
+                            <span class="menu-text">{{ fourthmenu.title }}</span>
+                            {% if fourthmenu.src == '/message/conversations/page/' or fourthmenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
+                        </a></dd>
+                        {% endfor %}
+                    </dl>
+                    {% endif %}
+                </dd>
+                {% endfor %}
+            </dl>
+        </dd>
+        {% else %}
+        <dd><a href="{{ submenu.src }}" data-menu-id="{{ submenu.id }}" data-menu-url="{{ submenu.src }}" title="{{ submenu.title }}"{% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %} data-message-menu-link="1"{% endif %}>
+            <img src="{% static 'img/icon/功能节点.png' %}" class="menu-icon lazy-icon" alt="">
+            <span class="menu-text">{{ submenu.title }}</span>
+            {% if submenu.src == '/message/conversations/page/' or submenu.src == '/message/page/' %}<span class="message-reminder-dot">0</span>{% endif %}
+        </a></dd>
+        {% endif %}
+        {% endfor %}
+    </dl>
+    {% endif %}
+</li>
+{% endfor %}

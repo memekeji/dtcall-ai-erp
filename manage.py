@@ -110,6 +110,12 @@ def main():
         start_project_risk_scheduler_subprocess(context='runserver')
     except Exception as exc:
         print(f'Auto-start project risk refresh scheduler skipped: {exc}')
+    try:
+        from dtcall.startup_tasks import start_acquisition_worker_subprocess
+
+        start_acquisition_worker_subprocess(context='runserver')
+    except Exception as exc:
+        print(f'Auto-start acquisition worker skipped: {exc}')
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dtcall.settings')
     try:
         from django.core.management import execute_from_command_line

@@ -57,7 +57,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -67,7 +68,7 @@
             
             table.render({
                 elem: '#stockInTable',
-                url: '/api/inventory/stockin/',
+                url: '/inventory/api/stockin/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -91,7 +92,12 @@
                         if(d.status == 2){
                             html += '<button class="layui-btn layui-btn-xs layui-btn-normal" lay-event="stock">入库</button>';
                         }
-                        html += '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="cancel">取消</button>';
+                        if(d.status == 3 && d.stock_in_type === 'purchase'){
+                            html += '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="return">采购退货</button>';
+                        }
+                        if(d.status == 1 || d.status == 2){
+                            html += '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="cancel">取消</button>';
+                        }
                         return html;
                     }}
                 ]]
@@ -130,7 +136,7 @@
                 } else if(obj.event === 'check'){
                     layer.confirm('确定要审核该入库单吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/stockin/' + obj.data.id + '/check/',
+                            url: '/inventory/api/stockin/' + obj.data.id + '/check/',
                             type: 'POST',
                             success: function(res){
                                 if(res.code === 0){
@@ -145,7 +151,7 @@
                 } else if(obj.event === 'stock'){
                     layer.confirm('确定要执行入库吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/stockin/' + obj.data.id + '/stock/',
+                            url: '/inventory/api/stockin/' + obj.data.id + '/stock/',
                             type: 'POST',
                             success: function(res){
                                 if(res.code === 0){
@@ -158,7 +164,27 @@
                         });
                     });
                 } else if(obj.event === 'cancel'){
-                    layer.msg('取消功能开发中');
+                    layer.confirm('取消后不可恢复，确定继续吗？', function(index){
+                        $.post('/inventory/api/stockin/' + obj.data.id + '/cancel/', function(res){
+                            layer.msg(res.msg);
+                            if(res.code === 0){ table.reload('stockInTable'); }
+                        });
+                        layer.close(index);
+                    });
+                } else if(obj.event === 'return'){
+                    $.get('/inventory/api/stockin/' + obj.data.id + '/', function(res){
+                        if(res.code !== 0){ layer.msg(res.msg); return; }
+                        var fields = '';
+                        res.data.items.forEach(function(item){
+                            fields += '<div class="layui-form-item"><label class="layui-form-label">' + item.item_name + ' [' + item.batch_number + ']</label><div class="layui-input-inline"><input type="number" min="0" step="0.0001" class="layui-input return-quantity" data-id="' + item.id + '" placeholder="退货数量"></div></div>';
+                        });
+                        layer.open({type: 1, title: '采购退货', area: ['560px', 'auto'], content: '<div class="layui-form" style="padding:20px">' + fields + '<div class="layui-form-item"><label class="layui-form-label">备注</label><div class="layui-input-block"><input id="returnRemark" class="layui-input"></div></div></div>', btn: ['生成退货出库单', '取消'], yes: function(index){
+                            var items = [];
+                            $('.return-quantity').each(function(){ if(parseFloat(this.value) > 0){ items.push({stock_in_item_id: $(this).data('id'), quantity: this.value}); } });
+                            if(!items.length){ layer.msg('请填写退货数量'); return; }
+                            $.ajax({url: '/inventory/api/purchase/return/', type: 'POST', contentType: 'application/json', data: JSON.stringify({stock_in_id: obj.data.id, items: items, remark: $('#returnRemark').val()}), success: function(result){ layer.msg(result.msg); if(result.code === 0){ layer.close(index); table.reload('stockInTable'); } }});
+                        }});
+                    });
                 }
             });
         });

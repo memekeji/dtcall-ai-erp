@@ -11,6 +11,8 @@ from ..models import Admin
 from apps.department.models import Department
 from ..models.permission import DepartmentGroup
 from ..forms import EmployeeForm
+from apps.user.utils.date_utils import format_legacy_date
+from apps.user.utils.date_utils import current_timestamp
 import logging
 import datetime
 
@@ -113,7 +115,7 @@ class AdminListAPIView(LoginRequiredMixin, View):
                 'position_name': item.position_name,
                 'type': item.type,
                 'status': item.status,
-                'entry_time': datetime.datetime.fromtimestamp(item.entry_time).strftime('%Y-%m-%d') if item.entry_time else '',
+                'entry_time': format_legacy_date(item.entry_time),
                 'role_names': role_names_str
             })
         
@@ -431,6 +433,7 @@ def login_view(request):
         
         # 构造缓存键
         login_attempts_key = f'login_attempts:{client_ip}:{username}'
+        ip_attempts_key = f'login_ip_attempts:{client_ip}'
         login_lock_key = f'login_lock:{client_ip}:{username}'
         
         # 检查账户是否被锁定
@@ -458,6 +461,9 @@ def login_view(request):
                 # 使用Django认证系统登录，确保安全会话管理
                 from django.contrib.auth import login
                 login(request, user)
+                user.last_login_time = current_timestamp()
+                user.login_num = (user.login_num or 0) + 1
+                user.save(update_fields=['last_login_time', 'login_num'])
                 
                 # 同时设置自定义会话（保持兼容性）
                 request.session['admin_id'] = user.id
@@ -634,6 +640,9 @@ def login_submit(request):
             
             # 使用 Django 认证系统登录；login() 内部会负责安全地轮换会话。
             login(request, user)
+            user.last_login_time = current_timestamp()
+            user.login_num = (user.login_num or 0) + 1
+            user.save(update_fields=['last_login_time', 'login_num'])
             
             # 继承用户所属部门的默认角色
             _inherit_user_department_roles(user)

@@ -80,6 +80,7 @@
                 <label class="layui-form-label">{{ form.code.label }}</label>
                 <div class="layui-input-block">
                     {{ form.code }}
+                    <div class="layui-form-mid layui-word-aux">自动生成，可修改</div>
                     {% if form.code.errors %}
                     <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
                         {% for error in form.code.errors %}
@@ -91,12 +92,12 @@
             </div>
             
             <div class="layui-form-item">
-                <label class="layui-form-label">{{ form.cate.label }}</label>
+                <label class="layui-form-label">{{ form.category.label }}</label>
                 <div class="layui-input-block">
-                    {{ form.cate }}
-                    {% if form.cate.errors %}
+                    {{ form.category }}
+                    {% if form.category.errors %}
                     <div class="layui-form-mid layui-word-aux" style="color: #FF5722;">
-                        {% for error in form.cate.errors %}
+                        {% for error in form.category.errors %}
                         {{ error }}
                         {% endfor %}
                     </div>
@@ -185,14 +186,18 @@ layui.use(['form', 'layer'], function(){
     });
     
     // 表单提交
-    form.on('submit', function(data){
+    $('form.layui-form').on('submit', function(event){
+        event.preventDefault();
+        var formData = new FormData(this);
         $.ajax({
             url: '{{ request.path }}',
             type: 'POST',
-            data: data.field,
+            data: formData,
             dataType: 'json',
+            processData: false,
+            contentType: false,
             headers: {
-                'X-CSRFToken': $('input[name=csrfmiddlewaretoken]').val(),
+                'X-CSRFToken': formData.get('csrfmiddlewaretoken'),
                 'X-Requested-With': 'XMLHttpRequest'
             },
             success: function(res){

@@ -9,6 +9,11 @@ on:
 jobs:
   test-and-audit:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_ENGINE: sqlite
+      DATABASE_NAME: ci.sqlite3
+      CSRF_TRUSTED_ORIGINS: http://localhost
+      DJANGO_SECRET_KEY: test-only-django-secret-key
     steps:
     - uses: actions/checkout@v3
     
@@ -21,28 +26,100 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
-        pip install pytest pytest-django coverage flake8
+    - name: Validate Docker Compose configuration
+      env:
+        POSTGRES_PASSWORD: ci-postgres-password
+        REDIS_PASSWORD: ci-redis-password
+        DJANGO_SECRET_KEY: test-only-django-secret-key
+      run: docker compose config --quiet
+
+    - name: Validate ONLYOFFICE Docker Compose override
+      env:
+        POSTGRES_PASSWORD: ci-postgres-password
+        REDIS_PASSWORD: ci-redis-password
+        DJANGO_SECRET_KEY: test-only-django-secret-key
+        ONLYOFFICE_JWT_SECRET: ci-onlyoffice-jwt-secret
+      run: docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml config --quiet
+
+    - name: Validate entrypoint command forwarding on Linux
+      run: |
+        chmod +x docker-entrypoint.sh
+        python - <<'PY'
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            ['./docker-entrypoint.sh', sys.executable, '-c', 'raise SystemExit(23)'],
+            check=False,
+        )
+        if result.returncode != 23:
+            raise SystemExit(f'entrypoint returned {result.returncode}, expected 23')
+        PY
+
+    - name: Run Docker smoke checks
+      env:
+        DJANGO_SECRET_KEY: ci-docker-smoke-secret
+        POSTGRES_PASSWORD: ci-postgres-password
+        REDIS_PASSWORD: ci-redis-password
+      run: bash scripts/ci/docker_smoke.sh
         
     - name: AI Code Quality Audit
       run: |
         flake8 apps/ --count --select=E9,F63,F7,F82 --show-source --statistics
         
-    - name: Run Tests with 90% Coverage
+    - name: Validate Django configuration
       run: |
-        # 自动产生单元测试、接口契约测试、视觉回归测试
-        # 要求分支覆盖率达 90%，API 100% 通过 Swagger 校验
-        pytest apps/ai_orchestrator/tests/ -v
-        # coverage run --source='apps' manage.py test
-        # coverage report --fail-under=90
+        python manage.py check
+        python manage.py makemigrations --check --dry-run
+
+    - name: Run DTCall Django tests
+      run: python manage.py test dtcall.tests -v 2
+
+    - name: Run full Django test suite
+      run: python manage.py test -v 2
         
-    - name: Swagger API Validation
+  crm-postgresql-model-tests:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_ENGINE: postgresql
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 5432
+      DATABASE_NAME: dtcall_crm_ci
+      DATABASE_USER: crm_ci
+      DATABASE_PASSWORD: crm-ci-password
+      CSRF_TRUSTED_ORIGINS: http://localhost
+      DJANGO_SECRET_KEY: crm-postgresql-ci-secret
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_DB: dtcall_crm_ci
+          POSTGRES_USER: crm_ci
+          POSTGRES_PASSWORD: crm-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crm_ci -d dtcall_crm_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+    - uses: actions/checkout@v3
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    - name: Install dependencies
       run: |
-        # 假设存在 swagger 校验脚本
-        echo "Validating APIs against Swagger definitions..."
-        # python scripts/validate_swagger.py
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+    - name: Run CRM model, lead, and opportunity tests on PostgreSQL
+      run: |
+        python manage.py test apps.crm.tests.test_models -v 2
+        python manage.py test apps.customer.tests_crm_leads apps.customer.tests_crm_opportunities apps.customer.tests_crm_automation -v 2
 
   deploy-with-ai-sidecar:
-    needs: test-and-audit
+    needs: [test-and-audit, crm-postgresql-model-tests]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:

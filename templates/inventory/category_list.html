@@ -22,7 +22,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -32,7 +33,7 @@
             
             table.render({
                 elem: '#categoryTable',
-                url: '/api/inventory/category/',
+                url: '/inventory/api/category/',
                 page: true,
                 treeColIndex: 1,
                 treeSpid: null,
@@ -60,7 +61,7 @@
                 } else if(obj.event === 'delete'){
                     layer.confirm('确定要删除该类别吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/category/' + obj.data.id + '/',
+                            url: '/inventory/api/category/' + obj.data.id + '/',
                             type: 'DELETE',
                             success: function(res){
                                 if(res.code === 0){

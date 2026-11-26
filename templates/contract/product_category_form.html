@@ -156,14 +156,18 @@
                 }
             });
             
-            form.on('submit', function(data){
+            $('form.layui-form').on('submit', function(event){
+                event.preventDefault();
+                var formData = new FormData(this);
                 $.ajax({
                     url: '{{ request.path }}',
                     type: 'POST',
-                    data: data.field,
+                    data: formData,
                     dataType: 'json',
+                    processData: false,
+                    contentType: false,
                     headers: {
-                        'X-CSRFToken': $('input[name=csrfmiddlewaretoken]').val(),
+                        'X-CSRFToken': formData.get('csrfmiddlewaretoken'),
                         'X-Requested-With': 'XMLHttpRequest'
                     },
                     success: function(res) {

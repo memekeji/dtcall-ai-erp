@@ -9,9 +9,11 @@
         .employee-selector-container {
             display: flex;
             height: 400px;
+            padding: 8px;
             border: 1px solid #e6e6e6;
             border-radius: 4px;
             overflow: hidden;
+            box-sizing: border-box;
         }
         
         .department-tree-section {
@@ -41,6 +43,15 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+        }
+
+        .selected-count {
+            display: inline-block;
+            min-width: 16px;
+            padding: 0 6px;
+            border-radius: 10px;
+            background: #0b5cad !important;
+            color: #fff !important;
         }
         
         .employee-list-content {
@@ -127,7 +138,7 @@
         <div class="employee-list-section">
             <div class="employee-list-title">
                 <span>参与人员</span>
-                <span id="selectedCount" class="layui-badge layui-bg-blue">0</span>
+                <span id="selectedCount" class="layui-badge selected-count">0</span>
             </div>
             <div class="employee-list-content" id="employeeList">
                 <!-- 员工列表将通过JavaScript动态生成 -->
@@ -149,7 +160,13 @@
             var departmentTreeData = [];
             
             // 已选择的员工ID集合
-            var selectedEmployeeIds = new Set();
+            var selectedEmployeeIds = new Set([
+                {% for selected_user in selected_users %}{{ selected_user.id }}{% if not forloop.last %},{% endif %}{% endfor %}
+            ]);
+
+            function escapeHtml(value) {
+                return $('<div>').text(value == null ? '' : String(value)).html();
+            }
             
             // 初始化部门树
             function initDepartmentTree() {
@@ -224,12 +241,12 @@
                     employees.forEach(function(employee) {
                         var isChecked = selectedEmployeeIds.has(employee.id);
                         html += '<div class="employee-item">';
-                        html += '<input type="checkbox" name="employee" value="' + employee.id + '" ';
+                        html += '<input type="checkbox" name="employee" value="' + Number(employee.id) + '" ';
                         html += isChecked ? 'checked' : '';
                         html += ' lay-skin="primary" title="" lay-filter="employeeCheckbox">';
                         html += '<div class="employee-info">';
-                        html += '<span class="employee-name">' + employee.name + '</span>';
-                        html += '<span class="employee-detail">' + employee.username + ' | ' + (employee.position_name || '无职位') + '</span>';
+                        html += '<span class="employee-name">' + escapeHtml(employee.name) + '</span>';
+                        html += '<span class="employee-detail">' + escapeHtml(employee.username) + ' | ' + escapeHtml(employee.position_name || '无职位') + '</span>';
                         html += '</div>';
                         html += '</div>';
                     });

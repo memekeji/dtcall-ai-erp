@@ -26,7 +26,9 @@ class DatabaseSetupMiddleware:
         if self._is_exempt(path):
             return self.get_response(request)
 
-        state = get_database_state()
+        # 完整结构校验只在初始化与修复流程中执行；正常请求只确认数据库
+        # 连通且管理员表已存在，避免逐表读取字段定义阻塞业务页面。
+        state = get_database_state(verify_schema=False)
         if state.needs_setup or not has_initial_admin():
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return JsonResponse({

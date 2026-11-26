@@ -20,6 +20,7 @@ class TianyanchaSpider:
     TOKEN_CONFIG_KEY = 'spider_tianyancha_auth_token'
     PROXY_ENABLED_CONFIG_KEY = 'spider_proxy_enabled'
     PROXY_URL_CONFIG_KEY = 'spider_proxy_url'
+    ACCESS_RESTRICTED_STATUS_CODES = {401, 403, 419, 429}
     def __init__(self):
         self.base_url = 'https://www.tianyancha.com/search'
         self.headers = {
@@ -31,8 +32,9 @@ class TianyanchaSpider:
         }
         self.session = requests.Session()
         self.session.headers.update(self.headers)
-        self._load_auth_config()
-        self._load_proxy_config()
+        auth_configured = self._load_auth_config()
+        proxy_configured = self._load_proxy_config()
+        self.access_configured = auth_configured or proxy_configured
 
     def _load_auth_config(self):
         try:
@@ -52,6 +54,7 @@ class TianyanchaSpider:
         token = config_map.get(self.TOKEN_CONFIG_KEY)
         if token:
             self.session.headers['Authorization'] = token
+        return bool(cookie or token)
 
     def _load_proxy_config(self):
         try:
@@ -70,17 +73,18 @@ class TianyanchaSpider:
             proxy_url = ''
 
         if str(enabled).lower() not in ['true', '1', 'yes', 'on']:
-            return
+            return False
         if not proxy_url:
-            return
+            return False
         proxy_url = proxy_url.strip()
         if not proxy_url:
-            return
+            return False
         self.session.proxies.update({
             'http': proxy_url,
             'https': proxy_url,
         })
         logger.info('天眼查爬虫已启用代理: %s', proxy_url)
+        return True
 
     def search_companies(self, keyword, page=1, region='', industry=''):
         """搜索企业并返回结果列表"""
@@ -91,6 +95,7 @@ class TianyanchaSpider:
         try:
             response = self.session.get(
                 self.base_url, params=params, timeout=10)
+            self._raise_access_error_for_status(response)
             response.raise_for_status()
             self._ensure_accessible_response(response)
             companies = self.parse_search_results(response.text)
@@ -157,6 +162,7 @@ class TianyanchaSpider:
         """获取企业详情页信息"""
         try:
             response = self.session.get(url, timeout=10)
+            self._raise_access_error_for_status(response)
             response.raise_for_status()
             self._ensure_accessible_response(response)
             soup = BeautifulSoup(response.text, 'html.parser')
@@ -187,6 +193,21 @@ class TianyanchaSpider:
             raise PublicDataAccessError(
                 '公开数据源要求登录或限制访问，请在系统配置中维护 spider_tianyancha_cookie 或 spider_tianyancha_auth_token 后重试'
             )
+
+    def _raise_access_error_for_status(self, response):
+        if response.status_code not in self.ACCESS_RESTRICTED_STATUS_CODES:
+            return
+        request_url = response.request.url if response.request else ''
+        logger.warning(
+            '公开数据源访问受限: url=%s final_url=%s status=%s',
+            request_url,
+            response.url,
+            response.status_code,
+        )
+        raise PublicDataAccessError(
+            f'公开数据源返回 {response.status_code}，疑似登录失效、验证拦截或访问频率受限，'
+            '请在系统配置中维护 spider_tianyancha_cookie、spider_tianyancha_auth_token 或代理后重试'
+        )
 
     def _is_blocked_page(self, html, final_url=''):
         final_url = final_url or ''

@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
     <title>发票管理</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
     <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
@@ -82,12 +83,6 @@
 
 <script src="{% static 'js/jquery.min.js' %}"></script>
 <script src="{% static 'layui/layui.js' %}"></script>
-<script type="text/html" id="invoiceToolBar">
-    <a class="layui-btn layui-btn-xs" lay-event="view">查看</a>
-    <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
-    <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="income">回款</a>
-    <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
-</script>
 <script>
     layui.use(["table", "layer", "form"], function () {
         const table = layui.table;
@@ -162,7 +157,17 @@
                     { field: "open_status_display", title: "开票状态", width: 110, align: "center", templet: d => tag(d.open_status_display, Number(d.open_status) === 1 ? "green" : (Number(d.open_status) === 2 ? "red" : "orange")) },
                     { field: "enter_status_display", title: "回款状态", width: 110, align: "center", templet: d => tag(d.enter_status_display, Number(d.enter_status) === 2 ? "green" : (Number(d.enter_status) === 1 ? "blue" : "slate")) },
                     { field: "create_time", title: "创建时间", width: 160, align: "center" },
-                    { title: "操作", width: 230, toolbar: "#invoiceToolBar", fixed: "right" }
+                    { title: "操作", width: 300, templet: function (d) {
+                        var html = '<a class="layui-btn layui-btn-xs" lay-event="view">查看</a>'
+                            + '<a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>'
+                            + '<a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="income">回款</a>';
+                        if (Number(d.open_status) === 0) {
+                            html += '<a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="issue">开票</a>';
+                        } else if (Number(d.open_status) === 1) {
+                            html += '<a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="void">作废</a>';
+                        }
+                        return html + '<a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>';
+                    }, fixed: "right" }
                 ]],
                 page: resetPage ? { curr: 1 } : true,
                 done: function (res) {
@@ -202,12 +207,39 @@
                 openDrawer("/invoice/edit/" + data.id + "/", "编辑发票", () => reloadTable());
             } else if (obj.event === "income") {
                 openDrawer("/income/add/?invoice_id=" + data.id, "登记回款", () => reloadTable());
+            } else if (obj.event === "issue" || obj.event === "void") {
+                var actionLabel = obj.event === "issue" ? "开票" : "作废";
+                var confirmText = obj.event === "issue"
+                    ? "确认将该发票标记为已开票吗？"
+                    : "作废后不可恢复，确认作废该发票吗？";
+                layer.confirm(confirmText, { title: actionLabel + "确认" }, function (index) {
+                    $.ajax({
+                        url: financeBase + "/invoice/status/",
+                        type: "POST",
+                        contentType: "application/json",
+                        headers: { "X-CSRFToken": $("meta[name='csrf-token']").attr("content") },
+                        data: JSON.stringify({ id: data.id, action: obj.event }),
+                        success: function (res) {
+                            if (res.code === 0) {
+                                layer.msg(res.msg || actionLabel + "成功", { icon: 1 });
+                                reloadTable();
+                            } else {
+                                layer.msg(res.msg || actionLabel + "失败", { icon: 2 });
+                            }
+                        },
+                        error: function () {
+                            layer.msg(actionLabel + "请求失败，请稍后重试", { icon: 2 });
+                        }
+                    });
+                    layer.close(index);
+                });
             } else if (obj.event === "delete") {
                 layer.confirm("确定删除这条发票记录吗？", function (index) {
                     $.ajax({
                         url: financeBase + "/invoice/del/",
                         type: "POST",
                         contentType: "application/json",
+                        headers: { "X-CSRFToken": $("meta[name='csrf-token']").attr("content") },
                         data: JSON.stringify({ id: data.id }),
                         success: function (res) {
                             if (res.code === 0) {

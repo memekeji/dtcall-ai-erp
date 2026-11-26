@@ -45,7 +45,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -59,7 +60,7 @@
             
             table.render({
                 elem: '#transactionTable',
-                url: '/api/inventory/transaction/',
+                url: '/inventory/api/transaction/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},

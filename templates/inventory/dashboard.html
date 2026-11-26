@@ -123,6 +123,7 @@
                         <a href="/inventory/sales/add/" class="quick-menu-item">销售订单</a>
                         <a href="/inventory/inventory/" class="quick-menu-item blue">库存查询</a>
                         <a href="/inventory/report/summary/" class="quick-menu-item orange">库存报表</a>
+                        <a href="/inventory/logistics-charges/" class="quick-menu-item purple">物流费用账单</a>
                     </div>
                 </div>
             </div>
@@ -174,7 +175,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['layer', 'form'], function(){
@@ -185,7 +187,7 @@
             
             function loadDashboardData() {
                 $.ajax({
-                    url: '/api/inventory/',
+                    url: '/inventory/api/inventory/',
                     type: 'GET',
                     data: {},
                     success: function(res){
@@ -204,7 +206,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/alert/',
+                    url: '/inventory/api/alert/',
                     type: 'GET',
                     data: {status: 1},
                     success: function(res){
@@ -226,7 +228,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/stockin/',
+                    url: '/inventory/api/stockin/',
                     type: 'GET',
                     data: {limit: 5},
                     success: function(res){
@@ -246,7 +248,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/stockout/',
+                    url: '/inventory/api/stockout/',
                     type: 'GET',
                     data: {limit: 5},
                     success: function(res){

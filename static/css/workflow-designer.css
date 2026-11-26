@@ -198,6 +198,13 @@
     transition: all var(--transition-fast);
 }
 
+.canvas-fit-btn {
+    width: auto;
+    min-width: 44px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
 .canvas-btn:hover:not(:disabled) {
     border-color: var(--primary-color);
     color: var(--primary-color);
@@ -431,17 +438,25 @@
     top: 50%;
     transform: translateY(-50%);
     display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
     z-index: 5;
+    width: 12px;
+    height: 12px;
 }
 
 .in-port {
-    left: -8px;
+    left: 0;
 }
 
 .out-port {
-    right: -8px;
+    right: 0;
+}
+
+.in-ports {
+    left: -7px;
+}
+
+.out-ports {
+    right: -7px;
 }
 
 .port {
@@ -714,6 +729,10 @@
 /* ===== Panning Cursor ===== */
 .designer-canvas.panning {
     cursor: grabbing !important;
+}
+
+.designer-canvas.space-pan-ready .canvas-container {
+    cursor: grab;
 }
 
 .canvas-container {

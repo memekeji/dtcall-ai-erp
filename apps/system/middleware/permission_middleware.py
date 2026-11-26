@@ -5,6 +5,8 @@
 from django.http import HttpResponseForbidden, HttpResponseRedirect, JsonResponse, HttpResponse
 from django.urls import resolve
 from django.contrib.auth import logout
+from django.core.cache import cache
+from apps.user.models.menu import MENU_CACHE_VERSION_KEY
 import logging
 
 logger = logging.getLogger('django')
@@ -70,6 +72,7 @@ class PermissionMiddleware:
         skip_urls = [
             '/user/login/', '/user/logout/', '/user/login-submit/',
             '/static/', '/media/', '/favicon.ico', '/captcha/',
+            '/system/version/health/',
             '/admin/', '/home/main/', '/home/dashboard/',
             '/home/quick-menus/', '/home/menu-usage/',
             '/get-new-captcha/', '/api/common/', '/setup/database/',
@@ -106,6 +109,9 @@ class PermissionMiddleware:
 
             permission_required = getattr(
                 view_func, 'permission_required', None)
+            if permission_required is None:
+                permission_required = getattr(
+                    getattr(view_func, 'view_class', None), 'permission_required', None)
 
             if permission_required:
                 if isinstance(permission_required, str):
@@ -116,9 +122,15 @@ class PermissionMiddleware:
 
             perm_codename = get_permission_from_src(path)
             if perm_codename:
+                if isinstance(perm_codename, (list, tuple, set)):
+                    return any(
+                        self._check_permission(request, permission)
+                        for permission in perm_codename
+                    )
                 return self._check_permission(request, perm_codename)
 
-            cache_key = f'menu_path_{path}'
+            menu_cache_version = cache.get(MENU_CACHE_VERSION_KEY, 1)
+            cache_key = f'menu_path_v{menu_cache_version}_{path}'
             menu = None
 
             try:
@@ -141,7 +153,9 @@ class PermissionMiddleware:
             return request.user.has_module_perms(app_label)
         except Exception as e:
             logger.error(f"权限检查失败: {e}")
-            return True
+            # Permission checks fail closed: an unresolved route or broken
+            # permission lookup must never become an implicit allow.
+            return False
 
     def _check_permission(self, request, permission_required):
         if not permission_required:

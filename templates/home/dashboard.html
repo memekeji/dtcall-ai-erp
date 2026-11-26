@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="{% static 'css/tailwind-runtime-replacement.css' %}">
     <link rel="stylesheet" href="{% static 'css/font-awesome.min.css' %}">
     <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/bi-dashboard.css' %}">
     <script src="{% static 'js/simple-chart.js' %}"></script>
     <style>
             html, body {
@@ -58,6 +59,95 @@
                 margin-left: 0 !important;
                 margin-right: 0 !important;
                 white-space: nowrap;
+                overflow-x: auto;
+                scrollbar-width: thin;
+            }
+            .dashboard-tab {
+                flex: 0 0 auto;
+                padding: 8px 4px;
+                border-bottom: 2px solid transparent;
+                color: #475569;
+                font-weight: 500;
+                transition: color 0.2s ease, border-color 0.2s ease;
+            }
+            .dashboard-tab:hover,
+            .dashboard-tab.is-active {
+                color: #1677ff;
+                border-bottom-color: #1677ff;
+            }
+            .dashboard-tab.is-active {
+                font-weight: 600;
+            }
+            body[data-bi-shell] .dashboard-content {
+                color: var(--bi-text);
+                background: transparent;
+            }
+            body[data-bi-shell] .dashboard-heading {
+                padding: 18px;
+                border: 1px solid var(--bi-border);
+                border-radius: 20px;
+                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(243, 248, 255, 0.96));
+                box-shadow: 0 18px 38px rgba(148, 163, 184, 0.16);
+            }
+            body[data-bi-shell] .dashboard-title-copy h2,
+            body[data-bi-shell] .dashboard-section-title h3,
+            body[data-bi-shell] .card-gradient h3 {
+                color: var(--bi-text) !important;
+            }
+            body[data-bi-shell] .dashboard-title-copy p,
+            body[data-bi-shell] .dashboard-meta,
+            body[data-bi-shell] .dashboard-section-title span {
+                color: var(--bi-muted) !important;
+            }
+            body[data-bi-shell] .dashboard-nav {
+                padding: 4px;
+                border: 1px solid var(--bi-border);
+                border-radius: 999px;
+                background: rgba(247, 250, 255, 0.98);
+            }
+            body[data-bi-shell] .dashboard-tab {
+                padding: 8px 12px;
+                border-bottom: 0;
+                color: var(--bi-muted);
+                border-radius: 999px;
+            }
+            body[data-bi-shell] .dashboard-tab:hover,
+            body[data-bi-shell] .dashboard-tab.is-active {
+                color: #ffffff;
+                border-bottom-color: transparent;
+                background: linear-gradient(135deg, #20a6b9, #337cf4);
+                box-shadow: 0 10px 18px rgba(59, 130, 246, 0.18);
+            }
+            .dashboard-panel[hidden] {
+                display: none !important;
+            }
+            .dashboard-frame-shell {
+                position: relative;
+                width: 100%;
+                min-height: 640px;
+                background: #f8fafc;
+            }
+            .dashboard-frame {
+                display: block;
+                width: 100%;
+                min-height: 640px;
+                border: 0;
+                background: #f8fafc;
+            }
+            .dashboard-frame-loading {
+                position: absolute;
+                inset: 0;
+                z-index: 1;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 10px;
+                min-height: 320px;
+                color: #64748b;
+                background: #f8fafc;
+            }
+            .dashboard-frame-shell.is-loaded .dashboard-frame-loading {
+                display: none;
             }
             .dashboard-actions {
                 margin-top: 0 !important;
@@ -84,6 +174,42 @@
                 box-shadow: 0 10px 26px rgba(37, 99, 235, 0.07);
                 overflow: hidden;
                 transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+            }
+            body[data-bi-shell] .system-stat-card,
+            body[data-bi-shell] .card-gradient {
+                border-color: var(--bi-border);
+                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(244, 248, 255, 0.96));
+                box-shadow: 0 14px 34px rgba(148, 163, 184, 0.14);
+            }
+            body[data-bi-shell] .system-stat-label,
+            body[data-bi-shell] .system-stat-note,
+            body[data-bi-shell] .text-gray-500,
+            body[data-bi-shell] .text-gray-400 {
+                color: var(--bi-muted) !important;
+            }
+            body[data-bi-shell] .system-stat-value,
+            body[data-bi-shell] .text-gray-800,
+            body[data-bi-shell] table {
+                color: var(--bi-text) !important;
+            }
+            body[data-bi-shell] table thead,
+            body[data-bi-shell] table tbody,
+            body[data-bi-shell] table tr {
+                border-color: var(--bi-border) !important;
+                background: transparent !important;
+            }
+            body[data-bi-shell] .bg-gray-800,
+            body[data-bi-shell] .bg-gray-800\/50,
+            body[data-bi-shell] .hover\:bg-gray-800\/30:hover {
+                background: rgba(238, 244, 251, 0.92) !important;
+            }
+            body[data-bi-shell] .border-gray-800,
+            body[data-bi-shell] .border-gray-800\/50 {
+                border-color: rgba(148, 163, 184, 0.18) !important;
+            }
+            body[data-bi-shell] .hover\:text-white:hover,
+            body[data-bi-shell] .text-gray-400.hover\:text-white:hover {
+                color: var(--bi-text) !important;
             }
             .system-stat-card:hover {
                 transform: translateY(-2px);
@@ -203,6 +329,34 @@
                 background: rgba(22, 119, 255, 0.12);
                 border-color: rgba(22, 119, 255, 0.5);
             }
+            .dashboard-segment {
+                border: 1px solid rgba(191, 219, 254, 0.9);
+                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 255, 0.98));
+                color: #5f7085;
+            }
+            .dashboard-segment.is-active {
+                border-color: rgba(59, 130, 246, 0.18);
+                background: rgba(59, 130, 246, 0.12);
+                color: #2563eb;
+            }
+            .dashboard-panel-menu {
+                color: #7b8ba1;
+            }
+            .dashboard-panel-menu:hover {
+                color: #0f172a;
+            }
+            .dashboard-footer {
+                border-top: 1px solid rgba(148, 163, 184, 0.18);
+                background: rgba(249, 251, 255, 0.88);
+                backdrop-filter: blur(12px);
+            }
+            .dashboard-footer a,
+            .dashboard-footer div {
+                color: #64748b !important;
+            }
+            .dashboard-footer a:hover {
+                color: #2563eb !important;
+            }
             @media (max-width: 980px) {
                 .dashboard-heading {
                     grid-template-columns: 1fr;
@@ -250,7 +404,7 @@
     </style>
 </head>
 
-<body class="bg-gray-50 font-inter text-gray-800 min-h-screen bg-grid">
+<body class="bg-gray-50 font-inter text-gray-800 min-h-screen bg-grid" data-bi-shell>
     <!-- 主内容区 -->
     <main class="dashboard-content">
         <!-- 页面标题 -->
@@ -270,14 +424,19 @@
                     </span>
                 </div>
             </div>
-            <div class="dashboard-nav hidden md:flex items-center space-x-6 mx-6">
-                <a href="/dashboard/" class="text-primary border-b-2 border-primary px-1 py-2 font-medium">数据大屏</a>
-                <a href="/dashboard/finance/"
-                    class="text-gray-600 hover:text-primary transition-colors px-1 py-2">财务大屏</a>
-                <a href="/dashboard/business/"
-                    class="text-gray-600 hover:text-primary transition-colors px-1 py-2">经营大屏</a>
-                <a href="/dashboard/production/"
-                    class="text-gray-600 hover:text-primary transition-colors px-1 py-2">生产大屏</a>
+            <div class="dashboard-nav flex items-center space-x-6 mx-6" role="tablist" aria-label="大屏视图">
+                <a href="{% url 'home:dashboard' %}" class="dashboard-tab is-active"
+                    role="tab" aria-selected="true" aria-controls="dashboard-overview-panel"
+                    data-dashboard-target="overview">数据大屏</a>
+                <a href="{% url 'home:finance_dashboard' %}" class="dashboard-tab"
+                    role="tab" aria-selected="false" aria-controls="dashboard-finance-panel"
+                    data-dashboard-target="finance">财务大屏</a>
+                <a href="{% url 'home:business_dashboard' %}" class="dashboard-tab"
+                    role="tab" aria-selected="false" aria-controls="dashboard-business-panel"
+                    data-dashboard-target="business">经营大屏</a>
+                <a href="{% url 'home:production_dashboard' %}" class="dashboard-tab"
+                    role="tab" aria-selected="false" aria-controls="dashboard-production-panel"
+                    data-dashboard-target="production">生产大屏</a>
             </div>
             <div class="dashboard-actions mt-4 md:mt-0 flex space-x-3">
                 <div class="relative">
@@ -300,6 +459,9 @@
                 </button>
             </div>
         </div>
+        {% include 'home/_bi_filter.html' with dashboard_shell=True %}
+        <section id="dashboard-overview-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="overview">
         <!-- 系统使用情况统计 -->
         <div class="mb-8">
             <div class="dashboard-section-title flex items-center justify-between mb-4">
@@ -364,11 +526,11 @@
                 <div class="flex justify-between items-center mb-6">
                     <h3 class="font-semibold text-lg">销售业绩趋势</h3>
                     <div class="flex space-x-2">
-                        <button class="px-3 py-1 text-xs bg-primary/20 text-primary rounded-full">月度</button>
+                        <button class="dashboard-segment is-active px-3 py-1 text-xs rounded-full">月度</button>
                         <button
-                            class="px-3 py-1 text-xs bg-gray-800 text-gray-400 hover:text-white rounded-full transition-colors">季度</button>
+                            class="dashboard-segment px-3 py-1 text-xs rounded-full transition-colors">季度</button>
                         <button
-                            class="px-3 py-1 text-xs bg-gray-800 text-gray-400 hover:text-white rounded-full transition-colors">年度</button>
+                            class="dashboard-segment px-3 py-1 text-xs rounded-full transition-colors">年度</button>
                     </div>
                 </div>
                 <div class="h-[300px]">
@@ -380,7 +542,7 @@
             <div class="card-gradient rounded-xl p-6 shadow-card">
                 <div class="flex justify-between items-center mb-6">
                     <h3 class="font-semibold text-lg">客户来源分布</h3>
-                    <button class="text-gray-400 hover:text-white">
+                    <button class="dashboard-panel-menu">
                         <i class="fa fa-ellipsis-v"></i>
                     </button>
                 </div>
@@ -471,10 +633,47 @@
                 </div>
             </div>
         </div>
+        </section>
+
+        <section id="dashboard-finance-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="finance" hidden>
+            <div class="dashboard-frame-shell">
+                <div class="dashboard-frame-loading" role="status">
+                    <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    <span>正在加载财务大屏</span>
+                </div>
+                <iframe class="dashboard-frame" title="财务大屏" scrolling="no"
+                    data-src="{% url 'home:finance_dashboard' %}?embedded=1"></iframe>
+            </div>
+        </section>
+
+        <section id="dashboard-business-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="business" hidden>
+            <div class="dashboard-frame-shell">
+                <div class="dashboard-frame-loading" role="status">
+                    <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    <span>正在加载经营大屏</span>
+                </div>
+                <iframe class="dashboard-frame" title="经营大屏" scrolling="no"
+                    data-src="{% url 'home:business_dashboard' %}?embedded=1"></iframe>
+            </div>
+        </section>
+
+        <section id="dashboard-production-panel" class="dashboard-panel" role="tabpanel"
+            data-dashboard-panel="production" hidden>
+            <div class="dashboard-frame-shell">
+                <div class="dashboard-frame-loading" role="status">
+                    <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    <span>正在加载生产大屏</span>
+                </div>
+                <iframe class="dashboard-frame" title="生产大屏" scrolling="no"
+                    data-src="{% url 'home:production_dashboard' %}?embedded=1"></iframe>
+            </div>
+        </section>
     </main>
 
     <!-- 页脚 -->
-    <footer class="dashboard-footer bg-gray-800/50 backdrop-blur-md border-t border-gray-800 mt-12 py-6">
+    <footer class="dashboard-footer mt-12 py-6">
         <div class="dashboard-shell">
             <div class="flex flex-col md:flex-row justify-between items-center">
                 <div class="text-gray-400 text-sm">
@@ -488,6 +687,147 @@
             </div>
         </div>
     </footer>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const tabs = Array.from(document.querySelectorAll('[data-dashboard-target]'));
+            const panels = Array.from(document.querySelectorAll('[data-dashboard-panel]'));
+            const filterForm = document.querySelector('.dashboard-filter-bar');
+            const screenInput = filterForm ? filterForm.querySelector('[data-dashboard-screen-input]') : null;
+            const dashboardScreenStorageKey = 'dtcall.dashboard.screen';
+
+            function isValidScreen(screen) {
+                return panels.some(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                });
+            }
+
+            function readStoredScreen() {
+                try {
+                    const storedScreen = sessionStorage.getItem(dashboardScreenStorageKey);
+                    return isValidScreen(storedScreen) ? storedScreen : null;
+                } catch (error) {
+                    return null;
+                }
+            }
+
+            function storeScreen(screen) {
+                try {
+                    sessionStorage.setItem(dashboardScreenStorageKey, screen);
+                } catch (error) {
+                    // Storage may be unavailable in restrictive browser modes.
+                }
+            }
+
+            function getCurrentScreen() {
+                const screen = new URLSearchParams(window.location.search).get('screen');
+                if (isValidScreen(screen)) {
+                    storeScreen(screen);
+                    return screen;
+                }
+                return readStoredScreen() || 'overview';
+            }
+
+            function buildDashboardFrameSrc(frame) {
+                const target = new URL(frame.dataset.src, window.location.href);
+                if (filterForm) {
+                    ['start_date', 'end_date', 'department'].forEach(function (name) {
+                        const field = filterForm.elements[name];
+                        if (field && field.value) {
+                            target.searchParams.set(name, field.value);
+                        }
+                    });
+                }
+                return target.pathname + target.search + target.hash;
+            }
+
+            function resizeDashboardFrame(frame) {
+                try {
+                    const documentElement = frame.contentDocument.documentElement;
+                    const body = frame.contentDocument.body;
+                    frame.style.height = Math.max(
+                        documentElement.scrollHeight,
+                        body.scrollHeight,
+                        640
+                    ) + 'px';
+                } catch (error) {
+                    frame.style.height = '900px';
+                }
+            }
+
+            function activateDashboard(screen) {
+                if (!panels.some(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                })) {
+                    screen = 'overview';
+                }
+                storeScreen(screen);
+                tabs.forEach(function (tab) {
+                    const active = tab.dataset.dashboardTarget === screen;
+                    tab.classList.toggle('is-active', active);
+                    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+                });
+                panels.forEach(function (panel) {
+                    panel.hidden = panel.dataset.dashboardPanel !== screen;
+                });
+
+                const activePanel = panels.find(function (panel) {
+                    return panel.dataset.dashboardPanel === screen;
+                });
+                const frame = activePanel ? activePanel.querySelector('iframe[data-src]') : null;
+                if (screenInput) {
+                    screenInput.value = screen;
+                }
+                if (frame) {
+                    const nextSrc = buildDashboardFrameSrc(frame);
+                    if (frame.getAttribute('src') !== nextSrc) {
+                        frame.closest('.dashboard-frame-shell').classList.remove('is-loaded');
+                        frame.setAttribute('src', nextSrc);
+                    } else {
+                        resizeDashboardFrame(frame);
+                    }
+                }
+                const currentUrl = new URL(window.location.href);
+                if (currentUrl.searchParams.get('screen') !== screen) {
+                    currentUrl.searchParams.set('screen', screen);
+                    window.history.replaceState({}, '', currentUrl.pathname + currentUrl.search + currentUrl.hash);
+                }
+            }
+
+            tabs.forEach(function (tab) {
+                tab.addEventListener('click', function (event) {
+                    event.preventDefault();
+                    activateDashboard(tab.dataset.dashboardTarget);
+                });
+            });
+
+            if (filterForm) {
+                filterForm.addEventListener('submit', function () {
+                    const activeTab = tabs.find(function (tab) {
+                        return tab.classList.contains('is-active');
+                    });
+                    if (screenInput && activeTab) {
+                        screenInput.value = activeTab.dataset.dashboardTarget;
+                    }
+                });
+            }
+
+            document.querySelectorAll('.dashboard-frame').forEach(function (frame) {
+                frame.addEventListener('load', function () {
+                    frame.closest('.dashboard-frame-shell').classList.add('is-loaded');
+                    resizeDashboardFrame(frame);
+                    if ('ResizeObserver' in window) {
+                        const observer = new ResizeObserver(function () {
+                            resizeDashboardFrame(frame);
+                        });
+                        observer.observe(frame.contentDocument.documentElement);
+                    }
+                });
+            });
+
+            activateDashboard(getCurrentScreen());
+        });
+    </script>
 
     <!-- JavaScript -->
     <script>
@@ -517,12 +857,11 @@
             pointHoverShadowBlur: 10,
                         },
             {
-                label: '目标',
+                label: '无目标数据',
                 data: {{ sales_trend.target | safe }},
-            borderColor: 'rgba(255, 255, 255, 0.3)',
-            borderWidth: 2,
-            borderDash: [5, 5],
-            tension: 0.4,
+            borderColor: 'rgba(143, 167, 173, 0.3)',
+            borderWidth: 1,
+            hidden: true,
             fill: false,
             pointRadius: 0,
                         }
@@ -535,19 +874,19 @@
                 legend: {
                     position: 'top',
                     labels: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                         usePointStyle: true,
                         boxWidth: 6,
                         padding: 20
                     }
                 },
                 tooltip: {
-                    backgroundColor: 'rgba(17, 24, 39, 0.8)',
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                    borderColor: 'rgba(148, 163, 184, 0.22)',
                     borderWidth: 1,
                     padding: 12,
-                    titleColor: '#fff',
-                    bodyColor: '#E5E7EB',
+                    titleColor: '#0f172a',
+                    bodyColor: '#334155',
                     bodyFont: {
                         size: 13
                     },
@@ -570,17 +909,17 @@
                         drawBorder: false
                     },
                     ticks: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                         padding: 10
                     }
                 },
                 y: {
                     grid: {
-                        color: 'rgba(255, 255, 255, 0.05)',
+                        color: 'rgba(148, 163, 184, 0.18)',
                         drawBorder: false
                     },
                     ticks: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                         padding: 10,
                         callback: function (value) {
                             if (value >= 10000) {
@@ -633,7 +972,7 @@
                 legend: {
                     position: 'bottom',
                         labels: {
-                        color: '#8A8F98',
+                        color: '#64748b',
                             usePointStyle: true,
                                 boxWidth: 6,
                                     padding: 15,
@@ -657,10 +996,12 @@
                     }
                 },
                 tooltip: {
-                    backgroundColor: 'rgba(17, 24, 39, 0.8)',
-                        borderColor: 'rgba(255, 255, 255, 0.1)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                        borderColor: 'rgba(148, 163, 184, 0.22)',
                             borderWidth: 1,
                                 padding: 12,
+                                    titleColor: '#0f172a',
+                                    bodyColor: '#334155',
                                     callbacks: {
                         label: function(context) {
                             const label = context.label || '';

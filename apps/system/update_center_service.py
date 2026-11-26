@@ -3,8 +3,10 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -12,16 +14,18 @@ from typing import Any, Optional
 from urllib.parse import urlencode
 
 import requests
+import yaml
 from django.conf import settings
 
 logger = logging.getLogger("django")
 
 BASE_DIR = Path(settings.BASE_DIR)
-DEFAULT_UPDATE_CENTER = os.environ.get("DTCALL_UPDATE_CENTER_BASE_URL", "https://www.dtcall.cn")
+DEFAULT_UPDATE_CENTER = "https://www.dtcall.cn"
 DEFAULT_UPDATE_CHANNEL = os.environ.get("DTCALL_UPDATE_CHANNEL", "stable")
 DEFAULT_UPDATE_PLATFORM = os.environ.get("DTCALL_UPDATE_PLATFORM", "linux-docker-x64")
 DEFAULT_DEPLOY_ROOT = Path(os.environ.get("DTCALL_DEPLOY_ROOT", "/opt/dtcall"))
-DEFAULT_HEALTHCHECK_URL = os.environ.get("DTCALL_UPDATE_HEALTHCHECK_URL", "http://127.0.0.1:8000/system/version/health/")
+# The update agent runs in its own container, so localhost is not the web service.
+DEFAULT_HEALTHCHECK_URL = os.environ.get("DTCALL_UPDATE_HEALTHCHECK_URL", "http://web:8000/system/version/health/")
 DEFAULT_HEALTHCHECK_TIMEOUT = int(os.environ.get("DTCALL_UPDATE_HEALTHCHECK_TIMEOUT", "60"))
 
 
@@ -33,6 +37,11 @@ def get_current_version() -> str:
 
 
 def get_current_commit() -> str:
+    build_file = BASE_DIR / "BUILD"
+    if build_file.exists():
+        build = build_file.read_text(encoding="utf-8").strip()
+        if build:
+            return build
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -62,6 +71,10 @@ def get_current_branch() -> str:
 
 def normalize_version(value: str) -> str:
     return str(value or "").strip().lower().lstrip("v")
+
+
+def _is_safe_release_version(value: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,63}", value)) and value not in {".", ".."}
 
 
 def version_parts(value: str) -> list[int]:
@@ -241,6 +254,46 @@ def backup_database() -> dict[str, Any]:
         shutil.copy2(str(db_path), str(filepath))
         return {"success": True, "file": str(filepath), "size_bytes": filepath.stat().st_size}
 
+    if "mysql" in engine:
+        filepath = backup_dir / f"pre_update_backup_{version}_{timestamp}.sql"
+        env = os.environ.copy()
+        env["MYSQL_PWD"] = db_settings.get("PASSWORD", "")
+        try:
+            result = subprocess.run(
+                [
+                    "mysqldump",
+                    "--single-transaction",
+                    "--quick",
+                    "--routines",
+                    "--events",
+                    "--triggers",
+                    f"--host={db_settings.get('HOST') or 'localhost'}",
+                    f"--port={db_settings.get('PORT') or 3306}",
+                    f"--user={db_settings.get('USER') or 'root'}",
+                    f"--result-file={filepath}",
+                    db_settings.get("NAME", "dtcall"),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env=env,
+            )
+            if result.returncode == 0 and filepath.is_file():
+                return {
+                    "success": True,
+                    "file": str(filepath),
+                    "size_bytes": filepath.stat().st_size,
+                }
+            if filepath.exists():
+                filepath.unlink()
+            return {"success": False, "error": result.stderr.strip() or "mysqldump failed"}
+        except FileNotFoundError:
+            return {"success": False, "error": "mysqldump not found"}
+        except Exception as exc:
+            if filepath.exists():
+                filepath.unlink()
+            return {"success": False, "error": str(exc)}
+
     return {"success": False, "error": f"Unsupported engine: {engine}"}
 
 
@@ -343,7 +396,32 @@ def extract_release_package(package_path: str | Path) -> dict[str, Any]:
     target.mkdir(parents=True, exist_ok=True)
     try:
         with zipfile.ZipFile(path, "r") as archive:
-            archive.extractall(target)
+            target_root = target.resolve()
+            for member in archive.infolist():
+                member_name = member.filename.replace('\\', '/')
+                if not member_name or member_name.startswith('/'):
+                    raise ValueError('更新包包含非法绝对路径')
+                relative_path = Path(member_name)
+                if relative_path.drive:
+                    raise ValueError('更新包包含非法驱动器路径')
+                destination = (target_root / relative_path).resolve()
+                try:
+                    within_target = os.path.commonpath(
+                        [str(destination), str(target_root)]
+                    ) == str(target_root)
+                except ValueError:
+                    within_target = False
+                if not within_target:
+                    raise ValueError('更新包包含路径穿越项')
+                mode = (member.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    raise ValueError('更新包不允许包含符号链接')
+                if member.is_dir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                    continue
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member, 'r') as source, destination.open('wb') as output:
+                    shutil.copyfileobj(source, output)
     except Exception as exc:
         return {"success": False, "error": f"解压更新包失败: {exc}"}
     return {"success": True, "staging_dir": str(target)}
@@ -377,8 +455,11 @@ def ensure_deploy_layout(root: Optional[Path] = None) -> dict[str, str]:
 
 
 def release_dir(version: str, root: Optional[Path] = None) -> Path:
+    normalized_version = normalize_version(version)
+    if not _is_safe_release_version(normalized_version):
+        raise ValueError("版本号格式非法")
     layout = ensure_deploy_layout(root=root)
-    return Path(layout["releases"]) / normalize_version(version)
+    return Path(layout["releases"]) / normalized_version
 
 
 def current_release_target(root: Optional[Path] = None) -> Optional[str]:
@@ -394,6 +475,9 @@ def current_release_target(root: Optional[Path] = None) -> Optional[str]:
 
 def stage_release_to_version_dir(staging_dir: str | Path, version: str, root: Optional[Path] = None) -> dict[str, Any]:
     target_dir = release_dir(version, root=root)
+    current_target = current_release_target(root=root)
+    if current_target and Path(current_target).resolve() == target_dir.resolve():
+        return {"success": False, "error": "不能覆盖当前正在运行的版本目录"}
     if target_dir.exists():
         shutil.rmtree(target_dir)
     shutil.copytree(str(staging_dir), str(target_dir))
@@ -438,6 +522,26 @@ def compose_file_for_target(target_dir: str | Path) -> Path:
     return Path(target_dir) / "compose" / "docker-compose.yml"
 
 
+def _compose_service_names(compose_file: Path) -> list[str]:
+    try:
+        payload = yaml.safe_load(compose_file.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    services = payload.get("services") if isinstance(payload, dict) else None
+    return list(services) if isinstance(services, dict) else []
+
+
+def _compose_env_file() -> Optional[Path]:
+    configured = os.environ.get("DTCALL_UPDATE_ENV_FILE", "").strip()
+    candidates = [Path(configured)] if configured else []
+    root = deploy_root()
+    candidates.extend([root / ".env", root / "shared" / "env" / ".env"])
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def run_compose_up(version: Optional[str] = None, root: Optional[Path] = None, target_dir: Optional[str | Path] = None) -> dict[str, Any]:
     if target_dir is not None:
         compose_file = compose_file_for_target(target_dir)
@@ -448,9 +552,24 @@ def run_compose_up(version: Optional[str] = None, root: Optional[Path] = None, t
     if not compose_file.exists():
         return {"success": False, "error": f"docker-compose.yml 不存在: {compose_file}"}
 
+    target_services: list[str] = []
+    update_agent_service = os.environ.get("DTCALL_UPDATE_AGENT_SERVICE", "").strip()
+    if update_agent_service:
+        services = _compose_service_names(compose_file)
+        if not services:
+            return {"success": False, "error": "无法读取 Compose 服务清单，更新代理不会自行重建"}
+        target_services = [service for service in services if service != update_agent_service]
+        if not target_services:
+            return {"success": False, "error": "Compose 中没有可更新的应用服务"}
+
+    project_name = os.environ.get("DTCALL_COMPOSE_PROJECT_NAME", "dtcall").strip() or "dtcall"
+    compose_args = ["--project-name", project_name, "-f", str(compose_file)]
+    env_file = _compose_env_file()
+    if env_file:
+        compose_args = ["--env-file", str(env_file), *compose_args]
     commands = [
-        ["docker", "compose", "-f", str(compose_file), "up", "-d"],
-        ["docker-compose", "-f", str(compose_file), "up", "-d"],
+        ["docker", "compose", *compose_args, "up", "-d", "--build", *target_services],
+        ["docker-compose", *compose_args, "up", "-d", "--build", *target_services],
     ]
     last_error = None
     for cmd in commands:
@@ -466,10 +585,122 @@ def run_compose_up(version: Optional[str] = None, root: Optional[Path] = None, t
     return {"success": False, "error": last_error or "启动 Docker Compose 失败"}
 
 
+def _compose_command_prefix(compose_file: Path) -> tuple[list[str], list[str]]:
+    project_name = os.environ.get("DTCALL_COMPOSE_PROJECT_NAME", "dtcall").strip() or "dtcall"
+    compose_args = ["--project-name", project_name, "-f", str(compose_file)]
+    env_file = _compose_env_file()
+    if env_file:
+        compose_args = ["--env-file", str(env_file), *compose_args]
+
+    for command_prefix in (["docker", "compose"], ["docker-compose"]):
+        try:
+            result = subprocess.run(
+                [*command_prefix, "version"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except FileNotFoundError:
+            continue
+        if result.returncode == 0:
+            return command_prefix, compose_args
+    raise RuntimeError("Docker Compose 不可用")
+
+
+def verify_running_release(
+    version: str,
+    build: str,
+    timeout_seconds: int = 120,
+    interval_seconds: int = 2,
+) -> dict[str, Any]:
+    """Verify that the running web container is built from the staged release."""
+    compose_file = compose_file_for_release(version)
+    if not compose_file.exists():
+        return {"success": False, "error": f"docker-compose.yml 不存在: {compose_file}"}
+
+    try:
+        command_prefix, compose_args = _compose_command_prefix(compose_file)
+    except RuntimeError as exc:
+        return {"success": False, "error": str(exc)}
+
+    deadline = time.monotonic() + timeout_seconds
+    container_id = ""
+    while time.monotonic() < deadline:
+        result = subprocess.run(
+            [*command_prefix, *compose_args, "ps", "-q", "web"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        container_id = result.stdout.strip()
+        if container_id:
+            status = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}}", container_id],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if status.returncode == 0 and status.stdout.strip() == "true":
+                break
+        time.sleep(interval_seconds)
+    else:
+        return {"success": False, "error": "Web 服务未在规定时间内启动"}
+
+    def execute_in_web(*command: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [*command_prefix, *compose_args, "exec", "-T", "web", *command],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    running_version = execute_in_web("cat", "/app/VERSION")
+    if running_version.returncode != 0:
+        return {"success": False, "error": "无法读取运行中 Web 容器的 VERSION"}
+    if normalize_version(running_version.stdout) != normalize_version(version):
+        return {
+            "success": False,
+            "error": f"运行版本不匹配: 期望 {version}，实际 {running_version.stdout.strip() or 'unknown'}",
+        }
+
+    running_build = execute_in_web("cat", "/app/BUILD")
+    if running_build.returncode != 0:
+        return {"success": False, "error": "无法读取运行中 Web 容器的 BUILD"}
+    if running_build.stdout.strip() != build.strip():
+        return {
+            "success": False,
+            "error": f"运行构建不匹配: 期望 {build}，实际 {running_build.stdout.strip() or 'unknown'}",
+        }
+
+    migration_status = execute_in_web(
+        "python", "manage.py", "showmigrations", "user", "--plan"
+    )
+    if migration_status.returncode != 0:
+        return {"success": False, "error": "无法检查员工数据迁移状态"}
+    migration_name = "0004_normalize_admin_legacy_timestamps"
+    if not any(
+        migration_name in line and "[X]" in line
+        for line in migration_status.stdout.splitlines()
+    ):
+        return {
+            "success": False,
+            "error": f"员工时间迁移 {migration_name} 尚未应用",
+        }
+
+    return {
+        "success": True,
+        "version": normalize_version(version),
+        "build": build.strip(),
+        "employee_timestamp_migration_applied": True,
+    }
+
+
 def run_healthcheck(
     url: Optional[str] = None,
     timeout_seconds: Optional[int] = None,
     interval_seconds: int = 3,
+    expected_version: Optional[str] = None,
+    expected_build: Optional[str] = None,
 ) -> dict[str, Any]:
     health_url = url or DEFAULT_HEALTHCHECK_URL
     timeout_limit = timeout_seconds or DEFAULT_HEALTHCHECK_TIMEOUT
@@ -480,8 +711,22 @@ def run_healthcheck(
             response = requests.get(health_url, timeout=8)
             payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
             if response.ok and payload.get("status") in {"healthy", "degraded"}:
-                return {"success": True, "url": health_url, "payload": payload}
-            last_error = f"HTTP {response.status_code}"
+                actual_version = normalize_version(payload.get("version"))
+                actual_build = str(payload.get("commit") or "").strip()
+                if expected_version and actual_version != normalize_version(expected_version):
+                    last_error = (
+                        f"运行版本不匹配: 期望 {expected_version}，实际 "
+                        f"{payload.get('version') or 'unknown'}"
+                    )
+                elif expected_build and actual_build != expected_build.strip():
+                    last_error = (
+                        f"运行构建不匹配: 期望 {expected_build}，实际 "
+                        f"{actual_build or 'unknown'}"
+                    )
+                else:
+                    return {"success": True, "url": health_url, "payload": payload}
+            else:
+                last_error = f"HTTP {response.status_code}"
         except Exception as exc:
             last_error = str(exc)
         import time
@@ -540,8 +785,8 @@ def perform_online_update(target_version: Optional[str] = None) -> dict[str, Any
 
 def validate_release_manifest(manifest: dict[str, Any], staging_dir: str | Path) -> dict[str, Any]:
     version = normalize_version(manifest.get("version"))
-    if not version:
-        return {"success": False, "error": "manifest 缺少 version"}
+    if not _is_safe_release_version(version):
+        return {"success": False, "error": "manifest version 格式非法"}
     compose_file = Path(staging_dir) / "compose" / "docker-compose.yml"
     if not compose_file.exists():
         return {"success": False, "error": "更新包缺少 compose/docker-compose.yml"}
@@ -612,7 +857,13 @@ def finalize_staged_release(
             compose_result["rollback_restore"] = restore_result
         return compose_result
 
-    health_result = run_healthcheck()
+    expected_build = str(manifest.get("build") or "").strip()
+    if not expected_build:
+        return {"success": False, "error": "更新包缺少 build 标识"}
+    health_result = verify_running_release(
+        version=version,
+        build=expected_build,
+    )
     if not health_result.get("success"):
         if previous_target:
             rollback_current_symlink(previous_target)

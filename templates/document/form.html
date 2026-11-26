@@ -37,8 +37,8 @@
                         <div class="layui-input-block">
                             <select name="category" class="layui-input" required>
                                 <option value="">请选择分类</option>
-                                {% for cat in categories %}
-                                <option value="{{ cat.pk }}" {% if document.category_id == cat.pk %}selected{% endif %}>{{ cat.name }}</option>
+                                {% for category_id, category_label in form.category.field.choices %}
+                                {% if category_id %}<option value="{{ category_id }}" {% if form.category.value == category_id %}selected{% endif %}>{{ category_label }}</option>{% endif %}
                                 {% endfor %}
                             </select>
                         </div>

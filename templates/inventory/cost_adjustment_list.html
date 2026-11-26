@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>批次成本调整</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link href="/static/layui/css/layui.css" rel="stylesheet">
+    <link href="/static/css/common.css" rel="stylesheet">
+</head>
+<body>
+    <div class="layui-fluid">
+        <div class="layui-card">
+            <div class="layui-card-header layui-elem-quote">
+                批次成本调整
+                <button class="layui-btn layui-btn-sm" id="addBtn" style="float:right;">新建调整单</button>
+                <a class="layui-btn layui-btn-sm layui-btn-primary" href="/inventory/accounting-profile/" style="float:right; margin-right:8px;">会计配置</a>
+            </div>
+            <div class="layui-card-body">
+                <table id="adjustmentTable" lay-filter="adjustmentTable"></table>
+            </div>
+        </div>
+    </div>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
+    <script src="/static/layui/layui.js"></script>
+    <script>
+        layui.use(['table', 'layer'], function(){
+            var table = layui.table;
+            var layer = layui.layer;
+            table.render({
+                elem: '#adjustmentTable',
+                url: '/inventory/api/cost-adjustment/',
+                page: true,
+                cols: [[
+                    {field: 'code', title: '调整单号', width: 190},
+                    {field: 'item_name', title: '物料', width: 130},
+                    {field: 'warehouse_name', title: '仓库', width: 110},
+                    {field: 'batch_number', title: '批次', width: 140},
+                    {field: 'quantity', title: '当前数量', width: 100},
+                    {field: 'before_unit_cost', title: '调整前成本', width: 110},
+                    {field: 'new_unit_cost', title: '调整后成本', width: 110},
+                    {field: 'adjustment_amount', title: '调整金额', width: 110},
+                    {field: 'status_display', title: '状态', width: 90},
+                    {field: 'create_time', title: '创建时间', width: 165},
+                    {title: '操作', width: 100, templet: function(d){
+                        return d.status === 'pending' ? '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="approve">审批</button>' : '';
+                    }}
+                ]],
+                parseData: function(res){ return {code: res.code, msg: res.msg, count: res.count || 0, data: res.data || []}; }
+            });
+
+            $('#addBtn').click(function(){
+                $.get('/inventory/api/inventory/', function(res){
+                    if(res.code !== 0){ layer.msg(res.msg); return; }
+                    var options = '<option value="">请选择库存批次</option>';
+                    res.data.forEach(function(item){
+                        options += '<option value="' + item.id + '" data-cost="' + item.unit_cost + '">' + item.item_name + ' / ' + item.warehouse_name + ' / ' + (item.batch_number || '无批次') + '，现成本 ' + item.unit_cost + '</option>';
+                    });
+                    var content = '<div class="layui-form" style="padding:20px">' +
+                        '<div class="layui-form-item"><label class="layui-form-label">库存批次</label><div class="layui-input-block"><select id="inventoryId" class="layui-select">' + options + '</select></div></div>' +
+                        '<div class="layui-form-item"><label class="layui-form-label">调整后成本</label><div class="layui-input-block"><input id="newUnitCost" type="number" min="0" step="0.0001" class="layui-input"></div></div>' +
+                        '<div class="layui-form-item"><label class="layui-form-label">调整说明</label><div class="layui-input-block"><textarea id="adjustmentRemark" class="layui-textarea"></textarea></div></div></div>';
+                    layer.open({type: 1, title: '新建批次成本调整单', area: ['640px', 'auto'], content: content, btn: ['提交审批', '取消'], yes: function(index){
+                        var inventoryId = $('#inventoryId').val();
+                        var newUnitCost = $('#newUnitCost').val();
+                        if(!inventoryId || newUnitCost === ''){ layer.msg('请选择库存批次并填写调整后成本'); return; }
+                        $.ajax({url: '/inventory/api/cost-adjustment/', type: 'POST', contentType: 'application/json', data: JSON.stringify({inventory_id: inventoryId, new_unit_cost: newUnitCost, remark: $('#adjustmentRemark').val()}), success: function(result){
+                            layer.msg(result.msg);
+                            if(result.code === 0){ layer.close(index); table.reload('adjustmentTable'); }
+                        }});
+                    }});
+                });
+            });
+
+            table.on('tool(adjustmentTable)', function(obj){
+                if(obj.event === 'approve'){
+                    layer.confirm('审批后将按当前库存数量调整该批次成本，确定继续吗？', function(index){
+                        $.post('/inventory/api/cost-adjustment/' + obj.data.id + '/approve/', function(res){
+                            layer.msg(res.msg);
+                            if(res.code === 0){ table.reload('adjustmentTable'); }
+                        });
+                        layer.close(index);
+                    });
+                }
+            });
+        });
+    </script>
+</body>
+</html>

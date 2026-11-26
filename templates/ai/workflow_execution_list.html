@@ -1,207 +1,167 @@
-{% extends 'home/base.html' %}
-{% load static %}
+{% extends 'home/iframe_base.html' %}
 
-{% block title %}AI任务管理 - DTCALL管理后台{% endblock %}
+{% block title %}AI任务运营中心{% endblock %}
 
 {% block content %}
-<div class="layui-fluid">
-    <div class="layui-card">
-        <div class="layui-card-header">
-            <div class="layui-row">
-                <div class="layui-col-md8">
-                    <h2>AI任务管理</h2>
-                </div>
-            </div>
-        </div>
-        
-        <div class="layui-card-body">
-            <!-- 统计卡片 -->
-            <div class="layui-row layui-col-space15" style="margin-bottom: 20px;">
-                <div class="layui-col-md3">
-                    <div class="layui-card layui-bg-blue">
-                        <div class="layui-card-body">
-                            <div class="layui-row">
-                                <div class="layui-col-md8">
-                                    <div class="stat-number">{{ total_executions }}</div>
-                                    <div class="stat-label">总任务数</div>
-                                </div>
-                                <div class="layui-col-md4 text-right">
-                                    <i class="layui-icon layui-icon-chart" style="font-size: 30px; color: rgba(255,255,255,0.8);"></i>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="layui-col-md3">
-                    <div class="layui-card layui-bg-green">
-                        <div class="layui-card-body">
-                            <div class="layui-row">
-                                <div class="layui-col-md8">
-                                    <div class="stat-number">{{ running_executions }}</div>
-                                    <div class="stat-label">执行中</div>
-                                </div>
-                                <div class="layui-col-md4 text-right">
-                                    <i class="layui-icon layui-icon-loading layui-anim layui-anim-rotate layui-anim-loop" style="font-size: 30px; color: rgba(255,255,255,0.8);"></i>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="layui-col-md3">
-                    <div class="layui-card layui-bg-orange">
-                        <div class="layui-card-body">
-                            <div class="layui-row">
-                                <div class="layui-col-md8">
-                                    <div class="stat-number">{{ completed_executions }}</div>
-                                    <div class="stat-label">已完成</div>
-                                </div>
-                                <div class="layui-col-md4 text-right">
-                                    <i class="layui-icon layui-icon-ok-circle" style="font-size: 30px; color: rgba(255,255,255,0.8);"></i>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="layui-col-md3">
-                    <div class="layui-card layui-bg-red">
-                        <div class="layui-card-body">
-                            <div class="layui-row">
-                                <div class="layui-col-md8">
-                                    <div class="stat-number">{{ failed_executions }}</div>
-                                    <div class="stat-label">执行失败</div>
-                                </div>
-                                <div class="layui-col-md4 text-right">
-                                    <i class="layui-icon layui-icon-close-circle" style="font-size: 30px; color: rgba(255,255,255,0.8);"></i>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
+<style>
+    :root {
+        --task-ink: #172033;
+        --task-muted: #667085;
+        --task-line: #e5e9f0;
+        --task-blue: #1769e0;
+        --task-green: #168a5b;
+        --task-red: #c83f49;
+        --task-amber: #b36b00;
+        --task-surface: #ffffff;
+        --task-soft: #f5f7fa;
+    }
+    .task-center { padding: 18px; color: var(--task-ink); }
+    .task-center * { box-sizing: border-box; }
+    .task-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+    .task-heading h1 { margin: 0; font-size: 21px; line-height: 1.35; font-weight: 700; letter-spacing: 0; }
+    .task-heading p { margin: 5px 0 0; color: var(--task-muted); font-size: 13px; }
+    .task-refresh { width: 34px; height: 34px; padding: 0; border: 1px solid var(--task-line); background: #fff; color: var(--task-ink); border-radius: 6px; cursor: pointer; }
+    .task-refresh:hover { border-color: var(--task-blue); color: var(--task-blue); }
+    .task-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--task-line); background: var(--task-surface); margin-bottom: 14px; }
+    .task-metric { min-height: 82px; padding: 15px 18px; border-right: 1px solid var(--task-line); position: relative; }
+    .task-metric:last-child { border-right: 0; }
+    .task-metric::before { content: ''; position: absolute; left: 0; top: 17px; width: 3px; height: 28px; background: var(--metric-color); }
+    .task-metric-label { color: var(--task-muted); font-size: 12px; }
+    .task-metric-value { margin-top: 5px; font-size: 25px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .task-toolbar { display: grid; grid-template-columns: minmax(210px, 1fr) 150px 150px auto; gap: 9px; padding: 12px; border: 1px solid var(--task-line); border-bottom: 0; background: var(--task-soft); }
+    .task-toolbar .layui-input, .task-toolbar select { height: 34px; border-color: #d8dee8; border-radius: 4px; }
+    .task-toolbar-actions { display: flex; gap: 7px; }
+    .task-toolbar-actions .layui-btn { height: 34px; line-height: 34px; margin: 0; border-radius: 4px; }
+    .task-table-wrap { border: 1px solid var(--task-line); background: var(--task-surface); overflow-x: auto; }
+    .task-table { width: 100%; min-width: 1020px; border-collapse: collapse; table-layout: fixed; }
+    .task-table th { height: 42px; padding: 0 12px; color: #475467; background: #fafbfc; border-bottom: 1px solid var(--task-line); font-size: 12px; font-weight: 600; text-align: left; }
+    .task-table td { height: 58px; padding: 8px 12px; border-bottom: 1px solid #edf0f4; vertical-align: middle; font-size: 13px; }
+    .task-table tbody tr:last-child td { border-bottom: 0; }
+    .task-table tbody tr:hover { background: #fbfcfe; }
+    .task-name { display: block; color: var(--task-ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .task-meta { display: block; margin-top: 4px; color: #8a94a6; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .task-source { display: inline-flex; align-items: center; gap: 6px; color: #475467; }
+    .task-source-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--task-blue); }
+    .task-source-dot.workflow { background: #7a4fc4; }
+    .task-status { display: inline-flex; align-items: center; gap: 6px; min-width: 68px; font-size: 12px; font-weight: 600; }
+    .task-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #98a2b3; }
+    .task-status.pending { color: var(--task-amber); }
+    .task-status.pending::before { background: #f2a900; }
+    .task-status.running { color: var(--task-blue); }
+    .task-status.running::before { background: var(--task-blue); box-shadow: 0 0 0 3px rgba(23,105,224,.12); }
+    .task-status.completed { color: var(--task-green); }
+    .task-status.completed::before { background: var(--task-green); }
+    .task-status.failed { color: var(--task-red); }
+    .task-status.failed::before { background: var(--task-red); }
+    .task-error { color: var(--task-red); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .task-quiet { color: var(--task-muted); font-variant-numeric: tabular-nums; }
+    .task-actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+    .task-icon-btn { width: 30px; height: 30px; border: 1px solid transparent; background: transparent; color: #475467; border-radius: 4px; cursor: pointer; line-height: 28px; text-align: center; }
+    .task-icon-btn:hover { border-color: #cad4e3; background: #fff; color: var(--task-blue); }
+    .task-icon-btn.danger:hover { color: var(--task-red); border-color: #efc7ca; }
+    .task-empty { padding: 54px 20px !important; text-align: center; color: var(--task-muted); }
+    .task-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 12px 0 0; }
+    .task-pagination a, .task-pagination span { min-width: 32px; height: 32px; line-height: 30px; padding: 0 9px; border: 1px solid var(--task-line); background: #fff; color: #475467; text-align: center; border-radius: 4px; }
+    .task-pagination .current { border-color: var(--task-blue); background: var(--task-blue); color: #fff; }
+    @media (max-width: 760px) {
+        .task-center { padding: 12px; }
+        .task-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .task-metric:nth-child(2) { border-right: 0; }
+        .task-metric:nth-child(-n+2) { border-bottom: 1px solid var(--task-line); }
+        .task-toolbar { grid-template-columns: 1fr 1fr; }
+        .task-toolbar .keyword { grid-column: 1 / -1; }
+    }
+</style>
 
-            <!-- 执行记录表格 -->
-            <table class="layui-table" lay-filter="executionTable">
-                <thead>
-                    <tr>
-                        <th>任务ID</th>
-                        <th>所属工作流</th>
-                        <th>状态</th>
-                        <th>开始时间</th>
-                        <th>完成时间</th>
-                        <th>执行时长</th>
-                        <th>操作</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for execution in executions %}
-                    <tr>
-                        <td>{{ execution.id }}</td>
-                        <td>
-                            <a href="{% url 'ai:workflow_detail' execution.workflow.id %}">{{ execution.workflow.name }}</a>
-                        </td>
-                        <td>
-                            {% if execution.status == 'running' %}
-                            <span class="layui-badge layui-bg-green">执行中</span>
-                            {% elif execution.status == 'completed' %}
-                            <span class="layui-badge layui-bg-blue">已完成</span>
-                            {% elif execution.status == 'failed' %}
-                            <span class="layui-badge layui-bg-red">执行失败</span>
-                            {% elif execution.status == 'cancelled' %}
-                            <span class="layui-badge layui-bg-gray">已取消</span>
-                            {% else %}
-                            <span class="layui-badge layui-bg-orange">待执行</span>
-                            {% endif %}
-                        </td>
-                        <td>{{ execution.started_at|date:'Y-m-d H:i:s' }}</td>
-                        <td>
-                            {% if execution.completed_at %}
-                            {{ execution.completed_at|date:'Y-m-d H:i:s' }}
-                            {% else %}
-                            -尚未完成-
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if execution.completed_at %}
-                            {% with duration=execution.completed_at|timeuntil:execution.started_at %}
-                            {{ duration }}
-                            {% endwith %}
-                            {% else %}
-                            -执行中-
-                            {% endif %}
-                        </td>
-                        <td>
-                            <div class="layui-btn-group">
-                                <a href="{% url 'ai:ai_task_detail' execution.id %}" class="layui-btn layui-btn-xs layui-btn-primary">
-                                    <i class="layui-icon layui-icon-eye"></i> 查看详情
-                                </a>
-                                {% if execution.status == 'running' %}
-                                <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="cancelExecution('{{ execution.id }}')">
-                                    <i class="layui-icon layui-icon-close"></i> 取消执行
-                                </button>
-                                {% elif execution.status == 'failed' %}
-                                <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="retryExecution('{{ execution.id }}')">
-                                    <i class="layui-icon layui-icon-refresh"></i> 重试
-                                </button>
-                                {% endif %}
-                            </div>
-                        </td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="7" class="text-center">暂无任务记录</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-            
-            <!-- 分页 -->
-            <div class="layui-row">
-                <div class="layui-col-md12 text-center">
-                    <div class="layui-box layui-laypage layui-laypage-default" id="pagination"></div>
-                </div>
-            </div>
+<main class="task-center">
+    <header class="task-heading">
+        <div>
+            <h1>AI任务运营中心</h1>
+            <p>统一追踪业务 AI 任务与工作流执行，定位失败并恢复运行。</p>
         </div>
+        <button class="task-refresh" type="button" title="刷新任务" onclick="location.reload()"><i class="layui-icon layui-icon-refresh"></i></button>
+    </header>
+
+    <section class="task-metrics" aria-label="任务概览">
+        <div class="task-metric" style="--metric-color:#1769e0"><div class="task-metric-label">全部任务</div><div class="task-metric-value">{{ stats.total }}</div></div>
+        <div class="task-metric" style="--metric-color:#7a4fc4"><div class="task-metric-label">排队 / 运行</div><div class="task-metric-value">{{ stats.active }}</div></div>
+        <div class="task-metric" style="--metric-color:#168a5b"><div class="task-metric-label">已完成</div><div class="task-metric-value">{{ stats.completed }}</div></div>
+        <div class="task-metric" style="--metric-color:#c83f49"><div class="task-metric-label">执行失败</div><div class="task-metric-value">{{ stats.failed }}</div></div>
+    </section>
+
+    <form class="task-toolbar" method="get">
+        <input class="layui-input keyword" type="search" name="keyword" value="{{ filters.keyword }}" placeholder="搜索任务、发起人或错误信息">
+        <select name="source" aria-label="任务来源">
+            <option value="">全部来源</option>
+            <option value="business" {% if filters.source == 'business' %}selected{% endif %}>业务AI任务</option>
+            <option value="workflow" {% if filters.source == 'workflow' %}selected{% endif %}>工作流执行</option>
+        </select>
+        <select name="status" aria-label="任务状态">
+            <option value="">全部状态</option>
+            <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>待执行</option>
+            <option value="running" {% if filters.status == 'running' %}selected{% endif %}>执行中</option>
+            <option value="completed" {% if filters.status == 'completed' %}selected{% endif %}>已完成</option>
+            <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>执行失败</option>
+            <option value="cancelled" {% if filters.status == 'cancelled' %}selected{% endif %}>已取消</option>
+        </select>
+        <div class="task-toolbar-actions">
+            <button class="layui-btn layui-btn-normal" type="submit"><i class="layui-icon layui-icon-search"></i> 筛选</button>
+            <a class="layui-btn layui-btn-primary" href="{% url 'ai:ai_task_list' %}">重置</a>
+        </div>
+    </form>
+
+    <div class="task-table-wrap">
+        <table class="task-table">
+            <colgroup><col style="width:24%"><col style="width:13%"><col style="width:11%"><col style="width:12%"><col style="width:15%"><col style="width:15%"><col style="width:10%"></colgroup>
+            <thead><tr><th>任务</th><th>来源</th><th>状态</th><th>发起人</th><th>运行时间</th><th>失败诊断</th><th style="text-align:right">操作</th></tr></thead>
+            <tbody>
+            {% for task in task_rows %}
+                <tr>
+                    <td><span class="task-name" title="{{ task.title }}">{{ task.title }}</span><span class="task-meta">{{ task.key }}{% if task.retry_count %} · 第 {{ task.retry_count }} 次重试{% endif %}</span></td>
+                    <td><span class="task-source"><i class="task-source-dot {% if task.source == 'workflow' %}workflow{% endif %}"></i>{{ task.source_label }}</span></td>
+                    <td><span class="task-status {{ task.status }}">{{ task.status_label }}</span></td>
+                    <td><span class="task-quiet">{{ task.user_name }}</span></td>
+                    <td><span class="task-quiet">{{ task.created_at|date:'m-d H:i:s' }}</span><span class="task-meta">{% if task.duration_seconds != None %}耗时 {{ task.duration_seconds }} 秒{% else %}尚未开始{% endif %}</span></td>
+                    <td>{% if task.error_message %}<div class="task-error" title="{{ task.error_message }}">{{ task.error_message }}</div>{% else %}<span class="task-quiet">-</span>{% endif %}</td>
+                    <td><div class="task-actions">
+                        <a class="task-icon-btn" href="{{ task.detail_url }}" title="查看详情"><i class="layui-icon layui-icon-form"></i></a>
+                        {% if task.can_retry %}<button class="task-icon-btn" type="button" title="重试任务" onclick="taskAction('{{ task.key }}','retry')"><i class="layui-icon layui-icon-refresh"></i></button>{% endif %}
+                        {% if task.can_cancel %}<button class="task-icon-btn danger" type="button" title="取消任务" onclick="taskAction('{{ task.key }}','cancel')"><i class="layui-icon layui-icon-close"></i></button>{% endif %}
+                    </div></td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="7" class="task-empty"><i class="layui-icon layui-icon-notice" style="font-size:28px;display:block;margin-bottom:8px"></i>当前筛选条件下没有任务</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
     </div>
-</div>
 
+    {% if is_paginated %}<nav class="task-pagination" aria-label="任务分页">
+        {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}&source={{ filters.source }}&status={{ filters.status }}&keyword={{ filters.keyword }}" title="上一页"><i class="layui-icon layui-icon-left"></i></a>{% endif %}
+        <span class="current">{{ page_obj.number }}</span><span>/ {{ paginator.num_pages }}</span>
+        {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}&source={{ filters.source }}&status={{ filters.status }}&keyword={{ filters.keyword }}" title="下一页"><i class="layui-icon layui-icon-right"></i></a>{% endif %}
+    </nav>{% endif %}
+</main>
+
+{% endblock %}
+
+{% block script %}
 <script>
-layui.use(['layer', 'table', 'laypage'], function() {
+layui.use(['layer'], function() {
     var layer = layui.layer;
-    var table = layui.table;
-    var laypage = layui.laypage;
-    
-    // 初始化分页
-    laypage.render({
-        elem: 'pagination',
-        count: {{ paginator.count }},
-        limit: {{ paginator.per_page }},
-        curr: {{ page_obj.number }},
-        layout: ['count', 'prev', 'page', 'next', 'limit', 'refresh', 'skip'],
-        jump: function(obj, first) {
-            if (!first) {
-                window.location.href = '?page=' + obj.curr;
-            }
-        }
-    });
-    
-    // 取消执行
-    window.cancelExecution = function(executionId) {
-        layer.confirm('确定要取消这个执行任务吗？', {
-            title: '取消确认',
-            btn: ['确定取消', '取消']
+    window.taskAction = function(taskKey, action) {
+        var isRetry = action === 'retry';
+        layer.confirm(isRetry ? '将使用原任务输入创建一条新的重试记录，是否继续？' : '确定取消该任务？运行中的任务会在安全检查点停止。', {
+            title: isRetry ? '重试任务' : '取消任务', btn: [isRetry ? '确认重试' : '确认取消', '返回']
         }, function(index) {
-            layer.msg('取消执行功能尚未实现', {icon: 2});
-            layer.close(index);
-        });
-    };
-    
-    // 重试执行
-    window.retryExecution = function(executionId) {
-        layer.confirm('确定要重试这个执行任务吗？', {
-            title: '重试确认',
-            btn: ['确定重试', '取消']
-        }, function(index) {
-            layer.msg('重试执行功能尚未实现', {icon: 2});
+            fetch('{% url "ai:ai_task_action" %}', {
+                method: 'POST', headers: {'Content-Type':'application/json','X-CSRFToken':'{{ csrf_token }}'},
+                body: JSON.stringify({task_key: taskKey, action: action})
+            }).then(function(response) { return response.json().then(function(data) { return {ok: response.ok, data: data}; }); })
+              .then(function(result) {
+                  if (!result.ok || !result.data.success) throw new Error(result.data.message || '操作失败');
+                  layer.msg(result.data.message, {icon:1, time:1000}, function(){ location.reload(); });
+              }).catch(function(error) { layer.msg(error.message, {icon:2}); });
             layer.close(index);
         });
     };

@@ -17,6 +17,10 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dtcall.settings')
 
 django_asgi_app = get_asgi_application()
 
+from apps.system.database_setup import initialize_database_on_startup
+
+initialize_database_on_startup()
+
 from apps.message.routing import websocket_urlpatterns  # noqa: E402
 
 application = ProtocolTypeRouter({

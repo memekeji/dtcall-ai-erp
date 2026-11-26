@@ -349,7 +349,7 @@ class Task(models.Model):
     @property
     def is_overdue(self):
         """是否已逾期"""
-        if self.status in [3, 5]:  # 已完成或已取消
+        if self.status in [3, 5] or not self.end_date:  # 已完成、已取消或未设置截止日期
             return False
         return timezone.now().date() > self.end_date
 
@@ -512,8 +512,14 @@ class ProjectRiskAnalysis(models.Model):
         verbose_name_plural = verbose_name
         ordering = ['-analyzed_at', '-id']
         indexes = [
-            models.Index(fields=['project', 'analyzed_at']),
-            models.Index(fields=['risk_level', 'analyzed_at']),
+            models.Index(
+                fields=['project', 'analyzed_at'],
+                name='project_ris_project_b18dc8_idx',
+            ),
+            models.Index(
+                fields=['risk_level', 'analyzed_at'],
+                name='project_ris_risk_le_02c7f3_idx',
+            ),
         ]
 
     def __str__(self):

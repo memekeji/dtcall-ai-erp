@@ -40,6 +40,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        self.verbosity = options.get('verbosity', 1)
         if options['dry_run']:
             self.stdout.write(self.style.WARNING('=== 预览模式，不会实际创建任何权限 ===\n'))
             self._preview_permissions()
@@ -52,22 +53,26 @@ class Command(BaseCommand):
                 return
             with transaction.atomic():
                 self._clear_permissions()
-                self._create_permissions()
-                self._create_default_admin_role()
+                permissions = self._create_permissions()
+                self._create_default_admin_role(permissions)
         else:
             with transaction.atomic():
-                self._create_permissions()
-                self._create_default_admin_role()
+                permissions = self._create_permissions()
+                self._create_default_admin_role(permissions)
+
+    def _write(self, message, style=None):
+        if self.verbosity > 0:
+            self.stdout.write(style(message) if style else message)
 
     def _clear_permissions(self):
         """清除现有的自定义权限"""
-        self.stdout.write('\n清除现有自定义权限...')
+        self._write('\n清除现有自定义权限...')
         content_type = self._get_permission_content_type()
         deleted_count, _ = Permission.objects.filter(
             content_type=content_type
         ).delete()
-        self.stdout.write(
-            self.style.SUCCESS(f'已删除 {deleted_count} 个自定义权限'))
+        self._write(
+            f'已删除 {deleted_count} 个自定义权限', self.style.SUCCESS)
 
     def _get_permission_content_type(self):
         return ContentType.objects.get_or_create(**PERMISSION_CONTENT_TYPE)[0]
@@ -121,59 +126,68 @@ class Command(BaseCommand):
         """创建权限"""
         content_type = self._get_permission_content_type()
         permissions = self._flatten_permissions()
-        created_count = 0
-        updated_count = 0
-
-        self.stdout.write('\n开始初始化权限节点...\n')
-
-        for permission_data in permissions:
-            permission, created = Permission.objects.update_or_create(
-                codename=permission_data['codename'],
+        existing_permissions = {
+            permission.codename: permission
+            for permission in Permission.objects.filter(
                 content_type=content_type,
-                defaults={'name': permission_data['name']},
+                codename__in=[item['codename'] for item in permissions],
             )
+        }
+        permissions_to_create = []
+        permissions_to_update = []
+        for permission_data in permissions:
+            permission = existing_permissions.get(permission_data['codename'])
+            if permission is None:
+                permissions_to_create.append(Permission(
+                    codename=permission_data['codename'],
+                    content_type=content_type,
+                    name=permission_data['name'],
+                ))
+            elif permission.name != permission_data['name']:
+                permission.name = permission_data['name']
+                permissions_to_update.append(permission)
 
-            if created:
-                created_count += 1
-                self.stdout.write(
-                    self.style.SUCCESS(
-                        f"[新增] 权限: {permission_data['page_path']} - "
-                        f"{permission.name} ({permission.codename})"))
-            else:
-                updated_count += 1
-                self.stdout.write(
-                    f"[更新] 权限: {permission_data['page_path']} - "
-                    f"{permission.name} ({permission.codename})")
+        if permissions_to_create:
+            Permission.objects.bulk_create(
+                permissions_to_create,
+                ignore_conflicts=True,
+            )
+        if permissions_to_update:
+            Permission.objects.bulk_update(permissions_to_update, ['name'])
 
-        self.stdout.write('\n' + '=' * 50)
-        self.stdout.write(self.style.SUCCESS(
-            f'权限初始化完成！创建 {created_count} 个，更新 {updated_count} 个'))
-        self.stdout.write(f'总权限数: {created_count + updated_count}')
+        created_count = len(permissions_to_create)
+        updated_count = len(permissions_to_update)
+        self._write('\n' + '=' * 50)
+        self._write(
+            f'权限初始化完成！创建 {created_count} 个，更新 {updated_count} 个',
+            self.style.SUCCESS,
+        )
+        self._write(f'总权限数: {len(permissions)}')
         return Permission.objects.filter(
             content_type=content_type,
             codename__in=[item['codename'] for item in permissions],
         )
 
-    def _create_default_admin_role(self):
-        permissions = self._get_configured_permission_queryset()
+    def _create_default_admin_role(self, permissions):
         group, created = Group.objects.get_or_create(
             name=DEFAULT_ADMIN_ROLE['name'])
         group.permissions.set(permissions)
         extension, _ = GroupExtension.objects.get_or_create(group=group)
-        extension.description = DEFAULT_ADMIN_ROLE['description']
-        extension.status = True
-        extension.save(update_fields=['description', 'status', 'updated_at'])
+        fields_to_update = []
+        if extension.description != DEFAULT_ADMIN_ROLE['description']:
+            extension.description = DEFAULT_ADMIN_ROLE['description']
+            fields_to_update.append('description')
+        if not extension.status:
+            extension.status = True
+            fields_to_update.append('status')
+        if fields_to_update:
+            extension.save(update_fields=[*fields_to_update, 'updated_at'])
         action_text = '创建' if created else '更新'
-        self.stdout.write(self.style.SUCCESS(
-            f"{action_text}默认管理员角色: {group.name}，已授予 {permissions.count()} 个权限"))
-
-    def _get_configured_permission_queryset(self):
-        content_type = self._get_permission_content_type()
-        permissions = self._flatten_permissions()
-        return Permission.objects.filter(
-            content_type=content_type,
-            codename__in=[item['codename'] for item in permissions],
-        )
+        if self.verbosity > 0:
+            self._write(
+                f"{action_text}默认管理员角色: {group.name}，已授予 {permissions.count()} 个权限",
+                self.style.SUCCESS,
+            )
 
     def _preview_permissions(self):
         self.stdout.write('=== 权限创建预览 ===\n')

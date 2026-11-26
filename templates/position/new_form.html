@@ -14,7 +14,8 @@
             <template v-else>新增岗位</template>
         </h2>
         
-        <form @submit.prevent="submitForm" class="layui-form">
+        <form @submit.prevent="submitForm" class="layui-form position-form">
+            {% csrf_token %}
             <!-- 隐藏字段 -->
             <input type="hidden" v-model="formData.position_id">
             <input type="hidden" v-model="formData.is_edit">
@@ -33,39 +34,105 @@
                 <div class="error-message" v-if="errors.title">[[ errors.title ]]</div>
             </div>
             
-            <!-- 部门ID -->
+            <!-- 所属部门 -->
             <div class="form-field">
-                <label class="form-field-label required">部门ID</label>
-                <input 
-                    type="number" 
-                    v-model.number="formData.did" 
-                    class="layui-input"
-                    :class="{ 'form-error': errors.did }"
-                    placeholder="请输入部门ID"
-                    @blur="validateField('did')"
-                >
+                <label class="form-field-label required">所属部门</label>
+                <div class="department-picker" ref="departmentPickerRef">
+                    <div class="department-picker-input" :class="{ 'form-error': errors.did }">
+                        <i class="fa fa-sitemap" aria-hidden="true"></i>
+                        <input
+                            ref="departmentInputRef"
+                            type="search"
+                            v-model.trim="departmentQuery"
+                            placeholder="搜索并选择部门"
+                            aria-label="搜索并选择部门"
+                            autocomplete="off"
+                            @focus="openDepartmentMenu"
+                            @keydown.down.prevent="moveDepartmentFocus(1)"
+                            @keydown.up.prevent="moveDepartmentFocus(-1)"
+                            @keydown.enter.prevent="selectFocusedDepartment"
+                            @keydown.esc.prevent="closeDepartmentMenu"
+                        >
+                        <button
+                            v-if="selectedDepartment"
+                            type="button"
+                            class="department-picker-clear"
+                            title="清除已选部门"
+                            aria-label="清除已选部门"
+                            @click="clearDepartment"
+                        >
+                            <i class="fa fa-times" aria-hidden="true"></i>
+                        </button>
+                        <button
+                            type="button"
+                            class="department-picker-toggle"
+                            :class="{ 'is-open': departmentMenuOpen }"
+                            title="展开部门列表"
+                            aria-label="展开部门列表"
+                            @click="toggleDepartmentMenu"
+                        >
+                            <i class="fa fa-angle-down" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div v-if="departmentMenuOpen" class="department-picker-menu" role="listbox">
+                        <div v-if="departmentsLoading" class="department-picker-state">
+                            <i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i>
+                            正在加载部门
+                        </div>
+                        <template v-else-if="filteredDepartments.length">
+                            <button
+                                v-for="(department, index) in filteredDepartments"
+                                :key="department.id"
+                                type="button"
+                                class="department-picker-option"
+                                :class="{
+                                    'is-active': activeDepartmentIndex === index,
+                                    'is-selected': formData.did === department.id
+                                }"
+                                role="option"
+                                :aria-selected="formData.did === department.id"
+                                @mouseenter="activeDepartmentIndex = index"
+                                @click="selectDepartment(department)"
+                            >
+                                <span class="department-picker-option-name">[[ department.name ]]</span>
+                                <span class="department-picker-option-meta" v-if="department.parentName">[[ department.parentName ]]</span>
+                                <i v-if="formData.did === department.id" class="fa fa-check" aria-hidden="true"></i>
+                            </button>
+                        </template>
+                        <div v-else class="department-picker-state">
+                            <i class="fa fa-folder-open-o" aria-hidden="true"></i>
+                            [[ departmentEmptyMessage ]]
+                        </div>
+                    </div>
+                </div>
+                <div class="department-selection" v-if="selectedDepartment">
+                    <i class="fa fa-check-circle" aria-hidden="true"></i>
+                    [[ selectedDepartment.name ]]
+                </div>
                 <div class="error-message" v-if="errors.did">[[ errors.did ]]</div>
             </div>
-            
-            <!-- 排序 -->
-            <div class="form-field">
-                <label class="form-field-label">排序</label>
-                <input 
-                    type="number" 
-                    v-model.number="formData.sort" 
-                    class="layui-input"
-                    placeholder="请输入排序号"
-                    min="0"
-                >
-            </div>
-            
-            <!-- 状态 -->
-            <div class="form-field">
-                <label class="form-field-label">状态</label>
-                <select v-model="formData.status" class="layui-select">
-                    <option :value="1">启用</option>
-                    <option :value="0">禁用</option>
-                </select>
+
+            <div class="form-grid">
+                <!-- 排序 -->
+                <div class="form-field">
+                    <label class="form-field-label">排序</label>
+                    <input
+                        type="number"
+                        v-model.number="formData.sort"
+                        class="layui-input"
+                        placeholder="0"
+                        min="0"
+                    >
+                </div>
+
+                <!-- 状态 -->
+                <div class="form-field">
+                    <label class="form-field-label">状态</label>
+                    <select v-model="formData.status" class="layui-select">
+                        <option :value="1">启用</option>
+                        <option :value="0">禁用</option>
+                    </select>
+                </div>
             </div>
             
             <!-- 岗位描述 -->
@@ -108,6 +175,8 @@
     </transition>
 </div>
 
+{{ department_options|json_script:"positionDepartmentOptions" }}
+
 <!-- Vue.js 3 本地 -->
 <script src="/static/js/lib/vue.global.prod.js"></script>
 <!-- Axios 本地 -->
@@ -116,7 +185,7 @@
 <script src="/static/layui/layui.js"></script>
 
 <script>
-    const { createApp, ref, reactive, computed, onMounted } = Vue;
+    const { createApp, ref, reactive, computed, onMounted, onBeforeUnmount } = Vue;
 
     const PositionFormApp = {
         setup() {
@@ -130,11 +199,23 @@
             };
             
             const { isEdit, positionId } = getUrlParams();
+            const departmentOptions = JSON.parse(
+                document.getElementById('positionDepartmentOptions').textContent || '[]'
+            );
+            const departmentListUrl = "{% url 'department_list_api' %}";
             
             // 响应式数据
             const submitting = ref(false);
             const toastMessage = ref('');
             const toastConfig = ref({ icon: 'fa fa-check-circle' });
+            const departmentQuery = ref('');
+            const departments = ref([]);
+            const departmentsLoading = ref(false);
+            const departmentLoadError = ref(false);
+            const departmentMenuOpen = ref(false);
+            const activeDepartmentIndex = ref(-1);
+            const departmentPickerRef = ref(null);
+            const departmentInputRef = ref(null);
             
             // 表单数据
             const formData = reactive({
@@ -155,6 +236,122 @@
             
             // 计算属性
             const isEditMode = computed(() => formData.is_edit);
+            const filteredDepartments = computed(() => {
+                const keyword = departmentQuery.value.trim().toLowerCase();
+                if (!keyword) {
+                    return departments.value;
+                }
+                return departments.value.filter((department) =>
+                    department.name.toLowerCase().includes(keyword) ||
+                    department.parentName.toLowerCase().includes(keyword)
+                );
+            });
+            const selectedDepartment = computed(() =>
+                departments.value.find((department) => department.id === formData.did) || null
+            );
+            const departmentEmptyMessage = computed(() => {
+                if (departmentLoadError.value) {
+                    return '部门数据加载失败，请重新打开选择列表';
+                }
+                return departmentQuery.value ? '未找到匹配的部门' : '暂无启用部门';
+            });
+
+            const normalizeDepartments = (items) => {
+                const seenIds = new Set();
+                return (Array.isArray(items) ? items : [])
+                    .filter((department) => {
+                        const status = department.status === undefined ? 1 : Number(department.status);
+                        return status === 1 && department.is_active !== false;
+                    })
+                    .map((department) => ({
+                        id: Number(department.id),
+                        name: String(department.name || department.title || '').trim(),
+                        parentName: String(department.parent_name || department.parentName || '').trim(),
+                    }))
+                    .filter((department) => department.id > 0 && department.name && !seenIds.has(department.id) && seenIds.add(department.id));
+            };
+
+            const loadDepartments = async () => {
+                departmentsLoading.value = true;
+                departmentLoadError.value = false;
+                try {
+                    const response = await axios.get(departmentListUrl, {
+                        params: { _: Date.now() },
+                    });
+                    if (!response.data || response.data.code !== 0 || !Array.isArray(response.data.data)) {
+                        throw new Error('部门接口返回异常');
+                    }
+                    departments.value = normalizeDepartments(response.data.data);
+                } catch (error) {
+                    console.error('加载部门数据失败:', error);
+                    departmentLoadError.value = true;
+                    if (!departments.value.length) {
+                        departments.value = normalizeDepartments(departmentOptions);
+                    }
+                } finally {
+                    departmentsLoading.value = false;
+                }
+            };
+
+            const openDepartmentMenu = () => {
+                departmentMenuOpen.value = true;
+                activeDepartmentIndex.value = filteredDepartments.value.findIndex(
+                    (department) => department.id === formData.did
+                );
+            };
+
+            const closeDepartmentMenu = () => {
+                departmentMenuOpen.value = false;
+                activeDepartmentIndex.value = -1;
+            };
+
+            const toggleDepartmentMenu = () => {
+                if (departmentMenuOpen.value) {
+                    closeDepartmentMenu();
+                    return;
+                }
+                departmentInputRef.value?.focus();
+                openDepartmentMenu();
+            };
+
+            const selectDepartment = (department) => {
+                formData.did = department.id;
+                departmentQuery.value = '';
+                errors.did = '';
+                closeDepartmentMenu();
+            };
+
+            const clearDepartment = () => {
+                formData.did = null;
+                departmentQuery.value = '';
+                errors.did = '';
+                departmentInputRef.value?.focus();
+                openDepartmentMenu();
+            };
+
+            const moveDepartmentFocus = (step) => {
+                openDepartmentMenu();
+                const count = filteredDepartments.value.length;
+                if (!count) {
+                    return;
+                }
+                activeDepartmentIndex.value = (
+                    activeDepartmentIndex.value + step + count
+                ) % count;
+            };
+
+            const selectFocusedDepartment = () => {
+                const department = filteredDepartments.value[activeDepartmentIndex.value];
+                if (department) {
+                    selectDepartment(department);
+                }
+            };
+
+            const handleDocumentClick = (event) => {
+                if (departmentPickerRef.value && !departmentPickerRef.value.contains(event.target)) {
+                    closeDepartmentMenu();
+                }
+            };
             
             // 获取CSRF Token
             const getCSRFToken = () => {
@@ -162,7 +359,9 @@
                     .split('; ')
                     .find(row => row.startsWith('csrftoken='))
                     ?.split('=')[1];
-                return cookieValue || '';
+                const formToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value;
+                const metaToken = document.querySelector('meta[name="csrf-token"]')?.content;
+                return cookieValue || formToken || metaToken || '';
             };
             
             // 验证单个字段
@@ -183,7 +382,7 @@
                         
                     case 'did':
                         if (formData.did === null || formData.did === '' || formData.did === undefined) {
-                            errors.did = '请输入部门ID';
+                            errors.did = '请选择所属部门';
                             return false;
                         }
                         if (isNaN(formData.did)) {
@@ -208,7 +407,7 @@
             
             // 加载岗位数据（编辑模式）
             const loadPositionData = async () => {
-                if (!isEditMode || !formData.position_id) return;
+                if (!isEditMode.value || !formData.position_id) return;
                 
                 try {
                     const response = await axios.get(`/position/api/${formData.position_id}/`);
@@ -244,16 +443,15 @@
                     formDataObj.append('desc', formData.desc.trim());
                     formDataObj.append('csrfmiddlewaretoken', getCSRFToken());
                     
-                    const url = isEditMode 
+                    const url = isEditMode.value
                         ? `/position/edit/${formData.position_id}/` 
                         : '/position/add/';
                     
                     const response = await axios.post(url, formDataObj, {
                         headers: {
-                            'X-Requested-With': 'XMLHttpRequest'
-                        },
-                        processData: false,
-                        contentType: false
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'X-CSRFToken': getCSRFToken()
+                        }
                     });
                     
                     if (response.data && response.data.code === 0) {
@@ -275,7 +473,11 @@
                     }
                 } catch (error) {
                     console.error('提交表单失败:', error);
-                    showToast('保存失败，请重试', 'error');
+                    const errorData = error.response && error.response.data;
+                    const errorMessage = errorData && errorData.msg
+                        ? errorData.msg
+                        : '保存失败，请重试';
+                    showToast(errorMessage, 'error');
                 } finally {
                     submitting.value = false;
                 }
@@ -306,14 +508,30 @@
             
             // 初始化
             onMounted(() => {
+                departments.value = normalizeDepartments(departmentOptions);
+                loadDepartments();
+                document.addEventListener('click', handleDocumentClick);
                 if (isEditMode) {
                     loadPositionData();
                 }
+            });
+
+            onBeforeUnmount(() => {
+                document.removeEventListener('click', handleDocumentClick);
             });
             
             return {
                 // 响应式数据
                 formData,
+                departmentQuery,
+                filteredDepartments,
+                selectedDepartment,
+                departmentEmptyMessage,
+                departmentsLoading,
+                departmentMenuOpen,
+                activeDepartmentIndex,
+                departmentPickerRef,
+                departmentInputRef,
                 errors,
                 submitting,
                 toastMessage,
@@ -326,7 +544,14 @@
                 validateField,
                 validateForm,
                 submitForm,
-                closeForm
+                closeForm,
+                openDepartmentMenu,
+                closeDepartmentMenu,
+                toggleDepartmentMenu,
+                selectDepartment,
+                clearDepartment,
+                moveDepartmentFocus,
+                selectFocusedDepartment
             };
         }
     };
@@ -342,7 +567,7 @@
         margin: 0;
         padding: 0;
         min-height: 100vh;
-        background-color: var(--gray-50);
+        background-color: #f7f9fc;
     }
     
     .position-form-container {
@@ -369,11 +594,9 @@
         
         max-width: 100%;
         margin: 0;
-        padding: 0;
-        background-color: var(--gray-50);
-        min-height: calc(100vh - 48px);
-        display: flex;
-        flex-direction: column;
+        padding: 0 12px 12px;
+        background-color: #f7f9fc;
+        min-height: 100vh;
     }
     
     /* 页面标题 */
@@ -423,33 +646,33 @@
     .form-card {
         background: white;
         border-radius: var(--border-radius);
-        box-shadow: var(--shadow-sm);
-        padding: 16px 24px;
-        margin: 16px;
-        flex: 1;
+        border: 1px solid #e5edf7;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+        padding: 20px;
+        margin: 0;
     }
     
     /* 表单标题 */
     .form-title {
         font-size: 18px;
-        font-weight: 600;
-        color: var(--gray-800);
-        margin-bottom: 20px;
-        padding-bottom: 12px;
-        border-bottom: 1px solid var(--gray-200);
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0 0 18px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid #edf2f7;
     }
     
     /* 表单字段容器 */
     .form-field {
-        margin-bottom: 20px;
+        margin-bottom: 18px;
     }
     
     .form-field-label {
         display: block;
-        font-size: 14px;
-        font-weight: 500;
-        color: var(--gray-700);
-        margin-bottom: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #334155;
+        margin-bottom: 7px;
     }
     
     .form-field-label.required::after {
@@ -461,16 +684,18 @@
     .layui-input,
     .layui-select,
     .layui-textarea {
-        border-radius: var(--border-radius);
-        border: 1px solid var(--gray-300);
+        box-sizing: border-box;
+        width: 100%;
+        border-radius: 8px;
+        border: 1px solid #dbe4f0;
         transition: var(--transition);
     }
     
     .layui-input:focus,
     .layui-select:focus,
     .layui-textarea:focus {
-        border-color: var(--primary);
-        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        border-color: #1677ff;
+        box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.1);
     }
     
     .form-error {
@@ -484,7 +709,161 @@
     /* 文本域 */
     .layui-textarea {
         resize: vertical;
-        min-height: 100px;
+        min-height: 92px;
+    }
+
+    .form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+    }
+
+    .department-picker {
+        position: relative;
+        z-index: 2;
+    }
+
+    .department-picker-input {
+        display: flex;
+        align-items: center;
+        min-height: 40px;
+        border: 1px solid #dbe4f0;
+        border-radius: 8px;
+        background: #fff;
+        transition: var(--transition);
+    }
+
+    .department-picker-input:focus-within {
+        border-color: #1677ff;
+        box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.1);
+    }
+
+    .department-picker-input > .fa-sitemap {
+        flex: 0 0 auto;
+        margin-left: 13px;
+        color: #94a3b8;
+    }
+
+    .department-picker-input input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 38px;
+        padding: 0 10px;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: #0f172a;
+        font-size: 13px;
+    }
+
+    .department-picker-clear,
+    .department-picker-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 32px;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: #94a3b8;
+        cursor: pointer;
+    }
+
+    .department-picker-clear:hover,
+    .department-picker-toggle:hover {
+        color: #1677ff;
+    }
+
+    .department-picker-toggle.is-open i {
+        transform: rotate(180deg);
+    }
+
+    .department-picker-toggle i {
+        transition: transform 0.2s ease;
+    }
+
+    .department-picker-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        left: 0;
+        max-height: 236px;
+        overflow-y: auto;
+        padding: 6px;
+        border: 1px solid #dbe4f0;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+        z-index: 30;
+    }
+
+    .department-picker-option {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        width: 100%;
+        min-height: 38px;
+        padding: 7px 9px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: #334155;
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .department-picker-option:hover,
+    .department-picker-option.is-active {
+        background: #f1f6ff;
+        color: #1677ff;
+    }
+
+    .department-picker-option.is-selected {
+        background: #eaf3ff;
+        color: #1677ff;
+        font-weight: 600;
+    }
+
+    .department-picker-option-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .department-picker-option-meta {
+        margin-left: 10px;
+        color: #94a3b8;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+
+    .department-picker-option .fa-check {
+        margin-left: 10px;
+    }
+
+    .department-picker-state {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 72px;
+        padding: 0 14px;
+        color: #64748b;
+        font-size: 13px;
+        text-align: center;
+    }
+
+    .department-selection {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        color: #1677ff;
+        font-size: 12px;
+        font-weight: 600;
     }
     
     /* 错误信息 */
@@ -499,14 +878,16 @@
         display: flex;
         gap: 12px;
         justify-content: flex-end;
-        padding-top: 20px;
-        border-top: 1px solid var(--gray-200);
+        padding-top: 18px;
+        border-top: 1px solid #edf2f7;
     }
     
     /* 表单按钮 */
     .form-button {
-        padding: 8px 24px;
-        border-radius: var(--border-radius);
+        min-width: 82px;
+        height: 38px;
+        padding: 0 16px;
+        border-radius: 8px;
         border: none;
         cursor: pointer;
         font-size: 14px;
@@ -518,14 +899,15 @@
     }
     
     .btn-save {
-        background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+        background: #1677ff;
         color: white;
-        box-shadow: 0 2px 4px rgba(59, 130, 246, 0.2);
+        box-shadow: none;
     }
     
     .btn-save:hover:not(:disabled) {
-        transform: translateY(-1px);
-        box-shadow: 0 4px 8px rgba(59, 130, 246, 0.3);
+        background: #0958d9;
+        transform: none;
+        box-shadow: none;
         color: white;
     }
     
@@ -535,12 +917,12 @@
     }
     
     .btn-cancel {
-        background-color: var(--gray-100);
-        color: var(--gray-700);
+        background-color: #f3f5f8;
+        color: #475569;
     }
     
     .btn-cancel:hover {
-        background-color: var(--gray-200);
+        background-color: #e7edf5;
     }
     
     /* 加载状态 */
@@ -615,11 +997,16 @@
     /* 响应式设计 */
     @media (max-width: 768px) {
         .position-form-container {
-            padding: 12px;
+            padding: 0 12px 12px;
         }
         
         .form-card {
             padding: 16px;
+        }
+
+        .form-grid {
+            grid-template-columns: 1fr;
+            gap: 0;
         }
         
         .button-container {

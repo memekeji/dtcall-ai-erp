@@ -283,7 +283,7 @@
                     <td>{{ user.id }}</td>
                     <td>{{ user.username }}</td>
                     <td>{{ user.name }}</td>
-                    <td>{{ user.department.name if user.department else '未分配' }}</td>
+                    <td>{% if user.did %}{% for dept in departments %}{% if dept.id == user.did %}{{ dept.name }}{% endif %}{% endfor %}{% else %}未分配{% endif %}</td>
                     <td>
                         {% if user.groups.all %}
                         {% for group in user.groups.all %}

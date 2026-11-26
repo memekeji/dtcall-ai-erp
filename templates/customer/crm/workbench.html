@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>销售工作台</title>
+    <link rel="stylesheet" href="/static/layui/css/layui.css">
+    <link rel="stylesheet" href="/static/css/dtcall-ui.css">
+    <link rel="stylesheet" href="/static/css/crm-workspace.css">
+    <style>
+        .workspace-head {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            align-items: flex-start;
+            flex-wrap: wrap;
+        }
+        .workspace-head-copy {
+            flex: 1 1 320px;
+        }
+        .workspace-head-copy p {
+            margin: 6px 0 0;
+            color: #64748b;
+        }
+        .workspace-actions {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            justify-content: flex-end;
+            flex: 0 0 auto;
+            margin-left: auto;
+        }
+        .workspace-filters {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: nowrap;
+        }
+        .workspace-filters .layui-input {
+            width: 180px;
+            min-width: 180px;
+        }
+        .workspace-actions .layui-btn {
+            height: 38px;
+            line-height: 38px;
+            padding: 0 16px;
+        }
+        .dashboard-metrics {
+            margin-top: 14px;
+        }
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-top: 14px;
+        }
+        .dashboard-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .dashboard-table th,
+        .dashboard-table td {
+            padding: 9px 0;
+            border-bottom: 1px solid #edf0f2;
+            text-align: left;
+        }
+        @media (max-width: 900px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
+            .workspace-actions {
+                width: 100%;
+                justify-content: flex-start;
+                flex-wrap: wrap;
+                margin-left: 0;
+            }
+            .workspace-filters {
+                flex-wrap: wrap;
+            }
+        }
+        @media (max-width: 640px) {
+            .workspace-filters {
+                width: 100%;
+            }
+            .workspace-filters .layui-input {
+                flex: 1 1 160px;
+                width: auto;
+                min-width: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="crm-page">
+    <header class="workspace-head">
+        <div class="workspace-head-copy">
+            <h1>销售工作台</h1>
+            <p>统一查看待办、风险、预测与销售漏斗。</p>
+        </div>
+        <div class="workspace-actions">
+            <form class="workspace-filters" method="get">
+                <input class="layui-input" type="date" name="start_date" value="{{ filters.start_date|date:'Y-m-d' }}">
+                <input class="layui-input" type="date" name="end_date" value="{{ filters.end_date|date:'Y-m-d' }}">
+                <button class="layui-btn layui-btn-normal" type="submit">应用</button>
+            </form>
+            <a class="layui-btn" href="{% url 'customer:crm_opportunity_list' %}">商机管道</a>
+        </div>
+    </header>
+    <section class="metrics">{% for key, metric in workbench_metrics.items %}<a class="metric" href="{{ metric.url }}"><span>{{ metric.label }}</span><strong>{% if metric.amount %}{{ metric.amount }}{% else %}{{ metric.count }}{% endif %}</strong><small>{% if metric.amount %}{{ metric.count }} 项{% endif %}</small></a>{% endfor %}</section>
+    <section class="metrics dashboard-metrics">{% for metric in dashboard_metrics %}<article class="metric"><span>{{ metric.label }}</span><strong>{{ metric.value }}</strong><small><a href="{{ metric.url }}">查看明细</a></small></article>{% endfor %}</section>
+    <div class="grid">
+        <section class="section"><h2>逾期任务</h2>{% for task in overdue_tasks %}<p><a href="{% url 'customer:crm_activity_task_center' %}">{{ task.title }}</a> · {{ task.customer.name }} · {{ task.due_at|date:"Y-m-d H:i" }}</p>{% empty %}<div class="empty">暂无逾期任务</div>{% endfor %}</section>
+        <section class="section"><h2>风险商机</h2>{% for opportunity in risk_opportunities %}<p><a href="{% url 'customer:crm_opportunity_detail' opportunity.id %}">{{ opportunity.name }}</a> · {{ opportunity.customer.name }}</p>{% empty %}<div class="empty">暂无风险商机</div>{% endfor %}</section>
+    </div>
+    <div class="dashboard-grid">
+        <section class="section">
+            <h2>转化漏斗</h2>
+            <table class="dashboard-table">
+                <tr><th>线索总数</th><td>{{ funnel.leads.total }}</td></tr>
+                <tr><th>已转化线索</th><td>{{ funnel.leads.converted }}</td></tr>
+                <tr><th>线索转化率</th><td>{{ funnel.leads.conversion_rate }}%</td></tr>
+                <tr><th>赢单</th><td>{{ funnel.opportunities.won }}</td></tr>
+                <tr><th>输单</th><td>{{ funnel.opportunities.lost }}</td></tr>
+            </table>
+        </section>
+        <section class="section">
+            <h2>预测分类金额</h2>
+            <table class="dashboard-table">
+                {% for category, amount in forecast_categories.items %}
+                <tr><th>{{ category }}</th><td>{{ amount }}</td></tr>
+                {% empty %}
+                <tr><td>暂无预测数据</td></tr>
+                {% endfor %}
+            </table>
+        </section>
+    </div>
+    <section class="section">
+        <h2>阶段停留效率</h2>
+        <table class="dashboard-table">
+            <thead>
+                <tr><th>阶段</th><th>迁移次数</th><th>平均停留</th></tr>
+            </thead>
+            <tbody>
+                {% for row in stage_durations %}
+                <tr><td>{{ row.stage_name }}</td><td>{{ row.transitions }}</td><td>{{ row.average_seconds }} 秒</td></tr>
+                {% empty %}
+                <tr><td colspan="3">暂无阶段历史</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+</main>
+</body>
+</html>

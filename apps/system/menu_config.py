@@ -151,6 +151,14 @@ system_menus = {
         "sort": 16,
         "status": 1
     },
+    1422: {
+        "id": 1422,
+        "title": "薪资管理",
+        "src": "/payroll/",
+        "pid_id": 1107,
+        "sort": 17,
+        "status": 1
+    },
 
 
     1416: {
@@ -158,7 +166,7 @@ system_menus = {
         "title": "招聘仪表盘",
         "src": "/hrbp/dashboard/",
         "pid_id": 1107,
-        "sort": 17,
+        "sort": 18,
         "status": 1
     },
     1417: {
@@ -166,7 +174,7 @@ system_menus = {
         "title": "候选人筛选",
         "src": "/hrbp/screening/",
         "pid_id": 1107,
-        "sort": 18,
+        "sort": 19,
         "status": 1
     },
     1418: {
@@ -174,7 +182,7 @@ system_menus = {
         "title": "面试管理",
         "src": "/hrbp/interviews/",
         "pid_id": 1107,
-        "sort": 19,
+        "sort": 20,
         "status": 1
     },
     1419: {
@@ -182,7 +190,7 @@ system_menus = {
         "title": "在线考核",
         "src": "/hrbp/exams/",
         "pid_id": 1107,
-        "sort": 20,
+        "sort": 21,
         "status": 1
     },
     1420: {
@@ -190,7 +198,7 @@ system_menus = {
         "title": "入职管理",
         "src": "/hrbp/onboarding/",
         "pid_id": 1107,
-        "sort": 21,
+        "sort": 22,
         "status": 1
     },
     1421: {
@@ -198,7 +206,7 @@ system_menus = {
         "title": "流程配置",
         "src": "/hrbp/config/",
         "pid_id": 1107,
-        "sort": 22,
+        "sort": 23,
         "status": 1
     },
 
@@ -901,50 +909,10 @@ system_menus = {
     },
     1201: {
         "id": 1201,
-        "title": "客户字段",
-        "src": "/customer/field/list/",
+        "title": "客户字段管理",
+        "src": "/customer/field-management/",
         "pid_id": 1187,
         "sort": 79,
-        "status": 1
-    },
-    1202: {
-        "id": 1202,
-        "title": "客户来源",
-        "src": "/customer/source/list/",
-        "pid_id": 1187,
-        "sort": 80,
-        "status": 1
-    },
-    1203: {
-        "id": 1203,
-        "title": "客户等级",
-        "src": "/customer/grade/list/",
-        "pid_id": 1187,
-        "sort": 81,
-        "status": 1
-    },
-    1204: {
-        "id": 1204,
-        "title": "客户意向",
-        "src": "/customer/intent/list/",
-        "pid_id": 1187,
-        "sort": 82,
-        "status": 1
-    },
-    1205: {
-        "id": 1205,
-        "title": "跟进字段",
-        "src": "/customer/follow/field/list/",
-        "pid_id": 1187,
-        "sort": 83,
-        "status": 1
-    },
-    1206: {
-        "id": 1206,
-        "title": "订单字段",
-        "src": "/customer/order/field/list/",
-        "pid_id": 1187,
-        "sort": 84,
         "status": 1
     },
     1207: {
@@ -1059,12 +1027,20 @@ system_menus = {
         "sort": 97,
         "status": 1
     },
+    1231: {
+        "id": 1231,
+        "title": "服务分类",
+        "src": "/contract/servicecategory/",
+        "pid_id": 1690,
+        "sort": 98,
+        "status": 1
+    },
     1221: {
         "id": 1221,
         "title": "供应商管理",
         "src": "/contract/supplier/",
         "pid_id": 1690,
-        "sort": 98,
+        "sort": 99,
         "status": 1
     },
     1222: {
@@ -1072,7 +1048,7 @@ system_menus = {
         "title": "采购分类",
         "src": "/contract/purchasecategory/",
         "pid_id": 1690,
-        "sort": 99,
+        "sort": 100,
         "status": 1
     },
     1223: {
@@ -1080,7 +1056,7 @@ system_menus = {
         "title": "采购项目",
         "src": "/contract/purchaseitem/",
         "pid_id": 1690,
-        "sort": 100,
+        "sort": 101,
         "status": 1
     },
     # ── AI 合同审查 ──
@@ -1493,6 +1469,32 @@ system_menus = {
         "sort": 7,
         "status": 1
     },
+    1710: {
+        "id": 1710,
+        "title": "进销存管理",
+        "src": "javascript:;",
+        "pid_id": 0,
+        "sort": 129,
+        "status": 1
+    },
+    1711: {"id": 1711, "title": "进销存工作台", "src": "/inventory/", "pid_id": 1710, "sort": 1, "status": 1},
+    1712: {"id": 1712, "title": "仓库管理", "src": "/inventory/warehouse/", "pid_id": 1710, "sort": 2, "status": 1},
+    1713: {"id": 1713, "title": "库位管理", "src": "/inventory/location/", "pid_id": 1710, "sort": 3, "status": 1},
+    1714: {"id": 1714, "title": "物料分类", "src": "/inventory/category/", "pid_id": 1710, "sort": 4, "status": 1},
+    1715: {"id": 1715, "title": "物料档案", "src": "/inventory/item/", "pid_id": 1710, "sort": 5, "status": 1},
+    1716: {"id": 1716, "title": "库存台账", "src": "/inventory/inventory/", "pid_id": 1710, "sort": 6, "status": 1},
+    1717: {"id": 1717, "title": "库存流水", "src": "/inventory/transaction/", "pid_id": 1710, "sort": 7, "status": 1},
+    1718: {"id": 1718, "title": "入库管理", "src": "/inventory/stockin/", "pid_id": 1710, "sort": 8, "status": 1},
+    1719: {"id": 1719, "title": "出库管理", "src": "/inventory/stockout/", "pid_id": 1710, "sort": 9, "status": 1},
+    1720: {"id": 1720, "title": "调拨管理", "src": "/inventory/transfer/", "pid_id": 1710, "sort": 10, "status": 1},
+    1721: {"id": 1721, "title": "盘点管理", "src": "/inventory/check/", "pid_id": 1710, "sort": 11, "status": 1},
+    1722: {"id": 1722, "title": "采购订单", "src": "/inventory/purchase/", "pid_id": 1710, "sort": 12, "status": 1},
+    1723: {"id": 1723, "title": "销售订单", "src": "/inventory/sales/", "pid_id": 1710, "sort": 13, "status": 1},
+    1724: {"id": 1724, "title": "库存预警", "src": "/inventory/alert/", "pid_id": 1710, "sort": 14, "status": 1},
+    1725: {"id": 1725, "title": "库存报表", "src": "/inventory/report/summary/", "pid_id": 1710, "sort": 15, "status": 1},
+    1726: {"id": 1726, "title": "批次成本调整", "src": "/inventory/cost-adjustment/", "pid_id": 1710, "sort": 16, "status": 1},
+    1727: {"id": 1727, "title": "库存会计配置", "src": "/inventory/accounting-profile/", "pid_id": 1710, "sort": 17, "status": 1},
+    1728: {"id": 1728, "title": "物流费用账单", "src": "/inventory/logistics-charges/", "pid_id": 1710, "sort": 18, "status": 1},
     1271: {
         "id": 1271,
         "title": "AI智能中心",
@@ -1678,7 +1680,14 @@ system_menus = {
         "pid_id": 1400,
         "sort": 4,
         "status": 1
-    }
+    },
+    12530: {"id": 12530, "title": "销售工作台", "src": "/customer/crm/workbench/", "pid_id": 1187, "sort": 69, "status": 1},
+    12531: {"id": 12531, "title": "销售线索", "src": "/customer/crm/leads/", "pid_id": 1187, "sort": 70, "status": 1},
+    12532: {"id": 12532, "title": "商机管道", "src": "/customer/crm/opportunities/", "pid_id": 1187, "sort": 71, "status": 1},
+    12533: {"id": 12533, "title": "活动与任务", "src": "/customer/crm/activities-tasks/", "pid_id": 1187, "sort": 72, "status": 1},
+    12534: {"id": 12534, "title": "报价管理", "src": "/customer/crm/quotes/", "pid_id": 1187, "sort": 73, "status": 1},
+    12535: {"id": 12535, "title": "销售驾驶舱", "src": "/customer/crm/dashboard/", "pid_id": 1187, "sort": 74, "status": 0},
+    12536: {"id": 12536, "title": "销售预测", "src": "/customer/crm/forecast/", "pid_id": 1187, "sort": 75, "status": 1}
 }
 
 # 菜单树结构

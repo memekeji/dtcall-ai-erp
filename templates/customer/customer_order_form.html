@@ -3,7 +3,7 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>{% if form.instance.pk %}编辑客户订单{% else %}添加客户订单{% endif %}</title>
+    <title>添加客户订单</title>
     <meta name="renderer" content="webkit">
     <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -14,7 +14,6 @@
             padding: 15px;
             border-radius: 6px;
             margin-bottom: 20px;
-            border-left: 4px solid #1e9fff;
         }
         .required-field::after {
             content: " *";
@@ -46,7 +45,7 @@
             float: none;
             margin-bottom: 12px;
             padding: 0;
-            color: #6a7a90;
+            color: #52627a;
         }
     </style>
 </head>
@@ -56,46 +55,70 @@
             <div class="layui-col-md12">
                 <div class="layui-card">
                     <div class="layui-card-header">
-                        <i class="layui-icon layui-icon-list"></i> {% if form.instance.pk %}编辑客户订单{% else %}添加客户订单{% endif %}
+                        <i class="layui-icon layui-icon-list"></i> 添加客户订单
                     </div>
                     <div class="layui-card-body">
                         <!-- 客户信息 -->
+                        {% if customer %}
                         <div class="customer-info">
                             <p><strong>客户名称：</strong>{{ customer.name }}</p>
                         </div>
+                        {% endif %}
                         
                         <form class="layui-form" method="post" id="orderForm">
                             {% csrf_token %}
-                            <input type="hidden" name="customer_id" value="{{ customer.id }}">
-                            
-                            <!-- 错误提示区域 -->
-                            {% if form.errors %}
-                            <div class="layui-alert layui-bg-red layui-text-white" style="margin-bottom: 20px;">
-                                <ul>
-                                    {% for field in form %}
-                                        {% for error in field.errors %}
-                                            <li>{{ field.label }}: {{ error }}</li>
+                            {% if customer %}
+                            <input type="hidden" name="customer_id" id="customerId" value="{{ customer.id }}">
+                            {% else %}
+                            <div class="layui-form-item">
+                                <label class="layui-form-label required-field">客户名称</label>
+                                <div class="layui-input-block">
+                                    <select name="customer_id" id="customerId" lay-filter="customerSelect" lay-verify="required" lay-search="">
+                                        <option value="">请选择客户</option>
+                                        {% for item in customers %}
+                                        <option value="{{ item.id }}">{{ item.name }}</option>
                                         {% endfor %}
-                                    {% endfor %}
-                                    {% for error in form.non_field_errors %}
-                                        <li>{{ error }}</li>
-                                    {% endfor %}
-                                </ul>
+                                    </select>
+                                </div>
                             </div>
                             {% endif %}
                             
                             <div class="layui-row layui-col-space15">
                                 <div class="layui-col-md6">
                                     <div class="layui-form-item">
+                                        <label class="layui-form-label required-field">订单类型</label>
+                                        <div class="layui-input-block">
+                                            <select name="order_type" id="orderType" lay-verify="required" lay-filter="orderType">
+                                                <option value="sales" selected>销售订单</option>
+                                                <option value="purchase">采购订单</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="layui-col-md6 purchase-only" id="supplierRow" style="display: none;">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label required-field">供应商</label>
+                                        <div class="layui-input-block">
+                                            <select name="supplier_id" id="supplierId" lay-search="">
+                                                <option value="">请选择供应商</option>
+                                                {% for supplier in suppliers %}
+                                                <option value="{{ supplier.id }}">{{ supplier.name }}{% if supplier.code %}（{{ supplier.code }}）{% endif %}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="layui-row layui-col-space15">
+                                <div class="layui-col-md6">
+                                    <div class="layui-form-item">
                                         <label class="layui-form-label required-field">订单编号</label>
                                         <div class="layui-input-block">
                                             <input type="text" name="order_number" 
-                                                   value="{{ form.order_number.value|default:default_order_number }}"
+                                                   value="{{ default_order_number }}"
                                                    placeholder="请输入订单编号" 
                                                    class="layui-input" lay-verify="required">
-                                            {% if form.order_number.errors %}
-                                                <span class="error-message">{{ form.order_number.errors.0 }}</span>
-                                            {% endif %}
                                         </div>
                                     </div>
                                 </div>
@@ -103,13 +126,12 @@
                                     <div class="layui-form-item">
                                         <label class="layui-form-label required-field">产品名称</label>
                                         <div class="layui-input-block">
-                                            <select name="product_id" id="productSelect" lay-verify="required" lay-search="">
+                                            <select name="product_id" id="productSelect" lay-filter="productSelect" lay-verify="required" lay-search="">
                                                 <option value="">请选择产品</option>
                                                 {% for category in product_categories %}
                                                 <optgroup label="{{ category.name }}">
-                                                    {% for product in category.product_set.all %}
+                                                    {% for product in category.products.all %}
                                                     <option value="{{ product.id }}" 
-                                                            {% if form.product_id.value == product.id|stringformat:'s' %}selected{% endif %}
                                                             data-name="{{ product.name }}" 
                                                             data-price="{{ product.price|default:0 }}">
                                                         {{ product.name }} - ￥{{ product.price|default:0 }}
@@ -119,28 +141,22 @@
                                                 {% endfor %}
                                             </select>
                                             <input type="hidden" name="product_name" id="productName" 
-                                                   value="{{ form.product_name.value|default:'' }}">
-                                            {% if form.product_id.errors %}
-                                                <span class="error-message">{{ form.product_id.errors.0 }}</span>
-                                            {% endif %}
+                                                   value="">
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <div class="layui-row layui-col-space15">
                                 <div class="layui-col-md6">
                                     <div class="layui-form-item">
                                         <label class="layui-form-label required-field">订单金额</label>
                                         <div class="layui-input-block">
                                             <input type="number" name="amount" 
-                                                   value="{{ form.amount.value|default:'' }}"
+                                                   value=""
                                                    placeholder="请输入订单金额" 
                                                    class="layui-input" lay-verify="required|number" 
                                                    step="0.01" min="0">
-                                            {% if form.amount.errors %}
-                                                <span class="error-message">{{ form.amount.errors.0 }}</span>
-                                            {% endif %}
                                         </div>
                                     </div>
                                 </div>
@@ -148,18 +164,48 @@
                                     <div class="layui-form-item">
                                         <label class="layui-form-label">关联合同</label>
                                         <div class="layui-input-block">
-                                            <select name="contract_id">
+                                            <select name="contract_id" id="contractId">
                                                 <option value="">请选择关联合同（可选）</option>
                                                 {% for contract in contracts %}
-                                                <option value="{{ contract.id }}" 
-                                                        {% if form.contract_id.value == contract.id|stringformat:'s' %}selected{% endif %}>
+                                                <option value="{{ contract.id }}" data-customer-id="{{ contract.customer_id }}">
                                                     {{ contract.name }} ({{ contract.contract_number }})
                                                 </option>
                                                 {% endfor %}
                                             </select>
-                                            {% if form.contract_id.errors %}
-                                                <span class="error-message">{{ form.contract_id.errors.0 }}</span>
-                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="layui-row layui-col-space15" id="initialSettlementPanel">
+                                <div class="layui-col-md4">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label required-field" id="settlementStatusLabel">收款状态</label>
+                                        <div class="layui-input-block">
+                                            <select name="settlement_status" id="settlementStatus" lay-verify="required" lay-filter="settlementStatus">
+                                                <option value="" selected>请选择收款状态</option>
+                                                <option value="pending">未收款</option>
+                                                <option value="partial">部分收款</option>
+                                                <option value="settled">已全额收款</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="layui-col-md4" id="settlementAmountRow" style="display: none;">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label" id="settlementAmountLabel">收款金额</label>
+                                        <div class="layui-input-block">
+                                            <input type="number" name="settlement_amount" id="settlementAmount" value=""
+                                                   placeholder="请输入本次收付款金额" class="layui-input" min="0.01" step="0.01">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="layui-col-md4" id="settlementDateRow" style="display: none;">
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label" id="settlementDateLabel">收款日期</label>
+                                        <div class="layui-input-block">
+                                            <input type="text" name="settlement_date" id="settlementDate"
+                                                   value="{{ now|date:'Y-m-d' }}" class="layui-input" placeholder="请选择日期">
                                         </div>
                                     </div>
                                 </div>
@@ -172,17 +218,14 @@
                                         <div class="layui-input-block">
                                             <select name="status" lay-verify="required">
                                                 <option value="">请选择订单状态</option>
-                                                <option value="pending" {% if form.status.value == 'pending' %}selected{% endif %}>待处理</option>
-                                                <option value="confirmed" {% if form.status.value == 'confirmed' %}selected{% endif %}>已确认</option>
-                                                <option value="processing" {% if form.status.value == 'processing' %}selected{% endif %}>处理中</option>
-                                                <option value="shipped" {% if form.status.value == 'shipped' %}selected{% endif %}>已发货</option>
-                                                <option value="delivered" {% if form.status.value == 'delivered' %}selected{% endif %}>已交付</option>
-                                                <option value="completed" {% if form.status.value == 'completed' %}selected{% endif %}>已完成</option>
-                                                <option value="cancelled" {% if form.status.value == 'cancelled' %}selected{% endif %}>已取消</option>
+                                                <option value="pending" selected>待处理</option>
+                                                <option value="confirmed">已确认</option>
+                                                <option value="processing">处理中</option>
+                                                <option value="shipped">已发货</option>
+                                                <option value="delivered">已交付</option>
+                                                <option value="completed">已完成</option>
+                                                <option value="cancelled">已取消</option>
                                             </select>
-                                            {% if form.status.errors %}
-                                                <span class="error-message">{{ form.status.errors.0 }}</span>
-                                            {% endif %}
                                         </div>
                                     </div>
                                 </div>
@@ -191,12 +234,36 @@
                                         <label class="layui-form-label required-field">订单日期</label>
                                         <div class="layui-input-block">
                                             <input type="text" name="order_date" 
-                                                   value="{{ form.order_date.value|date:'Y-m-d' }}"
+                                                   value="{{ now|date:'Y-m-d' }}"
                                                    class="layui-input" id="orderDate" 
                                                    placeholder="请选择订单日期" lay-verify="required">
-                                            {% if form.order_date.errors %}
-                                                <span class="error-message">{{ form.order_date.errors.0 }}</span>
-                                            {% endif %}
+                                        </div>
+                                    </div>
+
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label">到期日期</label>
+                                        <div class="layui-input-block">
+                                            <input type="text" name="expiry_date" value=""
+                                                   class="layui-input" id="expiryDate" placeholder="请选择到期日期">
+                                        </div>
+                                    </div>
+
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label">提前提醒</label>
+                                        <div class="layui-input-inline">
+                                            <input type="number" name="remind_before_days" value="7"
+                                                   class="layui-input" min="0" max="365" step="1">
+                                        </div>
+                                        <div class="layui-form-mid layui-word-aux">天；归属员工始终接收站内提醒</div>
+                                    </div>
+
+                                    <div class="layui-form-item">
+                                        <label class="layui-form-label">提醒客户</label>
+                                        <div class="layui-input-block">
+                                            <input type="hidden" name="reminder_channels_present" value="1">
+                                            <input type="checkbox" name="reminder_channels" value="email" title="邮件">
+                                            <input type="checkbox" name="reminder_channels" value="sms" title="短信">
+                                            <div class="layui-form-mid layui-word-aux">仅销售订单；需联系人资料和已验证渠道凭证</div>
                                         </div>
                                     </div>
                                 </div>
@@ -206,14 +273,10 @@
                                 <label class="layui-form-label">备注信息</label>
                                 <div class="layui-input-block">
                                     <textarea name="remark" placeholder="请输入备注信息" 
-                                              class="layui-textarea" style="min-height: 100px;">{{ form.remark.value|default:'' }}</textarea>
-                                    {% if form.remark.errors %}
-                                        <span class="error-message">{{ form.remark.errors.0 }}</span>
-                                    {% endif %}
+                                              class="layui-textarea" style="min-height: 100px;"></textarea>
                                 </div>
                             </div>
 
-                            {% if not form.instance.pk %}
                             <div class="layui-form-item">
                                 <label class="layui-form-label">自动创建关联信息</label>
                                 <div class="layui-input-block">
@@ -224,7 +287,6 @@
                                     </div>
                                 </div>
                             </div>
-                            {% endif %}
                             
                             {% if order_fields %}
                             <div class="layui-form-item layui-form-text">
@@ -326,14 +388,28 @@
             var laydate = layui.laydate;
             var layer = layui.layer;
             var upload = layui.upload;
+            var $ = layui.$ || layui.jquery;
             
             // 日期选择器
             laydate.render({
                 elem: '#orderDate',
                 type: 'date',
                 format: 'yyyy-MM-dd',
-                value: '{{ form.order_date.value|date:"Y-m-d"|default:now|date:"Y-m-d" }}'
+                value: '{{ now|date:"Y-m-d" }}'
             });
+            laydate.render({ elem: '#expiryDate', type: 'date', format: 'yyyy-MM-dd' });
+            laydate.render({ elem: '#settlementDate', type: 'date', format: 'yyyy-MM-dd', value: '{{ now|date:"Y-m-d" }}' });
+            var contractOptions = $('#contractId option[data-customer-id]').clone();
+            function updateCustomerContracts() {
+                var customerId = String($('#customerId').val() || '');
+                $('#contractId option[data-customer-id]').remove();
+                contractOptions.each(function() {
+                    if (String($(this).data('customer-id')) === customerId) $('#contractId').append($(this).clone());
+                });
+                form.render('select');
+            }
+            form.on('select(customerSelect)', updateCustomerContracts);
+            updateCustomerContracts();
             
             // 初始化自定义字段的日期选择器
             // 自定义字段初始化通过服务器端渲染完成
@@ -351,6 +427,46 @@
                         $('input[name="amount"]').val(productPrice);
                     }
                 }
+            });
+
+            form.on('select(orderType)', function(data) {
+                var isPurchase = data.value === 'purchase';
+                $('#supplierRow').toggle(isPurchase);
+                if (!isPurchase) $('#supplierId').val('');
+                $('#supplierId').attr('lay-verify', isPurchase ? 'required' : '');
+                updateSettlementFields();
+                form.render('select');
+            });
+
+            function updateSettlementFields() {
+                var status = $('#settlementStatus').val();
+                var hasPayment = status === 'partial' || status === 'settled';
+                $('#settlementAmountRow').toggle(status === 'partial');
+                $('#settlementDateRow').toggle(hasPayment);
+                $('#settlementAmount').prop('disabled', status !== 'partial');
+                if (status !== 'partial') $('#settlementAmount').val('');
+                $('#settlementAmount').attr('lay-verify', status === 'partial' ? 'required|number' : '');
+                $('#settlementDate').prop('disabled', !hasPayment).attr('lay-verify', hasPayment ? 'required' : '');
+                var isPurchase = $('#orderType').val() === 'purchase';
+                var action = isPurchase ? '付款' : '收款';
+                $('#settlementStatusLabel').text(action + '状态');
+                $('#settlementStatus option[value=""]').text('请选择' + action + '状态');
+                $('#settlementStatus option[value="pending"]').text('未' + action);
+                $('#settlementStatus option[value="partial"]').text('部分' + action);
+                $('#settlementStatus option[value="settled"]').text('已全额' + action);
+                $('#settlementAmountLabel').text(isPurchase ? '付款金额' : '收款金额');
+                $('#settlementDateLabel').text(isPurchase ? '付款日期' : '收款日期');
+                form.render('select');
+            }
+            form.on('select(settlementStatus)', updateSettlementFields);
+            updateSettlementFields();
+            $('#orderForm').on('reset', function() {
+                setTimeout(function() {
+                    $('#supplierRow').hide();
+                    $('#supplierId').attr('lay-verify', '');
+                    updateSettlementFields();
+                    updateCustomerContracts();
+                }, 0);
             });
             
             // 表单验证
@@ -378,6 +494,11 @@
                         // 如果没有选择产品，确保product_name字段存在但为空
                         data.field.product_name = '';
                     }
+                    if (data.field.settlement_status === 'partial' &&
+                        (Number(data.field.settlement_amount) <= 0 || Number(data.field.settlement_amount) >= Number(data.field.amount))) {
+                        layer.msg('部分收付款金额必须大于0且小于订单金额', {icon: 2});
+                        return false;
+                    }
                     
                     $.ajax({
                         url: '',
@@ -392,7 +513,7 @@
                             if (window.layer) layer.closeAll('loading'); // 关闭加载动画
                             if (res && res.status === 'success') {
                                 if (window.parent && window.parent.layer) {
-                                    window.parent.layer.msg('订单{% if form.instance.pk %}更新{% else %}添加{% endif %}成功', {icon: 1}, function(){
+                                    window.parent.layer.msg('订单添加成功', {icon: 1}, function(){
                                         if (window.parent) window.parent.location.reload(); // 刷新父页面
                                     });
                                     setTimeout(function(){

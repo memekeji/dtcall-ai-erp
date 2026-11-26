@@ -1,0 +1,170 @@
+{% extends 'home/base.html' %}
+
+{% block title %}客户字段管理{% endblock %}
+
+{% block content %}
+<div class="layui-fluid field-management-page">
+    <div class="field-management-surface">
+        {% if tabs %}
+        <div class="layui-tab field-management-tabs" lay-filter="fieldManagementTabs">
+            <ul class="layui-tab-title">
+                {% for tab in tabs %}
+                <li
+                    lay-id="{{ tab.id }}"
+                    data-tab-id="{{ tab.id }}"
+                    data-url="{{ tab.url }}"
+                    class="{% if tab.id == active_tab %}layui-this{% endif %}">
+                    {{ tab.title }}
+                </li>
+                {% endfor %}
+            </ul>
+            <div class="layui-tab-content">
+                <div class="layui-tab-item layui-show">
+                    <iframe
+                        id="fieldManagementFrame"
+                        title="字段管理"
+                        src="{% for tab in tabs %}{% if tab.id == active_tab %}{{ tab.url }}{% endif %}{% endfor %}">
+                    </iframe>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="field-management-empty">当前账号没有可查看的字段配置。</div>
+        {% endif %}
+    </div>
+</div>
+
+<style>
+    .field-management-page {
+        min-width: 0;
+        padding: 18px 20px 20px;
+        box-sizing: border-box;
+    }
+
+    .field-management-surface {
+        overflow: hidden;
+        border: 1px solid #e5edf6;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 4px 16px rgba(31, 78, 121, 0.06);
+    }
+
+    .field-management-tabs {
+        display: block;
+        height: auto;
+        overflow: visible;
+    }
+
+    .field-management-tabs .layui-tab-title {
+        display: flex;
+        align-items: center;
+        height: 50px;
+        min-height: 50px;
+        padding: 0 16px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        border-bottom: 1px solid #e8eef5 !important;
+        background: #fbfdff;
+        box-sizing: border-box;
+    }
+
+    .field-management-tabs .layui-tab-title li {
+        flex: 0 0 auto;
+        height: 50px;
+        padding: 0 16px;
+        color: #64748b;
+        font-size: 14px;
+        line-height: 50px;
+    }
+
+    .field-management-tabs .layui-tab-title .layui-this {
+        color: #1677ff;
+        font-weight: 600;
+    }
+
+    .field-management-tabs .layui-tab-title .layui-this::after {
+        right: 16px;
+        left: 16px;
+        border-width: 0 0 2px;
+        border-color: #1677ff;
+    }
+
+    .field-management-tabs .layui-tab-content {
+        display: block;
+        height: auto;
+        min-height: 0;
+        padding: 0 !important;
+        overflow: hidden;
+    }
+
+    .field-management-tabs .layui-tab-item {
+        height: auto;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    #fieldManagementFrame {
+        display: block;
+        width: 100%;
+        min-height: 620px;
+        border: 0;
+        background: #f4f7fb;
+    }
+
+    .field-management-empty {
+        padding: 44px 20px;
+        color: #94a3b8;
+        text-align: center;
+    }
+
+    @media (max-width: 768px) {
+        .field-management-page {
+            padding: 12px;
+        }
+
+        .field-management-tabs .layui-tab-title {
+            padding: 0 6px;
+        }
+
+        .field-management-tabs .layui-tab-title li {
+            padding: 0 12px;
+        }
+
+        .field-management-tabs .layui-tab-title .layui-this::after {
+            right: 12px;
+            left: 12px;
+        }
+    }
+</style>
+
+{% if tabs %}
+<script>
+layui.use(['element'], function() {
+    var element = layui.element;
+    var frame = document.getElementById('fieldManagementFrame');
+
+    function resizeFrame() {
+        var frameTop = frame.getBoundingClientRect().top;
+        frame.style.height = Math.max(620, window.innerHeight - frameTop - 20) + 'px';
+    }
+
+    function setActiveTab(tabId, url) {
+        if (frame.getAttribute('src') !== url) {
+            frame.setAttribute('src', url);
+        }
+        var nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('tab', tabId);
+        window.history.replaceState({}, '', nextUrl.toString());
+    }
+
+    element.on('tab(fieldManagementTabs)', function() {
+        setActiveTab(this.getAttribute('data-tab-id'), this.getAttribute('data-url'));
+        resizeFrame();
+    });
+
+    window.addEventListener('resize', resizeFrame);
+    resizeFrame();
+});
+</script>
+{% endif %}
+{% endblock %}

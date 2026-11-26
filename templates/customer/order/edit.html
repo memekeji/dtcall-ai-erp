@@ -4,239 +4,383 @@
 {% block title %}编辑订单{% endblock %}
 
 {% block content %}
-<div class="layui-card">
-    <div class="layui-card-header">
-        <div class="layui-row">
-            <div class="layui-col-md6">
-                <span class="layui-breadcrumb">
-                    <a href="/customer/">客户管理</a>
-                    <a href="/customer/orders/">订单列表</a>
-                    <a><cite>编辑订单</cite></a>
-                </span>
-            </div>
-            <div class="layui-col-md6 text-right">
-                <button class="layui-btn layui-btn-primary" onclick="window.history.back();">返回</button>
-            </div>
+<style>
+    body { height: auto; }
+    body.iframe-body { overflow-y: auto; }
+
+    .order-editor {
+        max-width: 1180px;
+        margin: 18px auto 28px;
+        color: #1f2937;
+    }
+
+    .order-editor__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 18px 22px;
+        background: #fff;
+        border: 1px solid #e4ebf5;
+        border-radius: 8px 8px 0 0;
+    }
+
+    .order-editor__title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.35;
+        color: #172b4d;
+    }
+
+    .order-editor__breadcrumb {
+        margin-top: 6px;
+        color: #7a8799;
+        font-size: 13px;
+    }
+
+    .order-editor__breadcrumb a { color: #4d78b5; }
+
+    .order-editor__form {
+        background: #fff;
+        border: 1px solid #e4ebf5;
+        border-top: 0;
+        border-radius: 0 0 8px 8px;
+        overflow: hidden;
+    }
+
+    .order-editor__context {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        border-bottom: 1px solid #e8eef6;
+        background: #f8fbff;
+    }
+
+    .order-editor__context-item {
+        min-width: 0;
+        padding: 16px 22px;
+        border-right: 1px solid #e8eef6;
+    }
+
+    .order-editor__context-item:last-child { border-right: 0; }
+    .order-editor__context-label {
+        display: block;
+        color: #7a8799;
+        font-size: 12px;
+        line-height: 1.4;
+    }
+
+    .order-editor__context-value {
+        display: block;
+        margin-top: 5px;
+        color: #223b5b;
+        font-size: 14px;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .order-editor__section { padding: 24px 28px; }
+    .order-editor__section + .order-editor__section { border-top: 1px solid #edf1f6; }
+    .order-editor__section-heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 0 20px;
+        color: #213a5a;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .order-editor__section-heading .layui-icon { color: #1677c8; }
+    .order-editor__grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px 22px;
+    }
+
+    .order-editor__grid .is-full { grid-column: 1 / -1; }
+    .order-editor .layui-form-item { margin-bottom: 0; }
+    .order-editor .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        height: auto;
+        padding: 0 0 8px;
+        color: #46566d;
+        text-align: left;
+        line-height: 1.25;
+    }
+
+    .order-editor .layui-input-block { margin-left: 0; min-height: 38px; }
+    .order-editor .layui-input,
+    .order-editor .layui-textarea {
+        border-color: #d7e1ee;
+        border-radius: 5px;
+        color: #1f2937;
+    }
+
+    .order-editor .layui-input:focus,
+    .order-editor .layui-textarea:focus { border-color: #3a91d8 !important; }
+    .order-editor .layui-textarea { min-height: 94px; resize: vertical; }
+    .order-editor .layui-form-select .layui-input { border-radius: 5px; }
+    .order-editor__hint { margin-top: 7px; color: #8a96a8; font-size: 12px; line-height: 1.45; }
+
+    .order-editor__actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+        padding: 16px 28px;
+        border-top: 1px solid #e8eef6;
+        background: #fbfcfe;
+    }
+
+    .order-editor__actions .layui-btn { min-width: 92px; border-radius: 5px; }
+
+    @media (max-width: 760px) {
+        .order-editor { margin: 0; }
+        body:not(.iframe-body) .order-editor { padding-bottom: 180px; }
+        .order-editor__header { align-items: flex-start; padding: 16px; }
+        .order-editor__context { grid-template-columns: 1fr; }
+        .order-editor__context-item { padding: 12px 16px; border-right: 0; border-bottom: 1px solid #e8eef6; }
+        .order-editor__context-item:last-child { border-bottom: 0; }
+        .order-editor__section { padding: 20px 16px; }
+        .order-editor__grid { grid-template-columns: 1fr; gap: 16px; }
+        .order-editor__grid .is-full { grid-column: auto; }
+        .order-editor__actions { padding: 14px 16px; }
+    }
+</style>
+
+<main class="order-editor">
+    <header class="order-editor__header">
+        <div>
+            <h1 class="order-editor__title">编辑订单</h1>
+            <nav class="order-editor__breadcrumb" aria-label="面包屑">
+                <a href="/customer/">客户管理</a><span> / </span>
+                <a href="{% url 'customer:customer_order_list' %}">订单列表</a><span> / </span>
+                <span>编辑订单</span>
+            </nav>
         </div>
-    </div>
-    
-    <div class="layui-card-body">
-        <form class="layui-form" lay-filter="orderForm" method="post">
-            {% csrf_token %}
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">订单编号</label>
-                <div class="layui-input-block">
-                    <input type="text" name="order_number" value="{{ order.order_number }}" readonly 
-                           class="layui-input layui-bg-gray">
-                </div>
+        <a class="layui-btn layui-btn-primary" href="{% url 'customer:customer_order_list' %}">
+            <i class="layui-icon layui-icon-return"></i> 返回列表
+        </a>
+    </header>
+
+    <form class="layui-form order-editor__form" lay-filter="orderForm" method="post" novalidate>
+        {% csrf_token %}
+
+        <section class="order-editor__context" aria-label="订单基本信息">
+            <div class="order-editor__context-item">
+                <span class="order-editor__context-label">订单编号</span>
+                <strong class="order-editor__context-value" title="{{ order.order_number }}">{{ order.order_number }}</strong>
             </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">客户名称</label>
-                <div class="layui-input-block">
-                    <input type="text" name="customer_name" value="{{ order.customer.name }}" readonly 
-                           class="layui-input layui-bg-gray">
-                </div>
+            <div class="order-editor__context-item">
+                <span class="order-editor__context-label">关联客户</span>
+                <strong class="order-editor__context-value" title="{{ order.customer.name }}">{{ order.customer.name }}</strong>
             </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">产品名称 <span class="layui-red">*</span></label>
-                <div class="layui-input-block">
-                    <input type="text" name="product_name" value="{{ order.product_name }}" 
-                           placeholder="请输入产品名称" lay-verify="required" class="layui-input">
-                </div>
+            <div class="order-editor__context-item">
+                <span class="order-editor__context-label">最近更新</span>
+                <strong class="order-editor__context-value">{{ order.update_time|date:'Y-m-d H:i' }}</strong>
             </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">订单金额 <span class="layui-red">*</span></label>
-                <div class="layui-input-block">
-                    <input type="number" name="amount" value="{{ order.amount }}" 
-                           placeholder="请输入订单金额" lay-verify="required|number" 
-                           class="layui-input" min="0" step="0.01">
+        </section>
+
+        <section class="order-editor__section">
+            <h2 class="order-editor__section-heading"><i class="layui-icon layui-icon-form"></i>订单信息</h2>
+            <div class="order-editor__grid">
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="order_type">订单类型 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <select id="order_type" name="order_type" lay-verify="required" lay-filter="orderType">
+                            <option value="sales" {% if order.order_type == 'sales' %}selected{% endif %}>销售订单</option>
+                            <option value="purchase" {% if order.order_type == 'purchase' %}selected{% endif %}>采购订单</option>
+                        </select>
+                    </div>
                 </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">订单状态 <span class="layui-red">*</span></label>
-                <div class="layui-input-block">
-                    <select name="status" lay-verify="required">
-                        <option value="pending" {% if order.status == 'pending' %}selected{% endif %}>待处理</option>
-                        <option value="confirmed" {% if order.status == 'confirmed' %}selected{% endif %}>已确认</option>
-                        <option value="processing" {% if order.status == 'processing' %}selected{% endif %}>处理中</option>
-                        <option value="shipped" {% if order.status == 'shipped' %}selected{% endif %}>已发货</option>
-                        <option value="delivered" {% if order.status == 'delivered' %}selected{% endif %}>已交付</option>
-                        <option value="completed" {% if order.status == 'completed' %}selected{% endif %}>已完成</option>
-                        <option value="cancelled" {% if order.status == 'cancelled' %}selected{% endif %}>已取消</option>
-                    </select>
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">创建日期 <span class="layui-red">*</span></label>
-                <div class="layui-input-block">
-                    <input type="text" name="order_date" id="order_date" value="{{ order.order_date|date:'Y-m-d' }}" 
-                           lay-verify="required" class="layui-input" readonly>
-                </div>
-            </div>
-            
-            <div class="layui-form-item">
-                <label class="layui-form-label">备注</label>
-                <div class="layui-input-block">
-                    <textarea name="remark" placeholder="请输入订单备注" 
-                              class="layui-textarea" rows="3">{{ order.remark }}</textarea>
-                </div>
-            </div>
-            
-            {% if order_fields %}
-            <div class="layui-form-item layui-form-text">
-                <label class="layui-form-label"></label>
-                <div class="layui-input-block">
-                    <div style="color: #366092; font-weight: bold; margin-bottom: 10px;">自定义字段</div>
-                </div>
-            </div>
-            
-            {% for field in order_fields %}
-            <div class="layui-form-item">
-                <label class="layui-form-label">{{ field.name }}{% if field.is_required %}<span style="color: red;">*</span>{% endif %}</label>
-                <div class="layui-input-block">
-                    {% if field.field_type == 'text' %}
-                    <input type="text" name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" 
-                           placeholder="请输入{{ field.name }}" autocomplete="off" class="layui-input" 
-                           {% if field.is_required %}lay-verify="required"{% endif %}>
-                    
-                    {% elif field.field_type == 'textarea' %}
-                    <textarea name="custom_field_{{ field.id }}" placeholder="请输入{{ field.name }}" 
-                              class="layui-textarea" {% if field.is_required %}lay-verify="required"{% endif %}>
-                        {{ custom_field_values|get_item:field.id|default:'' }}
-                    </textarea>
-                    
-                    {% elif field.field_type == 'number' %}
-                    <input type="number" name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" 
-                           placeholder="请输入数字" autocomplete="off" class="layui-input" 
-                           {% if field.is_required %}lay-verify="required|number"{% endif %}>
-                    
-                    {% elif field.field_type == 'decimal' %}
-                    <input type="number" step="0.01" name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" 
-                           placeholder="请输入金额" autocomplete="off" class="layui-input" 
-                           {% if field.is_required %}lay-verify="required|number"{% endif %}>
-                    
-                    {% elif field.field_type == 'date' %}
-                    <input type="text" name="custom_field_{{ field.id }}" id="custom_date_{{ field.id }}" 
-                           value="{{ custom_field_values|get_item:field.id|default:'' }}" placeholder="请选择日期" autocomplete="off" 
-                           class="layui-input" {% if field.is_required %}lay-verify="required"{% endif %}>
-                    
-                    {% elif field.field_type == 'datetime' %}
-                    <input type="text" name="custom_field_{{ field.id }}" id="custom_datetime_{{ field.id }}" 
-                           value="{{ custom_field_values|get_item:field.id|default:'' }}" placeholder="请选择日期时间" autocomplete="off" 
-                           class="layui-input" {% if field.is_required %}lay-verify="required"{% endif %}>
-                    
-                    {% elif field.field_type == 'select' %}
-                    <select name="custom_field_{{ field.id }}" {% if field.is_required %}lay-verify="required"{% endif %}>
-                        <option value="">请选择{{ field.name }}</option>
-                        {% if field.options %}
-                            {% with options=field.options|parse_json %}
-                                {% for option in options %}
-                                <option value="{{ option.value }}" {% if custom_field_values|get_item:field.id|default:'' == option.value %}selected{% endif %}>
-                                    {{ option.label }}
-                                </option>
-                                {% endfor %}
-                            {% endwith %}
-                        {% endif %}
-                    </select>
-                    
-                    {% elif field.field_type == 'radio' %}
-                    {% if field.options %}
-                        {% with options=field.options|parse_json %}
-                            {% for option in options %}
-                            <input type="radio" name="custom_field_{{ field.id }}" value="{{ option.value }}" 
-                                   title="{{ option.label }}" {% if custom_field_values|get_item:field.id|default:'' == option.value %}checked{% endif %}>
+
+                <div class="layui-form-item" id="supplierRow" {% if order.order_type != 'purchase' %}style="display: none;"{% endif %}>
+                    <label class="layui-form-label" for="supplier">供应商 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <select id="supplier" name="supplier" lay-search="">
+                            <option value="">请选择供应商</option>
+                            {% for supplier in suppliers %}
+                            <option value="{{ supplier.id }}" {% if order.supplier_id == supplier.id %}selected{% endif %}>{{ supplier.name }}{% if supplier.code %}（{{ supplier.code }}）{% endif %}</option>
                             {% endfor %}
-                        {% endwith %}
-                    {% endif %}
-                    
-                    {% elif field.field_type == 'checkbox' %}
-                    {% if field.options %}
-                        {% with options=field.options|parse_json %}{% with current_value=custom_field_values|get_item:field.id|default:'' %}
-                            {% for option in options %}
-                            <input type="checkbox" name="custom_field_{{ field.id }}" value="{{ option.value }}" 
-                                   title="{{ option.label }}" 
-                                   {% if current_value and option.value in current_value.split %}checked{% endif %}>
-                            {% endfor %}
-                        {% endwith %}{% endwith %}
-                    {% endif %}
-                    
-                    {% elif field.field_type == 'file' %}
-                    <button type="button" class="layui-btn" id="upload_file_{{ field.id }}">
-                        <i class="layui-icon">&#xe67c;</i>上传文件
-                    </button>
-                    <input type="hidden" name="custom_field_{{ field.id }}" id="file_path_{{ field.id }}" 
-                           value="{{ custom_field_values|get_item:field.id|default:'' }}" {% if field.is_required %}lay-verify="required"{% endif %}>
-                    <div id="file_preview_{{ field.id }}" style="margin-top: 10px;">
-                        {% if custom_field_values|get_item:field.id|default:'' %}
-                        <a href="{{ custom_field_values|get_item:field.id|default:'' }}" target="_blank" style="color: #1E9FFF;">
-                            {{ custom_field_values|get_item:field.id|default:''|basename }}
-                        </a>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="product_name">产品名称 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <input id="product_name" type="text" name="product_name" value="{{ order.product_name }}" placeholder="请输入产品名称" lay-verify="required" autocomplete="off" class="layui-input">
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="amount">订单金额 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <input id="amount" type="number" name="amount" value="{{ order.amount }}" placeholder="请输入订单金额" lay-verify="required|number" autocomplete="off" class="layui-input" min="0" step="0.01">
+                    </div>
+                    <div class="order-editor__hint">金额将用于财务同步和经营统计。</div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="status">订单状态 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <select id="status" name="status" lay-verify="required">
+                            <option value="pending" {% if order.status == 'pending' %}selected{% endif %}>待处理</option>
+                            <option value="confirmed" {% if order.status == 'confirmed' %}selected{% endif %}>已确认</option>
+                            <option value="processing" {% if order.status == 'processing' %}selected{% endif %}>处理中</option>
+                            <option value="shipped" {% if order.status == 'shipped' %}selected{% endif %}>已发货</option>
+                            <option value="delivered" {% if order.status == 'delivered' %}selected{% endif %}>已交付</option>
+                            <option value="completed" {% if order.status == 'completed' %}selected{% endif %}>已完成</option>
+                            <option value="cancelled" {% if order.status == 'cancelled' %}selected{% endif %}>已取消</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="order_date">订单日期 <span class="layui-red">*</span></label>
+                    <div class="layui-input-block">
+                        <input id="order_date" type="text" name="order_date" value="{{ order.order_date|date:'Y-m-d' }}" lay-verify="required" autocomplete="off" class="layui-input">
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="expiry_date">到期日期</label>
+                    <div class="layui-input-block">
+                        <input id="expiry_date" type="text" name="expiry_date" value="{{ order.expiry_date|date:'Y-m-d' }}" autocomplete="off" class="layui-input" placeholder="请选择到期日期">
+                    </div>
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label" for="remind_before_days">提前提醒</label>
+                    <div class="layui-input-block">
+                        <input id="remind_before_days" type="number" name="remind_before_days" value="{{ order.remind_before_days }}" min="0" max="365" step="1" class="layui-input">
+                    </div>
+                    <div class="order-editor__hint">归属员工始终接收站内提醒。</div>
+                </div>
+
+                <div class="layui-form-item is-full">
+                    <label class="layui-form-label">提醒客户</label>
+                    <div class="layui-input-block">
+                        <input type="hidden" name="reminder_channels_present" value="1">
+                        <input type="checkbox" name="reminder_channels" value="email" title="邮件" {% if 'email' in order.reminder_channels %}checked{% endif %}>
+                        <input type="checkbox" name="reminder_channels" value="sms" title="短信" {% if 'sms' in order.reminder_channels %}checked{% endif %}>
+                    </div>
+                    <div class="order-editor__hint">仅销售订单；需联系人资料和已验证渠道凭证。</div>
+                </div>
+            </div>
+        </section>
+
+        <section class="order-editor__section">
+            <h2 class="order-editor__section-heading"><i class="layui-icon layui-icon-note"></i>补充说明</h2>
+            <div class="order-editor__grid">
+                <div class="layui-form-item is-full">
+                    <label class="layui-form-label" for="description">订单描述</label>
+                    <div class="layui-input-block">
+                        <textarea id="description" name="description" placeholder="记录订单范围、交付内容或特殊约定" class="layui-textarea">{{ order.description }}</textarea>
+                    </div>
+                </div>
+                <div class="layui-form-item is-full">
+                    <label class="layui-form-label" for="remark">备注</label>
+                    <div class="layui-input-block">
+                        <textarea id="remark" name="remark" placeholder="填写内部备注" class="layui-textarea">{{ order.remark }}</textarea>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        {% if order_fields %}
+        <section class="order-editor__section">
+            <h2 class="order-editor__section-heading"><i class="layui-icon layui-icon-template-1"></i>自定义字段</h2>
+            <div class="order-editor__grid">
+                {% for field in order_fields %}
+                <div class="layui-form-item {% if field.field_type == 'textarea' or field.field_type == 'file' %}is-full{% endif %}">
+                    <label class="layui-form-label" for="custom_field_{{ field.id }}">{{ field.name }}{% if field.is_required %}<span class="layui-red">*</span>{% endif %}</label>
+                    <div class="layui-input-block">
+                        {% if field.field_type == 'text' %}
+                        <input id="custom_field_{{ field.id }}" type="text" name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" placeholder="请输入{{ field.name }}" autocomplete="off" class="layui-input" {% if field.is_required %}lay-verify="required"{% endif %}>
+                        {% elif field.field_type == 'textarea' %}
+                        <textarea id="custom_field_{{ field.id }}" name="custom_field_{{ field.id }}" placeholder="请输入{{ field.name }}" class="layui-textarea" {% if field.is_required %}lay-verify="required"{% endif %}>{{ custom_field_values|get_item:field.id|default:'' }}</textarea>
+                        {% elif field.field_type == 'number' or field.field_type == 'decimal' %}
+                        <input id="custom_field_{{ field.id }}" type="number" {% if field.field_type == 'decimal' %}step="0.01"{% endif %} name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" placeholder="请输入{{ field.name }}" autocomplete="off" class="layui-input" {% if field.is_required %}lay-verify="required|number"{% endif %}>
+                        {% elif field.field_type == 'date' or field.field_type == 'datetime' %}
+                        <input id="custom_field_{{ field.id }}" type="text" name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" placeholder="请选择{{ field.name }}" autocomplete="off" class="layui-input" {% if field.is_required %}lay-verify="required"{% endif %}>
+                        {% elif field.field_type == 'select' %}
+                        <select id="custom_field_{{ field.id }}" name="custom_field_{{ field.id }}" {% if field.is_required %}lay-verify="required"{% endif %}>
+                            <option value="">请选择{{ field.name }}</option>
+                            {% if field.options %}{% with options=field.options|parse_json %}{% for option in options %}
+                            <option value="{{ option.value }}" {% if custom_field_values|get_item:field.id|default:'' == option.value %}selected{% endif %}>{{ option.label }}</option>
+                            {% endfor %}{% endwith %}{% endif %}
+                        </select>
+                        {% elif field.field_type == 'radio' %}
+                        {% if field.options %}{% with options=field.options|parse_json %}{% for option in options %}
+                        <input type="radio" name="custom_field_{{ field.id }}" value="{{ option.value }}" title="{{ option.label }}" {% if custom_field_values|get_item:field.id|default:'' == option.value %}checked{% endif %}>
+                        {% endfor %}{% endwith %}{% endif %}
+                        {% elif field.field_type == 'checkbox' %}
+                        {% if field.options %}{% with options=field.options|parse_json %}{% with current_value=custom_field_values|get_item:field.id|default:'' %}{% for option in options %}
+                        <input type="checkbox" name="custom_field_{{ field.id }}" value="{{ option.value }}" title="{{ option.label }}" {% if current_value and option.value in current_value.split %}checked{% endif %}>
+                        {% endfor %}{% endwith %}{% endwith %}{% endif %}
+                        {% elif field.field_type == 'file' %}
+                        <input id="custom_field_{{ field.id }}" type="text" name="custom_field_{{ field.id }}" value="{{ custom_field_values|get_item:field.id|default:'' }}" placeholder="请输入文件地址" autocomplete="off" class="layui-input" {% if field.is_required %}lay-verify="required"{% endif %}>
                         {% endif %}
                     </div>
-                    
-                    {% endif %}
                 </div>
+                {% endfor %}
             </div>
-            {% endfor %}
-            {% endif %}
-            
-            <div class="layui-form-item text-center" style="margin-top: 30px;">
-                <button type="button" class="layui-btn layui-btn-primary" onclick="window.history.back();">取消</button>
-                <button class="layui-btn layui-btn-normal" lay-submit lay-filter="submitForm">保存修改</button>
-            </div>
-        </form>
-    </div>
-</div>
+        </section>
+        {% endif %}
+
+        <footer class="order-editor__actions">
+            <a class="layui-btn layui-btn-primary" href="{% url 'customer:customer_order_list' %}">取消</a>
+            <button type="submit" class="layui-btn layui-btn-normal" lay-submit lay-filter="submitForm">保存修改</button>
+        </footer>
+    </form>
+</main>
 
 <script>
-layui.use(['form', 'laydate', 'upload'], function() {
+layui.use(['form', 'laydate'], function() {
     var form = layui.form;
     var laydate = layui.laydate;
-    var upload = layui.upload;
-    
-    // 渲染日期选择器
-    laydate.render({
-        elem: '#order_date',
-        type: 'date'
-    });
-    
-    // 初始化自定义字段的日期选择器
-    // 自定义字段初始化通过服务器端渲染完成
+    var $ = layui.$ || layui.jquery;
 
-    // 表单提交
+    laydate.render({ elem: '#order_date', type: 'date' });
+    laydate.render({ elem: '#expiry_date', type: 'date' });
+
+    form.on('select(orderType)', function(data) {
+        var isPurchase = data.value === 'purchase';
+        $('#supplierRow').toggle(isPurchase);
+        if (!isPurchase) $('#supplier').val('');
+        $('#supplier').attr('lay-verify', isPurchase ? 'required' : '');
+        form.render('select');
+    });
+
     form.on('submit(submitForm)', function(data) {
-        // 显示加载中提示
         var index = layer.load(1);
-        
-        // 提交表单
         $.ajax({
             url: window.location.href,
-            type: 'post',
+            type: 'POST',
             data: data.field,
             dataType: 'json',
             success: function(res) {
                 layer.close(index);
                 if (res && res.status === 'success') {
-                    layer.msg('修改成功！', {icon: 1}, function() {
-                        // 跳转回订单列表
-                        window.location.href = '/customer/orders/';
+                    layer.msg(res.message || '订单已保存', {icon: 1}, function() {
+                        window.location.href = '{% url 'customer:customer_order_list' %}';
                     });
-                } else {
-                    layer.msg(res && res.message || '修改失败', {icon: 2});
+                    return;
                 }
+                layer.msg((res && res.message) || '订单保存失败', {icon: 2});
             },
-            error: function() {
+            error: function(xhr) {
                 layer.close(index);
-                layer.msg('请求失败，请稍后重试', {icon: 2});
+                var response = xhr.responseJSON || {};
+                layer.msg(response.message || '订单保存失败，请检查必填字段后重试', {icon: 2});
             }
         });
-        
         return false;
     });
 });

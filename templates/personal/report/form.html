@@ -73,7 +73,7 @@
             </div>
             
             <div class="layui-form-item">
-                <label class="layui-form-label">接收人</label>
+                <label class="layui-form-label">提交给</label>
                 <div class="layui-input-block">
                     <div class="layui-row">
                         {% for user in form.recipient_users.field.queryset %}
@@ -85,6 +85,10 @@
                         {% endfor %}
                     </div>
                 </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">抄送给</label>
+                <div class="layui-input-block">{{ form.cc_users }}</div>
             </div>
             
             <div class="layui-form-item">

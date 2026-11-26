@@ -136,6 +136,35 @@ class Admin(AbstractUser):
         verbose_name='次要部门',
         through='AdminSecondaryDepartment')
 
+    def save(self, *args, **kwargs):
+        """Keep legacy integer time columns in canonical UTC Unix seconds."""
+        from apps.user.utils.date_utils import (
+            current_timestamp, normalize_legacy_timestamp,
+        )
+
+        timestamp = current_timestamp()
+        is_new = self._state.adding
+        for field_name in (
+            'birthday', 'work_date', 'graduate_day', 'entry_time',
+            'create_time', 'update_time', 'last_login_time',
+        ):
+            setattr(
+                self,
+                field_name,
+                normalize_legacy_timestamp(getattr(self, field_name, 0)),
+            )
+        if is_new and not self.create_time:
+            self.create_time = timestamp
+        self.update_time = timestamp
+
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and not is_new:
+            fields = set(update_fields)
+            fields.add('update_time')
+            kwargs['update_fields'] = fields
+
+        super().save(*args, **kwargs)
+
     class Meta:
         app_label = 'user'
         db_table = 'mimu_admin'

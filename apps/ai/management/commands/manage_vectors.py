@@ -3,7 +3,7 @@ from apps.ai.services.rag_service import rag_service
 
 
 class Command(BaseCommand):
-    help = '管理向量：批量生成、更新或优化向量'
+    help = '创建知识库索引任务（兼容旧向量管理命令）'
 
     def add_arguments(self, parser):
         # 命令模式
@@ -40,15 +40,15 @@ class Command(BaseCommand):
                                           for id in ids.split(',') if id.strip()]
                     result = rag_service.batch_generate_vectors(
                         knowledge_item_ids)
-                    self.stdout.write(self.style.SUCCESS(f'成功为指定知识条目生成向量'))
+                    self.stdout.write(self.style.SUCCESS('已为指定知识条目创建索引任务'))
                 else:
                     result = rag_service.batch_generate_vectors()
-                    self.stdout.write(self.style.SUCCESS(f'成功为所有知识条目生成向量'))
+                    self.stdout.write(self.style.SUCCESS('已为所有知识条目创建索引任务'))
 
             elif mode == 'update':
                 # 更新所有向量
                 result = rag_service.batch_generate_vectors()
-                self.stdout.write(self.style.SUCCESS(f'成功更新所有向量'))
+                self.stdout.write(self.style.SUCCESS('已创建全量重建索引任务'))
 
             elif mode == 'optimize':
                 # 优化低质量向量
@@ -57,7 +57,7 @@ class Command(BaseCommand):
                 if 'error' in result:
                     raise CommandError(f'向量优化失败：{result["error"]}')
 
-                self.stdout.write(self.style.SUCCESS(f'向量优化完成：'))
+                self.stdout.write(self.style.SUCCESS('已创建索引优化任务：'))
                 self.stdout.write(f'  评估向量总数：{result["total_evaluated"]}')
                 self.stdout.write(f'  低质量向量数：{result["low_quality_count"]}')
                 self.stdout.write(f'  优化向量数：{result["optimized_count"]}')

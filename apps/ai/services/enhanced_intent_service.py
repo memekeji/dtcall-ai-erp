@@ -355,6 +355,18 @@ class EnhancedIntentService:
                 'delete': {'full_code': 'user.delete_quality_check', 'exists': True},
             },
         },
+        'datacollection': {
+            'name': '数据采集',
+            'module': '生产管理',
+            'list_url': '/production/data/',
+            'create_url': '/production/data/add/',
+            'edit_url_template': None,
+            'write_operations': {'create'},
+            'permission': {
+                'query': {'full_code': 'user.view_datacollection', 'exists': True},
+                'create': {'full_code': 'user.add_datacollection', 'exists': True},
+            },
+        },
         'followup': {
             'name': '跟进记录',
             'module': '客户管理',
@@ -915,9 +927,9 @@ class EnhancedIntentService:
         """处理用户请求"""
         try:
             conversation_context = self._build_conversation_context(user, chat_id, extra_context=context)
-            intent_result = self.classifier.classify_intent(user, query)
-            intent_result = self._apply_follow_up_context(intent_result, query, conversation_context)
-            return self._process_intent_result(user, query, intent_result, conversation_context)
+            from apps.ai.services.mcp_assistant import mcp_assistant
+
+            return mcp_assistant.process(user, query, chat_id=chat_id, context=conversation_context)
 
         except Exception as e:
             logger.error(f"处理用户请求失败：{str(e)}")
@@ -933,36 +945,13 @@ class EnhancedIntentService:
         try:
             conversation_context = self._build_conversation_context(
                 user, chat_id, extra_context=context)
-            intent_result = self.classifier.classify_intent(user, query)
-            intent_result = self._apply_follow_up_context(
-                intent_result, query, conversation_context)
+            from apps.ai.services.mcp_assistant import mcp_assistant
 
-            if not intent_result.get('intent'):
-                yield {
-                    'type': 'error',
-                    'payload': self._create_error_response('无法识别您的意图，请重新描述您的需求')
-                }
-                return
-
-            if intent_result.get('intent') == 'AI_CHAT':
-                yield from self._stream_ai_chat(
-                    user,
-                    query,
-                    conversation_context,
-                    intent_result=intent_result,
-                )
-                return
-
-            payload = self._process_intent_result(
-                user,
-                query,
-                intent_result,
-                conversation_context,
-            )
-            yield {
-                'type': 'done',
-                'payload': payload,
-            }
+            payload = mcp_assistant.process(user, query, chat_id=chat_id, context=conversation_context)
+            if payload.get('message'):
+                yield {'type': 'chunk', 'content': payload['message']}
+            yield {'type': 'done' if payload.get('success') else 'error', 'payload': payload}
+            return
         except Exception as e:
             logger.error(f"流式处理用户请求失败：{str(e)}")
             yield {
@@ -980,7 +969,7 @@ class EnhancedIntentService:
             return self._create_error_response('无法识别您的意图，请重新描述您的需求')
 
         if intent_result.get('source') != 'ai' and intent_result.get('intent') != 'UI_ACTION':
-            return self._create_confirmation_response(intent_result, query, user)
+            return self._create_error_response(intent_result.get('failure_reason') or 'AI 意图识别服务不可用，请检查模型配置后重试')
 
         if self._is_mutating_intent(intent_result):
             return self._create_confirmation_response(intent_result, query, user)
@@ -1154,7 +1143,7 @@ class EnhancedIntentService:
             return {
                 'has_permission': False,
                 'required_permission': 'explicit_confirmation',
-                'message': '数据新增、修改、删除需要在业务页面中确认后执行'
+                'message': '数据新增、修改、删除需要先生成操作预览，用户确认后由系统直接执行'
             }
 
         if not data_type:
@@ -1283,12 +1272,21 @@ class EnhancedIntentService:
                 context=conversation_context,
             )
 
+            if result.get('requires_confirmation') and result.get('action_plan'):
+                return {
+                    **result,
+                    'intent_type': result.get('intent') or 'DATA_CREATE',
+                    'confidence': intent_result.get('confidence', 0.0),
+                }
+
             if result.get('success'):
                 return {
                     'success': True,
                     'intent_type': 'DATA_QUERY',
                     'result': result['result'],
                     'data': result.get('data'),
+                    'components': result.get('components') or [],
+                    'display_summary': result.get('display_summary'),
                     'confidence': intent_result.get('confidence', 0.0),
                     'specific_intent': result.get('specific_intent')
                 }
@@ -1371,11 +1369,17 @@ class EnhancedIntentService:
         Returns:
             Dict[str, Any]: 查询结果
         """
+        from apps.ai.services.rag_service import rag_service
+
+        result = rag_service.query(user, query)
         return {
             'success': True,
-            'message': '知识库功能正在开发中',
+            'message': result['answer'],
             'intent_type': 'KNOWLEDGE_BASE',
-            'result': '知识库查询功能即将上线，敬请期待'
+            'result': result['answer'],
+            'citations': result['citations'],
+            'grounded': result['grounded'],
+            'source': 'knowledge_base',
         }
 
     def _handle_ai_chat(
@@ -1461,7 +1465,7 @@ class EnhancedIntentService:
 
             ai_client = ai_intent_classifier.ai_client
             if ai_client is None:
-                payload = self._create_fallback_response(query)
+                payload = self._create_error_response('AI 对话服务不可用，请检查模型配置后重试')
                 yield {'type': 'done', 'payload': payload}
                 return
 
@@ -1481,7 +1485,7 @@ class EnhancedIntentService:
                 yield {'type': 'chunk', 'content': chunk}
 
             if not assistant_text.strip():
-                payload = self._create_fallback_response(query)
+                payload = self._create_error_response('AI 对话未返回有效内容，请稍后重试')
                 yield {'type': 'done', 'payload': payload}
                 return
 
@@ -1502,7 +1506,7 @@ class EnhancedIntentService:
             yield {'type': 'done', 'payload': payload}
         except Exception as e:
             logger.error(f"AI 流式对话失败：{str(e)}")
-            payload = self._create_fallback_response(query)
+            payload = self._create_error_response('AI 对话服务调用失败，请检查模型配置后重试')
             yield {'type': 'done', 'payload': payload}
 
     def _build_ai_chat_system_prompt(
@@ -1574,30 +1578,8 @@ class EnhancedIntentService:
         return ''.join(parts)
 
     def _create_fallback_response(self, query: str) -> Dict[str, Any]:
-        """创建降级响应（AI 不可用时）"""
-        ai_configured = ai_intent_classifier.ai_config is not None
-        failure_reason = 'AI 模型服务暂时不可用，请稍后重试。' if ai_configured else '当前未配置可用的 AI 模型，请先完成模型配置。'
-        response = (
-            'AI 模型服务暂时不可用，我可以继续提供基础帮助。请稍后重试。'
-            if ai_configured else
-            '当前未配置可用的 AI 模型，我可以继续提供基础帮助。请配置 AI 模型后获得更准确的意图识别和自然语言理解能力。'
-        )
-
-        payload = {
-            'success': True,
-            'message': response,
-            'intent_type': 'AI_CHAT',
-            'result': response,
-            'confidence': 0.35,
-            'source': 'safe_fallback',
-            'ai_available': False,
-            'ai_configured': ai_configured,
-            'failure_reason': failure_reason,
-            'model_provider': ai_intent_classifier.ai_config.get('provider') if ai_intent_classifier.ai_config else None,
-            'model_name': ai_intent_classifier.ai_config.get('model_name') if ai_intent_classifier.ai_config else None,
-        }
-        payload = self._decorate_response_with_recognition_meta(payload, payload)
-        return self._attach_mcp_context(payload, payload, query)
+        """AI 不可用时返回失败，避免把普通文案伪装成业务结果。"""
+        return self._create_error_response('AI 对话服务不可用，请检查模型配置后重试')
 
     def _create_error_response(self, message: str) -> Dict[str, Any]:
         """创建错误响应"""
@@ -1629,6 +1611,11 @@ class EnhancedIntentService:
         business_task = None
 
         if self._is_mutating_intent(intent_result):
+            intent_result = self._enrich_mutating_target(
+                intent_result,
+                query,
+                user=user,
+            )
             business_task = self._build_business_handoff(
                 user, intent_result, query) if user else self._build_unknown_business_handoff(intent_result, query)
             if business_task:
@@ -1703,6 +1690,35 @@ class EnhancedIntentService:
             intent_result.get('action') in self.MUTATING_ACTIONS or
             intent_result.get('intent') in self.MUTATING_INTENTS
         )
+
+    @staticmethod
+    def _enrich_mutating_target(
+            intent_result: Dict[str, Any], query: str, user: User = None) -> Dict[str, Any]:
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        enriched = dict(intent_result or {})
+        if enriched.get('action') == 'create' or enriched.get('intent') == 'DATA_CREATE':
+            return enriched
+        entities = dict(enriched.get('entities') or {})
+        if any(entities.get(key) not in (None, '', []) for key in (
+                'object_ids', 'object_id', 'record_id', 'id')):
+            return enriched
+
+        request_payload = {
+            **enriched,
+            'entities': entities,
+            'original_query': query,
+            'requires_confirmation': True,
+        }
+        action_request = confirmation_service.build_action_request(
+            request_payload,
+            user=user,
+        )
+        if action_request and action_request.object_ids:
+            entities['object_ids'] = list(action_request.object_ids)
+            entities['object_id'] = action_request.object_ids[0]
+            enriched['entities'] = entities
+        return enriched
 
     def _build_business_handoff(
             self, user: User, intent_result: Dict[str, Any], query: str) -> Dict[str, Any]:
@@ -2144,6 +2160,12 @@ class EnhancedIntentService:
         if source == 'ai':
             source_label = 'AI识别'
             status_label = '模型可用'
+        elif source == 'validation':
+            source_label = '操作校验'
+            status_label = '模型未调用'
+        elif source == 'unavailable':
+            source_label = '调用失败'
+            status_label = '模型不可用' if ai_configured else '未配置模型'
         else:
             source_label = '规则降级'
             status_label = '模型不可用' if ai_configured else '未配置模型'

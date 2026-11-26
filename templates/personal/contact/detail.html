@@ -1,0 +1,24 @@
+{% extends "home/iframe_base.html" %}
+{% block title %}联系人详情{% endblock %}
+{% block content %}
+<div class="layui-card dt-compact-card">
+    <div class="layui-card-header">
+        <div class="layui-row layui-col-space12 layui-align-center">
+            <div class="layui-col-md8"><strong>{{ contact.name }}</strong>{% if contact.is_important %}<span class="layui-badge layui-bg-orange" style="margin-left:8px;">重要联系人</span>{% endif %}</div>
+            <div class="layui-col-md4" style="text-align:right;"><a class="layui-btn layui-btn-sm" href="{% url 'personal:contact_edit' contact.pk %}">编辑</a><a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'personal:contact_list' %}">返回</a></div>
+        </div>
+    </div>
+    <div class="layui-card-body">
+        <div class="layui-row layui-col-space12">
+            <div class="layui-col-md6"><div class="layui-form-item"><label class="layui-form-label">公司</label><div class="layui-input-block">{{ contact.company|default:'-' }}</div></div></div>
+            <div class="layui-col-md6"><div class="layui-form-item"><label class="layui-form-label">职位</label><div class="layui-input-block">{{ contact.position|default:'-' }}</div></div></div>
+            <div class="layui-col-md6"><div class="layui-form-item"><label class="layui-form-label">手机</label><div class="layui-input-block">{% if contact.mobile %}<a href="tel:{{ contact.mobile }}">{{ contact.mobile }}</a>{% else %}-{% endif %}</div></div></div>
+            <div class="layui-col-md6"><div class="layui-form-item"><label class="layui-form-label">电话</label><div class="layui-input-block">{{ contact.phone|default:'-' }}</div></div></div>
+            <div class="layui-col-md6"><div class="layui-form-item"><label class="layui-form-label">邮箱</label><div class="layui-input-block">{% if contact.email %}<a href="mailto:{{ contact.email }}">{{ contact.email }}</a>{% else %}-{% endif %}</div></div></div>
+            <div class="layui-col-md6"><div class="layui-form-item"><label class="layui-form-label">标签</label><div class="layui-input-block">{{ contact.tags|default:'-' }}</div></div></div>
+            <div class="layui-col-md12"><div class="layui-form-item"><label class="layui-form-label">地址</label><div class="layui-input-block">{{ contact.address|default:'-'|linebreaksbr }}</div></div></div>
+            <div class="layui-col-md12"><div class="layui-form-item"><label class="layui-form-label">备注</label><div class="layui-input-block">{{ contact.notes|default:'-'|linebreaksbr }}</div></div></div>
+        </div>
+    </div>
+</div>
+{% endblock %}

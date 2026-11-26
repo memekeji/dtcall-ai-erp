@@ -178,7 +178,10 @@ function viewDetail(resumeId) {
 }
 
 function sendInvite(reportId) {
-    layer.msg('发送面试邀请功能已就绪', {icon: 1});
+    layer.prompt({title: '面试时间（可留空）', formType: 0}, function(interviewTime, index) {
+        layer.close(index);
+        sendInvitation([reportId], interviewTime);
+    });
 }
 
 function batchInvite() {
@@ -192,11 +195,35 @@ function batchInvite() {
         return;
     }
     
-    layer.msg('批量邀请功能开发中...', {icon: 0});
+    var reportIds = selected.map(function(id) { return parseInt(id, 10); });
+    layer.prompt({title: '面试时间（可留空）', formType: 0}, function(interviewTime, index) {
+        layer.close(index);
+        sendInvitation(reportIds, interviewTime);
+    });
 }
 
 function exportReport() {
-    layer.msg('导出功能开发中...', {icon: 0});
+    var rows = Array.prototype.map.call(document.querySelectorAll('.report-card'), function(card) {
+        return {name: card.querySelector('h3') ? card.querySelector('h3').innerText.trim() : '', score: card.querySelector('.candidate-score') ? card.querySelector('.candidate-score').innerText.trim() : ''};
+    });
+    if (!rows.length) { layer.msg('当前没有可导出的报告', {icon: 0}); return; }
+    var csv = '\ufeff候选人,匹配分数\n' + rows.map(function(row) { return '"' + row.name.replace(/"/g, '""') + '","' + row.score.replace(/"/g, '""') + '"'; }).join('\n');
+    var blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
+    var link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = '简历分析报告.csv'; link.click(); URL.revokeObjectURL(link.href);
+}
+
+function sendInvitation(reportIds, interviewTime) {
+    var requests = reportIds.map(function(reportId) {
+        return fetch('/hrbp/report/' + reportId + '/invite/', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+            body: JSON.stringify({notification_type: 'email', interview_type: 'online', interview_time: interviewTime || null, interview_location: ''})
+        }).then(function(response) { return response.json().then(function(body) { return {ok: response.ok && body.success, body: body}; }); });
+    });
+    Promise.all(requests).then(function(results) {
+        var failed = results.filter(function(result) { return !result.ok; }).length;
+        layer.msg(failed ? ('完成 ' + (results.length - failed) + ' 条，失败 ' + failed + ' 条') : '面试邀请已发送', {icon: failed ? 0 : 1});
+    }).catch(function() { layer.msg('网络错误，请稍后重试', {icon: 2}); });
 }
     } else {
         setTimeout(checkLayui, 50);

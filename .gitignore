@@ -48,10 +48,10 @@ staticfiles/
 logs/
 *.log
 
-# Test files
-test_*.py
-tests/
-
+# Local test data and browser artifacts
+*.sqlite3
+erp51mimu
+.playwright-cli/
 # Temporary files
 *.tmp
 *.temp
@@ -99,6 +99,7 @@ $RECYCLE.BIN/
 
 # Frontend
 frontend/node_modules/
+go-react-mysql-rewrite/node_modules/
 frontend/dist/
 frontend/.nuxt/
 
@@ -119,6 +120,7 @@ docs/
 
 # Codex / local temp artifacts
 .agents/
+.playwright-cli/
 runtime/
 .codex-*.png
 output/

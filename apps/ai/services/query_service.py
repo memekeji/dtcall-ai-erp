@@ -4,12 +4,14 @@
 """
 
 import logging
+import json
 import re
 from datetime import timedelta
 from typing import Dict, Any
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
+from django.core.serializers.json import DjangoJSONEncoder
 from django.utils import timezone
 
 from apps.ai.services.permission_guard import build_csv_membership_q
@@ -33,6 +35,7 @@ class QueryService:
         self.intent_handlers = {
             'greeting': self.handle_greeting,
             'ai_chat': self.handle_ai_chat,
+            'composite_query': self.handle_composite_query,
             'customer_count': self.handle_customer_count,
             'customer_count_deal': self.handle_customer_count_deal,
             'customer_count_potential': self.handle_customer_count_potential,
@@ -55,6 +58,7 @@ class QueryService:
             'contract_list': self.handle_contract_list,
             'contract_total': self.handle_contract_total,
             'project_count': self.handle_project_count,
+            'project_budget_total': self.handle_project_budget_total,
             'project_count_in_progress': self.handle_project_count_in_progress,
             'project_count_completed': self.handle_project_count_completed,
             'project_count_paused': self.handle_project_count_paused,
@@ -74,6 +78,7 @@ class QueryService:
             'department_list': self.handle_department_list,
             'finance_expense_count': self.handle_finance_expense_count,
             'finance_expense_list': self.handle_finance_expense_list,
+            'finance_expense_total': self.handle_finance_expense_total,
             'finance_invoice_count': self.handle_finance_invoice_count,
             'finance_invoice_list': self.handle_finance_invoice_list,
             'finance_income_count': self.handle_finance_income_count,
@@ -338,6 +343,7 @@ class QueryService:
             'contract_list': 'contract.view_contract',
             'project_count': 'project.view_project',
             'project_list': 'project.view_project',
+            'project_budget_total': 'project.view_project',
             'invoice_count': 'customer.view_customerinvoice',
             'invoice_list': 'customer.view_customerinvoice',
             'employee_count': 'user.view_employeefile',
@@ -346,6 +352,7 @@ class QueryService:
             'department_list': 'department.view_department',
             'finance_expense_count': 'finance.view_expense',
             'finance_expense_list': 'finance.view_expense',
+            'finance_expense_total': 'finance.view_expense',
             'finance_invoice_count': 'finance.view_invoice',
             'finance_invoice_list': 'finance.view_invoice',
             'finance_income_count': 'finance.view_income',
@@ -528,12 +535,11 @@ class QueryService:
         try:
             intent_result = intent_result or {}
             specific_intent, specific_entities = self.resolve_specific_intent(query, intent_result, context=context)
-            if specific_entities.get('requires_business_page_confirmation'):
-                return {
-                    'success': False,
-                    'message': '数据新增、修改、删除需要在对应业务页面核对并确认后执行',
-                    'requires_confirmation': True
-                }
+            if specific_entities.get('unsupported'):
+                return {'success': False, 'requires_confirmation': False, 'message': specific_entities['unsupported']}
+            write_intent = specific_entities.pop('write_intent', None)
+            if write_intent:
+                return self._build_write_confirmation_result(user, query, write_intent)
 
             if not self.check_permission(user, 'data_query'):
                 return {
@@ -542,12 +548,26 @@ class QueryService:
                     'suggestion': '请联系管理员获取相应权限'
                 }
 
-            if specific_intent and not self.check_permission(user, specific_intent):
+            if (
+                    specific_intent and
+                    specific_intent != 'composite_query' and
+                    not self.check_permission(user, specific_intent)):
                 return {
                     'success': False,
                     'message': '您没有权限访问该数据',
                     'suggestion': '请联系管理员获取相应权限'
                 }
+
+            composite_query = specific_entities.get('composite_query') or {}
+            if specific_intent == 'composite_query':
+                for resource in composite_query.get('resources') or []:
+                    if not self.check_permission(user, resource):
+                        resource_name = self._get_resource_display_name(resource)
+                        return {
+                            'success': False,
+                            'message': f'您没有权限访问{resource_name}数据',
+                            'suggestion': '请联系管理员获取相应权限'
+                        }
 
             result = None
 
@@ -558,6 +578,8 @@ class QueryService:
                 result = self.execute_query('ai_chat', {}, user)
 
             formatted_result = self.format_result(result)
+            components = self.build_result_components(result)
+            display_summary = self.build_result_display_summary(result)
 
             return {
                 'success': True,
@@ -565,7 +587,10 @@ class QueryService:
                 'specific_intent': specific_intent,
                 'confidence': intent_result.get('confidence', 1.0),
                 'result': formatted_result,
-                'entities': specific_entities
+                'entities': specific_entities,
+                'data': result,
+                'components': components,
+                'display_summary': display_summary,
             }
 
         except Exception as e:
@@ -574,6 +599,258 @@ class QueryService:
                 'success': False,
                 'message': '查询过程中发生错误，请稍后重试'
             }
+
+    def build_result_components(self, result: Dict[str, Any] | None) -> list[Dict[str, Any]]:
+        if not isinstance(result, dict):
+            return []
+        result_type = result.get('type')
+        if result_type == 'composite':
+            if result.get('mode') == 'related':
+                components = self._build_related_result_components(result)
+            else:
+                components = self._build_parallel_result_components(result)
+        elif result_type == 'list':
+            table = self._build_table_component(
+                result.get('items') or [],
+                title=f"{self._get_resource_display_name(result.get('data_type'))}明细",
+            )
+            components = [table] if table else [{
+                'type': 'empty_state',
+                'title': '暂无匹配数据',
+                'message': '当前筛选条件下没有可显示的记录。',
+            }]
+        elif result_type in {'count', 'sum'}:
+            components = [{
+                'type': 'metric',
+                'title': self._get_resource_display_name(result.get('data_type')),
+                'label': '数量' if result_type == 'count' else self._field_display_name(result.get('field')),
+                'value': result.get('value', 0),
+                'format': 'number' if result_type == 'count' else self._field_format(result.get('field')),
+            }]
+        else:
+            components = []
+        return json.loads(json.dumps(components, cls=DjangoJSONEncoder))
+
+    def build_result_display_summary(self, result: Dict[str, Any] | None) -> str:
+        if not isinstance(result, dict):
+            return '查询已完成，详细结果见下方。'
+        result_type = result.get('type')
+        if result_type == 'composite':
+            if result.get('mode') == 'related':
+                resource_name = self._get_resource_display_name(result.get('root_resource'))
+                return f"查询完成，共匹配 {result.get('total', 0)} 个{resource_name}，明细和对比见下方。"
+            return '多项查询已完成，各模块结果和指标对比见下方。'
+        if result_type == 'list':
+            resource_name = self._get_resource_display_name(result.get('data_type'))
+            return f"查询完成，共匹配 {result.get('total', 0)} 条{resource_name}数据，明细见下方。"
+        if result_type in {'count', 'sum'}:
+            return '查询完成，核心指标如下。'
+        return '查询已完成，详细结果见下方。'
+
+    def _build_related_result_components(self, result: Dict[str, Any]) -> list[Dict[str, Any]]:
+        rows = []
+        root_resource = result.get('root_resource')
+        metric_keys = []
+        for item in result.get('items') or []:
+            root = dict(item.get('root') or {})
+            row = {
+                key: value for key, value in root.items()
+                if key != 'id'
+            }
+            for resource, relation in (item.get('relations') or {}).items():
+                count_key = f'{resource}_count'
+                row[count_key] = relation.get('total', 0)
+                if count_key not in metric_keys:
+                    metric_keys.append(count_key)
+                for field, value in (relation.get('aggregates') or {}).items():
+                    metric_key = f'{resource}_{field}'
+                    row[metric_key] = value
+                    if metric_key not in metric_keys:
+                        metric_keys.insert(0, metric_key)
+            rows.append(row)
+
+        columns = self._infer_component_columns(rows)
+        components = []
+        if columns:
+            column_keys = [column['key'] for column in columns]
+            components.append({
+                'type': 'table',
+                'title': f'{self._get_resource_display_name(root_resource)}组合查询',
+                'columns': columns,
+                'rows': [
+                    {key: row.get(key) for key in column_keys}
+                    for row in rows[:50]
+                ],
+            })
+
+        chart_key = next((key for key in metric_keys if any(
+            suffix in key for suffix in ('_amount', '_cost', '_hours', '_quantity', '_budget')
+        )), None)
+        if not chart_key:
+            chart_key = next((key for key in metric_keys if key.endswith('_count')), None)
+        label_key = next((key for key in ('name', 'title', 'code') if any(
+            row.get(key) not in (None, '') for row in rows
+        )), None)
+        if chart_key and label_key and len(rows) > 1:
+            chart_rows = rows[:8]
+            components.append({
+                'type': 'chart',
+                'chart_type': 'bar',
+                'title': self._component_column_label(chart_key),
+                'labels': [row.get(label_key, '') for row in chart_rows],
+                'datasets': [{
+                    'key': chart_key,
+                    'label': self._component_column_label(chart_key),
+                    'data': [row.get(chart_key, 0) or 0 for row in chart_rows],
+                }],
+            })
+        if not components:
+            components.append({
+                'type': 'empty_state',
+                'title': '暂无匹配数据',
+                'message': '当前组合条件下没有可显示的记录。',
+            })
+        return components
+
+    def _build_parallel_result_components(self, result: Dict[str, Any]) -> list[Dict[str, Any]]:
+        components = []
+        metrics = []
+        for resource, section in (result.get('sections') or {}).items():
+            section_type = section.get('type')
+            if section_type in {'count', 'sum'}:
+                metrics.append({
+                    'key': resource,
+                    'label': self._get_resource_display_name(resource),
+                    'value': section.get('value', 0),
+                    'format': 'number' if section_type == 'count' else self._field_format(section.get('field')),
+                })
+            elif section_type == 'list':
+                table = self._build_table_component(
+                    section.get('items') or [],
+                    title=f'{self._get_resource_display_name(resource)}明细',
+                )
+                if table:
+                    components.append(table)
+        if metrics:
+            components.insert(0, {'type': 'metrics', 'items': metrics})
+        if len(metrics) > 1:
+            components.append({
+                'type': 'chart',
+                'chart_type': 'bar',
+                'title': '查询指标对比',
+                'labels': [item['label'] for item in metrics],
+                'datasets': [{
+                    'key': 'value',
+                    'label': '数值',
+                    'data': [item['value'] for item in metrics],
+                }],
+            })
+        return components
+
+    def _build_table_component(self, rows: list[dict], title: str) -> Dict[str, Any] | None:
+        safe_rows = [dict(row) for row in rows if isinstance(row, dict)]
+        columns = self._infer_component_columns(safe_rows)
+        if not columns:
+            return None
+        column_keys = [column['key'] for column in columns]
+        return {
+            'type': 'table',
+            'title': title,
+            'columns': columns,
+            'rows': [
+                {key: row.get(key) for key in column_keys}
+                for row in safe_rows[:50]
+            ],
+        }
+
+    def _infer_component_columns(self, rows: list[dict]) -> list[dict]:
+        keys = []
+        for row in rows[:20]:
+            for key, value in row.items():
+                if (
+                        key == 'id' or
+                        key.endswith('_id') or
+                        isinstance(value, (dict, list, tuple, set))):
+                    continue
+                if key not in keys:
+                    keys.append(key)
+        preferred = [
+            key for key in ('name', 'title', 'code', 'status', 'belong_to')
+            if key in keys
+        ]
+        ordered = preferred + [key for key in keys if key not in preferred]
+        return [{
+            'key': key,
+            'label': self._component_column_label(key),
+            'format': self._field_format(key),
+        } for key in ordered[:10]]
+
+    def _component_column_label(self, key: str) -> str:
+        if key.endswith('_count'):
+            return f'{self._get_resource_display_name(key[:-6])}数量'
+        for suffix in ('_amount', '_cost', '_hours', '_quantity', '_budget'):
+            if key.endswith(suffix):
+                resource = key[:-len(suffix)]
+                return f'{self._get_resource_display_name(resource)}{self._field_display_name(suffix[1:])}'
+        labels = {
+            'name': '名称', 'title': '标题', 'code': '编号', 'status': '状态',
+            'belong_to': '负责人', 'address': '地址', 'progress': '进度',
+            'budget': '预算', 'actual_cost': '实际成本', 'amount': '金额',
+            'cost': '金额', 'hours': '工时', 'quantity': '数量',
+            'available_quantity': '可用数量', 'order_number': '订单编号',
+            'contract_number': '合同编号', 'order_date': '订单日期',
+            'sign_date': '签订日期', 'create_time': '创建时间',
+        }
+        return labels.get(key, key.replace('_', ' '))
+
+    @staticmethod
+    def _field_display_name(field: str | None) -> str:
+        return {
+            'amount': '金额', 'cost': '金额', 'budget': '预算',
+            'hours': '工时', 'quantity': '数量',
+        }.get(field, '数值')
+
+    @staticmethod
+    def _field_format(field: str | None) -> str:
+        field_text = str(field or '')
+        if any(marker in field_text for marker in ('amount', 'cost', 'budget', 'price', 'balance')):
+            return 'currency'
+        if 'progress' in field_text:
+            return 'percent'
+        return 'number' if field_text.endswith(('_count', 'count', 'quantity', 'hours')) else 'text'
+
+    def _build_write_confirmation_result(
+            self,
+            user: User,
+            query: str,
+            write_intent: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.ai.services.confirmation_service import confirmation_service
+
+        intent_result = dict(write_intent or {})
+        intent_result['original_query'] = query
+        intent_result['requires_confirmation'] = True
+        intent_result['message'] = '请确认本次操作，确认后系统将直接执行并保留单条回退记录。'
+        confirmation_payload = confirmation_service.build_confirmation_payload(
+            intent_result,
+            user=user,
+        )
+        if not confirmation_payload:
+            return {
+                'success': False,
+                'message': '已识别到数据写入意图，但缺少明确的业务类型，请补充要操作的数据。',
+                'requires_confirmation': True,
+            }
+        return {
+            'success': True,
+            'message': intent_result['message'],
+            'requires_confirmation': True,
+            'intent': intent_result.get('intent'),
+            'action': intent_result.get('action'),
+            'data_type': intent_result.get('data_type'),
+            'entities': intent_result.get('entities') or {},
+            'original_query': query,
+            **confirmation_payload,
+        }
 
     def resolve_specific_intent(
             self,
@@ -602,6 +879,28 @@ class QueryService:
         else:
             action = 'list'
 
+        from apps.ai.services.project_mcp_service import project_mcp_service
+        query_plan = project_mcp_service.build_query_plan(
+            query,
+            {
+                **intent_result,
+                'data_type': data_type,
+                'action': action,
+                'entities': entities,
+            },
+        )
+        if query_plan.get('type') == 'composite':
+            if not entities.get('page_size'):
+                entities['page_size'] = self._infer_composite_page_size(query)
+            entities['composite_query'] = query_plan
+            logger.info(
+                'AI组合查询映射: mode=%s root=%s resources=%s',
+                query_plan.get('mode'),
+                query_plan.get('root_resource'),
+                query_plan.get('resources'),
+            )
+            return 'composite_query', entities
+
         specific_intent = self._map_data_type_to_specific_intent(data_type, action, entities)
         if specific_intent:
             logger.info(
@@ -615,12 +914,68 @@ class QueryService:
 
         return self.recognize_intent(query)
 
+    @staticmethod
+    def _infer_composite_page_size(query: str) -> int:
+        query_text = str(query or '')
+        numeric_match = re.search(
+            r'(?:前|取|显示|列出)\s*(\d{1,2})\s*(?:个|条)',
+            query_text,
+        )
+        if numeric_match:
+            return min(max(int(numeric_match.group(1)), 1), 50)
+
+        chinese_match = re.search(
+            r'(?:前|取|显示|列出)\s*([一二三四五六七八九十]{1,3})\s*(?:个|条)',
+            query_text,
+        )
+        if chinese_match:
+            chinese_digits = {
+                '一': 1, '二': 2, '三': 3, '四': 4, '五': 5,
+                '六': 6, '七': 7, '八': 8, '九': 9,
+            }
+            value_text = chinese_match.group(1)
+            if value_text == '十':
+                return 10
+            if '十' in value_text:
+                left, right = value_text.split('十', 1)
+                value = chinese_digits.get(left, 1) * 10 + chinese_digits.get(right, 0)
+                return min(max(value, 1), 50)
+            return chinese_digits.get(value_text, 5)
+
+        if any(marker in query_text for marker in ['部分', '一些', '几个', '少量']):
+            return 5
+        if any(marker in query_text for marker in ['全部', '所有', '每个', '各个']):
+            return 50
+        return min(get_default_page_size(), 10)
+
     def _normalize_query_entities(
             self,
             query: str,
             data_type: str | None,
             entities: Dict[str, Any]) -> Dict[str, Any]:
         normalized = dict(entities or {})
+        customer_name = normalized.get('customer_name')
+        if customer_name:
+            customer_names = self._split_named_values(customer_name)
+            if customer_names:
+                normalized['customer_names'] = customer_names
+        elif not normalized.get('customer_names'):
+            inferred_customer_names = self._extract_multiple_customer_names(query)
+            if inferred_customer_names:
+                normalized['customer_names'] = inferred_customer_names
+
+        department_names = self._extract_department_names(query)
+        if department_names:
+            normalized['department_names'] = department_names
+
+        recent_days_match = re.search(r'最近\s*(\d{1,3})\s*天', str(query or ''))
+        if recent_days_match:
+            normalized['days_back'] = min(max(int(recent_days_match.group(1)), 1), 3650)
+        if '我发起' in str(query or ''):
+            normalized['scope'] = 'created_by_me'
+        if any(marker in str(query or '') for marker in ('轮到我审批', '待我审批', '由我审批')):
+            normalized['approval_task_scope'] = 'pending_for_me'
+
         status = normalized.get('status')
         if status is None:
             return normalized
@@ -694,6 +1049,58 @@ class QueryService:
         }
         normalized['status'] = status_aliases.get(data_type, {}).get(status_text, status)
         return normalized
+
+    @staticmethod
+    def _split_named_values(value: Any) -> list[str]:
+        if isinstance(value, (list, tuple, set)):
+            values = value
+        else:
+            values = re.split(r'[,，、]|\s+(?:和|及|与|以及)\s*', str(value or ''))
+        return [str(item).strip() for item in values if str(item).strip()]
+
+    @staticmethod
+    def _extract_department_names(query: str) -> list[str]:
+        query_text = str(query or '')
+        if query_text.startswith(('各部门', '每个部门', '各个部门', '所有部门')):
+            return []
+        names = []
+        generic_names = {'部门', '各部门', '每个部门', '各个部门', '所有部门'}
+        first_match = re.search(r'^([^\s和、,，及与]{1,12}部)', query_text)
+        if first_match and first_match.group(1) not in generic_names:
+            names.append(first_match.group(1))
+        for match in re.finditer(r'[和、,，及与]([^\s和、,，及与]{1,12}部)', query_text):
+            name = match.group(1)
+            if name not in generic_names and name not in names:
+                names.append(name)
+        return names
+
+    @staticmethod
+    def _extract_multiple_customer_names(query: str) -> list[str]:
+        query_text = str(query or '').strip()
+        match = re.search(
+            r'^(?:查询|查一下|查看|看看|列出)?\s*(.+?)\s*(?:和|与|及|、)\s*(.+?)\s*(?:各有|各自|分别)',
+            query_text,
+        )
+        if not match:
+            return []
+        generic_names = {
+            '客户', '订单', '项目', '合同', '仓库', '部门', '员工', '报销', '发票',
+            '金额', '状态', '数量', '负责人', '日期', '时间', '明细',
+        }
+        names = [
+            value.strip(' ，,的')
+            for value in match.groups()
+        ]
+        generic_scope_pattern = re.compile(
+            r'^(?:每个|各个|各|全部|所有|哪些|哪个|什么|最近|最新|最后)'
+        )
+        if any(
+                not name or
+                name in generic_names or
+                generic_scope_pattern.search(name)
+                for name in names):
+            return []
+        return names
 
     def _apply_query_context(
             self,
@@ -797,12 +1204,16 @@ class QueryService:
             'customer': {'count': 'customer_count', 'list': 'customer_list'},
             'order': {'count': 'order_count', 'list': 'order_list', 'summary': 'order_total'},
             'contract': {'count': 'contract_count', 'list': 'contract_list'},
-            'project': {'count': 'project_count', 'list': 'project_list'},
+            'project': {'count': 'project_count', 'list': 'project_list', 'summary': 'project_budget_total'},
             'invoice': {'count': 'invoice_count', 'list': 'invoice_list'},
             'employee': {'count': 'employee_count', 'list': 'employee_list'},
             'department': {'count': 'department_count', 'list': 'department_list'},
             'finance': {'count': 'finance_expense_count', 'list': 'finance_expense_list'},
-            'finance_expense': {'count': 'finance_expense_count', 'list': 'finance_expense_list'},
+            'finance_expense': {
+                'count': 'finance_expense_count',
+                'list': 'finance_expense_list',
+                'summary': 'finance_expense_total',
+            },
             'finance_invoice': {'count': 'finance_invoice_count', 'list': 'finance_invoice_list'},
             'finance_income': {'count': 'finance_income_count', 'list': 'finance_income_list'},
             'finance_order_record': {'count': 'finance_order_record_count', 'list': 'finance_order_record_list'},
@@ -1028,8 +1439,8 @@ class QueryService:
         intent = None
         owned_scope_keywords = ['我负责的', '我名下的', '我的']
 
-        if any(keyword in query_lower for keyword in ['添加', '新增', '创建', '增加', '修改', '更新', '删除', '移除', '作废']):
-            return 'ai_chat', {'requires_business_page_confirmation': True}
+        if self._is_explicit_legacy_write_request(query_lower):
+            return 'ai_chat', {'unsupported': '请通过 AI 对话的 MCP 工具生成并确认写操作'}
         # 通用问候意图
         if any(keyword in query_lower for keyword in ['你好', '您好', 'hi', 'hello', '早上好', '下午好', '晚上好']):
             intent = 'greeting'
@@ -1915,6 +2326,22 @@ class QueryService:
 
         return intent, entities
 
+    @staticmethod
+    def _is_explicit_legacy_write_request(query_lower: str) -> bool:
+        query_markers = (
+            '查询', '查看', '查一下', '查下', '看一下', '看下', '看看', '统计',
+            '多少', '几个', '有哪些', '列表', '记录', '已提交', '已审批', '已发布',
+        )
+        if any(marker in query_lower for marker in query_markers):
+            return False
+
+        write_markers = (
+            '添加', '新增', '创建', '增加', '新建', '录入', '登记',
+            '修改', '更新', '更改', '调整', '编辑', '改成', '变更为',
+            '删除', '移除', '删掉', '清除',
+        )
+        return any(marker in query_lower for marker in write_markers)
+
     def _extract_customer_name_from_order_query(self, query_lower: str) -> str | None:
         direct_match = re.search(r'(.+?)的订单', query_lower)
         if direct_match:
@@ -1956,7 +2383,7 @@ class QueryService:
             bool: 是否有权限
         """
         # 超级管理员拥有所有权限
-        if user.is_superuser:
+        if getattr(user, 'is_superuser', False):
             logger.info(f"超级管理员 {user.username} 访问所有权限")
             return True
 
@@ -1971,7 +2398,7 @@ class QueryService:
             return True
 
         # 1. 基于具体意图的权限检查
-        permission = self.specific_intent_permissions.get(intent)
+        permission = self.permission_mapping.get(intent) or self.specific_intent_permissions.get(intent)
         if not permission:
             data_type = self._get_data_type_from_specific_intent(intent) or intent.split('_')[0]
             permission = self.permission_mapping.get(data_type)
@@ -1989,6 +2416,11 @@ class QueryService:
         # 3. 未找到权限映射时拒绝访问，避免 AI 查询绕过具体业务权限
         logger.warning(f"用户 {user.username} 访问 {intent} 未找到对应权限映射，拒绝访问")
         return False
+
+    @staticmethod
+    def _get_resource_display_name(resource: str) -> str:
+        from apps.ai.services.project_mcp_service import ProjectMCPService
+        return ProjectMCPService.RESOURCE_METADATA.get(resource, {}).get('label', resource)
 
 
     def handle_enterprise_count(
@@ -2011,7 +2443,7 @@ class QueryService:
             "city": e.city or "",
             "bank": e.bank or "",
             "status": "启用" if e.status == 1 else "禁用"
-        } for e in queryset[:5]]
+        } for e in queryset[self._page_slice(entities)]]
         return {
             "type": "list",
             "items": items,
@@ -2038,7 +2470,7 @@ class QueryService:
             "name": p.title,
             "description": p.desc or "",
             "status": "启用" if p.status == 1 else "禁用"
-        } for p in queryset[:5]]
+        } for p in queryset[self._page_slice(entities)]]
         return {
             "type": "list",
             "items": items,
@@ -2068,7 +2500,7 @@ class QueryService:
             "work_type": r.work_type_display if hasattr(r, "work_type_display") else r.work_type,
             "work_date": r.work_date.strftime("%Y-%m-%d") if r.work_date else "",
             "duration": r.duration
-        } for r in queryset.order_by("-work_date", "-start_time")[:5]]
+        } for r in queryset.order_by("-work_date", "-start_time")[self._page_slice(entities)]]
         return {
             "type": "list",
             "items": items,
@@ -2098,7 +2530,7 @@ class QueryService:
             "report_type": r.report_type_display if hasattr(r, "report_type_display") else r.report_type,
             "report_date": r.report_date.strftime("%Y-%m-%d") if r.report_date else "",
             "is_submitted": r.is_submitted
-        } for r in queryset.order_by("-report_date")[:5]]
+        } for r in queryset.order_by("-report_date")[self._page_slice(entities)]]
         return {
             "type": "list",
             "items": items,
@@ -2130,7 +2562,7 @@ class QueryService:
             "status": t.status_display if hasattr(t, "status_display") else t.status,
             "priority": t.priority_display if hasattr(t, "priority_display") else t.priority,
             "due_date": t.due_date.strftime("%Y-%m-%d") if t.due_date else "",
-        } for t in queryset.order_by("-priority", "due_date")[:5]]
+        } for t in queryset.order_by("-priority", "due_date")[self._page_slice(entities)]]
         return {
             "type": "list",
             "items": items,
@@ -2159,7 +2591,7 @@ class QueryService:
             "title": n.title,
             "category": n.category_display if hasattr(n, "category_display") else n.category,
             "is_important": n.is_important,
-        } for n in queryset.order_by("-updated_at")[:5]]
+        } for n in queryset.order_by("-updated_at")[self._page_slice(entities)]]
         return {
             "type": "list",
             "items": items,
@@ -2180,7 +2612,7 @@ class QueryService:
     def handle_personal_contact_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.personal.models import PersonalContact
-        queryset = PersonalContact.objects.filter(user=user).order_by("name")[:5]
+        queryset = PersonalContact.objects.filter(user=user).order_by("name")[self._page_slice(entities)]
         items = [{
             "id": c.id,
             "name": c.name,
@@ -2757,6 +3189,11 @@ class QueryService:
             )
         if entities.get('scope') == 'owned_by_me':
             queryset = queryset.filter(belong_uid=user.id)
+        days_back = entities.get('days_back')
+        if days_back:
+            queryset = queryset.filter(
+                create_time__gte=timezone.now() - timedelta(days=int(days_back))
+            )
         return queryset.distinct()
 
     def _filter_customer_order_queryset(self, queryset, user, entities=None):
@@ -2774,8 +3211,12 @@ class QueryService:
             queryset = queryset.filter(status=status)
 
         customer_name = entities.get('customer_name')
-        if customer_name:
-            queryset = queryset.filter(customer__name__icontains=customer_name)
+        customer_names = entities.get('customer_names') or self._split_named_values(customer_name)
+        if customer_names:
+            name_filter = models.Q()
+            for name in customer_names:
+                name_filter |= models.Q(customer__name__icontains=name)
+            queryset = queryset.filter(name_filter)
 
         time_range = entities.get('time_range')
         if time_range:
@@ -2959,8 +3400,923 @@ class QueryService:
         if not handler:
             raise NotImplementedError(f"未实现的意图: {intent}")
 
-        # 执行查询
-        return handler(entities, user)
+        result = handler(entities, user)
+        if isinstance(result, dict) and result.get('type') == 'list':
+            page = max(int(entities.get('page') or 1), 1)
+            page_size = min(max(int(entities.get('page_size') or result.get('page_size') or 5), 1), 100)
+            result.update(page=page, page_size=page_size,
+                          next_page=page + 1 if page * page_size < result.get('total', 0) else None)
+        return result
+
+    @staticmethod
+    def _page_slice(entities):
+        page = max(int(entities.get('page') or 1), 1)
+        page_size = min(max(int(entities.get('page_size') or 5), 1), 100)
+        start = (page - 1) * page_size
+        return slice(start, start + page_size)
+
+    def handle_composite_query(
+            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        query_plan = dict(entities.get('composite_query') or {})
+        if query_plan.get('mode') == 'related':
+            related_handlers = {
+                'customer': self._handle_customer_composite_query,
+                'warehouse': self._handle_warehouse_composite_query,
+                'project': self._handle_project_composite_query,
+                'approval': self._handle_approval_composite_query,
+                'department': self._handle_department_composite_query,
+            }
+            handler = related_handlers.get(query_plan.get('root_resource'))
+            if handler:
+                return handler(entities, user, query_plan)
+        return self._handle_parallel_composite_query(entities, user, query_plan)
+
+    def _handle_parallel_composite_query(
+            self,
+            entities: Dict[str, Any],
+            user: User,
+            query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        action = query_plan.get('action') or 'list'
+        clean_entities = {
+            key: value for key, value in entities.items()
+            if key not in {'candidate_data_types', 'composite_query'}
+        }
+        sections = {}
+        resource_actions = query_plan.get('resource_actions') or {}
+        for resource in query_plan.get('resources') or []:
+            specific_intent = self._map_data_type_to_specific_intent(
+                resource,
+                resource_actions.get(resource) or action,
+                clean_entities,
+            )
+            if not specific_intent or specific_intent == 'composite_query':
+                continue
+            sections[resource] = self.execute_query(
+                specific_intent,
+                dict(clean_entities),
+                user,
+            )
+        return {
+            'type': 'composite',
+            'mode': 'parallel',
+            'root_resource': None,
+            'resources': list(sections),
+            'sections': sections,
+            'data_type': 'composite',
+        }
+
+    def _handle_customer_composite_query(
+            self,
+            entities: Dict[str, Any],
+            user: User,
+            query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.customer.models import Customer, CustomerOrder, CustomerInvoice, Contact, FollowRecord
+
+        customer_queryset = self._filter_customer_queryset(
+            Customer.objects.select_related('customer_source', 'principal'),
+            user,
+            entities,
+        )
+        customer_name = entities.get('customer_name')
+        customer_names = entities.get('customer_names') or self._split_named_values(customer_name)
+        if customer_names:
+            name_filter = models.Q()
+            for name in customer_names:
+                name_filter |= models.Q(name__icontains=name)
+            customer_queryset = customer_queryset.filter(name_filter)
+        customer_queryset = customer_queryset.order_by('-create_time')
+
+        page = max(int(entities.get('page') or 1), 1)
+        page_size = min(max(int(entities.get('page_size') or get_default_page_size()), 1), 50)
+        start_index = (page - 1) * page_size
+        scan_relations = self._related_plan_requires_scan(query_plan)
+        if scan_relations:
+            customers = list(customer_queryset[:200])
+        else:
+            customers = list(customer_queryset[start_index:start_index + page_size])
+        customer_ids = [customer.id for customer in customers]
+        resources = [
+            resource for resource in query_plan.get('resources') or []
+            if resource != 'customer'
+        ]
+        relation_maps = {}
+
+        if 'order' in resources:
+            orders = self._filter_customer_order_queryset(
+                CustomerOrder.objects.select_related('customer'), user, entities
+            ).filter(customer_id__in=customer_ids).order_by('-order_date', '-id')
+            orders = self._apply_relation_item_filters(orders, 'order', query_plan)
+            relation_maps['order'] = self._group_related_items(
+                orders,
+                'customer_id',
+                self._serialize_customer_order,
+                self._relation_aggregate_fields(query_plan, 'order'),
+            )
+
+        if 'invoice' in resources:
+            invoices = self._filter_customer_invoice_queryset(
+                CustomerInvoice.objects.select_related('customer'), user, entities
+            ).filter(customer_id__in=customer_ids).order_by('-invoice_date', '-id')
+            relation_maps['invoice'] = self._group_related_items(
+                invoices,
+                'customer_id',
+                self._serialize_customer_invoice,
+                self._relation_aggregate_fields(query_plan, 'invoice'),
+            )
+
+        if 'project' in resources:
+            from apps.project.models import Project
+            projects = self._filter_project_queryset(
+                Project.objects.select_related('customer', 'manager'), user, entities
+            ).filter(customer_id__in=customer_ids).order_by('-create_time', '-id')
+            relation_maps['project'] = self._group_related_items(
+                projects,
+                'customer_id',
+                self._serialize_customer_project,
+                self._relation_aggregate_fields(query_plan, 'project'),
+            )
+
+        if 'followup' in resources:
+            followups = self._apply_followup_filters(
+                self._filter_followup_queryset(
+                    FollowRecord.objects.select_related('customer', 'follow_user'), user
+                ),
+                entities,
+            ).filter(customer_id__in=customer_ids).order_by('-follow_time', '-id')
+            relation_maps['followup'] = self._group_related_items(
+                followups,
+                'customer_id',
+                self._serialize_customer_followup,
+                self._relation_aggregate_fields(query_plan, 'followup'),
+            )
+
+        if 'contact' in resources:
+            contacts = self._filter_contact_queryset(
+                Contact.objects.select_related('customer'), user
+            ).filter(customer_id__in=customer_ids).order_by('-is_primary', 'id')
+            relation_maps['contact'] = self._group_related_items(
+                contacts,
+                'customer_id',
+                self._serialize_customer_contact,
+                self._relation_aggregate_fields(query_plan, 'contact'),
+            )
+
+        if 'contract' in resources:
+            from apps.contract.models import Contract
+            customer_names = [customer.name for customer in customers]
+            contracts = self._filter_contract_queryset(
+                Contract.objects.all(), user, entities
+            ).filter(
+                models.Q(customer_id__in=customer_ids) |
+                models.Q(customer__in=customer_names)
+            ).order_by('-sign_time', '-id')
+            contract_map = {customer.id: [] for customer in customers}
+            customer_name_map = {customer.name: customer.id for customer in customers}
+            for contract in contracts:
+                customer_id = (
+                    contract.customer_id
+                    if contract.customer_id in contract_map
+                    else customer_name_map.get(contract.customer)
+                )
+                if customer_id in contract_map:
+                    contract_map[customer_id].append(self._serialize_customer_contract(contract))
+            relation_maps['contract'] = self._finalize_related_groups(
+                contract_map,
+                self._relation_aggregate_fields(query_plan, 'contract'),
+            )
+
+        items = []
+        for customer in customers:
+            relations = {}
+            for resource in resources:
+                relation = relation_maps.get(resource, {}).get(customer.id)
+                relations[resource] = relation or {'total': 0, 'items': []}
+            items.append({
+                'root': self._serialize_composite_customer(customer),
+                'relations': relations,
+            })
+
+        items = self._apply_related_query_plan(items, query_plan)
+        total = len(items) if query_plan.get('relation_filters') else customer_queryset.count()
+        if scan_relations:
+            limit = query_plan.get('limit') or page_size
+            items = items[start_index:start_index + min(limit, page_size)]
+
+        return {
+            'type': 'composite',
+            'mode': 'related',
+            'root_resource': 'customer',
+            'resources': ['customer', *resources],
+            'items': items,
+            'total': total,
+            'page': page,
+            'page_size': page_size,
+            'data_type': 'composite',
+        }
+
+    def _handle_warehouse_composite_query(
+            self,
+            entities: Dict[str, Any],
+            user: User,
+            query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.inventory.models import Inventory, InventoryAlert, StockIn, StockOut, Warehouse
+
+        warehouse_queryset = self._apply_warehouse_filters(
+            Warehouse.objects.all(), entities
+        ).order_by('code')
+        page, page_size, warehouses, scan_relations = self._paginate_composite_queryset(
+            warehouse_queryset, entities, query_plan
+        )
+        warehouse_ids = [warehouse.id for warehouse in warehouses]
+        resources = [
+            resource for resource in query_plan.get('resources') or []
+            if resource != 'warehouse'
+        ]
+        relation_maps = {}
+
+        if 'inventory' in resources:
+            inventories = self._apply_inventory_filters(
+                Inventory.objects.select_related('item', 'warehouse', 'location'), entities
+            ).filter(warehouse_id__in=warehouse_ids).order_by('item__code', 'id')
+            inventories = self._apply_relation_item_filters(
+                inventories, 'inventory', query_plan
+            )
+            relation_maps['inventory'] = self._group_related_items(
+                inventories,
+                'warehouse_id',
+                self._serialize_warehouse_inventory,
+                self._relation_aggregate_fields(query_plan, 'inventory'),
+            )
+
+        if 'stockin' in resources:
+            stockins = self._apply_stock_movement_filters(
+                StockIn.objects.select_related('warehouse', 'supplier'), entities
+            ).filter(warehouse_id__in=warehouse_ids).order_by('-create_time', '-id')
+            relation_maps['stockin'] = self._group_related_items(
+                stockins,
+                'warehouse_id',
+                self._serialize_warehouse_stockin,
+                self._relation_aggregate_fields(query_plan, 'stockin'),
+            )
+
+        if 'stockout' in resources:
+            stockouts = self._apply_stock_movement_filters(
+                StockOut.objects.select_related('warehouse', 'customer'), entities
+            ).filter(warehouse_id__in=warehouse_ids).order_by('-create_time', '-id')
+            relation_maps['stockout'] = self._group_related_items(
+                stockouts,
+                'warehouse_id',
+                self._serialize_warehouse_stockout,
+                self._relation_aggregate_fields(query_plan, 'stockout'),
+            )
+
+        if 'alert' in resources:
+            alerts = self._filter_alert_queryset(
+                InventoryAlert.objects.select_related('item', 'warehouse'), entities
+            ).filter(warehouse_id__in=warehouse_ids).order_by('-create_time', '-id')
+            alerts = self._apply_relation_item_filters(
+                alerts, 'alert', query_plan
+            )
+            relation_maps['alert'] = self._group_related_items(
+                alerts,
+                'warehouse_id',
+                self._serialize_warehouse_alert,
+                self._relation_aggregate_fields(query_plan, 'alert'),
+            )
+
+        return self._build_related_composite_result(
+            root_resource='warehouse',
+            roots=warehouses,
+            resources=resources,
+            relation_maps=relation_maps,
+            root_serializer=self._serialize_composite_warehouse,
+            total=warehouse_queryset.count(),
+            page=page,
+            page_size=page_size,
+            query_plan=query_plan,
+            scan_relations=scan_relations,
+        )
+
+    def _handle_project_composite_query(
+            self,
+            entities: Dict[str, Any],
+            user: User,
+            query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.project.models import Project, ProjectDocument, WorkHour
+
+        project_queryset = self._filter_project_queryset(
+            Project.objects.select_related(
+                'manager', 'customer', 'contract', 'contract__customer'
+            ),
+            user,
+            entities,
+        ).order_by('-create_time', '-id')
+        project_name = entities.get('project_name') or entities.get('name')
+        if project_name:
+            project_queryset = project_queryset.filter(name__icontains=project_name)
+        page, page_size, projects, scan_relations = self._paginate_composite_queryset(
+            project_queryset, entities, query_plan
+        )
+        project_ids = [project.id for project in projects]
+        resources = [
+            resource for resource in query_plan.get('resources') or []
+            if resource != 'project'
+        ]
+        relation_maps = {}
+
+        if 'project_document' in resources:
+            documents = self._filter_project_document_queryset(
+                ProjectDocument.objects.select_related('project', 'creator'), user
+            ).filter(project_id__in=project_ids).order_by('-create_time', '-id')
+            relation_maps['project_document'] = self._group_related_items(
+                documents,
+                'project_id',
+                self._serialize_project_document,
+                self._relation_aggregate_fields(query_plan, 'project_document'),
+            )
+
+        if 'workhour' in resources:
+            workhours = self._filter_workhour_queryset(
+                WorkHour.objects.select_related('task', 'task__project', 'user'), user
+            ).filter(task__project_id__in=project_ids).order_by('-work_date', '-id')
+            grouped_workhours = {}
+            for workhour in workhours:
+                project_id = workhour.task.project_id
+                grouped_workhours.setdefault(project_id, []).append(
+                    self._serialize_project_workhour(workhour)
+                )
+            relation_maps['workhour'] = self._finalize_related_groups(
+                grouped_workhours,
+                self._relation_aggregate_fields(query_plan, 'workhour'),
+            )
+
+        if 'contract' in resources:
+            grouped_contracts = {}
+            for project in projects:
+                contract = getattr(project, 'contract', None)
+                if contract and not getattr(contract, 'delete_time', 0):
+                    grouped_contracts.setdefault(project.id, []).append(
+                        self._serialize_project_contract(contract)
+                    )
+            relation_maps['contract'] = self._finalize_related_groups(
+                grouped_contracts,
+                self._relation_aggregate_fields(query_plan, 'contract'),
+            )
+
+        return self._build_related_composite_result(
+            root_resource='project',
+            roots=projects,
+            resources=resources,
+            relation_maps=relation_maps,
+            root_serializer=self._serialize_composite_project,
+            total=project_queryset.count(),
+            page=page,
+            page_size=page_size,
+            query_plan=query_plan,
+            scan_relations=scan_relations,
+        )
+
+    def _handle_approval_composite_query(
+            self,
+            entities: Dict[str, Any],
+            user: User,
+            query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.approval.models import Approval, ApprovalRecord, ApprovalTask
+
+        approval_queryset = self._apply_approval_filters(
+            self._filter_approval_queryset(
+                Approval.objects.select_related('flow', 'reviewer'), user
+            ),
+            entities,
+        ).order_by('-create_time', '-id')
+        if entities.get('scope') == 'created_by_me':
+            approval_queryset = approval_queryset.filter(applicant_id=user.id)
+        if entities.get('approval_task_scope') == 'pending_for_me':
+            approval_queryset = approval_queryset.filter(
+                tasks__handler=user,
+                tasks__status='pending',
+            ).distinct()
+        page, page_size, approvals, scan_relations = self._paginate_composite_queryset(
+            approval_queryset, entities, query_plan
+        )
+        approval_ids = [approval.id for approval in approvals]
+        resources = [
+            resource for resource in query_plan.get('resources') or []
+            if resource != 'approval'
+        ]
+        relation_maps = {}
+
+        if 'approval_record' in resources:
+            records = self._apply_approval_record_filters(
+                ApprovalRecord.objects.select_related('approval', 'handler'), entities
+            ).filter(approval_id__in=approval_ids).order_by('create_time', 'id')
+            relation_maps['approval_record'] = self._group_related_items(
+                records,
+                'approval_id',
+                self._serialize_approval_record,
+                self._relation_aggregate_fields(query_plan, 'approval_record'),
+            )
+
+        if 'approval_task' in resources:
+            tasks = self._apply_approval_task_filters(
+                self._filter_approval_task_queryset(
+                    ApprovalTask.objects.select_related('approval', 'step', 'handler'), user
+                ),
+                entities,
+            ).filter(approval_id__in=approval_ids).order_by('created_at', 'id')
+            if entities.get('approval_task_scope') == 'pending_for_me':
+                tasks = tasks.filter(handler=user, status='pending')
+            relation_maps['approval_task'] = self._group_related_items(
+                tasks,
+                'approval_id',
+                self._serialize_approval_task,
+                self._relation_aggregate_fields(query_plan, 'approval_task'),
+            )
+
+        return self._build_related_composite_result(
+            root_resource='approval',
+            roots=approvals,
+            resources=resources,
+            relation_maps=relation_maps,
+            root_serializer=self._serialize_composite_approval,
+            total=approval_queryset.count(),
+            page=page,
+            page_size=page_size,
+            query_plan=query_plan,
+            scan_relations=scan_relations,
+        )
+
+    def _handle_department_composite_query(
+            self,
+            entities: Dict[str, Any],
+            user: User,
+            query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.department.models import Department
+        from apps.finance.models import Expense
+        from apps.user.models import Admin
+
+        department_queryset = self._apply_department_filters(
+            Department.objects.all(), entities
+        ).order_by('id')
+        page, page_size, departments, scan_relations = self._paginate_composite_queryset(
+            department_queryset, entities, query_plan
+        )
+        department_ids = [department.id for department in departments]
+        resources = [
+            resource for resource in query_plan.get('resources') or []
+            if resource != 'department'
+        ]
+        relation_maps = {}
+
+        if 'employee' in resources:
+            employees = self._apply_employee_filters(
+                Admin.objects.filter(did__in=department_ids), entities
+            ).order_by('id')
+            relation_maps['employee'] = self._group_related_items(
+                employees,
+                'did',
+                self._serialize_department_employee,
+                self._relation_aggregate_fields(query_plan, 'employee'),
+            )
+
+        if 'finance_expense' in resources:
+            expenses = self._apply_finance_expense_filters(
+                Expense.objects.filter(did__in=department_ids), entities
+            ).order_by('-create_time', '-id')
+            relation_maps['finance_expense'] = self._group_related_items(
+                expenses,
+                'did',
+                self._serialize_department_expense,
+                self._relation_aggregate_fields(query_plan, 'finance_expense'),
+            )
+
+        return self._build_related_composite_result(
+            root_resource='department',
+            roots=departments,
+            resources=resources,
+            relation_maps=relation_maps,
+            root_serializer=self._serialize_composite_department,
+            total=department_queryset.count(),
+            page=page,
+            page_size=page_size,
+            query_plan=query_plan,
+            scan_relations=scan_relations,
+        )
+
+    @classmethod
+    def _paginate_composite_queryset(cls, queryset, entities, query_plan=None):
+        page = max(int(entities.get('page') or 1), 1)
+        page_size = min(max(int(entities.get('page_size') or get_default_page_size()), 1), 50)
+        start_index = (page - 1) * page_size
+        scan_relations = cls._related_plan_requires_scan(query_plan)
+        if scan_relations:
+            roots = list(queryset[:200])
+        else:
+            roots = list(queryset[start_index:start_index + page_size])
+        return page, page_size, roots, scan_relations
+
+    @staticmethod
+    def _build_related_composite_result(
+            root_resource,
+            roots,
+            resources,
+            relation_maps,
+            root_serializer,
+            total,
+            page,
+            page_size,
+            query_plan=None,
+            scan_relations=False):
+        items = []
+        for root in roots:
+            relations = {
+                resource: relation_maps.get(resource, {}).get(
+                    root.id, {'total': 0, 'items': []}
+                )
+                for resource in resources
+            }
+            items.append({
+                'root': root_serializer(root),
+                'relations': relations,
+            })
+        items = QueryService._apply_related_query_plan(items, query_plan)
+        if (query_plan or {}).get('relation_filters'):
+            total = len(items)
+        if scan_relations:
+            start_index = (page - 1) * page_size
+            limit = (query_plan or {}).get('limit') or page_size
+            items = items[start_index:start_index + min(limit, page_size)]
+        return {
+            'type': 'composite',
+            'mode': 'related',
+            'root_resource': root_resource,
+            'resources': [root_resource, *resources],
+            'items': items,
+            'total': total,
+            'page': page,
+            'page_size': page_size,
+            'data_type': 'composite',
+        }
+
+    @staticmethod
+    def _related_plan_requires_scan(query_plan):
+        return bool(
+            (query_plan or {}).get('relation_filters') or
+            (query_plan or {}).get('relation_sort') or
+            (query_plan or {}).get('relation_item_filters') or
+            (query_plan or {}).get('relation_item_join')
+        )
+
+    @staticmethod
+    def _relation_aggregate_fields(query_plan, resource):
+        return ((query_plan or {}).get('relation_aggregates') or {}).get(resource) or []
+
+    @staticmethod
+    def _apply_related_query_plan(items, query_plan):
+        planned_items = list(items or [])
+        relation_orders = (query_plan or {}).get('relation_orders') or {}
+        relation_limits = (query_plan or {}).get('relation_limits') or {}
+        for item in planned_items:
+            relations = item.get('relations') or {}
+            for resource, order_spec in relation_orders.items():
+                relation = relations.get(resource) or {}
+                field = order_spec.get('field')
+                reverse = order_spec.get('direction') != 'asc'
+                if field:
+                    relation['items'] = sorted(
+                        relation.get('items') or [],
+                        key=lambda relation_item: str(relation_item.get(field) or ''),
+                        reverse=reverse,
+                    )
+            for resource, limit in relation_limits.items():
+                relation = relations.get(resource) or {}
+                relation['items'] = (relation.get('items') or [])[:max(int(limit), 0)]
+
+        QueryService._apply_related_item_join(planned_items, query_plan)
+        relation_filters = (query_plan or {}).get('relation_filters') or {}
+        for resource, condition in relation_filters.items():
+            if condition == 'missing':
+                planned_items = [
+                    item for item in planned_items
+                    if (item.get('relations') or {}).get(resource, {}).get('total', 0) == 0
+                ]
+            elif condition == 'exists':
+                planned_items = [
+                    item for item in planned_items
+                    if (item.get('relations') or {}).get(resource, {}).get('total', 0) > 0
+                ]
+
+        relation_sort = (query_plan or {}).get('relation_sort') or {}
+        sort_resource = relation_sort.get('resource')
+        if sort_resource:
+            metric = relation_sort.get('metric') or 'count'
+            reverse = relation_sort.get('direction') != 'asc'
+
+            def sort_value(item):
+                relation = (item.get('relations') or {}).get(sort_resource) or {}
+                if metric == 'count':
+                    return relation.get('total', 0)
+                return (relation.get('aggregates') or {}).get(metric, 0)
+
+            planned_items.sort(key=sort_value, reverse=reverse)
+        return planned_items
+
+    @staticmethod
+    def _apply_related_item_join(items, query_plan):
+        join_plan = (query_plan or {}).get('relation_item_join') or {}
+        resources = join_plan.get('resources') or []
+        field = join_plan.get('field')
+        if len(resources) < 2 or not field:
+            return
+        for item in items:
+            relations = item.get('relations') or {}
+            value_sets = []
+            for resource in resources:
+                values = {
+                    relation_item.get(field)
+                    for relation_item in (relations.get(resource) or {}).get('items') or []
+                    if relation_item.get(field) not in (None, '')
+                }
+                value_sets.append(values)
+            shared_values = set.intersection(*value_sets) if value_sets else set()
+            for resource in resources:
+                relation = relations.get(resource) or {}
+                filtered_items = [
+                    relation_item for relation_item in relation.get('items') or []
+                    if relation_item.get(field) in shared_values
+                ]
+                relation['items'] = filtered_items
+                relation['total'] = len(filtered_items)
+
+    def _apply_relation_item_filters(self, queryset, resource, query_plan):
+        filters = ((query_plan or {}).get('relation_item_filters') or {}).get(resource) or {}
+        if not filters:
+            return queryset
+        normalized_filters = dict(filters)
+        time_range = normalized_filters.pop('time_range', None)
+        if resource == 'order' and time_range:
+            start_at, end_at = self._resolve_time_range(time_range)
+            if start_at and end_at:
+                normalized_filters['order_date__gte'] = start_at.date()
+                normalized_filters['order_date__lt'] = end_at.date()
+        if resource == 'alert' and normalized_filters.get('status') == 'pending':
+            normalized_filters['status'] = 1
+        return queryset.filter(**normalized_filters)
+
+    @staticmethod
+    def _group_related_items(
+            queryset, relation_field, serializer, aggregate_fields=None):
+        grouped = {}
+        for item in queryset:
+            relation_id = getattr(item, relation_field)
+            grouped.setdefault(relation_id, []).append(serializer(item))
+        return QueryService._finalize_related_groups(grouped, aggregate_fields)
+
+    @staticmethod
+    def _finalize_related_groups(grouped, aggregate_fields=None):
+        finalized = {}
+        for relation_id, items in grouped.items():
+            relation = {
+                'total': len(items),
+                'items': items[:10],
+            }
+            if aggregate_fields:
+                relation['aggregates'] = {
+                    field: sum(
+                        (item.get(field) or 0 for item in items),
+                        0,
+                    )
+                    for field in aggregate_fields
+                }
+            finalized[relation_id] = relation
+        return finalized
+
+    @staticmethod
+    def _serialize_composite_customer(customer):
+        return {
+            'id': customer.id,
+            'name': customer.name,
+            'status': customer.intent_status,
+            'address': customer.address,
+            'belong_to': customer.principal.name if customer.principal else '未分配',
+        }
+
+    @staticmethod
+    def _serialize_customer_order(order):
+        return {
+            'id': order.id,
+            'order_number': order.order_number,
+            'product_name': order.product_name,
+            'amount': order.amount,
+            'status': order.status,
+            'order_date': order.order_date.strftime('%Y-%m-%d') if order.order_date else '',
+        }
+
+    @staticmethod
+    def _serialize_customer_invoice(invoice):
+        return {
+            'id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'amount': invoice.amount,
+            'status': invoice.status,
+            'invoice_date': invoice.invoice_date.strftime('%Y-%m-%d') if invoice.invoice_date else '',
+        }
+
+    @staticmethod
+    def _serialize_customer_project(project):
+        return {
+            'id': project.id,
+            'name': project.name,
+            'code': project.code,
+            'status': project.get_status_display() if hasattr(project, 'get_status_display') else project.status,
+            'progress': project.progress,
+        }
+
+    @staticmethod
+    def _serialize_customer_followup(followup):
+        return {
+            'id': followup.id,
+            'follow_type': followup.follow_type,
+            'content': followup.content,
+            'follow_user': followup.follow_user.username if followup.follow_user else '',
+            'follow_time': followup.follow_time.strftime('%Y-%m-%d %H:%M') if followup.follow_time else '',
+        }
+
+    @staticmethod
+    def _serialize_customer_contact(contact):
+        return {
+            'id': contact.id,
+            'name': contact.contact_person,
+            'phone': contact.phone,
+            'position': contact.position or '',
+            'email': contact.email or '',
+            'is_primary': contact.is_primary,
+        }
+
+    @staticmethod
+    def _serialize_customer_contract(contract):
+        import time
+        return {
+            'id': contract.id,
+            'contract_number': contract.code,
+            'name': contract.name,
+            'amount': contract.cost,
+            'status': contract.check_status,
+            'sign_date': time.strftime('%Y-%m-%d', time.localtime(contract.sign_time)) if contract.sign_time else '',
+        }
+
+    @staticmethod
+    def _serialize_composite_warehouse(warehouse):
+        return {
+            'id': warehouse.id,
+            'name': warehouse.name,
+            'code': warehouse.code,
+            'status': warehouse.get_status_display() if hasattr(warehouse, 'get_status_display') else warehouse.status,
+        }
+
+    @staticmethod
+    def _serialize_composite_department(department):
+        return {
+            'id': department.id,
+            'name': department.name,
+            'parent_id': department.pid,
+        }
+
+    @staticmethod
+    def _serialize_department_employee(employee):
+        return {
+            'id': employee.id,
+            'name': employee.name or employee.username,
+            'status': '在职' if employee.status == 1 else '离职' if employee.status == 2 else '其他',
+            'position': employee.position_name,
+        }
+
+    @staticmethod
+    def _serialize_department_expense(expense):
+        return {
+            'id': expense.id,
+            'code': expense.code,
+            'cost': expense.cost,
+            'pay_status': '已打款' if expense.pay_status == 1 else '待打款',
+        }
+
+    @staticmethod
+    def _serialize_warehouse_inventory(inventory):
+        return {
+            'id': inventory.id,
+            'item_code': inventory.item.code,
+            'item_name': inventory.item.name,
+            'quantity': inventory.quantity,
+            'available_quantity': inventory.available_quantity,
+            'status': inventory.status,
+        }
+
+    @staticmethod
+    def _serialize_warehouse_stockin(stockin):
+        return {
+            'id': stockin.id,
+            'code': stockin.code,
+            'type': stockin.get_stock_in_type_display() if hasattr(stockin, 'get_stock_in_type_display') else stockin.stock_in_type,
+            'total_quantity': stockin.total_quantity,
+            'total_amount': stockin.total_amount,
+            'status': stockin.get_status_display() if hasattr(stockin, 'get_status_display') else stockin.status,
+        }
+
+    @staticmethod
+    def _serialize_warehouse_stockout(stockout):
+        return {
+            'id': stockout.id,
+            'code': stockout.code,
+            'type': stockout.get_stock_out_type_display() if hasattr(stockout, 'get_stock_out_type_display') else stockout.stock_out_type,
+            'total_quantity': stockout.total_quantity,
+            'total_amount': stockout.total_amount,
+            'status': stockout.get_status_display() if hasattr(stockout, 'get_status_display') else stockout.status,
+        }
+
+    @staticmethod
+    def _serialize_warehouse_alert(alert):
+        return {
+            'id': alert.id,
+            'item_code': alert.item.code,
+            'item_name': alert.item.name,
+            'alert_type': alert.get_alert_type_display() if hasattr(alert, 'get_alert_type_display') else alert.alert_type,
+            'current_quantity': alert.current_quantity,
+            'threshold_value': alert.threshold_value,
+            'message': alert.message,
+            'status': alert.status,
+        }
+
+    @staticmethod
+    def _serialize_composite_project(project):
+        return {
+            'id': project.id,
+            'name': project.name,
+            'code': project.code,
+            'status': project.get_status_display() if hasattr(project, 'get_status_display') else project.status,
+            'progress': project.progress,
+            'budget': project.budget,
+            'actual_cost': project.actual_cost,
+        }
+
+    @staticmethod
+    def _serialize_project_contract(contract):
+        return {
+            'id': contract.id,
+            'contract_number': contract.contract_number,
+            'name': contract.name,
+            'amount': contract.amount,
+            'status': contract.status,
+            'sign_date': contract.sign_date.strftime('%Y-%m-%d') if contract.sign_date else '',
+        }
+
+    @staticmethod
+    def _serialize_project_document(document):
+        return {
+            'id': document.id,
+            'title': document.title,
+            'file_path': document.file_path,
+            'creator': document.creator.username if document.creator else '',
+        }
+
+    @staticmethod
+    def _serialize_project_workhour(workhour):
+        return {
+            'id': workhour.id,
+            'task_title': workhour.task.title,
+            'user_name': workhour.user.username,
+            'work_date': workhour.work_date.strftime('%Y-%m-%d'),
+            'hours': workhour.hours,
+            'description': workhour.description,
+        }
+
+    @staticmethod
+    def _serialize_composite_approval(approval):
+        return {
+            'id': approval.id,
+            'name': approval.title,
+            'flow': approval.flow.name if approval.flow else '',
+            'status': approval.get_status_display() if hasattr(approval, 'get_status_display') else approval.status,
+        }
+
+    @staticmethod
+    def _serialize_approval_record(record):
+        return {
+            'id': record.id,
+            'step_name': record.step_name,
+            'action': record.action,
+            'comment': record.comment,
+            'handler': record.handler.username if record.handler else '',
+        }
+
+    @staticmethod
+    def _serialize_approval_task(task):
+        return {
+            'id': task.id,
+            'step_name': task.step.step_name if task.step else '',
+            'status': task.status,
+            'result': task.result,
+            'handler': task.handler.username if task.handler else '',
+        }
 
     # 意图处理函数
     def handle_greeting(
@@ -3111,6 +4467,19 @@ class QueryService:
             'data_type': 'project'
         }
 
+    def handle_project_budget_total(
+            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.project.models import Project
+
+        queryset = self._filter_project_queryset(Project.objects.all(), user, entities)
+        total_budget = queryset.aggregate(total=models.Sum('budget'))['total'] or 0
+        return {
+            'type': 'sum',
+            'value': total_budget,
+            'data_type': 'project',
+            'field': 'budget',
+        }
+
     def handle_invoice_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理发票数量查询"""
@@ -3234,7 +4603,7 @@ class QueryService:
         queryset = self._filter_potential_customer_queryset(user, entities).select_related(
             'customer_source'
         ).order_by('-create_time')
-        customers = queryset[:5]
+        customers = queryset[self._page_slice(entities)]
         customer_list = [{
             'id': customer.id,
             'name': customer.name,
@@ -3561,8 +4930,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理项目进度查询"""
         from apps.project.models import Project
-        # 查询所有项目的进度信息
-        projects = Project.objects.all()[:5]
+        queryset = self._filter_project_queryset(Project.objects.all(), user, entities)
+        projects = queryset[self._page_slice(entities)]
         project_progress_list = [{
             'id': project.id,
             'name': project.name,
@@ -3572,7 +4941,7 @@ class QueryService:
         return {
             'type': 'list',
             'items': project_progress_list,
-            'total': Project.objects.count(),
+            'total': queryset.count(),
             'data_type': 'project',
             'event': 'progress'
         }
@@ -3635,26 +5004,6 @@ class QueryService:
             'data_type': 'invoice'
         }
 
-    def handle_add_order(
-            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
-        """处理添加订单请求"""
-        return {
-            'type': 'error',
-            'message': '订单创建需要在对应业务页面核对并确认后执行',
-            'data_type': 'order',
-            'requires_confirmation': True
-        }
-
-    def handle_add_followup(
-            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
-        """处理添加客户跟进记录请求"""
-        return {
-            'type': 'error',
-            'message': '跟进记录创建需要在对应业务页面核对并确认后执行',
-            'data_type': 'followup',
-            'requires_confirmation': True
-        }
-
     # 员工相关处理函数
     def handle_employee_count_active(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
@@ -3687,7 +5036,7 @@ class QueryService:
         """处理员工列表查询"""
         from apps.user.models import Admin
         queryset = self._apply_employee_filters(Admin.objects.all(), entities)
-        employees = queryset[:5]
+        employees = queryset[self._page_slice(entities)]
         employee_list = [{
             'id': employee.id,
             'name': employee.name,
@@ -3719,7 +5068,7 @@ class QueryService:
         """处理部门列表查询"""
         from apps.department.models import Department
         queryset = self._apply_department_filters(Department.objects.all(), entities)
-        departments = queryset[:5]
+        departments = queryset[self._page_slice(entities)]
         department_list = [{
             'id': department.id,
             'name': department.name,
@@ -3750,7 +5099,7 @@ class QueryService:
         """处理报销列表查询"""
         from apps.finance.models import Expense
         queryset = self._apply_finance_expense_filters(Expense.objects.all(), entities)
-        expenses = queryset[:5]
+        expenses = queryset[self._page_slice(entities)]
         expense_list = [{
             'id': expense.id,
             'code': expense.code,
@@ -3764,6 +5113,20 @@ class QueryService:
             'total': queryset.count(),
             'data_type': 'finance_expense',
             'status': entities.get('status'),
+        }
+
+    def handle_finance_expense_total(
+            self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.finance.models import Expense
+
+        queryset = self._apply_finance_expense_filters(Expense.objects.all(), entities)
+        total_cost = queryset.aggregate(total=models.Sum('cost'))['total'] or 0
+        return {
+            'type': 'sum',
+            'value': total_cost,
+            'data_type': 'finance_expense',
+            'field': 'cost',
+            'time_range': entities.get('time_range'),
         }
 
     def handle_finance_invoice_count(
@@ -3783,7 +5146,7 @@ class QueryService:
         """处理发票列表查询"""
         from apps.finance.models import Invoice
         queryset = self._apply_finance_invoice_filters(Invoice.objects.all(), entities)
-        invoices = queryset[:5]
+        invoices = queryset[self._page_slice(entities)]
         invoice_list = [{
             'id': invoice.id,
             'code': invoice.code,
@@ -3814,7 +5177,7 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理回款列表查询"""
         from apps.finance.models import Income
-        incomes = self._apply_datetime_range_filter(Income.objects.all(), entities, 'income_date')[:5]
+        incomes = self._apply_datetime_range_filter(Income.objects.all(), entities, 'income_date')[self._page_slice(entities)]
         income_list = [{
             'id': income.id,
             'invoice_code': getattr(getattr(income, 'invoice', None), 'code', ''),
@@ -3844,7 +5207,7 @@ class QueryService:
         """处理订单财务记录列表查询"""
         from apps.finance.models import OrderFinanceRecord
         queryset = self._filter_finance_order_record_queryset(OrderFinanceRecord.objects.all(), entities)
-        records = queryset[:5]
+        records = queryset[self._page_slice(entities)]
         record_list = [{
             'id': record.id,
             'order_number': getattr(getattr(record, 'order', None), 'order_number', '') or f'订单{record.order_id}',
@@ -3941,9 +5304,9 @@ class QueryService:
 
     def handle_ai_knowledge_base_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
-        from apps.ai.models import AIKnowledgeBase
+        from apps.ai.services.knowledge_permissions import visible_knowledge_bases
         queryset = self._apply_ai_center_filters(
-            AIKnowledgeBase.objects.select_related('creator').all(),
+            visible_knowledge_bases(user, published_only=False),
             entities,
             'ai_knowledge_base',
         )
@@ -3951,9 +5314,9 @@ class QueryService:
 
     def handle_ai_knowledge_base_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
-        from apps.ai.models import AIKnowledgeBase
+        from apps.ai.services.knowledge_permissions import visible_knowledge_bases
         queryset = self._apply_ai_center_filters(
-            AIKnowledgeBase.objects.select_related('creator').all(),
+            visible_knowledge_bases(user, published_only=False).select_related('creator'),
             entities,
             'ai_knowledge_base',
         )
@@ -3962,25 +5325,37 @@ class QueryService:
     def handle_ai_task_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.ai.models import AITask
-        queryset = self._apply_ai_center_filters(AITask.objects.select_related('user').all(), entities, 'ai_task')
+        queryset = AITask.objects.select_related('user').all()
+        if not user.is_superuser:
+            queryset = queryset.filter(user=user)
+        queryset = self._apply_ai_center_filters(queryset, entities, 'ai_task')
         return self._build_ai_center_count(queryset, 'ai_task', entities)
 
     def handle_ai_task_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.ai.models import AITask
-        queryset = self._apply_ai_center_filters(AITask.objects.select_related('user').all(), entities, 'ai_task')
+        queryset = AITask.objects.select_related('user').all()
+        if not user.is_superuser:
+            queryset = queryset.filter(user=user)
+        queryset = self._apply_ai_center_filters(queryset, entities, 'ai_task')
         return self._build_ai_center_list(queryset, 'ai_task', entities)
 
     def handle_ai_workflow_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.ai.models import AIWorkflow
-        queryset = self._apply_ai_center_filters(AIWorkflow.objects.select_related('owner').all(), entities, 'ai_workflow')
+        queryset = AIWorkflow.objects.select_related('owner').all()
+        if not user.is_superuser:
+            queryset = queryset.filter(models.Q(owner=user) | models.Q(is_public=True))
+        queryset = self._apply_ai_center_filters(queryset, entities, 'ai_workflow')
         return self._build_ai_center_count(queryset, 'ai_workflow', entities)
 
     def handle_ai_workflow_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.ai.models import AIWorkflow
-        queryset = self._apply_ai_center_filters(AIWorkflow.objects.select_related('owner').all(), entities, 'ai_workflow')
+        queryset = AIWorkflow.objects.select_related('owner').all()
+        if not user.is_superuser:
+            queryset = queryset.filter(models.Q(owner=user) | models.Q(is_public=True))
+        queryset = self._apply_ai_center_filters(queryset, entities, 'ai_workflow')
         return self._build_ai_center_list(queryset, 'ai_workflow', entities)
 
     def handle_supply_chain_forecast_count(
@@ -4092,7 +5467,7 @@ class QueryService:
         """处理生产计划列表查询"""
         from apps.production.models import ProductionPlan
         queryset = self._apply_production_plan_filters(ProductionPlan.objects.all(), entities)
-        plans = queryset[:5]
+        plans = queryset[self._page_slice(entities)]
         plan_list = [{
             'id': plan.id,
             'code': plan.code,
@@ -4126,7 +5501,7 @@ class QueryService:
             ProductionTask.objects.select_related('procedure').all(),
             entities,
         )
-        tasks = queryset[:5]
+        tasks = queryset[self._page_slice(entities)]
         task_list = [{
             'id': task.id,
             'code': task.code,
@@ -4158,7 +5533,7 @@ class QueryService:
         """处理生产设备列表查询"""
         from apps.production.models import Equipment
         queryset = self._apply_production_equipment_filters(Equipment.objects.all(), entities)
-        equipments = queryset[:5]
+        equipments = queryset[self._page_slice(entities)]
         equipment_list = [{
             'id': equipment.id,
             'code': equipment.code,
@@ -4188,7 +5563,7 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产工序列表查询"""
         from apps.production.models import ProductionProcedure
-        procedures = ProductionProcedure.objects.all()[:5]
+        procedures = ProductionProcedure.objects.all()[self._page_slice(entities)]
         procedure_list = [{
             'id': procedure.id,
             'code': procedure.code,
@@ -4234,7 +5609,7 @@ class QueryService:
             'employee': getattr(item.employee, 'username', ''),
             'executor': getattr(item.executor, 'username', ''),
             'effective_date': item.effective_date.strftime('%Y-%m-%d') if item.effective_date else '',
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4273,7 +5648,7 @@ class QueryService:
             'employee': getattr(item.employee, 'username', ''),
             'executor': getattr(item.executor, 'username', ''),
             'care_date': item.care_date.strftime('%Y-%m-%d') if item.care_date else '',
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4305,7 +5680,7 @@ class QueryService:
             'code': item.code,
             'status': '启用' if item.status else '停用',
             'total_time': item.total_time,
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4341,7 +5716,7 @@ class QueryService:
             'code': item.code,
             'status': '启用' if item.status else '停用',
             'product': getattr(getattr(item, 'product', None), 'name', ''),
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4373,7 +5748,7 @@ class QueryService:
             'code': item.code,
             'status': item.status_display,
             'product': getattr(getattr(item, 'product', None), 'name', ''),
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4408,7 +5783,7 @@ class QueryService:
             'result': item.result_display if hasattr(item, 'result_display') else item.result,
             'check_time': item.check_time.strftime('%Y-%m-%d %H:%M') if item.check_time else '',
             'inspector': getattr(getattr(item, 'created_by', None), 'username', ''),
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4449,7 +5824,7 @@ class QueryService:
             'task': getattr(getattr(item, 'task', None), 'name', ''),
             'status': '正常' if item.is_normal else '异常',
             'collect_time': item.collect_time.strftime('%Y-%m-%d %H:%M') if item.collect_time else '',
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4472,7 +5847,7 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.contract.models import Supplier
         queryset = self._apply_active_status_filter(Supplier.objects.all(), entities, 'is_active')
-        suppliers = queryset[:5]
+        suppliers = queryset[self._page_slice(entities)]
         supplier_list = [{
             'id': supplier.id,
             'code': supplier.code,
@@ -4501,7 +5876,7 @@ class QueryService:
     def handle_product_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.contract.models import Product
-        products = Product.objects.filter(delete_time__isnull=True)[:5]
+        products = Product.objects.filter(delete_time__isnull=True)[self._page_slice(entities)]
         product_list = [{
             'id': product.id,
             'code': product.code,
@@ -4534,7 +5909,7 @@ class QueryService:
             Inventory.objects.select_related('item', 'warehouse', 'location').all(),
             entities,
         )
-        inventories = queryset[:5]
+        inventories = queryset[self._page_slice(entities)]
         inventory_list = [{
             'id': inventory.id,
             'item_code': inventory.item.code,
@@ -4570,7 +5945,7 @@ class QueryService:
             'code': warehouse.code,
             'address': warehouse.address,
             'status': warehouse.get_status_display() if hasattr(warehouse, 'get_status_display') else warehouse.status,
-        } for warehouse in queryset[:5]]
+        } for warehouse in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4604,7 +5979,7 @@ class QueryService:
             'total_amount': stock_in.total_amount,
             'total_quantity': stock_in.total_quantity,
             'status': stock_in.get_status_display() if hasattr(stock_in, 'get_status_display') else stock_in.status,
-        } for stock_in in queryset[:5]]
+        } for stock_in in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4638,7 +6013,7 @@ class QueryService:
             'total_amount': stock_out.total_amount,
             'total_quantity': stock_out.total_quantity,
             'status': stock_out.get_status_display() if hasattr(stock_out, 'get_status_display') else stock_out.status,
-        } for stock_out in queryset[:5]]
+        } for stock_out in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4671,7 +6046,7 @@ class QueryService:
             'current_quantity': alert.current_quantity,
             'threshold_value': alert.threshold_value,
             'status': '已处理' if alert.status == 2 else ('已忽略' if alert.status == 3 else '未处理'),
-        } for alert in queryset[:5]]
+        } for alert in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4727,7 +6102,7 @@ class QueryService:
             'position': contact.position or '',
             'customer_name': contact.customer.name if contact.customer else '',
             'is_primary': contact.is_primary,
-        } for contact in queryset[:5]]
+        } for contact in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4766,7 +6141,7 @@ class QueryService:
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
             'urgency': item.get_urgency_display() if hasattr(item, 'get_urgency_display') else item.urgency,
             'publish_time': item.publish_time.strftime('%Y-%m-%d %H:%M') if item.publish_time else '',
-        } for item in queryset.order_by('-created_at')[:5]]
+        } for item in queryset.order_by('-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4797,7 +6172,7 @@ class QueryService:
             'description': item.description or '',
             'is_active': item.is_active,
             'status': '启用' if item.is_active else '停用',
-        } for item in queryset.order_by('code')[:5]]
+        } for item in queryset.order_by('code')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4837,7 +6212,7 @@ class QueryService:
             'department': item.department.name if item.department else '',
             'purchase_price': item.purchase_price,
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
-        } for item in queryset.order_by('-created_at')[:5]]
+        } for item in queryset.order_by('-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4874,7 +6249,7 @@ class QueryService:
             'sort_order': item.sort_order,
             'is_active': item.is_active,
             'status': '启用' if item.is_active else '停用',
-        } for item in queryset.order_by('sort_order', 'name')[:5]]
+        } for item in queryset.order_by('sort_order', 'name')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4905,7 +6280,7 @@ class QueryService:
             'description': item.description or '',
             'is_active': item.is_active,
             'status': '启用' if item.is_active else '停用',
-        } for item in queryset.order_by('name')[:5]]
+        } for item in queryset.order_by('name')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4944,7 +6319,7 @@ class QueryService:
             'insurance_expire': item.insurance_expire.strftime('%Y-%m-%d') if item.insurance_expire else '',
             'annual_inspection': item.annual_inspection.strftime('%Y-%m-%d') if item.annual_inspection else '',
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
-        } for item in queryset.order_by('-created_at')[:5]]
+        } for item in queryset.order_by('-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -4982,7 +6357,7 @@ class QueryService:
             'repair_cost': item.repair_cost,
             'report_time': item.report_time.strftime('%Y-%m-%d %H:%M') if item.report_time else '',
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
-        } for item in queryset.order_by('-report_time')[:5]]
+        } for item in queryset.order_by('-report_time')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5019,7 +6394,7 @@ class QueryService:
             'service_provider': item.service_provider,
             'description': item.description,
             'operator': item.operator.username if item.operator else '',
-        } for item in queryset.order_by('-maintenance_date')[:5]]
+        } for item in queryset.order_by('-maintenance_date')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5054,7 +6429,7 @@ class QueryService:
             'fee_date': item.fee_date.strftime('%Y-%m-%d') if item.fee_date else '',
             'description': item.description,
             'operator': item.operator.username if item.operator else '',
-        } for item in queryset.order_by('-fee_date')[:5]]
+        } for item in queryset.order_by('-fee_date')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5086,7 +6461,7 @@ class QueryService:
             'oil_date': item.oil_date.strftime('%Y-%m-%d') if item.oil_date else '',
             'gas_station': item.gas_station,
             'operator': item.operator.username if item.operator else '',
-        } for item in queryset.order_by('-oil_date')[:5]]
+        } for item in queryset.order_by('-oil_date')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5118,7 +6493,7 @@ class QueryService:
             'location': item.location or '',
             'is_active': item.is_active,
             'status': '启用' if item.is_active else '停用',
-        } for item in queryset.order_by('name')[:5]]
+        } for item in queryset.order_by('name')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5155,7 +6530,7 @@ class QueryService:
             'use_date': item.use_date.strftime('%Y-%m-%d') if item.use_date else '',
             'copies': item.copies,
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
-        } for item in queryset.order_by('-created_at')[:5]]
+        } for item in queryset.order_by('-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5199,7 +6574,7 @@ class QueryService:
             'creator': item.creator.username if item.creator else '',
             'file_path': item.file_path or '',
             'create_time': item.create_time.strftime('%Y-%m-%d %H:%M') if item.create_time else '',
-        } for item in queryset.order_by('-create_time')[:5]]
+        } for item in queryset.order_by('-create_time')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5228,7 +6603,7 @@ class QueryService:
             'description': item.description,
             'sort_order': item.sort_order,
             'is_active': item.is_active,
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5258,7 +6633,7 @@ class QueryService:
             'color': item.color,
             'sort_order': item.sort_order,
             'is_active': item.is_active,
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5288,7 +6663,7 @@ class QueryService:
             'hourly_rate': str(item.hourly_rate) if item.hourly_rate is not None else '',
             'sort_order': item.sort_order,
             'is_active': item.is_active,
-        } for item in queryset[:5]]
+        } for item in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5312,13 +6687,13 @@ class QueryService:
         from apps.finance.models import Expense, Payment
 
         queryset = self._apply_datetime_range_filter(Payment.objects.all(), entities, 'payment_date').order_by('-payment_date')
-        expense_ids = list(queryset.values_list('expense_id', flat=True)[:5])
+        expense_ids = list(queryset.values_list('expense_id', flat=True)[self._page_slice(entities)])
         expense_map = {
             expense.id: expense
             for expense in Expense.objects.filter(id__in=expense_ids)
         } if expense_ids else {}
         items = []
-        for payment in queryset[:5]:
+        for payment in queryset[self._page_slice(entities)]:
             expense = expense_map.get(payment.expense_id)
             items.append({
                 'id': payment.id,
@@ -5358,7 +6733,7 @@ class QueryService:
             'follow_time': followup.follow_time.strftime('%Y-%m-%d %H:%M') if followup.follow_time else '',
             'next_follow_time': followup.next_follow_time.strftime('%Y-%m-%d %H:%M') if followup.next_follow_time else '',
             'creator': getattr(followup.follow_user, 'username', '') if followup.follow_user else ''
-        } for followup in queryset[:5]]
+        } for followup in queryset[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': followup_list,
@@ -5390,7 +6765,7 @@ class QueryService:
             queryset = queryset.filter(applicant_id=getattr(user, 'id', None))
         queryset = self._apply_approval_filters(queryset, entities)
         items = []
-        for item in queryset.order_by('-create_time')[:5]:
+        for item in queryset.order_by('-create_time')[self._page_slice(entities)]:
             items.append({
                 'id': item.id,
                 'title': item.title,
@@ -5426,7 +6801,7 @@ class QueryService:
             'code': item.code,
             'status': '启用' if item.is_active else '停用',
             'description': item.description or '',
-        } for item in queryset.order_by('sort_order', 'name')[:5]]
+        } for item in queryset.order_by('sort_order', 'name')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5463,7 +6838,7 @@ class QueryService:
             'step_type': item.get_step_type_display() if hasattr(item, 'get_step_type_display') else item.step_type,
             'step_order': item.step_order,
             'approver': item.approver.username if item.approver else '',
-        } for item in queryset.order_by('flow__name', 'step_order', 'id')[:5]]
+        } for item in queryset.order_by('flow__name', 'step_order', 'id')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5503,7 +6878,7 @@ class QueryService:
             'step_name': item.step_name,
             'action': item.get_action_display() if hasattr(item, 'get_action_display') else item.action,
             'handler': item.handler.username if item.handler else '',
-        } for item in queryset.order_by('-create_time', '-id')[:5]]
+        } for item in queryset.order_by('-create_time', '-id')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5542,7 +6917,7 @@ class QueryService:
             'to_node': item.to_step.step_name if item.to_step else item.to_node,
             'edge_type': item.get_edge_type_display() if hasattr(item, 'get_edge_type_display') else item.edge_type,
             'label': item.label or '',
-        } for item in queryset.order_by('flow__name', 'sort_order', 'id')[:5]]
+        } for item in queryset.order_by('flow__name', 'sort_order', 'id')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5573,7 +6948,7 @@ class QueryService:
             'name': item.name,
             'code': item.code,
             'status': '启用' if item.is_active else '停用',
-        } for item in queryset.order_by('-created_at')[:5]]
+        } for item in queryset.order_by('-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5602,7 +6977,7 @@ class QueryService:
         )
         queryset = self._apply_approval_task_filters(queryset, entities)
         items = []
-        for item in queryset.order_by('-created_at')[:5]:
+        for item in queryset.order_by('-created_at')[self._page_slice(entities)]:
             items.append({
                 'id': item.id,
                 'title': item.approval.title if item.approval else '未知审批',
@@ -5647,7 +7022,7 @@ class QueryService:
             'work_date': item.work_date.strftime('%Y-%m-%d') if item.work_date else '',
             'hours': item.hours,
             'description': item.description,
-        } for item in queryset.order_by('-work_date', '-create_time')[:5]]
+        } for item in queryset.order_by('-work_date', '-create_time')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5676,7 +7051,7 @@ class QueryService:
             'title': item.title,
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
             'assignee': item.assignee.username if item.assignee else '',
-        } for item in queryset.order_by('-created_at')[:5]]
+        } for item in queryset.order_by('-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5714,7 +7089,7 @@ class QueryService:
             queryset = queryset.filter(user_relations__user=user, user_relations__is_read=True)
         elif entities.get('status') == 'starred':
             queryset = queryset.filter(user_relations__user=user, user_relations__is_starred=True)
-        message_ids = list(queryset.values_list('id', flat=True)[:5])
+        message_ids = list(queryset.values_list('id', flat=True)[self._page_slice(entities)])
         relation_map = {
             relation.message_id: relation
             for relation in MessageUserRelation.objects.filter(user=user, message_id__in=message_ids)
@@ -5765,7 +7140,7 @@ class QueryService:
             'is_published': item.is_published,
             'is_top': item.is_top,
             'publish_time': item.publish_time.strftime('%Y-%m-%d %H:%M') if item.publish_time else '',
-        } for item in queryset.order_by('-is_top', '-publish_time', '-created_at')[:5]]
+        } for item in queryset.order_by('-is_top', '-publish_time', '-created_at')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5805,7 +7180,7 @@ class QueryService:
             'equipment': item.get_equipment_display() if hasattr(item, 'get_equipment_display') else '',
             'manager': item.manager.username if item.manager else '',
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
-        } for item in queryset.order_by('code')[:5]]
+        } for item in queryset.order_by('code')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5843,7 +7218,7 @@ class QueryService:
             'start_time': item.start_time.strftime('%Y-%m-%d %H:%M') if item.start_time else '',
             'end_time': item.end_time.strftime('%Y-%m-%d %H:%M') if item.end_time else '',
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
-        } for item in queryset.order_by('-start_time')[:5]]
+        } for item in queryset.order_by('-start_time')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5884,7 +7259,7 @@ class QueryService:
             'title': item.title,
             'status': item.get_status_display() if hasattr(item, 'get_status_display') else item.status,
             'host': item.host.username if item.host else '',
-        } for item in queryset.order_by('-meeting_date')[:5]]
+        } for item in queryset.order_by('-meeting_date')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5923,7 +7298,7 @@ class QueryService:
             'meeting_date': item.meeting_date.strftime('%Y-%m-%d %H:%M') if item.meeting_date else '',
             'recorder': item.recorder.username if item.recorder else '',
             'is_public': item.is_public,
-        } for item in queryset.order_by('-meeting_date', '-id')[:5]]
+        } for item in queryset.order_by('-meeting_date', '-id')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -5955,7 +7330,7 @@ class QueryService:
             user,
         )
         queryset = self._apply_schedule_filters(queryset, entities)
-        ordered_items = list(queryset.order_by('-start_time')[:5])
+        ordered_items = list(queryset.order_by('-start_time')[self._page_slice(entities)])
 
         admin_ids = {item.admin_id for item in ordered_items}
         user_model = get_user_model()
@@ -6001,7 +7376,7 @@ class QueryService:
         )
         queryset = self._apply_disk_filters(queryset, entities, user)
         status = entities.get('status')
-        items = list(queryset.order_by('-update_time')[:5])
+        items = list(queryset.order_by('-update_time')[self._page_slice(entities)])
         disk_items = [{
             'id': item.id,
             'name': item.name,
@@ -6044,7 +7419,7 @@ class QueryService:
             'folder': item.parent.name if item.parent else '',
             'owner': item.owner.username if item.owner else '',
             'is_public': item.is_public,
-        } for item in queryset.order_by('-update_time')[:5]]
+        } for item in queryset.order_by('-update_time')[self._page_slice(entities)]]
         return {
             'type': 'list',
             'items': items,
@@ -6073,7 +7448,7 @@ class QueryService:
         )
         if entities.get('scope') == 'created_by_me':
             queryset = queryset.filter(creator=user)
-        items = list(queryset.order_by('-create_time')[:5])
+        items = list(queryset.order_by('-create_time')[self._page_slice(entities)])
         share_items = []
         for item in items:
             source = item.file.name if item.file else (item.folder.name if item.folder else '')
@@ -6201,6 +7576,9 @@ class QueryService:
             'followup': '跟进记录'
         }
 
+        if result_type == 'composite':
+            return self._format_composite_result(result)
+
         if result_type == 'count':
             value = result.get('value')
             data_type_name = data_type_names.get(data_type, data_type)
@@ -6297,6 +7675,93 @@ class QueryService:
                 return f"共有{total}个{data_type_name}，前{len(items)}个是：{item_str}。"
 
         return "查询结果无法格式化。"
+
+    def _format_composite_result(self, result: Dict[str, Any]) -> str:
+        if result.get('mode') == 'parallel':
+            sections = result.get('sections') or {}
+            formatted_sections = [
+                self.format_result(section)
+                for section in sections.values()
+            ]
+            return '\n'.join(section for section in formatted_sections if section)
+
+        items = result.get('items') or []
+        total = result.get('total', 0)
+        if not items:
+            return '没有查询到符合条件的组合数据。'
+
+        lines = []
+        for item in items:
+            root = item.get('root') or {}
+            root_name = root.get('name') or str(root.get('id') or '未知')
+            relation_parts = []
+            for resource, relation in (item.get('relations') or {}).items():
+                relation_total = relation.get('total', 0)
+                relation_items = relation.get('items') or []
+                resource_name = self._get_resource_display_name(resource)
+                previews = [
+                    self._format_composite_relation_item(resource, relation_item)
+                    for relation_item in relation_items[:3]
+                ]
+                preview_text = '、'.join(preview for preview in previews if preview)
+                aggregate_parts = []
+                for field, value in (relation.get('aggregates') or {}).items():
+                    if field in {'amount', 'cost', 'budget'}:
+                        aggregate_parts.append(f'金额合计¥{value:,.2f}')
+                    elif field == 'hours':
+                        aggregate_parts.append(f'工时合计{value}小时')
+                    elif field == 'quantity':
+                        aggregate_parts.append(f'数量合计{value}')
+                aggregate_text = '，'.join(aggregate_parts)
+                if preview_text:
+                    suffix = f'，{aggregate_text}' if aggregate_text else ''
+                    relation_parts.append(f'{resource_name}{relation_total}条{suffix}：{preview_text}')
+                elif aggregate_text:
+                    relation_parts.append(f'{resource_name}{relation_total}条，{aggregate_text}')
+                else:
+                    relation_parts.append(f'{resource_name}0条')
+            lines.append(f"{root_name}：{'；'.join(relation_parts)}")
+        root_resource = result.get('root_resource') or '数据'
+        root_name = self._get_resource_display_name(root_resource)
+        return f"共查询到{total}个{root_name}，当前展示{len(items)}个。" + '\n'.join(lines)
+
+    @staticmethod
+    def _format_composite_relation_item(resource: str, item: Dict[str, Any]) -> str:
+        if resource == 'order':
+            number = item.get('order_number') or str(item.get('id') or '')
+            return f"{number}（¥{item.get('amount', 0):,.2f}，{item.get('status', '')}）"
+        if resource == 'contract':
+            number = item.get('contract_number') or item.get('name') or str(item.get('id') or '')
+            return f"{number}（¥{item.get('amount', 0):,.2f}）"
+        if resource == 'project':
+            return f"{item.get('name', '未知')}（{item.get('status', '')}，进度{item.get('progress', 0)}%）"
+        if resource == 'invoice':
+            number = item.get('invoice_number') or str(item.get('id') or '')
+            return f"{number}（¥{item.get('amount', 0):,.2f}，{item.get('status', '')}）"
+        if resource == 'followup':
+            content = str(item.get('content') or '')
+            return content[:30] or str(item.get('id') or '')
+        if resource == 'contact':
+            return f"{item.get('name', '未知')}（{item.get('phone', '')}）"
+        if resource == 'inventory':
+            return f"{item.get('item_name', '未知')}（可用{item.get('available_quantity', 0)}）"
+        if resource in {'stockin', 'stockout'}:
+            return f"{item.get('code', item.get('id', '未知'))}（{item.get('status', '')}）"
+        if resource == 'alert':
+            return f"{item.get('item_name', '未知')}（{item.get('message', '')}）"
+        if resource == 'project_document':
+            return item.get('title', '未知')
+        if resource == 'workhour':
+            return f"{item.get('task_title', '未知')}（{item.get('hours', 0)}小时）"
+        if resource == 'approval_record':
+            return f"{item.get('step_name', '未知')}（{item.get('action', '')}）"
+        if resource == 'approval_task':
+            return f"{item.get('step_name', '未知')}（{item.get('status', '')}）"
+        if resource == 'employee':
+            return f"{item.get('name', '未知')}（{item.get('status', '')}）"
+        if resource == 'finance_expense':
+            return f"{item.get('code', item.get('id', '未知'))}（¥{item.get('cost', 0):,.2f}）"
+        return str(item.get('name') or item.get('title') or item.get('id') or '未知')
 
     def _format_list_item(self, data_type: str,
                           item: Dict[str, Any], event: str = None) -> str:
@@ -7394,6 +8859,12 @@ class QueryService:
             queryset = queryset.filter(status=1)
         elif status == 'inactive':
             queryset = queryset.filter(status=0)
+        department_names = entities.get('department_names') or []
+        if department_names:
+            name_filter = models.Q()
+            for name in department_names:
+                name_filter |= models.Q(name__icontains=name)
+            queryset = queryset.filter(name_filter)
         return queryset
 
     def _apply_office_status_filters(self, queryset, entities, allowed_statuses):
@@ -7472,6 +8943,15 @@ class QueryService:
         mapped_check_status = check_status_mapping.get(check_status, check_status if isinstance(check_status, int) else None)
         if mapped_check_status is not None:
             queryset = queryset.filter(check_status=mapped_check_status)
+
+        time_range = entities.get('time_range')
+        if time_range:
+            start_at, end_at = self._resolve_time_range(time_range)
+            if start_at and end_at:
+                queryset = queryset.filter(
+                    create_time__gte=int(start_at.timestamp()),
+                    create_time__lt=int(end_at.timestamp()),
+                )
         return queryset
 
     def _apply_finance_invoice_filters(self, queryset, entities):
@@ -7556,7 +9036,7 @@ class QueryService:
             'finance_bank_transaction': ['id', 'transaction_no', 'transaction_date', 'direction', 'amount', 'counterparty', 'purpose', 'match_status'],
         }
         items = []
-        for item in queryset[:5]:
+        for item in queryset[self._page_slice(entities)]:
             row = {field: getattr(item, field, '') for field in fields[data_type]}
             if data_type == 'finance_bank_transaction':
                 row['account'] = getattr(getattr(item, 'account', None), 'name', '')
@@ -7599,7 +9079,7 @@ class QueryService:
             'ai_workflow': ['id', 'name', 'description', 'status', 'is_public'],
         }
         items = []
-        for item in queryset[:5]:
+        for item in queryset[self._page_slice(entities)]:
             row = {field: getattr(item, field, '') for field in fields[data_type]}
             if data_type == 'ai_model_config':
                 row['provider'] = item.provider
@@ -7644,7 +9124,7 @@ class QueryService:
             'supply_chain_sample': ['id', 'code', 'material_name', 'specification', 'quantity', 'required_date', 'status'],
         }
         items = []
-        for item in queryset[:5]:
+        for item in queryset[self._page_slice(entities)]:
             row = {field: getattr(item, field, '') for field in fields[data_type]}
             if data_type in {'supply_chain_forecast', 'supply_chain_outsource'}:
                 row['product'] = getattr(getattr(item, 'product', None), 'name', '')

@@ -1,7 +1,7 @@
 {% extends 'include/popup.html' %}
 {% load static %}
 
-{% block title %}新增销售合同{% endblock %}
+{% block title %}{% if contract %}编辑销售合同{% else %}新增销售合同{% endif %}{% endblock %}
 
 {% block head %}
     <style>
@@ -171,7 +171,7 @@
     <div class="contract-form-container">
         <!-- 头部 -->
         <div class="contract-form-header">
-            <h2><i class="layui-icon layui-icon-form"></i> 新增销售合同</h2>
+            <h2><i class="layui-icon layui-icon-form"></i> {% if contract %}编辑销售合同{% else %}新增销售合同{% endif %}</h2>
         </div>
 
         <!-- 主体内容 -->
@@ -185,27 +185,31 @@
                     <div class="form-group-row">
                         <div class="form-group">
                             <label>合同编号 <span style="color: red;">*</span></label>
-                            <input type="text" name="code" placeholder="请输入合同编号" class="layui-input" lay-verify="required" value="{{ default_contract_number }}">
+                            <input type="text" name="code" placeholder="请输入合同编号" class="layui-input" lay-verify="required" value="{{ contract_form_data.code|default:default_contract_number }}">
                         </div>
                         <div class="form-group">
                             <label>合同名称 <span style="color: red;">*</span></label>
-                            <input type="text" name="name" placeholder="请输入合同名称" class="layui-input" lay-verify="required">
+                            <input type="text" name="name" placeholder="请输入合同名称" class="layui-input" lay-verify="required" value="{{ contract_form_data.name }}">
                         </div>
                     </div>
                     
                     <div class="form-group-row">
                         <div class="form-group">
                             <label>合同金额 <span style="color: red;">*</span></label>
-                            <input type="text" name="cost" placeholder="请输入合同金额" class="layui-input" lay-verify="required|cost">
+                            <input type="text" name="cost" placeholder="请输入合同金额" class="layui-input" lay-verify="required|cost" value="{{ contract_form_data.cost }}">
                         </div>
                         <div class="form-group">
                             <label>合同类型</label>
                             <select name="types" lay-verify="required">
-                                <option value="1" selected>普通合同</option>
-                                <option value="2">商品合同</option>
-                                <option value="3">服务合同</option>
+                                <option value="1" {% if not contract or contract_form_data.types == 1 %}selected{% endif %}>普通合同</option>
+                                <option value="2" {% if contract_form_data.types == 2 %}selected{% endif %}>商品合同</option>
+                                <option value="3" {% if contract_form_data.types == 3 %}selected{% endif %}>服务合同</option>
                             </select>
                         </div>
+                    </div>
+                    <div class="form-group">
+                        <label>我方签约主体</label>
+                        <input type="text" name="subject_id" placeholder="请输入我方签约主体名称" class="layui-input" value="{{ contract_form_data.subject_id }}">
                     </div>
                 </div>
 
@@ -216,9 +220,9 @@
                         <div class="form-group">
                             <label>客户名称 <span style="color: red;">*</span></label>
                             <div class="customer-selector">
-                                <input type="hidden" name="customer_id" id="customerId">
+                                <input type="hidden" name="customer_id" id="customerId" value="{{ contract_form_data.customer_id }}">
                                 <input type="hidden" name="cate_id" value="{{ category_id|default:'0' }}">
-                                <input type="text" name="customer" id="customerName" placeholder="请选择客户" class="layui-input" lay-verify="required|customer" readonly>
+                                <input type="text" name="customer" id="customerName" placeholder="请选择客户" class="layui-input" lay-verify="required|customer" readonly value="{{ contract_form_data.customer }}">
                                 <button type="button" class="layui-btn layui-btn-sm layui-btn-primary" id="selectCustomerBtn">
                                     <i class="layui-icon layui-icon-search"></i> 选择客户
                                 </button>
@@ -226,27 +230,27 @@
                         </div>
                         <div class="form-group">
                             <label>客户代表</label>
-                            <input type="text" name="contact_name" placeholder="请输入客户代表" class="layui-input">
+                            <input type="text" name="contact_name" placeholder="请输入客户代表" class="layui-input" value="{{ contract_form_data.contact_name }}">
                         </div>
                     </div>
                     
                     <div class="form-group-row">
                         <div class="form-group">
                             <label>联系电话</label>
-                            <input type="text" name="contact_mobile" placeholder="请输入联系电话" class="layui-input">
+                            <input type="text" name="contact_mobile" placeholder="请输入联系电话" class="layui-input" value="{{ contract_form_data.contact_mobile }}">
                         </div>
                         <div class="form-group">
                             <label>是否含税</label>
                             <div class="layui-input-block">
-                                <input type="radio" name="is_tax" value="0" title="不含税" checked>
-                                <input type="radio" name="is_tax" value="1" title="含税">
+                                <input type="radio" name="is_tax" value="0" title="不含税" {% if not contract or not contract_form_data.is_tax %}checked{% endif %}>
+                                <input type="radio" name="is_tax" value="1" title="含税" {% if contract_form_data.is_tax %}checked{% endif %}>
                             </div>
                         </div>
                     </div>
                     
                     <div class="form-group">
                         <label>客户地址</label>
-                        <input type="text" name="contact_address" placeholder="请输入客户地址" class="layui-input">
+                        <input type="text" name="contact_address" placeholder="请输入客户地址" class="layui-input" value="{{ contract_form_data.contact_address }}">
                     </div>
                 </div>
 
@@ -256,15 +260,15 @@
                     <div class="form-group-row">
                         <div class="form-group">
                             <label>签订时间 <span style="color: red;">*</span></label>
-                            <input type="text" name="sign_time" id="signTime" placeholder="请选择签订时间" class="layui-input" lay-verify="required">
+                            <input type="text" name="sign_time" id="signTime" placeholder="请选择签订时间" class="layui-input" lay-verify="required" value="{{ contract_form_data.sign_time }}">
                         </div>
                         <div class="form-group">
                             <label>开始时间 <span style="color: red;">*</span></label>
-                            <input type="text" name="start_time" id="startTime" placeholder="请选择开始时间" class="layui-input" lay-verify="required">
+                            <input type="text" name="start_time" id="startTime" placeholder="请选择开始时间" class="layui-input" lay-verify="required" value="{{ contract_form_data.start_time }}">
                         </div>
                         <div class="form-group">
                             <label>结束时间 <span style="color: red;">*</span></label>
-                            <input type="text" name="end_time" id="endTime" placeholder="请选择结束时间" class="layui-input" lay-verify="required">
+                            <input type="text" name="end_time" id="endTime" placeholder="请选择结束时间" class="layui-input" lay-verify="required" value="{{ contract_form_data.end_time }}">
                         </div>
                     </div>
                 </div>
@@ -274,7 +278,7 @@
                     <h3><i class="layui-icon layui-icon-upload-drag"></i> 合同扫描件</h3>
                     <div class="scan-upload-box">
                         <input type="file" name="scan_file" id="scanFile" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" class="layui-input">
-                        <div class="scan-tip">支持 PDF、JPG、PNG、TIF 格式，可上传已签章或签字后的真实合同扫描件。</div>
+                        <div class="scan-tip">支持 PDF、JPG、PNG、TIF 格式。选择扫描件后会自动识别并回填，提交前请复核识别结果。</div>
                     </div>
                 </div>
 
@@ -282,18 +286,23 @@
                 <div class="contract-form-section">
                     <h3><i class="layui-icon layui-icon-edit"></i> 备注信息</h3>
                     <div class="layui-form-item">
+                        <label>合同正文</label>
                         <div class="layui-input-block">
-                            <textarea name="remark" placeholder="请输入备注信息" class="layui-textarea"></textarea>
+                            <textarea name="content" placeholder="上传扫描件后将自动识别并填入合同正文" class="layui-textarea" rows="8">{{ contract_form_data.content }}</textarea>
+                        </div>
+                    </div>
+                    <div class="layui-form-item">
+                        <div class="layui-input-block">
+                            <textarea name="remark" placeholder="请输入备注信息" class="layui-textarea">{{ contract_form_data.remark }}</textarea>
                         </div>
                     </div>
                 </div>
+                <!-- 底部操作栏 -->
+                <div class="contract-form-footer">
+                    <button type="button" class="layui-btn layui-btn-primary" id="closeContract">关闭</button>
+                    <button type="submit" class="layui-btn layui-btn-normal" lay-submit lay-filter="contractForm">提交</button>
+                </div>
             </form>
-        </div>
-        
-        <!-- 底部操作栏 -->
-        <div class="contract-form-footer">
-            <button type="button" class="layui-btn layui-btn-primary" id="closeContract">关闭</button>
-            <button type="submit" class="layui-btn layui-btn-normal" lay-submit lay-filter="contractForm">提交</button>
         </div>
     </div>
 {% endblock %}
@@ -305,6 +314,19 @@
             var layer = layui.layer;
             var laydate = layui.laydate;
             var $ = layui.$;
+            var contractId = {% if contract %}{{ contract.id }}{% else %}null{% endif %};
+            var isEditMode = contractId !== null;
+            var initialContractValues = JSON.parse('{{ contract_form_data_json|escapejs }}');
+
+            function formatTime(date) {
+                var year = date.getFullYear();
+                var month = (date.getMonth() + 1).toString().padStart(2, '0');
+                var day = date.getDate().toString().padStart(2, '0');
+                var hours = date.getHours().toString().padStart(2, '0');
+                var minutes = date.getMinutes().toString().padStart(2, '0');
+                var seconds = date.getSeconds().toString().padStart(2, '0');
+                return year + '-' + month + '-' + day + ' ' + hours + ':' + minutes + ':' + seconds;
+            }
 
             // 初始化日期选择器
             laydate.render({
@@ -312,7 +334,7 @@
                 type: 'datetime',
                 theme: '#1E9FFF',
                 format: 'yyyy-MM-dd HH:mm:ss',
-                value: new Date(),
+                value: initialContractValues.sign_time || new Date(),
                 done: function(value, date, endDate) {
                     $('#signTime').val(value);
                 }
@@ -323,7 +345,7 @@
                 type: 'datetime',
                 theme: '#1E9FFF',
                 format: 'yyyy-MM-dd HH:mm:ss',
-                value: new Date(),
+                value: initialContractValues.start_time || new Date(),
                 done: function(value, date, endDate) {
                     $('#startTime').val(value);
                 }
@@ -334,32 +356,23 @@
                 type: 'datetime',
                 theme: '#1E9FFF',
                 format: 'yyyy-MM-dd HH:mm:ss',
-                value: new Date(new Date().setDate(new Date().getDate() + 30)),
+                value: initialContractValues.end_time || new Date(new Date().setDate(new Date().getDate() + 30)),
                 done: function(value, date, endDate) {
                     $('#endTime').val(value);
                 }
             });
             
             // 页面加载完成后设置默认值
-            setTimeout(function() {
+            if (!isEditMode) {
+                setTimeout(function() {
                 var signTime = new Date();
                 var startTime = new Date();
                 var endTime = new Date(new Date().setDate(new Date().getDate() + 30));
-                
-                var formatTime = function(date) {
-                    var year = date.getFullYear();
-                    var month = (date.getMonth() + 1).toString().padStart(2, '0');
-                    var day = date.getDate().toString().padStart(2, '0');
-                    var hours = date.getHours().toString().padStart(2, '0');
-                    var minutes = date.getMinutes().toString().padStart(2, '0');
-                    var seconds = date.getSeconds().toString().padStart(2, '0');
-                    return year + '-' + month + '-' + day + ' ' + hours + ':' + minutes + ':' + seconds;
-                };
-                
                 $('#signTime').val(formatTime(signTime));
                 $('#startTime').val(formatTime(startTime));
                 $('#endTime').val(formatTime(endTime));
-            }, 100);
+                }, 100);
+            }
 
             // 关闭按钮事件
             $('#closeContract').on('click', function() {
@@ -450,6 +463,54 @@
             // 暴露给客户选择页面调用的函数
             window.setSelectedCustomer = setSelectedCustomer;
 
+            function applyOcrFormData(formData) {
+                Object.keys(formData || {}).forEach(function(key) {
+                    var value = formData[key];
+                    if (value === undefined || value === null || value === '') {
+                        return;
+                    }
+                    var input = $('[name="' + key + '"]');
+                    if (input.length) {
+                        input.val(value);
+                    }
+                });
+                if (formData && formData.customer_id) {
+                    $('#customerId').val(formData.customer_id);
+                }
+                form.render();
+            }
+
+            $('#scanFile').on('change', function() {
+                var file = this.files && this.files[0];
+                if (!file) {
+                    return;
+                }
+                var fileData = new FormData();
+                fileData.append('file', file);
+                var loadIndex = layer.load(2, {shade: [0.2, '#000']});
+                $.ajax({
+                    url: '/contract/ai/file-parse/',
+                    type: 'POST',
+                    headers: {'X-CSRFToken': $('input[name="csrfmiddlewaretoken"]').val()},
+                    data: fileData,
+                    processData: false,
+                    contentType: false,
+                    success: function(res) {
+                        layer.close(loadIndex);
+                        if (res.code === 0) {
+                            applyOcrFormData(res.data.form_data);
+                            layer.msg('扫描件识别完成，请复核后提交保存', {icon: 1});
+                        } else {
+                            layer.msg(res.msg || '扫描件识别失败，文件仍可随表单提交保存', {icon: 2});
+                        }
+                    },
+                    error: function() {
+                        layer.close(loadIndex);
+                        layer.msg('扫描件识别失败，文件仍可随表单提交保存', {icon: 2});
+                    }
+                });
+            });
+
             // 表单提交
             form.on('submit(contractForm)', function(data) {
                 var customerId = $('#customerId').val();
@@ -469,7 +530,7 @@
                 });
                 
                 $.ajax({
-                    url: '/contract/sales/add/',
+                    url: isEditMode ? '/contract/sales/update/' + contractId + '/' : '/contract/sales/add/',
                     type: 'POST',
                     headers: {
                         'X-CSRFToken': csrfToken
@@ -480,7 +541,7 @@
                     success: function(res) {
                         layer.close(loadIndex);
                         if (res.code === 0) {
-                            layer.msg('合同创建成功', {icon: 1, time: 2000}, function() {
+                            layer.msg(isEditMode ? '合同更新成功' : '合同创建成功', {icon: 1, time: 2000}, function() {
                                 if (window.parent && window.parent.layui && window.parent.layui.table) {
                                     window.parent.layui.table.reload('contractTable');
                                 }

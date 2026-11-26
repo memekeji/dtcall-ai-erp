@@ -58,7 +58,44 @@
 {% block script %}
 <script>
 layui.use(["form"], function () {
-    layui.form.render();
+    var form = layui.form;
+    form.render();
+
+    function dateFromValue(value) {
+        if (!value) return "";
+        var timestamp = Number(value);
+        if (!isNaN(timestamp) && timestamp > 100000000) {
+            var date = new Date(timestamp * 1000);
+            return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+        }
+        return value;
+    }
+
+    function applyRelation(sourceName, targetName, fields) {
+        var source = document.querySelector('[name="' + sourceName + '"]');
+        if (!source) return;
+        var meta = {};
+        try { meta = JSON.parse(source.getAttribute("data-relation-meta") || "{}"); } catch (error) { return; }
+        source.addEventListener("change", function () {
+            var data = meta[source.value] || {};
+            Object.keys(fields).forEach(function (target) {
+                var input = document.querySelector('[name="' + target + '"]');
+                if (!input || data[fields[target]] === undefined) return;
+                input.value = target === "due_date" ? dateFromValue(data[fields[target]]) : data[fields[target]];
+            });
+            form.render();
+        });
+    }
+
+    {% if module == "receivable" %}
+    applyRelation("order_id", "customer_id", {customer_id: "customer_id", amount: "amount", due_date: "due_date"});
+    applyRelation("invoice_id", "customer_id", {customer_id: "customer_id", amount: "amount", due_date: "due_date"});
+    {% elif module == "payable" %}
+    applyRelation("order_id", "supplier_id", {supplier_id: "supplier_id", amount: "amount", due_date: "due_date"});
+    applyRelation("purchase_order_id", "supplier_id", {supplier_id: "supplier_id", amount: "amount", due_date: "due_date"});
+    applyRelation("purchase_contract_id", "supplier_id", {amount: "amount", due_date: "due_date"});
+    applyRelation("expense_id", "supplier_id", {amount: "amount", due_date: "due_date"});
+    {% endif %}
 });
 </script>
 {% endblock %}

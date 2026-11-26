@@ -23,7 +23,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -37,7 +38,7 @@
                 loadWarehouseInfo();
                 table.render({
                     elem: '#locationTable',
-                    url: '/api/inventory/location/',
+                    url: '/inventory/api/location/',
                     where: {warehouse_id: warehouseId},
                     page: true,
                     cols: [[
@@ -59,7 +60,7 @@
             } else {
                 table.render({
                     elem: '#locationTable',
-                    url: '/api/inventory/location/',
+                    url: '/inventory/api/location/',
                     page: true,
                     cols: [[
                         {field: 'id', title: 'ID', width: 80, sort: true},
@@ -87,7 +88,7 @@
             
             function loadWarehouseInfo(){
                 $.ajax({
-                    url: '/api/inventory/warehouse/' + warehouseId + '/',
+                    url: '/inventory/api/warehouse/' + warehouseId + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -103,7 +104,7 @@
                 } else if(obj.event === 'delete'){
                     layer.confirm('确定要删除该库位吗？', function(index){
                         $.ajax({
-                            url: '/api/inventory/location/' + obj.data.id + '/',
+                            url: '/inventory/api/location/' + obj.data.id + '/',
                             type: 'DELETE',
                             success: function(res){
                                 if(res.code === 0){

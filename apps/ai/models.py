@@ -75,6 +75,11 @@ class AIModelConfig(models.Model):
     api_base = models.URLField(max_length=300, verbose_name="API接口地址", help_text="OpenAI兼容的API接口地址，例如 https://api.openai.com/v1")
     api_key = EncryptedAPIKeyField(verbose_name="API密钥")
     model_names = models.JSONField(default=list, blank=True, verbose_name="模型名称列表", help_text="可用模型标识列表，如 gpt-4o-mini, gpt-4o")
+    embedding_model = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="嵌入模型",
+        help_text="知识库向量化使用的模型标识，例如 text-embedding-3-small")
     is_default = models.BooleanField(default=False, verbose_name="是否默认", help_text="是否为系统默认使用的模型配置")
     is_active = models.BooleanField(default=True, verbose_name="是否激活")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
@@ -161,6 +166,8 @@ class AIModelConfig(models.Model):
             "api_key": self.api_key, "api_base": normalized_api_base, "base_url": normalized_api_base,
             "provider": self.provider, "provider_display": self.get_provider_display(),
             "model_names": names, "model_name": primary, "chat": primary,
+            "embedding_model": self.embedding_model,
+            "embedding": self.embedding_model,
             "is_default": self.is_default, "is_active": self.is_active,
             "created_at": self.created_at, "updated_at": self.updated_at,
         }
@@ -404,9 +411,18 @@ class AIWorkflowExecution(models.Model):
         blank=True,
         verbose_name='执行人')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
-    started_at = models.DateTimeField(auto_now=True, verbose_name='开始时间')
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name='开始时间')
     completed_at = models.DateTimeField(
         blank=True, null=True, verbose_name='完成时间')
+    parent_execution = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retry_executions',
+        verbose_name='重试来源')
+    retry_count = models.PositiveIntegerField(default=0, verbose_name='重试次数')
+    cancel_requested = models.BooleanField(default=False, verbose_name='请求取消')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
 
     class Meta:
@@ -476,6 +492,12 @@ class AIKnowledgeBase(models.Model):
         ('published', '已发布'),
         ('archived', '已归档'),
     ]
+    VISIBILITY_CHOICES = [
+        ('private', '仅创建人与成员'),
+        ('department', '指定部门'),
+        ('members', '指定成员'),
+        ('public', '全员可见'),
+    ]
 
     name = models.CharField(max_length=100, verbose_name='知识库名称')
     description = models.TextField(blank=True, verbose_name='知识库描述')
@@ -484,6 +506,17 @@ class AIKnowledgeBase(models.Model):
         choices=STATUS_CHOICES,
         default='draft',
         verbose_name='状态')
+    visibility = models.CharField(
+        max_length=20,
+        choices=VISIBILITY_CHOICES,
+        default='private',
+        verbose_name='可见范围')
+    department_ids = models.JSONField(default=list, blank=True, verbose_name='可见部门ID')
+    members = models.ManyToManyField(
+        'user.Admin',
+        blank=True,
+        related_name='accessible_knowledge_bases',
+        verbose_name='可见成员')
     creator = models.ForeignKey(
         'user.Admin',
         on_delete=models.CASCADE,
@@ -571,17 +604,17 @@ class AIKnowledgeItem(models.Model):
         return self.title
 
     def save(self, *args, **kwargs):
-        need_vector = False
+        needs_index = False
         if self.pk:
             old = AIKnowledgeItem.objects.filter(pk=self.pk).values(
                 'title', 'content', 'status', 'file'
             ).first()
             if not old:
-                need_vector = (self.status == 'published')
+                needs_index = (self.status == 'published')
             else:
                 old_file = str(old.get('file') or '')
                 new_file = str(self.file or '')
-                need_vector = (
+                needs_index = (
                     self.status == 'published' and (
                         old.get('status') != 'published' or
                         old.get('title') != self.title or
@@ -590,7 +623,7 @@ class AIKnowledgeItem(models.Model):
                     )
                 )
         else:
-            need_vector = (self.status == 'published')
+            needs_index = (self.status == 'published')
 
         # 自动设置文件类型和大小
         if self.file:
@@ -601,11 +634,15 @@ class AIKnowledgeItem(models.Model):
         # 保存知识条目
         super().save(*args, **kwargs)
 
-        if need_vector:
+        if needs_index:
             from django.db import transaction
-            from apps.ai.services.vector_generation_service import vector_generation_service
+            item_id = self.id
             transaction.on_commit(
-                lambda: vector_generation_service.generate_vector_for_knowledge_item(self.id)
+                lambda: AIKnowledgeIndexJob.objects.get_or_create(
+                    knowledge_item_id=item_id,
+                    status='pending',
+                    defaults={'max_attempts': 3},
+                )
             )
 
 
@@ -628,6 +665,97 @@ class AIKnowledgeVector(models.Model):
 
     def __str__(self):
         return f"{self.knowledge_item.title} - 向量"
+
+
+class AIKnowledgeDocumentVersion(models.Model):
+    STATUS_CHOICES = [
+        ('indexing', '索引中'),
+        ('ready', '可检索'),
+        ('failed', '索引失败'),
+        ('superseded', '已被替代'),
+    ]
+
+    knowledge_item = models.ForeignKey(
+        AIKnowledgeItem,
+        on_delete=models.CASCADE,
+        related_name='versions',
+        verbose_name='知识条目')
+    version = models.PositiveIntegerField(verbose_name='版本号')
+    content_hash = models.CharField(max_length=64, db_index=True, verbose_name='内容哈希')
+    parser_name = models.CharField(max_length=50, default='plain_text', verbose_name='解析器')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='indexing')
+    error_message = models.TextField(blank=True, verbose_name='错误信息')
+    created_at = models.DateTimeField(auto_now_add=True)
+    indexed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'ai_knowledge_document_version'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['knowledge_item', 'content_hash'],
+                name='ai_kb_item_content_hash_uniq')]
+        ordering = ['-version']
+
+
+class AIKnowledgeChunk(models.Model):
+    version = models.ForeignKey(
+        AIKnowledgeDocumentVersion,
+        on_delete=models.CASCADE,
+        related_name='chunks',
+        verbose_name='文档版本')
+    position = models.PositiveIntegerField(verbose_name='分块位置')
+    heading = models.CharField(max_length=300, blank=True, verbose_name='章节标题')
+    content = models.TextField(verbose_name='分块内容')
+    content_hash = models.CharField(max_length=64, db_index=True, verbose_name='分块哈希')
+    token_count = models.PositiveIntegerField(default=0, verbose_name='估算Token数')
+    source_metadata = models.JSONField(default=dict, blank=True, verbose_name='来源元数据')
+    embedding = models.JSONField(default=list, blank=True, verbose_name='向量数据')
+    embedding_model = models.CharField(max_length=100, blank=True, verbose_name='嵌入模型')
+    embedding_dimension = models.PositiveIntegerField(default=0, verbose_name='向量维度')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'ai_knowledge_chunk'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['version', 'position'],
+                name='ai_kb_version_chunk_position_uniq')]
+        ordering = ['position']
+
+
+class AIKnowledgeIndexJob(models.Model):
+    STATUS_CHOICES = [
+        ('pending', '待执行'),
+        ('running', '执行中'),
+        ('completed', '已完成'),
+        ('failed', '执行失败'),
+        ('cancelled', '已取消'),
+    ]
+
+    knowledge_item = models.ForeignKey(
+        AIKnowledgeItem,
+        on_delete=models.CASCADE,
+        related_name='index_jobs')
+    version = models.ForeignKey(
+        AIKnowledgeDocumentVersion,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='index_jobs')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    attempts = models.PositiveIntegerField(default=0)
+    max_attempts = models.PositiveIntegerField(default=3)
+    cancel_requested = models.BooleanField(default=False)
+    worker_id = models.CharField(max_length=100, blank=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'ai_knowledge_index_job'
+        ordering = ['created_at']
 
 
 class AISalesStrategy(models.Model):
@@ -1219,6 +1347,7 @@ class WorkflowDataAccessConfig(models.Model):
 class AITask(models.Model):
     """AI任务记录"""
     TASK_TYPES = [
+        ('agent_analysis', '智能体业务分析'),
         ('customer_analysis', '客户智能分析'),
         ('meeting_minutes', '会议纪要生成'),
         ('project_risk', '项目风险评估'),
@@ -1232,6 +1361,7 @@ class AITask(models.Model):
         ('running', '执行中'),
         ('completed', '已完成'),
         ('failed', '执行失败'),
+        ('cancelled', '已取消'),
     ]
 
     user = models.ForeignKey(
@@ -1255,6 +1385,15 @@ class AITask(models.Model):
         blank=True, null=True, verbose_name='开始时间')
     completed_at = models.DateTimeField(
         blank=True, null=True, verbose_name='完成时间')
+    parent_task = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retry_tasks',
+        verbose_name='重试来源')
+    retry_count = models.PositiveIntegerField(default=0, verbose_name='重试次数')
+    cancel_requested = models.BooleanField(default=False, verbose_name='请求取消')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
 
     class Meta:
@@ -1282,4 +1421,10 @@ from .models_operation import (  # noqa: E402,F401
     AIOperationChangeSet,
     AIOperationConfirmation,
     AIOperationRollback,
+)
+from .models_workflow_interaction import (  # noqa: E402,F401
+    NodeInputForm,
+    WorkflowCheckpoint,
+    WorkflowInteraction,
+    WorkflowInteractionTemplate,
 )

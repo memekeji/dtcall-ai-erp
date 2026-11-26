@@ -788,6 +788,16 @@ class ConversationAPITests(TestCase):
         )
 
 
+@override_settings(
+    STORAGES={
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    },
+)
 class ConversationTemplateTests(TestCase):
     @override_settings(ROOT_URLCONF='apps.message.test_urls')
     def test_conversation_center_page_url_is_not_captured_by_api_router(self):

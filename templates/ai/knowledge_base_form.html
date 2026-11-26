@@ -21,6 +21,18 @@
                             </div>
                         </div>
                         <div class="layui-form-item">
+                            <label class="layui-form-label">可见范围</label>
+                            <div class="layui-input-block">{{ form.visibility }}</div>
+                        </div>
+                        <div class="layui-form-item">
+                            <label class="layui-form-label">指定成员</label>
+                            <div class="layui-input-block">{{ form.members }}<div class="layui-form-mid layui-word-aux">私有或指定成员范围下，创建人始终可访问。</div></div>
+                        </div>
+                        <div class="layui-form-item">
+                            <label class="layui-form-label">可见部门</label>
+                            <div class="layui-input-block">{{ form.department_ids }}<div class="layui-form-mid layui-word-aux">仅在“指定部门”范围下生效。</div></div>
+                        </div>
+                        <div class="layui-form-item">
                             <label class="layui-form-label">描述</label>
                             <div class="layui-input-block">
                                 <textarea name="description" placeholder="请输入知识库描述" class="layui-textarea">{{ object.description|default:'' }}</textarea>

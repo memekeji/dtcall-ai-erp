@@ -6,11 +6,14 @@ from django.views.generic import View
 from django.http import JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.db import transaction
 from django.db.models import Sum
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from .models import Customer, CustomerGrade, CustomerContract
+from .crm.permissions import get_scoped_customer
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +25,7 @@ class CustomerDetailAPIView(LoginRequiredMixin, View):
 
     def get(self, request, customer_id):
         try:
-            customer = Customer.objects.select_related('customer_source', 'principal').get(
-                id=customer_id, delete_time=0
-            )
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 获取客户等级信息
             customer_grade = CustomerGrade.objects.filter(id=customer.grade_id).first()
@@ -83,7 +84,7 @@ class CustomerContactsAPIView(LoginRequiredMixin, View):
 
     def get(self, request, customer_id):
         try:
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             contacts = customer.contacts.all()
             
             data = []
@@ -112,7 +113,7 @@ class CustomerFollowRecordsAPIView(LoginRequiredMixin, View):
 
     def get(self, request, customer_id):
         try:
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 暂时返回空数据，因为FollowRecord模型可能还没有创建
             try:
@@ -181,8 +182,8 @@ class CustomerOrdersAPIView(LoginRequiredMixin, View):
         try:
             from .models import CustomerOrder
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
-            orders = CustomerOrder.objects.filter(customer=customer, delete_time=0).select_related('contract', 'create_user')
+            customer = get_scoped_customer(request.user, id=customer_id)
+            orders = CustomerOrder.objects.filter(customer=customer, delete_time=0).select_related('contract', 'create_user', 'supplier')
             
             # 分页处理
             page = int(request.GET.get('page', 1))
@@ -208,7 +209,14 @@ class CustomerOrdersAPIView(LoginRequiredMixin, View):
                 data.append({
                     'id': order.id,
                     'order_number': order.order_number,
+                    'order_type': order.order_type,
+                    'order_type_display': order.get_order_type_display(),
+                    'supplier_id': order.supplier_id or 0,
+                    'supplier_name': order.supplier.name if order.supplier else '',
                     'order_date': order.order_date.strftime('%Y-%m-%d'),
+                    'expiry_date': order.expiry_date.strftime('%Y-%m-%d') if order.expiry_date else '',
+                    'remind_before_days': order.remind_before_days,
+                    'reminder_channels': order.reminder_channels,
                     'amount': str(order.amount),
                     'status': order.get_status_display(),
                     'product_name': order.product_name,
@@ -241,7 +249,7 @@ class CustomerContractsAPIView(LoginRequiredMixin, View):
         try:
             from .models import CustomerContract
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             contracts = CustomerContract.objects.filter(customer=customer, delete_time=0).select_related('create_user')
             
             # 分页处理
@@ -288,7 +296,7 @@ class CustomerInvoicesAPIView(LoginRequiredMixin, View):
         try:
             from apps.customer.models import CustomerInvoice
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             invoices = CustomerInvoice.objects.filter(customer_id=customer.id, delete_time=0)
             
             # 分页处理
@@ -340,7 +348,7 @@ class CustomerPaymentsAPIView(LoginRequiredMixin, View):
         try:
             from apps.finance.models import Income
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             # 通过发票关联获取付款记录
             payments = Income.objects.filter(invoice__customer_id=customer.id)
             
@@ -386,7 +394,7 @@ class CustomerPendingPaymentsAPIView(LoginRequiredMixin, View):
         try:
             from apps.customer.models import CustomerInvoice
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             pending_invoices = CustomerInvoice.objects.filter(
                 customer_id=customer.id,
                 delete_time=0,
@@ -441,7 +449,7 @@ class CustomerFinanceStatsAPIView(LoginRequiredMixin, View):
             from apps.finance.models import Invoice as FinanceInvoice
             from apps.customer.models import CustomerInvoice
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             invoices = CustomerInvoice.objects.filter(customer_id=customer.id, delete_time=0)
             
@@ -479,12 +487,16 @@ class CustomerOrderAddAPIView(LoginRequiredMixin, View):
         try:
             import json
             from .models import CustomerOrder, CustomerContract
-            from apps.finance.models import OrderFinanceRecord
+            from apps.contract.models import Supplier
+            from apps.finance.services import FinanceLinkageService
             
             data = json.loads(request.body)
             customer_id = data.get('customer_id')
+            order_type = data.get('order_type', 'sales')
+            if order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+                return JsonResponse({'code': 1, 'msg': '订单类型无效'}, json_dumps_params={'ensure_ascii': False})
             
-            customer = Customer.objects.get(id=customer_id, delete_time=0)
+            customer = get_scoped_customer(request.user, id=customer_id)
             
             # 检查订单编号是否重复
             if CustomerOrder.objects.filter(order_number=data['order_number'], delete_time=0).exists():
@@ -498,31 +510,47 @@ class CustomerOrderAddAPIView(LoginRequiredMixin, View):
                 except CustomerContract.DoesNotExist:
                     return JsonResponse({'code': 1, 'msg': '关联合同不存在'}, json_dumps_params={'ensure_ascii': False})
             
-            # 创建订单
-            order = CustomerOrder.objects.create(
-                customer=customer,
-                contract=contract,
-                order_number=data['order_number'],
-                product_name=data['product_name'],
-                amount=data['amount'],
-                order_date=data['order_date'],
-                status=data['status'],
-                description=data.get('description', ''),
-                create_user=request.user,
-                finance_status='pending'
-            )
-            
-            # 同步到财务记录
-            OrderFinanceRecord.objects.create(
-                order_id=order.id,
-                total_amount=order.amount,
-                payment_status='pending',
-                create_time=int(timezone.now().timestamp()),
-            )
-            
-            # 更新订单财务状态
-            order.finance_status = 'synced'
-            order.save()
+            supplier = None
+            if order_type == 'purchase':
+                supplier = Supplier.objects.filter(
+                    id=data.get('supplier_id'), is_active=True
+                ).first()
+                if not supplier:
+                    return JsonResponse({'code': 1, 'msg': '采购订单必须选择有效供应商'}, json_dumps_params={'ensure_ascii': False})
+
+            with transaction.atomic():
+                parsed_order_date = parse_date(str(data['order_date']))
+                expiry_text = str(data.get('expiry_date') or '').strip()
+                expiry_date = parse_date(expiry_text) if expiry_text else None
+                if parsed_order_date is None or (expiry_text and expiry_date is None) or (expiry_date and expiry_date < parsed_order_date):
+                    return JsonResponse({'code': 1, 'msg': '订单日期或到期日期无效'}, json_dumps_params={'ensure_ascii': False})
+                try:
+                    remind_before_days = int(data.get('remind_before_days', 7))
+                except (TypeError, ValueError):
+                    return JsonResponse({'code': 1, 'msg': '提前提醒天数必须是整数'}, json_dumps_params={'ensure_ascii': False})
+                raw_channels = data.get('reminder_channels') or []
+                if not isinstance(raw_channels, list):
+                    return JsonResponse({'code': 1, 'msg': '订单提醒设置无效'}, json_dumps_params={'ensure_ascii': False})
+                channels = list(dict.fromkeys(raw_channels))
+                if not 0 <= remind_before_days <= 365 or any(channel not in {'email', 'sms'} for channel in channels):
+                    return JsonResponse({'code': 1, 'msg': '订单提醒设置无效'}, json_dumps_params={'ensure_ascii': False})
+                order = CustomerOrder.objects.create(
+                    customer=customer,
+                    contract=contract,
+                    supplier=supplier,
+                    order_number=data['order_number'],
+                    order_type=order_type,
+                    product_name=data['product_name'],
+                    amount=data['amount'],
+                    order_date=parsed_order_date,
+                    expiry_date=expiry_date,
+                    remind_before_days=remind_before_days,
+                    reminder_channels=channels,
+                    status=data.get('status', 'pending'),
+                    description=data.get('description', ''),
+                    create_user=request.user,
+                )
+                FinanceLinkageService.ensure_customer_order_account(order)
             
             return JsonResponse({'code': 0, 'msg': '订单添加成功，已同步到财务记录'}, json_dumps_params={'ensure_ascii': False})
             
@@ -548,10 +576,20 @@ class InvoiceRequestAPIView(LoginRequiredMixin, View):
             order_id = data.get('order_id')
             
             order = CustomerOrder.objects.get(id=order_id, delete_time=0)
+            if order.order_type != 'sales':
+                return JsonResponse({'code': 1, 'msg': '采购订单不能申请销售发票'}, json_dumps_params={'ensure_ascii': False})
+
+            from apps.inventory.models import DeliveryNote
+            delivery_note = DeliveryNote.objects.filter(
+                id=data.get('delivery_note_id'), customer_id=order.customer_id
+            ).first()
+            if not delivery_note:
+                return JsonResponse({'code': 1, 'msg': '请选择属于该客户的送货单'}, json_dumps_params={'ensure_ascii': False})
             
             # 检查是否已有待处理的开票申请
             existing_request = InvoiceRequest.objects.filter(
                 order_id=order.id,
+                delivery_note=delivery_note,
                 status__in=['pending', 'approved']
             ).first()
             

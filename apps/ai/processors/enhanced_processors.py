@@ -9,6 +9,7 @@ from typing import Dict, Any
 import asyncio
 
 from apps.ai.processors.base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from apps.ai.processors.condition_processor import SafeExpressionEvaluator
 from apps.ai.services.ai_analysis_service import AIAnalysisService
 
 logger = logging.getLogger(__name__)
@@ -86,9 +87,7 @@ class KnowledgeRetrievalProcessor(BaseNodeProcessor):
             knowledge_base_id = config.get('knowledge_base_id')
             query_variable = config.get('query_variable')
             query_text = context.get(query_variable, '')
-            retrieval_mode = config.get('retrieval_mode', 'semantic')
             top_k = config.get('top_k', 5)
-            similarity_threshold = config.get('similarity_threshold', 0.7)
             output_mode = config.get('output_mode', 'content')
 
             if not query_text:
@@ -97,50 +96,35 @@ class KnowledgeRetrievalProcessor(BaseNodeProcessor):
                 output['message'] = '查询内容为空'
                 return output
 
-            from apps.ai.models import AIKnowledgeItem, AIKnowledgeVector
+            user_id = context.get('_execution_user_id')
+            if not user_id:
+                output['retrieval_success'] = False
+                output['error_message'] = '知识检索节点缺少工作流执行用户，已阻止无权限检索'
+                return output
+            from asgiref.sync import sync_to_async
+            from apps.user.models import Admin
+            from apps.ai.services.rag_service import rag_service
 
-            if retrieval_mode == 'semantic':
-                from apps.ai.utils.embedding_service import embedding_service
-                query_vector = embedding_service.get_embedding(query_text)
-
-                vectors = AIKnowledgeVector.objects.filter(
-                    knowledge_item__knowledge_base_id=knowledge_base_id,
-                    knowledge_item__status='published'
-                )
-
-                results = []
-                for vec in vectors:
-                    similarity = embedding_service.cosine_similarity(
-                        query_vector, vec.vector)
-                    if similarity >= similarity_threshold:
-                        results.append({
-                            'item_id': str(vec.knowledge_item.id),
-                            'title': vec.knowledge_item.title,
-                            'content': vec.knowledge_item.content[:500],
-                            'similarity': similarity
-                        })
-
-                results.sort(key=lambda x: x['similarity'], reverse=True)
-                results = results[:top_k]
-
-            else:
-                from django.db.models import Q
-                items = AIKnowledgeItem.objects.filter(
-                    knowledge_base_id=knowledge_base_id,
-                    status='published'
-                ).filter(
-                    Q(title__icontains=query_text) |
-                    Q(content__icontains=query_text)
-                )[:top_k]
-
-                results = []
-                for item in items:
-                    results.append({
-                        'item_id': str(item.id),
-                        'title': item.title,
-                        'content': item.content[:500],
-                        'similarity': 1.0
-                    })
+            user = await sync_to_async(Admin.objects.get)(pk=user_id)
+            rag_result = await sync_to_async(rag_service.query)(
+                user,
+                query_text,
+                knowledge_base_ids=[knowledge_base_id],
+                limit=top_k,
+            )
+            results = [
+                {
+                    'item_id': str(citation.get('chunk_id')),
+                    'title': citation.get('title'),
+                    'content': rag_result.get('answer'),
+                    'similarity': 1.0,
+                    'citation': citation,
+                }
+                for citation in rag_result.get('citations', [])
+            ]
+            output['answer'] = rag_result.get('answer', '')
+            output['citations'] = rag_result.get('citations', [])
+            output['grounded'] = rag_result.get('grounded', False)
 
             if output_mode == 'content':
                 output['documents'] = [r['content'] for r in results]
@@ -554,20 +538,14 @@ class LoopProcessor(BaseNodeProcessor):
 
             elif loop_type == 'while':
                 while iteration < max_iterations:
-                    try:
-                        should_continue = eval(
-                            condition, {}, context) if condition else True
-                        if not should_continue:
-                            break
-
-                        context[loop_variable] = iteration
-                        context[f'{loop_variable}_index'] = iteration
-                        loop_results.append(context.copy())
-                        iteration += 1
-
-                    except Exception as e:
-                        logger.warning(f"循环条件评估失败: {e}")
+                    should_continue = SafeExpressionEvaluator.safe_eval(condition, context) if condition else True
+                    if not should_continue:
                         break
+
+                    context[loop_variable] = iteration
+                    context[f'{loop_variable}_index'] = iteration
+                    loop_results.append(context.copy())
+                    iteration += 1
 
             elif loop_type == 'foreach':
                 source_data = context.get(loop_source, [])

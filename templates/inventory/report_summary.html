@@ -22,6 +22,7 @@
                 <button class="layui-btn layui-btn-sm" id="exportBtn" style="float: right;">
                     <i class="layui-icon">&#xe67c;</i> 导出报表
                 </button>
+                <button class="layui-btn layui-btn-sm layui-btn-primary" id="valuationBtn" style="float: right; margin-right: 8px;">批次价值</button>
             </div>
             <div class="layui-card-body">
                 <div class="layui-form layui-inline" style="margin-bottom: 15px;">
@@ -92,7 +93,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['layer', 'form'], function(){
@@ -105,7 +107,7 @@
             
             function loadWarehouses(){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -122,7 +124,7 @@
             
             function loadCategories(){
                 $.ajax({
-                    url: '/api/inventory/category/',
+                    url: '/inventory/api/category/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -151,7 +153,7 @@
                 }
                 
                 $.ajax({
-                    url: '/api/inventory/report/summary/',
+                    url: '/inventory/api/report/summary/',
                     type: 'GET',
                     data: params,
                     success: function(res){
@@ -186,7 +188,27 @@
             }
             
             $('#exportBtn').click(function(){
-                layer.msg('导出功能开发中');
+                var rows = [];
+                $('#warehouseTable tbody tr').each(function(){
+                    rows.push(['仓库', $(this).children().map(function(){ return $(this).text(); }).get()]);
+                });
+                $('#categoryTable tbody tr').each(function(){
+                    rows.push(['分类', $(this).children().map(function(){ return $(this).text(); }).get()]);
+                });
+                inventoryExportCsv('库存汇总报表.csv', ['维度', '名称', '库存数量', '库存价值'],
+                    rows.map(function(row){ return [row[0]].concat(row[1]); }));
+            });
+
+            $('#valuationBtn').click(function(){
+                $.get('/inventory/api/report/valuation/', {warehouse_id: $('#searchWarehouse').val()}, function(res){
+                    if(res.code !== 0){ layer.msg(res.msg); return; }
+                    var rows = '';
+                    res.data.batches.forEach(function(item){
+                        rows += '<tr><td>' + item.item_code + '</td><td>' + item.item_name + '</td><td>' + item.warehouse_name + '</td><td>' + (item.location_name || '-') + '</td><td>' + (item.batch_number || '-') + '</td><td>' + item.quantity + '</td><td>' + item.locked_quantity + '</td><td>' + item.unit_cost + '</td><td>' + item.total_cost + '</td><td>' + (item.expiry_date || '-') + '</td></tr>';
+                    });
+                    var content = '<div style="padding:20px"><p style="margin-bottom:10px">批次库存价值合计：<strong>' + res.data.total_value + '</strong></p><table class="layui-table"><thead><tr><th>物料编码</th><th>物料</th><th>仓库</th><th>库位</th><th>批次</th><th>数量</th><th>锁定</th><th>单位成本</th><th>库存价值</th><th>到期日</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+                    layer.open({type: 1, title: '批次成本价值', area: ['95%', '85%'], content: content});
+                });
             });
         });
     </script>

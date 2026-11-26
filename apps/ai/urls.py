@@ -167,6 +167,7 @@ urlpatterns = [
     path('audit-logs/', AuditLogView.as_view(), name='audit_logs'),
 
     # 模型管理
+    path('model-config/discover-models/', views.AIModelDiscoveryView.as_view(), name='model_discovery'),
     path('models/list/', ModelListView.as_view(), name='model_list'),
 
     # 智能体中心
@@ -336,6 +337,14 @@ urlpatterns = [
         views.AIWorkflowExecutionListView.as_view(),
         name='ai_task_list'),
     path(
+        'tasks/action/',
+        views.AITaskCenterActionView.as_view(),
+        name='ai_task_action'),
+    path(
+        'tasks/<str:source>/<str:pk>/',
+        views.AIWorkflowExecutionDetailView.as_view(),
+        name='ai_task_center_detail'),
+    path(
         'tasks/<uuid:pk>/',
         views.AIWorkflowExecutionDetailView.as_view(),
         name='ai_task_detail'),
@@ -351,6 +360,7 @@ urlpatterns = [
     path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),
     path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),
     path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),
+    path('voice/tts/', views.DigitalHumanTTSAPIView.as_view(), name='voice_tts'),
 
     # 节点配置Schema API
     path(
@@ -389,6 +399,10 @@ urlpatterns = [
         'project-mcp/capabilities/',
         views.ProjectMCPCapabilityAPIView.as_view(),
         name='project_mcp_capabilities'),
+    path(
+        'mcp/tools/',
+        views.ProjectMCPToolsAPIView.as_view(),
+        name='mcp_tools'),
 
     # 工作流交互API
     path(

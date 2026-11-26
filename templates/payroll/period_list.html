@@ -1,0 +1,56 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>工资期间</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <style>
+        body { background:#f4f7fb; }
+        .wrap { padding:20px; }
+        .panel { background:#fff; border:1px solid #e5edf6; border-radius:8px; padding:16px; }
+        .period-form { display:grid; grid-template-columns: repeat(5, minmax(110px, 1fr)) auto; gap:10px; align-items:end; margin-bottom:16px; }
+        @media (max-width: 900px) { .period-form { grid-template-columns: 1fr 1fr; } }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="panel">
+        <h2 style="margin-bottom:14px;">工资期间</h2>
+        <form class="period-form" method="post" action="{% url 'payroll:period_create' %}">
+            {% csrf_token %}
+            <div><label>年份</label><input class="layui-input" name="year" type="number" value="2026"></div>
+            <div><label>月份</label><input class="layui-input" name="month" type="number" min="1" max="12"></div>
+            <div><label>工作日</label><input class="layui-input" name="work_days" value="22"></div>
+            <div><label>请假系数</label><input class="layui-input" name="leave_deduction_rate" value="1"></div>
+            <div><label>加班倍率</label><input class="layui-input" name="overtime_hour_rate" value="1.5"></div>
+            <button class="layui-btn layui-btn-normal" type="submit">新增期间</button>
+        </form>
+        <table class="layui-table">
+            <thead><tr><th>期间</th><th>工作日</th><th>请假系数</th><th>加班倍率</th><th>状态</th><th>工资单</th><th>操作</th></tr></thead>
+            <tbody>
+            {% for period in periods %}
+            <tr>
+                <td>{{ period.name }}</td>
+                <td>{{ period.work_days }}</td>
+                <td>{{ period.leave_deduction_rate }}</td>
+                <td>{{ period.overtime_hour_rate }}</td>
+                <td>{{ period.get_status_display }}</td>
+                <td>{{ period.payslip_count }}</td>
+                <td>
+                    <form method="post" action="{% url 'payroll:period_generate' period.id %}" style="display:inline;">
+                        {% csrf_token %}
+                        <button class="layui-btn layui-btn-xs" type="submit">自动生成</button>
+                    </form>
+                    <a class="layui-btn layui-btn-primary layui-btn-xs" href="{% url 'payroll:payslip_list' %}?period={{ period.id }}">工资单</a>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" style="text-align:center;color:#8a97a8;">暂无工资期间</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+</body>
+</html>

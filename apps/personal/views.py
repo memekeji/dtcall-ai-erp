@@ -10,7 +10,7 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import FileResponse, JsonResponse, HttpResponse
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 from datetime import datetime, timedelta
 from docx import Document
 from docx.shared import Inches, Pt
@@ -122,7 +122,9 @@ def work_report_list(request):
     search = request.GET.get('search', '')
     report_type = request.GET.get('report_type', '')
 
-    reports = WorkReport.objects.filter(user=request.user)
+    reports = WorkReport.objects.filter(
+        Q(user=request.user) | Q(recipient_users=request.user) | Q(cc_users=request.user)
+    ).distinct()
 
     if search:
         reports = reports.filter(title__icontains=search)
@@ -158,18 +160,24 @@ def work_report_form(request, pk=None):
         if form.is_valid():
             report = form.save(commit=False)
             report.user = request.user
-            report.department = request.user.department
+            report.department_id = getattr(request.user, 'did', 0) or None
 
             # 处理提交状态
-            if 'submit' in request.POST:
-                report.is_submitted = True
-                report.submitted_at = timezone.now()
-
             report.save()
 
             # 处理接收人
             recipient_ids = request.POST.getlist('recipient_users')
-            report.recipient_users.set(recipient_ids)
+            cc_ids = request.POST.getlist('cc_users')
+            if 'submit' in request.POST:
+                from .services.report_workflow import submit_report
+                try:
+                    submit_report(report, request.user, reviewer_ids=recipient_ids, cc_user_ids=cc_ids)
+                except ValueError as exc:
+                    form.add_error('recipient_users', str(exc))
+                    return render(request, 'personal/report/form.html', {'form': form, 'report': report})
+            else:
+                report.recipient_users.set(recipient_ids)
+                report.cc_users.set(cc_ids)
 
             messages.success(request, '工作汇报保存成功！')
             return redirect('personal:work_report_list')
@@ -347,6 +355,13 @@ def contact_form(request, pk=None):
 
 
 @login_required
+def contact_detail(request, pk):
+    """个人通讯录联系人详情。"""
+    contact = get_object_or_404(PersonalContact, pk=pk, user=request.user)
+    return render(request, 'personal/contact/detail.html', {'contact': contact})
+
+
+@login_required
 @require_http_methods(["POST"])
 def task_toggle_status(request, pk):
     """切换任务状态"""
@@ -410,7 +425,6 @@ def dashboard(request):
     }
 
     context = {
-        'today_schedules': today_schedules,
         'pending_tasks': pending_tasks,
         'recent_notes': recent_notes,
         'stats': stats,
@@ -470,9 +484,24 @@ def work_report_delete(request, pk):
 @login_required
 def work_report_detail(request, pk):
     """工作汇报详情"""
-    report = get_object_or_404(WorkReport, pk=pk, user=request.user)
+    report = get_object_or_404(WorkReport, pk=pk)
+    if not report.is_visible_to(request.user):
+        from django.http import HttpResponseForbidden
+        return HttpResponseForbidden('无权查看该工作汇报')
     context = {'report': report}
     return render(request, 'personal/report/detail.html', context)
+
+
+@login_required
+@require_POST
+def work_report_ai_summary(request, pk):
+    report = get_object_or_404(WorkReport, pk=pk)
+    try:
+        from .services.report_summary import generate_report_summary
+        task = generate_report_summary(report, request.user)
+        return JsonResponse({'success': True, 'summary': task.result['summary'], 'task_id': task.pk})
+    except (PermissionError, ValueError) as exc:
+        return JsonResponse({'success': False, 'message': str(exc)}, status=400)
 
 
 @login_required
@@ -576,6 +605,39 @@ def news_list(request):
         'search': search,
     }
     return render(request, 'personal/news/list.html', context)
+
+
+def _published_notice_detail(request, pk, notice_type=None):
+    """Return the published notice payload used by personal read-only pages."""
+    from apps.system.models import Notice
+
+    filters = {'pk': pk, 'is_published': True}
+    if notice_type:
+        filters['notice_type'] = notice_type
+    notice = get_object_or_404(
+        Notice.objects.select_related('author'), **filters
+    )
+    return JsonResponse({
+        'success': True,
+        'data': {
+            'title': notice.title,
+            'content': notice.content,
+            'notice_type': notice.get_notice_type_display(),
+            'publish_time': notice.publish_time.strftime('%Y-%m-%d %H:%M') if notice.publish_time else '',
+            'author': notice.author.name if notice.author else '',
+            'expire_time': notice.expire_time.strftime('%Y-%m-%d %H:%M') if notice.expire_time else '',
+        },
+    })
+
+
+@login_required
+def notice_detail(request, pk):
+    return _published_notice_detail(request, pk)
+
+
+@login_required
+def news_detail(request, pk):
+    return _published_notice_detail(request, pk, notice_type='company')
 
 
 @login_required
@@ -1020,7 +1082,13 @@ def _resolve_minutes_preview_path(minutes):
     relative_path = _get_minutes_preview_relative_path(minutes)
     absolute_path = os.path.realpath(os.path.join(settings.MEDIA_ROOT, relative_path))
     media_root = os.path.realpath(settings.MEDIA_ROOT)
-    if not absolute_path.startswith(media_root):
+    try:
+        within_media_root = os.path.commonpath(
+            [absolute_path, media_root]
+        ) == media_root
+    except ValueError:
+        within_media_root = False
+    if not within_media_root:
         raise ValueError('会议纪要预览路径非法')
     return relative_path.replace('\\', '/'), absolute_path
 
@@ -1201,7 +1269,7 @@ def generate_minutes_preview(request, pk):
     _save_minutes_preview_document(minutes)
     response = render(request, 'disk/onlyoffice_editor.html', {
         'editor_title': f'{minutes.title}_会议纪要.docx',
-        'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+        'onlyoffice_enabled': onlyoffice_service.is_enabled(),
         'onlyoffice_config_url': reverse('personal:minutes_preview_config', args=[minutes.id]),
         'onlyoffice_editor_id': f'personal-minutes-editor-{minutes.id}',
         'onlyoffice_api_script_url': onlyoffice_service.get_editor_api_script_url(request),
@@ -1215,7 +1283,7 @@ def minutes_preview_config(request, pk):
     minutes = get_object_or_404(MeetingMinutes, pk=pk)
     if not _user_can_access_minutes(request.user, minutes):
         return JsonResponse({'detail': 'forbidden'}, status=403)
-    if not settings.ONLYOFFICE_ENABLED:
+    if not onlyoffice_service.is_enabled():
         return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
     relative_path, absolute_path = _save_minutes_preview_document(minutes)

@@ -1,6 +1,10 @@
 from django.db import models
 
 
+def normalize_department_name(value):
+    return ' '.join(str(value or '').split()).casefold()
+
+
 class Department(models.Model):
     # 与模板中使用的name保持一致
     name = models.CharField(
@@ -17,6 +21,12 @@ class Department(models.Model):
         blank=True,
         null=True,
         verbose_name="部门代码")
+    normalized_name = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True,
+        editable=False,
+        verbose_name="规范化部门名称")
     # 使用ForeignKey关联用户表，替代原来的leader_ids
     manager = models.ForeignKey(
         'user.Admin',
@@ -68,6 +78,12 @@ class Department(models.Model):
         db_table = 'department_department'
         # 添加ordering以优化查询性能
         ordering = ['sort', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['pid', 'normalized_name'],
+                name='department_parent_normalized_name_uniq',
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -85,6 +101,7 @@ class Department(models.Model):
 
     # 重写save方法，自动计算部门层级
     def save(self, *args, **kwargs):
+        self.normalized_name = normalize_department_name(self.name)
         # 如果是顶级部门(pid=0)，层级为0
         if self.pid == 0:
             self.level = 0

@@ -94,7 +94,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
@@ -123,7 +124,7 @@
             
             function loadWarehouses(selectedId){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -146,7 +147,7 @@
                 var warehouseId = $('#warehouse_id').val();
                 if(warehouseId){
                     $.ajax({
-                        url: '/api/inventory/location/',
+                        url: '/inventory/api/location/',
                         type: 'GET',
                         data: {warehouse_id: warehouseId},
                         success: function(res){
@@ -165,7 +166,7 @@
             
             function loadData(id){
                 $.ajax({
-                    url: '/api/inventory/location/' + id + '/',
+                    url: '/inventory/api/location/' + id + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -196,7 +197,7 @@
             });
             
             form.on('submit(submitBtn)', function(data){
-                var url = id ? '/api/inventory/location/' + id + '/' : '/api/inventory/location/';
+                var url = id ? '/inventory/api/location/' + id + '/' : '/inventory/api/location/';
                 var type = id ? 'PUT' : 'POST';
                 
                 $.ajax({
@@ -209,7 +210,7 @@
                             layer.msg('保存成功', {icon: 1});
                             var index = parent.layer.getFrameIndex(window.name);
                             parent.layer.close(index);
-                            parent.table.reload('locationTable');
+                            parent.layui.table.reload('locationTable');
                         } else {
                             layer.msg(res.msg, {icon: 2});
                         }

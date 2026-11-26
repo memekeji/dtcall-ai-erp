@@ -42,8 +42,23 @@ def build_rollback_plan(change_sets):
 
 
 class AIOperationRollbackService:
+    @staticmethod
+    def _media_file_path(relative_path):
+        media_root = os.path.realpath(settings.MEDIA_ROOT)
+        target = os.path.realpath(os.path.join(media_root, str(relative_path or '')))
+        try:
+            within_media_root = os.path.commonpath([target, media_root]) == media_root
+        except ValueError:
+            within_media_root = False
+        if not within_media_root:
+            raise ValueError('媒体文件路径非法')
+        return target
+
     def rollback_operation(self, operation_id, user):
         operation = AIOperation.objects.get(id=operation_id, user=user)
+        operation_context = ((getattr(operation, 'confirmed_payload', None) or {}).get('context') or {})
+        if operation_context.get('execution_source') in {'mcp', 'native_mcp', 'batch_mcp'}:
+            return {'success': False, 'message': '该操作需通过业务流程更正，不支持通用快照回退', 'operation_id': operation.id}
         if (
                 getattr(operation, 'status', '') == 'rolled_back' or
                 getattr(operation, 'rollback_status', '') == 'completed'):
@@ -169,7 +184,7 @@ class AIOperationRollbackService:
         before_snapshot = change_set.before_snapshot or {}
         file_path = before_snapshot.get('file_path')
         if file_path:
-            return os.path.join(settings.MEDIA_ROOT, file_path)
+            return self._media_file_path(file_path)
 
         object_pk = change_set.object_pk
         if metadata.get('backup_file_path') and object_pk:
@@ -188,7 +203,7 @@ class AIOperationRollbackService:
             backup_path = file_snapshot.get('backup_file_path')
             file_path = file_snapshot.get('file_path')
             if backup_path and file_path and os.path.exists(backup_path):
-                target_path = os.path.join(settings.MEDIA_ROOT, file_path)
+                target_path = self._media_file_path(file_path)
                 os.makedirs(os.path.dirname(target_path), exist_ok=True)
                 shutil.copy2(backup_path, target_path)
 
@@ -233,7 +248,7 @@ class AIOperationRollbackService:
         backup_path = snapshot.get('backup_file_path')
         if not file_path or not backup_path or not os.path.exists(backup_path):
             return
-        target_path = os.path.join(settings.MEDIA_ROOT, file_path)
+        target_path = self._media_file_path(file_path)
         os.makedirs(os.path.dirname(target_path), exist_ok=True)
         shutil.copy2(backup_path, target_path)
 

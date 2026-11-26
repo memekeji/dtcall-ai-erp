@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import os
 from django.db.models import Q
+from django.db import transaction
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, get_object_or_404
@@ -13,16 +14,17 @@ from django.views import View
 from django.http import FileResponse, Http404, JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import signing
-from django.db.models import Q, Count
+from django.db.models import Count
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.urls import reverse
-from .models import Project, Task, ProjectDocument, ProjectCategory
+from .models import Project, Task, ProjectDocument
 from .comment_mentions import get_project_comment_candidate_users
 from apps.disk.services import onlyoffice as onlyoffice_service
 from django.contrib.auth import get_user_model
 from apps.user.models import Admin
+from apps.common.business_context import BusinessContextError, get_business_context
 from datetime import datetime
 
 User = get_user_model()
@@ -31,6 +33,37 @@ logger = logging.getLogger(__name__)
 PROJECT_ONLYOFFICE_DOCUMENT_SALT = 'project.onlyoffice.document'
 PROJECT_ONLYOFFICE_CALLBACK_SALT = 'project.onlyoffice.callback'
 PROJECT_UPLOADED_FILES_SESSION_KEY = 'project_uploaded_documents'
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+
+
+def _resolve_project_business_links(user, customer_id, contract_id):
+    """验证项目客户及客户合同归属，并返回规范化的关联 ID。"""
+    customer_context = get_business_context(user, 'customer', customer_id)
+    normalized_contract_id = None
+    if contract_id:
+        contract_context = get_business_context(user, 'customer_contract', contract_id)
+        if contract_context['customer']['id'] != customer_context['customer']['id']:
+            raise BusinessContextError('所选合同不属于所选客户')
+        normalized_contract_id = contract_context['contract']['id']
+    return customer_context['customer']['id'], normalized_contract_id
+
+
+def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE):
+    """Return bounded positive pagination values for table data requests."""
+    def parse_positive_int(value, default, maximum=None):
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return default
+        if value < 1:
+            return default
+        return min(value, maximum) if maximum else value
+
+    return (
+        parse_positive_int(request.GET.get('page'), 1),
+        parse_positive_int(request.GET.get('limit'), default_limit, MAX_PAGE_SIZE),
+    )
 
 
 def _project_user_can_access_document(user, document):
@@ -55,7 +88,13 @@ def _resolve_project_file_path(relative_path):
 
     absolute_path = os.path.realpath(os.path.join(settings.MEDIA_ROOT, normalized_path))
     media_root = os.path.realpath(settings.MEDIA_ROOT)
-    if not absolute_path.startswith(media_root):
+    try:
+        within_media_root = os.path.commonpath(
+            [absolute_path, media_root]
+        ) == media_root
+    except ValueError:
+        within_media_root = False
+    if not within_media_root:
         raise Http404('文件不存在')
     if not os.path.exists(absolute_path):
         raise Http404('文件不存在')
@@ -113,8 +152,7 @@ class ProjectListView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         # 获取查询参数
-        page = int(request.GET.get('page', 1))
-        limit = int(request.GET.get('limit', 20))
+        page, limit = get_pagination_params(request)
         status = request.GET.get('status', '')
         category_id = request.GET.get('category_id', '')
         keywords = request.GET.get('keywords', '')
@@ -162,6 +200,14 @@ class ProjectListView(LoginRequiredMixin, View):
 
             queryset = queryset.filter(permission_q).distinct()
 
+        queryset = queryset.annotate(
+            task_total=Count('tasks', distinct=True),
+            task_completed=Count(
+                'tasks', filter=Q(tasks__status=3), distinct=True),
+            task_in_progress=Count(
+                'tasks', filter=Q(tasks__status=2), distinct=True),
+        )
+
         # 分页
         total = queryset.count()
         start = (page - 1) * limit
@@ -171,31 +217,13 @@ class ProjectListView(LoginRequiredMixin, View):
             'manager',
             'creator',
             'department',
-            'contract')[
+            'contract',
+            'customer')[
             start:end]
 
         # 构建返回数据
         data_list = []
         for project in projects:
-            # 计算任务统计
-            task_stats = project.tasks.aggregate(
-                total=Count('id'),
-                completed=Count('id', filter=Q(status=3)),
-                in_progress=Count('id', filter=Q(status=2))
-            )
-
-            # 获取客户信息
-            customer_name = ''
-            if project.customer_id and project.customer_id > 0:
-                try:
-                    from apps.customer.models import Customer
-                    customer = Customer.objects.filter(
-                        id=project.customer_id, delete_time=0).first()
-                    if customer:
-                        customer_name = customer.name
-                except Exception:
-                    pass
-
             # 开始日期和结束日期优先使用合同中的日期
             start_date = project.contract.sign_date if project.contract else project.start_date
             end_date = project.contract.end_date if project.contract else project.end_date
@@ -217,16 +245,16 @@ class ProjectListView(LoginRequiredMixin, View):
                 'manager_name': manager_name,
                 'creator_name': creator_name,
                 'department_name': project.department.name if project.department else '',
-                'customer_name': customer_name,
+                'customer_name': project.customer.name if project.customer else '',
                 'start_date': start_date.strftime('%Y-%m-%d') if start_date else '',
                 'end_date': end_date.strftime('%Y-%m-%d') if end_date else '',
                 'budget': str(project.budget),
                 'actual_cost': str(project.actual_cost),
                 'is_overdue': project.is_overdue,
                 'days_remaining': project.days_remaining,
-                'task_total': task_stats['total'] or 0,
-                'task_completed': task_stats['completed'] or 0,
-                'task_in_progress': task_stats['in_progress'] or 0,
+                'task_total': project.task_total,
+                'task_completed': project.task_completed,
+                'task_in_progress': project.task_in_progress,
                 'create_time': project.create_time.strftime('%Y-%m-%d %H:%M') if project.create_time else ''
             })
 
@@ -576,11 +604,17 @@ class ProjectAddView(LoginRequiredMixin, View):
         # 获取客户ID参数
         customer_id = request.GET.get('customer_id')
         customer = None
+        contracts = []
         if customer_id:
             try:
-                from apps.customer.models import Customer
-                customer = Customer.objects.get(id=customer_id)
-            except Customer.DoesNotExist:
+                from apps.customer.models import Customer, CustomerContract
+                customer_context = get_business_context(request.user, 'customer', customer_id)
+                customer = Customer.objects.get(id=customer_context['customer']['id'])
+                contracts = CustomerContract.objects.filter(
+                    customer=customer,
+                    delete_time=0,
+                ).order_by('-sign_date', '-id')
+            except (Customer.DoesNotExist, BusinessContextError):
                 pass
 
         return render(request, 'project/project_form.html', {
@@ -588,9 +622,11 @@ class ProjectAddView(LoginRequiredMixin, View):
             'users': users,
             'is_edit': False,
             'generated_code': new_code,
-            'customer': customer
+            'customer': customer,
+            'contracts': contracts,
         })
 
+    @transaction.atomic
     def post(self, request):
         try:
             # 获取表单数据
@@ -615,6 +651,16 @@ class ProjectAddView(LoginRequiredMixin, View):
                 return JsonResponse({'code': 1, 'msg': '项目必须关联客户'}, json_dumps_params={
                                     'ensure_ascii': False})
 
+            try:
+                customer_id, contract_id = _resolve_project_business_links(
+                    request.user,
+                    customer_id,
+                    request.POST.get('contract_id'),
+                )
+            except BusinessContextError as exc:
+                return JsonResponse({'code': 1, 'msg': str(exc)}, json_dumps_params={
+                                    'ensure_ascii': False})
+
             # 检查项目编号是否重复
             if Project.objects.filter(code=code).exists():
                 return JsonResponse({'code': 1, 'msg': '项目编号已存在'}, json_dumps_params={
@@ -629,9 +675,6 @@ class ProjectAddView(LoginRequiredMixin, View):
                         id=request.user.did)
                 except Department.DoesNotExist:
                     pass
-
-            # 获取客户ID参数
-            customer_id = request.POST.get('customer_id')
 
             # 创建项目
             # 如果未选择项目经理，默认设置为当前用户
@@ -650,13 +693,15 @@ class ProjectAddView(LoginRequiredMixin, View):
                 priority=priority,
                 creator=request.user,
                 department=user_department,
-                customer_id=customer_id if customer_id else 0
+                customer_id=customer_id,
+                contract_id=contract_id,
             )
 
-            # 添加项目成员
-            member_ids = request.POST.getlist('member_ids')
-            if member_ids:
-                project.members.set(member_ids)
+            # 添加项目成员；选择器使用逗号分隔的 participant_ids，兼容旧复选框参数。
+            participant_ids = request.POST.get('participant_ids')
+            member_ids = participant_ids.split(',') if participant_ids is not None else request.POST.getlist('member_ids')
+            member_ids = [member_id.strip() for member_id in member_ids if member_id.strip()]
+            project.members.set(member_ids)
 
             # 创建项目主任务
             main_task = Task.objects.create(
@@ -672,8 +717,7 @@ class ProjectAddView(LoginRequiredMixin, View):
             )
 
             # 如果有项目成员，将他们添加为主任务的参与者
-            if member_ids:
-                main_task.participants.set(member_ids)
+            main_task.participants.set(member_ids)
 
             selected_targets = _get_selected_auto_create_targets(
                 request,
@@ -698,6 +742,7 @@ class ProjectAddView(LoginRequiredMixin, View):
             return JsonResponse({'code': 0, 'msg': '项目创建成功', 'data': {
                                 'id': project.id, 'main_task_id': main_task.id}}, json_dumps_params={'ensure_ascii': False})
         except Exception as e:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': f'创建失败: {str(e)}'}, json_dumps_params={
                                 'ensure_ascii': False})
 
@@ -738,7 +783,9 @@ class ProjectAddView(LoginRequiredMixin, View):
             else:
                 try:
                     from apps.customer.models import CustomerOrder
-                    CustomerOrder.objects.create(
+                    from apps.finance.services import FinanceLinkageService
+
+                    order = CustomerOrder.objects.create(
                         customer_id=project.customer_id,
                         order_number=f"PO-{project.code}-{int(time.time())}",
                         product_name=project.name,
@@ -749,6 +796,7 @@ class ProjectAddView(LoginRequiredMixin, View):
                         create_user_id=user.id,
                         auto_generated=True,
                     )
+                    FinanceLinkageService.ensure_customer_order_account(order)
                 except Exception as e:
                     logger.error(f"创建客户订单记录失败: {e}")
 
@@ -770,8 +818,7 @@ class ProjectDocumentListView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         # 获取查询参数
-        page = int(request.GET.get('page', 1))
-        limit = int(request.GET.get('limit', 20))
+        page, limit = get_pagination_params(request)
         project_id = request.GET.get('project_id', '')
         keywords = request.GET.get('keywords', '')
 
@@ -847,13 +894,19 @@ class ProjectEditView(LoginRequiredMixin, View):
         categories = ProjectCategory.objects.filter(is_active=True)
         users = Admin.objects.filter(status=1)
 
-        # 获取项目关联的客户信息
+        # 获取项目关联的客户和可选合同信息
         customer = None
+        contracts = []
         if project.customer_id and project.customer_id > 0:
             try:
-                from apps.customer.models import Customer
+                from apps.customer.models import Customer, CustomerContract
                 customer = Customer.objects.filter(
                     id=project.customer_id, delete_time=0).first()
+                if customer:
+                    contracts = CustomerContract.objects.filter(
+                        customer=customer,
+                        delete_time=0,
+                    ).order_by('-sign_date', '-id')
             except Exception as e:
                 pass
 
@@ -862,9 +915,11 @@ class ProjectEditView(LoginRequiredMixin, View):
             'categories': categories,
             'users': users,
             'is_edit': True,
-            'customer': customer
+            'customer': customer,
+            'contracts': contracts,
         })
 
+    @transaction.atomic
     def post(self, request, project_id):
         project = get_object_or_404(
             Project, id=project_id, delete_time__isnull=True)
@@ -876,16 +931,17 @@ class ProjectEditView(LoginRequiredMixin, View):
 
         try:
             # 获取表单数据
-            name = request.POST.get('name')
-            code = request.POST.get('code')
-            description = request.POST.get('description', '')
-            category_id = request.POST.get('category_id')
-            manager_id = request.POST.get('manager_id')
-            customer_id = request.POST.get('customer_id', '')
-            start_date = request.POST.get('start_date')
-            end_date = request.POST.get('end_date')
-            budget = request.POST.get('budget', 0)
-            priority = request.POST.get('priority', 2)
+            name = request.POST.get('name', project.name)
+            code = request.POST.get('code', project.code)
+            description = request.POST.get('description', project.description)
+            category_id = request.POST.get('category_id', project.category_id)
+            manager_id = request.POST.get('manager_id', project.manager_id)
+            customer_id = request.POST.get('customer_id', project.customer_id)
+            contract_id = request.POST.get('contract_id', project.contract_id)
+            start_date = request.POST.get('start_date', project.start_date)
+            end_date = request.POST.get('end_date', project.end_date)
+            budget = request.POST.get('budget', project.budget)
+            priority = request.POST.get('priority', project.priority)
             status = request.POST.get('status', project.status)
             progress = request.POST.get('progress', project.progress)
             actual_cost = request.POST.get('actual_cost', project.actual_cost)
@@ -893,6 +949,19 @@ class ProjectEditView(LoginRequiredMixin, View):
             # 验证必填字段
             if not all([name, code, start_date, end_date]):
                 return JsonResponse({'code': 1, 'msg': '请填写所有必填字段'}, json_dumps_params={
+                                    'ensure_ascii': False})
+
+            if not customer_id or customer_id == '0':
+                return JsonResponse({'code': 1, 'msg': '项目必须关联客户'}, json_dumps_params={
+                                    'ensure_ascii': False})
+            try:
+                customer_id, normalized_contract_id = _resolve_project_business_links(
+                    request.user,
+                    customer_id,
+                    contract_id,
+                )
+            except BusinessContextError as exc:
+                return JsonResponse({'code': 1, 'msg': str(exc)}, json_dumps_params={
                                     'ensure_ascii': False})
 
             # 检查项目编号是否重复（排除当前项目）
@@ -907,7 +976,8 @@ class ProjectEditView(LoginRequiredMixin, View):
             project.description = description
             project.category_id = category_id if category_id else None
             project.manager_id = manager_id if manager_id else None
-            project.customer_id = customer_id if customer_id else 0
+            project.customer_id = customer_id
+            project.contract_id = normalized_contract_id
             project.start_date = start_date
             project.end_date = end_date
             project.budget = budget
@@ -926,13 +996,14 @@ class ProjectEditView(LoginRequiredMixin, View):
                 # 兼容旧的checkbox方式
                 member_ids = request.POST.getlist('member_ids')
 
-            if member_ids:
+            if 'participant_ids' in request.POST or 'member_ids' in request.POST:
                 project.members.set(member_ids)
 
             return JsonResponse({'code': 0, 'msg': '项目更新成功'},
                                 json_dumps_params={'ensure_ascii': False})
 
         except Exception as e:
+            transaction.set_rollback(True)
             return JsonResponse({'code': 1, 'msg': f'更新失败: {str(e)}'}, json_dumps_params={
                                 'ensure_ascii': False})
 
@@ -1037,8 +1108,7 @@ class ProjectCategoryListView(LoginRequiredMixin, View):
 
     def get_data_list(self, request):
         try:
-            page = int(request.GET.get('page', 1))
-            limit = int(request.GET.get('limit', 20))
+            page, limit = get_pagination_params(request)
             keywords = request.GET.get('keywords', '')
 
             queryset = ProjectCategory.objects.all()
@@ -1324,7 +1394,7 @@ class ProjectDocumentOnlyOfficeEditorView(LoginRequiredMixin, View):
 
         response = render(request, 'disk/onlyoffice_editor.html', {
             'editor_title': document.title,
-            'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+            'onlyoffice_enabled': onlyoffice_service.is_enabled(),
             'onlyoffice_config_url': reverse(
                 'project:project_document_onlyoffice_config', args=[document.id]),
             'onlyoffice_editor_id': f'project-onlyoffice-editor-{document.id}',
@@ -1342,7 +1412,7 @@ class ProjectDocumentOnlyOfficeConfigView(LoginRequiredMixin, View):
             ProjectDocument, id=doc_id, delete_time__isnull=True)
         if not _project_user_can_access_document(request.user, document):
             return JsonResponse({'detail': 'forbidden'}, status=403)
-        if not settings.ONLYOFFICE_ENABLED:
+        if not onlyoffice_service.is_enabled():
             return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
         file_ext = _get_project_file_extension(document.file_path)
@@ -1397,7 +1467,7 @@ class ProjectDocumentTempOnlyOfficeEditorView(LoginRequiredMixin, View):
         config_url += f'?path={relative_path}&title={title}'
         response = render(request, 'disk/onlyoffice_editor.html', {
             'editor_title': title,
-            'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+            'onlyoffice_enabled': onlyoffice_service.is_enabled(),
             'onlyoffice_config_url': config_url,
             'onlyoffice_editor_id': 'project-onlyoffice-temp-editor',
             'onlyoffice_api_script_url': onlyoffice_service.get_editor_api_script_url(request),
@@ -1414,7 +1484,7 @@ class ProjectDocumentTempOnlyOfficeConfigView(LoginRequiredMixin, View):
         title = (request.GET.get('title') or os.path.basename(relative_path or '')).strip()
         if not relative_path or not _project_uploaded_file_allowed(request, relative_path):
             return JsonResponse({'detail': 'forbidden'}, status=403)
-        if not settings.ONLYOFFICE_ENABLED:
+        if not onlyoffice_service.is_enabled():
             return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
         file_ext = _get_project_file_extension(relative_path)

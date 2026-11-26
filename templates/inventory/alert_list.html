@@ -23,6 +23,7 @@
         <div class="layui-card">
             <div class="layui-card-header layui-elem-quote">
                 库存预警列表
+                <button class="layui-btn layui-btn-sm layui-btn-primary" id="refreshExpiryBtn" style="float:right; margin-left:8px;">刷新效期预警</button>
             </div>
             <div class="layui-card-body">
                 <div class="layui-form layui-inline">
@@ -53,7 +54,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -63,13 +65,15 @@
             
             table.render({
                 elem: '#alertTable',
-                url: '/api/inventory/alert/',
+                url: '/inventory/api/alert/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
                     {field: 'item_code', title: '物料编码', width: 120},
                     {field: 'item_name', title: '物料名称', width: 150},
                     {field: 'warehouse_name', title: '仓库', width: 120},
+                    {field: 'batch_number', title: '批次', width: 120},
+                    {field: 'expiry_date', title: '到期日', width: 110},
                     {field: 'alert_type_display', title: '预警类型', width: 110},
                     {field: 'current_quantity', title: '当前数量', width: 90},
                     {field: 'threshold_value', title: '阈值', width: 90},
@@ -105,6 +109,15 @@
                     }
                 });
             });
+
+            $('#refreshExpiryBtn').click(function(){
+                layer.prompt({title: '扫描未来多少天内到期的批次', value: 30}, function(value, index){
+                    $.ajax({url: '/inventory/api/alert/refresh-expiring/', type: 'POST', contentType: 'application/json', data: JSON.stringify({days: value}), success: function(res){
+                        layer.msg(res.msg);
+                        if(res.code === 0){ table.reload('alertTable'); layer.close(index); }
+                    }});
+                });
+            });
             
             table.on('tool(alertTable)', function(obj){
                 if(obj.event === 'view'){
@@ -123,9 +136,10 @@
                 } else if(obj.event === 'handle'){
                     layer.prompt({title: '请输入处理备注'}, function(value, index){
                         $.ajax({
-                            url: '/api/inventory/alert/' + obj.data.id + '/handle/',
+                            url: '/inventory/api/alert/' + obj.data.id + '/handle/',
                             type: 'POST',
-                            data: {remark: value},
+                            contentType: 'application/json',
+                            data: JSON.stringify({remark: value}),
                             success: function(res){
                                 if(res.code === 0){
                                     layer.msg('处理成功');

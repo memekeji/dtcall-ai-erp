@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="{% static 'css/workflow-designer.css' %}">
 <style>
     .designer-header {
-        background: linear-gradient(135deg, #1677ff 0%, #06b6d4 100%);
+        background: linear-gradient(135deg, #0b3d66 0%, #075a6b 100%);
         padding: 16px 24px;
         display: flex;
         justify-content: space-between;
@@ -69,12 +69,12 @@
     }
     
     .action-buttons .btn-publish {
-        background: #52c41a;
+        background: #176b4d;
         color: #fff;
     }
     
     .action-buttons .btn-publish:hover {
-        background: #73d13d;
+        background: #12563e;
     }
     
     .action-buttons .btn-preview {
@@ -133,17 +133,14 @@
     <div class="workflow-info">
         <h2 class="workflow-title">{{ workflow.name }}</h2>
         <span class="workflow-status {{ workflow.status }}">{{ workflow.get_status_display }}</span>
-        <span class="version-indicator">v2.0</span>
     </div>
     <div class="action-buttons">
         <button class="layui-btn btn-save" id="save-btn">
             <i class="layui-icon layui-icon-save"></i> 保存
         </button>
-        {% if workflow.status == 'draft' %}
         <button class="layui-btn btn-publish" id="publish-btn">
             <i class="layui-icon layui-icon-release"></i> 发布
         </button>
-        {% endif %}
         <button class="layui-btn btn-preview" id="preview-btn">
             <i class="layui-icon layui-icon-eye"></i> 预览
         </button>
@@ -225,7 +222,7 @@
         function loadWorkflowData(id, designer) {
             showLoading(true);
             
-            fetch(`/ai/workflow/detail/${id}/`, {
+            return fetch(`/ai/workflow/detail/${id}/`, {
                 method: 'GET',
                 headers: {
                     'Content-Type': 'application/json'
@@ -248,6 +245,7 @@
                     if (workflowData.nodes.length > 0 || workflowData.connections.length > 0) {
                         designer._importWorkflow(workflowData);
                     }
+                    designer.state.modified = false;
                 } else {
                     layer.msg('加载失败: ' + (data.message || '未知错误'), { icon: 2 });
                 }
@@ -265,7 +263,7 @@
             
             showLoading(true);
             
-            fetch(`/ai/workflow/update/${id}/`, {
+            return fetch(`/ai/workflow/update/${id}/`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -281,13 +279,17 @@
             .then(data => {
                 if (data.status === 'success') {
                     layer.msg('保存成功', { icon: 1, time: 2000 });
+                    document.querySelector('.workflow-status').textContent = '草稿';
+                    return loadWorkflowData(id, designer).then(() => true);
                 } else {
                     layer.msg('保存失败: ' + (data.message || '未知错误'), { icon: 2 });
+                    return false;
                 }
             })
             .catch(error => {
                 console.error('保存工作流失败:', error);
                 layer.msg('保存失败', { icon: 2 });
+                return false;
             })
             .finally(() => {
                 showLoading(false);
@@ -303,11 +305,14 @@
                 
                 showLoading(true);
                 
-                fetch(`/ai/workflow/${id}/publish/`, {
+                saveWorkflow(id, designer).then(saved => {
+                    if (!saved) throw new Error('当前设计保存失败，未发布');
+                    return fetch(`/ai/workflow/${id}/publish/`, {
                     method: 'POST',
                     headers: {
                         'X-CSRFToken': getCsrfToken()
                     }
+                    });
                 })
                 .then(response => response.json())
                 .then(data => {
@@ -334,6 +339,7 @@
             
             const previewWindow = window.open('', '_blank', 'width=800,height=600');
             
+            if (!previewWindow) return;
             previewWindow.document.write(`
                 <!DOCTYPE html>
                 <html>
@@ -346,11 +352,12 @@
                 </head>
                 <body>
                     <h2>工作流预览</h2>
-                    <pre>${JSON.stringify(workflowData, null, 2)}</pre>
+                    <pre></pre>
                 </body>
                 </html>
             `);
             previewWindow.document.close();
+            previewWindow.document.querySelector('pre').textContent = JSON.stringify(workflowData, null, 2);
         }
         
         function showShortcuts() {

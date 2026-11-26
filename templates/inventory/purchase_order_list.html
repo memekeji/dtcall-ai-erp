@@ -47,7 +47,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -57,7 +58,7 @@
             
             table.render({
                 elem: '#purchaseTable',
-                url: '/api/inventory/purchase/',
+                url: '/inventory/api/purchase/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -78,10 +79,9 @@
                     {field: 'create_time', title: '创建时间', width: 160},
                     {title: '操作', width: 180, templet: function(d){
                         var html = '<button class="layui-btn layui-btn-xs" lay-event="view">查看</button>';
-                        if(d.status == 1){
-                            html += '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="check">审核</button>';
+                        if(d.status == 1 || d.status == 2 || d.status == 3){
+                            html += '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="check">生成收货入库单</button>';
                         }
-                        html += '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="cancel">取消</button>';
                         return html;
                     }}
                 ]]
@@ -115,11 +115,23 @@
                 if(obj.event === 'view'){
                     openForm(obj.data.id);
                 } else if(obj.event === 'check'){
-                    layer.confirm('确定要审核该采购订单吗？', function(index){
-                        layer.msg('审核功能开发中');
+                    $.get('/inventory/api/purchase/' + obj.data.id + '/', function(res){
+                        if(res.code !== 0){ layer.msg(res.msg); return; }
+                        var fields = '';
+                        res.data.items.forEach(function(item){
+                            var remaining = item.quantity - item.received_quantity;
+                            if(remaining > 0){
+                                fields += '<div class="layui-form-item"><label class="layui-form-label">' + item.item_name + '</label><div class="layui-input-inline"><input type="number" class="layui-input receipt-quantity" min="0" max="' + remaining + '" step="0.0001" value="' + remaining + '" data-id="' + item.id + '"></div><div class="layui-form-mid">剩余 ' + remaining + '</div></div>';
+                            }
+                        });
+                        if(!fields){ layer.msg('该订单已全部收货'); return; }
+                        layer.open({type: 1, title: '选择本次收货数量', area: ['620px', 'auto'], content: '<div class="layui-form" style="padding:20px">' + fields + '</div>', btn: ['生成入库单', '取消'], yes: function(index){
+                            var items = [];
+                            $('.receipt-quantity').each(function(){ if(parseFloat(this.value) > 0){ items.push({purchase_order_item_id: $(this).data('id'), quantity: this.value}); } });
+                            if(!items.length){ layer.msg('请填写本次收货数量'); return; }
+                            $.ajax({url: '/inventory/api/purchase/' + obj.data.id + '/check/', type: 'POST', contentType: 'application/json', data: JSON.stringify({items: items}), success: function(result){ layer.msg(result.msg); if(result.code === 0){ layer.close(index); table.reload('purchaseTable'); } }});
+                        }});
                     });
-                } else if(obj.event === 'cancel'){
-                    layer.msg('取消功能开发中');
                 }
             });
         });

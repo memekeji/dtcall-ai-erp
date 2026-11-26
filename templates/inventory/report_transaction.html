@@ -13,7 +13,7 @@
             <div class="layui-card-header layui-elem-quote">
                 库存变动明细报表
                 <button class="layui-btn layui-btn-sm" id="exportBtn" style="float: right;">
-                    <i class="layui-icon">&#xe67c;</i> 导出报表
+                    <i class="layui-icon">&#xe67c;</i> 导出当前页
                 </button>
             </div>
             <div class="layui-card-body">
@@ -60,7 +60,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -74,7 +75,7 @@
             
             table.render({
                 elem: '#transactionTable',
-                url: '/api/inventory/report/transaction/',
+                url: '/inventory/api/report/transaction/',
                 page: true,
                 where: {
                     start_date: $('#startDate').val(),
@@ -111,7 +112,7 @@
             
             function loadSummary(){
                 $.ajax({
-                    url: '/api/inventory/report/transaction/',
+                    url: '/inventory/api/report/transaction/',
                     type: 'GET',
                     data: {
                         start_date: $('#startDate').val(),
@@ -132,7 +133,14 @@
             loadSummary();
             
             $('#exportBtn').click(function(){
-                layer.msg('导出功能开发中');
+                var rows = table.cache.transactionTable || [];
+                inventoryExportCsv('库存变动明细.csv',
+                    ['变动类型', '单据编号', '物料编码', '物料名称', '仓库', '变动数量', '变动前', '变动后', '操作人', '操作时间'],
+                    rows.map(function(item){
+                        return [item.transaction_type_display, item.transaction_code, item.item_code,
+                            item.item_name, item.warehouse_name, item.quantity, item.before_quantity,
+                            item.after_quantity, item.operator_name, item.create_time];
+                    }));
             });
         });
     </script>

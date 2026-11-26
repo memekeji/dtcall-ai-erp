@@ -20,12 +20,44 @@ from apps.user.forms import EmployeeForm
 from apps.user.forms.employee_forms import (
     RewardPunishmentForm, EmployeeCareForm, EmployeeContractForm
 )
+from apps.user.utils.date_utils import (
+    date_to_legacy_date, format_legacy_date, format_legacy_datetime,
+)
 
 # 导入user应用中的统一数据模型
 from apps.user.models import (
     EmployeeFile, EmployeeTransfer, EmployeeDimission,
     RewardPunishment, EmployeeCare, EmployeeContract
 )
+
+
+def normalize_employee_entry_time(data):
+    """Normalize browser date strings before any legacy integer field is bound."""
+    if data is None:
+        return data
+
+    value = str(data.get('entry_time') or '').strip()
+    if not value or value.isdigit():
+        return data
+
+    for date_format in ('%Y-%m-%d', '%Y/%m/%d'):
+        try:
+            normalized = data.copy()
+            normalized['entry_time'] = str(date_to_legacy_date(datetime.strptime(value, date_format).date()))
+            return normalized
+        except ValueError:
+            continue
+    return data
+
+
+class EmployeeFormDataMixin:
+    """Apply legacy-date normalization on every employee create/update request."""
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        if self.request.method in ('POST', 'PUT'):
+            kwargs['data'] = normalize_employee_entry_time(kwargs.get('data'))
+        return kwargs
 
 
 class EmployeeListView(CustomLoginRequiredMixin, ListView):
@@ -112,9 +144,22 @@ class EmployeeDetailView(CustomLoginRequiredMixin, DetailView):
     template_name = 'user/detail.html'
     context_object_name = 'employee'
 
+    def get_queryset(self):
+        return super().get_queryset().prefetch_related('secondary_departments')
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         employee = self.object
+
+        context['primary_department'] = Department.objects.filter(
+            id=employee.did).first() if employee.did else None
+        context['manager'] = Admin.objects.filter(
+            id=employee.pid).first() if employee.pid else None
+        context['secondary_departments'] = employee.secondary_departments.all()
+        context['entry_time_display'] = format_legacy_date(employee.entry_time) or '-'
+        context['last_login_time_display'] = (
+            format_legacy_datetime(employee.last_login_time) or '从未登录'
+        )
 
         # 获取员工档案信息
         try:
@@ -151,7 +196,7 @@ class EmployeeDetailView(CustomLoginRequiredMixin, DetailView):
         return context
 
 
-class EmployeeCreateView(CustomLoginRequiredMixin, CreateView):
+class EmployeeCreateView(EmployeeFormDataMixin, CustomLoginRequiredMixin, CreateView):
     """员工创建视图 - 整合AdminCreateView功能"""
     model = Admin
     form_class = EmployeeForm
@@ -175,7 +220,7 @@ class EmployeeCreateView(CustomLoginRequiredMixin, CreateView):
         })
 
 
-class EmployeeUpdateView(CustomLoginRequiredMixin, UpdateView):
+class EmployeeUpdateView(EmployeeFormDataMixin, CustomLoginRequiredMixin, UpdateView):
     """员工更新视图 - 整合AdminUpdateView功能"""
     model = Admin
     form_class = EmployeeForm
@@ -368,17 +413,20 @@ class EmployeeListAPIView(CustomLoginRequiredMixin, View):
                 'position_name': emp.position_name or '',
                 'type': emp.type or '普通员工',
                 'status': emp.status,
-                'entry_time': datetime.fromtimestamp(emp.entry_time).strftime('%Y-%m-%d') if emp.entry_time and emp.entry_time > 0 else '',
-                'create_time': datetime.fromtimestamp(emp.create_time).strftime('%Y-%m-%d %H:%M:%S') if emp.create_time and emp.create_time > 0 else '',
-                'last_login_time': datetime.fromtimestamp(emp.last_login_time).strftime('%Y-%m-%d %H:%M:%S') if emp.last_login_time and emp.last_login_time > 0 else ''
+                'entry_time': format_legacy_date(emp.entry_time),
+                'create_time': format_legacy_datetime(emp.create_time),
+                'last_login_time': format_legacy_datetime(emp.last_login_time),
             })
 
-        return JsonResponse({
+        response = JsonResponse({
             'code': 0,
             'msg': 'success',
             'count': total,
             'data': data
         })
+        response['Cache-Control'] = 'no-store, max-age=0'
+        response['Pragma'] = 'no-cache'
+        return response
 
 
 # 专项管理功能视图
@@ -784,9 +832,21 @@ class EmployeeCenterView(CustomLoginRequiredMixin, DetailView):
         # 获取当前登录用户
         return self.request.user
 
+    def get_queryset(self):
+        return super().get_queryset().prefetch_related('secondary_departments')
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         employee = self.object
+
+        context['primary_department'] = Department.objects.filter(
+            id=employee.did).first() if employee.did else None
+        context['manager'] = Admin.objects.filter(
+            id=employee.pid).first() if employee.pid else None
+        context['entry_time_display'] = format_legacy_date(employee.entry_time) or '-'
+        context['last_login_time_display'] = (
+            format_legacy_datetime(employee.last_login_time) or '从未登录'
+        )
 
         # 获取员工档案信息
         try:

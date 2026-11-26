@@ -65,7 +65,7 @@
 
             // 监听提交
             form.on('submit(submitForm)', function (data) {
-                var url = '{% if category %}/adm/project/category/edit/{{ category.id }}/{% else %}/adm/project/category/add/{% endif %}';
+                var url = '{% if category %}{% url "project:project_category_edit" category_id=category.id %}{% else %}{% url "project:project_category_add" %}{% endif %}';
                 
                 // 添加CSRF token
                 var formData = data.field;

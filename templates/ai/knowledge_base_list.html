@@ -1,156 +1,27 @@
 {% extends 'home/iframe_base.html' %}
-{% load static %}
 
-{% block title %}AI知识库列表{% endblock %}
+{% block title %}RAG知识库{% endblock %}
 
 {% block content %}
-<div class="layui-fluid">
-    <div class="layui-row layui-col-space15">
-        <div class="layui-col-md12">
-            <div class="layui-card">
-                <div class="layui-card-header">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <h3><i class="layui-icon layui-icon-book"></i> AI知识库列表</h3>
-                        <a href="{% url 'ai:knowledge_base_create' %}" class="layui-btn layui-btn-normal">
-                            <i class="layui-icon layui-icon-add-circle"></i> 新建知识库
-                        </a>
-                    </div>
-                </div>
-                <div class="layui-card-body">
-                    <table class="layui-table" lay-filter="knowledgeBaseTable" lay-data="{
-                        url: '{% url 'ai:knowledge_base_list' %}',
-                        page: true,
-                        id: 'knowledgeBaseTable',
-                        parseData: function(res) {
-                            return {
-                                code: 0,
-                                msg: '',
-                                count: res.count,
-                                data: res.data
-                            };
-                        },
-                        cols: [[
-                            {field: 'name', width: 200, title: '知识库名称'},
-                            {field: 'description', width: 300, title: '描述'},
-                            {field: 'status', width: 100, title: '状态', templet: '#statusTpl'},
-                            {field: 'creator__name', width: 100, title: '创建人'},
-                            {field: 'created_at', width: 180, title: '创建时间', templet: '#timeTpl'},
-                            {fixed: 'right', width: 320, title: '操作', toolbar: '#barDemo'}
-                        ]]
-                    }"></table>
-                </div>
+<style>
+    .kb-shell{padding:18px;color:#172033}.kb-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:16px}.kb-head h1{margin:0;font-size:21px;letter-spacing:0}.kb-head p{margin:5px 0 0;color:#667085;font-size:13px}.kb-head .layui-btn{margin:0;border-radius:4px}.kb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.kb-card{border:1px solid #e5e9f0;background:#fff;min-width:0}.kb-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:15px 16px 12px;border-bottom:1px solid #edf0f4}.kb-name{font-size:15px;font-weight:700;color:#172033;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.kb-desc{height:36px;margin-top:6px;color:#667085;font-size:12px;line-height:18px;overflow:hidden}.kb-state{flex:0 0 auto;padding:3px 7px;border:1px solid #cfe6da;color:#16734c;background:#f4fbf7;border-radius:3px;font-size:11px}.kb-state.draft{border-color:#e5d9bd;color:#8c5b00;background:#fffaf0}.kb-state.archived{border-color:#dfe3e8;color:#667085;background:#f7f8fa}.kb-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:12px 16px}.kb-metric{border-right:1px solid #edf0f4;padding:0 10px}.kb-metric:first-child{padding-left:0}.kb-metric:last-child{border-right:0}.kb-metric span{display:block;color:#8a94a6;font-size:11px;white-space:nowrap}.kb-metric strong{display:block;margin-top:4px;font-size:18px;font-variant-numeric:tabular-nums}.kb-metric .failed{color:#c83f49}.kb-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;background:#fafbfc;border-top:1px solid #edf0f4;color:#667085;font-size:11px}.kb-actions{display:flex;gap:4px}.kb-icon{width:29px;height:29px;line-height:27px;text-align:center;border:1px solid transparent;color:#475467;background:transparent;border-radius:4px;cursor:pointer}.kb-icon:hover{border-color:#cad4e3;background:#fff;color:#1769e0}.kb-empty{grid-column:1/-1;padding:64px 20px;border:1px dashed #d7dde7;text-align:center;color:#667085;background:#fff}.kb-pager{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}.kb-pager a,.kb-pager span{height:32px;line-height:30px;padding:0 10px;border:1px solid #e5e9f0;border-radius:4px;color:#475467;background:#fff}@media(max-width:760px){.kb-shell{padding:12px}.kb-grid{grid-template-columns:1fr}.kb-metrics{grid-template-columns:repeat(2,1fr);row-gap:10px}.kb-metric:nth-child(2){border-right:0}.kb-metric:nth-child(3){padding-left:0}}
+</style>
+<main class="kb-shell">
+    <header class="kb-head"><div><h1>RAG知识库</h1><p>管理可检索资料、访问范围与向量索引状态。</p></div><a href="{% url 'ai:knowledge_base_create' %}" class="layui-btn layui-btn-normal"><i class="layui-icon layui-icon-add-1"></i> 新建知识库</a></header>
+    <section class="kb-grid">
+    {% for kb in knowledge_bases %}
+        <article class="kb-card">
+            <div class="kb-card-head"><div style="min-width:0"><div class="kb-name">{{ kb.name }}</div><div class="kb-desc">{{ kb.description|default:'暂无描述' }}</div></div><span class="kb-state {{ kb.status }}">{{ kb.get_status_display }}</span></div>
+            <div class="kb-metrics">
+                <div class="kb-metric"><span>知识条目</span><strong>{{ kb.items.count }}</strong></div>
+                <div class="kb-metric"><span>可检索分块</span><strong>{{ kb.ready_chunk_count|default:0 }}</strong></div>
+                <div class="kb-metric"><span>索引中</span><strong>{{ kb.indexing_count|default:0 }}</strong></div>
+                <div class="kb-metric"><span>索引失败</span><strong class="{% if kb.failed_count %}failed{% endif %}">{{ kb.failed_count|default:0 }}</strong></div>
             </div>
-        </div>
-    </div>
-</div>
-
-<!-- 状态模板 -->
-<script type="text/html" id="statusTpl">
-    {% verbatim %}
-    {{#  if(d.status === 'published') {
-        return '<span class="layui-badge layui-bg-green">已发布</span>';
-    } else if(d.status === 'draft') {
-        return '<span class="layui-badge">草稿</span>';
-    } else {
-        return '<span class="layui-badge layui-bg-gray">已归档</span>';
-    } }}
-    {% endverbatim %}
-</script>
-
-<!-- 时间模板 -->
-<script type="text/html" id="timeTpl">
-    {% verbatim %}
-    {{#  var date = new Date(d.created_at);
-        var year = date.getFullYear();
-        var month = (date.getMonth() + 1).toString().padStart(2, '0');
-        var day = date.getDate().toString().padStart(2, '0');
-        var hour = date.getHours().toString().padStart(2, '0');
-        var minute = date.getMinutes().toString().padStart(2, '0');
-        var second = date.getSeconds().toString().padStart(2, '0');
-        return year + '-' + month + '-' + day + ' ' + hour + ':' + minute + ':' + second; }}
-    {% endverbatim %}
-</script>
-
-<!-- 操作栏模板 -->
-<script type="text/html" id="barDemo">
-    <a class="layui-btn layui-btn-xs" lay-event="edit">编辑</a>
-    <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="detail">详情</a>
-    <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="add_item">增加知识条目</a>
-    <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
-</script>
-{% endblock %}
-
-{% block script %}
-<script>
-    // 确保Layui和所需模块已加载
-    layui.use(['table', 'layer', 'laydate'], function() {
-        var table = layui.table;
-        var layer = layui.layer;
-        
-        // 监听工具条事件
-        table.on('tool(knowledgeBaseTable)', function(obj) {
-            var data = obj.data;
-            if(obj.event === 'edit'){
-                // 从右侧弹出编辑页面
-                window.layer.open({
-                    type: 2,
-                    title: '编辑知识库',
-                    shadeClose: false,
-                    shade: 0.3,
-                    maxmin: true,
-                    area: ['80%', '100%'],
-                    offset: 'r',
-                    anim: 2,
-                    content: '{% url 'ai:knowledge_base_update' 0 %}'.replace('0', data.id)
-                });
-            } else if(obj.event === 'detail'){
-                // 从右侧弹出详情页面
-                window.layer.open({
-                    type: 2,
-                    title: '知识库详情',
-                    shadeClose: false,
-                    shade: 0.3,
-                    maxmin: true,
-                    area: ['80%', '100%'],
-                    offset: 'r',
-                    anim: 2,
-                    content: '{% url 'ai:knowledge_base_detail' 0 %}'.replace('0', data.id)
-                });
-            } else if(obj.event === 'add_item'){
-                // 从右侧弹出知识条目创建页面
-                window.layer.open({
-                    type: 2,
-                    title: '增加知识条目',
-                    shadeClose: false,
-                    shade: 0.3,
-                    maxmin: true,
-                    area: ['80%', '100%'],
-                    offset: 'r',
-                    anim: 2,
-                    content: '{% url 'ai:knowledge_item_create' %}?knowledge_base=' + data.id
-                });
-            } else if(obj.event === 'delete'){
-                layer.confirm('确定要删除这个知识库吗？', function(index) {
-                    layer.close(index);
-                    $.ajax({
-                        url: '{% url 'ai:knowledge_base_delete' 0 %}'.replace('0', data.id),
-                        type: 'POST',
-                        data: {csrfmiddlewaretoken: '{{ csrf_token }}'},
-                        success: function(res){
-                            if(res.status === 'success'){
-                                layer.msg('删除成功', {icon: 1});
-                                obj.del();
-                            } else {
-                                layer.msg(res.message || '删除失败', {icon: 2});
-                            }
-                        },
-                        error: function(){
-                            layer.msg('删除失败', {icon: 2});
-                        }
-                    });
-                });
-            }
-        });
-    });
-</script>
+            <div class="kb-meta"><span>{{ kb.get_visibility_display }} · {{ kb.creator.name|default:kb.creator.username }}</span><div class="kb-actions"><a class="kb-icon" href="{% url 'ai:knowledge_base_detail' kb.id %}" title="查看详情"><i class="layui-icon layui-icon-form"></i></a><a class="kb-icon" href="{% url 'ai:knowledge_base_update' kb.id %}" title="编辑知识库"><i class="layui-icon layui-icon-edit"></i></a><a class="kb-icon" href="{% url 'ai:knowledge_item_create' %}?knowledge_base={{ kb.id }}" title="添加资料"><i class="layui-icon layui-icon-upload-drag"></i></a></div></div>
+        </article>
+    {% empty %}<div class="kb-empty"><i class="layui-icon layui-icon-file-b" style="font-size:30px;display:block;margin-bottom:8px"></i>尚未创建可访问的知识库</div>{% endfor %}
+    </section>
+    {% if is_paginated %}<nav class="kb-pager">{% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}">上一页</a>{% endif %}<span>{{ page_obj.number }} / {{ paginator.num_pages }}</span>{% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}">下一页</a>{% endif %}</nav>{% endif %}
+</main>
 {% endblock %}

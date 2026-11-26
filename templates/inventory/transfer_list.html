@@ -45,7 +45,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
@@ -55,7 +56,7 @@
             
             table.render({
                 elem: '#transferTable',
-                url: '/api/inventory/transfer/',
+                url: '/inventory/api/transfer/',
                 page: true,
                 cols: [[
                     {field: 'id', title: 'ID', width: 80, sort: true},
@@ -73,6 +74,9 @@
                         var html = '<button class="layui-btn layui-btn-xs" lay-event="view">查看</button>';
                         if(d.status == 1){
                             html += '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="check">审核</button>';
+                        }
+                        if(d.status == 2){
+                            html += '<button class="layui-btn layui-btn-xs layui-btn-normal" lay-event="execute">执行</button>';
                         }
                         html += '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="cancel">取消</button>';
                         return html;
@@ -109,10 +113,38 @@
                     openForm(obj.data.id);
                 } else if(obj.event === 'check'){
                     layer.confirm('确定要审核该调拨单吗？', function(index){
-                        layer.msg('审核功能开发中');
+                        $.post('/inventory/api/transfer/' + obj.data.id + '/check/', function(res){
+                            if(res.code === 0){
+                                layer.msg(res.msg);
+                                table.reload('transferTable');
+                            } else {
+                                layer.msg(res.msg || '审核失败');
+                            }
+                        });
+                        layer.close(index);
+                    });
+                } else if(obj.event === 'execute'){
+                    layer.confirm('执行后将同步扣减调出仓并增加调入仓库存，是否继续？', function(index){
+                        $.post('/inventory/api/transfer/' + obj.data.id + '/execute/', function(res){
+                            if(res.code === 0){
+                                layer.msg(res.msg);
+                                table.reload('transferTable');
+                            } else {
+                                layer.msg(res.msg || '执行失败');
+                            }
+                        });
+                        layer.close(index);
                     });
                 } else if(obj.event === 'cancel'){
-                    layer.msg('取消功能开发中');
+                    layer.confirm('取消后该调拨单不可继续审核或执行，是否继续？', function(index){
+                        $.post('/inventory/api/transfer/' + obj.data.id + '/cancel/', function(res){
+                            layer.msg(res.msg);
+                            if(res.code === 0){
+                                table.reload('transferTable');
+                            }
+                        });
+                        layer.close(index);
+                    });
                 }
             });
         });

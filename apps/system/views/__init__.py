@@ -1,14 +1,17 @@
 import json
 import logging
+import os
 from datetime import timedelta
+from pathlib import Path
 
+from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.http import HttpResponse
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.http import JsonResponse
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 from django.contrib.auth.decorators import user_passes_test
 from apps.system.update_permissions import can_manage_update_center
 superuser_required = user_passes_test(lambda u: u.is_superuser)
@@ -22,6 +25,11 @@ from apps.department.models import Department
 from apps.system.forms import SystemConfigForm, SystemModuleForm, SystemBackupForm, SystemTaskForm
 from apps.system.config_service import config_service
 from apps.system.models import StorageConfiguration, ServiceConfiguration, SystemAttachment, SystemBackup, SystemTask, BackupPolicy
+from apps.system.services.module_service import (
+    ModuleStateError,
+    describe_module_state,
+    set_module_active,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -505,11 +513,43 @@ def module_list(request):
     
     modules = modules.order_by('sort_order', 'id')
     
+    module_cards = [
+        {'module': item, 'state': describe_module_state(item)}
+        for item in modules
+    ]
     context = {
         'modules': modules,
+        'module_cards': module_cards,
         'search': search,
     }
     return render(request, 'module/list.html', context)
+
+
+@login_required
+@require_http_methods(['POST'])
+@module_active_required()
+def module_toggle(request, pk):
+    module = get_object_or_404(SystemModule, pk=pk)
+    raw_state = str(request.POST.get('is_active', '')).strip().lower()
+    if raw_state not in {'true', 'false', '1', '0'}:
+        return JsonResponse({'code': 1, 'msg': '模块状态参数无效'}, status=400)
+
+    try:
+        updated = set_module_active(
+            module,
+            raw_state in {'true', '1'},
+            actor=request.user,
+            ip_address=request.META.get('REMOTE_ADDR', ''),
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
+    except ModuleStateError as exc:
+        return JsonResponse({'code': 1, 'msg': str(exc)}, status=409)
+
+    return JsonResponse({
+        'code': 0,
+        'msg': f'{updated.name}已{"启用" if updated.is_active else "禁用"}',
+        'data': {'id': updated.pk, 'is_active': updated.is_active},
+    })
 
 
 @login_required
@@ -523,87 +563,27 @@ def module_form(request, pk=None):
     if request.method == 'POST':
         form = SystemModuleForm(request.POST, instance=module)
         if form.is_valid():
-            module_name = form.cleaned_data['name']
-            module_code = form.cleaned_data['code']
             is_active = form.cleaned_data['is_active']
-            
-            # 保存当前模块
-            current_module = form.save()
-            
-            # 处理关联的中英文版本模块
-            # 1. 获取所有顶层模块（parent为None）
-            all_top_modules = SystemModule.objects.filter(parent__isnull=True)
-            
-            # 2. 定义模块名称映射关系（包含英文代码和中文名称）
-            module_mapping = {
-                # 英文代码映射到相关模块
-                'system': ['system', '系统管理'],
-                'user': ['user', '用户管理'],
-                'basedata': ['basedata', '基础数据'],
-                'customer': ['customer', '客户管理'],
-                'project': ['project', '项目管理'],
-                'production': ['production', '生产管理'],
-                'finance': ['finance', '财务管理'],
-                'contract': ['contract', '合同管理'],
-                'personal': ['personal', '个人办公'],
-                'oa': ['oa', 'oa系统'],
-                'disk': ['disk', '知识网盘'],
-                'ai': ['ai', 'AI智能', 'ai智能服务'],
-                
-                # 中文名称映射到相关模块
-                '系统管理': ['system', '系统管理'],
-                '用户管理': ['user', '用户管理'],
-                '基础数据': ['basedata', '基础数据'],
-                '客户管理': ['customer', '客户管理'],
-                '项目管理': ['project', '项目管理'],
-                '生产管理': ['production', '生产管理'],
-                '财务管理': ['finance', '财务管理'],
-                '合同管理': ['contract', '合同管理'],
-                '个人办公': ['personal', '个人办公'],
-                'oa系统': ['oa', 'oa系统'],
-                '知识网盘': ['disk', '知识网盘'],
-                'AI智能': ['ai', 'AI智能'],
-                'ai智能服务': ['ai', 'ai智能服务'],
-            }
-            
-            # 3. 查找所有相关模块
-            related_codes = set()
-            
-            # 从映射中获取相关代码
-            if module_code in module_mapping:
-                related_codes.update(module_mapping[module_code])
-            if module_name in module_mapping:
-                related_codes.update(module_mapping[module_name])
-            
-            # 4. 特殊处理一些常见的模块名称
-            if '个人办公' in module_name or module_code in ['personal', '个人办公']:
-                related_codes.update(['personal', '个人办公'])
-            if '客户管理' in module_name or module_code in ['customer', '客户管理']:
-                related_codes.update(['customer', '客户管理'])
-            if '系统管理' in module_name or module_code in ['system', '系统管理']:
-                related_codes.update(['system', '系统管理'])
-            
-            # 5. 获取所有相关模块
-            related_modules = []
-            for code in related_codes:
-                modules = all_top_modules.filter(code=code)
-                related_modules.extend(modules)
-            
-            # 6. 去重，避免重复处理
-            unique_related_modules = []
-            seen_ids = set()
-            for module in related_modules:
-                if module.id not in seen_ids:
-                    seen_ids.add(module.id)
-                    unique_related_modules.append(module)
-            
-            # 7. 更新所有相关模块的状态
-            if unique_related_modules:
-                for related_module in unique_related_modules:
-                    related_module.is_active = is_active
-                    related_module.save()
+            previous_state = module.is_active if module else None
+            if previous_state is not None and previous_state != is_active:
+                try:
+                    set_module_active(
+                        module,
+                        is_active,
+                        actor=request.user,
+                        ip_address=request.META.get('REMOTE_ADDR', ''),
+                        user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    )
+                except ModuleStateError as exc:
+                    form.add_error('is_active', str(exc))
+                    context = {'form': form, 'module': module}
+                    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                        return HttpResponse(render_to_string(
+                            'module/form.html', context, request=request
+                        ))
+                    return render(request, 'module/form.html', context)
                         
-            # 8. 立即清除菜单缓存，确保模块状态变化立即生效
+            current_module = form.save()
             from apps.user.models.menu import clear_menu_cache_data
             clear_menu_cache_data()
             
@@ -663,7 +643,7 @@ def log_list(request):
     from django.core.paginator import Paginator
     from django.db.models import Q
     from datetime import datetime
-    from apps.user.models import SystemLog, Admin
+    from apps.user.models import SystemLog
     
     # 获取查询参数
     search = request.GET.get('search', '')
@@ -823,6 +803,31 @@ def attachment_list(request):
 
 @login_required
 @module_active_required()
+@require_POST
+def attachment_delete(request, pk):
+    """删除附件记录，并在安全范围内清理对应媒体文件。"""
+    attachment = get_object_or_404(SystemAttachment, pk=pk)
+    if not request.user.is_superuser and attachment.uploader_id != request.user.id:
+        return JsonResponse({'success': False, 'message': '没有权限删除此附件'}, status=403)
+
+    file_path = Path(attachment.file_path)
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    if not file_path.is_absolute():
+        file_path = media_root / file_path
+    try:
+        resolved_path = file_path.resolve(strict=False)
+        if resolved_path.is_relative_to(media_root) and resolved_path.is_file():
+            resolved_path.unlink()
+    except (OSError, RuntimeError) as exc:
+        logger.warning('清理附件文件失败，保留数据库记录: %s', exc)
+        return JsonResponse({'success': False, 'message': '附件文件清理失败，请稍后重试'}, status=500)
+
+    attachment.delete()
+    return JsonResponse({'success': True, 'message': '附件删除成功'})
+
+
+@login_required
+@module_active_required()
 def attachment_download(request, file_path):
     """附件下载视图"""
     from django.http import FileResponse, Http404
@@ -966,319 +971,50 @@ def backup_list(request):
 @login_required
 @module_active_required()
 def backup_form(request, pk=None):
-    """数据备份表单"""
-    backup = None
+    """创建经过校验的数据库完整备份。"""
     if pk:
-        backup = get_object_or_404(SystemBackup, pk=pk)
-    
-    if request.method == 'POST':
-        form = SystemBackupForm(request.POST, instance=backup)
-        if form.is_valid():
-            # 检查备份类型是否支持
-            backup_type = form.cleaned_data.get('backup_type')
-            if backup_type in ['incremental', 'differential']:
-                if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                    return JsonResponse({
-                        'success': False,
-                        'message': '该功能将在下一个版本中更新，暂时不可用'
-                    }, json_dumps_params={'ensure_ascii': False})
-                else:
-                    messages.error(request, '该功能将在下一个版本中更新，暂时不可用')
-                    return redirect('system:backup_list')
-            
-            backup = form.save(commit=False)
-            backup.creator = request.user
-            
-            # 确保media目录存在
-            from datetime import datetime
-            import os
-            from django.conf import settings
-            
-            if not os.path.exists(settings.MEDIA_ROOT):
-                os.makedirs(settings.MEDIA_ROOT, exist_ok=True)
-            
-            # 创建备份目录
-            backup_dir = os.path.join(settings.MEDIA_ROOT, 'backups', datetime.now().strftime('%Y%m%d'))
-            os.makedirs(backup_dir, exist_ok=True)
-            
-            # 生成备份文件名，根据备份类型添加后缀
-            timestamp = datetime.now().strftime('%H%M%S')
-            backup_filename = f"{backup.name}_{timestamp}_{backup.backup_type}.sql"
-            backup.file_path = os.path.join('backups', datetime.now().strftime('%Y%m%d'), backup_filename)
-            
-            # 先保存备份记录，生成ID
-            backup.save()
-            
-            # 记录日志
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.info(f'开始创建数据备份：{backup.name}')
-            
-            # 定义异步备份函数
-            def async_backup():
-                import traceback
-                from django.conf import settings
-                from apps.system.models import SystemBackup
-                from django.db import connection
-                import os
-                from datetime import datetime, date, time
-                from decimal import Decimal
-                from uuid import UUID
-                
-                try:
-                    # 确保目录存在
-                    backup_dir = os.path.dirname(os.path.join(settings.MEDIA_ROOT, backup.file_path))
-                    os.makedirs(backup_dir, exist_ok=True)
-                    full_backup_path = os.path.join(settings.MEDIA_ROOT, backup.file_path)
-                    
-                    # 获取数据库配置
-                    db_config = settings.DATABASES['default']
-                    schema = db_config['OPTIONS']['options'].split('=')[1]  # 获取schema
-                    
-                    # 使用Django的ORM和原生SQL实现完整的SQL备份
-                    with connection.cursor() as cursor:
-                        # 创建SQL备份文件
-                        with open(full_backup_path, 'w', encoding='utf-8') as f:
-                            # 写入备份头信息
-                            f.write(f"-- 数据库备份\n")
-                            f.write(f"-- 备份名称: {backup.name}\n")
-                            f.write(f"-- 备份类型: {backup.get_backup_type_display()}\n")
-                            f.write(f"-- 备份时间: {datetime.now().isoformat()}\n")
-                            f.write(f"-- 数据库: {db_config['NAME']}\n")
-                            f.write(f"-- Schema: {schema}\n")
-                            f.write("-- \n")
-                            f.write("-- 注意：此备份包含完整的数据库结构和数据\n")
-                            f.write("-- \n\n")
-                            
-                            # 1. 备份序列
-                            f.write("-- 1. 备份序列\n")
-                            cursor.execute(f"SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = '{schema}'")
-                            sequences = cursor.fetchall()
-                            for seq in sequences:
-                                seq_name = seq[0]
-                                try:
-                                    # 直接从序列获取当前值，不使用pg_sequence表
-                                    cursor.execute(f"SELECT last_value FROM {schema}.{seq_name}")
-                                    last_value = cursor.fetchone()[0]
-                                    # 生成简单的序列创建语句
-                                    f.write(f"CREATE SEQUENCE {schema}.{seq_name} START WITH {last_value};")
-                                    f.write("\n")
-                                except Exception as e:
-                                    # 如果获取序列值失败，跳过该序列
-                                    pass
-                            f.write("\n")
-                            f.write("\n")
-                            
-                            # 2. 备份表结构
-                            f.write("-- 2. 备份表结构\n")
-                            cursor.execute(f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE'")
-                            tables = cursor.fetchall()
-                            
-                            # 先创建所有表结构
-                            for table in tables:
-                                table_name = table[0]
-                                # 直接从information_schema获取表结构，不再依赖pg_get_tabledef
-                                cursor.execute(f"SELECT column_name, data_type, is_nullable, column_default, character_maximum_length, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema = '{schema}' AND table_name = '{table_name}' ORDER BY ordinal_position")
-                                columns = cursor.fetchall()
-                                
-                                if columns:
-                                    # 构建CREATE TABLE语句
-                                    create_stmt = f"CREATE TABLE {schema}.{table_name} (\n"
-                                    column_defs = []
-                                    
-                                    for col in columns:
-                                        col_name, data_type, is_nullable, col_default, char_max_len, num_prec, num_scale = col
-                                        col_def = f"    {col_name} {data_type}"
-                                        
-                                        # 添加数据类型长度或精度
-                                        if char_max_len is not None:
-                                            col_def += f"({char_max_len})"
-                                        elif num_prec is not None:
-                                            if num_scale is not None:
-                                                col_def += f"({num_prec}, {num_scale})"
-                                            else:
-                                                col_def += f"({num_prec})"
-                                        
-                                        # 添加NOT NULL约束
-                                        if is_nullable == 'NO':
-                                            col_def += " NOT NULL"
-                                        
-                                        # 添加默认值，确保值被正确引用
-                                        if col_default is not None:
-                                            col_def += f" DEFAULT {col_default}"
-                                        
-                                        column_defs.append(col_def)
-                                    
-                                    # 获取主键约束
-                                    cursor.execute(f"SELECT kcu.column_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name WHERE tc.table_schema = '{schema}' AND tc.table_name = '{table_name}' AND tc.constraint_type = 'PRIMARY KEY' ORDER BY kcu.ordinal_position")
-                                    pk_columns = cursor.fetchall()
-                                    if pk_columns:
-                                        pk_col_names = [col[0] for col in pk_columns]
-                                        column_defs.append(f"    PRIMARY KEY ({', '.join(pk_col_names)})")
-                                    
-                                    # 获取唯一约束
-                                    cursor.execute(f"SELECT tc.constraint_name, kcu.column_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name WHERE tc.table_schema = '{schema}' AND tc.table_name = '{table_name}' AND tc.constraint_type = 'UNIQUE' ORDER BY tc.constraint_name, kcu.ordinal_position")
-                                    unique_constraints = cursor.fetchall()
-                                    unique_dict = {}
-                                    for con_name, col_name in unique_constraints:
-                                        if con_name not in unique_dict:
-                                            unique_dict[con_name] = []
-                                        unique_dict[con_name].append(col_name)
-                                    for con_name, cols in unique_dict.items():
-                                        column_defs.append(f"    CONSTRAINT {con_name} UNIQUE ({', '.join(cols)})")
-                                    
-                                    create_stmt += ",\n".join(column_defs)
-                                    create_stmt += "\n);\n"
-                                    f.write(create_stmt)
-                            f.write("\n")
-                            
-                            # 3. 备份表数据
-                            f.write("-- 3. 备份表数据\n")
-                            for table in tables:
-                                table_name = table[0]
-                                
-                                try:
-                                    f.write(f"-- 备份表：{table_name}\n")
-                                    # 获取表的列名
-                                    cursor.execute(f"SELECT column_name FROM information_schema.columns WHERE table_schema = '{schema}' AND table_name = '{table_name}' ORDER BY ordinal_position")
-                                    columns = [col[0] for col in cursor.fetchall()]
-                                    
-                                    if not columns:
-                                        f.write(f"-- 表 {table_name} 没有列\n\n")
-                                        continue
-                                    
-                                    # 获取表的数据
-                                    cursor.execute(f"SELECT * FROM {schema}.{table_name}")
-                                    rows = cursor.fetchall()
-                                    
-                                    if not rows:
-                                        f.write(f"-- 表 {table_name} 没有数据\n\n")
-                                        continue
-                                    
-                                    # 生成INSERT语句
-                                    column_names = ', '.join(columns)
-                                    
-                                    # 构建VALUES子句
-                                    for row in rows:
-                                        # 处理每个值
-                                        values = []
-                                        for val in row:
-                                            if val is None:
-                                                values.append('NULL')
-                                            elif isinstance(val, (int, float)):
-                                                values.append(str(val))
-                                            elif isinstance(val, bool):
-                                                values.append('TRUE' if val else 'FALSE')
-                                            elif isinstance(val, (datetime, date, time)):
-                                                # 处理日期时间类型
-                                                values.append(f"'{val}'")
-                                            elif isinstance(val, (Decimal, UUID)):
-                                                # 处理Decimal和UUID类型
-                                                values.append(f"'{str(val)}'")
-                                            else:
-                                                # 字符串类型，需要转义
-                                                val_str = str(val).replace("'", "''")
-                                                values.append(f"'{val_str}'")
-                                        values_str = ', '.join(values)
-                                        f.write(f"INSERT INTO {schema}.{table_name} ({column_names}) VALUES ({values_str});\n")
-                                    f.write("\n")
-                                except Exception as e:
-                                    # 如果备份表数据失败，记录警告并跳过
-                                    logger.warning(f"无法备份表 {schema}.{table_name} 的数据: {str(e)}")
-                                    f.write(f"-- 无法备份表 {table_name} 的数据: {str(e)}\n\n")
-                            
-                            # 4. 备份索引
-                            f.write("-- 4. 备份索引\n")
-                            # 获取所有索引
-                            cursor.execute(f"SELECT indexname, tablename FROM pg_indexes WHERE schemaname = '{schema}'")
-                            indexes = cursor.fetchall()
-                            for idx in indexes:
-                                index_name, table_name = idx
-                                try:
-                                    # 跳过主键索引，因为它们已经在表结构中定义
-                                    cursor.execute(f"SELECT COUNT(*) FROM pg_constraint WHERE conname = '{index_name}' AND contype = 'p' AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = '{schema}')")
-                                    if cursor.fetchone()[0] > 0:
-                                        continue
-                                    
-                                    # 使用更简单的方式获取索引定义
-                                    cursor.execute(f"SELECT pg_get_indexdef(oid) FROM pg_class WHERE relname = '{index_name}' AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = '{schema}')")
-                                    index_def = cursor.fetchone()
-                                    if index_def and index_def[0]:
-                                        f.write(f"{index_def[0]};\n")
-                                except Exception as e:
-                                    # 如果获取索引定义失败，跳过该索引
-                                    logger.warning(f"无法备份索引 {schema}.{index_name}: {str(e)}")
-                            f.write("\n")
-                            
-                            # 5. 备份约束（外键、唯一约束、检查约束）
-                            f.write("-- 5. 备份约束\n")
-                            # 获取所有约束
-                            cursor.execute(f"SELECT conname, conrelid::regclass::text as table_name, contype FROM pg_constraint WHERE connamespace = (SELECT oid FROM pg_namespace WHERE nspname = '{schema}') AND contype IN ('f', 'u', 'c')")
-                            constraints = cursor.fetchall()
-                            for constraint in constraints:
-                                con_name, con_table_name, con_type = constraint
-                                # 获取约束的创建语句
-                                cursor.execute(f"SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = '{con_name}'")
-                                con_def = cursor.fetchone()[0]
-                                f.write(f"ALTER TABLE {schema}.{con_table_name} ADD CONSTRAINT {con_name} {con_def};\n")
-                            f.write("\n")
-                    
-                    # 获取备份文件大小
-                    file_size = os.path.getsize(full_backup_path)
-                    
-                    # 更新数据库记录
-                    backup_obj = SystemBackup.objects.get(id=backup.id)
-                    backup_obj.file_size = file_size
-                    backup_obj.save()
-                    
-                    # 记录日志
-                    logger.info(f'数据备份创建成功：{backup.name}，文件大小：{file_size}字节')
-                except Exception as e:
-                    # 记录详细错误信息
-                    error_msg = f'备份失败：{str(e)}\n{traceback.format_exc()}'
-                    logger.error(error_msg)
-            
-            # 使用线程异步执行备份
-            import threading
-            backup_thread = threading.Thread(target=async_backup)
-            backup_thread.start()
-            
-            # 检查是否为AJAX请求
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                # AJAX请求，返回JSON响应
-                from django.http import JsonResponse
-                return JsonResponse({
-                    'success': True,
-                    'message': f'数据{backup.get_backup_type_display()}任务已创建，正在后台执行中！'
-                }, json_dumps_params={'ensure_ascii': False})
-            else:
-                # 非AJAX请求，使用传统的消息和重定向
-                messages.success(request, f'数据{backup.get_backup_type_display()}任务已创建，正在后台执行中！')
-                return redirect('system:backup_list')
-        else:
-            # 表单验证失败
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                # AJAX请求，返回JSON响应
-                from django.http import JsonResponse
-                # 获取表单错误信息
-                errors = []
-                for field, field_errors in form.errors.items():
-                    for error in field_errors:
-                        errors.append(f'{field}: {error}')
-                return JsonResponse({
-                    'success': False,
-                    'message': '表单验证失败',
-                    'errors': errors
-                }, json_dumps_params={'ensure_ascii': False})
-            else:
-                # 非AJAX请求，直接返回表单页面，显示错误信息
-                pass
-    else:
-        form = SystemBackupForm(instance=backup)
-    
-    context = {'form': form, 'backup': backup}
-    return render(request, 'backup/form.html', context)
+        messages.info(request, '备份记录为不可变审计数据，不能编辑')
+        return redirect('system:backup_list')
 
+    if request.method == 'POST':
+        form = SystemBackupForm(request.POST)
+        if form.is_valid():
+            from apps.system.services.backup_service import BackupService
+            try:
+                backup = BackupService().create_backup(
+                    name=form.cleaned_data['name'],
+                    backup_type=form.cleaned_data['backup_type'],
+                    description=form.cleaned_data['description'],
+                    creator=request.user,
+                )
+            except Exception as exc:
+                logger.exception('手工备份失败')
+                if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                    return JsonResponse(
+                        {'success': False, 'message': f'备份失败：{exc}'},
+                        status=409,
+                    )
+                form.add_error(None, f'备份失败：{exc}')
+            else:
+                message = f'备份完成并校验通过，文件大小 {backup.file_size} 字节'
+                if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                    return JsonResponse({'success': True, 'message': message})
+                messages.success(request, message)
+                return redirect('system:backup_list')
+        elif request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'success': False,
+                'message': '表单验证失败',
+                'errors': [
+                    f'{field}: {error}'
+                    for field, field_errors in form.errors.items()
+                    for error in field_errors
+                ],
+            }, status=400)
+    else:
+        form = SystemBackupForm()
+
+    return render(request, 'backup/form.html', {'form': form, 'backup': None})
 
 @login_required
 @module_active_required()
@@ -1380,64 +1116,40 @@ def restore_list(request):
 def restore_backup(request, pk):
     """还原备份"""
     backup = get_object_or_404(SystemBackup, pk=pk)
-    
+    if not request.user.is_superuser:
+        return JsonResponse({'success': False, 'message': '仅系统管理员可以执行还原'}, status=403)
+
     try:
-        import os
-        import logging
-        from django.conf import settings
-        from django.db import connection
-        
-        logger = logging.getLogger(__name__)
-        logger.info(f'开始还原备份：{backup.name}')
-        
-        # 获取完整备份文件路径
-        full_backup_path = os.path.join(settings.MEDIA_ROOT, backup.file_path)
-        
-        # 检查备份文件是否存在
-        if not os.path.exists(full_backup_path):
+        payload = json.loads(request.body or '{}') if request.content_type == 'application/json' else request.POST
+        if payload.get('confirmation', '').strip() != backup.name:
             return JsonResponse({
                 'success': False,
-                'message': f'备份文件不存在：{full_backup_path}'
-            }, json_dumps_params={'ensure_ascii': False})
-        
-        # 检查文件是否为空
-        if os.path.getsize(full_backup_path) == 0:
+                'message': '请输入完整备份名称进行二次确认',
+            }, status=400)
+
+        if backup.verification_status != 'verified' or backup.drill_status != 'passed':
             return JsonResponse({
                 'success': False,
-                'message': f'备份文件为空：{full_backup_path}'
-            }, json_dumps_params={'ensure_ascii': False})
-        
-        # 使用Django的连接直接执行SQL脚本
-        with connection.cursor() as cursor:
-            # 读取SQL文件内容
-            with open(full_backup_path, 'r', encoding='utf-8') as f:
-                sql_content = f.read()
-            
-            # 分割SQL语句，避免直接执行整个文件导致的问题
-            sql_statements = []
-            current_statement = ""
-            
-            for line in sql_content.split('\n'):
-                # 跳过注释行和空行
-                line = line.strip()
-                if not line or line.startswith('--'):
-                    continue
-                
-                current_statement += line + ' '
-                
-                # 检查语句是否结束
-                if current_statement.strip().endswith(';'):
-                    # 执行语句
-                    cursor.execute(current_statement)
-                    sql_statements.append(current_statement)
-                    current_statement = ""
-            
-            # 执行最后一个语句（如果有的话）
-            if current_statement.strip():
-                cursor.execute(current_statement)
-                sql_statements.append(current_statement)
-        
-        logger.info(f'备份还原成功：{backup.name}，执行了 {len(sql_statements)} 条SQL语句')
+                'message': '备份必须先通过文件校验和恢复演练',
+            }, status=409)
+
+        from apps.system.services.backup_service import BackupService
+        service = BackupService()
+        service.create_backup(
+            name=f'还原前安全备份_{backup.name}',
+            creator=request.user,
+            description=f'还原备份“{backup.name}”前自动创建',
+        )
+        service.restore_backup(backup)
+        SystemLog.objects.create(
+            user=request.user,
+            log_type='update',
+            module='数据备份',
+            action=f'还原备份：{backup.name}',
+            content=f'备份ID：{backup.pk}；SHA-256：{backup.checksum_sha256}',
+            ip_address=request.META.get('REMOTE_ADDR') or '127.0.0.1',
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
         return JsonResponse({
             'success': True,
             'message': f'备份 {backup.name} 还原成功！'
@@ -1453,7 +1165,35 @@ def restore_backup(request, pk):
         return JsonResponse({
             'success': False,
             'message': f'还原失败：{str(e)}'
-        }, json_dumps_params={'ensure_ascii': False})
+        }, status=409, json_dumps_params={'ensure_ascii': False})
+
+
+@login_required
+@require_http_methods(['POST'])
+@module_active_required()
+def verify_backup(request, pk):
+    backup = get_object_or_404(SystemBackup, pk=pk)
+    from apps.system.services.backup_service import BackupService
+    result = BackupService().verify_backup(backup)
+    return JsonResponse(
+        {'success': result.ok, 'message': result.message},
+        status=200 if result.ok else 409,
+    )
+
+
+@login_required
+@require_http_methods(['POST'])
+@module_active_required()
+def drill_backup(request, pk):
+    backup = get_object_or_404(SystemBackup, pk=pk)
+    if not request.user.is_superuser:
+        return JsonResponse({'success': False, 'message': '仅系统管理员可以执行恢复演练'}, status=403)
+    from apps.system.services.backup_service import BackupService
+    result = BackupService().run_restore_drill(backup)
+    return JsonResponse(
+        {'success': result.ok, 'message': result.message},
+        status=200 if result.ok else 409,
+    )
 
 
 @login_required
@@ -1470,12 +1210,12 @@ def delete_backup(request, pk):
         logger = logging.getLogger(__name__)
         logger.info(f'开始删除备份：{backup.name}')
         
-        # 获取完整备份文件路径
-        full_backup_path = os.path.join(settings.MEDIA_ROOT, backup.file_path)
+        from apps.system.services.backup_service import BackupService
+        full_backup_path = BackupService().resolve_path(backup)
         
         # 删除备份文件（如果存在）
-        if os.path.exists(full_backup_path):
-            os.remove(full_backup_path)
+        if full_backup_path.exists():
+            full_backup_path.unlink()
             logger.info(f'备份文件已删除：{full_backup_path}')
         
         # 删除数据库记录
@@ -1527,12 +1267,12 @@ def batch_delete_backups(request):
         
         for backup in backups:
             try:
-                # 获取完整备份文件路径
-                full_backup_path = os.path.join(settings.MEDIA_ROOT, backup.file_path)
+                from apps.system.services.backup_service import BackupService
+                full_backup_path = BackupService().resolve_path(backup)
                 
                 # 删除备份文件（如果存在）
-                if os.path.exists(full_backup_path):
-                    os.remove(full_backup_path)
+                if full_backup_path.exists():
+                    full_backup_path.unlink()
                     logger.info(f'备份文件已删除：{full_backup_path}')
                 
                 # 删除数据库记录
@@ -1562,55 +1302,26 @@ def batch_delete_backups(request):
 
 @login_required
 def download_backup(request, pk):
-    """下载备份文件"""
-    try:
-        import os
-        import logging
-        from io import BytesIO
-        from django.conf import settings
-        from django.http import HttpResponse
-        
-        logger = logging.getLogger(__name__)
-        
-        # 获取备份对象
-        backup = get_object_or_404(SystemBackup, pk=pk)
-        
-        logger.info(f'开始下载备份文件：{backup.name}')
-        
-        # 获取完整备份文件路径
-        full_backup_path = os.path.join(settings.MEDIA_ROOT, backup.file_path)
-        
-        # 检查备份文件是否存在
-        if not os.path.exists(full_backup_path):
-            logger.error(f'备份文件不存在：{full_backup_path}')
-            messages.error(request, '备份文件不存在')
-            return redirect('system:backup_list')
-        
-        # 获取文件名
-        filename = os.path.basename(full_backup_path)
-        
-        # 读取文件内容到BytesIO对象
-        with open(full_backup_path, 'rb') as f:
-            file_content = f.read()
-        
-        # 使用BytesIO包装内容，确保内容在内存中
-        bytes_io = BytesIO(file_content)
-        
-        # 创建响应对象，使用BytesIO作为内容
-        response = HttpResponse(bytes_io.getvalue(), content_type='application/octet-stream')
-        response['Content-Disposition'] = f'attachment; filename={filename}'
-        response['Content-Length'] = len(file_content)
-        
-        logger.info(f'备份文件下载成功：{backup.name}')
-        return response
-    except Exception as e:
-        # 记录详细错误信息
-        import traceback
-        error_msg = f'下载备份失败：{str(e)}\n{traceback.format_exc()}'
-        logger.error(error_msg)
-        messages.error(request, f'下载备份失败：{str(e)}')
+    """校验通过后以流式响应下载备份文件。"""
+    from django.http import FileResponse
+    from apps.system.services.backup_service import BackupService
+
+    backup = get_object_or_404(SystemBackup, pk=pk)
+    service = BackupService()
+    result = service.verify_backup(backup)
+    if not result.ok:
+        messages.error(request, f'备份校验失败：{result.message}')
         return redirect('system:backup_list')
 
+    full_path = service.resolve_path(backup)
+    response = FileResponse(
+        open(full_path, 'rb'),
+        as_attachment=True,
+        filename=full_path.name,
+        content_type='application/octet-stream',
+    )
+    response['Content-Length'] = full_path.stat().st_size
+    return response
 
 @login_required
 def backup_policy_list(request):
@@ -1785,10 +1496,11 @@ def version_info_api(request):
 @require_http_methods(['POST'])
 def update_backup_api(request):
     """Create a pre-update database backup."""
-    from apps.system.version_service import backup_database
+    from apps.system.update_agent import dispatch_update_action
     try:
-        result = backup_database()
-        return JsonResponse(result, json_dumps_params={'ensure_ascii': False})
+        result = dispatch_update_action('backup')
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
+        return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('backup_database failed: %s', e)
         return JsonResponse({'success': False, 'error': str(e)}, status=500)
@@ -1804,7 +1516,7 @@ def update_execute_api(request):
         target_version: str or null (null = latest)
     """
     import json as _json
-    from apps.system.version_service import perform_update
+    from apps.system.update_agent import dispatch_update_action
 
     target = None
     try:
@@ -1814,8 +1526,8 @@ def update_execute_api(request):
         pass
 
     try:
-        result = perform_update(target_version=target)
-        status_code = 200 if result.get('success') else 500
+        result = dispatch_update_action('online-update', {'target_version': target})
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_update failed: %s', e)
@@ -1828,10 +1540,16 @@ def update_execute_api(request):
 def update_import_package_api(request):
     """Import an offline ZIP package from a local path or uploaded file for update."""
     import json as _json
-    from apps.system.version_service import perform_offline_import, save_uploaded_package
 
     zip_path = None
     uploaded_from = None
+
+    try:
+        from apps.system.update_agent import dispatch_update_action
+        from apps.system.version_service import save_uploaded_package
+    except Exception as e:
+        logger.exception('offline update service import failed')
+        return JsonResponse({'success': False, 'error': f'离线更新服务未正确加载，请重启服务后重试: {e}'}, status=500)
 
     upload_file = request.FILES.get('package')
     if upload_file is not None:
@@ -1854,10 +1572,10 @@ def update_import_package_api(request):
         return JsonResponse({'success': False, 'error': '缺少 zip_path 参数或 package 上传文件'}, status=400)
 
     try:
-        result = perform_offline_import(zip_path)
+        result = dispatch_update_action('offline-import', {'zip_path': zip_path})
         if uploaded_from:
             result['uploaded_from'] = uploaded_from
-        status_code = 200 if result.get('success') else 500
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_offline_import failed: %s', e)
@@ -1869,26 +1587,30 @@ def update_import_package_api(request):
 @require_http_methods(['POST'])
 def update_rollback_api(request):
     """Rollback to the version saved before the last update."""
-    from apps.system.version_service import perform_rollback
+    from apps.system.update_agent import dispatch_update_action
     try:
-        result = perform_rollback()
-        status_code = 200 if result.get('success') else 500
+        result = dispatch_update_action('rollback')
+        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_rollback failed: %s', e)
         return JsonResponse({'success': False, 'error': str(e)}, status=500)
 
 
-@login_required
 @require_http_methods(['GET'])
 def update_health_api(request):
-    """Health check endpoint."""
+    """Deployment health check used only by the internal update agent."""
     from apps.system.version_service import get_system_health
     try:
         health = get_system_health()
-        return JsonResponse(health, json_dumps_params={'ensure_ascii': False})
-    except Exception as e:
-        return JsonResponse({'status': 'error', 'error': str(e)}, status=500)
+        # Keep this unauthenticated endpoint free of deployment and database details.
+        return JsonResponse({
+            'status': health.get('status', 'degraded'),
+            'version': health.get('version', ''),
+            'commit': health.get('commit', ''),
+        }, json_dumps_params={'ensure_ascii': False})
+    except Exception:
+        return JsonResponse({'status': 'degraded', 'version': '', 'commit': ''}, status=503)
 
 # 导入行政办公相关视图
 from apps.system.views.admin_office_views import *

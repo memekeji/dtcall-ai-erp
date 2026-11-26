@@ -16,3 +16,7 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dtcall.settings')
 start_project_risk_scheduler_subprocess(context='wsgi')
 
 application = get_wsgi_application()
+
+from apps.system.database_setup import initialize_database_on_startup
+
+initialize_database_on_startup()

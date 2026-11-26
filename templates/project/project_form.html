@@ -7,6 +7,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% if is_edit %}编辑项目{% else %}新建项目{% endif %}</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <script>
+        if (window.self !== window.top) document.documentElement.classList.add('dt-embedded-document');
+    </script>
     <style>
         .auto-create-panel {
             padding: 14px 16px;
@@ -18,7 +22,7 @@
             float: none;
             margin-bottom: 12px;
             padding: 0;
-            color: #6a7a90;
+            color: #526276;
         }
     </style>
 </head>
@@ -80,6 +84,21 @@
                                 <option value="{{ category.id }}" 
                                         {% if project and project.category_id == category.id %}selected{% endif %}>
                                     {{ category.name }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="layui-col-md6">
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">关联合同</label>
+                        <div class="layui-input-block">
+                            <select name="contract_id" id="projectContractId" lay-filter="projectContract">
+                                <option value="">请选择关联合同（可选）</option>
+                                {% for contract in contracts %}
+                                <option value="{{ contract.id }}" {% if project.contract_id == contract.id %}selected{% endif %}>
+                                    {{ contract.name }} ({{ contract.contract_number }})
                                 </option>
                                 {% endfor %}
                             </select>
@@ -253,6 +272,33 @@
                 type: 'date'
             });
 
+            window.refreshProjectContracts = function(customerId) {
+                if (!customerId) {
+                    $('#projectContractId').html('<option value="">请选择关联合同（可选）</option>');
+                    form.render('select');
+                    return;
+                }
+                $.getJSON('/api/common/business-context/', {
+                    source_type: 'customer',
+                    source_id: customerId
+                }).done(function(res) {
+                    if (res.code !== 0 || !res.data) {
+                        layer.msg(res.msg || '客户信息加载失败', {icon: 2});
+                        return;
+                    }
+                    var options = ['<option value="">请选择关联合同（可选）</option>'];
+                    (res.data.related.customer_contracts || []).forEach(function(contract) {
+                        options.push('<option value="' + contract.id + '">' +
+                            $('<div>').text(contract.name + ' (' + contract.code + ')').html() +
+                            '</option>');
+                    });
+                    $('#projectContractId').html(options.join('')).val('');
+                    form.render('select');
+                }).fail(function() {
+                    layer.msg('客户信息加载失败，请稍后重试', {icon: 2});
+                });
+            };
+
             // 监听提交
             form.on('submit(submitForm)', function (data) {
                 var url = '{% if is_edit %}/adm/project/edit/{{ project.id }}/{% else %}/adm/project/add/{% endif %}';
@@ -368,6 +414,9 @@
             if (customerId && customerName) {
                 $('input[name="customer_id"]').val(customerId);
                 $('input[name="customer_name"]').val(customerName);
+                if (window.refreshProjectContracts) {
+                    window.refreshProjectContracts(customerId);
+                }
                 
                 // 关闭客户选择窗口
                 var index = parent.layer.getFrameIndex(window.name);

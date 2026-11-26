@@ -63,6 +63,71 @@ class DepartmentFormTests(TestCase):
         department = Department.objects.get(name='前端组')
         self.assertEqual(department.code, 'D009002')
 
+    def test_create_department_rejects_duplicate_name_under_same_parent(self):
+        parent = Department.objects.create(name='营销中心', code='D010', status=1)
+        Department.objects.create(
+            name='销售部',
+            code='D010001',
+            pid=parent.id,
+            status=1,
+        )
+
+        response = self.client.post(
+            reverse('department_add'),
+            {
+                'name': ' 销售部 ',
+                'pid': str(parent.id),
+                'sort': '20',
+                'status': '1',
+                'leader_ids': '',
+                'phone': '',
+                'remark': '',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 1)
+        self.assertEqual(
+            response.json()['errors']['name'][0],
+            '同一上级部门下已存在同名部门',
+        )
+        self.assertEqual(
+            Department.objects.filter(pid=parent.id, name__iexact='销售部').count(),
+            1,
+        )
+
+    def test_create_department_rejects_duplicate_legacy_name_with_whitespace(self):
+        parent = Department.objects.create(name='营销中心', code='D011', status=1)
+        legacy_department = Department.objects.create(
+            name='销售 部',
+            code='D011001',
+            pid=parent.id,
+            status=1,
+        )
+        Department.objects.filter(pk=legacy_department.pk).update(normalized_name=None)
+
+        response = self.client.post(
+            reverse('department_add'),
+            {
+                'name': '销售  部',
+                'pid': str(parent.id),
+                'sort': '20',
+                'status': '1',
+                'leader_ids': '',
+                'phone': '',
+                'remark': '',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 1)
+        self.assertEqual(
+            response.json()['errors']['name'][0],
+            '同一上级部门下已存在同名部门',
+        )
+
     def test_department_form_renders_auto_generated_code_and_single_submit_entry(self):
         response = self.client.get(reverse('department_add'))
 
@@ -76,6 +141,23 @@ class DepartmentFormTests(TestCase):
         self.assertIn('readonly', body)
         self.assertIn('id="departmentSubmitBtn"', body)
         self.assertIn('type="button"', body)
+
+    def test_department_form_returns_to_the_refreshed_list_after_save(self):
+        response = self.client.get(reverse('department_add'))
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode('utf-8')
+        self.assertIn("var departmentListUrl = '/system/department/';", body)
+        self.assertIn('window.location.href = departmentListUrl;', body)
+        self.assertNotIn("layui.table.reload('departmentTable');", body)
+
+    def test_department_form_scopes_status_validation_to_the_form(self):
+        response = self.client.get(reverse('department_add'))
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode('utf-8')
+        self.assertIn("var statusValue = $form.find('select[name=\"status\"]').val();", body)
+        self.assertNotIn("var statusValue = $('select[name=\"status\"]').val();", body)
 
     def test_department_list_uses_single_screen_workspace_layout(self):
         response = self.client.get(reverse('department_list'))

@@ -87,15 +87,16 @@
 </div>
 
 <script src="{% static 'js/jquery.min.js' %}"></script>
+<script src="{% static 'js/common.js' %}"></script>
 <script src="{% static 'layui/layui.js' %}"></script>
 <script type="text/html" id="expenseToolBar">
     <a class="layui-btn layui-btn-xs" lay-event="view">查看</a>
     <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
     {% verbatim %}
-    {{# if(d.check_status === 0 || d.check_status === 3 || d.check_status === 4){ }}
+    {{# if(d.can_submit){ }}
     <a class="layui-btn layui-btn-xs" lay-event="submit">提交</a>
     {{# } }}
-    {{# if(d.check_status === 1){ }}
+    {{# if(d.can_approve){ }}
     <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="approve">审批</a>
     <a class="layui-btn layui-btn-xs layui-btn-primary" lay-event="reject">驳回</a>
     {{# } }}
@@ -190,7 +191,7 @@
                     { field: "code", title: "报销编码", width: 180, fixed: "left" },
                     { field: "cost", title: "金额", width: 120, templet: d => "¥" + Number(d.cost || 0).toFixed(2) },
                     { field: "income_month", title: "入账月份", width: 110, align: "center" },
-                    { field: "project_id", title: "项目", minWidth: 120, templet: d => d.project_id ? ("项目#" + d.project_id) : '<span class="finance-empty-text">未关联</span>' },
+                    { field: "project_name", title: "关联项目", minWidth: 180, templet: d => d.project_name ? (escapeHtml(d.project_name) + ' <span class="finance-relation-id">#' + escapeHtml(d.project_id) + '</span>') : '<span class="finance-empty-text">未关联</span>' },
                     { field: "check_status_display", title: "审核状态", width: 110, align: "center", templet: function (d) {
                         const type = d.check_status === 2 ? "green" : (d.check_status === 1 ? "orange" : (d.check_status === 3 ? "red" : "slate"));
                         return statusTag(d.check_status_display, type);

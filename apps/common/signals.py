@@ -4,7 +4,8 @@
 """
 import logging
 import traceback
-from django.db.models.signals import post_save, pre_delete
+from decimal import Decimal, InvalidOperation
+from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
@@ -58,17 +59,18 @@ class DataIntegrationService:
                 customer_id=contract.customer_id,
                 contract_id=contract.id,
                 order_number=f"ORD-{contract.contract_number}",
+                product_name=contract.name or f"合同 {contract.contract_number}",
                 amount=contract.amount,
                 order_date=contract.sign_date or contract.create_time.date(),
                 status='pending',
                 create_time=contract.create_time if contract.create_time else timezone.now(),
-                create_user_id=1  # 设置默认用户ID，需要根据实际情况调整
+                create_user_id=contract.create_user_id or 1
             )
             logger.info(f"为合同 {contract.id} 创建订单 {order.id}")
 
             # 创建财务记录 - 检查是否已存在
             try:
-                finance_record = FinanceLinkageService.ensure_order_finance_record(order)
+                finance_record = FinanceLinkageService.ensure_customer_order_account(order)[0]
                 logger.info(f"为订单 {order.id} 创建或更新财务记录 {finance_record.id}")
             except Exception as e:
                 logger.error(f"创建或更新财务记录失败: {str(e)}")
@@ -139,6 +141,17 @@ class DataIntegrationService:
 data_integration_service = DataIntegrationService()
 
 
+@receiver(pre_save, sender=CustomerOrder)
+def validate_customer_order_type(sender, instance, **kwargs):
+    """在订单写入前保证订单类型与往来单位一致。"""
+    if instance.order_type not in dict(CustomerOrder.ORDER_TYPE_CHOICES):
+        raise ValueError("订单类型无效")
+    if instance.order_type == "purchase" and not instance.supplier_id:
+        raise ValueError("采购订单必须关联供应商")
+    if instance.order_type == "sales":
+        instance.supplier_id = None
+
+
 @receiver(post_save, sender=CustomerContract)
 def sync_contract_to_project(sender, instance, created, **kwargs):
     """
@@ -185,10 +198,9 @@ def sync_contract_to_project(sender, instance, created, **kwargs):
                 order = CustomerOrder.objects.get(contract_id=instance.id)
                 logger.info(f"订单 {order.id} 已存在，跳过创建")
 
-                # 检查是否有财务记录
-                if not OrderFinanceRecord.objects.filter(order_id=order.id).exists():
-                    finance_record = FinanceLinkageService.ensure_order_finance_record(order)
-                    logger.info(f"为订单 {order.id} 创建财务记录 {finance_record.id}")
+                # 已有订单也要补齐对应的应收/应付账款。
+                finance_record = FinanceLinkageService.ensure_customer_order_account(order)[0]
+                logger.info(f"为订单 {order.id} 同步财务记录 {finance_record.id}")
 
                 # 检查是否有待开票记录
                 if not InvoiceRequest.objects.filter(
@@ -216,40 +228,12 @@ def sync_order_to_finance(sender, instance, created, **kwargs):
     实现订单与财务数据的自动同步
     """
     try:
-        if created:
-            # 新订单创建时，自动创建财务记录
-            if not OrderFinanceRecord.objects.filter(order_id=instance.id).exists():
-                OrderFinanceRecord.objects.create(
-                    order_id=instance.id,
-                    total_amount=instance.amount,
-                    paid_amount=0,
-                    payment_status='pending',
-                    create_time=int(timezone.now().timestamp()),
-                )
-                logger.info(f"为订单{instance.order_number}自动创建财务记录")
-        else:
-            # 订单更新时，如果金额变化，同步更新财务记录
-            try:
-                finance_record = OrderFinanceRecord.objects.get(order_id=instance.id)
-                if finance_record.total_amount != instance.amount:
-                    old_amount = finance_record.total_amount
-                    finance_record.total_amount = instance.amount
-                    finance_record.save()
-                    logger.info(
-                        f"订单{instance.order_number}金额变更，财务记录从{old_amount}更新为{instance.amount}")
-            except OrderFinanceRecord.DoesNotExist:
-                # 如果财务记录不存在，创建它
-                OrderFinanceRecord.objects.create(
-                    order_id=instance.id,
-                    total_amount=instance.amount,
-                    paid_amount=0,
-                    payment_status='pending',
-                    create_time=int(timezone.now().timestamp()),
-                )
-                logger.info(f"订单{instance.order_number}存在但无财务记录，已创建")
+        FinanceLinkageService.ensure_customer_order_account(instance)
+        logger.info(f"订单{instance.order_number}已同步{instance.get_order_type_display()}财务账款")
 
     except Exception as e:
         logger.error(f"同步订单到财务失败: {str(e)}")
+        raise
 
 
 @receiver(post_save, sender=OrderFinanceRecord)
@@ -334,17 +318,13 @@ def validate_project_contract_consistency(sender, instance, created, **kwargs):
     try:
         if instance.contract and instance.budget:
             # 确保比较的数据类型一致，避免字符串与Decimal比较错误
-            budget = instance.budget
-            contract_amount = instance.contract.amount
-
-            # 如果contract_amount是字符串，转换为Decimal
-            if isinstance(contract_amount, str):
-                from decimal import Decimal
-                try:
-                    contract_amount = Decimal(contract_amount)
-                except (ValueError, TypeError):
-                    logger.error(f"合同金额格式错误: {contract_amount}")
-                    return
+            try:
+                budget = Decimal(str(instance.budget))
+                contract_amount = Decimal(str(instance.contract.amount))
+            except (InvalidOperation, TypeError, ValueError):
+                logger.error(
+                    f"项目或合同金额格式错误: budget={instance.budget}, amount={instance.contract.amount}")
+                return
 
             if budget > contract_amount:
                 logger.warning(

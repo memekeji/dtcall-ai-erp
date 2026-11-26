@@ -1,8 +1,67 @@
 from django.urls import path
-from . import views, ai_views
+
+from apps.spider import views as spider_views
+from apps.marketing import views as marketing_views
+
+from . import ai_views, crm_views, views
 
 app_name = 'customer'
+customer_detail_view = views.CustomerDetailView.as_view()
+customer_detail_view.permission_required = (
+    'user.view_customer_detail',
+    'user.view_public_customer_detail',
+)
+views.permanently_delete_customer.permission_required = (
+    'user.permanently_delete_customer'
+)
 urlpatterns = [
+    # B2B 销售线索中心
+    path('crm/leads/', crm_views.crm_lead_list, name='crm_lead_list'),
+    path('crm/leads/data/', crm_views.crm_lead_list_data, name='crm_lead_list_data'),
+    path('crm/leads/create/', crm_views.crm_lead_create, name='crm_lead_create'),
+    path('crm/leads/<int:pk>/', crm_views.crm_lead_detail, name='crm_lead_detail'),
+    path('crm/leads/<int:pk>/edit/', crm_views.crm_lead_edit, name='crm_lead_edit'),
+    path('crm/leads/<int:pk>/convert/', crm_views.crm_lead_convert, name='crm_lead_convert'),
+    path(
+        'crm/leads/duplicate-preview/',
+        crm_views.crm_lead_duplicate_preview,
+        name='crm_lead_duplicate_preview',
+    ),
+    path('crm/leads/actions/assign/', crm_views.crm_lead_assign, name='crm_lead_assign'),
+    path(
+        'crm/leads/actions/invalidate/',
+        crm_views.crm_lead_invalidate,
+        name='crm_lead_invalidate',
+    ),
+    path('crm/workbench/', crm_views.crm_workbench, name='crm_workbench'),
+    path('crm/customer-success/', crm_views.crm_customer_success, name='crm_customer_success'),
+    path('crm/campaigns/', crm_views.crm_campaign_list, name='crm_campaign_list'),
+    path('crm/campaigns/create/', crm_views.crm_campaign_create, name='crm_campaign_create'),
+    path('crm/campaigns/<int:pk>/audience/', crm_views.crm_campaign_build_audience, name='crm_campaign_build_audience'),
+    path('crm/campaigns/<int:pk>/queue/', crm_views.crm_campaign_queue_delivery, name='crm_campaign_queue_delivery'),
+    path('crm/customers/<int:pk>/merge/', crm_views.crm_customer_merge, name='crm_customer_merge'),
+    path('crm/customers/export/', crm_views.crm_customer_export, name='crm_customer_export'),
+    path('crm/dashboard/', crm_views.crm_dashboard, name='crm_dashboard'),
+    path('crm/forecast/', crm_views.crm_forecast, name='crm_forecast'),
+    path('crm/opportunities/', crm_views.crm_opportunity_list, name='crm_opportunity_list'),
+    path('crm/opportunities/data/', crm_views.crm_opportunity_list_data, name='crm_opportunity_list_data'),
+    path('crm/opportunities/<int:pk>/', crm_views.crm_opportunity_detail, name='crm_opportunity_detail'),
+    path('crm/opportunities/<int:pk>/stage/', crm_views.crm_opportunity_stage_move, name='crm_opportunity_stage_move'),
+    path('crm/activities-tasks/', crm_views.crm_activity_task_center, name='crm_activity_task_center'),
+    path('crm/activities/', crm_views.crm_activity_create, name='crm_activity_create'),
+    path('crm/tasks/', crm_views.crm_task_create, name='crm_task_create'),
+    path('crm/tasks/<int:pk>/complete/', crm_views.crm_task_complete, name='crm_task_complete'),
+    path('crm/quotes/', crm_views.crm_quote_list, name='crm_quote_list'),
+    path('crm/quotes/create/', crm_views.crm_quote_create, name='crm_quote_create'),
+    path('crm/quotes/<int:pk>/', crm_views.crm_quote_detail, name='crm_quote_detail'),
+    path('crm/quotes/<int:pk>/lines/', crm_views.crm_quote_add_line, name='crm_quote_add_line'),
+    path('crm/quotes/<int:pk>/submit/', crm_views.crm_quote_submit, name='crm_quote_submit'),
+    path('crm/quotes/<int:pk>/approve/', crm_views.crm_quote_approve, name='crm_quote_approve'),
+    path('crm/quotes/<int:pk>/reject/', crm_views.crm_quote_reject, name='crm_quote_reject'),
+    path('crm/quotes/<int:pk>/revise/', crm_views.crm_quote_revise, name='crm_quote_revise'),
+    path('crm/quotes/<int:pk>/accept/', crm_views.crm_quote_accept, name='crm_quote_accept'),
+    path('crm/quotes/<int:pk>/convert/', crm_views.crm_quote_convert, name='crm_quote_convert'),
+
     # 客户管理路由
     path('', views.CustomerListView.as_view(), name='customer_list'),
     path(
@@ -24,7 +83,7 @@ urlpatterns = [
         name='customer_edit'),
     path(
         'detail/<int:pk>/',
-        views.CustomerDetailView.as_view(),
+        customer_detail_view,
         name='customer_detail'),
     path(
         'detail-api/<int:pk>/',
@@ -54,6 +113,10 @@ urlpatterns = [
     path('import/progress/', views.import_progress, name='import_progress'),
 
     # 客户字段管理路由
+    path(
+        'field-management/',
+        views.customer_field_management,
+        name='customer_field_management'),
     path('field/', views.customer_field_page, name='customer_field_page'),
     path('field/list/', views.customer_field_list, name='customer_field_list'),
     path(
@@ -216,7 +279,10 @@ urlpatterns = [
         'public/list/data/',
         views.PublicCustomerListDataView.as_view(),
         name='public_customer_list_data'),
-    path('public/ai-robot/', views.AIRobotView.as_view(), name='ai_robot'),
+    path(
+        'public/ai-robot/',
+        marketing_views.MarketingWorkbenchView.as_view(),
+        name='ai_robot'),
     path(
         'public/ai-robot/data/',
         views.AIRobotDataView.as_view(),
@@ -239,37 +305,37 @@ urlpatterns = [
         name='ai_robot_logs'),
     path(
         'public/ai-robot/marketing/data/',
-        views.MarketingRobotDataView.as_view(),
+        marketing_views.LegacyMarketingDataView.as_view(),
         name='marketing_robot_data'),
     path(
         'public/ai-robot/marketing/config/',
-        views.MarketingRobotConfigView.as_view(),
+        marketing_views.LegacyMarketingConfigView.as_view(),
         name='marketing_robot_config'),
     path(
         'public/ai-robot/marketing/execute/',
-        views.MarketingRobotExecuteView.as_view(),
+        marketing_views.LegacyMarketingExecuteView.as_view(),
         name='marketing_robot_execute'),
     path(
         'public/ai-robot/marketing/validate/',
-        views.MarketingRobotValidateView.as_view(),
+        marketing_views.LegacyMarketingValidateView.as_view(),
         name='marketing_robot_validate'),
     path(
         'public/ai-robot/marketing/logs/',
-        views.MarketingRobotLogView.as_view(),
+        marketing_views.LegacyMarketingLogView.as_view(),
         name='marketing_robot_logs'),
 
     # 爬虫任务管理
     path(
         'spider_task/',
-        views.SpiderTaskListView.as_view(),
+        spider_views.TaskListView.as_view(),
         name='spider_task_list'),
     path(
         'spider_task/data/',
-        views.SpiderTaskListDataView.as_view(),
+        spider_views.TaskListDataView.as_view(),
         name='spider_task_list_data'),
     path(
         'spider_task/create/',
-        views.SpiderTaskCreateView.as_view(),
+        spider_views.TaskCreateView.as_view(),
         name='spider_task_create'),
     path(
         'spider_task/<int:pk>/edit/',
@@ -277,11 +343,11 @@ urlpatterns = [
         name='spider_task_edit'),
     path(
         'spider_task/<int:pk>/delete/',
-        views.SpiderTaskDeleteView.as_view(),
+        spider_views.TaskCancelView.as_view(),
         name='spider_task_delete'),
     path(
         'spider_task/<int:pk>/action/',
-        views.SpiderTaskActionView.as_view(),
+        spider_views.TaskCompatibilityActionView.as_view(),
         name='spider_task_action'),
     path('spider_task/batch/delete/',
          views.SpiderTaskBatchDeleteView.as_view(),
@@ -330,15 +396,19 @@ urlpatterns = [
         'orders/batch/delete/',
         views.CustomerOrderBatchDeleteView.as_view(),
         name='customer_order_batch_delete'),
+    path(
+        'orders/import/',
+        views.CustomerOrderBatchImportView.as_view(),
+        name='customer_order_batch_import'),
 
     # 机会线索管理
     path(
         'opportunity/',
-        views.OpportunityListView.as_view(),
+        crm_views.crm_opportunity_list,
         name='opportunity_list'),
     path(
         'opportunity/data/',
-        views.OpportunityListDataView.as_view(),
+        crm_views.crm_opportunity_list_data,
         name='opportunity_list_data'),
 
     # 跟进记录管理
@@ -398,6 +468,7 @@ urlpatterns = [
         'ai/profile/<int:customer_id>/',
         ai_views.ai_customer_profile,
         name='ai_customer_profile'),
+    path('ai/crm-query/', ai_views.crm_natural_language_query, name='crm_natural_language_query'),
 
     # 客户选择功能（用于其他模块选择客户）
     path('select/', views.CustomerSelectView.as_view(), name='customer_select'),
@@ -429,6 +500,10 @@ urlpatterns = [
         'restore/<int:customer_id>/',
         views.restore_customer,
         name='restore_customer'),
+    path(
+        'abandoned/<int:customer_id>/permanent-delete/',
+        views.permanently_delete_customer,
+        name='permanently_delete_customer'),
 
     # 废弃客户清理
     path(

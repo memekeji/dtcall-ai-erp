@@ -81,6 +81,20 @@
                         </div>
                     </div>
                     
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">付款到期日</label>
+                        <div class="layui-input-block">
+                            <input type="date" name="payment_due_date" id="payment_due_date" class="layui-input">
+                        </div>
+                    </div>
+
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">付款条件</label>
+                        <div class="layui-input-block">
+                            <input type="text" name="payment_terms" id="payment_terms" placeholder="如：验收后30日内" class="layui-input">
+                        </div>
+                    </div>
+
                     <fieldset class="layui-elem-field">
                         <legend>订单明细</legend>
                         <div class="layui-field-box">
@@ -157,14 +171,15 @@
         </div>
     </div>
     
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
             var form = layui.form;
             var layer = layui.layer;
             
-            var id = getQueryParam('id');
+            var id = getRecordId();
             var items = [];
             
             var today = new Date().toISOString().split('T')[0];
@@ -183,6 +198,11 @@
                 if(r != null) return unescape(r[2]);
                 return null;
             }
+
+            function getRecordId() {
+                var match = window.location.pathname.match(/\/inventory\/purchase\/(\d+)\/$/);
+                return match ? match[1] : getQueryParam('id');
+            }
             
             function initForm(){
                 $('#code').val('PO' + new Date().getTime());
@@ -191,7 +211,7 @@
                 form.render();
             }
             
-            function loadSuppliers(){
+            function loadSuppliers(selectedId){
                 $.ajax({
                     url: '/api/contract/supplier/',
                     type: 'GET',
@@ -202,15 +222,16 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#supplier_id').html(html);
+                            if(selectedId){ $('#supplier_id').val(selectedId); }
                             form.render('select');
                         }
                     }
                 });
             }
             
-            function loadWarehouses(){
+            function loadWarehouses(selectedId){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -219,6 +240,7 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#warehouse_id').html(html);
+                            if(selectedId){ $('#warehouse_id').val(selectedId); }
                             form.render('select');
                         }
                     }
@@ -227,7 +249,7 @@
             
             function loadData(id){
                 $.ajax({
-                    url: '/api/inventory/purchase/' + id + '/',
+                    url: '/inventory/api/purchase/' + id + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -239,6 +261,8 @@
                             $('#warehouse_id').val(data.warehouse_id || '');
                             $('#order_date').val(data.order_date);
                             $('#expected_date').val(data.expected_date || '');
+                            $('#payment_due_date').val(data.payment_due_date || '');
+                            $('#payment_terms').val(data.payment_terms || '');
                             $('#contact_person').val(data.contact_person || '');
                             $('#contact_phone').val(data.contact_phone || '');
                             $('#delivery_address').val(data.delivery_address || '');
@@ -247,8 +271,8 @@
                             items = data.items || [];
                             renderItems();
                             
-                            loadSuppliers();
-                            loadWarehouses();
+                            loadSuppliers(data.supplier_id);
+                            loadWarehouses(data.warehouse_id);
                             form.render();
                         }
                     }
@@ -351,7 +375,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/purchase/',
+                    url: '/inventory/api/purchase/',
                     type: 'POST',
                     contentType: 'application/json',
                     data: JSON.stringify(submitData),
@@ -360,7 +384,7 @@
                             layer.msg('保存成功', {icon: 1});
                             var index = parent.layer.getFrameIndex(window.name);
                             parent.layer.close(index);
-                            parent.table.reload('purchaseTable');
+                            parent.layui.table.reload('purchaseTable');
                         } else {
                             layer.msg(res.msg, {icon: 2});
                         }

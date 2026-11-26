@@ -62,7 +62,10 @@
                     <td>{{ oil.operator.name }}</td>
                     <td>
                         <a href="{% url 'system:admin_office:vehicle_oil_update' oil.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteOil({{ oil.pk }})">删除</button>
+                        <form method="post" action="{% url 'system:admin_office:vehicle_oil_delete' oil.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这条油耗记录吗？');">
+                            {% csrf_token %}
+                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                        </form>
                     </td>
                 </tr>
                 {% empty %}
@@ -96,13 +99,4 @@
     </div>
 </div>
 
-<script>
-function deleteOil(id) {
-    layer.confirm('确定要删除这条油耗记录吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        layer.msg('删除功能待实现');
-    });
-}
-</script>
 {% endblock %}

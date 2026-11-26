@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import re
 from typing import Any
 
 
 class ProjectMCPService:
     """项目级 MCP 能力目录服务。"""
+
+    READ_ONLY_RESOURCES = {'ai_task', 'approval_flow_edge', 'approval_record'}
+    RELATED_QUERY_RESOURCES = {
+        'customer': {'order', 'contract', 'project', 'invoice', 'followup', 'contact'},
+        'warehouse': {'inventory', 'stockin', 'stockout', 'alert'},
+        'project': {'project_document', 'workhour', 'contract'},
+        'approval': {'approval_record', 'approval_task'},
+        'department': {'employee', 'finance_expense'},
+    }
 
     RESOURCE_METADATA = {
         'customer': {'label': '客户', 'module': '客户管理', 'aliases': ['客户', '客资', '线索']},
@@ -15,11 +25,11 @@ class ProjectMCPService:
         'invoice': {'label': '发票', 'module': '财务管理', 'aliases': ['发票', '开票']},
         'finance_expense': {'label': '报销单', 'module': '财务管理', 'aliases': ['报销', '费用', '报销单']},
         'finance_invoice': {'label': '开票申请', 'module': '财务管理', 'aliases': ['开票申请', '财务发票']},
-        'finance_income': {'label': '回款', 'module': '财务管理', 'aliases': ['回款', '收入']},
+        'finance_income': {'label': '回款', 'module': '财务管理', 'aliases': ['回款', '收入', '收款记录', '到账记录']},
         'finance_order_record': {'label': '订单财务记录', 'module': '财务管理', 'aliases': ['订单财务', '财务记录']},
         'finance_account': {'label': '资金账户', 'module': '财务管理', 'aliases': ['资金账户', '银行账户', '账户余额']},
         'finance_budget': {'label': '预算', 'module': '财务管理', 'aliases': ['预算', '预算管理']},
-        'finance_receivable': {'label': '应收账款', 'module': '财务管理', 'aliases': ['应收', '应收款', '应收账款']},
+        'finance_receivable': {'label': '应收账款', 'module': '财务管理', 'aliases': ['应收', '应收款', '应收账款', '收款状态']},
         'finance_payable': {'label': '应付账款', 'module': '财务管理', 'aliases': ['应付', '应付款', '应付账款']},
         'finance_bank_transaction': {'label': '银行流水', 'module': '财务管理', 'aliases': ['银行流水', '银行交易', '账户流水']},
         'supplier': {'label': '供应商', 'module': '合同管理', 'aliases': ['供应商']},
@@ -83,6 +93,19 @@ class ProjectMCPService:
         'supply_chain_pr_review': {'label': 'PR审核任务', 'module': '供应链管理', 'aliases': ['PR审核', 'PR复核', '采购申请审核']},
         'supply_chain_price_review': {'label': '单价复核单', 'module': '供应链管理', 'aliases': ['单价复核', '价格复核', '询价复核']},
         'supply_chain_sample': {'label': '打样申请', 'module': '供应链管理', 'aliases': ['打样', '打样申请', '样品申请']},
+        'document_category': {'label': '公文分类', 'module': '办公管理', 'aliases': ['公文分类']},
+        'asset': {'label': '固定资产', 'module': '办公管理', 'aliases': ['资产', '固定资产']},
+        'asset_category': {'label': '资产分类', 'module': '办公管理', 'aliases': ['资产分类']},
+        'asset_brand': {'label': '资产品牌', 'module': '办公管理', 'aliases': ['资产品牌']},
+        'asset_repair': {'label': '资产维修', 'module': '办公管理', 'aliases': ['资产维修']},
+        'vehicle': {'label': '车辆', 'module': '办公管理', 'aliases': ['车辆']},
+        'vehicle_maintenance': {'label': '车辆维保', 'module': '办公管理', 'aliases': ['车辆维保', '车辆保养']},
+        'vehicle_fee': {'label': '车辆费用', 'module': '办公管理', 'aliases': ['车辆费用']},
+        'vehicle_oil': {'label': '车辆加油', 'module': '办公管理', 'aliases': ['车辆加油']},
+        'seal': {'label': '印章', 'module': '办公管理', 'aliases': ['印章']},
+        'seal_application': {'label': '用印申请', 'module': '办公管理', 'aliases': ['用印申请']},
+        'meeting_room': {'label': '会议室', 'module': '办公管理', 'aliases': ['会议室']},
+        'meeting_reservation': {'label': '会议预约', 'module': '办公管理', 'aliases': ['会议预约']},
     }
     QUERY_SUMMARY_RESOURCES = {'order', 'contract'}
 
@@ -106,6 +129,7 @@ class ProjectMCPService:
     def build_runtime_context(self, query: str, intent_result: dict[str, Any] | None = None) -> dict[str, Any]:
         intent_result = intent_result or {}
         matched_capabilities = self.match_capabilities(query, intent_result)
+        query_plan = self.build_query_plan(query, intent_result)
         skill_hints = []
         for capability in matched_capabilities:
             for tag in capability.get('skill_tags') or []:
@@ -117,14 +141,421 @@ class ProjectMCPService:
             'protocol': 'project-mcp',
             'matched_capabilities': matched_capabilities,
             'skill_hints': skill_hints,
+            'query_plan': query_plan,
         }
+
+    def build_query_plan(
+            self,
+            query: str,
+            intent_result: dict[str, Any] | None = None) -> dict[str, Any]:
+        intent_result = intent_result or {}
+        query_lower = str(query or '').lower()
+        action = intent_result.get('action') or self._infer_operation_from_query(query_lower) or 'list'
+        resources = self._collect_candidate_resources(query_lower, intent_result)
+        resources = self._normalize_composite_resources(query_lower, resources)
+        resources = [
+            resource for resource in resources
+            if resource in self.RESOURCE_METADATA
+        ]
+        resource_actions = self._infer_resource_actions(query_lower, resources, action)
+
+        if (
+                intent_result.get('intent') not in {None, 'DATA_QUERY'} or
+                action not in {'list', 'detail', 'count', 'summary', 'query'} or
+                len(resources) < 2):
+            return {
+                'type': 'single',
+                'mode': 'single',
+                'resources': resources[:1],
+                'root_resource': resources[0] if resources else None,
+                'action': action,
+            }
+
+        related_root = None
+        for candidate_root, related_resources in self.RELATED_QUERY_RESOURCES.items():
+            if candidate_root in resources and any(
+                    resource in related_resources for resource in resources):
+                related_root = candidate_root
+                break
+
+        root_aliases = []
+        if related_root:
+            metadata = self.RESOURCE_METADATA.get(related_root) or {}
+            root_aliases = [metadata.get('label'), *(metadata.get('aliases') or [])]
+        root_scoped = any(
+            f'{prefix}{alias}'.lower() in query_lower
+            for prefix in ('每个', '每一', '各个', '各', '逐个')
+            for alias in root_aliases
+            if alias
+        )
+        root_scoped = root_scoped or self._has_named_root_scope(
+            query_lower,
+            related_root,
+            intent_result,
+        )
+        mixed_actions = len(set(resource_actions.values())) > 1
+        separate_sections = (
+            any(marker in query_lower for marker in ('分别', '各有', '各自', '单独', '分开'))
+            and not root_scoped
+        )
+        if mixed_actions and not root_scoped:
+            separate_sections = True
+        root_resource = None if separate_sections else related_root
+
+        if root_resource:
+            ordered_resources = [root_resource] + [
+                resource for resource in resources if resource != root_resource
+            ]
+            mode = 'related'
+        else:
+            ordered_resources = resources
+            mode = 'parallel'
+
+        relation_limits = self._infer_relation_limits(
+            query_lower, root_resource, ordered_resources
+        )
+        relation_item_filters = self._infer_relation_item_filters(
+            query_lower, root_resource, ordered_resources, intent_result
+        )
+        relation_filters = self._infer_relation_filters(
+            query_lower, root_resource, ordered_resources
+        )
+        for resource in relation_item_filters:
+            relation_filters.setdefault(resource, 'exists')
+
+        return {
+            'type': 'composite',
+            'mode': mode,
+            'resources': ordered_resources[:6],
+            'root_resource': root_resource,
+            'action': 'list' if action in {'query', 'detail'} else action,
+            'resource_actions': resource_actions,
+            'relation_filters': relation_filters,
+            'relation_sort': self._infer_relation_sort(
+                query_lower, root_resource, ordered_resources
+            ),
+            'relation_aggregates': self._infer_relation_aggregates(
+                query_lower,
+                root_resource,
+                ordered_resources,
+                resource_actions,
+                relation_limits,
+            ),
+            'relation_limits': relation_limits,
+            'relation_orders': self._infer_relation_orders(relation_limits),
+            'relation_item_filters': relation_item_filters,
+            'relation_item_join': self._infer_relation_item_join(
+                query_lower, relation_item_filters
+            ),
+            'limit': self._infer_query_limit(query_lower),
+        }
+
+    @staticmethod
+    def _normalize_composite_resources(query_lower: str, resources: list[str]) -> list[str]:
+        normalized = list(dict.fromkeys(resources))
+        if (
+                '报销' in query_lower and
+                any(resource in normalized for resource in ('expense', 'finance')) and
+                'finance_expense' not in normalized):
+            normalized.append('finance_expense')
+        department_context = (
+            'employee' in normalized and
+            'finance_expense' in normalized and
+            ('部门' in query_lower or re.search(r'[\u4e00-\u9fa5a-z0-9]{1,12}部', query_lower))
+        )
+        if department_context and 'department' not in normalized:
+            normalized.insert(0, 'department')
+
+        if (
+                'project' in normalized and
+                'finance_budget' in normalized and
+                '预算' in query_lower and
+                any(marker in query_lower for marker in ('每个项目', '各项目', '项目的预算'))):
+            normalized = [resource for resource in normalized if resource != 'finance_budget']
+        return normalized
+
+    @staticmethod
+    def _has_named_root_scope(
+            query_lower: str,
+            root_resource: str | None,
+            intent_result: dict[str, Any]) -> bool:
+        if not root_resource:
+            return False
+        entities = intent_result.get('entities') or {}
+        if root_resource == 'customer':
+            customer_name = str(
+                intent_result.get('customer_name') or entities.get('customer_name') or ''
+            )
+            if customer_name and re.search(r'[,，、]|\s和\s?|以及|及', customer_name):
+                return True
+            named_scope = re.search(
+                r'^(.{2,}?)(?:和|与|及|、)(.{2,}?)(?:各有|各自|分别)',
+                query_lower,
+            )
+            if not named_scope:
+                return False
+            generic_names = {
+                str(alias).lower()
+                for metadata in ProjectMCPService.RESOURCE_METADATA.values()
+                for alias in [metadata.get('label'), *(metadata.get('aliases') or [])]
+                if alias
+            }
+            names = [name.strip(' ，,的') for name in named_scope.groups()]
+            return all(name and name not in generic_names for name in names)
+        if root_resource == 'department':
+            first_name = re.search(r'^([^\s和、,，及与]{1,12}部)', query_lower)
+            more_names = re.findall(r'[和、,，及与]([^\s和、,，及与]{1,12}部)', query_lower)
+            return bool(first_name and more_names)
+        return False
+
+    def _infer_resource_actions(
+            self, query_lower: str, resources: list[str], default_action: str) -> dict[str, str]:
+        normalized_default = 'list' if default_action in {'query', 'detail'} else default_action
+        actions = {}
+        summary_markers = (
+            '总金额', '金额合计', '总额', '金额', '预算合计', '总预算',
+            '累计工时', '工时合计', '总工时',
+        )
+        count_markers = ('有多少', '多少', '数量', '人数', '几个', '总数')
+        boundaries = '，,。；;'
+        for resource in resources:
+            metadata = self.RESOURCE_METADATA.get(resource) or {}
+            aliases = [metadata.get('label'), *(metadata.get('aliases') or [])]
+            positions = [
+                (query_lower.find(str(alias).lower()), str(alias).lower())
+                for alias in aliases if alias and str(alias).lower() in query_lower
+            ]
+            action = normalized_default
+            if positions:
+                position, alias = min(positions, key=lambda item: item[0])
+                left = max([query_lower.rfind(mark, 0, position) for mark in boundaries] + [-1]) + 1
+                right_candidates = [
+                    query_lower.find(mark, position + len(alias))
+                    for mark in boundaries
+                ]
+                right_candidates = [item for item in right_candidates if item >= 0]
+                right = min(right_candidates) if right_candidates else len(query_lower)
+                segment = query_lower[left:right]
+                metric_candidates = []
+                for metric_action, markers in (
+                        ('summary', summary_markers), ('count', count_markers)):
+                    for marker in markers:
+                        marker_position = segment.find(marker)
+                        if marker_position >= 0:
+                            absolute_position = left + marker_position
+                            metric_candidates.append((
+                                abs(absolute_position - (position + len(alias))),
+                                metric_action,
+                            ))
+                if metric_candidates:
+                    action = min(metric_candidates, key=lambda item: item[0])[1]
+                elif len([item for item in resources if any(
+                        alias_text and str(alias_text).lower() in segment
+                        for alias_text in [
+                            (self.RESOURCE_METADATA.get(item) or {}).get('label'),
+                            *((self.RESOURCE_METADATA.get(item) or {}).get('aliases') or []),
+                        ])]) == 1:
+                    if any(marker in segment for marker in summary_markers):
+                        action = 'summary'
+                    elif any(marker in segment for marker in count_markers):
+                        action = 'count'
+            actions[resource] = action
+        return actions
+
+    def _infer_relation_filters(
+            self, query_lower: str, root_resource: str | None, resources: list[str]) -> dict[str, str]:
+        if not root_resource:
+            return {}
+        filters = {}
+        for resource in resources:
+            if resource == root_resource:
+                continue
+            aliases = self._resource_aliases(resource)
+            if any(
+                    phrase in query_lower
+                    for alias in aliases
+                    for phrase in (f'没有{alias}', f'没{alias}', f'无{alias}', f'还没{alias}', f'未{alias}')):
+                filters[resource] = 'missing'
+            elif resource == 'invoice' and any(
+                    phrase in query_lower for phrase in ('没开票', '还没开票', '未开票')):
+                filters[resource] = 'missing'
+            elif '但' in query_lower and any(
+                    phrase in query_lower
+                    for alias in aliases
+                    for phrase in (f'有{alias}', f'存在{alias}')):
+                filters[resource] = 'exists'
+        return filters
+
+    def _infer_relation_sort(
+            self, query_lower: str, root_resource: str | None, resources: list[str]) -> dict[str, str]:
+        if not root_resource:
+            return {}
+        for resource in resources:
+            if resource == root_resource:
+                continue
+            if (
+                    resource == 'order' and
+                    any(marker in query_lower for marker in ('成交金额', '销售金额', '销售额')) and
+                    any(marker in query_lower for marker in ('前', '排行', '排名', '最高', '从高到低'))):
+                return {'resource': resource, 'metric': 'amount', 'direction': 'desc'}
+            for alias in self._resource_aliases(resource):
+                if f'{alias}最多' in query_lower:
+                    return {'resource': resource, 'metric': 'count', 'direction': 'desc'}
+                if f'{alias}最少' in query_lower:
+                    return {'resource': resource, 'metric': 'count', 'direction': 'asc'}
+                if (
+                        alias in query_lower and
+                        '金额' in query_lower and
+                        any(marker in query_lower for marker in ('前', '排行', '排名', '最高', '从高到低'))):
+                    return {'resource': resource, 'metric': 'amount', 'direction': 'desc'}
+        return {}
+
+    def _infer_relation_aggregates(
+            self,
+            query_lower: str,
+            root_resource: str | None,
+            resources: list[str],
+            resource_actions: dict[str, str],
+            relation_limits: dict[str, int] | None = None) -> dict[str, list[str]]:
+        if not root_resource:
+            return {}
+        field_mapping = {
+            'order': 'amount',
+            'contract': 'amount',
+            'invoice': 'amount',
+            'workhour': 'hours',
+            'finance_expense': 'cost',
+            'inventory': 'quantity',
+        }
+        aggregates = {}
+        for resource in resources:
+            field = field_mapping.get(resource)
+            if (
+                    resource != root_resource and
+                    field and
+                    resource_actions.get(resource) == 'summary' and
+                    resource not in (relation_limits or {})):
+                aggregates[resource] = [field]
+        return aggregates
+
+    def _infer_relation_limits(
+            self, query_lower: str, root_resource: str | None, resources: list[str]) -> dict[str, int]:
+        if not root_resource:
+            return {}
+        limits = {}
+        for resource in resources:
+            if resource == root_resource:
+                continue
+            for alias in self._resource_aliases(resource):
+                escaped_alias = re.escape(alias)
+                if re.search(
+                        rf'(?:最近|最新|最后)(?:的)?\s*(?:一|1)?\s*(?:笔|条|个|份)?\s*{escaped_alias}',
+                        query_lower):
+                    limits[resource] = 1
+                    break
+        return limits
+
+    @staticmethod
+    def _infer_relation_orders(relation_limits: dict[str, int]) -> dict[str, dict[str, str]]:
+        date_fields = {
+            'order': 'order_date',
+            'contract': 'sign_date',
+            'project_document': 'create_time',
+            'workhour': 'work_date',
+            'followup': 'follow_time',
+            'approval_record': 'create_time',
+            'approval_task': 'created_at',
+            'inventory': 'create_time',
+            'alert': 'create_time',
+        }
+        return {
+            resource: {'field': date_fields[resource], 'direction': 'desc'}
+            for resource in relation_limits
+            if resource in date_fields
+        }
+
+    def _infer_relation_item_filters(
+            self,
+            query_lower: str,
+            root_resource: str | None,
+            resources: list[str],
+            intent_result: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+        if not root_resource:
+            return {}
+        filters = {}
+        intent_result = intent_result or {}
+        entities = intent_result.get('entities') or {}
+        if 'order' in resources:
+            order_filters = {}
+            status = intent_result.get('status') or entities.get('status')
+            status_aliases = {
+                '已完成': 'completed', '完成': 'completed', 'completed': 'completed',
+                '已取消': 'cancelled', '取消': 'cancelled', 'cancelled': 'cancelled',
+                '处理中': 'processing', 'processing': 'processing',
+                '已确认': 'confirmed', 'confirmed': 'confirmed',
+            }
+            normalized_status = status_aliases.get(str(status or '').strip().lower())
+            if normalized_status:
+                order_filters['status'] = normalized_status
+            elif any(marker in query_lower for marker in ('已完成订单', '完成订单', '成交订单', '成交金额')):
+                order_filters['status'] = 'completed'
+            elif any(marker in query_lower for marker in ('已取消订单', '取消订单')):
+                order_filters['status'] = 'cancelled'
+
+            time_range = intent_result.get('time_range') or entities.get('time_range')
+            if not time_range:
+                for marker, value in (
+                        ('上个月', 'last_month'), ('上月', 'last_month'),
+                        ('本个月', 'this_month'), ('本月', 'this_month'),
+                        ('昨天', 'yesterday'), ('今天', 'today'),
+                        ('上周', 'last_week'), ('本周', 'this_week')):
+                    if marker in query_lower:
+                        time_range = value
+                        break
+            if time_range:
+                order_filters['time_range'] = time_range
+            if order_filters:
+                filters['order'] = order_filters
+        if (
+                'inventory' in resources and
+                '可用库存' in query_lower and
+                re.search(r'可用库存\s*(?:为|是|等于|=|≤|小于等于)?\s*(?:0|零)', query_lower)):
+            filters['inventory'] = {'available_quantity__lte': 0}
+        if 'alert' in resources and any(
+                marker in query_lower for marker in ('未处理预警', '待处理预警', '未处理的预警')):
+            filters['alert'] = {'status': 'pending'}
+        return filters
+
+    @staticmethod
+    def _infer_relation_item_join(
+            query_lower: str, relation_item_filters: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        if (
+                '物料' in query_lower and
+                {'inventory', 'alert'}.issubset(relation_item_filters)):
+            return {
+                'resources': ['inventory', 'alert'],
+                'field': 'item_code',
+            }
+        return {}
+
+    def _resource_aliases(self, resource: str) -> list[str]:
+        metadata = self.RESOURCE_METADATA.get(resource) or {}
+        aliases = [metadata.get('label'), *(metadata.get('aliases') or [])]
+        return [str(alias).lower() for alias in aliases if alias]
+
+    @staticmethod
+    def _infer_query_limit(query_lower: str) -> int | None:
+        match = re.search(r'前\s*(\d{1,3})\s*(?:个|条)?', query_lower)
+        if not match:
+            return None
+        return min(max(int(match.group(1)), 1), 50)
 
     def match_capabilities(self, query: str, intent_result: dict[str, Any] | None = None, limit: int = 5) -> list[dict[str, Any]]:
         intent_result = intent_result or {}
         query_lower = str(query or '').lower()
         catalog = self.get_capability_catalog()
         resources = self._collect_candidate_resources(query_lower, intent_result)
-        desired_operations = self._resolve_desired_operations(intent_result)
+        desired_operations = self._resolve_desired_operations(intent_result, query_lower)
 
         matched = []
         if resources:
@@ -275,16 +706,58 @@ class ProjectMCPService:
         primary = intent_result.get('data_type')
         if primary:
             resources.append(primary)
-        for candidate in (intent_result.get('entities') or {}).get('candidate_data_types') or []:
+        explicit_candidates = (intent_result.get('entities') or {}).get('candidate_data_types') or []
+        for candidate in explicit_candidates:
             if candidate not in resources:
                 resources.append(candidate)
+        if primary and not explicit_candidates:
+            return resources
+        if len(resources) > 1:
+            return resources
+        matched = []
         for resource, metadata in self.RESOURCE_METADATA.items():
-            if any(alias.lower() in query_lower for alias in metadata.get('aliases') or []):
-                if resource not in resources:
-                    resources.append(resource)
+            aliases = [metadata.get('label'), *(metadata.get('aliases') or [])]
+            for alias in aliases:
+                alias_lower = str(alias or '').lower()
+                if not alias_lower or not self._matches_resource_alias(query_lower, alias_lower):
+                    continue
+                start = query_lower.find(alias_lower)
+                if start >= 0:
+                    matched.append((resource, start, start + len(alias_lower), len(alias_lower)))
+                break
+
+        # Prefer a specific phrase over a shorter alias contained in it. This
+        # keeps "审批类型" scoped to approval_type instead of also querying
+        # the broader approval resource, while still allowing explicit
+        # separate phrases such as "审批单和审批类型" to match both.
+        contained_resources = {
+            resource for resource, start, end, length in matched
+            if any(
+                other_resource != resource and other_start <= start and end <= other_end
+                and other_length > length
+                for other_resource, other_start, other_end, other_length in matched
+            )
+        }
+        for resource, _start, _end, _length in matched:
+            if resource not in contained_resources and resource not in resources:
+                resources.append(resource)
         return resources
 
-    def _resolve_desired_operations(self, intent_result: dict[str, Any]) -> list[str]:
+    @staticmethod
+    def _matches_resource_alias(query_lower: str, alias: str) -> bool:
+        alias = str(alias or '').lower()
+        if not alias or alias not in query_lower:
+            return False
+        # “本月报销” contains “月报”, but it names reimbursement rather than
+        # a monthly report. Keep the short alias usable in “查询月报”.
+        if alias == '月报' and re.search(r'(?:本|上|下)月报销', query_lower):
+            return False
+        return True
+
+    def _resolve_desired_operations(
+            self,
+            intent_result: dict[str, Any],
+            query_lower: str = '') -> list[str]:
         action = intent_result.get('action')
         if action in {'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock', 'list', 'detail', 'count', 'summary'}:
             return [action]
@@ -296,7 +769,43 @@ class ProjectMCPService:
             return ['update', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']
         if intent_result.get('intent') == 'DATA_DELETE':
             return ['delete']
+        inferred = self._infer_operation_from_query(query_lower)
+        if inferred:
+            return [inferred]
         return []
+
+    @staticmethod
+    def _infer_operation_from_query(query_lower: str) -> str | None:
+        # Write and workflow verbs must win over generic read words in compound
+        # requests such as "查询后修改客户"; otherwise a mutating request can
+        # be silently downgraded to a read-only plan.
+        operation_markers = (
+            ('withdraw', ('撤回审批', '撤回流程', '撤回申请', '撤回')),
+            ('reject', ('驳回审批', '拒绝审批', '退回审批', '驳回')),
+            ('approve', ('审批通过', '审核通过', '批准通过', '处理预警')),
+            ('publish', ('发布公告', '发布公文', '下发公文', '发布')),
+            ('stock', ('入库确认', '出库确认', '执行入库', '执行出库')),
+            ('delete', ('删除', '移除', '删掉', '清除')),
+            ('update', ('修改', '更新', '更改', '调整', '编辑', '改成', '改为', '变更为')),
+            ('create', ('添加', '新增', '创建', '增加', '新建', '录入', '登记')),
+            ('submit', ('提交审批', '提交任务', '提交汇报', '提交', '送审', '提审')),
+        )
+        for operation, markers in operation_markers:
+            if operation == 'approve' and re.search(r'(?:未|待)处理预警', query_lower):
+                continue
+            if any(marker in query_lower for marker in markers):
+                return operation
+        if any(marker in query_lower for marker in ('多少', '几个', '数量', '总数', '统计', '合计')):
+            return 'count'
+        if any(marker in query_lower for marker in ('详情', '明细')):
+            return 'detail'
+        if any(marker in query_lower for marker in (
+                '查询', '查看', '查一下', '查下', '看一下', '看下', '看看',
+                '有哪些', '列出', '显示', '展示', '列表', '记录', '待审批', '待办', '我发起的', '我提交的',
+                '已提交', '已审批', '已发布')):
+            return 'list'
+
+        return None
 
     def _public_capability(self, capability: dict[str, Any]) -> dict[str, Any]:
         public = {
@@ -362,6 +871,7 @@ class ProjectMCPService:
         if isinstance(config, dict):
             selected = config.get(resource) or config.get(adapter_resource) or {}
             fields.update(selected.get('allowed_fields') or selected.get('allowed') or set())
+            fields.difference_update(selected.get('system_fields') or set())
         return fields
 
     def _field_schema(self, adapter, field_name: str) -> dict[str, Any]:
@@ -379,7 +889,7 @@ class ProjectMCPService:
                 return {}
 
         internal_type = field.get_internal_type()
-        if internal_type in {'AutoField', 'BigAutoField', 'IntegerField', 'BigIntegerField', 'PositiveIntegerField', 'SmallIntegerField'}:
+        if internal_type in {'AutoField', 'BigAutoField', 'IntegerField', 'BigIntegerField', 'PositiveIntegerField', 'PositiveSmallIntegerField', 'SmallIntegerField', 'ForeignKey', 'OneToOneField'}:
             schema_type = 'integer'
         elif internal_type in {'DecimalField', 'FloatField'}:
             schema_type = 'number'
@@ -389,7 +899,19 @@ class ProjectMCPService:
             schema_type = ['object', 'array']
         else:
             schema_type = 'string'
-        return {'type': schema_type, 'description': str(getattr(field, 'verbose_name', field_name))}
+        result = {'type': schema_type, 'description': str(getattr(field, 'verbose_name', field_name))}
+        if field.max_length and schema_type == 'string':
+            result['maxLength'] = field.max_length
+        if internal_type == 'UUIDField':
+            result['format'] = 'uuid'
+        if field.is_relation and field.target_field.get_internal_type() == 'UUIDField':
+            result.update({'type': 'string', 'format': 'uuid'})
+            schema_type = 'string'
+        if field.null:
+            result['type'] = (schema_type if isinstance(schema_type, list) else [schema_type]) + ['null']
+        if field.choices:
+            result['enum'] = [value for value, _label in field.flatchoices] + ([None] if field.null else [])
+        return result
 
     def _skill_tags_for_query(self, resource: str) -> list[str]:
         tags = ['query_execute', 'permission_guard']

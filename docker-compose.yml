@@ -1,125 +1,259 @@
 version: '3.8'
 
+x-django-environment: &django-environment
+  APP_HOST: ${APP_HOST:-0.0.0.0}
+  APP_PORT: ${APP_PORT:-8000}
+  GUNICORN_WORKERS: ${GUNICORN_WORKERS:-4}
+  GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
+  GUNICORN_GRACEFUL_TIMEOUT: ${GUNICORN_GRACEFUL_TIMEOUT:-30}
+  GUNICORN_MAX_REQUESTS: ${GUNICORN_MAX_REQUESTS:-2000}
+  GUNICORN_MAX_REQUESTS_JITTER: ${GUNICORN_MAX_REQUESTS_JITTER:-200}
+  DATABASE_ENGINE: ${DATABASE_ENGINE:-postgresql}
+  DATABASE_HOST: ${DATABASE_HOST:-db}
+  DATABASE_PORT: ${DATABASE_PORT:-5432}
+  DATABASE_NAME: ${DATABASE_NAME:-dtcall}
+  DATABASE_USER: ${DATABASE_USER:-dtcall_user}
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+  CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/3}
+  CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/4}
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
+  MARKETING_CREDENTIAL_KEY: ${MARKETING_CREDENTIAL_KEY:?MARKETING_CREDENTIAL_KEY is required}
+  MARKETING_CREDENTIAL_KEY_VERSION: ${MARKETING_CREDENTIAL_KEY_VERSION:-1}
+  MARKETING_CREDENTIAL_PREVIOUS_KEYS: ${MARKETING_CREDENTIAL_PREVIOUS_KEYS:-}
+  ONLYOFFICE_ENABLED: ${ONLYOFFICE_ENABLED:-false}
+  ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,testserver,erp.dtcall.cn,www.dtcall.cn,dtcall.cn}
+  CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-https://erp.dtcall.cn,https://www.dtcall.cn,https://dtcall.cn}
+  DTCALL_UPDATE_AGENT_URL: ${DTCALL_UPDATE_AGENT_URL:-http://update-agent:9010}
+  DTCALL_UPDATE_AGENT_TOKEN: ${DTCALL_UPDATE_AGENT_TOKEN:-}
+  DTCALL_UPDATE_HEALTHCHECK_URL: ${DTCALL_UPDATE_HEALTHCHECK_URL:-http://web:8000/system/version/health/}
+  X_FRAME_OPTIONS: ${X_FRAME_OPTIONS:-SAMEORIGIN}
+  DEBUG: 'False'
+
+x-app-depends-on: &app-depends-on
+  db:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  migration:
+    condition: service_completed_successfully
+  collectstatic:
+    condition: service_completed_successfully
+
 services:
   db:
-    image: postgres:14-alpine
+    image: pgvector/pgvector:pg14
     environment:
-      POSTGRES_DB: dtcall
-      POSTGRES_USER: dtcall_user
+      POSTGRES_DB: ${DATABASE_NAME:-dtcall}
+      POSTGRES_USER: ${DATABASE_USER:-dtcall_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-    ports:
-      - "6379:6379"
+    command: ['sh', '-c', 'exec redis-server --requirepass "$${REDIS_PASSWORD}"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli --no-auth-warning -a "$${REDIS_PASSWORD}" ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
     restart: unless-stopped
+
+  migration:
+    build: .
+    command: ['python', 'manage.py', 'migrate', '--noinput']
+    environment: *django-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  update-agent:
+    build: .
+    user: '0:0'
+    command: ['python', 'manage.py', 'run_update_agent', '--host', '0.0.0.0', '--port', '9010']
+    environment:
+      <<: *django-environment
+      DTCALL_DEPLOY_ROOT: /opt/dtcall
+      DTCALL_UPDATE_AGENT_URL: ''
+      DTCALL_UPDATE_AGENT_SERVICE: update-agent
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ${DTCALL_DEPLOY_ROOT:-/opt/dtcall}:/opt/dtcall
+      - updater_data:/app/runtime/updater
+      - /var/run/docker.sock:/var/run/docker.sock
+    expose:
+      - '9010'
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:9010/health", timeout=3)']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  collectstatic:
+    build: .
+    command: ['python', 'manage.py', 'collectstatic', '--noinput']
+    environment: *django-environment
+    depends_on:
+      migration:
+        condition: service_completed_successfully
+    volumes:
+      - staticfiles:/app/staticfiles
+    restart: 'no'
 
   web:
     build: .
     ports:
-      - "${APP_PORT:-8000}:${APP_PORT:-8000}"
+      - '${APP_PORT:-8000}:${APP_PORT:-8000}'
     environment:
-      - APP_PORT=${APP_PORT:-8000}
-      - APP_HOST=${APP_HOST:-0.0.0.0}
-      - AUTO_MIGRATE_ON_STARTUP=${AUTO_MIGRATE_ON_STARTUP:-true}
-      - DATABASE_ENGINE=${DATABASE_ENGINE:-postgresql}
-      - DATABASE_HOST=${DATABASE_HOST:-db}
-      - DATABASE_PORT=${DATABASE_PORT:-5432}
-      - DATABASE_NAME=${DATABASE_NAME:-dtcall}
-      - DATABASE_USER=${DATABASE_USER:-dtcall_user}
-      - DATABASE_PASSWORD=${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
-      - DJANGO_ALLOWED_HOSTS=${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,testserver,erp.dtcall.cn,www.dtcall.cn,dtcall.cn}
-      - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-https://erp.dtcall.cn,https://www.dtcall.cn,https://dtcall.cn}
-      - X_FRAME_OPTIONS=${X_FRAME_OPTIONS:-SAMEORIGIN}
-      - DEBUG=False
-      - ONLYOFFICE_ENABLED=${ONLYOFFICE_ENABLED:-true}
-      - ONLYOFFICE_SERVER_URL=${ONLYOFFICE_SERVER_URL:-http://onlyoffice}
-      - ONLYOFFICE_PUBLIC_PATH=${ONLYOFFICE_PUBLIC_PATH:-/office/}
-      - ONLYOFFICE_JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-change-me-in-production}
-      - ONLYOFFICE_JWT_HEADER=${ONLYOFFICE_JWT_HEADER:-Authorization}
-      - ONLYOFFICE_VERIFY_SSL=${ONLYOFFICE_VERIFY_SSL:-false}
-      - ONLYOFFICE_CALLBACK_BASE_URL=${ONLYOFFICE_CALLBACK_BASE_URL:-}
+      <<: *django-environment
+      AUTO_START_PROJECT_RISK_REFRESH_SCHEDULER: 'false'
+      ONLYOFFICE_SERVER_URL: ${ONLYOFFICE_SERVER_URL:-}
+      ONLYOFFICE_PUBLIC_PATH: ${ONLYOFFICE_PUBLIC_PATH:-/office/}
+      ONLYOFFICE_JWT_HEADER: ${ONLYOFFICE_JWT_HEADER:-Authorization}
+      ONLYOFFICE_VERIFY_SSL: ${ONLYOFFICE_VERIFY_SSL:-false}
+      ONLYOFFICE_CALLBACK_BASE_URL: ${ONLYOFFICE_CALLBACK_BASE_URL:-}
     depends_on:
-      - db
-      - redis
-      - onlyoffice
+      <<: *app-depends-on
+      update-agent:
+        condition: service_healthy
     volumes:
-      - ./media:/app/media
-      - ./static:/app/static
+      - media_data:/app/media
+      - staticfiles:/app/staticfiles
+      - updater_data:/app/runtime/updater
     restart: unless-stopped
 
-  onlyoffice:
-    image: onlyoffice/documentserver:latest
-    ports:
-      - "${ONLYOFFICE_PORT:-8082}:80"
-    environment:
-      - JWT_ENABLED=true
-      - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-change-me-in-production}
-      - JWT_HEADER=${ONLYOFFICE_JWT_HEADER:-Authorization}
-    volumes:
-      - onlyoffice_data:/var/www/onlyoffice/Data
-      - onlyoffice_logs:/var/log/onlyoffice
-      - onlyoffice_lib:/var/lib/onlyoffice
+  worker:
+    build: .
+    command: ['celery', '-A', 'dtcall', 'worker', '--loglevel=INFO']
+    environment: *django-environment
+    depends_on: *app-depends-on
     restart: unless-stopped
 
-  # AI Orchestrator Sidecar (Independent process)
+  crm-event-worker:
+    build: .
+    command: ['python', 'manage.py', 'process_crm_events', '--retry-failed']
+    environment: *django-environment
+    depends_on: *app-depends-on
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import pathlib,sys; sys.exit(0 if b'process_crm_events' in pathlib.Path('/proc/1/cmdline').read_bytes() else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  beat:
+    build: .
+    command:
+      - celery
+      - -A
+      - dtcall
+      - beat
+      - --loglevel=INFO
+      - --scheduler
+      - django_celery_beat.schedulers:DatabaseScheduler
+    environment: *django-environment
+    depends_on: *app-depends-on
+
+  acquisition-worker:
+    build: .
+    command: ["python", "manage.py", "run_acquisition_worker"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
+  marketing-worker:
+    build: .
+    command: ["python", "manage.py", "run_marketing_worker"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
+  knowledge-worker:
+    build: .
+    command: ["python", "manage.py", "run_knowledge_worker", "--poll-seconds", "${KNOWLEDGE_WORKER_POLL_SECONDS:-2}"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    volumes:
+      - media_data:/app/media
+    restart: unless-stopped
+
+  backup-scheduler:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py auto_backup || true; sleep ${BACKUP_SCHEDULER_INTERVAL_SECONDS:-60}; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    volumes:
+      - media_data:/app/media
+    restart: unless-stopped
+
   ai-orchestrator:
     build: .
-    command: ["python", "manage.py", "run_ai_orchestrator"]
-    environment:
-      - DATABASE_ENGINE=${DATABASE_ENGINE:-postgresql}
-      - DATABASE_HOST=${DATABASE_HOST:-db}
-      - DATABASE_PORT=${DATABASE_PORT:-5432}
-      - DATABASE_NAME=${DATABASE_NAME:-dtcall}
-      - DATABASE_USER=${DATABASE_USER:-dtcall_user}
-      - DATABASE_PASSWORD=${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
-      - DJANGO_ALLOWED_HOSTS=${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,testserver,erp.dtcall.cn,www.dtcall.cn,dtcall.cn}
-      - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-https://erp.dtcall.cn,https://www.dtcall.cn,https://dtcall.cn}
-    depends_on:
-      - db
-      - redis
+    command: ['python', 'manage.py', 'run_ai_orchestrator']
+    environment: *django-environment
+    depends_on: *app-depends-on
     restart: unless-stopped
 
   project-risk-refresh:
     build: .
-    command: ["python", "manage.py", "run_project_risk_refresh_scheduler", "--hour", "12", "--minute", "0"]
-    environment:
-      - DATABASE_ENGINE=${DATABASE_ENGINE:-postgresql}
-      - DATABASE_HOST=${DATABASE_HOST:-db}
-      - DATABASE_PORT=${DATABASE_PORT:-5432}
-      - DATABASE_NAME=${DATABASE_NAME:-dtcall}
-      - DATABASE_USER=${DATABASE_USER:-dtcall_user}
-      - DATABASE_PASSWORD=${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
-      - DJANGO_ALLOWED_HOSTS=${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,testserver,erp.dtcall.cn,www.dtcall.cn,dtcall.cn}
-      - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-https://erp.dtcall.cn,https://www.dtcall.cn,https://dtcall.cn}
-    depends_on:
-      - db
-      - redis
+    command:
+      - python
+      - manage.py
+      - run_project_risk_refresh_scheduler
+      - --hour
+      - '12'
+      - --minute
+      - '0'
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
+  supplier-contract-expiry-reminders:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py send_supplier_framework_expiry_reminders || true; sleep 86400; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    volumes:
+      - media_data:/app/media
+    restart: unless-stopped
+
+  warehouse-storage-alerts:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py scan_warehouse_storage || true; sleep 86400; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
     restart: unless-stopped
 
 volumes:
+  media_data:
   postgres_data:
   redis_data:
-  onlyoffice_data:
-  onlyoffice_logs:
-  onlyoffice_lib:
+  staticfiles:
+  updater_data:

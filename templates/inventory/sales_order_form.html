@@ -37,6 +37,14 @@
                                 </div>
                             </div>
                         </div>
+                        <div class="layui-col-md6">
+                            <div class="layui-form-item">
+                                <label class="layui-form-label">贸易条款</label>
+                                <div class="layui-input-block">
+                                    <input type="text" name="trade_term" id="trade_term" placeholder="如 CIF、FOB、EXW" class="layui-input">
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     
                     <div class="layui-row layui-col-space15">
@@ -90,6 +98,7 @@
                                         <th style="width: 25%;">物料</th>
                                         <th style="width: 12%;">销售数量</th>
                                         <th style="width: 12%;">单价</th>
+                                        <th style="width: 12%;">指定批次</th>
                                         <th style="width: 10%;">折扣率</th>
                                         <th style="width: 12%;">金额</th>
                                         <th style="width: 12%;">期望发货</th>
@@ -101,6 +110,17 @@
                             <button type="button" class="layui-btn layui-btn-sm" id="addItemBtn">
                                 <i class="layui-icon">&#xe654;</i> 添加物料
                             </button>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="layui-elem-field" id="tracePanel" style="display:none;">
+                        <legend>订单货物追踪</legend>
+                        <div class="layui-field-box">
+                            <div id="traceSummary" class="layui-text"></div>
+                            <table class="layui-table" id="traceTable">
+                                <thead><tr><th>采购来源</th><th>批次</th><th>数量</th><th>已送货</th><th>当前阶段</th><th>所在位置</th><th>下一步</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
                         </div>
                     </fieldset>
                     
@@ -166,14 +186,15 @@
         </div>
     </div>
     
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
             var form = layui.form;
             var layer = layui.layer;
             
-            var id = getQueryParam('id');
+            var id = getRecordId();
             var items = [];
             
             var today = new Date().toISOString().split('T')[0];
@@ -192,6 +213,11 @@
                 if(r != null) return unescape(r[2]);
                 return null;
             }
+
+            function getRecordId() {
+                var match = window.location.pathname.match(/\/inventory\/sales\/(\d+)\/$/);
+                return match ? match[1] : getQueryParam('id');
+            }
             
             function initForm(){
                 $('#code').val('SO' + new Date().getTime());
@@ -200,7 +226,7 @@
                 form.render();
             }
             
-            function loadCustomers(){
+            function loadCustomers(selectedId){
                 $.ajax({
                     url: '/api/customer/',
                     type: 'GET',
@@ -211,15 +237,16 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#customer_id').html(html);
+                            if(selectedId){ $('#customer_id').val(selectedId); }
                             form.render('select');
                         }
                     }
                 });
             }
             
-            function loadWarehouses(){
+            function loadWarehouses(selectedId){
                 $.ajax({
-                    url: '/api/inventory/warehouse/',
+                    url: '/inventory/api/warehouse/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -228,6 +255,7 @@
                                 html += '<option value="' + item.id + '">' + item.name + '</option>';
                             });
                             $('#warehouse_id').html(html);
+                            if(selectedId){ $('#warehouse_id').val(selectedId); }
                             form.render('select');
                         }
                     }
@@ -236,7 +264,7 @@
             
             function loadData(id){
                 $.ajax({
-                    url: '/api/inventory/sales/' + id + '/',
+                    url: '/inventory/api/sales/' + id + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -244,6 +272,7 @@
                             $('#id').val(data.id);
                             $('#code').val(data.code);
                             $('#order_type').val(data.order_type);
+                            $('#trade_term').val(data.trade_term || '');
                             $('#customer_id').val(data.customer_id);
                             $('#warehouse_id').val(data.warehouse_id || '');
                             $('#order_date').val(data.order_date);
@@ -256,13 +285,26 @@
                             
                             items = data.items || [];
                             renderItems();
+                            renderTrace(data.trace);
                             
-                            loadCustomers();
-                            loadWarehouses();
+                            loadCustomers(data.customer_id);
+                            loadWarehouses(data.warehouse_id);
                             form.render();
                         }
                     }
                 });
+            }
+
+            function renderTrace(trace){
+                if(!trace || !trace.cargo || !trace.cargo.length){ return; }
+                $('#tracePanel').show();
+                $('#traceSummary').text('已配货：' + trace.allocated_quantity + '　已送货：' + trace.delivered_quantity + '　待办：' + ((trace.next_actions || []).join('、') || '无'));
+                var html = '';
+                trace.cargo.forEach(function(row){
+                    var next = (row.shipments || []).map(function(s){ return s.next_action; }).filter(Boolean).join('、') || '无';
+                    html += '<tr><td>' + (row.purchase_order_code || '未关联采购单') + '</td><td>' + (row.batch_number || '') + '</td><td>' + row.quantity + '</td><td>' + row.delivered_quantity + '</td><td>' + row.stage + '</td><td>' + (row.location || '') + '</td><td>' + next + '</td></tr>';
+                });
+                $('#traceTable tbody').html(html);
             }
             
             $('#addItemBtn').click(function(){
@@ -286,6 +328,7 @@
                                         quantity: 0,
                                         unit_price: item.retail_price || 0,
                                         discount_rate: 0,
+                                        batch_number: '',
                                         amount: 0,
                                         shipped_quantity: 0,
                                         expected_date: ''
@@ -306,6 +349,7 @@
                     html += '<td>' + item.item_code + ' ' + item.item_name + '</td>';
                     html += '<td><input type="number" class="layui-input" value="' + item.quantity + '" data-index="' + index + '" data-field="quantity"></td>';
                     html += '<td><input type="number" class="layui-input" value="' + item.unit_price + '" data-index="' + index + '" data-field="unit_price"></td>';
+                    html += '<td><input type="text" class="layui-input" value="' + (item.batch_number || '') + '" data-index="' + index + '" data-field="batch_number" placeholder="必填"></td>';
                     html += '<td><input type="number" class="layui-input" value="' + item.discount_rate + '" data-index="' + index + '" data-field="discount_rate"></td>';
                     html += '<td>' + item.amount.toFixed(2) + '</td>';
                     html += '<td><input type="date" class="layui-input" value="' + (item.expected_date || '') + '" data-index="' + index + '" data-field="expected_date"></td>';
@@ -361,6 +405,7 @@
                 submitData.items = items.map(function(item){
                     return {
                         item_id: item.item_id,
+                        batch_number: item.batch_number || '',
                         quantity: item.quantity,
                         unit_price: item.unit_price,
                         amount: item.amount,
@@ -370,7 +415,7 @@
                 });
                 
                 $.ajax({
-                    url: '/api/inventory/sales/',
+                    url: '/inventory/api/sales/',
                     type: 'POST',
                     contentType: 'application/json',
                     data: JSON.stringify(submitData),
@@ -379,7 +424,7 @@
                             layer.msg('保存成功', {icon: 1});
                             var index = parent.layer.getFrameIndex(window.name);
                             parent.layer.close(index);
-                            parent.table.reload('salesTable');
+                            parent.layui.table.reload('salesTable');
                         } else {
                             layer.msg(res.msg, {icon: 2});
                         }

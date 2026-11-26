@@ -1,23 +1,15 @@
 #!/bin/bash
-set -e
+set -eu
 
-has_database_config() {
-  [ -n "${DATABASE_URL:-}" ] || \
-  [ -n "${DATABASE_ENGINE:-}" ] || \
-  [ -n "${DATABASE_TYPE:-}" ] || \
-  [ -n "${DB_ENGINE:-}" ] || \
-  [ -n "${DATABASE_HOST:-}" ]
-}
-
-if [ "${AUTO_MIGRATE_ON_STARTUP:-true}" = "true" ] && has_database_config; then
-  echo "Running database migrations..."
-  python manage.py migrate --noinput || echo "Startup database migrations failed; continuing so the web database setup page can handle configuration."
-elif [ "${AUTO_MIGRATE_ON_STARTUP:-true}" = "true" ]; then
-  echo "No database configuration detected; skipping startup migrations for the web setup page."
+if [ "$#" -gt 0 ]; then
+  exec "$@"
 fi
 
-echo "Collecting static files..."
-python manage.py collectstatic --noinput
-
-echo "Starting Gunicorn server..."
-exec gunicorn dtcall.wsgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} --workers ${GUNICORN_WORKERS:-4}
+exec gunicorn dtcall.asgi:application \
+  --bind "${APP_HOST:-0.0.0.0}:${APP_PORT:-8000}" \
+  --worker-class uvicorn.workers.UvicornWorker \
+  --workers "${GUNICORN_WORKERS:-4}" \
+  --timeout "${GUNICORN_TIMEOUT:-120}" \
+  --graceful-timeout "${GUNICORN_GRACEFUL_TIMEOUT:-30}" \
+  --max-requests "${GUNICORN_MAX_REQUESTS:-2000}" \
+  --max-requests-jitter "${GUNICORN_MAX_REQUESTS_JITTER:-200}"

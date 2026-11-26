@@ -3,6 +3,7 @@
 只包含有数据库表的模型
 """
 
+from django.conf import settings
 from django.db import models
 from decimal import Decimal
 
@@ -97,6 +98,10 @@ class PaymentMethodChoices:
 class Expense(models.Model):
     """报销申请"""
 
+    approval = models.OneToOneField(
+        'approval.Approval', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='reimbursement_record', verbose_name='审批实例')
+
     code = models.CharField(max_length=100, default="", verbose_name="报销编码")
     subject_id = models.IntegerField(default=0, verbose_name="报销企业主体")
     admin_id = models.PositiveIntegerField(default=0, verbose_name="报销人ID")
@@ -141,6 +146,7 @@ class Expense(models.Model):
         verbose_name = "报销申请"
         verbose_name_plural = verbose_name
         ordering = ["-create_time"]
+        permissions = [("submit_expense", "提交报销审批"), ("approve_expense", "审批报销")]
 
     def __str__(self):
         return self.code
@@ -156,6 +162,7 @@ class Income(models.Model):
     """回款记录"""
 
     invoice_id = models.BigIntegerField(default=0, verbose_name="关联发票ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="关联销售订单ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="到账金额"
     )
@@ -326,6 +333,9 @@ class InvoiceRequest(models.Model):
     ]
 
     order_id = models.IntegerField(default=0, verbose_name="关联订单ID")
+    delivery_note = models.ForeignKey(
+        "inventory.DeliveryNote", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="invoice_requests", verbose_name="关联送货单")
     applicant_id = models.IntegerField(default=0, verbose_name="申请人ID")
     department_id = models.IntegerField(default=0, verbose_name="申请部门ID")
     amount = models.DecimalField(
@@ -936,7 +946,7 @@ class OrderFinanceRecord(models.Model):
         ("overdue", "逾期"),
     ]
 
-    order_id = models.IntegerField(default=0, verbose_name="关联订单ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="关联订单ID")
     total_amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="订单总金额"
     )
@@ -1014,6 +1024,7 @@ class FinanceAccount(models.Model):
         verbose_name = "资金账户"
         verbose_name_plural = verbose_name
         ordering = ["-create_time"]
+        permissions = [("view_statistics", "查看财务统计")]
 
     def __str__(self):
         return self.name
@@ -1101,7 +1112,7 @@ class AccountsReceivable(models.Model):
 
     code = models.CharField(max_length=100, default="", verbose_name="应收编号")
     customer_id = models.IntegerField(default=0, verbose_name="客户ID")
-    order_id = models.IntegerField(default=0, verbose_name="订单ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="订单ID")
     invoice_id = models.BigIntegerField(default=0, verbose_name="发票ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="应收金额"
@@ -1145,6 +1156,13 @@ class AccountsPayable(models.Model):
 
     code = models.CharField(max_length=100, default="", verbose_name="应付编号")
     supplier_id = models.IntegerField(default=0, verbose_name="供应商ID")
+    order_id = models.IntegerField(default=0, db_index=True, verbose_name="订单ID")
+    purchase_order_id = models.BigIntegerField(
+        default=0, db_index=True, verbose_name="关联库存采购单ID"
+    )
+    purchase_contract_id = models.BigIntegerField(
+        default=0, db_index=True, verbose_name="关联采购合同ID"
+    )
     expense_id = models.BigIntegerField(default=0, verbose_name="报销ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="应付金额"
@@ -1327,3 +1345,47 @@ class LedgerVoucher(models.Model):
 
     def get_status_display(self):
         return dict(self.STATUS_CHOICES).get(self.status, "未知")
+
+
+class CustomerBalanceAccount(models.Model):
+    """客户回购/尾差形成的可抵扣余额账户。"""
+    customer = models.OneToOneField(
+        'customer.Customer', on_delete=models.PROTECT,
+        related_name='finance_balance_account', verbose_name='客户')
+    currency = models.CharField(max_length=10, default='CNY', verbose_name='币种')
+    balance = models.DecimalField(max_digits=15, decimal_places=2, default=0, verbose_name='可抵扣余额')
+    update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'finance_customer_balance_account'
+
+    def __str__(self):
+        return f'{self.customer} - {self.currency} - {self.balance}'
+
+
+class CustomerBalanceEntry(models.Model):
+    """客户余额账户的不可变借贷流水。"""
+    ENTRY_CHOICES = (('credit', '增加余额'), ('debit', '抵扣余额'))
+    STATUS_CHOICES = (('posted', '已入账'), ('reversed', '已冲销'))
+
+    account = models.ForeignKey(
+        CustomerBalanceAccount, on_delete=models.PROTECT,
+        related_name='entries', verbose_name='余额账户')
+    entry_type = models.CharField(max_length=10, choices=ENTRY_CHOICES, verbose_name='流水方向')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, verbose_name='金额')
+    source_type = models.CharField(max_length=50, verbose_name='来源类型')
+    source_id = models.PositiveBigIntegerField(verbose_name='来源ID')
+    description = models.CharField(max_length=255, blank=True, verbose_name='说明')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='posted', verbose_name='状态')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='created_balance_entries', verbose_name='操作人')
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'finance_customer_balance_entry'
+        ordering = ['-create_time', '-id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='balance_entry_amount_positive'),
+            models.UniqueConstraint(fields=['source_type', 'source_id', 'entry_type'], name='balance_entry_source_direction_unique'),
+        ]

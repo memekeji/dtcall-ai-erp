@@ -16,6 +16,77 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
     required_payment_fields = {'amount', 'payment_date'}
     required_income_fields = {'amount', 'income_date'}
 
+    @staticmethod
+    def mcp_forms():
+        from apps.finance.forms import ExpenseForm, InvoiceForm, IncomeForm, PaymentForm
+
+        return {'expense': ExpenseForm, 'invoice': InvoiceForm, 'income': IncomeForm, 'payment': PaymentForm}
+
+    def _mcp_form(self, action, user, lock=False):
+        from apps.finance.models import BankTransaction
+
+        model_name = self._resolve_model_name(action)
+        form_class = self.mcp_forms()[model_name]
+        instance = None
+        data = {}
+        if action.operation != 'create':
+            queryset = form_class._meta.model.objects.all()
+            if model_name == 'expense' and not getattr(user, 'is_superuser', False):
+                queryset = queryset.filter(admin_id=user.pk)
+            instance = (queryset.select_for_update() if lock else queryset).get(pk=action.object_ids[0])
+            if model_name == 'expense' and instance.check_status not in (0, 3, 4):
+                raise ValueError('报销单只有草稿、驳回或撤回后才能编辑')
+            initial_form = form_class(instance=instance)
+            data = {name: initial_form[name].value() for name in initial_form.fields}
+            if model_name == 'payment':
+                data['account_id'] = BankTransaction.objects.filter(
+                    related_type='payment', related_id=instance.pk,
+                ).order_by('-id').values_list('account_id', flat=True).first() or 0
+        before = self._snapshot_instance(instance) if instance else None
+        data.update(action.changes)
+        form = form_class(data=data, instance=instance)
+        if not form.is_valid():
+            raise ValueError('; '.join(f'{name}: {", ".join(errors)}' for name, errors in form.errors.items()))
+        return form, before
+
+    def _mcp_action(self, action, user, execute=False):
+        permission = self._check_permission(action, user)
+        if not permission['allowed']:
+            return {'success': False, 'message': permission['message']}
+        model_name = self._resolve_model_name(action)
+        supported = {'expense': {'create', 'update'}, 'invoice': {'create', 'update'},
+                     'income': {'create'}, 'payment': {'create', 'update'}}
+        if action.operation not in supported.get(model_name, set()):
+            return {'success': False, 'message': '该财务操作尚未接入原生业务流程'}
+        from apps.finance.services import FinanceLinkageService, IncomeService, PaymentService
+
+        form, before = self._mcp_form(action, user, lock=execute)
+        instance = form.save(commit=False)
+        if action.operation == 'create' and model_name in {'expense', 'invoice'}:
+            instance.admin_id = user.pk
+            instance.did = getattr(user, 'did', 0) or 0
+            instance.create_time = int(timezone.now().timestamp())
+        if execute:
+            if model_name == 'payment':
+                instance = (PaymentService.create_payment(form.cleaned_data, user) if action.operation == 'create'
+                            else PaymentService.update_payment(instance, form.cleaned_data, user))
+            elif model_name == 'income':
+                instance = IncomeService.create_income(form.cleaned_data)
+            else:
+                instance.save()
+                if model_name == 'invoice':
+                    FinanceLinkageService.sync_invoice(instance)
+        after = self._snapshot_instance(instance)
+        # The account selector is not a model field, but changes the bank ledger.
+        if 'account_id' in form.cleaned_data:
+            after['account_id'] = form.cleaned_data['account_id']
+        result = self._single_change_set(
+            instance._meta.object_name, instance.pk or 'NEW', action.operation, before, after,
+            sorted(action.changes if before else after), rollback_model=model_name,
+        )
+        result['message'] = '操作已完成' if execute else '请核对财务变更'
+        return result
+
     def validate(self, action):
         model = self._resolve_model_name(action)
         if not model:
@@ -59,6 +130,8 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
         return {'success': True}
 
     def preview(self, action, user):
+        if (action.context or {}).get('execution_source') == 'mcp':
+            return self._mcp_action(action, user)
         validation = self.validate(action)
         if not validation.get('success'):
             return validation
@@ -140,6 +213,8 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
         return self._single_change_set(model_name, getattr(instance, 'id', action.object_ids[0]), 'update', before_snapshot, after_snapshot, sorted(normalized['payload'].keys()), rollback_model=rollback_model)
 
     def execute(self, action, user, operation=None):
+        if (action.context or {}).get('execution_source') == 'mcp':
+            return self._mcp_action(action, user, execute=True)
         preview = self.preview(action, user)
         if not preview.get('success'):
             return preview
@@ -245,7 +320,7 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
         }
 
     def allowed_income_fields(self):
-        return {'invoice_id', 'amount', 'income_date', 'file_ids', 'remark'}
+        return {'invoice_id', 'order_id', 'amount', 'income_date', 'file_ids', 'remark'}
 
     def allowed_order_record_fields(self):
         return {'order_id', 'total_amount', 'paid_amount', 'payment_status', 'due_date', 'remark'}
@@ -262,6 +337,7 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
     def _check_permission(self, action, user):
         model = self._resolve_model_name(action)
         permission_map = {
+            ('expense', 'create'): 'finance.add_expense',
             ('expense', 'update'): 'finance.change_reimbursement',
             ('expense', 'delete'): 'finance.delete_reimbursement',
             ('expense', 'approve'): 'finance.approve_reimbursement',
@@ -372,6 +448,8 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
             for field, value in (changes or {}).items():
                 if field == 'invoice_id':
                     payload[field] = int(value) if value not in (None, '') else 0
+                elif field == 'order_id':
+                    payload[field] = int(value) if value not in (None, '') else 0
                 elif field == 'amount':
                     payload[field] = Decimal(str(value))
                 elif field == 'income_date':
@@ -383,6 +461,7 @@ class FinanceModuleAdapter(AIBaseModuleAdapter):
 
         if not partial:
             payload.setdefault('invoice_id', 0)
+            payload.setdefault('order_id', 0)
             payload.setdefault('file_ids', '')
             payload.setdefault('remark', '')
             payload.setdefault('create_time', int(timezone.now().timestamp()))

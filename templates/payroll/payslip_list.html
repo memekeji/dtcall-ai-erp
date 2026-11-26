@@ -1,0 +1,68 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>工资单</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <style>
+        body { background:#f4f7fb; }
+        .wrap { padding:20px; }
+        .panel { background:#fff; border:1px solid #e5edf6; border-radius:8px; padding:16px; }
+        .toolbar { display:flex; justify-content:space-between; gap:12px; align-items:center; margin-bottom:12px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="panel">
+        <div class="toolbar">
+            <h2>工资单</h2>
+            <form method="get">
+                <select name="period" class="layui-select">
+                    <option value="">全部期间</option>
+                    {% for period in periods %}
+                    <option value="{{ period.id }}" {% if current_period_id == period.id %}selected{% endif %}>{{ period.name }}</option>
+                    {% endfor %}
+                </select>
+                <button class="layui-btn layui-btn-sm" type="submit">筛选</button>
+            </form>
+        </div>
+        <table class="layui-table">
+            <thead>
+            <tr>
+                <th>期间</th><th>员工</th><th>基本</th><th>请假</th><th>加班</th><th>奖惩</th><th>应发</th><th>实发</th><th>摘要</th><th>状态</th><th>操作</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for payslip in payslips %}
+            <tr>
+                <td>{{ payslip.period.name }}</td>
+                <td>{{ payslip.employee.name|default:payslip.employee.username }}</td>
+                <td>¥{{ payslip.base_salary|floatformat:2 }}</td>
+                <td>{{ payslip.leave_days }}天 / ¥{{ payslip.leave_deduction|floatformat:2 }}</td>
+                <td>{{ payslip.overtime_hours }}h / ¥{{ payslip.overtime_amount|floatformat:2 }}</td>
+                <td>¥{{ payslip.reward_amount|floatformat:2 }} / ¥{{ payslip.punishment_amount|floatformat:2 }}</td>
+                <td>¥{{ payslip.gross_salary|floatformat:2 }}</td>
+                <td>¥{{ payslip.net_salary|floatformat:2 }}</td>
+                <td>{{ payslip.smart_summary }}</td>
+                <td>{{ payslip.get_status_display }}</td>
+                <td>
+                    {% if payslip.status != 'paid' %}
+                    <form method="post" action="{% url 'payroll:payslip_paid' payslip.id %}">
+                        {% csrf_token %}
+                        <button class="layui-btn layui-btn-xs layui-btn-normal" type="submit">标记发放</button>
+                    </form>
+                    {% else %}
+                    已发放
+                    {% endif %}
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="11" style="text-align:center;color:#8a97a8;">暂无工资单，请先生成工资期间</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+</body>
+</html>

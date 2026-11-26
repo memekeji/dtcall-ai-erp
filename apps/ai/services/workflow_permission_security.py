@@ -86,41 +86,21 @@ class WorkflowPermissionService:
         permission: str
     ) -> bool:
         """检查用户权限"""
-        cache_key = f"{user_id}_{workflow_id}"
-
-        if cache_key in self.permission_cache:
-            cached_perms = self.permission_cache[cache_key]
-            if permission in cached_perms:
-                return cached_perms[permission] >= PermissionLevel.EXECUTE.value
-
-        workflow = AIWorkflow.objects.filter(id=workflow_id).first()
-        if not workflow:
+        from apps.user.models import Admin
+        from apps.ai.models import WorkflowPermission
+        user = Admin.objects.filter(pk=user_id).first()
+        if not user or not user.is_active:
             return False
-
-        has_permission = False
-
-        if str(workflow.created_by_id) == str(user_id):
-            has_permission = True
-        else:
-            from apps.ai.models import WorkflowPermission
-            perms = WorkflowPermission.objects.filter(
-                workflow_id=workflow_id,
-                user_id=user_id,
-                is_active=True
-            ).first()
-
-            if perms:
-                role = perms.role or 'viewer'
-                role_perms = self.role_permissions.get(role, set())
-                has_permission = permission in role_perms
-
-        self.permission_cache[cache_key] = {
-            'view': PermissionLevel.VIEW.value,
-            'edit': PermissionLevel.EDIT.value if has_permission else PermissionLevel.NONE.value,
-            'execute': PermissionLevel.EXECUTE.value if has_permission else PermissionLevel.NONE.value,
-            'manage': PermissionLevel.MANAGE.value if has_permission else PermissionLevel.NONE.value}
-
-        return has_permission
+        workflow = AIWorkflow.objects.filter(pk=workflow_id).first()
+        if not workflow or permission not in {'view', 'edit', 'execute', 'manage', 'delete', 'share'}:
+            return False
+        if user.is_superuser or user.pk in {workflow.owner_id, workflow.created_by_id}:
+            return True
+        if permission == 'view' and workflow.is_public:
+            return True
+        roles = WorkflowPermission.objects.filter(
+            workflow_id=workflow_id, user_id=user_id, is_active=True).values_list('role', flat=True)
+        return any(permission in self.role_permissions.get(role, set()) for role in roles)
 
     def grant_permission(
         self,

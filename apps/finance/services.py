@@ -13,6 +13,7 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from .access import finance_scope
 from .models import (
     AccountsPayable,
     AccountsReceivable,
@@ -119,8 +120,235 @@ def _normalize_datetime(value):
     return normalize_datetime_value(value)
 
 
+def process_finance_due_reminders(*, as_of=None, limit=100, remind_before_days=7):
+    """Send one idempotent in-app notice when an open balance enters its due window."""
+    from django.contrib.auth import get_user_model
+    from apps.message.models import Message
+    from apps.message.services import MessageService
+    from apps.customer.models import Customer
+    from apps.contract.models import Purchase
+    from apps.inventory.models import PurchaseOrder
+
+    as_of = as_of or timezone.now().date()
+    User = get_user_model()
+    result = {"attempted": 0, "notified": 0, "skipped": 0}
+    targets = (
+        ("receivable", AccountsReceivable, "received_amount"),
+        ("payable", AccountsPayable, "paid_amount"),
+    )
+
+    for kind, model, paid_field in targets:
+        excluded = ("settled", "bad_debt") if kind == "receivable" else ("settled",)
+        records = model.objects.filter(
+            due_date__isnull=False,
+            due_date__lte=as_of + timedelta(days=remind_before_days),
+        ).exclude(status__in=excluded).order_by("due_date", "id")[:max(0, limit)]
+        for record in records:
+            with transaction.atomic():
+                account = model.objects.select_for_update().filter(pk=record.pk).first()
+                if not account or account.due_date is None:
+                    result["skipped"] += 1
+                    continue
+                outstanding = max(Decimal("0"), account.amount - getattr(account, paid_field))
+                if outstanding <= 0:
+                    result["skipped"] += 1
+                    continue
+
+                stage = "overdue" if account.due_date < as_of else "upcoming"
+                related_type = f"finance_{kind}_{stage}_{account.due_date.isoformat()}"
+                if Message.objects.filter(
+                    related_object_type=related_type, related_object_id=account.pk
+                ).exists():
+                    result["skipped"] += 1
+                    continue
+
+                recipient_ids = set()
+                if kind == "receivable":
+                    customer = Customer.objects.filter(pk=account.customer_id).first()
+                    if customer:
+                        recipient_ids.update(
+                            value for value in (customer.principal_id, customer.belong_uid) if value
+                        )
+                    permission = "finance.view_accountsreceivable"
+                    route = "/finance/advanced/receivable/aging/"
+                else:
+                    if account.purchase_order_id:
+                        purchase_order = PurchaseOrder.objects.filter(
+                            pk=account.purchase_order_id
+                        ).only("creator_id").first()
+                        if purchase_order and purchase_order.creator_id:
+                            recipient_ids.add(purchase_order.creator_id)
+                    if account.purchase_contract_id:
+                        purchase_contract = Purchase.objects.filter(
+                            pk=account.purchase_contract_id
+                        ).only("admin_id").first()
+                        if purchase_contract and purchase_contract.admin_id:
+                            recipient_ids.add(purchase_contract.admin_id)
+                    permission = "finance.view_accountspayable"
+                    route = "/finance/advanced/payable/"
+
+                recipient_ids = set(
+                    User.objects.filter(id__in=recipient_ids, status=1).values_list(
+                        "id", flat=True
+                    )
+                )
+                for user in User.objects.filter(status=1).only("id").iterator():
+                    if user.has_perm(permission):
+                        recipient_ids.add(user.pk)
+                if not recipient_ids:
+                    result["skipped"] += 1
+                    continue
+
+                overdue_days = max((as_of - account.due_date).days, 0)
+                label = "应收款" if kind == "receivable" else "应付款"
+                title = (
+                    f"{label}已逾期：{account.code or account.pk}"
+                    if stage == "overdue"
+                    else f"{label}即将到期：{account.code or account.pk}"
+                )
+                content = (
+                    f"{account.code or account.pk} 尚有 {outstanding:.2f} 未结清，"
+                    f"到期日 {account.due_date:%Y-%m-%d}。"
+                    + (f"已逾期 {overdue_days} 天，请及时处理。" if stage == "overdue" else "请按期跟进。")
+                )
+                result["attempted"] += 1
+                message = MessageService.send_notification(
+                    title=title,
+                    content=content,
+                    category_code="task",
+                    user_ids=sorted(recipient_ids),
+                    priority=3 if stage == "overdue" else 2,
+                    related_object_type=related_type,
+                    related_object_id=account.pk,
+                    action_url=route,
+                )
+                if message is None:
+                    result["skipped"] += 1
+                else:
+                    result["notified"] += 1
+    return result
+
+
 class FinanceLinkageService:
     """财务与业务模块联动服务。"""
+
+    @staticmethod
+    def resolve_invoice_order_id(invoice_id: int) -> int:
+        """Resolve the sales order that owns an invoice when the legacy invoice table has no order field."""
+        if not invoice_id:
+            return 0
+        order_id = AccountsReceivable.objects.filter(
+            invoice_id=invoice_id, order_id__gt=0
+        ).values_list("order_id", flat=True).first()
+        if order_id:
+            return order_id
+        return InvoiceRequest.objects.filter(
+            invoice_id=invoice_id, order_id__gt=0
+        ).values_list("order_id", flat=True).first() or 0
+
+    @staticmethod
+    def sync_invoice(invoice: Invoice) -> AccountsReceivable:
+        """Create/refresh the receivable and attach the invoice to its sales order when known."""
+        order_id = FinanceLinkageService.resolve_invoice_order_id(invoice.id)
+        if order_id:
+            from apps.customer.models import CustomerOrder
+
+            order = CustomerOrder.objects.filter(
+                id=order_id, order_type="sales", delete_time=0
+            ).first()
+            if not order:
+                raise ValueError("发票关联的销售订单不存在")
+            if invoice.customer_id and order.customer_id != invoice.customer_id:
+                raise ValueError("发票与销售订单客户不一致")
+            FinanceLinkageService.ensure_customer_order_account(order)
+        return FinanceLinkageService.ensure_receivable_for_invoice(invoice, order_id)
+
+    @staticmethod
+    def validate_payment_links(data: Dict, exclude_payment_id: int = 0) -> Dict:
+        """Validate payment sources and return normalized integer relation IDs."""
+        from apps.contract.models import Purchase
+        from apps.customer.models import Customer, CustomerOrder
+        from apps.inventory.models import PurchaseOrder
+        from apps.project.models import Project
+
+        relation_fields = (
+            "expense_id", "customer_id", "order_id", "purchase_order_id",
+            "purchase_contract_id", "project_id",
+        )
+        ids = {field: int(data.get(field) or 0) for field in relation_fields}
+        if not any(ids.values()):
+            raise ValueError("至少关联一项业务对象")
+        amount = Decimal(str(data.get("amount") or 0))
+        if amount <= 0:
+            raise ValueError("付款金额必须大于0")
+
+        customer = Customer.objects.filter(id=ids["customer_id"], delete_time=0).first()
+        order = CustomerOrder.objects.filter(id=ids["order_id"], delete_time=0).first()
+        purchase_order = PurchaseOrder.objects.filter(id=ids["purchase_order_id"]).first()
+        purchase_contract = Purchase.objects.filter(id=ids["purchase_contract_id"]).first()
+        project = Project.objects.filter(id=ids["project_id"]).first()
+        expense = Expense.objects.filter(id=ids["expense_id"]).first()
+
+        if ids["customer_id"] and not customer:
+            raise ValueError("关联客户不存在")
+        if ids["order_id"] and not order:
+            raise ValueError("关联订单不存在")
+        if order:
+            if order.order_type != "purchase":
+                raise ValueError("销售订单请登记回款，不能登记付款")
+            if order.supplier_id and purchase_order and purchase_order.supplier_id != order.supplier_id:
+                raise ValueError("采购订单与客户采购订单供应商不一致")
+            if customer and order.customer_id != customer.id:
+                raise ValueError("所选客户与采购订单客户不一致")
+            ids["customer_id"] = order.customer_id or ids["customer_id"]
+        if project and customer and project.customer_id and project.customer_id != customer.id:
+            raise ValueError("所选项目与客户不一致")
+        if purchase_contract and project and purchase_contract.project_id and purchase_contract.project_id != project.id:
+            raise ValueError("采购合同与项目不一致")
+        if ids["expense_id"] and not expense:
+            raise ValueError("报销单不存在")
+        if expense and expense.check_status != FinanceStatus.EXPENSE_CHECK_APPROVED:
+            raise ValueError("仅审核通过的报销允许付款")
+
+        primary_sources = [
+            source for source in (order, purchase_order, purchase_contract, expense)
+            if source
+        ]
+        if len(primary_sources) > 1:
+            raise ValueError("采购订单、库存采购单、采购合同和报销单只能关联一个")
+
+        source_limits = []
+        if order:
+            source_limits.append((
+                "采购订单",
+                order.amount,
+                Payment.objects.filter(order_id=order.id).exclude(pk=exclude_payment_id),
+            ))
+        if purchase_order:
+            if purchase_order.status in (5, 6):
+                raise ValueError("采购订单已取消或中止，不能付款")
+            source_limits.append((
+                "采购订单",
+                purchase_order.total_amount,
+                Payment.objects.filter(purchase_order_id=purchase_order.id).exclude(pk=exclude_payment_id),
+            ))
+        if purchase_contract:
+            source_limits.append((
+                "采购合同",
+                purchase_contract.amount,
+                Payment.objects.filter(purchase_contract_id=purchase_contract.id).exclude(pk=exclude_payment_id),
+            ))
+        if expense:
+            source_limits.append((
+                "报销",
+                expense.cost,
+                Payment.objects.filter(expense_id=expense.id).exclude(pk=exclude_payment_id),
+            ))
+        for source_name, total, payments in source_limits:
+            paid = payments.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if paid + amount > (total or Decimal("0")):
+                raise ValueError(f"付款金额不能超过{source_name}剩余应付")
+        return ids
 
     @staticmethod
     def get_default_user():
@@ -166,9 +394,167 @@ class FinanceLinkageService:
         if updated_fields:
             finance_record.save(update_fields=updated_fields)
         if getattr(order, "finance_status", "") != "synced":
+            from apps.customer.models import CustomerOrder
+
+            CustomerOrder.objects.filter(pk=order.pk).update(finance_status="synced")
             order.finance_status = "synced"
-            order.save(update_fields=["finance_status"])
         return finance_record
+
+    @staticmethod
+    @transaction.atomic
+    def ensure_customer_order_account(order):
+        """为客户订单建立唯一的应收或应付账款。"""
+        if order is None or not order.pk:
+            raise ValueError("订单不能为空")
+
+        # Serialize automatic account creation for one order. Account tables use
+        # integer relation fields, so there is no database foreign-key lock here.
+        from apps.customer.models import CustomerOrder
+
+        order = CustomerOrder.objects.select_for_update().get(pk=order.pk)
+        due_date = order.order_date + timedelta(days=30) if order.order_date else None
+        now = int(timezone.now().timestamp())
+
+        if order.order_type == "purchase":
+            if not order.supplier_id:
+                raise ValueError("采购订单必须关联供应商")
+            receivables = AccountsReceivable.objects.filter(order_id=order.id)
+            if receivables.exclude(received_amount=0).exists():
+                raise ValueError("订单已有收款记录，不能改为采购订单")
+            payables = AccountsPayable.objects.filter(order_id=order.id)
+            payable = payables.order_by("id").first()
+            if payable and payable.paid_amount > order.amount:
+                raise ValueError("订单金额不能小于已付金额")
+
+            finance_record = FinanceLinkageService.ensure_order_finance_record(order)
+            receivables.delete()
+            if payable is None:
+                payable = AccountsPayable.objects.create(
+                    code=f"AP-{order.order_number}",
+                    supplier_id=order.supplier_id,
+                    order_id=order.id,
+                    amount=order.amount,
+                    paid_amount=Decimal("0"),
+                    due_date=due_date,
+                    status="pending",
+                    create_time=now,
+                    remark=f"采购订单 {order.order_number} 自动生成",
+                )
+            account = payable
+            updated_fields = []
+            for field, value in (
+                ("code", f"AP-{order.order_number}"),
+                ("supplier_id", order.supplier_id),
+                ("amount", order.amount),
+                ("due_date", due_date),
+            ):
+                if getattr(account, field) != value:
+                    setattr(account, field, value)
+                    updated_fields.append(field)
+            status = (
+                "settled"
+                if account.paid_amount >= account.amount
+                else "partial"
+                if account.paid_amount > 0
+                else "pending"
+            )
+            if account.status != status:
+                account.status = status
+                updated_fields.append("status")
+            if updated_fields:
+                account.save(update_fields=updated_fields)
+            paid_amount = Payment.objects.filter(order_id=order.id).aggregate(
+                total=Sum("amount")
+            )["total"] or Decimal("0")
+            paid_amount = min(paid_amount, finance_record.total_amount)
+            payment_status = (
+                "paid" if paid_amount >= finance_record.total_amount
+                else "partial" if paid_amount > 0 else "pending"
+            )
+            OrderFinanceRecord.objects.filter(pk=finance_record.pk).update(
+                paid_amount=paid_amount,
+                payment_status=payment_status,
+            )
+            account_status = (
+                "settled" if paid_amount >= account.amount
+                else "partial" if paid_amount > 0 else "pending"
+            )
+            AccountsPayable.objects.filter(pk=account.pk).update(
+                paid_amount=paid_amount,
+                status=account_status,
+            )
+            return finance_record, account
+
+        if not order.customer_id:
+            raise ValueError("销售订单必须关联客户")
+        payables = AccountsPayable.objects.filter(order_id=order.id)
+        if payables.exclude(paid_amount=0).exists():
+            raise ValueError("订单已有付款记录，不能改为销售订单")
+        receivables = AccountsReceivable.objects.filter(order_id=order.id)
+        receivable = receivables.order_by("id").first()
+        if receivable and receivable.received_amount > order.amount:
+            raise ValueError("订单金额不能小于已收金额")
+
+        finance_record = FinanceLinkageService.ensure_order_finance_record(order)
+        payables.delete()
+        if receivable is None:
+            receivable = AccountsReceivable.objects.create(
+                code=f"AR-{order.order_number}",
+                customer_id=order.customer_id,
+                order_id=order.id,
+                invoice_id=0,
+                amount=order.amount,
+                received_amount=Decimal("0"),
+                due_date=due_date,
+                status="pending",
+                create_time=now,
+                remark=f"销售订单 {order.order_number} 自动生成",
+            )
+        account = receivable
+        updated_fields = []
+        for field, value in (
+            ("code", f"AR-{order.order_number}"),
+            ("customer_id", order.customer_id),
+            ("amount", order.amount),
+            ("due_date", due_date),
+        ):
+            if getattr(account, field) != value:
+                setattr(account, field, value)
+                updated_fields.append(field)
+        status = (
+            "settled"
+            if account.received_amount >= account.amount
+            else "partial"
+            if account.received_amount > 0
+            else "pending"
+        )
+        if account.status != status:
+            account.status = status
+            updated_fields.append("status")
+        if updated_fields:
+            account.save(update_fields=updated_fields)
+        received_amount = Income.objects.filter(order_id=order.id).aggregate(
+            total=Sum("amount")
+        )["total"] or Decimal("0")
+        received_amount = min(received_amount, account.amount)
+        account_status = (
+            "settled" if received_amount >= account.amount
+            else "partial" if received_amount > 0 else "pending"
+        )
+        AccountsReceivable.objects.filter(pk=account.pk).update(
+            received_amount=received_amount,
+            status=account_status,
+        )
+        finance_paid_amount = min(received_amount, finance_record.total_amount)
+        finance_status = (
+            "paid" if finance_paid_amount >= finance_record.total_amount
+            else "partial" if finance_paid_amount > 0 else "pending"
+        )
+        OrderFinanceRecord.objects.filter(pk=finance_record.pk).update(
+            paid_amount=finance_paid_amount,
+            payment_status=finance_status,
+        )
+        return finance_record, account
 
     @staticmethod
     def apply_payment_to_order(payment: Payment) -> None:
@@ -177,9 +563,9 @@ class FinanceLinkageService:
         from apps.customer.models import CustomerOrder
 
         order = CustomerOrder.objects.filter(id=payment.order_id).first()
-        if not order:
+        if not order or order.order_type != "purchase":
             return
-        finance_record = FinanceLinkageService.ensure_order_finance_record(order)
+        finance_record, account = FinanceLinkageService.ensure_customer_order_account(order)
         paid_amount = (
             Payment.objects.filter(order_id=order.id).aggregate(total=Sum("amount"))[
                 "total"
@@ -194,35 +580,264 @@ class FinanceLinkageService:
         else:
             finance_record.payment_status = "paid"
         finance_record.save(update_fields=["paid_amount", "payment_status"])
+        if order.order_type == "purchase":
+            account.paid_amount = finance_record.paid_amount
+            account.status = (
+                "settled"
+                if account.paid_amount >= account.amount
+                else "partial"
+                if account.paid_amount > 0
+                else "pending"
+            )
+            account.save(update_fields=["paid_amount", "status"])
+
+    @staticmethod
+    def apply_income_to_order(income: Income) -> None:
+        """汇总销售订单回款，保持应收账款与订单财务记录一致。"""
+        if not income.order_id:
+            return
+        from apps.customer.models import CustomerOrder
+
+        order = CustomerOrder.objects.filter(id=income.order_id).first()
+        if order and order.order_type == "sales":
+            FinanceLinkageService.ensure_customer_order_account(order)
 
     @staticmethod
     def ensure_receivable_for_invoice(invoice: Invoice, order_id: int = 0) -> AccountsReceivable:
-        receivable, _ = AccountsReceivable.objects.get_or_create(
-            invoice_id=invoice.id,
-            defaults={
-                "code": invoice.code or f"AR-{invoice.id}",
-                "customer_id": invoice.customer_id,
-                "order_id": order_id,
-                "amount": invoice.amount,
-                "received_amount": Decimal("0"),
-                "status": "pending",
-                "create_time": int(timezone.now().timestamp()),
-                "remark": invoice.remark,
-            },
+        by_invoice = AccountsReceivable.objects.filter(invoice_id=invoice.id).order_by("id").first()
+        by_order = (
+            AccountsReceivable.objects.filter(order_id=order_id).order_by("id").first()
+            if order_id
+            else None
         )
+        receivable = by_order or by_invoice
+        merged_received_amount = None
+        if receivable is None:
+            receivable = AccountsReceivable.objects.create(
+                code=invoice.code or f"AR-{invoice.id}",
+                customer_id=invoice.customer_id,
+                order_id=order_id,
+                invoice_id=invoice.id,
+                amount=invoice.amount,
+                received_amount=Decimal("0"),
+                status="pending",
+                create_time=int(timezone.now().timestamp()),
+                remark=invoice.remark,
+            )
+        elif by_invoice and by_order and by_invoice.pk != by_order.pk:
+            # The order and invoice signals can run in either order. Collapse
+            # the duplicate and keep the larger received balance to avoid data loss.
+            merged_received_amount = max(
+                by_order.received_amount or Decimal("0"),
+                by_invoice.received_amount or Decimal("0"),
+                invoice.enter_amount or Decimal("0"),
+            )
+            receivable.received_amount = merged_received_amount
+            by_invoice.delete()
         updated_fields = []
-        if receivable.customer_id != invoice.customer_id:
-            receivable.customer_id = invoice.customer_id
-            updated_fields.append("customer_id")
-        if order_id and receivable.order_id != order_id:
-            receivable.order_id = order_id
-            updated_fields.append("order_id")
-        if receivable.amount != invoice.amount:
-            receivable.amount = invoice.amount
-            updated_fields.append("amount")
+        due_date = receivable.due_date
+        if order_id:
+            from apps.customer.models import CustomerOrder
+
+            order = CustomerOrder.objects.filter(id=order_id).first()
+            if order and order.order_date:
+                due_date = order.order_date + timedelta(days=30)
+        elif invoice.create_time and not due_date:
+            due_date = datetime.fromtimestamp(invoice.create_time).date() + timedelta(days=30)
+        values = {
+            "code": invoice.code or receivable.code or f"AR-{invoice.id}",
+            "customer_id": invoice.customer_id,
+            "order_id": order_id or receivable.order_id,
+            "invoice_id": invoice.id,
+            "amount": invoice.amount,
+            "due_date": due_date,
+            "remark": invoice.remark,
+        }
+        for field, value in values.items():
+            if getattr(receivable, field) != value:
+                setattr(receivable, field, value)
+                updated_fields.append(field)
+        if merged_received_amount is not None and "received_amount" not in updated_fields:
+            updated_fields.append("received_amount")
         if updated_fields:
             receivable.save(update_fields=updated_fields)
         return receivable
+
+    @staticmethod
+    @transaction.atomic
+    def ensure_expense_payable(expense: Expense) -> Optional[AccountsPayable]:
+        """Create or refresh the payable generated from an approved expense."""
+        if not expense or expense.check_status != FinanceStatus.EXPENSE_CHECK_APPROVED:
+            return None
+        expense_amount = Decimal(str(expense.cost or "0"))
+        if expense_amount <= 0:
+            return None
+
+        payables = AccountsPayable.objects.filter(expense_id=expense.id).order_by("id")
+        payable = payables.first()
+        if payable is None:
+            payable = AccountsPayable.objects.create(
+                code=f"AP-{expense.code or expense.id}",
+                supplier_id=0,
+                order_id=0,
+                expense_id=expense.id,
+                amount=expense_amount,
+                paid_amount=Decimal("0"),
+                due_date=datetime.fromtimestamp(expense.expense_time).date()
+                if expense.expense_time
+                else None,
+                status="pending",
+                create_time=int(timezone.now().timestamp()),
+                remark=f"报销 {expense.code or expense.id} 自动生成",
+            )
+        else:
+            payables.exclude(pk=payable.pk).delete()
+
+        paid_amount = Payment.objects.filter(expense_id=expense.id).aggregate(
+            total=Sum("amount")
+        )["total"] or Decimal("0")
+        paid_amount = min(paid_amount, expense_amount)
+        due_date = (
+            datetime.fromtimestamp(expense.expense_time).date()
+            if expense.expense_time
+            else None
+        )
+        payable.code = f"AP-{expense.code or expense.id}"
+        payable.amount = expense_amount
+        payable.paid_amount = paid_amount
+        payable.due_date = due_date
+        payable.status = (
+            "settled" if paid_amount >= payable.amount
+            else "partial" if paid_amount > 0 else "pending"
+        )
+        payable.save(update_fields=[
+            "code", "amount", "paid_amount", "due_date", "status"
+        ])
+        return payable
+
+    @staticmethod
+    @transaction.atomic
+    def ensure_purchase_order_payable(purchase_order) -> Optional[AccountsPayable]:
+        """为库存采购单维护唯一应付账款。"""
+        if not purchase_order or not purchase_order.pk:
+            return None
+        total_amount = Decimal(str(purchase_order.total_amount or "0"))
+        if purchase_order.status in (5, 6) or total_amount <= 0:
+            return None
+
+        payable = AccountsPayable.objects.filter(
+            purchase_order_id=purchase_order.id
+        ).order_by("id").first()
+        if payable is None:
+            payable = AccountsPayable.objects.create(
+                code=f"AP-{purchase_order.code}",
+                supplier_id=purchase_order.supplier_id,
+                order_id=0,
+                purchase_order_id=purchase_order.id,
+                expense_id=0,
+                amount=total_amount,
+                paid_amount=Decimal("0"),
+                due_date=purchase_order.payment_due_date,
+                status="pending",
+                create_time=int(timezone.now().timestamp()),
+                remark=f"库存采购单 {purchase_order.code} 自动生成",
+            )
+        else:
+            AccountsPayable.objects.filter(
+                purchase_order_id=purchase_order.id
+            ).exclude(pk=payable.pk).delete()
+
+        paid_amount = Payment.objects.filter(
+            purchase_order_id=purchase_order.id
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        payable.code = f"AP-{purchase_order.code}"
+        payable.supplier_id = purchase_order.supplier_id
+        payable.amount = total_amount
+        payable.paid_amount = min(paid_amount, total_amount)
+        payable.due_date = purchase_order.payment_due_date
+        payable.status = (
+            "settled" if payable.paid_amount >= payable.amount
+            else "partial" if payable.paid_amount > 0 else "pending"
+        )
+        payable.save(update_fields=[
+            "code", "supplier_id", "amount", "paid_amount", "due_date", "status"
+        ])
+        return payable
+
+    @staticmethod
+    def apply_payment_to_purchase_order(payment: Payment) -> None:
+        """汇总库存采购单付款，保持应付台账与付款记录一致。"""
+        if not payment.purchase_order_id:
+            return
+        from apps.inventory.models import PurchaseOrder
+
+        purchase_order = PurchaseOrder.objects.filter(
+            id=payment.purchase_order_id
+        ).first()
+        if purchase_order:
+            FinanceLinkageService.ensure_purchase_order_payable(purchase_order)
+
+    @staticmethod
+    @transaction.atomic
+    def ensure_purchase_contract_payable(purchase_contract) -> Optional[AccountsPayable]:
+        """为采购合同维护唯一应付账款。"""
+        if not purchase_contract or not purchase_contract.pk:
+            return None
+        amount = Decimal(str(purchase_contract.amount or "0"))
+        if purchase_contract.delete_time or amount <= 0:
+            return None
+
+        payable = AccountsPayable.objects.filter(
+            purchase_contract_id=purchase_contract.id
+        ).order_by("id").first()
+        if payable is None:
+            payable = AccountsPayable.objects.create(
+                code=f"AP-{purchase_contract.code or purchase_contract.id}",
+                supplier_id=0,
+                order_id=0,
+                purchase_order_id=0,
+                purchase_contract_id=purchase_contract.id,
+                expense_id=0,
+                amount=amount,
+                paid_amount=Decimal("0"),
+                due_date=purchase_contract.payment_due_date,
+                status="pending",
+                create_time=int(timezone.now().timestamp()),
+                remark=f"采购合同 {purchase_contract.code or purchase_contract.id} 自动生成",
+            )
+        else:
+            AccountsPayable.objects.filter(
+                purchase_contract_id=purchase_contract.id
+            ).exclude(pk=payable.pk).delete()
+
+        paid_amount = Payment.objects.filter(
+            purchase_contract_id=purchase_contract.id
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        payable.code = f"AP-{purchase_contract.code or purchase_contract.id}"
+        payable.amount = amount
+        payable.paid_amount = min(paid_amount, amount)
+        payable.due_date = purchase_contract.payment_due_date
+        payable.status = (
+            "settled" if payable.paid_amount >= payable.amount
+            else "partial" if payable.paid_amount > 0 else "pending"
+        )
+        payable.save(update_fields=[
+            "code", "amount", "paid_amount", "due_date", "status"
+        ])
+        return payable
+
+    @staticmethod
+    def apply_payment_to_purchase_contract(payment: Payment) -> None:
+        """汇总采购合同付款，保持应付台账与付款记录一致。"""
+        if not payment.purchase_contract_id:
+            return
+        from apps.contract.models import Purchase
+
+        purchase_contract = Purchase.objects.filter(
+            id=payment.purchase_contract_id
+        ).first()
+        if purchase_contract:
+            FinanceLinkageService.ensure_purchase_contract_payable(purchase_contract)
 
     @staticmethod
     def refresh_receivable_for_invoice(invoice: Invoice, order_id: int = 0) -> None:
@@ -338,31 +953,25 @@ class BankTransactionService:
                 .first()
             )
             if existing:
-                if existing.account_id != account.id:
-                    AdvancedFinanceService.apply_account_balance(
-                        existing.account_id,
-                        existing.amount,
-                        existing.direction,
-                        reverse=True,
-                    )
-                    existing.account = account
-                if (
-                    existing.amount != amount
+                balance_changed = (
+                    existing.account_id != account.id
+                    or existing.amount != amount
                     or existing.direction != direction
-                    or existing.transaction_date != transaction_date
-                ):
+                )
+                if balance_changed:
                     AdvancedFinanceService.apply_account_balance(
                         existing.account_id,
                         existing.amount,
                         existing.direction,
                         reverse=True,
                     )
-                    existing.amount = amount
-                    existing.direction = direction
-                    existing.transaction_date = transaction_date
                     AdvancedFinanceService.apply_account_balance(
                         account.id, amount, direction
                     )
+                existing.account = account
+                existing.amount = amount
+                existing.direction = direction
+                existing.transaction_date = transaction_date
                 existing.counterparty = counterparty
                 existing.purpose = purpose
                 existing.match_status = match_status
@@ -537,7 +1146,7 @@ class BankTransactionService:
                     auto_generated=True,
                 )
             if order:
-                FinanceLinkageService.ensure_order_finance_record(order)
+                FinanceLinkageService.ensure_customer_order_account(order)
 
         if normalized_row["invoice_code"]:
             invoice = Invoice.objects.filter(code=normalized_row["invoice_code"]).first()
@@ -866,8 +1475,10 @@ class ExpenseService:
         return True, "付款成功", payment
 
     @staticmethod
-    def get_expense_statistics(start_ts=None, end_ts=None) -> Dict:
+    def get_expense_statistics(start_ts=None, end_ts=None, user=None) -> Dict:
         queryset = Expense.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_ts:
             queryset = queryset.filter(expense_time__gte=start_ts)
         if end_ts:
@@ -923,6 +1534,8 @@ class ExpenseService:
             expense.save(
                 update_fields=["check_status", "check_time", "check_history_uids"]
             )
+            if action == "approve":
+                FinanceLinkageService.ensure_expense_payable(expense)
             success_count += 1
 
         fail_count = len(expense_ids) - success_count
@@ -934,25 +1547,45 @@ class InvoiceService:
 
     @staticmethod
     def issue_invoice(invoice_id: int, user) -> Tuple[bool, str]:
-        try:
-            invoice = Invoice.objects.get(id=invoice_id)
-        except Invoice.DoesNotExist:
-            return False, "发票不存在"
+        with transaction.atomic():
+            try:
+                invoice = Invoice.objects.select_for_update().get(id=invoice_id)
+            except Invoice.DoesNotExist:
+                return False, "发票不存在"
 
-        if invoice.open_status == FinanceStatus.INVOICE_OPEN_STATUS_DONE:
-            return False, "发票已开具"
+            if invoice.open_status != FinanceStatus.INVOICE_OPEN_STATUS_NOT:
+                return False, "当前状态不允许开票"
 
-        invoice.open_status = FinanceStatus.INVOICE_OPEN_STATUS_DONE
-        invoice.open_admin_id = getattr(user, "id", 0) or 0
-        invoice.open_time = int(timezone.now().timestamp())
-        invoice.save(update_fields=["open_status", "open_admin_id", "open_time"])
-        return True, "开票成功"
+            invoice.open_status = FinanceStatus.INVOICE_OPEN_STATUS_DONE
+            invoice.open_admin_id = getattr(user, "id", 0) or 0
+            invoice.open_time = int(timezone.now().timestamp())
+            invoice.save(update_fields=["open_status", "open_admin_id", "open_time"])
+            return True, "开票成功"
+
+    @staticmethod
+    def void_invoice(invoice_id: int) -> Tuple[bool, str]:
+        with transaction.atomic():
+            try:
+                invoice = Invoice.objects.select_for_update().get(id=invoice_id)
+            except Invoice.DoesNotExist:
+                return False, "发票不存在"
+
+            if invoice.open_status != FinanceStatus.INVOICE_OPEN_STATUS_DONE:
+                return False, "只有已开票的发票可以作废"
+
+            invoice.open_status = FinanceStatus.INVOICE_OPEN_STATUS_VOID
+            invoice.save(update_fields=["open_status"])
+            return True, "发票已作废"
 
     @staticmethod
     def refresh_income_status(invoice: Invoice) -> Invoice:
-        paid_amount = Income.objects.filter(invoice_id=invoice.id).aggregate(
+        direct_amount = Income.objects.filter(invoice_id=invoice.id).aggregate(
             total=Sum("amount")
         )["total"] or Decimal("0")
+        verified_amount = InvoiceVerifyRecord.objects.filter(invoice_id=invoice.id).aggregate(
+            total=Sum("amount")
+        )["total"] or Decimal("0")
+        paid_amount = direct_amount + verified_amount
         invoice.enter_amount = min(paid_amount, invoice.amount)
         if invoice.enter_amount <= 0:
             invoice.enter_status = FinanceStatus.ENTER_STATUS_NOT
@@ -973,8 +1606,10 @@ class InvoiceService:
         return invoice
 
     @staticmethod
-    def get_invoice_statistics(start_ts=None, end_ts=None) -> Dict:
+    def get_invoice_statistics(start_ts=None, end_ts=None, user=None) -> Dict:
         queryset = Invoice.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_ts:
             queryset = queryset.filter(create_time__gte=start_ts)
         if end_ts:
@@ -1020,26 +1655,64 @@ class IncomeService:
     @staticmethod
     def create_income(data: Dict) -> Income:
         with transaction.atomic():
+            invoice_id = int(data.get("invoice_id") or 0)
+            order_id = int(data.get("order_id") or 0)
+            if invoice_id and not order_id:
+                order_id = AccountsReceivable.objects.filter(
+                    invoice_id=invoice_id
+                ).values_list("order_id", flat=True).first() or 0
+                if not order_id:
+                    order_id = InvoiceRequest.objects.filter(
+                        invoice_id=invoice_id
+                    ).values_list("order_id", flat=True).first() or 0
+            invoice = Invoice.objects.select_for_update().filter(id=invoice_id).first()
+            if invoice_id and not invoice:
+                raise ValueError("关联发票不存在")
+            if order_id:
+                from apps.customer.models import CustomerOrder
+
+                order = CustomerOrder.objects.select_for_update().filter(id=order_id).first()
+                if not order or order.order_type != "sales":
+                    raise ValueError("回款只能关联销售订单")
+                if invoice and invoice.customer_id and invoice.customer_id != order.customer_id:
+                    raise ValueError("发票与销售订单客户不一致")
+            amount = Decimal(str(data.get("amount") or 0))
+            if amount <= 0:
+                raise ValueError("回款金额必须大于0")
+            if invoice:
+                received = Income.objects.filter(invoice_id=invoice.id).aggregate(
+                    total=Sum("amount")
+                )["total"] or Decimal("0")
+                if received + amount > invoice.amount:
+                    raise ValueError("回款金额不能超过发票剩余待回款")
+            if order_id:
+                received = Income.objects.filter(order_id=order_id).aggregate(
+                    total=Sum("amount")
+                )["total"] or Decimal("0")
+                if received + amount > order.amount:
+                    raise ValueError("回款金额不能超过销售订单剩余应收")
             income = Income.objects.create(
-                invoice_id=data.get("invoice_id") or 0,
-                amount=Decimal(str(data.get("amount") or 0)),
+                invoice_id=invoice_id,
+                order_id=order_id,
+                amount=amount,
                 income_date=_normalize_datetime(data.get("income_date")),
                 file_ids=data.get("file_ids", ""),
                 remark=data.get("remark", ""),
                 create_time=int(timezone.now().timestamp()),
             )
             if income.invoice_id:
-                invoice = Invoice.objects.filter(id=income.invoice_id).first()
                 if invoice:
                     InvoiceService.refresh_income_status(invoice)
             BankTransactionService.create_for_income(
                 income, int(data.get("account_id") or 0)
             )
+            FinanceLinkageService.apply_income_to_order(income)
             return income
 
     @staticmethod
     def delete_income(income: Income) -> None:
         invoice_id = income.invoice_id
+        order_id = income.order_id
         with transaction.atomic():
             BankTransactionService.delete_related_transaction("income", income.id)
             income.delete()
@@ -1047,29 +1720,69 @@ class IncomeService:
                 invoice = Invoice.objects.filter(id=invoice_id).first()
                 if invoice:
                     InvoiceService.refresh_income_status(invoice)
+            if order_id:
+                FinanceLinkageService.apply_income_to_order(Income(order_id=order_id))
 
     @staticmethod
     def verify_income(income_id: int, verify_data: List[Dict]) -> Tuple[bool, str]:
-        try:
-            income = Income.objects.get(id=income_id)
-        except Income.DoesNotExist:
-            return False, "回款记录不存在"
-
-        total_verify = sum(Decimal(str(item.get("amount", 0))) for item in verify_data)
-        if total_verify > income.amount:
-            return False, "核销金额超出回款金额"
-
         with transaction.atomic():
+            income = Income.objects.select_for_update().filter(id=income_id).first()
+            if not income:
+                return False, "回款记录不存在"
+            total_verify = Decimal("0")
+            existing_verify = InvoiceVerifyRecord.objects.filter(
+                income_id=income.id
+            ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            allocations = []
+            batch_invoice_ids = set()
+            income_customer_id = 0
+            if income.invoice_id:
+                income_customer_id = Invoice.objects.filter(
+                    id=income.invoice_id
+                ).values_list("customer_id", flat=True).first() or 0
+            elif income.order_id:
+                from apps.customer.models import CustomerOrder
+
+                income_customer_id = CustomerOrder.objects.filter(
+                    id=income.order_id
+                ).values_list("customer_id", flat=True).first() or 0
             for item in verify_data:
-                invoice_id = item.get("invoice_id")
+                invoice_id = int(item.get("invoice_id") or 0)
                 amount = Decimal(str(item.get("amount", 0)))
                 if not invoice_id or amount <= 0:
                     continue
+                if invoice_id in batch_invoice_ids:
+                    return False, "同一发票不能重复核销"
+                batch_invoice_ids.add(invoice_id)
+                total_verify += amount
                 invoice = (
                     Invoice.objects.select_for_update().filter(id=invoice_id).first()
                 )
                 if not invoice:
-                    continue
+                    return False, "核销发票不存在"
+                if income_customer_id and invoice.customer_id != income_customer_id:
+                    return False, "核销发票与回款业务客户不一致"
+                if income.invoice_id:
+                    if invoice.id == income.invoice_id:
+                        return False, "该回款已关联此发票，不能重复核销"
+                    return False, "回款已关联发票，不能再分配其他发票"
+                if InvoiceVerifyRecord.objects.filter(
+                    income_id=income.id, invoice_id=invoice.id
+                ).exists():
+                    return False, "该回款已经核销此发票"
+                direct_amount = Income.objects.filter(invoice_id=invoice.id).aggregate(
+                    total=Sum("amount")
+                )["total"] or Decimal("0")
+                verified_amount = InvoiceVerifyRecord.objects.filter(
+                    invoice_id=invoice.id
+                ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+                if direct_amount + verified_amount + amount > invoice.amount:
+                    return False, "核销金额超过发票剩余待核销金额"
+                allocations.append((invoice, amount))
+
+            if existing_verify + total_verify > income.amount:
+                return False, "核销金额超出回款剩余金额"
+            for invoice, amount in allocations:
                 InvoiceVerifyRecord.objects.create(
                     invoice_id=invoice.id,
                     income=income,
@@ -1081,8 +1794,10 @@ class IncomeService:
         return True, "核销成功"
 
     @staticmethod
-    def get_income_statistics(start_date=None, end_date=None) -> Dict:
+    def get_income_statistics(start_date=None, end_date=None, user=None) -> Dict:
         queryset = Income.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_date:
             queryset = queryset.filter(income_date__gte=start_date)
         if end_date:
@@ -1099,83 +1814,157 @@ class PaymentService:
 
     @staticmethod
     def create_payment(data: Dict, user=None) -> Payment:
-        payment_date = _normalize_datetime(data.get("payment_date"))
-        expense_id = int(data.get("expense_id") or 0)
-        customer_id = int(data.get("customer_id") or 0)
-        order_id = int(data.get("order_id") or 0)
-        purchase_order_id = int(data.get("purchase_order_id") or 0)
-        purchase_contract_id = int(data.get("purchase_contract_id") or 0)
-        project_id = int(data.get("project_id") or 0)
-        amount = Decimal(str(data.get("amount") or 0))
-        if not any(
-            [
-                expense_id,
-                customer_id,
-                order_id,
-                purchase_order_id,
-                purchase_contract_id,
-                project_id,
-            ]
-        ):
-            raise ValueError("至少关联一项业务对象")
-
-        if order_id and not customer_id:
-            from apps.customer.models import CustomerOrder
-
-            order = CustomerOrder.objects.filter(id=order_id).first()
-            if order and order.customer_id:
-                customer_id = order.customer_id
-
-        if project_id and not customer_id:
-            from apps.project.models import Project
-
-            project = Project.objects.filter(id=project_id).first()
-            if project and project.customer_id:
-                customer_id = project.customer_id
-
-        expense = Expense.objects.filter(id=expense_id).first() if expense_id else None
-        if expense:
-            success, message, payment = ExpenseService.mark_paid(
-                expense.id,
-                user,
-                amount,
-                payment_date=payment_date,
-                file_ids=data.get("file_ids", ""),
-                remark=data.get("remark", ""),
-                customer_id=customer_id,
-                order_id=order_id,
-                purchase_order_id=purchase_order_id,
-                purchase_contract_id=purchase_contract_id,
-                project_id=project_id,
-            )
-            if not success:
-                raise ValueError(message)
+        with transaction.atomic():
+            relation_ids = FinanceLinkageService.validate_payment_links(data)
+            payment_date = _normalize_datetime(data.get("payment_date"))
+            amount = Decimal(str(data.get("amount") or 0))
+            expense = Expense.objects.filter(id=relation_ids["expense_id"]).first()
+            if expense:
+                success, message, payment = ExpenseService.mark_paid(
+                    expense.id,
+                    user,
+                    amount,
+                    payment_date=payment_date,
+                    file_ids=data.get("file_ids", ""),
+                    remark=data.get("remark", ""),
+                    customer_id=relation_ids["customer_id"],
+                    order_id=relation_ids["order_id"],
+                    purchase_order_id=relation_ids["purchase_order_id"],
+                    purchase_contract_id=relation_ids["purchase_contract_id"],
+                    project_id=relation_ids["project_id"],
+                )
+                if not success:
+                    raise ValueError(message)
+            else:
+                payment = Payment.objects.create(
+                    **relation_ids,
+                    amount=amount,
+                    payment_date=payment_date,
+                    file_ids=data.get("file_ids", ""),
+                    remark=data.get("remark", ""),
+                    create_time=int(timezone.now().timestamp()),
+                )
             BankTransactionService.create_for_payment(
                 payment, int(data.get("account_id") or 0)
             )
             FinanceLinkageService.apply_payment_to_order(payment)
+            FinanceLinkageService.apply_payment_to_purchase_order(payment)
+            FinanceLinkageService.apply_payment_to_purchase_contract(payment)
             return payment
 
-        payment = Payment.objects.create(
-            expense_id=expense_id,
-            customer_id=customer_id,
-            order_id=order_id,
-            purchase_order_id=purchase_order_id,
-            purchase_contract_id=purchase_contract_id,
-            project_id=project_id,
-            amount=amount,
-            payment_date=payment_date,
-            file_ids=data.get("file_ids", ""),
-            remark=data.get("remark", ""),
-            create_time=int(timezone.now().timestamp()),
+    @staticmethod
+    def update_payment(payment: Payment, data: Dict, user=None) -> Payment:
+        """更新付款记录，并同步其报销状态、订单汇总和银行流水。"""
+        relation_fields = (
+            "expense_id",
+            "customer_id",
+            "order_id",
+            "purchase_order_id",
+            "purchase_contract_id",
+            "project_id",
         )
-        BankTransactionService.create_for_payment(payment, int(data.get("account_id") or 0))
-        FinanceLinkageService.apply_payment_to_order(payment)
-        return payment
+        relation_ids = FinanceLinkageService.validate_payment_links(
+            data, exclude_payment_id=payment.pk
+        )
+        payment_date = _normalize_datetime(data.get("payment_date"))
+        amount = Decimal(str(data.get("amount") or 0))
+        if amount <= 0:
+            raise ValueError("付款金额必须大于0")
+
+        with transaction.atomic():
+            payment = Payment.objects.select_for_update().get(pk=payment.pk)
+            previous_expense_id = payment.expense_id
+            previous_order_id = payment.order_id
+            previous_purchase_order_id = payment.purchase_order_id
+            previous_purchase_contract_id = payment.purchase_contract_id
+            expense_id = relation_ids["expense_id"]
+            if expense_id:
+                expense = Expense.objects.select_for_update().filter(id=expense_id).first()
+                if not expense:
+                    raise ValueError("报销单不存在")
+                if expense.check_status != FinanceStatus.EXPENSE_CHECK_APPROVED:
+                    raise ValueError("仅审核通过的报销允许付款")
+            else:
+                expense = None
+
+            for field, value in relation_ids.items():
+                setattr(payment, field, value)
+            payment.amount = amount
+            payment.payment_date = payment_date
+            payment.file_ids = data.get("file_ids", "")
+            payment.remark = data.get("remark", "")
+            payment.save(
+                update_fields=[
+                    *relation_fields,
+                    "amount",
+                    "payment_date",
+                    "file_ids",
+                    "remark",
+                ]
+            )
+
+            if expense:
+                expense.pay_status = FinanceStatus.PAY_STATUS_PAID
+                expense.pay_admin_id = getattr(user, "id", 0) or 0
+                expense.pay_time = int(payment_date.timestamp())
+                expense.save(update_fields=["pay_status", "pay_admin_id", "pay_time"])
+
+            if previous_expense_id and previous_expense_id != expense_id:
+                has_other_payment = Payment.objects.filter(
+                    expense_id=previous_expense_id
+                ).exclude(id=payment.id).exists()
+                if not has_other_payment:
+                    Expense.objects.filter(id=previous_expense_id).update(
+                        pay_status=FinanceStatus.PAY_STATUS_PENDING,
+                        pay_admin_id=0,
+                        pay_time=0,
+                    )
+
+            account_id = int(data.get("account_id") or 0)
+            if account_id:
+                BankTransactionService.create_for_payment(payment, account_id)
+            else:
+                BankTransactionService.delete_related_transaction("payment", payment.id)
+            if previous_order_id and previous_order_id != payment.order_id:
+                FinanceLinkageService.apply_payment_to_order(
+                    Payment(order_id=previous_order_id)
+                )
+            if (
+                previous_purchase_order_id
+                and previous_purchase_order_id != relation_ids["purchase_order_id"]
+            ):
+                from apps.inventory.models import PurchaseOrder
+
+                previous_purchase_order = PurchaseOrder.objects.filter(
+                    id=previous_purchase_order_id
+                ).first()
+                if previous_purchase_order:
+                    FinanceLinkageService.ensure_purchase_order_payable(
+                        previous_purchase_order
+                    )
+            if (
+                previous_purchase_contract_id
+                and previous_purchase_contract_id != relation_ids["purchase_contract_id"]
+            ):
+                from apps.contract.models import Purchase
+
+                previous_purchase_contract = Purchase.objects.filter(
+                    id=previous_purchase_contract_id
+                ).first()
+                if previous_purchase_contract:
+                    FinanceLinkageService.ensure_purchase_contract_payable(
+                        previous_purchase_contract
+                    )
+            FinanceLinkageService.apply_payment_to_order(payment)
+            FinanceLinkageService.apply_payment_to_purchase_order(payment)
+            FinanceLinkageService.apply_payment_to_purchase_contract(payment)
+            return payment
 
     @staticmethod
-    def get_payment_statistics(start_date=None, end_date=None) -> Dict:
+    def get_payment_statistics(start_date=None, end_date=None, user=None) -> Dict:
         queryset = Payment.objects.all()
+        if user is not None:
+            queryset = finance_scope(user, queryset)
         if start_date:
             queryset = queryset.filter(payment_date__gte=start_date)
         if end_date:
@@ -1194,55 +1983,81 @@ class InvoiceRequestService:
     def approve_request(
         request_id: int, user, action: str, comment: str = ""
     ) -> Tuple[bool, str]:
-        try:
-            request = InvoiceRequest.objects.get(id=request_id)
-        except InvoiceRequest.DoesNotExist:
-            return False, "申请不存在"
-
-        if request.status != "pending":
-            return False, "该申请已被处理"
-
         from apps.customer.models import CustomerOrder
+        from apps.inventory.models import DeliveryNote
+        from apps.finance.access import finance_scope
 
-        order = CustomerOrder.objects.select_related("customer").filter(id=request.order_id).first()
+        if not user or not user.has_perm('finance.change_invoicerequest'):
+            return False, "没有开票申请审批权限"
 
-        request.status = action
-        request.reviewer_id = getattr(user, "id", 0) or 0
-        request.review_time = int(timezone.now().timestamp())
-        request.review_comment = comment
-        request.save(
-            update_fields=["status", "reviewer_id", "review_time", "review_comment"]
-        )
+        with transaction.atomic():
+            request = finance_scope(user, InvoiceRequest.objects.select_for_update()).filter(id=request_id).first()
+            if not request:
+                return False, "申请不存在"
+            if request.status != "pending":
+                return False, "该申请已被处理"
+            if action not in ("approved", "rejected"):
+                return False, "不支持的审批操作"
+            order = CustomerOrder.objects.select_related("customer").filter(id=request.order_id).first()
+            note = DeliveryNote.objects.select_for_update().select_related(
+                "customer", "sales_order__contract"
+            ).filter(id=request.delivery_note_id).first()
+            if action == "approved":
+                if not note:
+                    return False, "开票申请必须关联送货单"
+                if order and (order.order_type != "sales" or order.customer_id != note.customer_id):
+                    return False, "关联销售订单与送货单客户不一致"
+                if note.status != "delivered":
+                    return False, "送货单尚未完成送货，不能开票"
+                contract = note.sales_order.contract
+                if (note.sales_order.order_type == "contract" or contract) and (
+                    not contract or contract.check_status != 2 or not contract.sign_time or not contract.scan_file
+                ):
+                    return False, "销售合同尚未完成审批及回签，不能开票"
+                if not note.customer_receipt_file or not note.customer_receipt_date:
+                    return False, "客户收货确认尚未回收，不能开票"
+                issued_amount = InvoiceRequest.objects.filter(
+                    delivery_note=note, status="invoiced"
+                ).exclude(pk=request.pk).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+                if request.amount <= 0 or issued_amount + request.amount > note.total_amount:
+                    return False, "本次开票金额超过送货单剩余可开金额"
 
-        if action == "approved":
-            invoice = Invoice.objects.create(
-                customer_id=order.customer_id if order and order.customer_id else 0,
-                contract_id=getattr(order.contract, "id", 0) if order and getattr(order, "contract_id", 0) else 0,
-                amount=request.amount,
-                admin_id=request.applicant_id,
-                invoice_type=request.invoice_type,
-                invoice_title=request.invoice_title,
-                invoice_tax=request.tax_number,
-                open_status=FinanceStatus.INVOICE_OPEN_STATUS_NOT,
-                create_time=int(timezone.now().timestamp()),
-                remark=request.reason,
-            )
-            request.invoice_id = invoice.id
-            request.invoice_time = int(timezone.now().timestamp())
-            request.status = "invoiced"
-            request.save(update_fields=["invoice_id", "invoice_time", "status"])
-            CustomerOrder.objects.filter(id=request.order_id).update(
-                invoice_request_status="approved"
-            )
-            if order:
-                FinanceLinkageService.ensure_order_finance_record(order)
-                FinanceLinkageService.ensure_receivable_for_invoice(invoice, order_id=order.id)
-        elif action == "rejected":
-            CustomerOrder.objects.filter(id=request.order_id).update(
-                invoice_request_status="rejected"
-            )
+            request.status = action
+            request.reviewer_id = getattr(user, "id", 0) or 0
+            request.review_time = int(timezone.now().timestamp())
+            request.review_comment = comment
+            request.save(update_fields=["status", "reviewer_id", "review_time", "review_comment"])
 
-        return True, "审批成功"
+            if action == "approved":
+                invoice = Invoice.objects.create(
+                    customer_id=note.customer_id,
+                    contract_id=getattr(note.sales_order.contract, "id", 0),
+                    amount=request.amount,
+                    admin_id=request.applicant_id,
+                    invoice_type=request.invoice_type,
+                    invoice_title=request.invoice_title,
+                    invoice_tax=request.tax_number,
+                    open_status=FinanceStatus.INVOICE_OPEN_STATUS_NOT,
+                    create_time=int(timezone.now().timestamp()),
+                    remark=request.reason,
+                )
+                request.invoice_id = invoice.id
+                request.invoice_time = int(timezone.now().timestamp())
+                request.status = "invoiced"
+                request.save(update_fields=["invoice_id", "invoice_time", "status"])
+                invoiced_amount = InvoiceRequest.objects.filter(
+                    delivery_note=note, status="invoiced"
+                ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+                note.invoice_status = "invoiced" if invoiced_amount >= note.total_amount else "partial"
+                note.save(update_fields=["invoice_status", "update_time"])
+                CustomerOrder.objects.filter(id=request.order_id).update(invoice_request_status="approved")
+                if order:
+                    FinanceLinkageService.ensure_customer_order_account(order)
+                    FinanceLinkageService.ensure_receivable_for_invoice(invoice, order_id=order.id)
+            else:
+                CustomerOrder.objects.filter(id=request.order_id).update(invoice_request_status="rejected")
+
+            return True, "审批成功"
 
 
 class AdvancedFinanceService:
@@ -1395,20 +2210,24 @@ class FinanceStatisticsService:
     """财务统计服务类"""
 
     @staticmethod
-    def get_dashboard_statistics() -> Dict:
+    def get_dashboard_statistics(user=None) -> Dict:
+        def scoped(model):
+            queryset = model.objects.all()
+            return finance_scope(user, queryset) if user is not None else queryset
+
         today = timezone.now().date()
         month_start = today.replace(day=1)
         month_start_dt = timezone.datetime.combine(month_start, timezone.datetime.min.time())
         month_start_ts = int(month_start_dt.timestamp())
 
         # ---- 本月统计（带月度过滤） ----
-        expense_stats = ExpenseService.get_expense_statistics(start_ts=month_start_ts)
-        invoice_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts)
-        income_stats = IncomeService.get_income_statistics(start_date=month_start_dt)
-        payment_stats = PaymentService.get_payment_statistics(start_date=month_start_dt)
+        expense_stats = ExpenseService.get_expense_statistics(start_ts=month_start_ts, user=user)
+        invoice_stats = InvoiceService.get_invoice_statistics(start_ts=month_start_ts, user=user)
+        income_stats = IncomeService.get_income_statistics(start_date=month_start_dt, user=user)
+        payment_stats = PaymentService.get_payment_statistics(start_date=month_start_dt, user=user)
 
         # 本月订单财务统计
-        month_order_qs = OrderFinanceRecord.objects.filter(create_time__gte=month_start_ts)
+        month_order_qs = scoped(OrderFinanceRecord).filter(create_time__gte=month_start_ts)
         month_order_stats = month_order_qs.aggregate(
             total_count=Count("id"),
             total_amount=Sum("total_amount"),
@@ -1418,7 +2237,7 @@ class FinanceStatisticsService:
         month_order_paid = month_order_stats["paid_amount"] or Decimal("0")
 
         # 本月应收统计
-        month_receivable_qs = AccountsReceivable.objects.filter(create_time__gte=month_start_ts)
+        month_receivable_qs = scoped(AccountsReceivable).filter(create_time__gte=month_start_ts)
         month_receivable_stats = month_receivable_qs.aggregate(
             total_count=Count("id"),
             total_amount=Sum("amount"),
@@ -1426,7 +2245,7 @@ class FinanceStatisticsService:
         )
 
         # 本月应付统计
-        month_payable_qs = AccountsPayable.objects.filter(create_time__gte=month_start_ts)
+        month_payable_qs = scoped(AccountsPayable).filter(create_time__gte=month_start_ts)
         month_payable_stats = month_payable_qs.aggregate(
             total_count=Count("id"),
             total_amount=Sum("amount"),
@@ -1434,13 +2253,13 @@ class FinanceStatisticsService:
         )
 
         # 本月银行流水统计
-        month_bank_qs = BankTransaction.objects.filter(transaction_date__gte=month_start)
+        month_bank_qs = scoped(BankTransaction).filter(transaction_date__gte=month_start)
         month_bank_stats = month_bank_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("amount")
         )
 
         # 本月凭证统计
-        month_voucher_qs = LedgerVoucher.objects.filter(create_time__gte=month_start_ts)
+        month_voucher_qs = scoped(LedgerVoucher).filter(create_time__gte=month_start_ts)
         month_voucher_stats = month_voucher_qs.aggregate(
             total_count=Count("id"),
             debit_amount=Sum("debit_amount"),
@@ -1448,25 +2267,25 @@ class FinanceStatisticsService:
         )
 
         # 本月税务统计
-        month_tax_qs = TaxRecord.objects.filter(create_time__gte=month_start_ts)
+        month_tax_qs = scoped(TaxRecord).filter(create_time__gte=month_start_ts)
         month_tax_stats = month_tax_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("tax_amount")
         )
 
         # 本月费用分配统计
-        month_allocation_qs = CostAllocation.objects.filter(create_time__gte=month_start_ts)
+        month_allocation_qs = scoped(CostAllocation).filter(create_time__gte=month_start_ts)
         month_allocation_stats = month_allocation_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("total_amount")
         )
 
         # 本月预提统计
-        month_accrual_qs = ExpenseAccrual.objects.filter(create_time__gte=month_start_ts)
+        month_accrual_qs = scoped(ExpenseAccrual).filter(create_time__gte=month_start_ts)
         month_accrual_stats = month_accrual_qs.aggregate(
             total_count=Count("id"), total_amount=Sum("amount")
         )
 
         # 本月现金流计划统计
-        month_cash_flow_qs = CashFlowPlan.objects.filter(create_time__gte=month_start_ts)
+        month_cash_flow_qs = scoped(CashFlowPlan).filter(create_time__gte=month_start_ts)
         month_cash_flow_stats = month_cash_flow_qs.aggregate(
             total_count=Count("id"),
             expected_amount=Sum("expected_amount"),
@@ -1474,7 +2293,7 @@ class FinanceStatisticsService:
         )
 
         # 本月凭证行统计
-        month_voucher_line_qs = LedgerVoucherLine.objects.filter(create_time__gte=month_start_ts)
+        month_voucher_line_qs = scoped(LedgerVoucherLine).filter(create_time__gte=month_start_ts)
         month_voucher_line_stats = month_voucher_line_qs.aggregate(
             total_count=Count("id"),
             debit_amount=Sum("debit_amount"),
@@ -1482,22 +2301,22 @@ class FinanceStatisticsService:
         )
 
         # ---- 累计统计（全量，适合账号/资产/预算等基础数据） ----
-        account_stats = FinanceAccount.objects.aggregate(
+        account_stats = scoped(FinanceAccount).aggregate(
             total_count=Count("id"), total_balance=Sum("current_balance")
         )
-        budget_stats = FinanceBudget.objects.aggregate(
+        budget_stats = scoped(FinanceBudget).aggregate(
             total_count=Count("id"),
             total_amount=Sum("budget_amount"),
             used_amount=Sum("used_amount"),
         )
-        asset_stats = FixedAsset.objects.aggregate(
+        asset_stats = scoped(FixedAsset).aggregate(
             total_count=Count("id"),
             original_value=Sum("asset__purchase_price"),
             accumulated_depreciation=Sum("accumulated_depreciation"),
         )
-        report_stats = FinancialReport.objects.aggregate(total_count=Count("id"))
-        ratio_stats = FinancialRatio.objects.aggregate(total_count=Count("id"))
-        subject_stats = ChartOfAccount.objects.aggregate(total_count=Count("id"))
+        report_stats = scoped(FinancialReport).aggregate(total_count=Count("id"))
+        ratio_stats = scoped(FinancialRatio).aggregate(total_count=Count("id"))
+        subject_stats = scoped(ChartOfAccount).aggregate(total_count=Count("id"))
 
         # ---- 计算派生值 ----
         asset_original = asset_stats["original_value"] or Decimal("0")
@@ -1513,7 +2332,7 @@ class FinanceStatisticsService:
 
         # 预算预警计数
         budget_warning_count = 0
-        for budget in FinanceBudget.objects.filter(status="active"):
+        for budget in scoped(FinanceBudget).filter(status="active"):
             if budget.usage_rate >= budget.warning_rate:
                 budget_warning_count += 1
 
@@ -1561,7 +2380,7 @@ class FinanceStatisticsService:
                 "total_count": month_bank_stats["total_count"] or 0,
                 "total_amount": float(month_bank_stats["total_amount"] or Decimal("0")),
                 "unmatched_count": month_bank_qs.filter(match_status="unmatched").count(),
-                "difference_count": BankReconciliation.objects.filter(
+                "difference_count": scoped(BankReconciliation).filter(
                     status="difference"
                 ).count(),
             },
@@ -1613,22 +2432,22 @@ class FinanceStatisticsService:
             },
             # 待处理统计（全量）
             "pending": {
-                "expenses": Expense.objects.filter(
+                "expenses": scoped(Expense).filter(
                     check_status=FinanceStatus.EXPENSE_CHECK_PENDING
                 ).count(),
-                "expense_payments": Expense.objects.filter(
+                "expense_payments": scoped(Expense).filter(
                     check_status=FinanceStatus.EXPENSE_CHECK_APPROVED,
                     pay_status=FinanceStatus.PAY_STATUS_PENDING,
                 ).count(),
-                "invoices": Invoice.objects.filter(
+                "invoices": scoped(Invoice).filter(
                     open_status=FinanceStatus.INVOICE_OPEN_STATUS_NOT
                 ).count(),
-                "requests": InvoiceRequest.objects.filter(status="pending").count(),
+                "requests": scoped(InvoiceRequest).filter(status="pending").count(),
             },
             # 累计统计（基础数据，适合账号/资产/预算/报表等）
             "account_stats": {
                 "total_count": account_stats["total_count"] or 0,
-                "active_count": FinanceAccount.objects.filter(status="active").count(),
+                "active_count": scoped(FinanceAccount).filter(status="active").count(),
                 "total_balance": float(account_stats["total_balance"] or Decimal("0")),
             },
             "budget_stats": {
@@ -1645,61 +2464,61 @@ class FinanceStatisticsService:
                 "original_value": float(asset_original),
                 "accumulated_depreciation": float(asset_depreciation),
                 "net_value": float(asset_net_value),
-                "active_count": FixedAsset.objects.filter(status="active").count(),
+                "active_count": scoped(FixedAsset).filter(status="active").count(),
             },
             "period_close_stats": {
-                "open_count": FinancialPeriodClose.objects.exclude(
+                "open_count": scoped(FinancialPeriodClose).exclude(
                     status="closed"
                 ).count(),
-                "closed_count": FinancialPeriodClose.objects.filter(
+                "closed_count": scoped(FinancialPeriodClose).filter(
                     status="closed"
                 ).count(),
             },
             "report_stats": {
                 "total_count": report_stats["total_count"] or 0,
-                "draft_count": FinancialReport.objects.filter(status="draft").count(),
-                "approved_count": FinancialReport.objects.filter(
+                "draft_count": scoped(FinancialReport).filter(status="draft").count(),
+                "approved_count": scoped(FinancialReport).filter(
                     status="approved"
                 ).count(),
             },
             "ratio_stats": {
                 "total_count": ratio_stats["total_count"] or 0,
-                "warning_count": FinancialRatio.objects.filter(
+                "warning_count": scoped(FinancialRatio).filter(
                     status="warning"
                 ).count(),
-                "risk_count": FinancialRatio.objects.filter(status="risk").count(),
+                "risk_count": scoped(FinancialRatio).filter(status="risk").count(),
             },
             "subject_stats": {
                 "total_count": subject_stats["total_count"] or 0,
-                "active_count": ChartOfAccount.objects.filter(status="active").count(),
+                "active_count": scoped(ChartOfAccount).filter(status="active").count(),
             },
             # 风险统计（全量）
             "risk_stats": {
-                "overdue_receivables": AccountsReceivable.objects.filter(
+                "overdue_receivables": scoped(AccountsReceivable).filter(
                     due_date__lt=today_date
                 )
                 .exclude(status__in=["settled", "bad_debt"])
                 .count(),
-                "overdue_payables": AccountsPayable.objects.filter(
+                "overdue_payables": scoped(AccountsPayable).filter(
                     due_date__lt=today_date
                 )
                 .exclude(status="settled")
                 .count(),
-                "bank_differences": BankReconciliation.objects.filter(
+                "bank_differences": scoped(BankReconciliation).filter(
                     status="difference"
                 ).count(),
-                "unposted_vouchers": LedgerVoucher.objects.filter(
+                "unposted_vouchers": scoped(LedgerVoucher).filter(
                     status="draft"
                 ).count(),
-                "overdue_taxes": TaxRecord.objects.filter(status="overdue").count(),
-                "open_periods": FinancialPeriodClose.objects.exclude(
+                "overdue_taxes": scoped(TaxRecord).filter(status="overdue").count(),
+                "open_periods": scoped(FinancialPeriodClose).exclude(
                     status="closed"
                 ).count(),
-                "draft_reports": FinancialReport.objects.filter(status="draft").count(),
-                "overdue_cash_plans": CashFlowPlan.objects.filter(
+                "draft_reports": scoped(FinancialReport).filter(status="draft").count(),
+                "overdue_cash_plans": scoped(CashFlowPlan).filter(
                     status="planned", expected_date__lt=today_date
                 ).count(),
-                "risk_ratios": FinancialRatio.objects.filter(status="risk").count(),
+                "risk_ratios": scoped(FinancialRatio).filter(status="risk").count(),
             },
         }
 

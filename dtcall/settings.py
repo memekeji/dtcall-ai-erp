@@ -11,14 +11,33 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 import os
+import socket
 import sys
+import tempfile
+import threading
+from importlib.util import find_spec
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlparse, urlunparse
 
 from django.core.exceptions import ImproperlyConfigured
-from apps.system.database_config_utils import normalize_mysql_init_command
+from django.core.management.utils import get_random_secret_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _parse_env_assignment(line):
+    line = line.strip()
+    if not line or line.startswith('#'):
+        return None
+    if line.startswith('export '):
+        line = line[7:].lstrip()
+    if '=' not in line:
+        return None
+    key, value = line.split('=', 1)
+    key = key.strip()
+    if not key or not key.replace('_', 'a').isalnum() or key[0].isdigit():
+        return None
+    return key, value.strip().strip('"').strip("'")
 
 
 def _load_env_file():
@@ -26,10 +45,10 @@ def _load_env_file():
     if not env_path.exists():
         return
     for line in env_path.read_text(encoding='utf-8').splitlines():
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
+        assignment = _parse_env_assignment(line)
+        if assignment is None:
             continue
-        key, value = line.split('=', 1)
+        key, value = assignment
         _set_env_from_file(key, value)
 
 
@@ -61,6 +80,16 @@ def _env_int(name, default=0):
         raise ImproperlyConfigured(f'{name} must be an integer') from exc
 
 
+def _env_float(name, default=0.0):
+    value = os.environ.get(name)
+    if value is None or value.strip() == '':
+        return default
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f'{name} must be a float') from exc
+
+
 def _env_list(name, default=None):
     value = os.environ.get(name, '').strip()
     if not value:
@@ -68,20 +97,81 @@ def _env_list(name, default=None):
     return [item.strip() for item in value.split(',') if item.strip()]
 
 
+def _resolve_secret_key(value):
+    secret_key = (value or '').strip()
+    if not secret_key:
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY must be set for every Django process'
+        )
+    return secret_key
+
+
+_secret_key_lock = threading.Lock()
+
+
+def _ensure_secret_key(env_path=None):
+    secret_key = os.environ.get('DJANGO_SECRET_KEY', '').strip()
+    if secret_key:
+        return secret_key
+
+    env_path = Path(env_path or BASE_DIR / '.env')
+    lock_path = env_path.with_name(f'{env_path.name}.lock')
+    with _secret_key_lock, lock_path.open('a+', encoding='utf-8') as lock_file:
+        try:
+            import fcntl
+        except ImportError:
+            fcntl = None
+        if fcntl:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            existing = env_path.read_text(encoding='utf-8') if env_path.exists() else ''
+            for line in existing.splitlines():
+                assignment = _parse_env_assignment(line)
+                if assignment and assignment[0] == 'DJANGO_SECRET_KEY' and assignment[1]:
+                    secret_key = assignment[1].strip().strip('"').strip("'")
+                    os.environ['DJANGO_SECRET_KEY'] = secret_key
+                    return secret_key
+
+            secret_key = get_random_secret_key()
+            lines = existing.splitlines()
+            updated = []
+            replaced = False
+            for line in lines:
+                assignment = _parse_env_assignment(line)
+                if assignment and assignment[0] == 'DJANGO_SECRET_KEY':
+                    if not replaced:
+                        updated.append(f'DJANGO_SECRET_KEY={secret_key}')
+                        replaced = True
+                else:
+                    updated.append(line)
+            if not replaced:
+                updated.append(f'DJANGO_SECRET_KEY={secret_key}')
+
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', newline='\n',
+                dir=env_path.parent, delete=False,
+            ) as temporary:
+                temporary.write('\n'.join(updated) + '\n')
+                temporary_path = Path(temporary.name)
+            temporary_path.chmod(0o600)
+            os.replace(temporary_path, env_path)
+            os.environ['DJANGO_SECRET_KEY'] = secret_key
+            return secret_key
+        finally:
+            if fcntl:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = _env_bool('DEBUG', True)
+DEBUG = _env_bool('DEBUG', False)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # 使用环境变量存储 SECRET_KEY，生产环境必须设置此环境变量
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '').strip()
-if not SECRET_KEY:
-    if DEBUG:
-        SECRET_KEY = 'django-insecure-fallback-key-for-development-only'
-    else:
-        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DEBUG=False')
+SECRET_KEY = _resolve_secret_key(_ensure_secret_key())
 
 # 域名和网络配置
 # 允许访问的主机名/IP列表
@@ -118,7 +208,7 @@ SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', not DEBUG)
 # CSRF信任的源列表，可通过 CSRF_TRUSTED_ORIGINS 追加或覆盖生产域名。
 _default_csrf_trusted_origins = [
     'https://www.dtcall.cn',  # 主域名
-    '192.168.1.152',      # 裸域名
+    'http://192.168.1.152',
     'https://erp.dtcall.cn',  # ERP生产域名
     'https://erp.51mimu.com',   # 正式环境
 ]
@@ -133,13 +223,27 @@ AUTHENTICATION_BACKENDS = [
     'django.contrib.auth.backends.ModelBackend',  # Django默认认证后端
 ]
 
-X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'SAMEORIGIN' if DEBUG else 'DENY')
+X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'SAMEORIGIN')
 
 # ONLYOFFICE integration
 ONLYOFFICE_ENABLED = _env_bool('ONLYOFFICE_ENABLED', False)
 ONLYOFFICE_SERVER_URL = os.environ.get('ONLYOFFICE_SERVER_URL', '').strip()
 ONLYOFFICE_PUBLIC_PATH = os.environ.get('ONLYOFFICE_PUBLIC_PATH', '/office/').strip() or '/office/'
-ONLYOFFICE_JWT_SECRET = os.environ.get('ONLYOFFICE_JWT_SECRET', '').strip()
+
+
+def _resolve_onlyoffice_jwt_secret(enabled, value):
+    secret = (value or '').strip()
+    if enabled and not secret:
+        raise ImproperlyConfigured(
+            'ONLYOFFICE_JWT_SECRET must be set when ONLYOFFICE_ENABLED=True'
+        )
+    return secret
+
+
+ONLYOFFICE_JWT_SECRET = _resolve_onlyoffice_jwt_secret(
+    ONLYOFFICE_ENABLED,
+    os.environ.get('ONLYOFFICE_JWT_SECRET'),
+)
 ONLYOFFICE_JWT_HEADER = os.environ.get('ONLYOFFICE_JWT_HEADER', 'Authorization').strip() or 'Authorization'
 ONLYOFFICE_VERIFY_SSL = _env_bool('ONLYOFFICE_VERIFY_SSL', not DEBUG)
 ONLYOFFICE_CALLBACK_BASE_URL = os.environ.get('ONLYOFFICE_CALLBACK_BASE_URL', '').strip()
@@ -147,6 +251,10 @@ ONLYOFFICE_DOCUMENT_TITLE_MAX_LENGTH = _env_int('ONLYOFFICE_DOCUMENT_TITLE_MAX_L
 
 # Application definition
 AUTH_USER_MODEL = 'user.Admin'
+CELERY_BEAT_AVAILABLE = (
+    find_spec('celery') is not None
+    and find_spec('django_celery_beat') is not None
+)
 
 INSTALLED_APPS = [
     'django.contrib.auth',
@@ -161,7 +269,9 @@ INSTALLED_APPS = [
     'django_filters',
     'apps.user.apps.UserConfig',
     'apps.customer',
+    'apps.crm.apps.CrmConfig',
     'apps.finance',
+    'apps.payroll.apps.PayrollConfig',
     'apps.common',
     'apps.contract',
     'apps.enterprise',
@@ -175,6 +285,7 @@ INSTALLED_APPS = [
     'apps.approval',
     'apps.message',
     'apps.spider',
+    'apps.marketing.apps.MarketingConfig',
     'apps.disk',
     'apps.system.apps.SystemConfig',
     'apps.personal',
@@ -185,6 +296,9 @@ INSTALLED_APPS = [
     'apps.hrbp',
     'apps.supply_chain.apps.SupplyChainConfig',
 ]
+
+if CELERY_BEAT_AVAILABLE:
+    INSTALLED_APPS.insert(INSTALLED_APPS.index('captcha'), 'django_celery_beat')
 
 # 验证码配置
 CAPTCHA_CHALLENGE_FUNCT = 'dtcall.utils.captcha_challenge'  # 使用加法验证码
@@ -202,12 +316,14 @@ CAPTCHA_BACKGROUND_COLOR = '#FFFFFF'  # 白色背景
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'apps.system.middleware.session_middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
+    'apps.system.middleware.module_access_middleware.ModuleAccessMiddleware',
     'apps.system.middleware.data_permission_middleware.DataPermissionMiddleware',
     'apps.system.middleware.permission_middleware.PermissionMiddleware',
     'apps.system.middleware.operation_log_middleware.OperationLogMiddleware',
@@ -228,9 +344,10 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'django.template.context_processors.csrf',
-            'apps.system.context_processors.get_menus',
-            'django.template.context_processors.static',
-            'apps.system.context_processors.system_config',
+                'apps.system.context_processors.get_menus',
+                'django.template.context_processors.static',
+                'apps.system.context_processors.system_config',
+                'apps.system.context_processors.embedded_page',
                 'apps.system.context_processors.system_version',
             ],
             'libraries': {
@@ -242,15 +359,167 @@ TEMPLATES = [
 REDIS_HOST = os.environ.get('REDIS_HOST', '').strip()
 REDIS_PORT = os.environ.get('REDIS_PORT', '6379').strip()
 REDIS_PASSWORD = os.environ.get('REDIS_PASSWORD', '').strip()
-if REDIS_HOST:
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+REDIS_SCHEME = os.environ.get('REDIS_SCHEME', 'redis').strip() or 'redis'
+REDIS_USERNAME = os.environ.get('REDIS_USERNAME', '').strip()
+REDIS_QUERY = os.environ.get('REDIS_QUERY', '').strip()
+REDIS_CONNECT_TIMEOUT = _env_float('REDIS_CONNECT_TIMEOUT', 0.5)
+REDIS_SOCKET_TIMEOUT = _env_float('REDIS_SOCKET_TIMEOUT', 0.5)
+REDIS_HEALTHCHECK_TIMEOUT = _env_float('REDIS_HEALTHCHECK_TIMEOUT', 0.3)
+REDIS_IGNORE_EXCEPTIONS = _env_bool('REDIS_IGNORE_EXCEPTIONS', True)
+
+
+def _redis_is_configured(host=None, url=None):
+    configured_host = REDIS_HOST if host is None else host
+    configured_url = REDIS_URL if url is None else url
+    return bool((configured_host or '').strip() or (configured_url or '').strip())
+
+
+def _redis_connection_target(host=None, port=None, url=None):
+    configured_url = REDIS_URL if url is None else url
+    parsed = urlparse(configured_url) if configured_url else None
+    if parsed and parsed.scheme in ('redis', 'rediss'):
+        target_host = parsed.hostname or ''
+        target_port = parsed.port or int(port or REDIS_PORT or '6379')
+        return target_host, int(target_port)
+    target_host = REDIS_HOST if host is None else host
+    target_port = REDIS_PORT if port is None else port
+    return (target_host or '').strip(), int(str(target_port or '6379'))
+
+
+def _redis_is_available(host=None, port=None, url=None, timeout=None):
+    if not _redis_is_configured(host=host, url=url):
+        return False
+
+    target_host, target_port = _redis_connection_target(
+        host=host,
+        port=port,
+        url=url,
+    )
+    if not target_host:
+        return False
+
+    timeout_seconds = (
+        REDIS_HEALTHCHECK_TIMEOUT if timeout is None else float(timeout)
+    )
+    try:
+        with socket.create_connection((target_host, target_port), timeout_seconds):
+            return True
+    except OSError:
+        return False
+
+
+def _build_redis_url(
+    host,
+    port,
+    password,
+    database,
+    scheme='redis',
+    username='',
+    query='',
+):
+    auth = quote(username, safe='') if username else ''
+    if password:
+        auth += f':{quote(password, safe="")}'
+    if auth:
+        auth += '@'
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    return urlunparse(
+        (scheme, f'{auth}{host}:{port}', f'/{database}', '', query, '')
+    )
+
+
+def _redis_service_urls(
+    host=None,
+    port=None,
+    password=None,
+    scheme=None,
+    username=None,
+    query=None,
+):
+    explicit_components = any(
+        value is not None
+        for value in (host, port, password, scheme, username, query)
+    )
+    parsed = urlparse(REDIS_URL) if REDIS_URL and not explicit_components else None
+    host = host if host is not None else REDIS_HOST or 'redis'
+    port = str(port if port is not None else REDIS_PORT)
+    password = REDIS_PASSWORD if password is None else password
+    scheme = scheme if scheme is not None else REDIS_SCHEME
+    username = REDIS_USERNAME if username is None else username
+    query = query if query is not None else REDIS_QUERY
+
+    if parsed and parsed.scheme in ('redis', 'rediss'):
+        host = parsed.hostname or host
+        port = str(parsed.port or port)
+        scheme = parsed.scheme
+        username = unquote(parsed.username or '')
+        if not password:
+            password = unquote(parsed.password or '')
+        query = parsed.query
+
+    return {
+        'cache': _build_redis_url(
+            host, port, password, 1, scheme, username, query
+        ),
+        'channels': _build_redis_url(
+            host, port, password, 2, scheme, username, query
+        ),
+        'celery': _build_redis_url(
+            host, port, password, 3, scheme, username, query
+        ),
+        'results': _build_redis_url(
+            host, port, password, 4, scheme, username, query
+        ),
+    }
+
+
+def _redis_url(database):
+    key = {1: 'cache', 2: 'channels', 3: 'celery', 4: 'results'}.get(database)
+    if key:
+        return _redis_service_urls()[key]
+    return _build_redis_url(
+        REDIS_HOST or 'redis', REDIS_PORT, REDIS_PASSWORD, database,
+        REDIS_SCHEME, REDIS_USERNAME, REDIS_QUERY,
+    )
+
+
+def _celery_redis_url(name, database):
+    configured = os.environ.get(name, '').strip()
+    if not configured:
+        return _redis_url(database)
+
+    parsed = urlparse(configured)
+    if parsed.scheme not in ('redis', 'rediss') or not REDIS_PASSWORD:
+        if parsed.scheme not in ('redis', 'rediss'):
+            return configured
+
+    configured_database = parsed.path.lstrip('/') or str(database)
+    return _build_redis_url(
+        parsed.hostname or REDIS_HOST or 'redis',
+        str(parsed.port or REDIS_PORT),
+        REDIS_PASSWORD or unquote(parsed.password or ''),
+        configured_database,
+        parsed.scheme,
+        unquote(parsed.username or ''),
+        parsed.query,
+    )
+
+
+CELERY_BROKER_URL = _celery_redis_url('CELERY_BROKER_URL', 3)
+CELERY_RESULT_BACKEND = _celery_redis_url('CELERY_RESULT_BACKEND', 4)
+
+REDIS_RUNTIME_AVAILABLE = _redis_is_available()
+
+if REDIS_RUNTIME_AVAILABLE:
     try:
         import channels_redis  # noqa: F401
-        _redis_auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
         CHANNEL_LAYERS = {
             "default": {
                 "BACKEND": "channels_redis.core.RedisChannelLayer",
                 "CONFIG": {
-                    "hosts": [f"redis://{_redis_auth}{REDIS_HOST}:{REDIS_PORT}/2"],
+                    "hosts": [_redis_service_urls()['channels']],
                 },
             },
         }
@@ -267,18 +536,20 @@ else:
         },
     }
 
-if REDIS_HOST:
-    _redis_auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
+if REDIS_RUNTIME_AVAILABLE:
     CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
-            "LOCATION": f"redis://{_redis_auth}{REDIS_HOST}:{REDIS_PORT}/1",
+            "LOCATION": _redis_service_urls()['cache'],
             "TIMEOUT": 300,
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "SOCKET_CONNECT_TIMEOUT": REDIS_CONNECT_TIMEOUT,
+                "SOCKET_TIMEOUT": REDIS_SOCKET_TIMEOUT,
+                "IGNORE_EXCEPTIONS": REDIS_IGNORE_EXCEPTIONS,
                 "CONNECTION_POOL_KWARGS": {
                     "max_connections": 50,
-                    "retry_on_timeout": True,
+                    "retry_on_timeout": False,
                 },
             },
         }
@@ -335,12 +606,7 @@ def _database_options(engine):
     if connect_timeout:
         options['connect_timeout'] = connect_timeout
     if engine == 'django.db.backends.mysql':
-        options.update({
-            'charset': os.environ.get('MYSQL_CHARSET', 'utf8mb4'),
-            'init_command': normalize_mysql_init_command(
-                os.environ.get('MYSQL_INIT_COMMAND'),
-            ),
-        })
+        options['charset'] = os.environ.get('MYSQL_CHARSET', 'utf8mb4')
     return options
 
 
@@ -367,6 +633,9 @@ def _database_from_url(database_url):
         }
 
     query_options = dict(parse_qsl(parsed.query))
+    # 历史部署曾使用 init_command 写入 sql_mode；部分 MySQL 兼容实例会
+    # 拒绝该值。应用不再控制服务端 sql_mode，始终忽略该遗留参数。
+    query_options.pop('init_command', None)
     config = {
         'ENGINE': engine,
         'NAME': unquote(parsed.path.lstrip('/')),
@@ -379,10 +648,6 @@ def _database_from_url(database_url):
     }
     options = _database_options(engine)
     options.update(query_options)
-    if engine == 'django.db.backends.mysql':
-        options['init_command'] = normalize_mysql_init_command(
-            options.get('init_command') or os.environ.get('MYSQL_INIT_COMMAND'),
-        )
     if options:
         config['OPTIONS'] = options
     return config
@@ -448,11 +713,16 @@ LOGIN_REDIRECT_URL = '/home/main/'  # 登录成功后重定向到主框架页面
 LOGOUT_REDIRECT_URL = None  # 完全禁用Django默认登出重定向
 
 # 会话配置
-SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+SESSION_ENGINE = (
+    os.environ.get('SESSION_ENGINE', 'django.contrib.sessions.backends.db').strip()
+    or 'django.contrib.sessions.backends.db'
+)
 SESSION_CACHE_ALIAS = "default"
 SESSION_COOKIE_AGE = 7200  # 会话过期时间，单位秒（2小时）
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False  # 浏览器关闭时不过期，配合SESSION_COOKIE_AGE使用
-SESSION_SAVE_EVERY_REQUEST = True  # 每次请求都会更新会话过期时间，实现从最后一次操作计时
+# 每次请求都写会话表会在并发访问时形成写入竞争。由自定义中间件按固定间隔续期。
+SESSION_SAVE_EVERY_REQUEST = False
+SESSION_ACTIVITY_REFRESH_INTERVAL = _env_int('SESSION_ACTIVITY_REFRESH_INTERVAL', 300)
 
 # Password validation
 
@@ -487,6 +757,9 @@ USE_I18N = True
 
 USE_TZ = False
 
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = False
+
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
@@ -494,6 +767,15 @@ USE_TZ = False
 STATIC_URL = '/static/'
 STATICFILES_DIRS = [os.path.join(BASE_DIR, 'static')]
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+WHITENOISE_MANIFEST_STRICT = False
 
 # Media files (User uploaded files)
 MEDIA_URL = '/media/'
@@ -616,7 +898,7 @@ LOGGING = {
         },
         'django.db.backends': {
             'handlers': ['db_file'],
-            'level': 'DEBUG',
+            'level': os.environ.get('DJANGO_DB_LOG_LEVEL', 'WARNING').upper(),
             'propagate': False,
         },
         'apps': {
@@ -638,21 +920,14 @@ LOGGING = {
 }
 
 
-# AI相关配置
-# 语音转文字服务配置
-BAIDU_API_KEY = ''  # 留空表示使用免费服务
-BAIDU_SECRET_KEY = ''  # 留空表示使用免费服务
-
-# 免费语音转文字服务配置
-FREE_STT_SERVICE_ENABLED = True  # 启用免费语音转文字服务
-FREE_STT_SERVICE_TYPE = 'local'  # 默认使用本地服务
-
-# 本地语音转文字服务配置
-LOCAL_STT_MODEL_PATH = ''  # 本地模型路径，留空使用默认配置
+# 本地离线语音模型；外部语音服务由系统服务配置管理。
+VOICE_MODEL_ROOT = Path(os.environ.get('VOICE_MODEL_ROOT') or BASE_DIR / 'runtime' / 'voice')
+VOICE_NUM_THREADS = max(1, min(4, _env_int('VOICE_NUM_THREADS', 2)))
+LOCAL_STT_MODEL_PATH = VOICE_MODEL_ROOT / 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09'
+LOCAL_TTS_MODEL_PATH = VOICE_MODEL_ROOT / 'kokoro-int8-multi-lang-v1_1'
 
 # 语音转文字服务默认配置
-DEFAULT_STT_SERVICE = 'free'  # 默认使用免费服务
-STT_TIMEOUT = 60  # 语音转文字超时时间（秒）
+DEFAULT_STT_SERVICE = 'local'
 STT_MAX_FILE_SIZE = 25 * 1024 * 1024  # 最大文件大小（25MB）
 
 # 音频文件格式支持

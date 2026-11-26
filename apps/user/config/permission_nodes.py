@@ -793,6 +793,7 @@ PERMISSION_NODES = {
                     {'codename': 'view_abandoned_customer', 'name': '菜单查看'},
                     {'codename': 'view_abandoned_customer_detail', 'name': '查看废弃客户'},
                     {'codename': 'restore_customer', 'name': '恢复客户'},
+                    {'codename': 'permanently_delete_customer', 'name': '彻底删除客户'},
                 ]
             },
             'customer_order': {
@@ -822,7 +823,7 @@ PERMISSION_NODES = {
                 ]
             },
             'customer_field': {
-                'name': '客户字段',
+                'name': '客户字段管理',
                 'permissions': [
                     {'codename': 'view_customer_field', 'name': '菜单查看'},
                     {'codename': 'add_customer_field', 'name': '新增字段'},
@@ -1270,7 +1271,32 @@ PERMISSION_NODES = {
         }
     },
 
-    # 12. AI智能中心
+    # 12. 进销存管理
+    'inventory': {
+        'name': '进销存管理',
+        'icon': 'layui-icon-cart',
+        'children': {
+            'inventory_dashboard': {'name': '进销存工作台', 'permissions': [{'codename': 'view_inventory_dashboard', 'name': '菜单查看'}]},
+            'warehouse': {'name': '仓库管理', 'permissions': [{'codename': 'view_warehouse', 'name': '菜单查看'}, {'codename': 'add_warehouse', 'name': '新增仓库'}, {'codename': 'change_warehouse', 'name': '编辑仓库'}, {'codename': 'delete_warehouse', 'name': '删除仓库'}]},
+            'warehouse_location': {'name': '库位管理', 'permissions': [{'codename': 'view_warehouse_location', 'name': '菜单查看'}, {'codename': 'add_warehouse_location', 'name': '新增库位'}, {'codename': 'change_warehouse_location', 'name': '编辑库位'}, {'codename': 'delete_warehouse_location', 'name': '删除库位'}]},
+            'inventory_category': {'name': '物料分类', 'permissions': [{'codename': 'view_inventory_category', 'name': '菜单查看'}, {'codename': 'add_inventory_category', 'name': '新增分类'}, {'codename': 'change_inventory_category', 'name': '编辑分类'}, {'codename': 'delete_inventory_category', 'name': '删除分类'}]},
+            'inventory_item': {'name': '物料档案', 'permissions': [{'codename': 'view_inventory_item', 'name': '菜单查看'}, {'codename': 'add_inventory_item', 'name': '新增物料'}, {'codename': 'change_inventory_item', 'name': '编辑物料'}, {'codename': 'delete_inventory_item', 'name': '删除物料'}]},
+            'inventory': {'name': '库存台账', 'permissions': [{'codename': 'view_inventory', 'name': '菜单查看'}]},
+            'stock_transaction': {'name': '库存流水', 'permissions': [{'codename': 'view_stock_transaction', 'name': '菜单查看'}]},
+            'stock_in': {'name': '入库管理', 'permissions': [{'codename': 'view_stock_in', 'name': '菜单查看'}, {'codename': 'add_stock_in', 'name': '新建入库单'}, {'codename': 'approve_stock_in', 'name': '审核与入库'}]},
+            'stock_out': {'name': '出库管理', 'permissions': [{'codename': 'view_stock_out', 'name': '菜单查看'}, {'codename': 'add_stock_out', 'name': '新建出库单'}, {'codename': 'approve_stock_out', 'name': '审核与出库'}]},
+            'stock_transfer': {'name': '调拨管理', 'permissions': [{'codename': 'view_stock_transfer', 'name': '菜单查看'}, {'codename': 'add_stock_transfer', 'name': '新建调拨单'}, {'codename': 'approve_stock_transfer', 'name': '审核与执行调拨'}]},
+            'stock_check': {'name': '盘点管理', 'permissions': [{'codename': 'view_stock_check', 'name': '菜单查看'}, {'codename': 'add_stock_check', 'name': '新建盘点单'}, {'codename': 'approve_stock_check', 'name': '完成盘点'}]},
+            'purchase_order': {'name': '采购订单', 'permissions': [{'codename': 'view_purchase_order', 'name': '菜单查看'}, {'codename': 'add_purchase_order', 'name': '新建采购单'}, {'codename': 'approve_purchase_order', 'name': '审核采购单'}]},
+            'sales_order': {'name': '销售订单', 'permissions': [{'codename': 'view_sales_order', 'name': '菜单查看'}, {'codename': 'add_sales_order', 'name': '新建销售单'}, {'codename': 'approve_sales_order', 'name': '审核销售单'}]},
+            'inventory_alert': {'name': '库存预警', 'permissions': [{'codename': 'view_inventory_alert', 'name': '菜单查看'}, {'codename': 'change_inventory_alert', 'name': '处理预警'}]},
+            'inventory_report': {'name': '库存报表', 'permissions': [{'codename': 'view_inventory_report', 'name': '菜单查看'}, {'codename': 'export_inventory_report', 'name': '导出报表'}]},
+            'inventory_cost_adjustment': {'name': '批次成本调整', 'permissions': [{'codename': 'view_inventory_cost_adjustment', 'name': '菜单查看'}, {'codename': 'add_inventory_cost_adjustment', 'name': '新建成本调整单'}, {'codename': 'approve_inventory_cost_adjustment', 'name': '审批成本调整单'}]},
+            'inventory_accounting_profile': {'name': '库存会计配置', 'permissions': [{'codename': 'view_inventory_accounting_profile', 'name': '菜单查看'}, {'codename': 'change_inventory_accounting_profile', 'name': '编辑会计配置'}]},
+        },
+    },
+
+    # 13. AI智能中心
     'ai': {
         'name': 'AI智能中心',
         'icon': 'layui-icon-app',

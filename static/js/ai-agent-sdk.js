@@ -8,9 +8,7 @@ class AIAgentSDK {
         this.voiceRecognition = null;
         this.voiceBusy = false;
         this.activeVoiceButton = null;
-        this.voiceFinalText = '';
-        this.voiceInterimText = '';
-        this.voiceInputMode = 'server';
+        this.voiceInputPhase = 'idle';
         this.voiceMediaRecorder = null;
         this.voiceAudioChunks = [];
         this.voiceRecordingStream = null;
@@ -30,10 +28,13 @@ class AIAgentSDK {
         }
         this.setupIframeListener();
         this.setupAITextareaEnhancement();
+        window.addEventListener('resize', () => {
+            if (window.aiAssistantLayerIndex) this.openAIAssistant();
+        });
     }
 
     cleanupLegacyFloatingEntries() {
-        document.querySelectorAll('.ai-voice-btn, .ai-assistant-widget').forEach(element => element.remove());
+        document.querySelectorAll('.ai-voice-btn:not(#btnVoice), .ai-assistant-widget').forEach(element => element.remove());
     }
 
     setupAITextareaEnhancement() {
@@ -197,70 +198,29 @@ class AIAgentSDK {
 
     showLayerMessage(message, icon = 0) {
         this.announce(message);
+        if (this.voiceBusy) this.updateDigitalHumanVoiceStatus(message);
         if (window.layui && window.layui.layer) {
             window.layui.layer.msg(message, {icon, time: 2000});
         }
     }
 
     setupVoiceInteraction() {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRecognition) {
-            const recognition = new SpeechRecognition();
-            recognition.lang = 'zh-CN';
-            recognition.continuous = false;
-            recognition.interimResults = true;
-            recognition.maxAlternatives = 1;
-            recognition.onresult = (event) => {
-                let finalText = '';
-                let interimText = '';
-                for (let i = event.resultIndex; i < event.results.length; i += 1) {
-                    const transcript = event.results[i][0] ? event.results[i][0].transcript : '';
-                    if (event.results[i].isFinal) {
-                        finalText += transcript;
-                    } else {
-                        interimText += transcript;
-                    }
-                }
-                if (finalText) {
-                    this.voiceFinalText += finalText;
-                }
-                this.voiceInterimText = interimText;
-                const preview = (this.voiceFinalText || this.voiceInterimText || '').trim();
-                if (preview) {
-                    this.announce(`正在识别：${preview}`);
-                }
-            };
-            recognition.onerror = (event) => {
-                const message = event && event.error === 'not-allowed'
-                    ? '无法访问麦克风，请允许浏览器麦克风权限'
-                    : '语音识别失败，请重试或检查麦克风';
-                this.showLayerMessage(message, 0);
-                this.resetVoiceButton();
-            };
-            recognition.onend = () => {
-                const command = (this.voiceFinalText || this.voiceInterimText || '').trim();
-                this.resetVoiceButton();
-                if (command) {
-                    this.announce(`识别到语音内容：${command}`);
-                    this.handleVoiceCommand(command);
-                } else {
-                    this.showLayerMessage('未识别到语音内容，请重新尝试', 0);
-                }
-            };
-            this.voiceRecognition = recognition;
-            this.voiceInputMode = 'browser';
-            return;
-        }
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
             this.voiceRecognition = { type: 'server-media-recorder' };
-            this.voiceInputMode = 'server';
-            return;
         }
+        window.addEventListener('pagehide', () => {
+            this.cleanupServerVoiceInput();
+            if (this.voiceRequestController) this.voiceRequestController.abort();
+        });
     }
 
     startVoiceInput(button) {
         if (!this.voiceRecognition) {
-            this.showLayerMessage('当前浏览器不支持语音输入', 0);
+            const message = window.isSecureContext
+                ? '当前浏览器不支持录音，请使用新版 Chrome、Edge 或 Safari'
+                : '麦克风需要 HTTPS 或 localhost，请使用安全地址访问';
+            this.showLayerMessage(message, 0);
+            this.updateDigitalHumanVoiceStatus(message);
             return;
         }
         if (this.voiceBusy) {
@@ -268,47 +228,31 @@ class AIAgentSDK {
             return;
         }
 
-        if (this.voiceRecognition.type === 'server-media-recorder') {
-            this.startServerVoiceInput(button);
-            return;
-        }
-
-        this.activeVoiceButton = button || null;
-        this.voiceBusy = true;
-        this.voiceFinalText = '';
-        this.voiceInterimText = '';
-        this.updateVoiceButtonState('停止识别', true);
-
-        try {
-            this.voiceRecognition.start();
-        } catch (error) {
-            this.showLayerMessage('语音输入启动失败，请稍后重试', 0);
-            this.resetVoiceButton();
-        }
+        this.startServerVoiceInput(button);
     }
 
     stopVoiceInput() {
-        if (!this.voiceRecognition || !this.voiceBusy) return;
-        if (this.voiceRecognition.type === 'server-media-recorder') {
-            this.stopServerVoiceInput();
-            return;
-        }
-        try {
-            this.voiceRecognition.stop();
-        } catch (error) {
-            this.resetVoiceButton();
-        }
+        if (!this.voiceBusy || this.voiceInputPhase === 'transcribing') return;
+        this.stopServerVoiceInput();
     }
 
     async startServerVoiceInput(button) {
+        const attempt = this.voiceAttempt = (this.voiceAttempt || 0) + 1;
         this.activeVoiceButton = button || null;
         this.voiceBusy = true;
+        this.voiceInputPhase = 'starting';
         this.voiceAudioChunks = [];
+        if (typeof window.stopDigitalHumanSpeech === 'function') window.stopDigitalHumanSpeech();
+        if (typeof window.prepareDigitalHumanAudio === 'function') window.prepareDigitalHumanAudio().catch(() => {});
         this.updateVoiceButtonState('停止录音', true);
-        this.showLayerMessage('正在录音，再次点击语音按钮结束识别', 16);
+        this.updateDigitalHumanVoiceStatus('正在请求麦克风权限');
 
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+            const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+            if (!this.voiceBusy || attempt !== this.voiceAttempt) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
             this.voiceRecordingStream = stream;
             const mimeType = this.getSupportedVoiceMimeType();
             const options = mimeType ? {mimeType} : undefined;
@@ -328,7 +272,11 @@ class AIAgentSDK {
                 this.submitServerVoiceInput(mimeType || recorder.mimeType || 'audio/webm');
             };
             recorder.start();
+            this.voiceInputPhase = 'recording';
+            this.updateDigitalHumanVoiceStatus('正在录音，再次点击麦克风结束');
+            this.voiceRecordingTimer = setTimeout(() => this.stopServerVoiceInput(), 60000);
         } catch (error) {
+            if (attempt !== this.voiceAttempt) return;
             this.showLayerMessage('无法访问麦克风，请允许浏览器麦克风权限', 0);
             this.cleanupServerVoiceInput();
             this.resetVoiceButton();
@@ -337,12 +285,15 @@ class AIAgentSDK {
 
     stopServerVoiceInput() {
         if (this.voiceMediaRecorder && this.voiceMediaRecorder.state !== 'inactive') {
+            this.voiceInputPhase = 'transcribing';
             this.updateVoiceButtonState('识别中...', true);
             this.showLayerMessage('录音已结束，正在进行服务端语音识别...', 16);
+            this.updateDigitalHumanVoiceStatus('录音完成，正在识别语音');
             this.voiceMediaRecorder.stop();
             return;
         }
         this.cleanupServerVoiceInput();
+        this.updateDigitalHumanVoiceStatus('已取消录音');
         this.resetVoiceButton();
     }
 
@@ -359,13 +310,16 @@ class AIAgentSDK {
             const audioBlob = new Blob(chunks, {type: mimeType || 'audio/webm'});
             const formData = new FormData();
             formData.append('audio', audioBlob, this.getServerVoiceFileName(mimeType));
+            this.voiceRequestController = new AbortController();
+            this.voiceRequestTimer = setTimeout(() => this.voiceRequestController.abort(), 90000);
             const response = await fetch('/ai/voice/stt/', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: {
                     'X-CSRFToken': this.getCookie('csrftoken')
                 },
-                body: formData
+                body: formData,
+                signal: this.voiceRequestController.signal
             });
             const data = await response.json();
             if (!response.ok || !data || data.status !== 'success') {
@@ -375,19 +329,28 @@ class AIAgentSDK {
             this.resetVoiceButton();
             if (command) {
                 this.announce(`识别到语音指令：${command}`);
+                this.updateDigitalHumanVoiceStatus(`识别完成：${command}`);
                 this.handleVoiceCommand(command);
             } else {
                 this.showLayerMessage('未识别到语音内容，请重新尝试', 0);
             }
         } catch (error) {
-            this.showLayerMessage(error.message || '服务端语音识别失败，请检查语音识别配置', 0);
+            this.showLayerMessage(error.name === 'AbortError' ? '语音识别超时，请检查服务端 STT 配置' : error.message || '服务端语音识别失败，请检查语音识别配置', 0);
             this.resetVoiceButton();
         } finally {
+            clearTimeout(this.voiceRequestTimer);
+            this.voiceRequestController = null;
             this.voiceAudioChunks = [];
         }
     }
 
     cleanupServerVoiceInput(clearChunks = true) {
+        this.voiceAttempt = (this.voiceAttempt || 0) + 1;
+        clearTimeout(this.voiceRecordingTimer);
+        if (this.voiceMediaRecorder) {
+            this.voiceMediaRecorder.onstop = null;
+            if (this.voiceMediaRecorder.state !== 'inactive') this.voiceMediaRecorder.stop();
+        }
         if (this.voiceRecordingStream) {
             this.voiceRecordingStream.getTracks().forEach(track => track.stop());
         }
@@ -431,6 +394,8 @@ class AIAgentSDK {
             button.textContent = text;
         }
         button.classList.toggle('active', listening);
+        button.disabled = this.voiceInputPhase === 'transcribing';
+        button.setAttribute('aria-pressed', String(listening));
         button.setAttribute('aria-label', listening ? '停止语音识别' : '语音输入');
         button.setAttribute('title', listening ? '停止语音识别' : '语音输入');
     }
@@ -448,12 +413,14 @@ class AIAgentSDK {
                 button.textContent = '语音输入';
             }
             button.classList.remove('active');
+            button.disabled = false;
+            button.setAttribute('aria-pressed', 'false');
             button.setAttribute('aria-label', '语音输入');
             button.setAttribute('title', '语音输入');
         }
         this.voiceBusy = false;
+        this.voiceInputPhase = 'idle';
         this.activeVoiceButton = null;
-        this.voiceInterimText = '';
     }
 
     async handleVoiceCommand(cmd) {
@@ -461,6 +428,8 @@ class AIAgentSDK {
         if (!command) return;
 
         this.showLayerMessage('已识别语音内容，正在发送给AI助手...', 1);
+        window.digitalHumanVoiceConversation = true;
+        this.updateDigitalHumanVoiceStatus('正在打开助手并提交识别内容');
         this.submitToDigitalHumanChat(command);
         this.announce('已将语音内容发送给智能助手');
     }
@@ -829,6 +798,12 @@ class AIAgentSDK {
         return true;
     }
 
+    updateDigitalHumanVoiceStatus(message) {
+        if (typeof window.updateDigitalHumanVoiceStatus === 'function') {
+            window.updateDigitalHumanVoiceStatus(message);
+        }
+    }
+
     summarizePage() {
         this.announce('正在生成页面业务分析...');
         if (window.layui && window.layui.layer) {
@@ -1101,6 +1076,7 @@ class AIAgentSDK {
 
     openAIAssistant(initialText = '') {
         const url = '/ai/chat/';
+        const width = window.innerWidth < 768 ? '100%' : '80%';
         const context = this.getPageBusinessContext();
         const summary = this.buildPageBusinessSummary().text;
         if (initialText) {
@@ -1124,11 +1100,18 @@ class AIAgentSDK {
             const existingIndex = window.aiAssistantLayerIndex;
             if (existingIndex && document.getElementById(`layui-layer${existingIndex}`)) {
                 window.layui.layer.style(existingIndex, {
-                    right: 0,
+                    left: window.innerWidth < 768 ? 0 : Math.round(window.innerWidth * 0.2),
                     top: 0,
-                    width: '80%',
-                    height: '100%'
+                    width: Math.round(window.innerWidth * (window.innerWidth < 768 ? 1 : 0.8)) + 'px',
+                    height: window.innerHeight + 'px'
                 });
+                if (initialText) {
+                    const frame = document.querySelector(`#layui-layer${existingIndex} iframe`);
+                    if (frame && frame.contentWindow && frame.contentDocument?.readyState === 'complete') {
+                        window.sessionStorage.removeItem('dtcall_ai_pending_message');
+                        frame.contentWindow.postMessage({type: 'ai_voice_message', text: initialText}, window.location.origin);
+                    }
+                }
                 return;
             }
 
@@ -1138,12 +1121,28 @@ class AIAgentSDK {
                 shadeClose: false,
                 shade: 0.3,
                 maxmin: true,
-                area: ['80%', '100%'],
+                area: [width, '100%'],
                 offset: 'r',
                 anim: 2,
                 content: url,
+                success: (layero) => {
+                    const widget = document.getElementById('digitalHumanContainer');
+                    if (widget) {
+                        widget.dataset.assistantOriginalStyle = widget.style.cssText;
+                        widget.classList.add('assistant-open');
+                        widget.style.zIndex = String(Number(layero.css('z-index')) + 1);
+                    }
+                },
                 end: () => {
                     window.aiAssistantLayerIndex = null;
+                    window.digitalHumanVoiceConversation = false;
+                    const widget = document.getElementById('digitalHumanContainer');
+                    if (widget) {
+                        widget.classList.remove('assistant-open');
+                        widget.style.cssText = widget.dataset.assistantOriginalStyle || '';
+                        delete widget.dataset.assistantOriginalStyle;
+                    }
+                    window.dispatchEvent(new Event('resize'));
                 }
             });
             return;

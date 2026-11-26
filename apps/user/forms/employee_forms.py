@@ -1,17 +1,29 @@
 """
 员工人事管理表单
 """
+from datetime import datetime
+from typing import Any
+
 from django import forms
 from django.contrib.auth import get_user_model
 from apps.department.models import Department
 from apps.user.models.position import Position
 from apps.user.models import Admin, EmployeeFile, EmployeeTransfer, EmployeeDimission, RewardPunishment, EmployeeCare, EmployeeContract
+from apps.user.utils.date_utils import legacy_date_to_date, parse_employee_date
 
 User = get_user_model()
 
 
 class EmployeeForm(forms.ModelForm):
     """员工表单 - 用于Admin模型的创建和编辑"""
+    entry_time = forms.CharField(
+        widget=forms.TextInput(attrs={
+            'class': 'layui-input',
+            'placeholder': 'YYYY-MM-DD',
+            'autocomplete': 'off',
+        }),
+        label='入职日期',
+    )
     password = forms.CharField(
         max_length=128,
         required=False,
@@ -28,7 +40,8 @@ class EmployeeForm(forms.ModelForm):
             'username', 'password', 'name', 'email', 'mobile', 'sex', 'thumb',
             'did', 'position_name', 'type', 'job_number', 'status', 'entry_time',
             'secondary_departments', 'position_id', 'pid', 'sip_account',
-            'sip_password', 'desc'
+            'sip_password', 'home_address', 'current_address', 'contact',
+            'contact_mobile', 'desc'
         ]
         widgets = {
             'username': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入用户名'}),
@@ -41,16 +54,75 @@ class EmployeeForm(forms.ModelForm):
             'type': forms.Select(attrs={'class': 'layui-input'}),
             'job_number': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入工号'}),
             'status': forms.Select(attrs={'class': 'layui-input'}, choices=[(1, '正常'), (0, '禁止登录'), (-1, '待入职'), (2, '离职')]),
-            'entry_time': forms.DateInput(attrs={'class': 'layui-input', 'placeholder': '请输入入职日期'}),
             'secondary_departments': forms.SelectMultiple(attrs={'class': 'layui-input'}),
             'position_id': forms.Select(attrs={'class': 'layui-input'}),
             'pid': forms.Select(attrs={'class': 'layui-input'}),
             'sip_account': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入SIP账号'}),
             'sip_password': forms.PasswordInput(attrs={'class': 'layui-input', 'placeholder': '请输入SIP密码'}),
+            'home_address': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入家庭地址'}),
+            'current_address': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入现居地址'}),
+            'contact': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入紧急联系人'}),
+            'contact_mobile': forms.TextInput(attrs={'class': 'layui-input', 'placeholder': '请输入紧急联系人电话'}),
             'desc': forms.Textarea(attrs={'class': 'layui-textarea', 'placeholder': '请输入备注信息', 'rows': 4}),
         }
 
+    @classmethod
+    def normalize_display_values(cls, data: Any):
+        """Convert compatible UI display values into the integer values stored by Admin.
+
+        Layui normally submits the native select value.  Some previously rendered
+        employee panels, however, submit the visible label after the panel is
+        reused.  Admin stores these values as integers, so normalize them before
+        Django's integer fields validate the request.
+        """
+        if data is None:
+            return data
+
+        normalized = data.copy()
+
+        def set_if_resolved(field, value):
+            if value not in (None, ''):
+                normalized[field] = str(value)
+
+        raw_sex = str(normalized.get('sex', '')).strip()
+        set_if_resolved('sex', {'男': 1, '女': 2}.get(raw_sex))
+
+        raw_status = str(normalized.get('status', '')).strip()
+        set_if_resolved('status', {
+            '正常': 1,
+            '禁止登录': 0,
+            '禁用': 0,
+            '待入职': -1,
+            '离职': 2,
+        }.get(raw_status))
+
+        raw_department = str(normalized.get('did', '')).strip()
+        if raw_department and not raw_department.lstrip('-').isdigit():
+            departments = Department.objects.filter(status=1, name=raw_department).only('id')[:2]
+            if len(departments) == 1:
+                set_if_resolved('did', departments[0].id)
+
+        raw_position = str(normalized.get('position_id', '')).strip()
+        if raw_position and not raw_position.lstrip('-').isdigit():
+            positions = Position.objects.filter(status=1, title=raw_position).only('id')[:2]
+            if len(positions) == 1:
+                set_if_resolved('position_id', positions[0].id)
+
+        raw_manager = str(normalized.get('pid', '')).strip()
+        if raw_manager in {'', '请选择上级主管'}:
+            normalized['pid'] = '0'
+        elif not raw_manager.lstrip('-').isdigit():
+            managers = Admin.objects.filter(status=1, name=raw_manager).only('id')[:2]
+            if len(managers) == 1:
+                set_if_resolved('pid', managers[0].id)
+
+        return normalized
+
     def __init__(self, *args, **kwargs):
+        if args:
+            args = (self.normalize_display_values(args[0]), *args[1:])
+        elif kwargs.get('data') is not None:
+            kwargs['data'] = self.normalize_display_values(kwargs['data'])
         super().__init__(*args, **kwargs)
         # 设置部门选择框的选项
         departments = Department.objects.filter(status=1).order_by('name')
@@ -94,6 +166,16 @@ class EmployeeForm(forms.ModelForm):
         ]
         self.fields['status'].required = True  # 状态必填
 
+        # IntegerField 的默认“输入整数”无法说明是哪一个下拉字段出错。
+        for field_name, field_label in {
+            'sex': '性别',
+            'did': '主部门',
+            'position_id': '岗位职称',
+            'pid': '上级主管',
+            'status': '状态',
+        }.items():
+            self.fields[field_name].error_messages['invalid'] = f'请选择有效的{field_label}'
+
         # 设置其他必填字段
         self.fields['username'].required = True  # 登录账号必填
         self.fields['name'].required = True  # 员工姓名必填
@@ -102,6 +184,10 @@ class EmployeeForm(forms.ModelForm):
 
         # 密码字段处理
         if self.instance and self.instance.pk:
+            entry_date = legacy_date_to_date(self.instance.entry_time)
+            if entry_date:
+                self.initial['entry_time'] = entry_date
+
             # 编辑模式：密码非必填
             self.fields['password'].required = False
 
@@ -123,6 +209,10 @@ class EmployeeForm(forms.ModelForm):
         self.fields['job_number'].required = False  # 工号非必填
         self.fields['sip_account'].required = False  # SIP账号非必填
         self.fields['sip_password'].required = False  # SIP密码非必填
+        self.fields['home_address'].required = False
+        self.fields['current_address'].required = False
+        self.fields['contact'].required = False
+        self.fields['contact_mobile'].required = False
         self.fields['desc'].required = False  # 备注信息非必填
 
     def clean(self):
@@ -141,8 +231,15 @@ class EmployeeForm(forms.ModelForm):
 
         return cleaned_data
 
+    def clean_entry_time(self):
+        try:
+            return parse_employee_date(self.cleaned_data['entry_time'])
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc))
+
     def save(self, commit=True):
         user = super().save(commit=False)
+        user.entry_time = self.cleaned_data['entry_time']
 
         # 只有在提供了新密码时，才设置密码
         if 'password' in self.cleaned_data and self.cleaned_data['password']:

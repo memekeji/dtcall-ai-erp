@@ -184,7 +184,8 @@
         </div>
     </div>
 
-    <script src="/static/js/lib/jquery.min.js"></script>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
     <script>
         layui.use(['form', 'layer'], function(){
@@ -209,7 +210,7 @@
             
             function loadCategories(){
                 $.ajax({
-                    url: '/api/inventory/category/',
+                    url: '/inventory/api/category/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -226,7 +227,7 @@
             
             function loadData(id){
                 $.ajax({
-                    url: '/api/inventory/item/' + id + '/',
+                    url: '/inventory/api/item/' + id + '/',
                     type: 'GET',
                     success: function(res){
                         if(res.code === 0){
@@ -258,7 +259,7 @@
             }
             
             form.on('submit(submitBtn)', function(data){
-                var url = id ? '/api/inventory/item/' + id + '/' : '/api/inventory/item/';
+                var url = id ? '/inventory/api/item/' + id + '/' : '/inventory/api/item/';
                 var type = id ? 'PUT' : 'POST';
                 
                 $.ajax({
@@ -271,7 +272,7 @@
                             layer.msg('保存成功', {icon: 1});
                             var index = parent.layer.getFrameIndex(window.name);
                             parent.layer.close(index);
-                            parent.table.reload('itemTable');
+                            parent.layui.table.reload('itemTable');
                         } else {
                             layer.msg(res.msg, {icon: 2});
                         }

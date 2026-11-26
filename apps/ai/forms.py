@@ -1,4 +1,5 @@
 from django import forms
+from apps.user.models import Department
 from .models import (
     AIModelConfig,
     AIWorkflow,
@@ -28,6 +29,7 @@ class AIModelConfigForm(forms.ModelForm):
             'api_base',
             'api_key',
             'model_names',
+            'embedding_model',
             'is_default',
             'is_active',
         ]
@@ -60,6 +62,9 @@ class AIModelConfigForm(forms.ModelForm):
             raise forms.ValidationError('请至少填写一个模型名称')
 
         return names
+
+    def clean_embedding_model(self):
+        return str(self.cleaned_data.get('embedding_model') or '').strip()
 
 class AIWorkflowForm(forms.ModelForm):
     """AI工作流表单"""
@@ -110,16 +115,37 @@ class WorkflowConnectionForm(forms.ModelForm):
 
 class AIKnowledgeBaseForm(forms.ModelForm):
     """AI知识库表单"""
+    department_ids = forms.ModelMultipleChoiceField(
+        queryset=Department.objects.none(),
+        required=False,
+        label='可见部门',
+    )
     class Meta:
         model = AIKnowledgeBase
-        fields = ['name', 'description', 'status']
+        fields = [
+            'name', 'description', 'status', 'visibility', 'members', 'department_ids'
+        ]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['department_ids'].queryset = Department.objects.filter(status=1).order_by('sort', 'id')
+        if self.instance and self.instance.pk:
+            self.initial['department_ids'] = self.instance.department_ids or []
         for field in self.fields:
             self.fields[field].widget.attrs.update({'class': 'layui-input'})
         self.fields['description'].widget.attrs.update(
             {'class': 'layui-textarea'})
+        self.fields['members'].widget.attrs.update({'class': 'layui-select'})
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.department_ids = [
+            department.pk for department in self.cleaned_data.get('department_ids', [])
+        ]
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
 
 
 class AIKnowledgeItemForm(forms.ModelForm):
@@ -135,7 +161,7 @@ class AIKnowledgeItemForm(forms.ModelForm):
             'tags',
             'file']
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         for field in self.fields:
             if field not in ['tags', 'file']:
@@ -147,6 +173,10 @@ class AIKnowledgeItemForm(forms.ModelForm):
             attrs={'class': 'layui-input', 'placeholder': '请输入标签，用逗号分隔'})
         self.fields['file'].widget.attrs.update(
             {'class': 'layui-upload-file', 'accept': '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt'})
+        if user is not None:
+            from apps.ai.services.knowledge_permissions import visible_knowledge_bases
+            self.fields['knowledge_base'].queryset = visible_knowledge_bases(
+                user, published_only=False)
 
     def clean_tags(self):
         tags = self.cleaned_data.get('tags', '')

@@ -201,7 +201,7 @@ urlpatterns = [
         name='asset_category_update'),
     path(
         'asset/category/<int:pk>/delete/',
-        admin_office_views.AssetCategoryDeleteView.as_view(),
+        admin_office_views.AssetCategoryDeleteAPIView.as_view(),
         name='asset_category_delete'),
     path(
         'asset/category/data/',
@@ -223,7 +223,7 @@ urlpatterns = [
         name='asset_brand_update'),
     path(
         'asset/brand/<int:pk>/delete/',
-        admin_office_views.AssetBrandDeleteView.as_view(),
+        admin_office_views.AssetBrandDeleteAPIView.as_view(),
         name='asset_brand_delete'),
     path(
         'asset/brand/data/',

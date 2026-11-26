@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>物流费用管理</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link href="/static/layui/css/layui.css" rel="stylesheet">
+    <link href="/static/css/common.css" rel="stylesheet">
+    <style>
+        .charge-page { padding: 18px 20px; color: #263238; }
+        .charge-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+        .charge-heading h1 { margin: 0; font-size: 20px; font-weight: 600; }
+        .charge-heading p { margin: 5px 0 0; color: #607078; font-size: 13px; }
+        .charge-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid #dfe5e7; border-bottom: 1px solid #dfe5e7; }
+        .charge-toolbar .layui-input, .charge-toolbar .layui-select { width: 150px; }
+        .charge-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; padding: 16px 0; border-bottom: 1px solid #dfe5e7; }
+        .charge-summary-item { min-width: 0; }
+        .charge-summary-label { color: #607078; font-size: 12px; }
+        .charge-summary-value { margin-top: 5px; color: #263238; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .charge-table-wrap { overflow-x: auto; }
+        .charge-breakdown { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 12px 0; color: #526168; font-size: 12px; }
+        .charge-breakdown strong { color: #263238; font-weight: 600; }
+        .charge-import { padding: 16px 0; border-bottom: 1px solid #dfe5e7; }
+        .charge-import-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+        .charge-import-heading h2 { margin: 0; font-size: 16px; font-weight: 600; }
+        .charge-import-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .charge-import-toolbar input[type=file] { max-width: 320px; }
+        .charge-page .layui-btn:not(.layui-btn-primary) { background-color: #075e54; color: #fff; }
+        .charge-page .layui-btn:not(.layui-btn-primary):hover { background-color: #06473f; color: #fff; }
+        .charge-import-table { overflow-x: auto; }
+        .fee-status-exception { color: #b54708; }
+        @media (max-width: 700px) { .charge-import-heading { align-items: flex-start; flex-direction: column; } .charge-import-toolbar > * { flex: 1 1 140px; } }
+        @media (max-width: 700px) {
+            .charge-page { padding: 14px 12px; }
+            .charge-heading { align-items: flex-start; flex-direction: column; }
+            .charge-toolbar > * { flex: 1 1 140px; }
+            .charge-toolbar .layui-input, .charge-toolbar .layui-select { width: 100%; }
+            .charge-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+        }
+    </style>
+</head>
+<body>
+<main class="charge-page">
+    <header class="charge-heading">
+        <div><h1>物流费用管理</h1><p>核对计价账单，并导入送货单实际费用明细</p></div>
+        <button class="layui-btn layui-btn-primary" id="exportBills" type="button"><i class="layui-icon layui-icon-export"></i> 导出 CSV</button>
+    </header>
+    <form class="charge-toolbar layui-form" id="chargeFilters">
+        <select name="warehouse_id" id="warehouseFilter"><option value="">全部仓库/港口</option></select>
+        <input class="layui-input" type="search" name="customer" placeholder="客户名称">
+        <input class="layui-input" type="search" name="sales_order" placeholder="销售订单号">
+        <input class="layui-input" type="search" name="delivery_note" placeholder="送货单号">
+        <select name="fee_type"><option value="">全部费用类型</option><option value="storage">仓储费</option><option value="stacking">堆存费</option><option value="pickup_delivery">自提转配送费</option></select>
+        <select name="status"><option value="">全部状态</option><option value="pending">待确认</option><option value="confirmed">已确认</option><option value="exception">异常</option><option value="closed">已结清</option></select>
+        <input class="layui-input" type="date" name="start_date" aria-label="开始日期">
+        <input class="layui-input" type="date" name="end_date" aria-label="结束日期">
+        <button class="layui-btn" type="submit"><i class="layui-icon layui-icon-search"></i> 查询</button>
+        <button class="layui-btn layui-btn-primary" id="resetFilters" type="button">重置</button>
+    </form>
+    <section class="charge-summary" aria-live="polite">
+        <div class="charge-summary-item"><div class="charge-summary-label">筛选账单</div><div class="charge-summary-value" id="totalCount">0</div></div>
+        <div class="charge-summary-item"><div class="charge-summary-label">费用合计</div><div class="charge-summary-value" id="totalAmount">0.00</div></div>
+        <div class="charge-summary-item"><div class="charge-summary-label">待确认</div><div class="charge-summary-value" id="pendingAmount">0.00</div></div>
+        <div class="charge-summary-item"><div class="charge-summary-label">已结清</div><div class="charge-summary-value" id="closedAmount">0.00</div></div>
+    </section>
+    <div class="charge-breakdown" id="billBreakdown" aria-live="polite"></div>
+    <div class="charge-table-wrap"><table id="chargeTable" lay-filter="chargeTable"></table></div>
+    <section class="charge-import" aria-labelledby="feeImportTitle">
+        <div class="charge-import-heading">
+            <h2 id="feeImportTitle">送货单费用导入与确认</h2>
+            <form id="feeImportForm" class="charge-import-toolbar" enctype="multipart/form-data">
+                <input class="layui-input" type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required aria-label="选择物流费用Excel文件">
+                <button class="layui-btn" type="submit"><i class="layui-icon layui-icon-upload"></i> 导入费用明细</button>
+            </form>
+        </div>
+        <form class="charge-import-toolbar layui-form" id="feeFilters">
+            <select name="status"><option value="">全部确认状态</option><option value="pending">待确认</option><option value="exception">需处理</option><option value="confirmed">已确认</option></select>
+            <button class="layui-btn layui-btn-primary" type="submit"><i class="layui-icon layui-icon-search"></i> 查询明细</button>
+            <span>模板列：送货单编码、费用项目、金额；仅支持约定格式 .xlsx。</span>
+        </form>
+        <div class="charge-import-table"><table id="feeTable" lay-filter="feeTable"></table></div>
+    </section>
+</main>
+{% verbatim %}<script type="text/html" id="feeActionTpl">
+    {{# if(d.status !== 'confirmed'){ }}<button type="button" class="layui-btn layui-btn-xs" lay-event="confirm">人工确认</button>{{# } }}
+</script>{% endverbatim %}
+<script src="/static/layui/layui.js"></script>
+<script>
+layui.use(['table', 'form', 'layer'], function () {
+    var table = layui.table;
+    var form = layui.form;
+    var layer = layui.layer;
+    var endpoint = '/inventory/api/fulfillment/logistics-charges/';
+    var filterForm = document.getElementById('chargeFilters');
+    var feeEndpoint = '/inventory/api/fulfillment/delivery-note-fees/';
+    var feeFilters = document.getElementById('feeFilters');
+
+    fetch('/inventory/api/warehouse/', {credentials: 'same-origin'})
+        .then(function (response) { return response.json(); })
+        .then(function (result) {
+            if (result.code !== 0) throw new Error(result.msg || '仓库列表读取失败');
+            result.data.forEach(function (warehouse) {
+                var option = document.createElement('option');
+                option.value = warehouse.id;
+                option.textContent = warehouse.name;
+                document.getElementById('warehouseFilter').appendChild(option);
+            });
+            form.render('select');
+        })
+        .catch(function (error) { layer.msg(error.message, {icon: 2}); });
+
+    table.render({
+        elem: '#chargeTable',
+        url: endpoint,
+        method: 'get',
+        page: true,
+        limit: 20,
+        limits: [20, 50, 100],
+        cols: [[
+            {field: 'code', title: '账单号', minWidth: 160},
+            {field: 'warehouse_name', title: '仓库/港口', minWidth: 130},
+            {field: 'customer_name', title: '客户', minWidth: 130},
+            {field: 'sales_order_code', title: '销售订单', minWidth: 140},
+            {field: 'delivery_note_code', title: '送货单', minWidth: 140},
+            {field: 'fee_type_display', title: '费用类型', minWidth: 110},
+            {field: 'period_start', title: '开始日期', minWidth: 110},
+            {field: 'period_end', title: '结束日期', minWidth: 110},
+            {field: 'quantity', title: '计费数量', minWidth: 100},
+            {field: 'billable_days', title: '计费天数', minWidth: 95},
+            {field: 'unit_price', title: '单价', minWidth: 100},
+            {field: 'amount', title: '金额', minWidth: 110},
+            {field: 'status_display', title: '状态', minWidth: 95},
+            {field: 'exception_reason', title: '异常说明', minWidth: 160}
+        ]],
+        parseData: function (result) {
+            if (result.code !== 0) layer.msg(result.msg || '账单读取失败', {icon: 2});
+            updateSummary(result.summary || {});
+            return {code: result.code, msg: result.msg, count: result.count, data: result.data || []};
+        },
+        error: function () { layer.msg('账单读取失败，请检查网络后重试', {icon: 2}); }
+    });
+
+    var feeTable = table.render({
+        elem: '#feeTable', url: feeEndpoint, method: 'get', page: true, limit: 20,
+        cols: [[
+            {field: 'source_file', title: '来源文件', minWidth: 170},
+            {field: 'source_row', title: '行号', width: 70},
+            {field: 'delivery_note_code', title: '送货单编码', minWidth: 140},
+            {field: 'fee_name', title: '费用项目', minWidth: 110},
+            {field: 'amount', title: '金额', width: 110},
+            {field: 'status_display', title: '状态', width: 100, templet: function(d) { return d.status === 'exception' ? '<span class="fee-status-exception">' + layui.util.escape(d.status_display) + '</span>' : d.status_display; }},
+            {field: 'exception_reason', title: '待处理原因', minWidth: 180},
+            {title: '操作', toolbar: '#feeActionTpl', width: 100, fixed: 'right'}
+        ]],
+        parseData: function(result) { return {code: result.code, msg: result.msg, count: result.count || 0, data: result.data || []}; },
+        error: function() { layer.msg('送货单费用读取失败，请检查网络后重试', {icon: 2}); }
+    });
+
+    document.getElementById('feeImportForm').addEventListener('submit', function(event) {
+        event.preventDefault();
+        var formElement = event.currentTarget;
+        var file = formElement.elements.file.files[0];
+        if (!file) return;
+        var body = new FormData(formElement);
+        var button = formElement.querySelector('button');
+        button.disabled = true;
+        fetch(feeEndpoint + 'import/', {method: 'POST', body: body, credentials: 'same-origin', headers: {'X-CSRFToken': getCsrfToken()}})
+            .then(function(response) { return response.json(); })
+            .then(function(result) {
+                if (result.code !== 0) throw new Error(result.msg || '导入失败');
+                layer.msg(result.msg, {icon: 1});
+                if (!result.data || !result.data.duplicate) formElement.reset();
+                feeTable.reload({where: currentFeeFilters(), page: {curr: 1}});
+            })
+            .catch(function(error) { layer.msg(error.message, {icon: 2}); })
+            .finally(function() { button.disabled = false; });
+    });
+
+    function getCsrfToken() {
+        var match = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/);
+        return match ? decodeURIComponent(match[1]) : '';
+    }
+    function currentFeeFilters() { return Object.fromEntries(new FormData(feeFilters).entries()); }
+    feeFilters.addEventListener('submit', function(event) {
+        event.preventDefault();
+        feeTable.reload({where: currentFeeFilters(), page: {curr: 1}});
+    });
+    table.on('tool(feeTable)', function(obj) {
+        if (obj.event !== 'confirm') return;
+        var row = obj.data;
+        var feeTypes = {'仓储费': 'storage', '运输费': 'transport', '港建费': 'port_construction', '海运费': 'sea_freight', '报关费': 'customs', '其他': 'other'};
+        var content = '<form class="layui-form" lay-filter="feeConfirmForm" style="padding:16px 20px">' +
+            '<div class="layui-form-item"><label class="layui-form-label">送货单编码</label><div class="layui-input-block"><input name="delivery_note_code" required class="layui-input" value="' + escapeAttr(row.delivery_note_code) + '"></div></div>' +
+            '<div class="layui-form-item"><label class="layui-form-label">费用项目</label><div class="layui-input-block"><select name="fee_type" required>' + Object.keys(feeTypes).map(function(label) { return '<option value="' + feeTypes[label] + '" ' + (row.fee_type === feeTypes[label] ? 'selected' : '') + '>' + label + '</option>'; }).join('') + '</select></div></div>' +
+            '<div class="layui-form-item"><label class="layui-form-label">金额</label><div class="layui-input-block"><input name="amount" type="number" min="0.01" step="0.01" required class="layui-input" value="' + escapeAttr(row.amount) + '"></div></div></form>';
+        layer.open({type: 1, title: '确认送货单费用', area: ['520px', '330px'], content: content,
+            btn: ['确认', '取消'], success: function() { form.render(); },
+            yes: function(index, layero) {
+                var formNode = layero.find('form')[0];
+                if (!formNode.reportValidity()) return;
+                var payload = Object.fromEntries(new FormData(formNode).entries());
+                fetch(feeEndpoint + row.id + '/confirm/', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken()}, body: JSON.stringify(payload)})
+                    .then(function(response) { return response.json(); })
+                    .then(function(result) { if (result.code !== 0) throw new Error(result.msg); layer.close(index); layer.msg(result.msg, {icon: 1}); feeTable.reload(); })
+                    .catch(function(error) { layer.msg(error.message, {icon: 2}); });
+            }
+        });
+    });
+    function escapeAttr(value) { return String(value == null ? '' : value).replace(/[&"<>']/g, function(char) { return {'&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;', "'": '&#39;'}[char]; }); }
+
+    function updateSummary(summary) {
+        document.getElementById('totalCount').textContent = summary.total_count || 0;
+        document.getElementById('totalAmount').textContent = Number(summary.total_amount || 0).toFixed(2);
+        document.getElementById('pendingAmount').textContent = Number(summary.pending_amount || 0).toFixed(2);
+        document.getElementById('closedAmount').textContent = Number(summary.closed_amount || 0).toFixed(2);
+        var parts = [];
+        (summary.by_fee_type || []).forEach(function (item) {
+            var part = document.createElement('span');
+            var amount = document.createElement('strong');
+            part.appendChild(document.createTextNode((item.fee_type_display || item.fee_type) + ' '));
+            amount.textContent = Number(item.amount || 0).toFixed(2);
+            part.appendChild(amount);
+            parts.push(part);
+        });
+        var breakdown = document.getElementById('billBreakdown');
+        breakdown.replaceChildren();
+        if (!parts.length) {
+            breakdown.textContent = '当前筛选下暂无费用分类汇总';
+            return;
+        }
+        parts.forEach(function (part, index) {
+            if (index) {
+                var separator = document.createElement('span');
+                separator.setAttribute('aria-hidden', 'true');
+                separator.textContent = ' · ';
+                breakdown.appendChild(separator);
+            }
+            breakdown.appendChild(part);
+        });
+    }
+
+    function currentFilters() {
+        return Object.fromEntries(new FormData(filterForm).entries());
+    }
+
+    filterForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        table.reload('chargeTable', {where: currentFilters(), page: {curr: 1}});
+    });
+    document.getElementById('resetFilters').addEventListener('click', function () {
+        filterForm.reset();
+        form.render('select');
+        table.reload('chargeTable', {where: {}, page: {curr: 1}});
+    });
+    document.getElementById('exportBills').addEventListener('click', function () {
+        var query = new URLSearchParams(currentFilters());
+        window.location.href = '/inventory/api/fulfillment/logistics-charges/export/?' + query.toString();
+    });
+});
+</script>
+</body>
+</html>

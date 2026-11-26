@@ -46,6 +46,11 @@
         <div class="layui-card-header">
             <div class="finance-toolbar">
                 <div class="finance-toolbar-left">
+                    {% if module == "receivable" %}
+                    <button class="layui-btn layui-btn-sm layui-btn-warm" id="agingBtn">
+                        <i class="layui-icon layui-icon-chart"></i> 账龄分析
+                    </button>
+                    {% endif %}
                     <button class="layui-btn layui-btn-sm layui-btn-normal" id="addBtn">
                         <i class="layui-icon layui-icon-add-1"></i> 新增{{ title }}
                     </button>
@@ -99,6 +104,8 @@
         opening_balance: "期初余额", current_balance: "当前余额", status_display: "状态", create_time: "创建时间", department_id: "部门ID",
         project_id: "项目ID", period_type_display: "预算周期", budget_amount: "预算金额", used_amount: "已用金额", remaining_amount: "剩余金额",
         usage_rate: "使用率", start_date: "开始日期", end_date: "结束日期", code: "编号", customer_id: "客户ID", order_id: "订单ID",
+        aging_bucket_label: "账龄区间", overdue_days: "逾期天数", outstanding_amount: "当前未收",
+        customer_name: "客户", supplier_name: "供应商", order_number: "订单号", invoice_code: "发票号", expense_code: "报销编码", contract_name: "合同", project_name: "项目",
         invoice_id: "发票ID", amount: "金额", received_amount: "已收金额", due_date: "到期日期", supplier_id: "供应商ID", expense_id: "报销ID",
         paid_amount: "已付金额", account_name: "资金账户", transaction_date: "交易时间", direction_display: "收支方向", counterparty: "交易对方",
         transaction_no: "流水号", purpose: "用途", match_status_display: "匹配状态", related_type: "关联类型", related_id: "关联ID", period: "对账期间",
@@ -280,6 +287,9 @@
             openDrawer("/advanced/" + moduleName + "/add/", "新增" + titleName, function () {
                 reloadTable();
             });
+        });
+        $("#agingBtn").on("click", function () {
+            window.location.href = financeBase + "/advanced/receivable/aging/";
         });
         $("#importBtn").on("click", function () {
             const importPath = getImportPath();

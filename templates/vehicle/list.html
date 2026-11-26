@@ -71,7 +71,10 @@
                     </td>
                     <td>
                         <a href="{% url 'system:admin_office:vehicle_update' vehicle.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteVehicle({{ vehicle.pk }})">删除</button>
+                        <form method="post" action="{% url 'system:admin_office:vehicle_delete' vehicle.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这辆车吗？');">
+                            {% csrf_token %}
+                            <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
+                        </form>
                     </td>
                 </tr>
                 {% empty %}
@@ -105,13 +108,4 @@
     </div>
 </div>
 
-<script>
-function deleteVehicle(id) {
-    layer.confirm('确定要删除这辆车吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        layer.msg('删除功能待实现');
-    });
-}
-</script>
 {% endblock %}

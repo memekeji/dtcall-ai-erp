@@ -468,11 +468,13 @@ layui.use(['form', 'layer'], function() {
     var form = layui.form;
     var layer = layui.layer;
     var $ = layui.$;
+    var $form = $('#departmentForm');
     var generateCodeRequest = null;
     var generateCodeTimer = null;
     var submitLocked = false;
-    var initialManagerId = $('select[name="manager"]').val() || '';
-    var phoneTouched = $.trim($('input[name="phone"]').val()).length > 0;
+    var departmentListUrl = '{% url 'department_list' %}';
+    var initialManagerId = $form.find('select[name="manager"]').val() || '';
+    var phoneTouched = $.trim($form.find('input[name="phone"]').val()).length > 0;
     var hasPersistedCode = {% if object and object.code %}true{% else %}false{% endif %};
 
     function showLoading(show) {
@@ -503,17 +505,17 @@ layui.use(['form', 'layer'], function() {
     }
 
     function syncManagerAndLeaderIds() {
-        var managerId = $('select[name="manager"]').val();
+        var managerId = $form.find('select[name="manager"]').val();
         if (!managerId) {
-            $('#id_leader_ids').val('');
+            $form.find('#id_leader_ids').val('');
             return;
         }
-        $('#id_leader_ids').val(managerId);
+        $form.find('#id_leader_ids').val(managerId);
     }
 
     function updatePathPreview() {
-        var parentText = $('select[name="pid"] option:selected').text() || '无上级部门（顶级部门）';
-        var departmentName = $.trim($('input[name="name"]').val()) || '待填写部门名称';
+        var parentText = $form.find('select[name="pid"] option:selected').text() || '无上级部门（顶级部门）';
+        var departmentName = $.trim($form.find('input[name="name"]').val()) || '待填写部门名称';
         var normalizedParentText = parentText === '无上级部门（顶级部门）' ? '顶级部门 / 无上级部门' : parentText;
         $('#departmentPathPreview').text(normalizedParentText + ' / ' + departmentName);
         $('#departmentPathInlinePreview').text(normalizedParentText + ' / ' + departmentName);
@@ -521,22 +523,22 @@ layui.use(['form', 'layer'], function() {
 
     function applyGeneratedCode(code) {
         var displayValue = code || '等待系统生成';
-        $('#departmentCodeField').val(code || '');
+        $form.find('#departmentCodeField').val(code || '');
         $('#departmentCodePreview').text(displayValue);
         $('#departmentCodeInlinePreview').text(displayValue);
     }
 
     function requestGeneratedCode(immediate) {
         if (hasPersistedCode) {
-            var existingCode = $('#departmentCodeField').val();
+            var existingCode = $form.find('#departmentCodeField').val();
             $('#departmentCodePreview').text(existingCode || '等待系统生成');
             return;
         }
 
         clearTimeout(generateCodeTimer);
         var runRequest = function() {
-            var departmentName = $.trim($('input[name="name"]').val());
-            var pid = $('select[name="pid"]').val() || '0';
+            var departmentName = $.trim($form.find('input[name="name"]').val());
+            var pid = $form.find('select[name="pid"]').val() || '0';
             if (!departmentName) {
                 applyGeneratedCode('');
                 return;
@@ -552,7 +554,7 @@ layui.use(['form', 'layer'], function() {
                 contentType: 'application/json',
                 dataType: 'json',
                 headers: {
-                    'X-CSRFToken': $('input[name="csrfmiddlewaretoken"]').val()
+                    'X-CSRFToken': $form.find('input[name="csrfmiddlewaretoken"]').val()
                 },
                 data: JSON.stringify({
                     name: departmentName,
@@ -581,10 +583,10 @@ layui.use(['form', 'layer'], function() {
     }
 
     function updateManagerPhone(forceOverwrite) {
-        var managerId = $('select[name="manager"]').val();
+        var managerId = $form.find('select[name="manager"]').val();
         if (!managerId) {
             if (!phoneTouched || forceOverwrite) {
-                $('input[name="phone"]').val('');
+                $form.find('input[name="phone"]').val('');
             }
             return;
         }
@@ -597,14 +599,14 @@ layui.use(['form', 'layer'], function() {
             timeout: 5000,
             success: function(data) {
                 if (data && data.code === 0 && (!phoneTouched || forceOverwrite)) {
-                    $('input[name="phone"]').val(data.data || '');
+                    $form.find('input[name="phone"]').val(data.data || '');
                 }
             }
         });
     }
 
     function rebuildManagerOptions(users, preferredManagerId) {
-        var managerSelect = $('select[name="manager"]');
+        var managerSelect = $form.find('select[name="manager"]');
         managerSelect.empty().append('<option value="">请选择负责人</option>');
 
         if (users && users.length) {
@@ -622,8 +624,8 @@ layui.use(['form', 'layer'], function() {
     }
 
     function filterManagersByDepartment(preferredManagerId) {
-        var pid = $('select[name="pid"]').val() || '0';
-        var managerSelect = $('select[name="manager"]');
+        var pid = $form.find('select[name="pid"]').val() || '0';
+        var managerSelect = $form.find('select[name="manager"]');
         managerSelect.empty().append('<option value="">加载中...</option>');
         form.render('select');
 
@@ -648,13 +650,13 @@ layui.use(['form', 'layer'], function() {
     }
 
     function clearFieldErrors() {
-        $('.dept-field').removeClass('dept-error');
-        $('.layui-form-danger').removeClass('layui-form-danger');
+        $form.find('.dept-field').removeClass('dept-error');
+        $form.find('.layui-form-danger').removeClass('layui-form-danger');
         layer.closeAll('tips');
     }
 
     function showFieldError(fieldName, message) {
-        var $field = $('[name="' + fieldName + '"]');
+        var $field = $form.find('[name="' + fieldName + '"]');
         if (!$field.length) {
             return;
         }
@@ -669,9 +671,9 @@ layui.use(['form', 'layer'], function() {
     function validateForm() {
         clearFieldErrors();
 
-        var departmentName = $.trim($('input[name="name"]').val());
-        var sortValue = $.trim($('input[name="sort"]').val());
-        var statusValue = $('select[name="status"]').val();
+        var departmentName = $.trim($form.find('input[name="name"]').val());
+        var sortValue = $.trim($form.find('input[name="sort"]').val());
+        var statusValue = $form.find('select[name="status"]').val();
 
         if (!departmentName) {
             showFieldError('name', '请输入部门名称');
@@ -702,13 +704,13 @@ layui.use(['form', 'layer'], function() {
         $('#departmentSubmitBtn').prop('disabled', true).html('<i class="layui-icon layui-icon-loading layui-anim layui-anim-rotate layui-anim-loop"></i> 保存中');
         showLoading(true);
 
-        var formData = $('#departmentForm').serializeArray();
+        var formData = $form.serializeArray();
         var payload = {};
         $.each(formData, function(_, item) {
             payload[item.name] = item.value;
         });
-        payload.leader_ids = normalizeLeaderIds($('#id_leader_ids').val());
-        payload.code = $('#departmentCodeField').val();
+        payload.leader_ids = normalizeLeaderIds($form.find('#id_leader_ids').val());
+        payload.code = $form.find('#departmentCodeField').val();
 
         $.ajax({
             url: '{% if object %}{% url 'department_update' object.id %}{% else %}{% url 'department_add' %}{% endif %}',
@@ -723,15 +725,8 @@ layui.use(['form', 'layer'], function() {
                 submitLocked = false;
                 $('#departmentSubmitBtn').prop('disabled', false).html('<i class="layui-icon layui-icon-ok"></i> 保存部门');
                 if (res && res.code === 0) {
-                    layer.msg('保存成功', {icon: 1}, function() {
-                        if (typeof closeSlidePanel === 'function') {
-                            closeSlidePanel();
-                        }
-                        if (window.layui && layui.table) {
-                            layui.table.reload('departmentTable');
-                        } else {
-                            window.location.href = '{% url 'department_list' %}';
-                        }
+                    layer.msg('保存成功', {icon: 1, time: 800}, function() {
+                        window.location.href = departmentListUrl;
                     });
                     return;
                 }
@@ -756,7 +751,7 @@ layui.use(['form', 'layer'], function() {
         });
     }
 
-    $('#departmentForm').on('submit', function(event) {
+    $form.on('submit', function(event) {
         event.preventDefault();
         return false;
     });
@@ -774,29 +769,29 @@ layui.use(['form', 'layer'], function() {
         }
     });
 
-    $(document).off('input.departmentName', 'input[name="name"]').on('input.departmentName', 'input[name="name"]', function() {
+    $(document).off('input.departmentName', '#departmentForm input[name="name"]').on('input.departmentName', '#departmentForm input[name="name"]', function() {
         updatePathPreview();
         requestGeneratedCode(false);
     });
 
-    $(document).off('change.departmentParent', 'select[name="pid"]').on('change.departmentParent', 'select[name="pid"]', function() {
+    $(document).off('change.departmentParent', '#departmentForm select[name="pid"]').on('change.departmentParent', '#departmentForm select[name="pid"]', function() {
         initialManagerId = '';
-        $('select[name="manager"]').val('');
-        $('#id_leader_ids').val('');
+        $form.find('select[name="manager"]').val('');
+        $form.find('#id_leader_ids').val('');
         if (!phoneTouched) {
-            $('input[name="phone"]').val('');
+            $form.find('input[name="phone"]').val('');
         }
         updatePathPreview();
         filterManagersByDepartment(initialManagerId);
         requestGeneratedCode(true);
     });
 
-    $(document).off('change.departmentManager', 'select[name="manager"]').on('change.departmentManager', 'select[name="manager"]', function() {
+    $(document).off('change.departmentManager', '#departmentForm select[name="manager"]').on('change.departmentManager', '#departmentForm select[name="manager"]', function() {
         syncManagerAndLeaderIds();
         updateManagerPhone(false);
     });
 
-    $(document).off('input.departmentPhone', 'input[name="phone"]').on('input.departmentPhone', 'input[name="phone"]', function() {
+    $(document).off('input.departmentPhone', '#departmentForm input[name="phone"]').on('input.departmentPhone', '#departmentForm input[name="phone"]', function() {
         phoneTouched = $.trim($(this).val()).length > 0;
     });
 

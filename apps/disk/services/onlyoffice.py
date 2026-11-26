@@ -1,4 +1,5 @@
 import hashlib
+import json
 from urllib.parse import urlencode, urljoin
 
 import requests
@@ -34,6 +35,114 @@ DOCUMENT_SIGNED_URL_TTL_SECONDS = 60 * 60
 CALLBACK_SIGNED_URL_TTL_SECONDS = 60 * 60 * 24
 DOCUMENT_TOKEN_SALT = 'disk.onlyoffice.document'
 CALLBACK_TOKEN_SALT = 'disk.onlyoffice.callback'
+
+
+def _env_runtime_config():
+    return {
+        'enabled': bool(getattr(settings, 'ONLYOFFICE_ENABLED', False)),
+        'server_url': getattr(settings, 'ONLYOFFICE_SERVER_URL', '').strip(),
+        'public_path': (
+            getattr(settings, 'ONLYOFFICE_PUBLIC_PATH', '') or '/office/'
+        ).strip() or '/office/',
+        'jwt_secret': getattr(settings, 'ONLYOFFICE_JWT_SECRET', '').strip(),
+        'jwt_header': (
+            getattr(settings, 'ONLYOFFICE_JWT_HEADER', 'Authorization')
+            or 'Authorization'
+        ).strip() or 'Authorization',
+        'verify_ssl': bool(getattr(settings, 'ONLYOFFICE_VERIFY_SSL', True)),
+        'callback_base_url': getattr(
+            settings, 'ONLYOFFICE_CALLBACK_BASE_URL', '').strip(),
+        'document_title_max_length': int(getattr(
+            settings, 'ONLYOFFICE_DOCUMENT_TITLE_MAX_LENGTH', 120)),
+    }
+
+
+def _parse_service_extra_config(service):
+    if not service or not service.extra_config:
+        return {}
+    try:
+        parsed = json.loads(service.extra_config)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _to_bool(value, default=True):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    return str(value).strip().lower() in {'1', 'true', 'yes', 'on', 'y'}
+
+
+def _to_int(value, default):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _get_configured_service():
+    try:
+        from apps.system.models import (
+            ServiceConfiguration,
+            ServiceCategory,
+            ServiceProvider,
+        )
+    except Exception:
+        return None
+
+    try:
+        return (
+            ServiceConfiguration.objects
+            .filter(
+                category=ServiceCategory.DOCUMENT,
+                provider=ServiceProvider.ONLYOFFICE,
+            )
+            .order_by('-is_enabled', '-updated_at', '-id')
+            .first()
+        )
+    except Exception:
+        return None
+
+
+def get_runtime_config():
+    config = _env_runtime_config()
+    service = _get_configured_service()
+    if not service:
+        return config
+
+    extra_config = _parse_service_extra_config(service)
+    config.update({
+        'enabled': bool(service.is_enabled),
+        'public_path': (
+            service.base_url
+            or extra_config.get('public_path')
+            or config['public_path']
+        ).strip(),
+        'server_url': (
+            extra_config.get('server_url') or config['server_url']
+        ).strip(),
+        'jwt_secret': (service.api_key or config['jwt_secret']).strip(),
+        'jwt_header': (
+            extra_config.get('jwt_header') or config['jwt_header']
+        ).strip() or 'Authorization',
+        'verify_ssl': _to_bool(
+            extra_config.get('verify_ssl'), config['verify_ssl']),
+        'callback_base_url': (
+            extra_config.get('callback_base_url')
+            or config['callback_base_url']
+        ).strip(),
+        'document_title_max_length': _to_int(
+            extra_config.get('document_title_max_length'),
+            config['document_title_max_length'],
+        ),
+    })
+    return config
+
+
+def is_enabled():
+    return get_runtime_config()['enabled']
 
 
 def _normalize_extension(file_ext):
@@ -89,8 +198,8 @@ def _absolute_url(request, path, base_url=''):
 
 
 def build_public_asset_url(request, asset_path):
-    public_base = getattr(settings, 'ONLYOFFICE_PUBLIC_PATH', '') or getattr(
-        settings, 'ONLYOFFICE_SERVER_URL', '')
+    runtime_config = get_runtime_config()
+    public_base = runtime_config['public_path'] or runtime_config['server_url']
     return _absolute_url(request, asset_path, base_url=public_base)
 
 
@@ -128,7 +237,7 @@ def build_document_url(request, disk_file, share_code='', share=None):
         salt=DOCUMENT_TOKEN_SALT,
     )
     query = urlencode({'token': token})
-    base_url = getattr(settings, 'ONLYOFFICE_CALLBACK_BASE_URL', '')
+    base_url = get_runtime_config()['callback_base_url']
     return _absolute_url(request, f'{path}?{query}', base_url=base_url)
 
 
@@ -144,7 +253,7 @@ def build_callback_url(request, disk_file, share_code='', can_edit=False):
         salt=CALLBACK_TOKEN_SALT,
     )
     query = urlencode({'token': token})
-    base_url = getattr(settings, 'ONLYOFFICE_CALLBACK_BASE_URL', '')
+    base_url = get_runtime_config()['callback_base_url']
     return _absolute_url(request, f'{path}?{query}', base_url=base_url)
 
 
@@ -160,7 +269,7 @@ def build_editor_config(
     allow_copy=True,
 ):
     title = (disk_file.original_name or disk_file.name or 'document')[
-        : settings.ONLYOFFICE_DOCUMENT_TITLE_MAX_LENGTH
+        : get_runtime_config()['document_title_max_length']
     ]
     return build_editor_config_from_urls(
         title=title,
@@ -194,7 +303,7 @@ def build_editor_config_from_urls(
     callback_url='',
 ):
     normalized_title = (title or 'document')[
-        : settings.ONLYOFFICE_DOCUMENT_TITLE_MAX_LENGTH
+        : get_runtime_config()['document_title_max_length']
     ]
     config = {
         'documentType': get_document_type(file_ext),
@@ -227,7 +336,7 @@ def build_editor_config_from_urls(
     if callback_url:
         config['editorConfig']['callbackUrl'] = callback_url
 
-    jwt_secret = getattr(settings, 'ONLYOFFICE_JWT_SECRET', '').strip()
+    jwt_secret = get_runtime_config()['jwt_secret']
     if jwt_secret and jwt is not None:
         config['token'] = jwt.encode(config, jwt_secret, algorithm='HS256')
 
@@ -246,7 +355,7 @@ def extract_callback_token(request, payload):
     if token:
         return token
 
-    configured_header = getattr(settings, 'ONLYOFFICE_JWT_HEADER', 'Authorization')
+    configured_header = get_runtime_config()['jwt_header']
     header_names = [configured_header, 'Authorization']
     for header_name in header_names:
         meta_key = f'HTTP_{header_name.upper().replace("-", "_")}'
@@ -260,7 +369,7 @@ def extract_callback_token(request, payload):
 
 
 def validate_callback_token(request, payload):
-    jwt_secret = getattr(settings, 'ONLYOFFICE_JWT_SECRET', '').strip()
+    jwt_secret = get_runtime_config()['jwt_secret']
     if not jwt_secret:
         return True
     if jwt is None:
@@ -285,7 +394,7 @@ def fetch_saved_document(url):
     response = requests.get(
         url,
         timeout=60,
-        verify=getattr(settings, 'ONLYOFFICE_VERIFY_SSL', True),
+        verify=get_runtime_config()['verify_ssl'],
     )
     response.raise_for_status()
     return response.content

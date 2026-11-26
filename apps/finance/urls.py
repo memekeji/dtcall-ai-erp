@@ -5,10 +5,12 @@
 
 from django.urls import path
 from . import views, ai_views
+from .fulfillment_reports import DeliveryProfitReportView
 
 app_name = "finance"
 
 urlpatterns = [
+    path('report/delivery-profit/', DeliveryProfitReportView.as_view(), name='delivery_profit_report'),
     # 财务模块首页
     path("", views.FinanceIndexView.as_view(), name="finance_index"),
     # 报销管理 - 新路由
@@ -86,6 +88,7 @@ urlpatterns = [
     path(
         "invoice/edit/<int:pk>/", views.InvoiceUpdateView.as_view(), name="invoice_edit"
     ),
+    path("invoice/status/", views.InvoiceStatusView.as_view(), name="invoice_status"),
     path("invoice/view/<int:id>/", views.invoice_detail, name="invoice_detail"),
     path("invoice/del/", views.InvoiceDeleteView.as_view(), name="invoice_del"),
     # 发票统计
@@ -115,6 +118,7 @@ urlpatterns = [
     path("payment/", views.PaymentListView.as_view(), name="payment_list"),
     path("payment/datalist/", views.PaymentListView.as_view(), name="payment_datalist"),
     path("payment/add/", views.PaymentCreateView.as_view(), name="payment_add"),
+    path("payment/edit/<int:pk>/", views.PaymentUpdateView.as_view(), name="payment_edit"),
     path("payment/view/<int:id>/", views.payment_detail, name="payment_detail"),
     path("payment/del/", views.PaymentDeleteView.as_view(), name="payment_del"),
     # 付款统计
@@ -201,6 +205,12 @@ urlpatterns = [
         "advanced/bank-reconciliation/<int:id>/compare/",
         views.BankReconciliationCompareView.as_view(),
         name="bank_reconciliation_compare",
+    ),
+    path(
+        "advanced/receivable/aging/",
+        views.AdvancedFinanceListView.as_view(),
+        {"module": "receivable"},
+        name="receivable_aging",
     ),
     # 专业财务扩展
     path(

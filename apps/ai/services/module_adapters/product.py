@@ -13,7 +13,7 @@ class ProductModuleAdapter(AIBaseModuleAdapter):
     permission_guard = AIPermissionGuard()
 
     required_create_fields = {'name', 'code', 'price'}
-    allowed_fields = {'name', 'code', 'cate_id', 'specs', 'unit', 'price', 'remark'}
+    allowed_fields = {'name', 'code', 'category_id', 'specs', 'unit', 'price', 'remark'}
 
     def validate(self, action):
         if action.operation not in {'create', 'update', 'delete'}:
@@ -155,8 +155,8 @@ class ProductModuleAdapter(AIBaseModuleAdapter):
         payload = normalized['payload']
         if 'code' in payload and payload['code'] != getattr(product, 'code', ''):
             self._assert_product_code_unique(payload['code'], exclude_id=getattr(product, 'id', None))
-        if 'cate_id' in payload:
-            product.cate_id = payload.pop('cate_id')
+        if 'category_id' in payload:
+            product.category_id = payload.pop('category_id')
         for field, value in payload.items():
             setattr(product, field, value)
         product.save()
@@ -177,7 +177,7 @@ class ProductModuleAdapter(AIBaseModuleAdapter):
             for field, value in (changes or {}).items():
                 if field == 'price':
                     payload[field] = Decimal(str(value))
-                elif field == 'cate_id':
+                elif field == 'category_id':
                     payload[field] = int(value) if value not in (None, '') else None
                 else:
                     payload[field] = value
@@ -190,7 +190,7 @@ class ProductModuleAdapter(AIBaseModuleAdapter):
             'id': getattr(product, 'id', None),
             'name': getattr(product, 'name', ''),
             'code': getattr(product, 'code', ''),
-            'cate_id': getattr(product, 'cate_id', None),
+            'category_id': getattr(product, 'category_id', None),
             'specs': getattr(product, 'specs', ''),
             'unit': getattr(product, 'unit', ''),
             'price': getattr(product, 'price', Decimal('0')),

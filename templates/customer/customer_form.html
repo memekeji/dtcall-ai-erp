@@ -279,7 +279,7 @@
                                                 <div class="layui-row layui-col-space15">
                                                     <div class="layui-col-md4">
                                                         <div class="layui-form-item">
-                                                            <label class="layui-form-label required-field">联系人</label>
+                                                            <label class="layui-form-label">联系人</label>
                                                             <div class="layui-input-block">
                                                                 {{ contact_form.contact_person }}
                                                             </div>
@@ -287,7 +287,7 @@
                                                     </div>
                                                     <div class="layui-col-md4">
                                                         <div class="layui-form-item">
-                                                            <label class="layui-form-label required-field">联系电话</label>
+                                                            <label class="layui-form-label">联系电话</label>
                                                             <div class="layui-input-block">
                                                                 {{ contact_form.phone }}
                                                             </div>
@@ -630,7 +630,7 @@
                             <!-- 提交按钮 -->
                             <div class="layui-form-item">
                                 <div class="layui-input-block">
-                                    <button type="submit" class="layui-btn">保存</button>
+                                    <button type="submit" class="layui-btn" lay-submit lay-filter="customerForm">保存</button>
                                     <button type="button" class="layui-btn layui-btn-primary" onclick="closePopup()">返回</button>
                                 </div>
                             </div>
@@ -807,8 +807,9 @@
         }
         
         // 在layui加载完成后执行初始化
-        layui.use(['form'], function() {
+        layui.use(['form', 'jquery'], function() {
             var form = layui.form;
+            var $ = layui.$ || layui.jquery;
             var contactIndex = {{ contact_formset.total_form_count|default:0 }};
             
             // 初始化函数
@@ -929,17 +930,17 @@
                         '<div class="layui-row layui-col-space15">' +
                         '<div class="layui-col-md4">' +
                         '<div class="layui-form-item">' +
-                        '<label class="layui-form-label required-field">联系人</label>' +
+                        '<label class="layui-form-label">联系人</label>' +
                         '<div class="layui-input-block">' +
-                        '<input type="text" name="contacts-' + newIndex + '-contact_person" class="layui-input" required>' +
+                        '<input type="text" name="contacts-' + newIndex + '-contact_person" class="layui-input">' +
                         '</div>' +
                         '</div>' +
                         '</div>' +
                         '<div class="layui-col-md4">' +
                         '<div class="layui-form-item">' +
-                        '<label class="layui-form-label required-field">联系电话</label>' +
+                        '<label class="layui-form-label">联系电话</label>' +
                         '<div class="layui-input-block">' +
-                        '<input type="text" name="contacts-' + newIndex + '-phone" class="layui-input" required>' +
+                        '<input type="text" name="contacts-' + newIndex + '-phone" class="layui-input">' +
                         '</div>' +
                         '</div>' +
                         '</div>' +
@@ -1009,6 +1010,62 @@
             
             // 加载员工列表
             loadEmployees();
+
+            var submitInProgress = false;
+            form.on('submit(customerForm)', function() {
+                var customerForm = document.getElementById('customerForm');
+                var submitButton = customerForm && customerForm.querySelector('button[type="submit"]');
+                if (!customerForm || !$ || submitInProgress) {
+                    return false;
+                }
+                submitInProgress = true;
+                if (submitButton) {
+                    submitButton.disabled = true;
+                    submitButton.classList.add('layui-btn-disabled');
+                }
+
+                $.ajax({
+                    type: 'POST',
+                    url: customerForm.action || window.location.pathname,
+                    data: new FormData(customerForm),
+                    processData: false,
+                    contentType: false,
+                    headers: {'X-Requested-With': 'XMLHttpRequest'},
+                    success: function(res) {
+                        if (!res || res.code !== 0) {
+                            layer.msg((res && res.msg) || '保存失败，请检查表单内容', {icon: 2});
+                            submitInProgress = false;
+                            if (submitButton) {
+                                submitButton.disabled = false;
+                                submitButton.classList.remove('layui-btn-disabled');
+                            }
+                            return;
+                        }
+
+                        layer.msg(res.msg || '客户添加成功', {icon: 1, time: 600}, function() {
+                            if (window.parent && window.parent !== window && window.parent.layer) {
+                                if (window.parent.layui && window.parent.layui.table) {
+                                    window.parent.layui.table.reload('customerTable');
+                                }
+                                var index = window.parent.layer.getFrameIndex(window.name);
+                                window.parent.layer.close(index);
+                                return;
+                            }
+                            window.location.href = '/customer/list/';
+                        });
+                    },
+                    error: function(xhr) {
+                        var response = xhr.responseJSON || {};
+                        layer.msg(response.msg || '保存失败，请稍后重试', {icon: 2});
+                        submitInProgress = false;
+                        if (submitButton) {
+                            submitButton.disabled = false;
+                            submitButton.classList.remove('layui-btn-disabled');
+                        }
+                    }
+                });
+                return false;
+            });
         });
 
         document.addEventListener('input', function(event) {

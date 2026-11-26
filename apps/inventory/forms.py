@@ -8,6 +8,10 @@ from .models import (
 
 
 class WarehouseForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['capacity'].required = False
+
     class Meta:
         model = Warehouse
         fields = [
@@ -415,12 +419,13 @@ class SalesOrderForm(forms.ModelForm):
 class SalesOrderItemForm(forms.ModelForm):
     class Meta:
         model = SalesOrderItem
-        fields = ['sales_order', 'item', 'quantity', 'unit_price', 'amount',
+        fields = ['sales_order', 'item', 'batch_number', 'quantity', 'unit_price', 'amount',
                   'shipped_quantity', 'unit_cost', 'cost_amount', 'tax_rate',
                   'tax_amount', 'discount_rate', 'expected_date', 'remark']
         widgets = {
             'sales_order': forms.HiddenInput(),
             'item': forms.Select(attrs={'class': 'layui-input'}),
+            'batch_number': forms.TextInput(attrs={'class': 'layui-input'}),
             'quantity': forms.NumberInput(attrs={'class': 'layui-input'}),
             'unit_price': forms.NumberInput(attrs={'class': 'layui-input'}),
             'amount': forms.NumberInput(attrs={'class': 'layui-input'}),

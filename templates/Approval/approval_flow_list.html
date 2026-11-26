@@ -34,7 +34,7 @@ var tableColumns = [
         return '<button class="layui-btn layui-btn-xs" lay-event="edit">编辑</button>'+
                '<button class="layui-btn layui-btn-xs layui-btn-normal" lay-event="steps">步骤</button>' +
                '<button class="layui-btn layui-btn-xs layui-btn-warm" lay-event="preview">预览</button>' +
-               '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</button>';
+               (d.is_delete_protected ? '<span class="layui-badge layui-bg-gray" title="系统默认流程不可删除">受保护</span>' : '<button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</button>');
     }}
 ];
 {% endblock %}
@@ -106,6 +106,10 @@ var tableColumns = [
     <button class="layui-btn layui-btn-xs" onclick="editItem({{ item.pk }})">编辑</button>
     <a href="{% url 'approval:approval_flow_steps' item.pk %}" class="layui-btn layui-btn-xs layui-btn-normal">步骤</a>
     <a href="{% url 'approval:approval_flow_preview' item.pk %}" target="_blank" class="layui-btn layui-btn-xs layui-btn-warm">预览</a>
-    <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteItem({{ item.pk }})">删除</button>
+    {% if item.is_delete_protected %}
+        <span class="layui-badge layui-bg-gray" title="系统默认流程不可删除">受保护</span>
+    {% else %}
+        <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteItem({{ item.pk }})">删除</button>
+    {% endif %}
 </td>
 {% endblock %}

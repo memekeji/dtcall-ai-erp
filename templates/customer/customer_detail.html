@@ -63,63 +63,79 @@
         }
         .custom-field-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 15px;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+            gap: 10px 12px;
+            align-items: start;
         }
         .custom-field-item {
             background: #f8fbff;
             border: 1px solid #e3ecfb;
-            padding: 14px;
-            border-radius: 6px;
+            min-width: 0;
+            align-self: start;
+            padding: 10px 12px;
+            border-radius: 5px;
+            line-height: 1.5;
+        }
+        .custom-field-item--linked {
+            grid-column: 1 / -1;
         }
         .custom-field-label {
             font-weight: bold;
             color: #666;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 8px;
+            min-width: 0;
         }
         .custom-field-value {
             color: #333;
+            min-width: 0;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
         }
         .custom-list-chip-group {
             display: flex;
             flex-wrap: wrap;
-            gap: 8px;
+            gap: 6px;
         }
         .custom-list-chip {
-            padding: 0 10px;
-            height: 26px;
-            line-height: 24px;
-            border-radius: 13px;
+            padding: 0 8px;
+            height: 24px;
+            line-height: 22px;
+            border-radius: 12px;
             border-color: #cfe0ff;
             background: #fff;
             color: #2457a6;
+            font-size: 12px;
         }
         .custom-list-linked-group {
             counter-reset: custom-linked-row;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 6px;
         }
         .custom-list-linked-row {
             counter-increment: custom-linked-row;
             position: relative;
+            display: grid;
+            grid-template-columns: minmax(150px, .7fr) minmax(0, 1.5fr);
+            align-items: start;
+            gap: 10px;
             border: 1px solid #dbe6f7;
-            border-radius: 8px;
+            border-radius: 6px;
             background: #fff;
-            padding: 14px 14px 14px 56px;
-            box-shadow: 0 6px 18px rgba(22, 119, 255, 0.06);
+            padding: 8px 10px 8px 42px;
         }
         .custom-list-linked-row::before {
             content: counter(custom-linked-row);
             position: absolute;
-            left: 14px;
-            top: 14px;
-            width: 28px;
-            height: 28px;
-            line-height: 28px;
+            left: 10px;
+            top: 9px;
+            width: 24px;
+            height: 24px;
+            line-height: 24px;
             text-align: center;
             border-radius: 50%;
             background: rgba(30, 159, 255, 0.12);
@@ -130,36 +146,59 @@
         .custom-list-linked-main {
             display: inline-flex;
             align-items: center;
-            min-height: 30px;
-            padding: 0 12px;
-            border-radius: 15px;
+            min-width: 0;
+            max-width: 100%;
+            min-height: 26px;
+            padding: 0 9px;
+            border-radius: 13px;
             background: #f3f8ff;
             border: 1px solid #d9e7ff;
             font-weight: 600;
             color: #1f2d3d;
-            margin-bottom: 10px;
-            word-break: break-all;
+            margin-bottom: 0;
+            overflow-wrap: anywhere;
         }
         .custom-list-linked-meta {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-            gap: 8px;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 6px;
         }
         .custom-list-linked-meta-item {
             background: #f6f9ff;
             border: 1px solid #e4edfb;
-            border-radius: 8px;
-            padding: 8px 10px;
+            min-width: 0;
+            border-radius: 5px;
+            padding: 6px 8px;
         }
         .custom-list-linked-meta-label {
             display: block;
             color: #6b7a90;
             font-size: 12px;
-            margin-bottom: 4px;
+            margin-bottom: 2px;
         }
         .custom-list-linked-meta-value {
             color: #1f2d3d;
-            word-break: break-all;
+            overflow-wrap: anywhere;
+        }
+        @media screen and (max-width: 767px) {
+            .custom-field-grid {
+                grid-template-columns: 1fr;
+            }
+            .custom-list-linked-row {
+                grid-template-columns: 1fr;
+                gap: 6px;
+            }
+            .custom-list-linked-meta {
+                grid-template-columns: 1fr;
+            }
+        }
+        .enterprise-records-scroll {
+            width: 100%;
+            overflow-x: auto;
+            overscroll-behavior-inline: contain;
+        }
+        .enterprise-records-scroll > table {
+            min-width: 740px;
         }
         .action-buttons {
             position: fixed;
@@ -223,6 +262,36 @@
                     <span class="{% if customer.customer_status == 0 %}status-normal{% elif customer.customer_status == 1 %}status-disabled{% else %}status-pending{% endif %}">
                         {{ customer.get_customer_status_display }}
                     </span>
+                </div>
+            </div>
+        </div>
+
+        <div class="layui-card">
+            <div class="layui-card-header">
+                <div class="section-title">客户 360</div>
+            </div>
+            <div class="layui-card-body">
+                <div class="layui-row layui-col-space15">
+                    <div class="layui-col-md3"><strong>商机</strong><p>{{ crm_360.opportunities|length }} 项</p></div>
+                    <div class="layui-col-md3"><strong>销售任务</strong><p>{{ crm_360.tasks|length }} 项</p></div>
+                    <div class="layui-col-md3"><strong>销售活动</strong><p>{{ crm_360.activities|length }} 条</p></div>
+                    <div class="layui-col-md3"><strong>订单金额</strong><p>¥{{ crm_360.revenue.order_amount }}</p></div>
+                </div>
+                <div class="layui-row layui-col-space15">
+                    <div class="layui-col-md6">
+                        <h4>商机与风险</h4>
+                        {% for opportunity in crm_360.opportunities %}
+                        <p><a href="{% url 'customer:crm_opportunity_detail' opportunity.id %}">{{ opportunity.name }}</a> · {{ opportunity.stage.name }} · {{ opportunity.probability }}%</p>
+                        {% empty %}<p>暂无商机</p>{% endfor %}
+                        {% for item in crm_360.risks %}
+                        <p class="status-disabled">{{ item.opportunity.name }}：{% for signal in item.signals %}{{ signal.message }}{% if not forloop.last %}；{% endif %}{% endfor %}</p>
+                        {% endfor %}
+                    </div>
+                    <div class="layui-col-md6">
+                        <h4>近期活动与续约</h4>
+                        {% for activity in crm_360.activities|slice:":5" %}<p>{{ activity.subject }} · {{ activity.occurred_at|date:"Y-m-d H:i" }}</p>{% empty %}<p>暂无销售活动</p>{% endfor %}
+                        {% for contract in crm_360.renewals %}<p class="status-pending">续约关注：{{ contract.name }} · {{ contract.end_date|date:"Y-m-d" }}</p>{% endfor %}
+                    </div>
                 </div>
             </div>
         </div>
@@ -332,6 +401,257 @@
                     </div>
                 </div>
 
+                {% if enterprise_profile %}
+                <div class="layui-card">
+                    <div class="layui-card-header">
+                        <div class="section-title">企业全景档案</div>
+                    </div>
+                    <div class="layui-card-body">
+                        <div class="layui-row layui-col-space15">
+                            <div class="layui-col-md6"><strong>企业完整度：</strong>{% widthratio enterprise_profile.completeness 1 100 %}%</div>
+                            <div class="layui-col-md6"><strong>档案可信度：</strong>{% widthratio enterprise_profile.confidence 1 100 %}%</div>
+                        </div>
+                        <div class="layui-row layui-col-space15">
+                            <div class="layui-col-md6">
+                                <table class="layui-table" lay-size="sm">
+                                    <tbody>
+                                        <tr><td width="130"><strong>企业名称</strong></td><td>{{ enterprise_profile.name|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>统一社会信用代码</strong></td><td>{{ enterprise_profile.unified_credit_code|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>注册号</strong></td><td>{{ enterprise_profile.registration_number|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>组织机构代码</strong></td><td>{{ enterprise_profile.organization_code|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>纳税人识别号</strong></td><td>{{ enterprise_profile.taxpayer_number|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>法定代表人</strong></td><td>{{ enterprise_profile.legal_person|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>成立日期</strong></td><td>{{ enterprise_profile.establishment_date|date:"Y年n月j日"|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>核准日期</strong></td><td>{{ enterprise_profile.approval_date|date:"Y年n月j日"|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>登记状态</strong></td><td>{{ enterprise_profile.registration_status|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>企业类型</strong></td><td>{{ enterprise_profile.enterprise_type|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>登记机关</strong></td><td>{{ enterprise_profile.registration_authority|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>营业期限</strong></td><td>{{ enterprise_profile.business_term|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>曾用名</strong></td><td>{{ enterprise_profile.former_names|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>注册资本</strong></td><td>{{ enterprise_profile.registered_capital|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>实缴资本</strong></td><td>{{ enterprise_profile.paid_in_capital|default:"未采集" }}</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="layui-col-md6">
+                                <table class="layui-table" lay-size="sm">
+                                    <tbody>
+                                        <tr><td width="130"><strong>国标行业代码</strong></td><td>{{ enterprise_profile.industry_code|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>国标行业</strong></td><td>{{ enterprise_profile.industry_name|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>企业规模</strong></td><td>{{ enterprise_profile.company_size|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>参保人数</strong></td><td>{{ enterprise_profile.insured_employee_count|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>纳税人资质</strong></td><td>{{ enterprise_profile.taxpayer_qualification|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>注册地址</strong></td><td>{{ enterprise_profile.registered_address|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>经营地址</strong></td><td>{{ enterprise_profile.operating_address|default:"未采集" }}</td></tr>
+                                        <tr><td><strong>官网</strong></td><td>{% if enterprise_profile.website %}<a href="{{ enterprise_profile.website }}" target="_blank" rel="noopener noreferrer">{{ enterprise_profile.website }}</a>{% else %}未采集{% endif %}</td></tr>
+                                        <tr><td><strong>备案主域名</strong></td><td>{{ enterprise_profile.filing_domain|default:"未采集" }}</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <table class="layui-table" lay-size="sm">
+                            <tbody>
+                                <tr><td width="130"><strong>经营范围</strong></td><td>{{ enterprise_profile.business_scope|default:"未采集" }}</td></tr>
+                                {% if enterprise_profile.source_urls %}
+                                <tr><td><strong>采集来源</strong></td><td>{% for source_url in enterprise_profile.source_urls %}<a href="{{ source_url }}" target="_blank" rel="noopener noreferrer" style="display:block;">{{ source_url }}</a>{% endfor %}</td></tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                        {% if enterprise_profile.extended_fields %}
+                        <h4>其他公开字段</h4>
+                        <table class="layui-table" lay-size="sm">
+                            <thead><tr><th width="220">字段名称</th><th>字段值</th></tr></thead>
+                            <tbody>
+                                {% for field_name, field_value in enterprise_profile.extended_fields.items %}
+                                <tr><td>{{ field_name }}</td><td>{{ field_value }}</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% endif %}
+                        <h4>企业档案来源证据</h4>
+                        <table class="layui-table" lay-size="sm">
+                            <thead><tr><th>字段</th><th>证据内容</th><th>来源</th><th>采集时间</th></tr></thead>
+                            <tbody>
+                                {% for evidence in enterprise_evidence %}
+                                <tr>
+                                    <td>{{ evidence.field_name }}</td>
+                                    <td>{{ evidence.evidence_snippet|default:evidence.field_value }}</td>
+                                    <td>{% if evidence.document.source_url %}<a href="{{ evidence.document.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未提供{% endif %}</td>
+                                    <td>{{ evidence.observed_at|date:"Y-m-d H:i" }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr><td colspan="4">暂无企业档案来源证据</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                {% endif %}
+
+                {% if enterprise_records.shareholders or enterprise_records.key_persons or enterprise_records.job_postings or enterprise_records.tenders or enterprise_records.news or enterprise_records.ip_assets or enterprise_records.filings or enterprise_records.website_resolutions or enterprise_records.software_copyrights or enterprise_records.patents or enterprise_records.trademarks or enterprise_records.app_store_listings or enterprise_records.relationships or enterprise_records.annual_reports or enterprise_records.legal_risks or enterprise_records.web_assets or enterprise_records.public_channels or enterprise_records.financings or enterprise_records.certificates or enterprise_records.digital_products or enterprise_records.public_records %}
+                <div class="layui-card">
+                    <div class="layui-card-header"><div class="section-title">企业公开记录</div></div>
+                    <div class="layui-card-body">
+                        {% if enterprise_records.shareholders %}
+                        <h4>股东信息</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>股东名称</th><th>持股比例</th><th>认缴出资</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.shareholders %}<tr><td>{{ row.name }}</td><td>{% if row.ownership_ratio is not None %}{{ row.ownership_ratio|floatformat:"-2" }}%{% else %}未设置{% endif %}</td><td>{{ row.subscribed_capital|default:"未设置" }}</td><td>{{ row.source_url }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.key_persons %}
+                        <h4>主要人员</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>姓名</th><th>职务</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.key_persons %}<tr><td>{{ row.name }}</td><td>{{ row.position|default:"未设置" }}</td><td>{{ row.source_url }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.job_postings %}
+                        <h4>招聘信息</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>岗位</th><th>薪资</th><th>地区</th><th>学历</th></tr></thead><tbody>
+                            {% for row in enterprise_records.job_postings %}<tr><td>{{ row.title }}</td><td>{{ row.salary|default:"未设置" }}</td><td>{{ row.location|default:"未设置" }}</td><td>{{ row.education|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.tenders %}
+                        <h4>招投标记录</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>项目名称</th><th>采购单位</th><th>中标单位</th><th>金额</th></tr></thead><tbody>
+                            {% for row in enterprise_records.tenders %}<tr><td>{{ row.project_name }}</td><td>{{ row.purchaser|default:"未设置" }}</td><td>{{ row.winning_bidder|default:"未设置" }}</td><td>{{ row.amount|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.news %}
+                        <h4>企业新闻</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>标题</th><th>发布日期</th><th>舆情</th><th>风险标签</th></tr></thead><tbody>
+                            {% for row in enterprise_records.news %}<tr><td>{{ row.title }}</td><td>{{ row.published_at|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.sentiment|default:"未设置" }}</td><td>{{ row.risk_tag|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.ip_assets %}
+                        <h4>知识产权</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>类型</th><th>名称</th><th>登记号</th><th>状态</th></tr></thead><tbody>
+                            {% for row in enterprise_records.ip_assets %}<tr><td>{{ row.asset_type }}</td><td>{{ row.name }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.software_copyrights %}
+                        <h4>软件著作权</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>软件全称</th><th>简称</th><th>版本</th><th>登记号</th><th>分类号</th><th>开发完成日期</th><th>首次发表日期</th><th>批准日期</th><th>著作权人</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.software_copyrights %}<tr><td>{{ row.name }}</td><td>{{ row.short_name|default:"未设置" }}</td><td>{{ row.version|default:"未设置" }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.classification_number|default:"未设置" }}</td><td>{{ row.development_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.first_publication_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.approval_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.copyright_owner|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.patents %}
+                        <h4>专利</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>专利名称</th><th>类型</th><th>申请号</th><th>公开号</th><th>申请日</th><th>公开日</th><th>授权日</th><th>申请人</th><th>发明人</th><th>法律状态</th><th>IPC 分类</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.patents %}<tr><td>{{ row.name }}</td><td>{{ row.patent_type|default:"未设置" }}</td><td>{{ row.application_number|default:"未设置" }}</td><td>{{ row.publication_number|default:"未设置" }}</td><td>{{ row.application_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.publication_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.grant_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.applicant|default:"未设置" }}</td><td>{{ row.inventor|default:"未设置" }}</td><td>{{ row.legal_status|default:"未设置" }}</td><td>{{ row.ipc_classification|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.trademarks %}
+                        <h4>商标</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>商标名称</th><th>申请号</th><th>注册号</th><th>国际分类</th><th>申请日期</th><th>初审公告日期</th><th>注册公告日期</th><th>专用权期限</th><th>申请人</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.trademarks %}<tr><td>{{ row.name }}</td><td>{{ row.application_number|default:"未设置" }}</td><td>{{ row.registration_number|default:"未设置" }}</td><td>{{ row.international_class|default:"未设置" }}</td><td>{{ row.application_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.preliminary_announcement_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.registration_announcement_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.exclusive_right_period|default:"未设置" }}</td><td>{{ row.applicant|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.app_store_listings %}
+                        <h4>App 应用市场</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>应用名称</th><th>包名 / Bundle ID</th><th>平台</th><th>应用市场</th><th>开发者</th><th>分类</th><th>版本</th><th>发布日期</th><th>更新时间</th><th>下载量</th><th>评分</th><th>状态</th><th>补充字段</th><th>详情</th></tr></thead><tbody>
+                            {% for row in enterprise_records.app_store_listings %}<tr><td>{{ row.name }}</td><td>{{ row.package_id|default:"未设置" }}</td><td>{{ row.platform|default:"未设置" }}</td><td>{{ row.marketplace|default:"未设置" }}</td><td>{{ row.developer|default:"未设置" }}</td><td>{{ row.category|default:"未设置" }}</td><td>{{ row.version|default:"未设置" }}</td><td>{{ row.release_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.updated_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.download_count|default:"未设置" }}</td><td>{{ row.rating|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.detail_url %}<a href="{{ row.detail_url }}" target="_blank" rel="noopener noreferrer">查看应用</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.relationships %}
+                        <h4>企业关系与股权穿透</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>关系类型</th><th>关联主体</th><th>统一社会信用代码</th><th>法定代表人</th><th>持股比例</th><th>认缴出资</th><th>投资金额</th><th>状态</th><th>地址</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.relationships %}<tr><td>{{ row.get_relationship_type_display }}</td><td>{{ row.name }}</td><td>{{ row.unified_credit_code|default:"未设置" }}</td><td>{{ row.legal_person|default:"未设置" }}</td><td>{% if row.ownership_ratio is not None %}{{ row.ownership_ratio|floatformat:"-2" }}%{% else %}未设置{% endif %}</td><td>{{ row.subscribed_capital|default:"未设置" }}</td><td>{{ row.invested_amount|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{{ row.address|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.annual_reports %}
+                        <h4>企业年报与财税公开信息</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>报告年度</th><th>报告日期</th><th>资产总额</th><th>负债总额</th><th>营业收入</th><th>利润总额</th><th>纳税总额</th><th>从业人数</th><th>社保人数</th><th>年报网站</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.annual_reports %}<tr><td>{{ row.report_year }}</td><td>{{ row.report_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.assets|default:"未设置" }}</td><td>{{ row.liabilities|default:"未设置" }}</td><td>{{ row.revenue|default:"未设置" }}</td><td>{{ row.profit|default:"未设置" }}</td><td>{{ row.tax|default:"未设置" }}</td><td>{{ row.employee_count|default:"未设置" }}</td><td>{{ row.social_security_count|default:"未设置" }}</td><td>{% for website in row.websites %}<div>{{ website }}</div>{% empty %}未设置{% endfor %}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.legal_risks %}
+                        <h4>司法与信用风险</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>风险类型</th><th>风险标题</th><th>案号/文书号</th><th>法院或机关</th><th>立案日期</th><th>决定日期</th><th>涉案金额</th><th>相关主体</th><th>状态</th><th>风险内容</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.legal_risks %}<tr><td>{{ row.risk_type }}</td><td>{{ row.title }}</td><td>{{ row.case_number|default:"未设置" }}</td><td>{{ row.court|default:"未设置" }}</td><td>{{ row.filing_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.decision_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.amount|default:"未设置" }}</td><td>{{ row.subject|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{{ row.content|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.web_assets %}
+                        <h4>网站技术资产</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>资产类型</th><th>资产名称</th><th>域名</th><th>公开链接</th><th>解析端点</th><th>服务商</th><th>运营商</th><th>ASN</th><th>证书颁发机构</th><th>生效日期</th><th>有效期至</th><th>技术栈</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                             {% for row in enterprise_records.web_assets %}<tr><td>{{ row.get_asset_type_display }}</td><td>{{ row.name }}</td><td>{{ row.domain|default:"未设置" }}</td><td>{{ row.url|default:"未设置" }}</td><td>{{ row.endpoint|default:"未设置" }}</td><td>{{ row.provider|default:"未设置" }}</td><td>{{ row.operator|default:"未设置" }}</td><td>{{ row.asn|default:"未设置" }}</td><td>{{ row.certificate_issuer|default:"未设置" }}</td><td>{{ row.valid_from|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.valid_until|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.technology|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.public_channels %}
+                        <h4>企业公开渠道</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>渠道类型</th><th>平台</th><th>账号/渠道名称</th><th>账号标识</th><th>公开链接</th><th>粉丝/订阅量</th><th>是否认证</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                             {% for row in enterprise_records.public_channels %}<tr><td>{{ row.channel_type }}</td><td>{{ row.platform|default:"未设置" }}</td><td>{{ row.name }}</td><td>{{ row.account_id|default:"未设置" }}</td><td>{{ row.url|default:"未设置" }}</td><td>{{ row.followers|default:"未设置" }}</td><td>{% if row.verified is None %}未采集{% elif row.verified %}已认证{% else %}未认证{% endif %}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.current_filings %}
+                        <h4>当前网站备案</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>网站名称</th><th>域名</th><th>备案号</th><th>备案主体</th><th>主体类型</th><th>网站负责人</th><th>负责人电话</th><th>负责人邮箱</th><th>首次备案日期</th><th>审核日期</th><th>变更日期</th><th>变更类型</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.current_filings %}<tr><td>{{ row.website_name|default:"未设置" }}</td><td>{{ row.domain }}</td><td>{{ row.filing_number|default:"未设置" }}</td><td>{{ row.filing_subject|default:"未设置" }}</td><td>{{ row.subject_type|default:"未设置" }}</td><td>{{ row.responsible_person|default:"未设置" }}</td><td>{{ row.responsible_phone|default:"未设置" }}</td><td>{{ row.responsible_email|default:"未设置" }}</td><td>{{ row.first_filed_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.review_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_type|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.historical_filings %}
+                        <h4>历史备案网站</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>网站名称</th><th>历史域名</th><th>备案号</th><th>备案主体</th><th>网站负责人</th><th>首次备案日期</th><th>变更日期</th><th>失效日期</th><th>变更类型</th><th>状态</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.historical_filings %}<tr><td>{{ row.website_name|default:"未设置" }}</td><td>{{ row.domain }}</td><td>{{ row.filing_number|default:"未设置" }}</td><td>{{ row.filing_subject|default:"未设置" }}</td><td>{{ row.responsible_person|default:"未设置" }}</td><td>{{ row.first_filed_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.expiry_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.change_type|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.website_resolutions %}
+                        <h4>网站解析 IP</h4>
+                        <div class="enterprise-records-scroll"><table class="layui-table" lay-size="sm"><thead><tr><th>域名</th><th>IP 地址</th><th>IP 版本</th><th>归属运营商</th><th>国家 / 地区</th><th>省份</th><th>城市</th><th>解析状态</th><th>解析时间</th><th>补充字段</th><th>来源</th></tr></thead><tbody>
+                            {% for row in enterprise_records.website_resolutions %}<tr><td>{{ row.domain }}</td><td>{{ row.ip_address }}</td><td>{{ row.ip_version|default:"未设置" }}</td><td>{{ row.operator|default:"未设置" }}</td><td>{{ row.country|default:row.region|default:"未设置" }}</td><td>{{ row.province|default:"未设置" }}</td><td>{{ row.city|default:"未设置" }}</td><td>{% if row.is_current %}当前{% else %}历史{% endif %}</td><td>{{ row.resolved_at|date:"Y-m-d H:i:s"|default:"未设置" }}</td><td>{% for name, value in row.extra_fields.items %}<div><strong>{{ name }}</strong>：{{ value }}</div>{% empty %}未设置{% endfor %}</td><td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td></tr>{% endfor %}
+                        </tbody></table></div>
+                        {% endif %}
+                        {% if enterprise_records.financings %}
+                        <h4>融资信息</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>轮次</th><th>融资日期</th><th>金额</th><th>投资方</th></tr></thead><tbody>
+                            {% for row in enterprise_records.financings %}<tr><td>{{ row.round|default:"未设置" }}</td><td>{{ row.financing_date|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.amount|default:"未设置" }}</td><td>{{ row.investor_name|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.certificates %}
+                        <h4>证书许可</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>证书名称</th><th>证书编号</th><th>有效期至</th><th>状态</th></tr></thead><tbody>
+                            {% for row in enterprise_records.certificates %}<tr><td>{{ row.name }}</td><td>{{ row.certificate_number|default:"未设置" }}</td><td>{{ row.valid_until|date:"Y-m-d"|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.digital_products %}
+                        <h4>数字产品</h4>
+                        <table class="layui-table" lay-size="sm"><thead><tr><th>产品类型</th><th>产品名称</th><th>公开链接</th><th>状态</th></tr></thead><tbody>
+                            {% for row in enterprise_records.digital_products %}<tr><td>{{ row.product_type }}</td><td>{{ row.name }}</td><td>{{ row.public_url|default:"未设置" }}</td><td>{{ row.status|default:"未设置" }}</td></tr>{% endfor %}
+                        </tbody></table>
+                        {% endif %}
+                        {% if enterprise_records.public_records %}
+                        <h4>更多公开记录</h4>
+                        <div class="enterprise-records-scroll">
+                        <table class="layui-table" lay-size="sm">
+                            <thead><tr><th>记录类别</th><th>标题</th><th>日期</th><th>状态</th><th>金额</th><th>相关方</th><th>内容</th><th>来源</th></tr></thead>
+                            <tbody>
+                                {% for row in enterprise_records.public_records %}
+                                <tr>
+                                    <td>{{ row.get_category_display }}</td>
+                                    <td>{{ row.title }}</td>
+                                    <td>{{ row.record_date|date:"Y-m-d"|default:"未设置" }}</td>
+                                    <td>{{ row.status|default:"未设置" }}</td>
+                                    <td>{{ row.amount|default:"未设置" }}</td>
+                                    <td>{{ row.counterparty|default:"未设置" }}</td>
+                                    <td>{{ row.content|default:"未设置" }}</td>
+                                    <td>{% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% else %}未设置{% endif %}</td>
+                                </tr>
+                                {% if row.extra_fields %}
+                                <tr><td colspan="8">
+                                    <table class="layui-table" lay-size="sm">
+                                        <thead><tr><th width="220">补充字段</th><th>字段值</th></tr></thead>
+                                        <tbody>{% for field_name, field_value in row.extra_fields.items %}<tr><td>{{ field_name }}</td><td>{{ field_value }}</td></tr>{% endfor %}</tbody>
+                                    </table>
+                                </td></tr>
+                                {% endif %}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endif %}
+
                 <!-- 自定义字段 -->
                 {% if custom_field_values %}
                 <div class="layui-card">
@@ -341,7 +661,7 @@
                     <div class="layui-card-body">
                         <div class="custom-field-grid">
                             {% for field in custom_field_values %}
-                            <div class="custom-field-item">
+                            <div class="custom-field-item{% if field.field_type == 'list' and field.related_rows %} custom-field-item--linked{% endif %}">
                                 <div class="custom-field-label">
                                     <span>{{ field.name }}</span>
                                     {% if field.field_type == 'list' and field.list_values %}
@@ -411,6 +731,26 @@
                                     <strong>邮箱：</strong>{{ contact.email|default:"未设置" }}
                                 </div>
                             </div>
+                            {% if contact.source_url or contact.public_purpose or contact.source_verification_status %}
+                            <div class="layui-row layui-col-space15" style="margin-top: 10px;">
+                                {% if contact.source_url %}
+                                <div class="layui-col-md12">
+                                    <strong>来源URL：</strong>
+                                    <a href="{{ contact.source_url }}" target="_blank" rel="noopener noreferrer">{{ contact.source_url }}</a>
+                                </div>
+                                {% endif %}
+                                {% if contact.public_purpose %}
+                                <div class="layui-col-md6">
+                                    <strong>公开业务用途：</strong>{{ contact.public_purpose }}
+                                </div>
+                                {% endif %}
+                                {% if contact.source_verification_status %}
+                                <div class="layui-col-md6">
+                                    <strong>来源验证状态：</strong>{{ contact.source_verification_status }}
+                                </div>
+                                {% endif %}
+                            </div>
+                            {% endif %}
                         </div>
                         {% empty %}
                         <p style="text-align: center; color: #999; padding: 20px;">暂无联系人信息</p>

@@ -1,7 +1,10 @@
 from django.http import JsonResponse
 from django.views import View
+from django.contrib.auth.mixins import LoginRequiredMixin
 import random
 from datetime import datetime
+
+from .business_context import BusinessContextError, get_business_context
 
 DAILY_QUOTES = [
     {"text": "每一发奋努力的背后，必有加倍的赏赐。", "author": "拿破仑·希尔"},
@@ -48,3 +51,20 @@ class DailyQuoteView(View):
                 'code': 1,
                 'msg': str(e)
             })
+
+
+class BusinessContextView(LoginRequiredMixin, View):
+    """返回录入页面用于自动回填的可信业务关联快照。"""
+
+    login_url = '/user/login/'
+
+    def get(self, request):
+        try:
+            context = get_business_context(
+                request.user,
+                request.GET.get('source_type'),
+                request.GET.get('source_id'),
+            )
+            return JsonResponse({'code': 0, 'data': context})
+        except BusinessContextError as exc:
+            return JsonResponse({'code': 1, 'msg': str(exc)}, status=400)

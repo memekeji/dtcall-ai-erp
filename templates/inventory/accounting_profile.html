@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>库存会计配置</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link href="/static/layui/css/layui.css" rel="stylesheet">
+    <link href="/static/css/common.css" rel="stylesheet">
+</head>
+<body>
+    <div class="layui-fluid">
+        <div class="layui-card">
+            <div class="layui-card-header layui-elem-quote">库存会计配置</div>
+            <div class="layui-card-body">
+                <form class="layui-form" id="profileForm" style="max-width:760px;">
+                    <div class="layui-form-item"><label class="layui-form-label">存货科目</label><div class="layui-input-block"><select name="inventory_account_id" id="inventoryAccount"></select></div></div>
+                    <div class="layui-form-item"><label class="layui-form-label">采购暂估科目</label><div class="layui-input-block"><select name="purchase_clearing_account_id" id="purchaseClearingAccount"></select></div></div>
+                    <div class="layui-form-item"><label class="layui-form-label">主营业务成本</label><div class="layui-input-block"><select name="cost_of_sales_account_id" id="costOfSalesAccount"></select></div></div>
+                    <div class="layui-form-item"><label class="layui-form-label">成本差异科目</label><div class="layui-input-block"><select name="cost_variance_account_id" id="costVarianceAccount"></select></div></div>
+                    <div class="layui-form-item"><label class="layui-form-label">自动凭证</label><div class="layui-input-block"><input type="checkbox" name="is_active" lay-skin="switch" lay-text="启用|停用" checked></div></div>
+                    <div class="layui-form-item"><div class="layui-input-block"><button class="layui-btn" lay-submit lay-filter="save">保存配置</button></div></div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <script src="/static/js/jquery.min.js"></script>
+    <script src="/static/js/inventory-api.js?v=20260801"></script>
+    <script src="/static/layui/layui.js"></script>
+    <script>
+        layui.use(['form', 'layer'], function(){
+            var form = layui.form, layer = layui.layer;
+            $.get('/inventory/api/accounting-profile/', function(res){
+                if(res.code !== 0){ layer.msg(res.msg); return; }
+                var options = '<option value="">请选择会计科目</option>';
+                res.data.accounts.forEach(function(account){ options += '<option value="' + account.id + '">' + account.code + ' ' + account.name + '</option>'; });
+                $('#inventoryAccount, #purchaseClearingAccount, #costOfSalesAccount, #costVarianceAccount').html(options);
+                var profile = res.data.profile;
+                $('#inventoryAccount').val(profile.inventory_account_id || '');
+                $('#purchaseClearingAccount').val(profile.purchase_clearing_account_id || '');
+                $('#costOfSalesAccount').val(profile.cost_of_sales_account_id || '');
+                $('#costVarianceAccount').val(profile.cost_variance_account_id || '');
+                $('input[name="is_active"]').prop('checked', profile.is_active);
+                form.render();
+            });
+            form.on('submit(save)', function(data){
+                data.field.is_active = $('input[name="is_active"]').prop('checked');
+                $.ajax({url: '/inventory/api/accounting-profile/', type: 'POST', contentType: 'application/json', data: JSON.stringify(data.field), success: function(res){ layer.msg(res.msg); }});
+                return false;
+            });
+        });
+    </script>
+</body>
+</html>

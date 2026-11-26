@@ -17,6 +17,36 @@ from apps.department.models import Department
 from apps.disk.models import DiskFile, DiskFolder, DiskShare
 from apps.disk.services import onlyoffice as onlyoffice_service
 from apps.disk.views import get_preview_cache_key
+from apps.system.models import ServiceConfiguration, ServiceCategory, ServiceProvider
+
+
+@override_settings(
+    ONLYOFFICE_ENABLED=False,
+    ONLYOFFICE_SERVER_URL='',
+    ONLYOFFICE_PUBLIC_PATH='/office/',
+    ONLYOFFICE_CALLBACK_BASE_URL='',
+    ONLYOFFICE_JWT_SECRET='',
+)
+class OnlyOfficeServiceConfigurationTests(TestCase):
+    def test_enabled_service_configuration_overrides_environment_defaults(self):
+        ServiceConfiguration.objects.create(
+            name='ONLYOFFICE 文档服务',
+            category=ServiceCategory.DOCUMENT,
+            provider=ServiceProvider.ONLYOFFICE,
+            base_url='/office-custom/',
+            api_key='shared-secret',
+            extra_config='{"callback_base_url":"https://erp.example.com","verify_ssl":false}',
+            is_enabled=True,
+            status='active',
+        )
+
+        runtime_config = onlyoffice_service.get_runtime_config()
+
+        self.assertTrue(runtime_config['enabled'])
+        self.assertEqual(runtime_config['public_path'], '/office-custom/')
+        self.assertEqual(runtime_config['jwt_secret'], 'shared-secret')
+        self.assertEqual(runtime_config['callback_base_url'], 'https://erp.example.com')
+        self.assertFalse(runtime_config['verify_ssl'])
 
 
 @override_settings(

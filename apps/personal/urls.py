@@ -35,6 +35,7 @@ urlpatterns = [
         'report/<int:pk>/view/',
         views.work_report_detail,
         name='work_report_detail'),
+    path('report/<int:pk>/ai-summary/', views.work_report_ai_summary, name='work_report_ai_summary'),
 
     # 个人笔记
     path('note/', views.note_list, name='note_list'),
@@ -55,6 +56,7 @@ urlpatterns = [
     # 个人通讯录
     path('contact/', views.contact_list, name='contact_list'),
     path('contact/add/', views.contact_form, name='contact_add'),
+    path('contact/<int:pk>/', views.contact_detail, name='contact_detail'),
     path('contact/<int:pk>/edit/', views.contact_form, name='contact_edit'),
     path(
         'contact/<int:pk>/delete/',
@@ -63,9 +65,11 @@ urlpatterns = [
 
     # 公告通知
     path('notice/', views.notice_list, name='notice_list'),
+    path('notice/<int:pk>/', views.notice_detail, name='notice_detail'),
 
     # 公司新闻（只读）
     path('news/', views.news_list, name='news_list'),
+    path('news/<int:pk>/', views.news_detail, name='news_detail'),
 
     # 会议纪要
     path('minutes/', views.minutes_list, name='minutes_list'),

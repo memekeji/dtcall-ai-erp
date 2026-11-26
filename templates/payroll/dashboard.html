@@ -1,0 +1,94 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>薪资管理</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <style>
+        body { background: #f4f7fb; color: #1f2a3d; }
+        .payroll-shell { padding: 20px; }
+        .payroll-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .payroll-title { font-size: 24px; font-weight: 700; margin: 0 0 6px; }
+        .payroll-subtitle { color: #6b7a90; }
+        .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+        .metric-card, .panel { background: #fff; border: 1px solid #e5edf6; border-radius: 8px; box-shadow: 0 10px 24px rgba(31, 42, 61, .06); }
+        .metric-card { padding: 16px; }
+        .metric-label { color: #7a8798; font-size: 13px; }
+        .metric-value { margin-top: 8px; font-size: 24px; font-weight: 700; color: #0969da; }
+        .panel { margin-bottom: 16px; }
+        .panel-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; }
+        .panel-body { padding: 16px; }
+        .actions { display: flex; gap: 8px; }
+        @media (max-width: 1100px) { .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 700px) { .metric-grid { grid-template-columns: 1fr; } .payroll-header { align-items: flex-start; flex-direction: column; gap: 12px; } }
+    </style>
+</head>
+<body>
+<div class="payroll-shell">
+    <div class="payroll-header">
+        <div>
+            <h1 class="payroll-title">薪资管理</h1>
+            <div class="payroll-subtitle">自动关联请假、加班、奖惩和员工合同，生成可追踪工资单。</div>
+        </div>
+        <div class="actions">
+            <a class="layui-btn layui-btn-normal" href="{% url 'payroll:period_list' %}">工资期间</a>
+            <a class="layui-btn" href="{% url 'payroll:payslip_list' %}">工资单</a>
+        </div>
+    </div>
+
+    <div class="metric-grid">
+        <div class="metric-card"><div class="metric-label">本期工资单</div><div class="metric-value">{{ summary.count|default:0 }}</div></div>
+        <div class="metric-card"><div class="metric-label">应发工资</div><div class="metric-value">¥{{ summary.gross|floatformat:2 }}</div></div>
+        <div class="metric-card"><div class="metric-label">实发工资</div><div class="metric-value">¥{{ summary.net|floatformat:2 }}</div></div>
+        <div class="metric-card"><div class="metric-label">请假 / 加班</div><div class="metric-value">{{ summary.leave|floatformat:1 }}天 / {{ summary.overtime|floatformat:1 }}h</div></div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span>最近工资期间</span>
+            <a href="{% url 'payroll:period_list' %}" class="layui-btn layui-btn-primary layui-btn-sm">管理期间</a>
+        </div>
+        <div class="panel-body">
+            <table class="layui-table">
+                <thead><tr><th>期间</th><th>工作日</th><th>状态</th><th>工资单</th><th>操作</th></tr></thead>
+                <tbody>
+                {% for period in periods %}
+                <tr>
+                    <td>{{ period.name }}</td>
+                    <td>{{ period.work_days }}</td>
+                    <td>{{ period.get_status_display }}</td>
+                    <td>{{ period.payslip_count }}</td>
+                    <td><a href="{% url 'payroll:payslip_list' %}?period={{ period.id }}">查看工资单</a></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" style="text-align:center;color:#8a97a8;">暂无工资期间</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header"><span>智能工资财务提醒</span></div>
+        <div class="panel-body">
+            <table class="layui-table">
+                <thead><tr><th>员工</th><th>实发</th><th>摘要</th><th>状态</th></tr></thead>
+                <tbody>
+                {% for payslip in recent_payslips %}
+                <tr>
+                    <td>{{ payslip.employee.name|default:payslip.employee.username }}</td>
+                    <td>¥{{ payslip.net_salary|floatformat:2 }}</td>
+                    <td>{{ payslip.smart_summary }}</td>
+                    <td>{{ payslip.get_status_display }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" style="text-align:center;color:#8a97a8;">生成工资单后会自动展示洞察</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>

@@ -89,7 +89,13 @@ def validate_file_path_security(file_path, media_root):
         real_path = os.path.realpath(file_path)
         real_media_root = os.path.realpath(media_root)
 
-        if not real_path.startswith(real_media_root):
+        try:
+            within_media_root = os.path.commonpath(
+                [real_path, real_media_root]
+            ) == real_media_root
+        except ValueError:
+            within_media_root = False
+        if not within_media_root:
             return False, '文件路径超出允许范围'
 
         if os.path.islink(file_path):
@@ -478,7 +484,13 @@ class BaseDiskView(LoginRequiredMixin, View):
         media_root = os.path.abspath(settings.MEDIA_ROOT)
         full_path = os.path.abspath(os.path.join(media_root, file_path))
 
-        if not full_path.startswith(media_root):
+        try:
+            within_media_root = os.path.commonpath(
+                [full_path, media_root]
+            ) == media_root
+        except ValueError:
+            within_media_root = False
+        if not within_media_root:
             return False
 
         if not os.path.exists(full_path):
@@ -529,6 +541,28 @@ class StarredFilesView(BaseDiskView):
         }
 
         return render(request, 'disk/starred_files.html', context)
+
+
+def disk_metadata_response(request, folders, files):
+    from apps.common.views_utils import get_pagination_params
+
+    page, limit = get_pagination_params(request)
+    start = (page - 1) * limit
+
+    def metadata(items):
+        count = len(items) if isinstance(items, list) else items.count()
+        return [{
+            'id': item.pk, 'name': item.name, 'owner_id': item.owner_id,
+            'parent_id': item.parent_id if isinstance(item, DiskFolder) else item.folder_id,
+            'file_type': getattr(item, 'file_type', None), 'file_size': getattr(item, 'file_size', None),
+            'update_time': item.update_time, 'delete_time': item.delete_time,
+        } for item in items[start:start + limit]], count
+
+    folder_rows, folder_count = metadata(folders)
+    file_rows, file_count = metadata(files)
+    return JsonResponse({'code': 0, 'msg': 'success', 'data': {'folders': folder_rows, 'files': file_rows},
+                         'folder_count': folder_count, 'file_count': file_count,
+                         'has_next': start + limit < max(folder_count, file_count)})
 
 
 class PersonalDiskView(BaseDiskView):
@@ -590,6 +624,8 @@ class PersonalDiskView(BaseDiskView):
             'folders': folders,
             'files': files,
         }
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'page' in request.GET:
+            return disk_metadata_response(request, folders, files)
         return render(request, 'disk/personal.html', context)
 
 
@@ -648,6 +684,8 @@ class SharedDiskView(BaseDiskView):
             'shared_files': shared_files,
             'shared_folders': shared_folders,
         }
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'page' in request.GET:
+            return disk_metadata_response(request, shared_folders, shared_files)
         return render(request, 'disk/shared.html', context)
 
 
@@ -719,6 +757,8 @@ class RecycleBinView(BaseDiskView):
             'deleted_files': deleted_files,
             'deleted_folders': deleted_folders,
         }
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'page' in request.GET:
+            return disk_metadata_response(request, deleted_folders, deleted_files)
         return render(request, 'disk/recycle.html', context)
 
 
@@ -808,6 +848,15 @@ class FileShareCreateView(BaseDiskView):
         existing_shares = DiskShare.objects.filter(
             **share_filter
         ).order_by('-is_active', '-create_time')
+
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'page' in request.GET:
+            from apps.common.views_utils import get_pagination_params
+            page, limit = get_pagination_params(request)
+            fields = ('id', 'share_type', 'file_id', 'folder_id', 'expire_time', 'is_active',
+                      'permission_type', 'allow_download', 'allow_preview', 'allow_copy',
+                      'allow_screenshot', 'access_limit', 'access_count', 'download_limit', 'download_count')
+            return JsonResponse({'code': 0, 'msg': 'success', 'count': existing_shares.count(),
+                                 'data': list(existing_shares.values(*fields)[(page - 1) * limit:page * limit])})
 
         context = {
             'share_type': share_type,
@@ -1159,7 +1208,7 @@ class OnlyOfficeEditorView(View):
 
         response = render(request, 'disk/onlyoffice_editor.html', {
             'disk_file': disk_file,
-            'onlyoffice_enabled': settings.ONLYOFFICE_ENABLED,
+            'onlyoffice_enabled': onlyoffice_service.is_enabled(),
             'onlyoffice_config_url': config_url,
             'onlyoffice_editor_id': f'onlyoffice-editor-{disk_file.id}',
             'onlyoffice_api_script_url': onlyoffice_service.get_editor_api_script_url(request),
@@ -1179,7 +1228,7 @@ class OnlyOfficeConfigView(View):
         except PermissionError:
             return JsonResponse({'detail': 'forbidden'}, status=403)
 
-        if not settings.ONLYOFFICE_ENABLED:
+        if not onlyoffice_service.is_enabled():
             return JsonResponse({'detail': 'ONLYOFFICE is disabled'}, status=503)
 
         acting_user = request.user if getattr(request.user, 'is_authenticated', False) else disk_file.owner
@@ -2348,7 +2397,7 @@ class FolderCreateView(BaseDiskView):
             parent_folder = None
             if parent_id:
                 parent_folder = get_object_or_404(
-                    DiskFolder, id=parent_id, owner=request.user)
+                    DiskFolder, id=parent_id, owner=request.user, delete_time__isnull=True)
 
             if DiskFolder.objects.filter(
                 owner=request.user,
@@ -2524,8 +2573,6 @@ class FileMoveView(BaseDiskView):
                 if target_folder == disk_file.folder:
                     return JsonResponse({'code': 0, 'msg': '文件已在目标文件夹中'})
 
-                if self.is_descendant_folder(target_folder, disk_file.folder):
-                    return JsonResponse({'code': 1, 'msg': '不能将文件夹移动到其子文件夹中'})
             else:
                 target_folder = None
 
@@ -2550,15 +2597,6 @@ class FileMoveView(BaseDiskView):
         except Exception as e:
             logger.error(f'移动文件失败: {str(e)}')
             return JsonResponse({'code': 1, 'msg': f'移动失败: {str(e)}'})
-
-    def is_descendant_folder(self, potential_parent, potential_child):
-        current = potential_child
-        while current:
-            if current.id == potential_parent.id:
-                return True
-            current = current.parent
-        return False
-
 
 class FolderMoveView(BaseDiskView):
     """移动文件夹视图"""
@@ -2611,9 +2649,9 @@ class FolderMoveView(BaseDiskView):
             return JsonResponse({'code': 1, 'msg': f'移动失败: {str(e)}'})
 
     def is_descendant_folder(self, potential_parent, potential_child):
-        current = potential_child
+        current = potential_parent
         while current:
-            if current.id == potential_parent.id:
+            if current.id == potential_child.id:
                 return True
             current = current.parent
         return False

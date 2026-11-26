@@ -1,0 +1,182 @@
+html,
+body {
+    min-height: 100%;
+    background: #f4f7fb;
+}
+
+body.field-config-form-page {
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.field-config-form {
+    box-sizing: border-box;
+    padding: 12px;
+}
+
+.field-config-form *,
+.field-config-form *::before,
+.field-config-form *::after {
+    box-sizing: border-box;
+}
+
+.field-config-form .layui-card {
+    margin-bottom: 0;
+    border: 1px solid #e4ebf5;
+    border-radius: 6px;
+    box-shadow: none;
+}
+
+.field-config-form .layui-card-header {
+    display: flex;
+    align-items: center;
+    min-height: 52px;
+    padding: 0 16px;
+    border-bottom-color: #e8eef6;
+}
+
+.field-config-form .layui-card-header h3 {
+    margin: 0;
+    color: #1f2d3d;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.field-config-form .layui-card-body {
+    padding: 18px 16px 0;
+}
+
+.field-config-form .layui-form-item {
+    min-width: 0;
+    margin-bottom: 16px;
+}
+
+.field-config-form .layui-form-label {
+    width: 108px;
+    padding: 9px 10px 9px 0;
+    color: #344054;
+}
+
+.field-config-form .layui-input-block {
+    min-width: 0;
+    margin-left: 108px;
+}
+
+.field-config-form .layui-input,
+.field-config-form textarea,
+.field-config-form .layui-select-title input {
+    width: 100%;
+}
+
+.field-config-form .layui-form-select dl {
+    z-index: 10;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.field-config-form .field-config-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+}
+
+.field-config-form .field-config-grid > [class*="layui-col"] {
+    float: none;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+}
+
+.field-config-form .field-config-switch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0 16px;
+}
+
+.field-config-form .field-config-switch-grid > [class*="layui-col"] {
+    float: none;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+}
+
+.field-config-form .field-config-switch-grid .layui-form-label {
+    display: inline-block;
+    float: none;
+    width: auto;
+    padding-right: 8px;
+    vertical-align: middle;
+}
+
+.field-config-form .field-config-switch-grid .layui-input-block {
+    display: inline-block;
+    margin-left: 0;
+    vertical-align: middle;
+}
+
+.field-config-form .field-config-switch-grid .layui-form-mid {
+    display: block;
+    float: none;
+    margin-left: 0;
+    padding: 4px 0 0;
+}
+
+.field-config-form .field-config-form__actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin: 0 -16px;
+    padding: 12px 16px;
+    border-top: 1px solid #e8eef6;
+    background: #fff;
+}
+
+.field-config-form .field-config-form__actions .layui-input-block {
+    margin-left: 108px;
+}
+
+.field-config-form .formula-builder-row .layui-col-md3 {
+    min-width: 0;
+}
+
+@media (max-width: 1500px) {
+    .field-config-form .field-config-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .field-config-form .formula-builder-row .layui-col-md3 {
+        width: 50%;
+    }
+}
+
+@media (max-width: 720px) {
+    .field-config-form {
+        padding: 8px;
+    }
+
+    .field-config-form .layui-card-body {
+        padding: 14px 12px 0;
+    }
+
+    .field-config-form .layui-form-label {
+        float: none;
+        display: block;
+        width: auto;
+        padding: 0 0 6px;
+        text-align: left;
+    }
+
+    .field-config-form .layui-input-block,
+    .field-config-form .field-config-form__actions .layui-input-block {
+        margin-left: 0;
+    }
+
+    .field-config-form .field-config-switch-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .field-config-form .formula-builder-row .layui-col-md3 {
+        width: 100%;
+    }
+}

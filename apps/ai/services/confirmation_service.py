@@ -82,6 +82,13 @@ class AIConfirmationService:
         object_ids = self._normalize_object_ids(entities, normalized_resource)
         changes = dict(entities.get('changes') or {})
         query = intent_result.get('original_query') or intent_result.get('query') or ''
+        if action in {'update', 'delete'} and not object_ids:
+            object_ids = self._resolve_object_ids_from_query(
+                normalized_resource,
+                query,
+                entities=entities,
+                user=user,
+            )
         if action == 'create':
             changes, normalized_context = self._normalize_create_payload(
                 normalized_resource,
@@ -99,6 +106,12 @@ class AIConfirmationService:
                 changes,
                 user=user,
                 query=query,
+            )
+            changes = self._normalize_common_update_changes(
+                normalized_resource,
+                changes,
+                query=query,
+                user=user,
             )
             changes = self._filter_create_changes_for_resource(normalized_resource, changes)
         elif action == 'delete':
@@ -125,6 +138,8 @@ class AIConfirmationService:
         return normalized_resource, merged_context
 
     def build_confirmation_payload(self, intent_result: dict, user=None) -> dict:
+        if intent_result.get('action') not in {'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock', 'execute'}:
+            return {}
         action_request = self.build_action_request(intent_result, user=user)
         if not action_request or not intent_result.get('requires_confirmation'):
             return {}
@@ -166,6 +181,12 @@ class AIConfirmationService:
         elif resource == 'customer':
             normalized_changes, normalized_context = self._normalize_customer_create_payload(
                 entities, normalized_changes, normalized_context, query=query)
+        elif resource == 'contact':
+            normalized_changes, normalized_context = self._normalize_contact_create_payload(
+                entities, normalized_changes, normalized_context, user=user, query=query)
+        elif resource == 'followup':
+            normalized_changes, normalized_context = self._normalize_followup_create_payload(
+                entities, normalized_changes, normalized_context, user=user, query=query)
         elif resource == 'personal_task':
             normalized_changes, normalized_context = self._normalize_personal_task_create_payload(
                 entities, normalized_changes, normalized_context, query=query)
@@ -258,6 +279,7 @@ class AIConfirmationService:
                     query,
                     [
                         r'(?:名字叫|名称叫|客户(?:名字|名称)?(?:叫|是|为))\s*([^\s，。；,;]+)',
+                        r'(?:名称|名字)\s*(?:叫|是|为|[:：])\s*([^\s，。；,;]+)',
                         r'新增(?:一个)?客户\s*([^\s，。；,;]+)',
                     ],
                 ),
@@ -269,9 +291,153 @@ class AIConfirmationService:
         description = self._pick_value(entities, 'content', 'description', 'remark', 'notes')
         if description and not normalized_changes.get('content'):
             normalized_changes['content'] = description
+
+        contact_person = self._pick_value(
+            normalized_changes,
+            'contact_person',
+            fallback=self._pick_value(
+                entities,
+                'contact_person',
+                'contact_name',
+                fallback=self._extract_named_value(
+                    query,
+                    [r'联系人(?:姓名)?\s*(?:叫|是|为|[:：])?\s*([^\s，。；,;]+)'],
+                ),
+            ),
+        )
+        phone = self._pick_value(
+            normalized_changes,
+            'phone',
+            fallback=self._pick_value(
+                entities,
+                'phone',
+                'mobile',
+                'contact_phone',
+                fallback=self._extract_named_value(
+                    query,
+                    [r'(?:手机号|手机号码|联系电话|电话|手机)\s*(?:是|为|[:：])?\s*(1\d{10})'],
+                ),
+            ),
+        )
+        if contact_person:
+            normalized_changes['contact_person'] = contact_person
+        if phone:
+            normalized_changes['phone'] = phone
         for alias in ('customer_name', 'description', 'notes'):
             normalized_changes.pop(alias, None)
         return normalized_changes, dict(context or {})
+
+    def _normalize_contact_create_payload(
+            self,
+            entities: dict,
+            changes: dict,
+            context: dict,
+            user=None,
+            query: str = '') -> tuple[dict, dict]:
+        normalized_changes = dict(changes or {})
+        customer = self._resolve_customer_from_entities(entities, query, user)
+        if customer:
+            normalized_changes['customer_id'] = customer.id
+        contact_person = self._pick_value(
+            normalized_changes,
+            'contact_person',
+            fallback=self._pick_value(
+                entities,
+                'contact_person',
+                'contact_name',
+                fallback=self._extract_named_value(
+                    query,
+                    [r'联系人(?:姓名)?\s*(?:叫|是|为|[:：])?\s*([^\s，。；,;]+)'],
+                ),
+            ),
+        )
+        phone = self._pick_value(
+            normalized_changes,
+            'phone',
+            fallback=self._pick_value(
+                entities,
+                'phone',
+                'mobile',
+                'contact_phone',
+                fallback=self._extract_named_value(
+                    query,
+                    [r'(?:手机号|手机号码|联系电话|电话|手机)\s*(?:是|为|[:：])?\s*(1\d{10})'],
+                ),
+            ),
+        )
+        if contact_person:
+            normalized_changes['contact_person'] = contact_person
+        if phone:
+            normalized_changes['phone'] = phone
+        return normalized_changes, dict(context or {})
+
+    def _normalize_followup_create_payload(
+            self,
+            entities: dict,
+            changes: dict,
+            context: dict,
+            user=None,
+            query: str = '') -> tuple[dict, dict]:
+        normalized_changes = dict(changes or {})
+        customer = self._resolve_customer_from_entities(entities, query, user)
+        if customer:
+            normalized_changes['customer_id'] = customer.id
+
+        follow_type = self._pick_value(normalized_changes, 'follow_type')
+        if not follow_type:
+            query_text = str(query or '')
+            if any(marker in query_text for marker in ('电话跟进', '电话回访', '电话沟通')):
+                follow_type = 'phone'
+            elif any(marker in query_text for marker in ('上门拜访', '拜访跟进')):
+                follow_type = 'visit'
+            elif '邮件跟进' in query_text:
+                follow_type = 'email'
+            elif any(marker in query_text for marker in ('会议跟进', '洽谈跟进')):
+                follow_type = 'meeting'
+        normalized_changes['follow_type'] = follow_type or 'phone'
+
+        content = self._pick_value(
+            normalized_changes,
+            'content',
+            fallback=self._pick_value(
+                entities,
+                'content',
+                'description',
+                'remark',
+                fallback=self._extract_named_value(
+                    query,
+                    [r'内容\s*(?:是|为|[:：])\s*(.+?)(?:[。；;]|$)'],
+                ),
+            ),
+        )
+        if content:
+            normalized_changes['content'] = str(content).strip()
+        return normalized_changes, dict(context or {})
+
+    @staticmethod
+    def _resolve_customer_from_entities(entities: dict, query: str, user=None):
+        from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer
+
+        customer_name = str(
+            (entities or {}).get('customer_name') or
+            (entities or {}).get('name') or
+            ''
+        ).strip()
+        if not customer_name:
+            match = re.search(
+                r'(?:给|为|把)\s*(.+?)(?:的)?(?:新增|添加|录入|创建|做|进行)',
+                str(query or ''),
+            )
+            if match:
+                customer_name = match.group(1).strip(' ，,的')
+        if not customer_name:
+            return None
+
+        queryset = Customer.objects.filter(delete_time=0, name__icontains=customer_name)
+        if user is not None:
+            queryset = QueryService()._filter_customer_queryset(queryset, user, {})
+        return queryset.order_by('id').first()
 
     def _normalize_personal_task_create_payload(
             self,
@@ -588,6 +754,46 @@ class AIConfirmationService:
             return dict(changes or {})
         return normalizer(entities, changes, user=user, query=query)
 
+    @staticmethod
+    def _normalize_common_update_changes(
+            resource: str,
+            changes: dict,
+            query: str = '',
+            user=None) -> dict:
+        normalized = dict(changes or {})
+        if resource == 'order' and normalized.get('status'):
+            normalized['status'] = {
+                '待处理': 'pending',
+                '已确认': 'confirmed',
+                '处理中': 'processing',
+                '已发货': 'shipped',
+                '已交付': 'delivered',
+                '已完成': 'completed',
+                '已取消': 'cancelled',
+                '已撤销': 'cancelled',
+            }.get(str(normalized['status']).strip(), normalized['status'])
+        if resource == 'customer' and any(
+                marker in str(query or '') for marker in ('负责人', '归属人', '所属人')):
+            owner_match = re.search(
+                r'(?:负责人|归属人|所属人)\s*(?:修改|改成|改为|调整为|设为|设置为|是)?\s*([^\s，。；,;]+)',
+                str(query or ''),
+            )
+            if owner_match:
+                from django.contrib.auth import get_user_model
+                from django.db.models import Q
+
+                owner_name = owner_match.group(1).strip()
+                owner = get_user_model().objects.filter(
+                    Q(name=owner_name) |
+                    Q(nickname=owner_name) |
+                    Q(username=owner_name),
+                    is_active=True,
+                ).order_by('id').first()
+                if owner:
+                    normalized['principal_id'] = owner.id
+                    normalized['belong_uid'] = owner.id
+        return normalized
+
     def _normalize_object_ids(self, entities: dict, resource: str) -> list:
         candidates = [
             (entities or {}).get('object_ids'),
@@ -609,6 +815,56 @@ class AIConfirmationService:
             if value not in normalized:
                 normalized.append(value)
         return normalized
+
+    @staticmethod
+    def _resolve_object_ids_from_query(
+            resource: str, query: str, entities: dict | None = None, user=None) -> list:
+        from apps.ai.services.query_service import QueryService
+        if resource == 'order':
+            from apps.customer.models import CustomerOrder
+
+            identifier_match = re.search(
+                r'(?<![A-Za-z0-9])([A-Za-z]{1,12}(?:-[A-Za-z0-9]+)+)',
+                str(query or ''),
+            )
+            if not identifier_match:
+                return []
+            queryset = CustomerOrder.objects.filter(
+                order_number__iexact=identifier_match.group(1),
+                delete_time=0,
+            )
+            if user is not None:
+                queryset = QueryService()._filter_customer_order_queryset(
+                    queryset,
+                    user,
+                    {},
+                )
+            order = queryset.only('id').first()
+            return [order.id] if order else []
+
+        if resource == 'customer':
+            from apps.customer.models import Customer
+
+            customer_name = str((entities or {}).get('customer_name') or '').strip()
+            if not customer_name:
+                match = re.search(
+                    r'把\s*(.+?)(?:的)?(?:客户)?(?:负责人|归属人|所属人|名称|地址|状态)',
+                    str(query or ''),
+                )
+                if match:
+                    customer_name = match.group(1).strip(' ，,的')
+            if not customer_name:
+                return []
+            queryset = Customer.objects.filter(
+                delete_time=0,
+                name__icontains=customer_name,
+            )
+            if user is not None:
+                queryset = QueryService()._filter_customer_queryset(queryset, user, {})
+            customer = queryset.only('id').order_by('id').first()
+            return [customer.id] if customer else []
+
+        return []
 
     def _get_registered_adapter(self, resource: str):
         gateway = getattr(self, '_action_gateway', None)

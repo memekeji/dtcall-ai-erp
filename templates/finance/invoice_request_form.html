@@ -31,8 +31,21 @@
                             <select name="order_id" lay-filter="orderSelect">
                                 <option value="0">请选择订单</option>
                                 {% for order in orders %}
-                                <option value="{{ order.id }}" data-customer="{{ order.customer.name|default:'' }}" data-amount="{{ order.amount }}" {% if form.order_id.value|stringformat:"s" == order.id|stringformat:"s" %}selected{% endif %}>
+                                <option value="{{ order.id }}" data-customer-id="{{ order.customer_id }}" data-customer="{{ order.customer.name|default:'' }}" data-amount="{{ order.amount }}" {% if form.order_id.value|stringformat:"s" == order.id|stringformat:"s" %}selected{% endif %}>
                                     {{ order.order_number }} / {{ order.customer.name|default:"未关联客户" }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">关联送货单</label>
+                        <div class="layui-input-block">
+                            <select name="delivery_note" lay-filter="deliveryNoteSelect" lay-verify="required">
+                                <option value="">请选择送货单</option>
+                                {% for note in delivery_notes %}
+                                <option value="{{ note.id }}" data-customer-id="{{ note.customer_id }}" data-customer="{{ note.customer.name }}" data-amount="{{ note.total_amount }}" {% if form.delivery_note.value|stringformat:"s" == note.id|stringformat:"s" %}selected{% endif %}>
+                                    {{ note.code }} / {{ note.customer.name }} / ¥{{ note.total_amount }}
                                 </option>
                                 {% endfor %}
                             </select>
@@ -114,9 +127,23 @@ layui.use(["form"], function () {
         }
     }
 
+    function syncDeliveryNote() {
+        const option = $('select[name="delivery_note"] option:selected');
+        const order = $('select[name="order_id"] option:selected');
+        if (option.val() && order.val() && order.val() !== "0" &&
+            String(option.data("customer-id")) !== String(order.data("customer-id"))) {
+            layer.msg("送货单客户与销售订单客户不一致");
+        }
+        if (option.val() && !$('input[name="amount"]').val()) {
+            $('input[name="amount"]').val(Number(option.data("amount") || 0).toFixed(2));
+        }
+    }
+
     form.on("select(orderSelect)", syncOrderPreview);
+    form.on("select(deliveryNoteSelect)", syncDeliveryNote);
     form.render();
     syncOrderPreview();
+    syncDeliveryNote();
 });
 </script>
 {% endblock %}

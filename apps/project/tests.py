@@ -4,6 +4,8 @@ from django.core.exceptions import FieldDoesNotExist
 from django.core.management import call_command
 from django.core import signing
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from datetime import date, datetime
 from decimal import Decimal
 import os
@@ -16,7 +18,7 @@ from apps.contract.models import ContractCate, Purchase
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
 from apps.message.models import MessageUserRelation
 from apps.message.services import MessageService
-from apps.project.models import Comment, Project, ProjectDocument, ProjectRiskAnalysis, Task
+from apps.project.models import Comment, Project, ProjectCategory, ProjectDocument, ProjectRiskAnalysis, Task, WorkHour
 from apps.user.models import Admin
 
 
@@ -27,6 +29,216 @@ TEST_MIDDLEWARE = [
         'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware',
     }
 ]
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class ProjectCategoryRouteTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='project-category-route-user',
+            email='project-category-route@example.com',
+            password='password123',
+        )
+        self.client.force_login(self.user)
+
+    def test_category_page_uses_registered_category_routes(self):
+        response = self.client.get(reverse('project:project_category_list'))
+        content = response.content.decode('utf-8')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(reverse('project:project_category_datalist'), content)
+        self.assertIn(reverse('project:project_category_add'), content)
+        self.assertNotIn('/adm/project/category/', content)
+
+    def test_category_add_route_renders_and_creates_category(self):
+        add_url = reverse('project:project_category_add')
+
+        response = self.client.get(add_url)
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(add_url, {
+            'name': '交付实施项目',
+            'description': '用于实施类项目',
+            'sort': '10',
+            'status': '1',
+        })
+
+        self.assertEqual(response.json()['code'], 0)
+        self.assertTrue(ProjectCategory.objects.filter(name='交付实施项目').exists())
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class TaskFormRegressionTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='task-form-user', password='secret123', email='task-form@example.com',
+            name='任务表单用户',
+        )
+        self.member = Admin.objects.create_user(
+            username='task-form-member', password='secret123', email='task-member@example.com',
+            name='任务参与人',
+        )
+        self.project = Project.objects.create(
+            name='任务表单项目', code='TASK-FORM-001', creator=self.user, manager=self.user,
+        )
+        self.client.force_login(self.user)
+
+    def test_task_add_ignores_missing_project_id_and_does_not_render_fake_link(self):
+        response = self.client.get('/task/add/', {'project_id': '999999'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '请选择项目')
+        self.assertNotContains(response, '项目ID: 999999')
+        self.assertNotContains(response, 'value="999999"')
+
+    def test_task_add_rejects_deleted_project_and_creates_with_real_relations(self):
+        response = self.client.post('/task/add/', {
+            'title': '关联校验任务', 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': '999999',
+        })
+        self.assertEqual(response.json()['code'], 1)
+        self.assertFalse(Task.objects.filter(title='关联校验任务').exists())
+
+        response = self.client.post('/task/add/', {
+            'title': '关联校验任务', 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': str(self.project.id), 'assignee_id': str(self.member.id),
+            'participant_ids': str(self.member.id),
+        })
+        self.assertEqual(response.json()['code'], 0)
+        task = Task.objects.get(title='关联校验任务')
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(task.assignee, self.member)
+        self.assertQuerySetEqual(task.participants.all(), [self.member], transform=lambda user: user)
+
+    def test_task_edit_prefills_participants_and_preserves_project(self):
+        task = Task.objects.create(
+            title='待编辑任务', project=self.project, creator=self.user,
+            start_date='2026-11-06', end_date='2026-11-07',
+        )
+        task.participants.add(self.member)
+
+        response = self.client.get(f'/task/edit/{task.id}/')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'new Set([\n                {self.member.id}')
+
+        response = self.client.post(f'/task/edit/{task.id}/', {
+            'title': '已编辑任务', 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': str(self.project.id), 'participant_ids': str(self.member.id),
+        })
+        self.assertEqual(response.json()['code'], 0)
+        task.refresh_from_db()
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(list(task.participants.all()), [self.member])
+
+    def test_task_edit_rejects_changing_project(self):
+        other_project = Project.objects.create(
+            name='另一个项目', code='TASK-FORM-002', creator=self.user, manager=self.user,
+        )
+        task = Task.objects.create(title='项目固定任务', project=self.project, creator=self.user)
+
+        response = self.client.post(f'/task/edit/{task.id}/', {
+            'title': task.title, 'start_date': '2026-11-06', 'end_date': '2026-11-07',
+            'project_id': str(other_project.id),
+        })
+        self.assertEqual(response.json()['code'], 1)
+        task.refresh_from_db()
+        self.assertEqual(task.project, self.project)
+
+    def test_task_without_end_date_is_not_treated_as_overdue(self):
+        task = Task.objects.create(title='无截止日期任务', creator=self.user)
+
+        self.assertFalse(task.is_overdue)
+
+
+@override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
+class ProjectListPerformanceTests(TestCase):
+    def setUp(self):
+        self.user = Admin.objects.create_user(
+            username='project-list-performance-user',
+            email='project-list-performance@example.com',
+            password='password123',
+            name='项目列表性能测试员',
+        )
+        self.user.is_superuser = True
+        self.user.is_staff = True
+        self.user.save(update_fields=['is_superuser', 'is_staff'])
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name='项目列表客户',
+            belong_uid=self.user.id,
+            admin_id=self.user.id,
+            delete_time=0,
+        )
+        projects = [
+            Project(
+                name=f'性能项目 {index}',
+                code=f'PERF-PROJECT-{index:03d}',
+                customer=self.customer,
+                manager=self.user,
+                creator=self.user,
+            )
+            for index in range(20)
+        ]
+        Project.objects.bulk_create(projects)
+        for project in Project.objects.filter(code__startswith='PERF-PROJECT-'):
+            task = Task.objects.create(
+                title=f'{project.name} 已完成任务',
+                project=project,
+                creator=self.user,
+                status=3,
+            )
+            WorkHour.objects.create(
+                task=task,
+                user=self.user,
+                work_date=date(2026, 8, 8),
+                hours=1,
+            )
+
+    def test_project_list_uses_constant_query_count_for_one_page(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('project:project_datalist'),
+                {'page': 1, 'limit': 20},
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 20)
+        self.assertLessEqual(len(queries), 7)
+
+    def test_project_list_recovers_from_invalid_pagination_parameters(self):
+        response = self.client.get(
+            reverse('project:project_datalist'),
+            {'page': 'invalid', 'limit': 0},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.assertEqual(len(response.json()['data']), 20)
+
+    def test_work_hour_list_uses_constant_query_count_for_one_page(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('task:workhour_datalist'),
+                {'page': 1, 'limit': 20},
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 20)
+        self.assertLessEqual(len(queries), 7)
+
+    def test_work_hour_list_recovers_from_invalid_pagination_parameters(self):
+        response = self.client.get(
+            reverse('task:workhour_datalist'),
+            {'page': 'invalid', 'limit': 0},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        self.assertEqual(len(response.json()['data']), 20)
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -85,6 +297,27 @@ class ProjectAutoCreateOptionTests(TestCase):
         self.assertEqual(CustomerContract.objects.filter(customer=self.customer, auto_generated=True).count(), 0)
         self.assertEqual(CustomerOrder.objects.filter(customer=self.customer, auto_generated=True).count(), 0)
 
+    def test_project_create_saves_members_from_employee_selector(self):
+        member = Admin.objects.create_user(
+            username='project-member-selector', email='project-member-selector@example.com',
+            password='password123', name='项目成员选择器测试员',
+        )
+        response = self.client.post(
+            reverse('project:project_add'),
+            {
+                'name': '成员选择项目', 'code': 'PRJ-MEMBER-001', 'manager_id': str(self.user.id),
+                'start_date': '2026-07-02', 'end_date': '2026-07-31', 'budget': '1000.00',
+                'priority': '2', 'customer_id': str(self.customer.id),
+                'participant_ids': str(member.id),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.json()['code'], 0)
+        project = Project.objects.get(code='PRJ-MEMBER-001')
+        self.assertEqual(list(project.members.all()), [member])
+        self.assertEqual(list(project.tasks.get(title='成员选择项目 - 主任务').participants.all()), [member])
+
     def test_project_create_only_generates_checked_related_records(self):
         response = self.client.post(
             reverse('project:project_add'),
@@ -113,6 +346,60 @@ class ProjectAutoCreateOptionTests(TestCase):
         self.assertIsNotNone(project.contract)
         self.assertEqual(CustomerContract.objects.filter(customer=self.customer, auto_generated=True).count(), 1)
         self.assertEqual(CustomerOrder.objects.filter(customer=self.customer, auto_generated=True).count(), 1)
+
+    def test_project_create_keeps_customer_contract_link_and_rejects_other_customer(self):
+        contract = CustomerContract.objects.create(
+            customer=self.customer,
+            contract_number='PROJECT-LINK-001',
+            name='项目客户合同',
+            amount='5000.00',
+            sign_date='2026-07-01',
+            create_user=self.user,
+            delete_time=0,
+        )
+        response = self.client.post(
+            reverse('project:project_add'),
+            {
+                'name': '关联合同项目',
+                'code': 'PRJ-LINK-001',
+                'start_date': '2026-07-02',
+                'end_date': '2026-07-31',
+                'budget': '5000.00',
+                'priority': '2',
+                'customer_id': str(self.customer.id),
+                'contract_id': str(contract.id),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.json()['code'], 0)
+        self.assertEqual(Project.objects.get(code='PRJ-LINK-001').contract_id, contract.id)
+
+        other_customer = Customer.objects.create(
+            name='其他项目客户', belong_uid=self.user.id, admin_id=self.user.id, delete_time=0,
+        )
+        other_contract = CustomerContract.objects.create(
+            customer=other_customer,
+            contract_number='PROJECT-LINK-002',
+            name='其他客户合同', amount='1000.00', sign_date='2026-07-01',
+            create_user=self.user, delete_time=0,
+        )
+        response = self.client.post(
+            reverse('project:project_add'),
+            {
+                'name': '错误关联合同项目',
+                'code': 'PRJ-LINK-002',
+                'start_date': '2026-07-02',
+                'end_date': '2026-07-31',
+                'budget': '1000.00',
+                'priority': '2',
+                'customer_id': str(self.customer.id),
+                'contract_id': str(other_contract.id),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.json()['code'], 1)
+        self.assertIn('不属于所选客户', response.json()['msg'])
+        self.assertFalse(Project.objects.filter(code='PRJ-LINK-002').exists())
 
 
 @override_settings(MIDDLEWARE=TEST_MIDDLEWARE)
@@ -699,12 +986,20 @@ class ProjectRiskRefreshSchedulerCommandTests(TestCase):
         )
 
     def test_scheduler_once_mode_delegates_to_refresh_command(self):
-        with patch(
-            'apps.project.management.commands.run_project_risk_refresh_scheduler.call_command'
-        ) as call_refresh:
-            call_command('run_project_risk_refresh_scheduler', '--once')
+        from apps.project.management.commands import run_project_risk_refresh_scheduler as scheduler_command
+
+        lock_path = settings.BASE_DIR / 'runtime' / 'test_project_risk_scheduler_once.pid'
+        with patch.object(scheduler_command, 'PID_FILE', lock_path):
+            with patch.object(scheduler_command, 'call_command') as call_refresh:
+                call_command('run_project_risk_refresh_scheduler', '--once')
 
         call_refresh.assert_called_once_with('refresh_project_risk_analyses', verbosity=1)
+
+    def test_windows_process_probe_errors_are_treated_as_stale_pid(self):
+        from apps.project.management.commands import run_project_risk_refresh_scheduler as scheduler_command
+
+        with patch.object(scheduler_command.os, 'kill', side_effect=SystemError('invalid process handle')):
+            self.assertFalse(scheduler_command._is_process_running(999999))
 
     def test_scheduler_lock_prevents_duplicate_process(self):
         from apps.project.management.commands import run_project_risk_refresh_scheduler as scheduler_command

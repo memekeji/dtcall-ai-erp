@@ -1,6 +1,9 @@
 import os
+import logging
 import time
-from dataclasses import dataclass
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass, field
+from io import StringIO
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse
 
@@ -10,17 +13,15 @@ from django.contrib.auth.hashers import make_password
 from django.core.management import call_command
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.utils import load_backend
+from django.db.migrations.executor import MigrationExecutor
 
-from apps.system.database_config_utils import (
-    DEFAULT_MYSQL_INIT_COMMAND,
-    normalize_mysql_init_command,
-)
-
+logger = logging.getLogger(__name__)
 
 SETUP_PATH = '/setup/database/'
 BASE_DIR = Path(settings.BASE_DIR)
 ENV_PATH = BASE_DIR / '.env'
-STATE_TTL_SECONDS = 10
+STATE_TTL_SECONDS = 60
+ADMIN_CHECK_TTL_SECONDS = 60
 
 DATABASE_ENGINE_ALIASES = {
     'sqlite': 'django.db.backends.sqlite3',
@@ -41,6 +42,8 @@ DATABASE_URL_EXAMPLES = {
 _state_cache = {
     'checked_at': 0.0,
     'state': None,
+    'admin_checked_at': 0.0,
+    'has_initial_admin': None,
 }
 
 
@@ -49,14 +52,47 @@ class DatabaseState:
     can_connect: bool
     has_tables: bool
     reason: str = ''
+    missing_tables: tuple = ()
+    missing_columns: dict = field(default_factory=dict)
+
+    @property
+    def is_schema_complete(self):
+        return (
+            self.can_connect
+            and self.has_tables
+            and not self.missing_tables
+            and not self.missing_columns
+        )
 
     @property
     def needs_setup(self):
-        return not self.can_connect or not self.has_tables
+        return not self.is_schema_complete
 
     @property
     def is_locked(self):
-        return self.can_connect and self.has_tables
+        return self.is_schema_complete
+
+
+class _MigrationProgressOutput(StringIO):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+        self.pending = ''
+
+    def write(self, value):
+        written = super().write(value)
+        self.pending += value
+        while '\n' in self.pending:
+            line, self.pending = self.pending.split('\n', 1)
+            if line.strip():
+                self.callback(line.strip())
+        return written
+
+    def flush(self):
+        if self.pending.strip():
+            self.callback(self.pending.strip())
+            self.pending = ''
+        super().flush()
 
 
 def resolve_database_engine(value):
@@ -118,9 +154,6 @@ def build_database_config(data):
         options['connect_timeout'] = connect_timeout
     if engine == 'django.db.backends.mysql':
         options['charset'] = (data.get('MYSQL_CHARSET') or 'utf8mb4').strip()
-        options['init_command'] = normalize_mysql_init_command(
-            data.get('MYSQL_INIT_COMMAND'),
-        )
     if options:
         config['OPTIONS'] = options
     return config
@@ -146,7 +179,7 @@ def test_database_config(config):
             wrapper.close()
 
 
-def get_database_state(force=False):
+def get_database_state(force=False, verify_schema=True):
     if not has_explicit_database_config():
         return DatabaseState(
             can_connect=False,
@@ -167,7 +200,19 @@ def get_database_state(force=False):
         connection = connections[DEFAULT_DB_ALIAS]
         connection.ensure_connection()
         tables = connection.introspection.table_names()
-        state = DatabaseState(can_connect=True, has_tables=bool(tables))
+        if verify_schema:
+            missing_tables, missing_columns = _schema_gaps(connection, tables)
+        else:
+            user_table = get_user_model()._meta.db_table.lower()
+            existing_tables = {table_name.lower() for table_name in tables}
+            missing_tables = () if user_table in existing_tables else (user_table,)
+            missing_columns = {}
+        state = DatabaseState(
+            can_connect=True,
+            has_tables=bool(tables),
+            missing_tables=missing_tables,
+            missing_columns=missing_columns,
+        )
     except Exception as exc:
         connections.close_all()
         state = DatabaseState(
@@ -187,8 +232,8 @@ def save_database_environment(form_data):
     is_sqlite = engine == 'django.db.backends.sqlite3'
     sqlite_name = (form_data.get('DATABASE_NAME') or '').strip() or 'db.sqlite3'
     updates = {
-        'DATABASE_URL': '' if is_sqlite else (
-            form_data.get('DATABASE_URL') or '').strip(),
+        # 初始化页仅使用分项连接信息，避免历史 DATABASE_URL 覆盖用户输入。
+        'DATABASE_URL': '',
         'DATABASE_ENGINE': (form_data.get('DATABASE_ENGINE') or '').strip(),
         'DATABASE_HOST': '' if is_sqlite else (
             form_data.get('DATABASE_HOST') or '').strip(),
@@ -200,17 +245,12 @@ def save_database_environment(form_data):
             form_data.get('DATABASE_USER') or '').strip(),
         'DATABASE_PASSWORD': '' if is_sqlite else (
             form_data.get('DATABASE_PASSWORD') or '').strip(),
-        'DATABASE_CONN_MAX_AGE': '0' if is_sqlite else (
-            form_data.get('DATABASE_CONN_MAX_AGE') or '1800').strip(),
-        'DATABASE_CONN_HEALTH_CHECKS': 'False' if is_sqlite else (
-            form_data.get('DATABASE_CONN_HEALTH_CHECKS') or 'True').strip(),
-        'DATABASE_CONNECT_TIMEOUT': '' if is_sqlite else (
-            form_data.get('DATABASE_CONNECT_TIMEOUT') or '10').strip(),
-        'MYSQL_CHARSET': '' if is_sqlite else (
-            form_data.get('MYSQL_CHARSET') or 'utf8mb4').strip(),
-        'MYSQL_INIT_COMMAND': '' if is_sqlite else (
-            normalize_mysql_init_command(form_data.get('MYSQL_INIT_COMMAND'))
-        ).strip(),
+        'DATABASE_CONN_MAX_AGE': '0' if is_sqlite else '1800',
+        'DATABASE_CONN_HEALTH_CHECKS': 'False' if is_sqlite else 'True',
+        'DATABASE_CONNECT_TIMEOUT': '' if is_sqlite else '10',
+        'MYSQL_CHARSET': '' if is_sqlite else 'utf8mb4',
+        # 使用数据库服务端默认 sql_mode，避免兼容模式数据库拒绝固定值。
+        'MYSQL_INIT_COMMAND': '',
         'AUTO_MIGRATE_ON_STARTUP': 'True',
     }
     _write_env(updates)
@@ -225,17 +265,99 @@ def apply_database_config(config):
     _clear_state_cache()
 
 
-def run_base_migrations():
-    call_command('migrate', interactive=False, verbosity=1)
+def run_base_migrations(progress_callback=None):
+    state = get_database_state(force=True)
+    if state.is_schema_complete:
+        return state
+
+    output = (
+        _MigrationProgressOutput(progress_callback)
+        if progress_callback else StringIO()
+    )
+    try:
+        with redirect_stdout(output), redirect_stderr(output):
+            call_command(
+                'migrate',
+                interactive=False,
+                run_syncdb=True,
+                fake_initial=True,
+                verbosity=1 if progress_callback else 0,
+                stdout=output,
+                stderr=output,
+            )
+    except Exception:
+        # 已有业务库缺少迁移记录时，标准迁移可能因现存表而中断；
+        # 此时先按当前迁移模型补齐缺失结构，再重新校验。
+        _repair_schema_gaps()
+        repaired_state = get_database_state(force=True)
+        if repaired_state.is_schema_complete:
+            return repaired_state
+        raise
+
+    migrated_state = get_database_state(force=True)
+    if not migrated_state.is_schema_complete:
+        _repair_schema_gaps()
     _clear_state_cache()
     return get_database_state(force=True)
+
+
+def initialize_system_seed_data(force=False):
+    """Keep menu, permission, and default role data recoverable on every startup."""
+    if not force:
+        from apps.user.models import Menu
+        if Menu.objects.exists():
+            return False
+
+    for command_name in ('init_permissions', 'init_menus'):
+        call_command(command_name, verbosity=0)
+    return True
+
+
+def initialize_database_on_startup():
+    """Apply migrations once before Gunicorn/ASGI starts serving requests."""
+    if os.environ.get('AUTO_MIGRATE_ON_STARTUP', 'True').strip().lower() not in (
+        '1', 'true', 'yes', 'on'
+    ):
+        return False
+    if os.environ.get('DTCALL_SKIP_STARTUP_MIGRATE', '').strip() == '1':
+        return False
+    if not has_explicit_database_config():
+        return False
+
+    fcntl = None
+    try:
+        lock_path = BASE_DIR / 'runtime' / 'startup-migration.lock'
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open('a+', encoding='utf-8') as lock_file:
+            try:
+                import fcntl as _fcntl
+                fcntl = _fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            except ImportError:
+                pass
+            try:
+                state = get_database_state(force=True)
+                migrated = False
+                if state.needs_setup:
+                    run_base_migrations()
+                    migrated = True
+                initialize_system_seed_data()
+                return migrated
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        logger.warning(
+            '启动时数据库迁移未完成，继续启动以便初始化页面处理数据库配置。',
+            exc_info=True,
+        )
+        return False
 
 
 def current_form_values():
     engine = os.environ.get('DATABASE_ENGINE', 'postgresql') or 'postgresql'
     is_sqlite = resolve_database_engine(engine) == 'django.db.backends.sqlite3'
     return {
-        'DATABASE_URL': os.environ.get('DATABASE_URL', ''),
         'DATABASE_ENGINE': engine,
         'DATABASE_HOST': os.environ.get('DATABASE_HOST', ''),
         'DATABASE_PORT': os.environ.get('DATABASE_PORT', ''),
@@ -244,15 +366,6 @@ def current_form_values():
         ) or ('db.sqlite3' if is_sqlite else 'dtcall'),
         'DATABASE_USER': os.environ.get('DATABASE_USER', ''),
         'DATABASE_PASSWORD': os.environ.get('DATABASE_PASSWORD', ''),
-        'DATABASE_CONN_MAX_AGE': os.environ.get('DATABASE_CONN_MAX_AGE', '1800'),
-        'DATABASE_CONN_HEALTH_CHECKS': os.environ.get(
-            'DATABASE_CONN_HEALTH_CHECKS', 'True'),
-        'DATABASE_CONNECT_TIMEOUT': os.environ.get(
-            'DATABASE_CONNECT_TIMEOUT', '10'),
-        'MYSQL_CHARSET': os.environ.get('MYSQL_CHARSET', 'utf8mb4'),
-        'MYSQL_INIT_COMMAND': normalize_mysql_init_command(
-            os.environ.get('MYSQL_INIT_COMMAND', DEFAULT_MYSQL_INIT_COMMAND),
-        ),
         'ADMIN_USERNAME': '',
         'ADMIN_NAME': '',
         'ADMIN_EMAIL': '',
@@ -279,10 +392,26 @@ def is_setup_path(path):
 
 
 def has_initial_admin():
+    now = time.monotonic()
+    cached = _state_cache['has_initial_admin']
+    if (
+        cached is not None
+        and now - _state_cache['admin_checked_at'] < ADMIN_CHECK_TTL_SECONDS
+    ):
+        return cached
+
     try:
-        return _admin_queryset().exists()
+        exists = _admin_queryset().exists()
     except Exception:
-        return False
+        exists = False
+
+    if exists:
+        _state_cache['admin_checked_at'] = now
+        _state_cache['has_initial_admin'] = True
+    else:
+        _state_cache['admin_checked_at'] = 0.0
+        _state_cache['has_initial_admin'] = None
+    return exists
 
 
 def create_initial_admin(form_data):
@@ -303,6 +432,7 @@ def create_initial_admin(form_data):
     admin_user.password = encoded_password
     admin_user.pwd = encoded_password
     admin_user.save()
+    _clear_state_cache()
     return admin_user
 
 
@@ -316,17 +446,30 @@ def normalize_admin_form_data(form_data):
     }
 
 
+def validate_initial_admin_input(form_data):
+    values = normalize_admin_form_data(form_data)
+    _validate_initial_admin_fields(values)
+
+
 def _validate_initial_admin(values):
+    _validate_initial_admin_fields(values)
+
+    username = values['ADMIN_USERNAME']
+    # The cached setup status can outlive a test database flush or an external
+    # administrator change. Creation must validate against the current table.
+    if _admin_queryset().exists():
+        raise ValueError('系统已存在可用管理员账号，无需重复创建。')
+    if _user_exists(username):
+        raise ValueError('管理员账号已存在，请更换用户名')
+
+
+def _validate_initial_admin_fields(values):
     username = values['ADMIN_USERNAME']
     password = values['ADMIN_PASSWORD']
     password_confirm = values['ADMIN_PASSWORD_CONFIRM']
 
-    if has_initial_admin():
-        raise ValueError('系统已存在可用管理员账号，无需重复创建。')
     if not username:
         raise ValueError('管理员账号不能为空')
-    if _user_exists(username):
-        raise ValueError('管理员账号已存在，请更换用户名')
     if not password:
         raise ValueError('管理员密码不能为空')
     if len(password) < 8:
@@ -392,14 +535,107 @@ def _database_config_from_url(database_url):
         'CONN_HEALTH_CHECKS': True,
     }
     options = dict(parse_qsl(parsed.query))
+    options.pop('init_command', None)
     if engine == 'django.db.backends.mysql':
         options.setdefault('charset', os.environ.get('MYSQL_CHARSET', 'utf8mb4'))
-        options['init_command'] = normalize_mysql_init_command(
-            options.get('init_command') or os.environ.get('MYSQL_INIT_COMMAND'),
-        )
     if options:
         config['OPTIONS'] = options
     return config
+
+
+def _schema_gaps(connection, table_names=None):
+    models_by_table = _migration_models_by_table(connection)
+    available_tables = {
+        table_name.lower(): table_name
+        for table_name in (table_names or connection.introspection.table_names())
+    }
+    missing_tables = []
+    missing_columns = {}
+
+    for normalized_table, model in models_by_table.items():
+        actual_table = available_tables.get(normalized_table)
+        if actual_table is None:
+            missing_tables.append(model._meta.db_table)
+            continue
+
+        available_columns = _table_columns(connection, actual_table)
+        expected_columns = {
+            field.column.lower()
+            for field in model._meta.local_fields
+            if field.column
+        }
+        absent_columns = sorted(expected_columns - available_columns)
+        if absent_columns:
+            missing_columns[model._meta.db_table] = tuple(absent_columns)
+
+    return tuple(sorted(missing_tables)), missing_columns
+
+
+def _repair_schema_gaps():
+    connection = connections[DEFAULT_DB_ALIAS]
+    connection.ensure_connection()
+    models_by_table = _migration_models_by_table(connection)
+
+    # 先创建整表，再处理仅缺少字段的表。每次都重新读取表名，避免模型的
+    # 多对多关系表已由 create_model 一并创建后被重复创建。
+    with connection.schema_editor() as schema_editor:
+        for model in models_by_table.values():
+            table_names = {
+                table_name.lower()
+                for table_name in connection.introspection.table_names()
+            }
+            if model._meta.db_table.lower() not in table_names:
+                many_to_many = model._meta.local_many_to_many
+                existing_auto_created_tables = {
+                    field.remote_field.through._meta.db_table.lower()
+                    for field in many_to_many
+                    if field.remote_field.through._meta.auto_created
+                    and field.remote_field.through._meta.db_table.lower() in table_names
+                }
+                if existing_auto_created_tables:
+                    model._meta.local_many_to_many = [
+                        field for field in many_to_many
+                        if field.remote_field.through._meta.db_table.lower()
+                        not in existing_auto_created_tables
+                    ]
+                try:
+                    schema_editor.create_model(model)
+                finally:
+                    if existing_auto_created_tables:
+                        model._meta.local_many_to_many = many_to_many
+
+        for model in models_by_table.values():
+            table_names = {
+                table_name.lower(): table_name
+                for table_name in connection.introspection.table_names()
+            }
+            actual_table = table_names.get(model._meta.db_table.lower())
+            if actual_table is None:
+                continue
+            available_columns = _table_columns(connection, actual_table)
+            for field in model._meta.local_fields:
+                if field.column and field.column.lower() not in available_columns:
+                    schema_editor.add_field(model, field)
+                    available_columns.add(field.column.lower())
+
+
+def _migration_models_by_table(connection):
+    executor = MigrationExecutor(connection)
+    targets = executor.loader.graph.leaf_nodes()
+    project_state = executor.loader.project_state(nodes=targets)
+    models_by_table = {}
+    for model in project_state.apps.get_models(include_auto_created=True):
+        options = model._meta
+        if not options.can_migrate(connection.alias) or not options.db_table:
+            continue
+        models_by_table.setdefault(options.db_table.lower(), model)
+    return models_by_table
+
+
+def _table_columns(connection, table_name):
+    with connection.cursor() as cursor:
+        description = connection.introspection.get_table_description(cursor, table_name)
+    return {column.name.lower() for column in description}
 
 
 def _as_bool(value, default=False):
@@ -467,6 +703,8 @@ def _complete_database_config(config):
 def _clear_state_cache():
     _state_cache['checked_at'] = 0.0
     _state_cache['state'] = None
+    _state_cache['admin_checked_at'] = 0.0
+    _state_cache['has_initial_admin'] = None
 
 
 def _admin_queryset():

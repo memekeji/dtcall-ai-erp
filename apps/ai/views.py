@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, get_object_or_404
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView, DetailView, TemplateView, View
 from django.urls import reverse_lazy
@@ -8,6 +9,7 @@ from django.contrib import messages
 from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.core.paginator import Paginator
+from django.db.models import Count, Q
 from django.utils import timezone
 import json
 
@@ -46,6 +48,7 @@ from .forms import (
     AIActionTriggerForm
 )
 from .utils.ai_client import AIClient, AIClientError
+from .utils.tts_service import LocalTTSService, TTSError
 from .services.enhanced_intent_service import enhanced_intent_service
 from apps.common.cache_service import CacheManager
 from .services.complete_node_config import (
@@ -89,8 +92,10 @@ def normalize_confirmable_operation_payload(payload):
 
     task_title = task.get('title') or '业务操作'
     notice_action = action or task.get('action') or 'create'
-    safety_notice = enhanced_intent_service._get_business_safety_notice(notice_action)
-    message_text = f'已识别到{task_title}意图。{safety_notice}'
+    safety_notice = (task.get('safety_notice') if task.get('execution_mode') in {'mcp_preview', 'batch_mcp_preview'}
+                     else enhanced_intent_service._get_business_safety_notice(notice_action))
+    message_text = (payload.get('message') if task.get('execution_mode') in {'mcp_preview', 'batch_mcp_preview'}
+                    else f'已识别到{task_title}意图。{safety_notice}')
     confirm_option = {
         'text': '确认并执行',
         'intent': task.get('intent_type') or intent_type or 'AI_CHAT',
@@ -180,6 +185,35 @@ class AIModelConfigListView(
         else:
             # 处理HTML请求，返回完整页面
             return super().get(request, *args, **kwargs)
+
+
+class AIModelDiscoveryView(LoginRequiredMixin, View):
+    permission_required = ('ai.add_aimodelconfig', 'ai.change_aimodelconfig')
+
+    def post(self, request):
+        if not any(request.user.has_perm(code) for code in ('ai.add_aimodelconfig', 'ai.change_aimodelconfig')):
+            return JsonResponse({'success': False, 'message': '没有模型配置权限'}, status=403)
+        form = AIModelConfigForm(data={
+            'name': 'model-discovery', 'model_names': 'model-discovery',
+            'api_base': request.POST.get('api_base', ''),
+            'api_key': request.POST.get('api_key', ''),
+        })
+        if not form.is_valid():
+            return JsonResponse({'success': False, 'message': '请检查接口地址和 API 密钥',
+                                 'errors': form.errors.get_json_data()}, status=400)
+        try:
+            client = AIClient.from_config({'api_base': form.cleaned_data['api_base'],
+                                          'api_key': form.cleaned_data.get('api_key', '')})
+            client.max_retries = 0
+            models = client.list_models()
+        except AIClientError as exc:
+            status = f'（HTTP {exc.status_code}）' if exc.status_code else ''
+            return JsonResponse({'success': False, 'message': f'获取模型列表失败{status}，请检查地址、密钥和模型服务',
+                                 'error_code': exc.error_code}, status=502)
+        except (ValueError, TypeError):
+            return JsonResponse({'success': False, 'message': '模型服务返回的数据格式无效'}, status=502)
+        return JsonResponse({'success': True, 'models': models,
+                             'message': f'已获取 {len(models)} 个模型' if models else '当前接口没有返回可用模型'})
 
 
 class AIModelConfigCreateView(
@@ -437,7 +471,26 @@ class ListAvailableAIProvidersView(
 
 
 # AI工作流视图
+class WorkflowAccessMixin:
+    workflow_permission = 'view'
+
+    def get_queryset(self):
+        from .models import WorkflowPermission
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_superuser:
+            return queryset
+        from .services.workflow_permission_security import permission_service
+        roles = [role for role, permissions in permission_service.role_permissions.items() if self.workflow_permission in permissions]
+        shared = WorkflowPermission.objects.filter(user_id=user.pk, is_active=True, role__in=roles).values('workflow_id')
+        visible = Q(owner=user) | Q(created_by=user) | Q(pk__in=shared)
+        if self.workflow_permission == 'view':
+            visible |= Q(is_public=True)
+        return queryset.filter(visible)
+
+
 class AIWorkflowListView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         ListView):
@@ -448,7 +501,7 @@ class AIWorkflowListView(
     paginate_by = 10
 
     def get_queryset(self):
-        return AIWorkflow.objects.select_related(
+        return super().get_queryset().select_related(
             'owner', 'created_by').order_by('-created_at')
 
     def get(self, request, *args, **kwargs):
@@ -494,14 +547,15 @@ class AIWorkflowCreateView(
     success_url = reverse_lazy('ai:workflow_list')
 
     def form_valid(self, form):
-        form.instance.owner = self.request.user
-        form.instance.created_by = self.request.user
-        response = super().form_valid(form)
+        self.object = WorkflowService().create_workflow(
+            name=form.cleaned_data['name'], description=form.cleaned_data.get('description', ''),
+            owner=self.request.user, workflow_data={'is_public': form.cleaned_data.get('is_public', False)})
         messages.success(self.request, 'AI工作流创建成功')
-        return response
+        return redirect(self.get_success_url())
 
 
 class AIWorkflowUpdateView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         UpdateView):
@@ -509,6 +563,7 @@ class AIWorkflowUpdateView(
     form_class = AIWorkflowForm
     template_name = 'ai/workflow_form.html'
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'edit'
     success_url = reverse_lazy('ai:workflow_list')
 
     def form_valid(self, form):
@@ -541,6 +596,8 @@ class AIWorkflowUpdateView(
                     'status': 'error',
                     'message': '无效的JSON数据'
                 }, status=400)
+            except (ValueError, ValidationError) as exc:
+                return JsonResponse({'status': 'error', 'message': str(exc)}, status=400)
             except Exception as e:
                 logger.error(f'保存工作流失败: {e}', exc_info=True)
                 return JsonResponse({
@@ -552,11 +609,13 @@ class AIWorkflowUpdateView(
 
 
 class AIWorkflowDeleteView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DeleteView):
     model = AIWorkflow
     permission_required = 'ai.delete_aiworkflow'
+    workflow_permission = 'delete'
 
     def delete(self, request, *args, **kwargs):
         workflow = self.get_object()
@@ -580,12 +639,14 @@ class AIWorkflowDeleteView(
 
 
 class AIWorkflowDesignerView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DetailView):
     model = AIWorkflow
     template_name = 'ai/workflow_designer.html'
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'edit'
     context_object_name = 'workflow'
 
     def get_context_data(self, **kwargs):
@@ -596,21 +657,22 @@ class AIWorkflowDesignerView(
 
 
 class AIWorkflowPublishView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         UpdateView):
     model = AIWorkflow
     fields = ['status']
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'edit'
 
     def post(self, request, *args, **kwargs):
         workflow = self.get_object()
-
-        if workflow.status == 'published':
-            return JsonResponse({
-                'status': 'error',
-                'message': '工作流已经发布过了'
-            })
+        from .services.enhanced_workflow_engine import workflow_engine
+        try:
+            workflow_engine.validate_workflow(workflow)
+        except ValueError as exc:
+            return JsonResponse({'status': 'error', 'message': str(exc)}, status=400)
 
         workflow.status = 'published'
         workflow.save()
@@ -622,6 +684,7 @@ class AIWorkflowPublishView(
 
 
 class AIWorkflowDetailView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DetailView):
@@ -637,7 +700,7 @@ class AIWorkflowDetailView(
         return context
 
 
-class AIWorkflowJsonDetailView(LoginRequiredMixin, DetailView):
+class AIWorkflowJsonDetailView(LoginRequiredMixin, WorkflowAccessMixin, DetailView):
     """工作流JSON详情API，用于工作流设计器数据加载"""
     model = AIWorkflow
 
@@ -712,11 +775,13 @@ class AIWorkflowJsonDetailView(LoginRequiredMixin, DetailView):
 
 
 class AIWorkflowExecuteView(
+        WorkflowAccessMixin,
         LoginRequiredMixin,
         PermissionRequiredMixin,
         DetailView):
     model = AIWorkflow
     permission_required = 'ai.change_aiworkflow'
+    workflow_permission = 'execute'
 
     def post(self, request, *args, **kwargs):
         import json
@@ -726,11 +791,8 @@ class AIWorkflowExecuteView(
         try:
             # 尝试从JSON body获取输入数据
             if request.content_type == 'application/json':
-                try:
-                    body_data = json.loads(request.body)
-                    input_data = body_data.get('input_data', {})
-                except json.JSONDecodeError:
-                    input_data = {}
+                body_data = json.loads(request.body)
+                input_data = body_data.get('input_data', {})
             else:
                 input_data = request.POST.dict()
 
@@ -741,15 +803,17 @@ class AIWorkflowExecuteView(
                 input_data=input_data
             )
             return JsonResponse({
-                'status': 'success',
+                'status': 'success' if execution.status == 'completed' else 'error',
                 'execution_id': str(execution.id),
-                'message': '工作流执行已启动'
-            })
+                'execution_status': execution.status,
+                'output_data': execution.output_data,
+                'message': execution.error_message or execution.get_status_display()
+            }, status=200 if execution.status == 'completed' else 400)
         except Exception as e:
             logger.error(f'执行工作流失败: {str(e)}')
             return JsonResponse({
                 'status': 'error',
-                'message': '工作流执行失败，请稍后重试'
+                'message': str(e)
             }, status=400)
 
 
@@ -829,6 +893,9 @@ class AIChatDetailView(
     template_name = 'ai/chat_detail.html'
     context_object_name = 'chat'
 
+    def get_queryset(self):
+        return AIChat.objects.filter(user=self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['messages'] = self.object.messages.order_by('created_at')
@@ -839,6 +906,8 @@ class AIChatDetailView(
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             chat = self.get_object()
             messages = chat.messages.order_by('created_at')
+            self.message_operations = {operation.ai_message_id: operation for operation in
+                                       AIOperation.objects.filter(chat=chat, user=request.user).order_by('created_at')}
 
             return JsonResponse({
                 'id': chat.id,
@@ -873,6 +942,10 @@ class AIChatDetailView(
                 data['recognition_meta'] = payload.get('recognition_meta')
             if isinstance(payload.get('mcp_context'), dict):
                 data['mcp_context'] = payload.get('mcp_context')
+            if isinstance(payload.get('components'), list):
+                data['components'] = payload.get('components')
+            if isinstance(payload.get('citations'), list):
+                data['citations'] = payload.get('citations')
         return data
 
     def _hydrate_pending_operation_payload(self, message, payload):
@@ -880,6 +953,20 @@ class AIChatDetailView(
             return payload
 
         task = payload.get('task')
+        operation = getattr(self, 'message_operations', {}).get(message.id)
+        if operation and isinstance(task, dict) and operation.status != 'preview':
+            status_text = {'executed': '本次操作已执行完成。需要更正时请重新发起业务操作。',
+                           'cancelled': '本次操作已取消，未写入业务数据。',
+                           'rolled_back': '本次操作已回退。',
+                           'failed': '本次操作执行失败，请核查后重新生成预览。',
+                           'confirmed': '本次操作已提交执行，请查询业务结果。'}.get(operation.status, '本次操作已处理。')
+            task = {**task, 'execution_status': operation.status, 'options': [],
+                    'message': status_text, 'safety_notice': status_text, 'can_rollback': False}
+            if task.get('batch_items'):
+                task['selected_keys'] = (operation.result_summary or {}).get('selected_keys', [])
+            task.pop('confirmation_token', None)
+            return {**payload, 'task': task, 'options': [], 'requires_confirmation': False,
+                    'confirmation': {'required': False}}
         action = str(
             (payload.get('action') or (task.get('action') if isinstance(task, dict) else '') or '')
         ).lower()
@@ -1015,8 +1102,26 @@ class AIKnowledgeBaseListView(
     paginate_by = 10
 
     def get_queryset(self):
-        return AIKnowledgeBase.objects.select_related(
-            'creator').order_by('-created_at')
+        from .services.knowledge_permissions import visible_knowledge_bases
+        return visible_knowledge_bases(
+            self.request.user, published_only=False
+        ).select_related('creator').annotate(
+            ready_chunk_count=Count(
+                'items__versions__chunks',
+                filter=Q(items__versions__status='ready'),
+                distinct=True,
+            ),
+            indexing_count=Count(
+                'items__index_jobs',
+                filter=Q(items__index_jobs__status__in=['pending', 'running']),
+                distinct=True,
+            ),
+            failed_count=Count(
+                'items__index_jobs',
+                filter=Q(items__index_jobs__status='failed'),
+                distinct=True,
+            ),
+        ).order_by('-created_at')
 
     def get(self, request, *args, **kwargs):
         # 检查是否为AJAX请求
@@ -1040,6 +1145,19 @@ class AIKnowledgeBaseListView(
                         "name": obj.name,
                         "description": obj.description,
                         "status": obj.status,
+                        "visibility_display": obj.get_visibility_display(),
+                        "item_count": obj.items.count(),
+                        "ready_chunks": sum(
+                            version.chunks.count()
+                            for item in obj.items.all()
+                            for version in item.versions.filter(status='ready')
+                        ),
+                        "indexing_count": obj.items.filter(
+                            index_jobs__status__in=['pending', 'running']
+                        ).distinct().count(),
+                        "failed_count": obj.items.filter(
+                            index_jobs__status='failed'
+                        ).distinct().count(),
                         "creator__name": obj.creator.name if obj.creator and hasattr(
                             obj.creator,
                             'name') else '',
@@ -1061,6 +1179,10 @@ class AIKnowledgeBaseCreateView(
     permission_required = 'ai.add_aiknowledgebase'
     success_url = reverse_lazy('ai:knowledge_base_list')
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        return kwargs
+
     def form_valid(self, form):
         form.instance.creator = self.request.user
         response = super().form_valid(form)
@@ -1078,6 +1200,13 @@ class AIKnowledgeBaseUpdateView(
     permission_required = 'ai.change_aiknowledgebase'
     success_url = reverse_lazy('ai:knowledge_base_list')
 
+    def get_queryset(self):
+        from .services.knowledge_permissions import visible_knowledge_bases
+        queryset = visible_knowledge_bases(self.request.user, published_only=False)
+        if not self.request.user.is_superuser:
+            queryset = queryset.filter(creator=self.request.user)
+        return queryset
+
     def form_valid(self, form):
         response = super().form_valid(form)
         messages.success(self.request, 'AI知识库更新成功')
@@ -1092,6 +1221,13 @@ class AIKnowledgeBaseDeleteView(
     template_name = 'ai/knowledge_base_confirm_delete.html'
     permission_required = 'ai.delete_aiknowledgebase'
     success_url = reverse_lazy('ai:knowledge_base_list')
+
+    def get_queryset(self):
+        from .services.knowledge_permissions import visible_knowledge_bases
+        queryset = visible_knowledge_bases(self.request.user, published_only=False)
+        if not self.request.user.is_superuser:
+            queryset = queryset.filter(creator=self.request.user)
+        return queryset
 
     def delete(self, request, *args, **kwargs):
         response = super().delete(request, *args, **kwargs)
@@ -1108,9 +1244,30 @@ class AIKnowledgeBaseDetailView(
     permission_required = 'ai.view_aiknowledgebase'
     context_object_name = 'knowledge_base'
 
+    def get_queryset(self):
+        from .services.knowledge_permissions import visible_knowledge_bases
+        return visible_knowledge_bases(
+            self.request.user, published_only=False
+        ).select_related('creator')
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['knowledge_items'] = self.object.items.select_related('creator').order_by('-created_at')
+        from .models import AIKnowledgeChunk, AIKnowledgeIndexJob
+        context['index_stats'] = {
+            'ready_chunks': AIKnowledgeChunk.objects.filter(
+                version__knowledge_item__knowledge_base=self.object,
+                version__status='ready',
+            ).count(),
+            'pending_jobs': AIKnowledgeIndexJob.objects.filter(
+                knowledge_item__knowledge_base=self.object,
+                status__in=['pending', 'running'],
+            ).count(),
+            'failed_jobs': AIKnowledgeIndexJob.objects.filter(
+                knowledge_item__knowledge_base=self.object,
+                status='failed',
+            ).count(),
+        }
         return context
 
 
@@ -1126,7 +1283,13 @@ class AIKnowledgeItemListView(
     paginate_by = 10
 
     def get_queryset(self):
-        queryset = AIKnowledgeItem.objects.select_related('knowledge_base', 'creator').order_by('-created_at')
+        from .services.knowledge_permissions import visible_knowledge_bases
+        queryset = AIKnowledgeItem.objects.select_related(
+            'knowledge_base', 'creator'
+        ).filter(
+            knowledge_base__in=visible_knowledge_bases(
+                self.request.user, published_only=False)
+        ).order_by('-created_at')
         knowledge_base_id = self.request.GET.get('knowledge_base')
         if knowledge_base_id:
             return queryset.filter(knowledge_base_id=knowledge_base_id)
@@ -1134,8 +1297,8 @@ class AIKnowledgeItemListView(
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['knowledge_bases'] = AIKnowledgeBase.objects.filter(
-            status='published')
+        from .services.knowledge_permissions import visible_knowledge_bases
+        context['knowledge_bases'] = visible_knowledge_bases(self.request.user)
         return context
 
     def get(self, request, *args, **kwargs):
@@ -1181,6 +1344,11 @@ class AIKnowledgeItemCreateView(
     template_name = 'ai/knowledge_item_form.html'
     permission_required = 'ai.add_aiknowledgeitem'
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        return kwargs
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         # 添加所有知识库到上下文
@@ -1189,37 +1357,15 @@ class AIKnowledgeItemCreateView(
 
     def form_valid(self, form):
         try:
-            # 获取表单数据
             form.instance.creator = self.request.user
-
-            # 保存知识库条目
-            knowledge_item = form.save()
-
-            # 生成向量
-            from apps.ai.services.vector_generation_service import vector_generation_service
-            vector_generation_success = vector_generation_service.generate_vector_for_knowledge_item(
-                knowledge_item.id)
-
-            # 检查向量是否生成成功
-            if not vector_generation_success:
-                # 向量化失败，删除已保存的知识库条目
-                knowledge_item.delete()
-                # 返回错误信息
-                if self.request.headers.get(
-                        'X-Requested-With') == 'XMLHttpRequest':
-                    return JsonResponse(
-                        {'status': 'error', 'message': '向量化失败，请检查内容并重试'})
-                else:
-                    messages.error(self.request, '向量化失败，请检查内容并重试')
-                    return redirect('ai:knowledge_item_list')
-
-            # 检查是否是AJAX请求
+            form.instance.uploaded_by = self.request.user
+            form.save()
             if self.request.headers.get(
                     'X-Requested-With') == 'XMLHttpRequest':
                 return JsonResponse(
-                    {'status': 'success', 'message': '知识条目创建成功'})
+                    {'status': 'success', 'message': '知识条目已保存，索引任务已进入队列'})
             else:
-                messages.success(self.request, '知识条目创建成功')
+                messages.success(self.request, '知识条目已保存，索引任务已进入队列')
                 return redirect('ai:knowledge_item_list')
         except Exception as e:
             import logging
@@ -1245,6 +1391,11 @@ class AIKnowledgeItemUpdateView(
     permission_required = 'ai.change_aiknowledgeitem'
     success_url = reverse_lazy('ai:knowledge_item_list')
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        return kwargs
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         # 添加所有知识库到上下文
@@ -1253,32 +1404,13 @@ class AIKnowledgeItemUpdateView(
 
     def form_valid(self, form):
         try:
-            # 保存知识库条目更新
-            knowledge_item = form.save()
-
-            # 生成向量
-            from apps.ai.services.vector_generation_service import vector_generation_service
-            vector_generation_success = vector_generation_service.generate_vector_for_knowledge_item(
-                knowledge_item.id)
-
-            # 检查向量是否生成成功
-            if not vector_generation_success:
-                # 向量化失败，返回错误信息
-                if self.request.headers.get(
-                        'X-Requested-With') == 'XMLHttpRequest':
-                    return JsonResponse(
-                        {'status': 'error', 'message': '向量化失败，知识条目已更新但向量未更新'})
-                else:
-                    messages.error(self.request, '向量化失败，知识条目已更新但向量未更新')
-                    return redirect('ai:knowledge_item_list')
-
-            # 检查是否是AJAX请求
+            form.save()
             if self.request.headers.get(
                     'X-Requested-With') == 'XMLHttpRequest':
                 return JsonResponse(
-                    {'status': 'success', 'message': '知识条目更新成功'})
+                    {'status': 'success', 'message': '知识条目已更新，索引任务已进入队列'})
             else:
-                messages.success(self.request, '知识条目更新成功')
+                messages.success(self.request, '知识条目已更新，索引任务已进入队列')
                 return redirect('ai:knowledge_item_list')
         except Exception as e:
             import logging
@@ -1755,10 +1887,14 @@ class LocalSTTAPIView(LoginRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         audio_file = request.FILES.get('audio')
-        if not audio_file:
+        if not audio_file or not audio_file.size:
             return JsonResponse({'status': 'error', 'message': '未收到语音文件'}, status=400)
+        if audio_file.size > 25 * 1024 * 1024:
+            return JsonResponse({'status': 'error', 'message': '录音文件不能超过25MB'}, status=400)
 
         suffix = os.path.splitext(audio_file.name or '')[1] or '.webm'
+        from apps.ai.utils.stt_service import STTError, transcribe_audio_file
+
         try:
             import tempfile
 
@@ -1766,8 +1902,6 @@ class LocalSTTAPIView(LoginRequiredMixin, View):
                 temp_path = temp_file.name
                 for chunk in audio_file.chunks():
                     temp_file.write(chunk)
-
-            from apps.ai.utils.stt_service import STTError, transcribe_audio_file
 
             text = transcribe_audio_file(temp_path, service_type='auto')
             if not text.strip():
@@ -1784,6 +1918,40 @@ class LocalSTTAPIView(LoginRequiredMixin, View):
                     os.remove(temp_path)
                 except OSError:
                     pass
+
+
+class DigitalHumanTTSAPIView(LoginRequiredMixin, View):
+    """为右下角数字人提供受保护的服务端语音播报。"""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            payload = json.loads(request.body or '{}')
+        except ValueError:
+            return JsonResponse({'message': '无效的JSON格式'}, status=400)
+
+        text = str(payload.get('text') or '').strip() if isinstance(payload, dict) else ''
+        if not text:
+            return JsonResponse({'message': '播报内容不能为空'}, status=400)
+
+        voice_name = str(payload.get('voice_name') or '').strip() or None
+        voice_style = str(payload.get('voice_style') or 'natural').strip() or 'natural'
+        if voice_style not in LocalTTSService.STYLE_PRESETS:
+            return JsonResponse({'message': '不支持的播报风格'}, status=400)
+        try:
+            audio = LocalTTSService().synthesize_wav(text, voice_name, voice_style)
+            if not audio:
+                raise TTSError('语音服务未返回音频')
+        except TTSError as exc:
+            logger.warning('数字人语音播报不可用: %s', exc)
+            return JsonResponse({'message': str(exc)}, status=503)
+        except Exception:
+            logger.exception('数字人语音播报失败')
+            return JsonResponse({'message': '语音播报服务暂不可用'}, status=503)
+
+        content_type = 'audio/wav' if audio[:4] == b'RIFF' else 'audio/mpeg'
+        response = HttpResponse(audio, content_type=content_type)
+        response['Cache-Control'] = 'no-store'
+        return response
 
 
 # 文件解析视图
@@ -2142,7 +2310,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
         payload['ai_message'] = ai_response
         payload['user_message'] = message
-        payload.update(confirmation_service.build_confirmation_payload(payload, user=user))
+        if not payload.get('action_plan'):
+            payload.update(confirmation_service.build_confirmation_payload(payload, user=user))
 
         operation = None
         if payload.get('confirmation', {}).get('required') and not payload.get('operation_id'):
@@ -2215,6 +2384,9 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'model_name': payload.get('model_name'),
                 'recognition_meta': payload.get('recognition_meta'),
                 'mcp_context': payload.get('mcp_context'),
+                'components': payload.get('components') or [],
+                'citations': payload.get('citations') or [],
+                'grounded': payload.get('grounded'),
             }
             update_fields = ['runtime_payload']
             if payload.get('ai_message') and getattr(ai_message, 'content', None) != payload.get('ai_message'):
@@ -2237,6 +2409,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
         operation = operation_service.get_latest_preview_operation(user, chat_id=chat_id)
         if not operation:
+            if command == 'confirm':
+                return {'success': False, 'status': 'error', 'requires_confirmation': False,
+                        'message': '当前会话没有待确认的操作。请先描述要修改的目标和字段，核对变更预览后再确认。',
+                        'options': []}
             return None
 
         if command == 'confirm':
@@ -2329,6 +2505,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             'options': [],
         }
         if command == 'confirmed' and success:
+            if ((getattr(operation, 'confirmed_payload', None) or {}).get('context') or {}).get('execution_source') == 'mcp':
+                task['can_rollback'] = False
+                task['safety_notice'] = '本次操作已执行完成。需要更正时请重新发起业务操作。'
+                return task
             task['can_rollback'] = True
             task['safety_notice'] = '本次操作已执行完成，支持按单条记录回退。'
             task['options'] = [{
@@ -2403,6 +2583,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
     def get_response_text(self, intent_result):
         if intent_result.get('success'):
+            if intent_result.get('components'):
+                return intent_result.get('display_summary') or '查询已完成，详细结果见下方。'
             ai_response = intent_result.get(
                 'result', intent_result.get('message', ''))
             if intent_result.get('requires_confirmation'):
@@ -2441,7 +2623,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         yield self._serialize_stream_event('done', payload)
 
     def _serialize_stream_event(self, event_name, payload):
-        return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        from django.core.serializers.json import DjangoJSONEncoder
+        return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False, cls=DjangoJSONEncoder)}\n\n"
 
     def _chunk_stream_text(self, text, chunk_size=12):
         normalized = str(text or '')
@@ -2466,10 +2649,12 @@ class AIConfirmOperationView(LoginRequiredMixin, View):
             return JsonResponse({'success': False, 'message': '缺少必要参数'}, status=400)
 
         try:
+            selection = {'selected_keys': data['selected_keys']} if 'selected_keys' in data else {}
             result = operation_service.confirm_operation(
                 operation_id=operation_id,
                 token=token,
                 user=request.user,
+                **selection,
             )
         except Exception:
             logger.exception('AI确认操作执行失败')
@@ -2503,73 +2688,88 @@ class AICancelOperationView(LoginRequiredMixin, View):
 
 
 # AI工作流执行记录视图
-class AIWorkflowExecutionListView(
-        LoginRequiredMixin,
-        PermissionRequiredMixin,
-        ListView):
-    """AI工作流执行记录列表视图"""
-    model = AIWorkflowExecution
+class AIWorkflowExecutionListView(LoginRequiredMixin, ListView):
+    """统一展示业务 AI 任务和工作流执行记录。"""
     template_name = 'ai/workflow_execution_list.html'
-    permission_required = 'ai.view_aiworkflowexecution'
-    context_object_name = 'executions'
+    context_object_name = 'task_rows'
     paginate_by = 10
 
     def get_queryset(self):
-        """获取工作流执行记录，按开始时间倒序排列"""
-        queryset = AIWorkflowExecution.objects.select_related(
-            'workflow', 'created_by'
-        ).prefetch_related('node_executions').order_by('-started_at')
+        from .services.task_center_service import task_center_service
 
-        # 添加入口参数过滤
-        workflow_id = self.request.GET.get('workflow_id')
-        status = self.request.GET.get('status')
-
-        if workflow_id:
-            queryset = queryset.filter(workflow_id=workflow_id)
-        if status:
-            queryset = queryset.filter(status=status)
-
-        return queryset
+        return task_center_service.list_rows(
+            self.request.user,
+            status=self.request.GET.get('status', ''),
+            source=self.request.GET.get('source', ''),
+            keyword=self.request.GET.get('keyword', ''),
+        )
 
     def get_context_data(self, **kwargs):
-        """添加额外的上下文数据"""
         context = super().get_context_data(**kwargs)
-        # 使用缓存避免重复查询
-        from django.core.cache import cache
+        from .services.task_center_service import task_center_service
 
-        stats_cache_key = 'workflow_execution_stats'
-        stats = cache.get(stats_cache_key)
-
-        if stats is None:
-            stats = {
-                'total_executions': AIWorkflowExecution.objects.count(),
-                'running_executions': AIWorkflowExecution.objects.filter(
-                    status='running').count(),
-                'completed_executions': AIWorkflowExecution.objects.filter(
-                    status='completed').count(),
-                'failed_executions': AIWorkflowExecution.objects.filter(
-                    status='failed').count(),
-            }
-            cache.set(stats_cache_key, stats, 300)  # 缓存5分钟
-
-        context.update({
-            'total_executions': stats['total_executions'],
-            'running_executions': stats['running_executions'],
-            'completed_executions': stats['completed_executions'],
-            'failed_executions': stats['failed_executions'],
-        })
+        all_rows = task_center_service.list_rows(self.request.user)
+        context['stats'] = {
+            'total': len(all_rows),
+            'active': sum(row.status in {'pending', 'running'} for row in all_rows),
+            'completed': sum(row.status == 'completed' for row in all_rows),
+            'failed': sum(row.status == 'failed' for row in all_rows),
+        }
+        context['filters'] = {
+            'status': self.request.GET.get('status', ''),
+            'source': self.request.GET.get('source', ''),
+            'keyword': self.request.GET.get('keyword', ''),
+        }
         return context
 
 
-class AIWorkflowExecutionDetailView(
-        LoginRequiredMixin,
-        PermissionRequiredMixin,
-        DetailView):
-    """AI工作流执行记录详情视图"""
-    model = AIWorkflowExecution
+class AIWorkflowExecutionDetailView(LoginRequiredMixin, TemplateView):
+    """统一任务详情，兼容旧工作流详情地址。"""
     template_name = 'ai/workflow_execution_detail.html'
-    permission_required = 'ai.view_aiworkflowexecution'
-    context_object_name = 'execution'
+
+    def get_context_data(self, **kwargs):
+        from .services.task_center_service import TaskCenterError, task_center_service
+
+        context = super().get_context_data(**kwargs)
+        source = kwargs.get('source') or 'workflow'
+        try:
+            row, task_object = task_center_service.get_row(
+                f'{source}:{kwargs.get("pk")}', self.request.user
+            )
+        except TaskCenterError as exc:
+            from django.http import Http404
+            raise Http404(str(exc)) from exc
+        context['task_row'] = row
+        context['task_object'] = task_object
+        context['is_business_task'] = source == 'business'
+        return context
+
+
+class AITaskCenterActionView(LoginRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        from .services.task_center_service import TaskCenterError, task_center_service
+
+        try:
+            payload = json.loads(request.body or '{}')
+        except json.JSONDecodeError:
+            return JsonResponse({'success': False, 'message': '请求格式无效'}, status=400)
+
+        try:
+            action = payload.get('action')
+            if action == 'cancel':
+                task_center_service.cancel(payload.get('task_key'), request.user)
+                message = '取消请求已提交'
+            elif action == 'retry':
+                task_center_service.retry(payload.get('task_key'), request.user)
+                message = '重试任务已创建'
+            else:
+                raise TaskCenterError('不支持的任务操作')
+        except TaskCenterError as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
+        except Exception:
+            logger.exception('AI任务操作失败')
+            return JsonResponse({'success': False, 'message': '任务操作失败，请稍后重试'}, status=500)
+        return JsonResponse({'success': True, 'message': message})
 
 
 # ============================================================================
@@ -2616,28 +2816,18 @@ class NodeConfigSchemaView(View):
             })
 
 
-class NodeConfigFieldsView(View):
+class NodeConfigFieldsView(LoginRequiredMixin, View):
     """
     获取节点配置字段详情（用于前端动态表单生成）
     """
 
     def get(self, request, node_type):
         """获取指定节点的配置字段详情"""
-        schema = get_node_config_schema(node_type)
-
-        # 如果未找到配置，尝试从处理器注册表获取
-        if not schema:
-            from .processors import get_processor_for_node_type
-            processor = get_processor_for_node_type(node_type)
-            if processor and hasattr(processor, 'config_schema'):
-                schema = processor.config_schema
-
-            # 如果还是没有找到配置，返回空对象而不是404
-            if not schema:
-                return JsonResponse({
-                    'success': False,
-                    'error': f'未找到节点类型: {node_type}'
-                }, status=404)
+        from .processors import get_processor_for_node_type
+        processor = get_processor_for_node_type(node_type)
+        if not processor:
+            return JsonResponse({'success': False, 'error': f'未找到节点类型: {node_type}'}, status=404)
+        schema = processor.config_schema
 
         return JsonResponse({
             'success': True,
@@ -2773,13 +2963,16 @@ class ProjectMCPCapabilityAPIView(LoginRequiredMixin, View):
 
     def get(self, request):
         from apps.ai.services.project_mcp_service import project_mcp_service
+        from apps.ai.services.mcp_runtime import project_mcp_runtime
 
         query = request.GET.get('q', '')
-        capabilities = project_mcp_service.get_capability_catalog()
+        capabilities = project_mcp_runtime.capabilities(request.user)
+        allowed_ids = {item['id'] for item in capabilities}
         matched_capabilities = project_mcp_service.match_capabilities(
             query,
-            {'intent': 'DATA_QUERY'} if query else {},
+            {},
         ) if query else []
+        matched_capabilities = [item for item in matched_capabilities if item['id'] in allowed_ids]
         return JsonResponse({
             'success': True,
             'protocol': 'project-mcp',
@@ -2787,6 +2980,78 @@ class ProjectMCPCapabilityAPIView(LoginRequiredMixin, View):
             'capabilities': capabilities,
             'matched_capabilities': matched_capabilities,
         })
+
+
+class ProjectMCPToolsAPIView(LoginRequiredMixin, View):
+    """Stateless Streamable HTTP transport using the current login and CSRF."""
+
+    def get(self, request):
+        response = HttpResponse(status=405)
+        response['Allow'] = 'POST'
+        return response
+
+    def post(self, request):
+        from urllib.parse import urlsplit
+        from apps.ai.services.mcp_runtime import PROTOCOL_VERSION, active_user, project_mcp_runtime, tool_result
+        from apps.ai.services.operation_service import operation_service
+
+        if not active_user(request.user):
+            return self._error(None, -32001, '当前登录用户已停用', 403)
+        origin = request.headers.get('Origin')
+        if origin and urlsplit(origin).netloc != request.get_host():
+            return self._error(None, -32001, '不允许跨站调用业务工具', 403)
+        version = request.headers.get('MCP-Protocol-Version')
+        if version and version != PROTOCOL_VERSION:
+            return self._error(None, -32600, '不支持的 MCP 协议版本', 400)
+        try:
+            payload = json.loads(request.body)
+        except (ValueError, UnicodeDecodeError):
+            return self._error(None, -32700, 'JSON 解析失败', 400)
+        if not isinstance(payload, dict) or payload.get('jsonrpc') != '2.0' or not isinstance(payload.get('method'), str):
+            return self._error(None, -32600, '请求必须是 JSON-RPC 2.0 对象', 400)
+        request_id = payload.get('id')
+        method = payload['method']
+        params = payload.get('params', {})
+        if not isinstance(params, dict) or (request_id is not None and type(request_id) not in (int, str)):
+            return self._error(None, -32600, '请求参数或 ID 无效', 400)
+        if 'id' not in payload:
+            # Notifications must never create operation previews or run business tools.
+            return HttpResponse(status=202)
+        try:
+            if method == 'initialize':
+                result = {
+                    'protocolVersion': PROTOCOL_VERSION,
+                    'capabilities': {'tools': {'listChanged': False}},
+                    'serverInfo': {'name': 'dtcall-business-mcp', 'version': '1.0'},
+                }
+            elif method == 'ping':
+                result = {}
+            elif method == 'tools/list':
+                result = {'tools': project_mcp_runtime.list_tools(request.user)}
+            elif method == 'tools/call':
+                try:
+                    result = project_mcp_runtime.call_tool(request.user, params.get('name', ''), params.get('arguments', {}))
+                except (ValueError, PermissionError) as exc:
+                    result = {'success': False, 'message': str(exc)}
+                if result.get('requires_confirmation') and result.get('action_plan'):
+                    operation = operation_service.create_preview_operation(
+                        request.user, None, None, None, result,
+                    )
+                    if operation:
+                        result['operation_id'] = operation.id
+                        result['confirmation']['token'] = operation.confirmation_token
+                result = tool_result(result)
+            else:
+                return self._error(request_id, -32601, '方法不支持', 200)
+            return JsonResponse({'jsonrpc': '2.0', 'id': request_id, 'result': result})
+        except Exception:
+            logger.exception('MCP工具调用失败')
+            return self._error(request_id, -32603, 'MCP工具调用失败，请稍后重试', 500)
+
+    @staticmethod
+    def _error(request_id, code, message, status):
+        return JsonResponse({'jsonrpc': '2.0', 'id': request_id,
+                             'error': {'code': code, 'message': message}}, status=status)
 
 
 class NodeDynamicOptionsView(View):

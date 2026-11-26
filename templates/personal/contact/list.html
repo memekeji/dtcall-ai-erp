@@ -94,7 +94,7 @@
                                     <td>{{ contact.created_at|date:"Y-m-d" }}</td>
                                     <td>
                                         <a href="{% url 'personal:contact_edit' contact.pk %}" class="layui-btn layui-btn-xs">编辑</a>
-                                        <button class="layui-btn layui-btn-xs layui-btn-primary" onclick="showDetail({{ contact.pk }})">详情</button>
+                        <a href="{% url 'personal:contact_detail' contact.pk %}" class="layui-btn layui-btn-xs layui-btn-primary">详情</a>
                                     </td>
                                 </tr>
                                 {% empty %}
@@ -138,9 +138,6 @@
             });
             {% endif %}
             
-            window.showDetail = function(id) {
-                layer.msg('详情功能待实现');
-            };
         });
 
         function searchData() {
