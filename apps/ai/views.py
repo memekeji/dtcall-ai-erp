@@ -2362,6 +2362,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             if hasattr(ai_message, 'created_at') and ai_message.created_at:
                 payload['ai_message_created_at'] = ai_message.created_at.strftime('%Y-%m-%d %H:%M:%S')
             ai_message.runtime_payload = {
+                'requires_input': payload.get('requires_input', False),
+                'input_request': payload.get('input_request'),
                 'task': task,
                 'options': options,
                 'intent_type': payload.get('intent_type'),
@@ -2388,6 +2390,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'citations': payload.get('citations') or [],
                 'grounded': payload.get('grounded'),
             }
+            if isinstance(task, dict) and task.get('execution_mode') == 'input_form':
+                task['input_message_id'] = ai_message.pk
             update_fields = ['runtime_payload']
             if payload.get('ai_message') and getattr(ai_message, 'content', None) != payload.get('ai_message'):
                 ai_message.content = payload.get('ai_message')
@@ -2634,6 +2638,73 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             normalized[index:index + chunk_size]
             for index in range(0, len(normalized), chunk_size)
         ]
+
+
+class AIInputOperationView(LoginRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from apps.ai.services.chat_input import complete_input
+
+        try:
+            data = json.loads(request.body or '{}')
+            if not isinstance(data, dict) or type(data.get('message_id')) is not int:
+                raise ValueError('表单参数无效')
+            with transaction.atomic():
+                message = AIChatMessage.objects.select_for_update().select_related('chat').get(
+                    pk=data['message_id'], chat__user=request.user, role='assistant')
+                payload = message.runtime_payload or {}
+                result = complete_input(request.user, payload, data.get('values'))
+                chat_id = message.chat_id
+                if result.get('resume_with_ai'):
+                    resume_prompt = result.pop('resume_prompt')
+                    resume_user_message = result.pop('resume_user_message')
+                    resume_intent_query = result.pop('resume_intent_query', '')
+                    payload['task'].update(input_submitted=True,
+                                           safety_notice='信息已提交，AI 正在继续处理。',
+                                           collected_values=result.pop('input_values'),
+                                           original_query=(payload.get('input_request') or {}).get('original_query', ''))
+                    payload['requires_input'] = False
+                    payload.pop('input_request', None)
+                    message.runtime_payload = payload
+                    message.save(update_fields=['runtime_payload'])
+                else:
+                    result = AIChatStreamView()._enrich_intent_payload(
+                        request.user, chat_id, '已提交补充信息，请核对变更预览。', result)
+                    if not result.get('operation_id'):
+                        raise ValueError('未能生成确认预览，请重试')
+                    payload['task'].update(input_submitted=True, safety_notice='已提交，等待核对下方变更预览。')
+                    payload['requires_input'] = False
+                    payload.pop('input_request', None)
+                    message.runtime_payload = payload
+                    message.save(update_fields=['runtime_payload'])
+            if result.get('resume_with_ai'):
+                from apps.ai.services.mcp_assistant import mcp_assistant
+
+                result = mcp_assistant.process(request.user, resume_prompt, chat_id=chat_id,
+                                               intent_query=resume_intent_query)
+                result = AIChatStreamView()._enrich_intent_payload(
+                    request.user, chat_id, resume_user_message, result)
+            return JsonResponse(result)
+        except AIChatMessage.DoesNotExist:
+            return JsonResponse({'success': False, 'message': '表单不存在或无权访问'}, status=404)
+        except (ValueError, TypeError, KeyError, PermissionError) as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
+
+
+class AIInputOptionsView(LoginRequiredMixin, View):
+    def get(self, request, *args, **kwargs):
+        from apps.ai.services.chat_input import lookup_options
+
+        try:
+            message = AIChatMessage.objects.get(
+                pk=request.GET.get('message_id'), chat__user=request.user, role='assistant')
+            options = lookup_options(request.user, message.runtime_payload or {},
+                                     request.GET.get('field', ''), request.GET.get('q', '').strip())
+            return JsonResponse({'success': True, 'options': options})
+        except AIChatMessage.DoesNotExist:
+            return JsonResponse({'success': False, 'message': '表单不存在或无权访问'}, status=404)
+        except (ValueError, PermissionError) as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
 
 
 class AIConfirmOperationView(LoginRequiredMixin, View):

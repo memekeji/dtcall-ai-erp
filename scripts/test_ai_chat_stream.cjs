@@ -42,3 +42,24 @@ assert.ok(!completed.includes('type="checkbox"'));
 assert.ok(completed.includes('已执行'));
 assert.ok(completed.includes('未选'));
 console.log('Batch selection rendering, escaping and completed state checks passed');
+const formStart = source.indexOf('    function renderInputForm(');
+const formEnd = source.indexOf('    function submitInputForm(', formStart);
+vm.runInContext(source.slice(formStart, formEnd), context);
+const form = context.renderInputForm({input_message_id: 7, submit_label: '提交并继续', input_values: {amount: 125}, input_fields: {
+    customer_id: {type: 'integer', description: '客户', lookup: 'customer'},
+    order_date: {type: 'string', format: 'date', description: '日期'},
+    start_time: {type: 'string', format: 'time', widget: 'time', description: '开始时间'},
+    notes: {type: 'string', widget: 'textarea', description: '补充说明', required: false, placeholder: '可以留空'},
+    status: {type: 'string', enum: ['pending', 'confirmed'], enumNames: ['待处理', '已确认'], description: '状态'}
+}});
+assert.ok(form.includes('搜索客户名称'));
+assert.ok(form.includes('type="date"'));
+assert.ok(form.includes('type="time"'));
+assert.ok(form.includes('待处理'));
+assert.ok(form.includes('125'));
+assert.ok(form.includes('提交并继续'));
+assert.ok(form.includes('textarea'));
+assert.ok(form.includes('可以留空'));
+assert.ok(form.includes('补充说明'));
+assert.ok(!form.includes('type="checkbox"'));
+console.log('Schema-driven collection form rendering checks passed');

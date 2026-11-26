@@ -935,3 +935,4 @@ SUPPORTED_AUDIO_FORMATS = ['.wav', '.mp3', '.m4a', '.amr', '.pcm']
 
 # AI配置自动加载开关（迁移时设置为False以避免数据库不存在错误）
 AI_AUTO_LOAD_CONFIG = True
+AI_REQUIRE_LOCAL_MODEL = os.environ.get('AI_REQUIRE_LOCAL_MODEL', 'false').lower() in {'1', 'true', 'yes'}

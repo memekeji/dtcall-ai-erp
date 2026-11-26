@@ -15,6 +15,11 @@ class OrderModuleAdapter(AIBaseModuleAdapter):
     resource = 'order'
     permission_guard = AIPermissionGuard()
 
+    @staticmethod
+    def _get_model():
+        from apps.customer.models import CustomerOrder
+        return CustomerOrder
+
     required_create_fields = {
         'customer_id',
         'order_number',

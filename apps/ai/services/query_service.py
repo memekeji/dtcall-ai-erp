@@ -4569,6 +4569,34 @@ class QueryService:
             {**entities, 'status': 'deal', 'time_range': 'last_month'}, user
         )
 
+    def customer_deal_ranking(self, user, filters):
+        from decimal import Decimal
+        from apps.customer.models import CustomerOrder
+
+        orders = self._filter_customer_order_queryset(CustomerOrder.objects.all(), user, filters)
+        grouped = orders.values('customer_id', 'customer__name').annotate(
+            amount=models.Sum('amount'), order_count=models.Count('pk')).order_by('-amount', 'customer_id')
+        total = grouped.count()
+        total_amount = orders.aggregate(amount=models.Sum('amount'))['amount'] or Decimal('0')
+        page = filters.get('page', 1)
+        page_size = filters.get('page_size', 20)
+        rows = [{'rank': (page - 1) * page_size + index + 1, 'customer_id': row['customer_id'],
+                 'name': row['customer__name'], 'amount': row['amount'], 'order_count': row['order_count']}
+                for index, row in enumerate(grouped[(page - 1) * page_size:page * page_size])]
+        maximum = grouped.first()
+        message = f'按系统现有成交口径（存在未删除订单），共有 {total} 个成交客户，订单金额合计 ¥{total_amount:,.2f}。'
+        if maximum:
+            message += f" 金额最大的是 {maximum['customer__name']}，累计 ¥{maximum['amount']:,.2f}（并列时按客户ID排序）。"
+        message += ' 金额为订单金额，不代表已收款；包含所有履约状态。'
+        if total > len(rows):
+            message += f' 当前为第 {page} 页，每页 {page_size} 条。'
+        return {'success': True, 'data': {'items': rows, 'total': total, 'total_amount': total_amount,
+                'page': page, 'page_size': page_size}, 'message': message, 'authoritative_answer': True,
+                'components': [{'type': 'table', 'title': '成交客户金额排名', 'columns': [
+                    {'key': 'rank', 'label': '排名'}, {'key': 'name', 'label': '客户'},
+                    {'key': 'amount', 'label': '订单金额'}, {'key': 'order_count', 'label': '订单数'}],
+                    'rows': [{**row, 'amount': f"¥{row['amount']:,.2f}"} for row in rows]}]}
+
     def handle_customer_count_deal(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理成交客户数量查询"""
