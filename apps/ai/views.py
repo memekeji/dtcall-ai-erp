@@ -92,9 +92,9 @@ def normalize_confirmable_operation_payload(payload):
 
     task_title = task.get('title') or '业务操作'
     notice_action = action or task.get('action') or 'create'
-    safety_notice = (task.get('safety_notice') if task.get('execution_mode') == 'mcp_preview'
+    safety_notice = (task.get('safety_notice') if task.get('execution_mode') in {'mcp_preview', 'batch_mcp_preview'}
                      else enhanced_intent_service._get_business_safety_notice(notice_action))
-    message_text = (payload.get('message') if task.get('execution_mode') == 'mcp_preview'
+    message_text = (payload.get('message') if task.get('execution_mode') in {'mcp_preview', 'batch_mcp_preview'}
                     else f'已识别到{task_title}意图。{safety_notice}')
     confirm_option = {
         'text': '确认并执行',
@@ -962,6 +962,8 @@ class AIChatDetailView(
                            'confirmed': '本次操作已提交执行，请查询业务结果。'}.get(operation.status, '本次操作已处理。')
             task = {**task, 'execution_status': operation.status, 'options': [],
                     'message': status_text, 'safety_notice': status_text, 'can_rollback': False}
+            if task.get('batch_items'):
+                task['selected_keys'] = (operation.result_summary or {}).get('selected_keys', [])
             task.pop('confirmation_token', None)
             return {**payload, 'task': task, 'options': [], 'requires_confirmation': False,
                     'confirmation': {'required': False}}
@@ -2647,10 +2649,12 @@ class AIConfirmOperationView(LoginRequiredMixin, View):
             return JsonResponse({'success': False, 'message': '缺少必要参数'}, status=400)
 
         try:
+            selection = {'selected_keys': data['selected_keys']} if 'selected_keys' in data else {}
             result = operation_service.confirm_operation(
                 operation_id=operation_id,
                 token=token,
                 user=request.user,
+                **selection,
             )
         except Exception:
             logger.exception('AI确认操作执行失败')

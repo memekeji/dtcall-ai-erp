@@ -932,6 +932,49 @@ layui.use(['layer', 'jquery'], function() {
         });
     }
 
+    function renderBatchSelection(task) {
+        if (!Array.isArray(task.batch_items)) return '';
+        var finished = isFinishedDialogTask(task);
+        var selected = task.selected_keys || [];
+        var html = '<div class="ai-batch-selector" style="margin-top:12px;">';
+        if (!finished) {
+            html += '<label style="display:inline-flex;gap:6px;align-items:center;padding:8px 0;"><input type="checkbox" class="ai-batch-all" lay-ignore>全选本列表</label>' +
+                '<span class="ai-batch-count" role="status" aria-live="polite" style="margin-left:12px;">已选 0 / ' + task.batch_items.length + ' 条</span>';
+        }
+        html += '<div tabindex="0" aria-label="批量操作候选数据" style="max-height:420px;overflow:auto;"><table class="layui-table" style="min-width:560px;table-layout:fixed;">' +
+            '<thead><tr><th style="width:56px;">选择</th><th>目标数据</th><th>变更前</th><th>变更后</th></tr></thead><tbody>';
+        task.batch_items.forEach(function(item) {
+            var before = [], after = [];
+            (item.previews || []).forEach(function(component) {
+                (component.rows || []).forEach(function(row) {
+                    var field = row.field || '';
+                    before.push(field + '：' + formatResultValue(row.before));
+                    after.push(field + '：' + formatResultValue(row.after));
+                });
+            });
+            var choice = finished ? (selected.indexOf(item.key) >= 0 ? '已执行' : '未选') :
+                '<input type="checkbox" class="ai-batch-row" lay-ignore value="' + escapeHtml(item.key) + '" aria-label="选择 ' + escapeHtml(item.record) + '">';
+            html += '<tr><td>' + choice + '</td><td style="overflow-wrap:anywhere;">' + escapeHtml(item.record) + '<br>' + escapeHtml(item.action) + '</td>' +
+                '<td style="white-space:pre-wrap;overflow-wrap:anywhere;">' + escapeHtml(before.join('\n')) + '</td>' +
+                '<td style="white-space:pre-wrap;overflow-wrap:anywhere;">' + escapeHtml(after.join('\n')) + '</td></tr>';
+        });
+        return html + '</tbody></table></div></div>';
+    }
+
+    function syncBatchSelection($card) {
+        var total = $card.find('.ai-batch-row').length;
+        var count = $card.find('.ai-batch-row:checked').length;
+        $card.find('.ai-batch-all').prop('checked', count === total && total > 0).prop('indeterminate', count > 0 && count < total);
+        $card.find('.ai-batch-count').text('已选 ' + count + ' / ' + total + ' 条');
+        $card.find('.ai-task-option').each(function() {
+            var options = $card.data('options') || [];
+            var option = options[Number($(this).attr('data-option-index'))];
+            if (option && option.action === 'confirm_operation') {
+                $(this).prop('disabled', count === 0).text('确认执行所选 ' + count + ' 条');
+            }
+        });
+    }
+
     function renderTaskCard(task, options) {
         var safeOptions = normalizeTaskOptions(task, options);
         var taskPayload = escapeHtml(JSON.stringify(task || {}));
@@ -949,9 +992,10 @@ layui.use(['layer', 'jquery'], function() {
         if (task.disabled_reason) {
             html += '<div style="font-size:12px;color:#d46b08;margin-top:4px;">' + escapeHtml(task.disabled_reason) + '</div>';
         }
+        html += renderBatchSelection(task);
         html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">';
         safeOptions.forEach(function(option, index) {
-            var disabled = option.enabled === false ? ' disabled' : '';
+            var disabled = option.enabled === false || (task.batch_items && option.action === 'confirm_operation') ? ' disabled' : '';
             var cls = option.action === 'cancel' ? ' layui-btn-primary' : '';
             if (option.action === 'confirm_operation') {
                 cls = ' layui-btn-normal';
@@ -1013,6 +1057,17 @@ layui.use(['layer', 'jquery'], function() {
             layer.msg('缺少确认信息，无法执行');
             return;
         }
+        var requestData = {operation_id: operationId, token: token};
+        if (task && Array.isArray(task.batch_items)) {
+            var $batchCard = $('.ai-task-card').filter(function() { return $(this).data('task') === task; }).first();
+            requestData.selected_keys = $batchCard.find('.ai-batch-row:checked').map(function() { return this.value; }).get();
+            if (!requestData.selected_keys.length) {
+                layer.msg('请先选择要操作的数据');
+                return;
+            }
+        }
+        if (task && task.submitting) return;
+        if (task) task.submitting = true;
         var loadingIndex = layer.load(1, {shade: [0.06, '#fff']});
         $.ajax({
             url: '/ai/operation/confirm/',
@@ -1020,7 +1075,7 @@ layui.use(['layer', 'jquery'], function() {
             contentType: 'application/json',
             dataType: 'json',
             headers: {'X-CSRFToken': csrfToken},
-            data: JSON.stringify({operation_id: operationId, token: token}),
+            data: JSON.stringify(requestData),
             success: function(response) {
                 layer.close(loadingIndex);
                 if (!response.success) {
@@ -1030,6 +1085,7 @@ layui.use(['layer', 'jquery'], function() {
                 layer.msg('已执行完成', {icon: 1});
                 if (task) {
                     task.execution_status = 'executed';
+                    if (requestData.selected_keys) task.selected_keys = response.selected_keys || requestData.selected_keys;
                     task.can_rollback = response.can_rollback === true;
                     task.operation_result = response.gateway_result || {};
                     task.safety_notice = task.can_rollback
@@ -1057,6 +1113,9 @@ layui.use(['layer', 'jquery'], function() {
             error: function(xhr) {
                 layer.close(loadingIndex);
                 layer.msg((xhr.responseJSON && xhr.responseJSON.message) || '确认执行失败', {icon: 2});
+            },
+            complete: function() {
+                if (task) task.submitting = false;
             }
         });
     }
@@ -1190,6 +1249,7 @@ layui.use(['layer', 'jquery'], function() {
                     $(this).data('options', JSON.parse(optionsPayload));
                 } catch (e) {}
             }
+            if ($(this).find('.ai-batch-selector').length) syncBatchSelection($(this));
         });
     }
 
@@ -1394,6 +1454,15 @@ layui.use(['layer', 'jquery'], function() {
     $('#chatList').on('click', '.layui-menu-item', function() {
         var id = $(this).data('id');
         if (id) openChat(id);
+    });
+
+    $('#chatMessages').on('change', '.ai-batch-all', function() {
+        var $card = $(this).closest('.ai-task-card');
+        $card.find('.ai-batch-row').prop('checked', this.checked);
+        syncBatchSelection($card);
+    });
+    $('#chatMessages').on('change', '.ai-batch-row', function() {
+        syncBatchSelection($(this).closest('.ai-task-card'));
     });
 
     $('#chatMessages').on('click', '.ai-task-option', function() {

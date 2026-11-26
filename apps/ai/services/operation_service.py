@@ -45,7 +45,7 @@ class AIOperationService:
         )
         return operation
 
-    def confirm_operation(self, operation_id, token, user):
+    def confirm_operation(self, operation_id, token, user, selected_keys=None):
         from apps.ai.services.mcp_runtime import active_user, locked_record_version, module_enabled, project_mcp_runtime
 
         if not active_user(user):
@@ -72,6 +72,9 @@ class AIOperationService:
                     'message': '确认令牌已过期，请重新发起操作',
                 }
             context = operation.preview_payload.get('context') or {}
+            if context.get('execution_source') == 'batch_mcp':
+                from apps.ai.services.batch_operations import confirm_batch
+                return confirm_batch(self, operation, confirmation, user, selected_keys)
             native_context = context if context.get('execution_source') == 'native_mcp' else {}
             module_resource = native_context.get('native_operation', '').split('.', 1)[0].split('_', 1)[0] if native_context else operation.preview_payload.get('resource', '')
             if not module_enabled(module_resource):

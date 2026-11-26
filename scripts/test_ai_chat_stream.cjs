@@ -20,3 +20,25 @@ context.consumeSSEBuffer(rest + '{"message":"finished"}\n\n', frame => events.pu
 assert.equal(events.length, 2);
 assert.equal(events[1].data.message, 'finished');
 console.log('SSE end-of-stream and split-frame checks passed');
+const batchStart = source.indexOf('    function renderBatchSelection(');
+const batchEnd = source.indexOf('    function syncBatchSelection(', batchStart);
+context.escapeHtml = value => String(value).replace(/[<>&"]/g, char => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[char]));
+context.formatResultValue = value => value === undefined ? '-' : String(value);
+context.isFinishedDialogTask = task => task.execution_status === 'executed';
+vm.runInContext(source.slice(batchStart, batchEnd), context);
+const task = {batch_items: [{key: '1', record: '<script>alert(1)</script>', action: 'update',
+    previews: [{rows: [{field: 'title', before: 'before', after: 'after'}]}]},
+    {key:'2', record:'second', action:'update', previews:[]}]};
+const html = context.renderBatchSelection(task);
+assert.equal((html.match(/class="ai-batch-row"/g) || []).length, 2);
+assert.ok(html.includes('ai-batch-all'));
+assert.ok(html.includes('&lt;script&gt;'));
+assert.ok(!html.includes('<script>'));
+assert.ok(!html.includes(' checked'));
+task.execution_status = 'executed';
+task.selected_keys = ['1'];
+const completed = context.renderBatchSelection(task);
+assert.ok(!completed.includes('type="checkbox"'));
+assert.ok(completed.includes('已执行'));
+assert.ok(completed.includes('未选'));
+console.log('Batch selection rendering, escaping and completed state checks passed');

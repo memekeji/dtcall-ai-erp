@@ -125,6 +125,17 @@ class ProjectMCPRuntime:
                 'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'maxItems': 1},
                 'changes': {'type': 'object'},
             }, ['resource', 'operation']),
+            ('business_batch_prepare', '为批量修改、删除或流转展示可多选、全选的变更列表。必须提供查询得到的真实 ID 或明确筛选条件；最多100条，全部预览后由用户勾选确认，工具不会写入。', {
+                'resource': {'type': 'string', 'enum': writable},
+                'operation': {'type': 'string', 'enum': ['update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
+                'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'minItems': 1, 'maxItems': 100},
+                'filters': {'type': 'object'}, 'changes': {'type': 'object'},
+            }, ['resource', 'operation']),
+            ('native_batch_prepare', '为原生业务多条数据库写入展示可选择确认列表。先查每项字段契约及真实目标；禁止外部服务和查询；最多100项，不执行写入。', {
+                'items': {'type': 'array', 'minItems': 1, 'maxItems': 100, 'items': {
+                    'type': 'object', 'properties': {'operation_name': {'type': 'string'}, 'arguments': {'type': 'object'}},
+                    'required': ['operation_name', 'arguments'], 'additionalProperties': False}},
+            }, ['items']),
             ('knowledge_search', '检索当前用户可见的知识库，返回有引用的回答。', {
                 'question': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
                 'knowledge_base_ids': {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}, 'maxItems': 20},
@@ -145,7 +156,7 @@ class ProjectMCPRuntime:
                 definition[2]['operation_name']['description'] = '必须使用 project_capabilities 返回的真实操作名称；执行时再次按当前用户权限校验。'
         return [{'name': name, 'description': description,
                  'inputSchema': {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False},
-                 'annotations': {'readOnlyHint': name not in {'business_prepare', 'ui_action', 'native_operation'},
+                 'annotations': {'readOnlyHint': name not in {'business_prepare', 'business_batch_prepare', 'native_batch_prepare', 'ui_action', 'native_operation'},
                                  'destructiveHint': False, 'openWorldHint': False}}
                 for name, description, properties, required in definitions]
 
@@ -154,6 +165,13 @@ class ProjectMCPRuntime:
         if name not in tools:
             raise PermissionError('未登录或工具不可用')
         validate_input(arguments, tools[name]['inputSchema'])
+        if name == 'business_batch_prepare':
+            from apps.ai.services.batch_operations import prepare_business_batch
+            return prepare_business_batch(self, user, arguments)
+        if name == 'native_batch_prepare':
+            from apps.ai.services.batch_operations import prepare_batch
+            return prepare_batch(self, user, [{'tool': 'native_operation', 'arguments': item}
+                                              for item in arguments['items']])
         if name == 'project_capabilities':
             query = arguments.get('query', '').lower()
             items = [item for item in self.capabilities(user) if not query or query in json.dumps(item, ensure_ascii=False).lower()]

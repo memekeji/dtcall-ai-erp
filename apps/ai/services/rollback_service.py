@@ -56,7 +56,8 @@ class AIOperationRollbackService:
 
     def rollback_operation(self, operation_id, user):
         operation = AIOperation.objects.get(id=operation_id, user=user)
-        if ((getattr(operation, 'confirmed_payload', None) or {}).get('context') or {}).get('execution_source') in {'mcp', 'native_mcp'}:
+        operation_context = ((getattr(operation, 'confirmed_payload', None) or {}).get('context') or {})
+        if operation_context.get('execution_source') in {'mcp', 'native_mcp', 'batch_mcp'}:
             return {'success': False, 'message': '该操作需通过业务流程更正，不支持通用快照回退', 'operation_id': operation.id}
         if (
                 getattr(operation, 'status', '') == 'rolled_back' or
