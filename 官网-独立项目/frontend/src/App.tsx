@@ -23,12 +23,12 @@ function PublicShell() {
       <Header data={data} />
       <Routes>
         <Route path="/" element={<HomePage data={data} />} />
-        <Route path="/product" element={<GenericPage title={data.pages.product?.title || '产品能力'} blocks={data.pages.product?.blocks || data.home.blocks} items={data.products} />} />
-        <Route path="/products" element={<GenericPage title={data.pages.product?.title || '产品能力'} blocks={data.pages.product?.blocks || data.home.blocks} items={data.products} />} />
-        <Route path="/solutions" element={<GenericPage title={data.pages.solutions?.title || '解决方案'} blocks={data.pages.solutions?.blocks || data.home.blocks} items={data.solutions} />} />
-        <Route path="/cases" element={<GenericPage title={data.pages.cases?.title || '客户案例'} blocks={data.pages.cases?.blocks || data.home.blocks} items={data.cases} />} />
-        <Route path="/news" element={<GenericPage title={data.pages.news?.title || '新闻动态'} blocks={data.pages.news?.blocks || data.home.blocks} items={data.news} />} />
-        <Route path="/resources" element={<GenericPage title={data.pages.resources?.title || '资源中心'} blocks={data.pages.resources?.blocks || data.home.blocks} items={data.resources.resources} faqs={data.resources.faqs} />} />
+        <Route path="/product" element={<GenericPage kind="product" title={data.pages.product?.title || '产品能力'} blocks={data.pages.product?.blocks || data.home.blocks} items={data.products} />} />
+        <Route path="/products" element={<GenericPage kind="product" title={data.pages.product?.title || '产品能力'} blocks={data.pages.product?.blocks || data.home.blocks} items={data.products} />} />
+        <Route path="/solutions" element={<GenericPage kind="solutions" title={data.pages.solutions?.title || '解决方案'} blocks={data.pages.solutions?.blocks || data.home.blocks} items={data.solutions} />} />
+        <Route path="/cases" element={<GenericPage kind="cases" title={data.pages.cases?.title || '客户案例'} blocks={data.pages.cases?.blocks || data.home.blocks} items={data.cases} />} />
+        <Route path="/news" element={<GenericPage kind="news" title={data.pages.news?.title || '新闻动态'} blocks={data.pages.news?.blocks || data.home.blocks} items={data.news} />} />
+        <Route path="/resources" element={<GenericPage kind="resources" title={data.pages.resources?.title || '帮助资源'} blocks={data.pages.resources?.blocks || data.home.blocks} items={data.resources.resources} faqs={data.resources.faqs} />} />
         <Route path="/updates" element={<GenericPage title={data.pages.updates?.title || '版本更新'} blocks={data.pages.updates?.blocks || []} items={data.releases} updates />} />
         <Route path="/contact" element={<GenericPage title={data.pages.contact?.title || '联系我们'} blocks={data.pages.contact?.blocks || []} faqs={data.resources.faqs} contact={data.site} />} />
         <Route path="*" element={<GenericPage title="DT 企业智能管理系统" blocks={data.home.blocks} />} />

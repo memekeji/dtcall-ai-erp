@@ -59,6 +59,40 @@ test('主导航可进入产品内页', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('产品能力')
 })
 
+test('五个内容页按各自用途呈现详情与转化信息', async ({ page }) => {
+  await page.route('**/api/public/pages/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    const key = path.split('/').pop() || ''
+    const titles: Record<string, string> = { product: '产品能力', solutions: '解决方案', cases: '客户案例', news: '新闻动态', resources: '帮助资源' }
+    return route.fulfill({ json: { code: 200, data: { title: titles[key], blocks: [{ id: 1, title: titles[key], subtitle: `${titles[key]}：面向客户的专业说明`, content: '从业务现状出发，建立可执行、可追踪的管理路径。', visible: true }] } } })
+  })
+  await page.route('**/api/public/products', (route) => route.fulfill({ json: { code: 200, data: [{ id: 1, title: '客户与销售 CRM', slug: 'crm', summary: '管理线索、客户与商机', description: '建立从客户接触到销售回款的统一管理闭环。', features: ['客户公海', '商机阶段', '跟进提醒'], metrics: [{ label: '数据口径', value: '统一' }], status: 'published' }] } }))
+  await page.route('**/api/public/solutions', (route) => route.fulfill({ json: { code: 200, data: [{ id: 2, title: '制造企业数字化管理方案', category: '制造业', slug: 'manufacturing', summary: '串联订单、生产、质检和交付。', content: '制造业务常见难点是订单状态分散。方案以订单为主线，连接生产排期、质量节点和合同回款。', tags: ['订单协同', '生产计划', '质量追踪'], status: 'published' }] } }))
+  await page.route('**/api/public/cases', (route) => route.fulfill({ json: { code: 200, data: [{ id: 3, title: '某装备企业订单交付协同实践', category: '装备制造', slug: 'equipment', summary: '统一订单、生产任务和交付节点视图。', content: '实践背景：业务使用多份表格同步订单。落地内容：关联客户订单、合同回款与项目节点。', tags: ['业务背景', '落地实践'], publishedAt: '2026-11-20', status: 'published' }] } }))
+  await page.route('**/api/public/news', (route) => route.fulfill({ json: { code: 200, data: [{ id: 4, title: 'AI 工作流与知识库能力更新', category: '产品更新', slug: 'ai-workflow', summary: '完善业务意图识别与知识库问答。', content: '本次更新聚焦企业知识检索与流程辅助，帮助员工在业务处理过程中快速查找相关信息。', tags: ['AI 工作流'], publishedAt: '2026-11-21', status: 'published' }] } }))
+  await page.route('**/api/public/resources', (route) => route.fulfill({ json: { code: 200, data: { resources: [{ id: 5, title: '企业管理系统选型白皮书', category: '白皮书', summary: '从流程、权限、部署与扩展性评估产品选型。', fileUrl: '', needLead: true, tags: ['系统选型', '部署'], status: 'published' }], faqs: [{ id: 6, question: '如何评估部署方式？', answer: '可结合数据安全、网络环境和运维能力评估。', category: '部署', status: 'published' }] } } }))
+
+  const pages = [
+    { path: '/product', title: '产品能力', text: '建立从客户接触到销售回款的统一管理闭环。', section: '核心功能' },
+    { path: '/solutions', title: '解决方案', text: '方案以订单为主线，连接生产排期、质量节点和合同回款。', section: '方案路径' },
+    { path: '/cases', title: '客户案例', text: '实践背景：业务使用多份表格同步订单。', section: '实践背景' },
+    { path: '/news', title: '新闻动态', text: '本次更新聚焦企业知识检索与流程辅助', section: '发布日期' },
+    { path: '/resources', title: '帮助资源', text: '产品选型', section: '获取资料' }
+  ]
+
+  for (const item of pages) {
+    await page.goto(item.path)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.title)
+    await expect(page.getByText(item.text, { exact: false })).toBeVisible()
+    await expect(page.getByText(item.section, { exact: false }).first()).toBeVisible()
+  }
+  await page.goto('/product')
+  await expect(page.getByRole('img', { name: '客户与销售 CRM产品界面' })).toHaveAttribute('src', '/product-shots/customer-crm.png')
+  await page.goto('/resources')
+  await expect(page.getByRole('link', { name: '咨询获取资料' })).toHaveAttribute('href', '/contact')
+  await expect(page.getByText('如何评估部署方式？')).toBeVisible()
+})
+
 test('公开更新入口显示实际版本和下载链接', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('banner').getByRole('link', { name: '更新中心' }).click()
