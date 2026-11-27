@@ -37,21 +37,21 @@ const productSurfaces = [
     label: '经营总览',
     title: '管理层看板',
     text: '订单、合同、审批、项目状态集中呈现，让关键经营动作更容易被看见。',
-    image: '/product-shots/dashboard-overview.png'
+    image: '/product-shots/operations-overview.png'
   },
   {
     id: 'workspace-files',
     label: '企业网盘',
     title: '资料协同中心',
     text: '文件上传、下载、分享、收藏和回收在同一工作界面闭环处理。',
-    image: '/product-shots/disk-center.png'
+    image: '/product-shots/drive-workspace.png'
   },
   {
     id: 'workspace-delivery',
     label: '项目交付',
     title: '交付进度总览',
     text: '项目状态、分类、计划与导出操作集中管理，适合持续推进交付过程。',
-    image: '/product-shots/project-delivery.png'
+    image: '/product-shots/project-progress.png'
   }
 ]
 
@@ -63,6 +63,70 @@ const capabilityFallback = [
   { title: 'AI 智能协同', text: '通过知识库问答、业务意图识别和智能建议，提升团队处理复杂流程的效率。', icon: 'AI' },
   { title: '更新中心能力', text: '支持官网检测升级、版本目录切换、失败回滚和离线导入 ZIP 包。', icon: 'UPD' }
 ]
+
+const shotLabels = {
+  'customer-crm': '销售线索中心',
+  'customer-orders': '销售订单',
+  'contract-list': '销售合同',
+  'finance-center': '财务管理台',
+  'invoice-list': '发票管理',
+  'production-dashboard': '生产管理工作台',
+  'project-progress': '项目进度列表',
+  'ai-workflow-list': 'AI 工作流列表',
+  'ai-knowledge-base': '知识库管理',
+  'approval-center': '我的审批',
+  'approval-flows': '审批流程管理',
+  'drive-workspace': '企业网盘工作台',
+  'disk-personal': '个人文件',
+  'business-dashboard': '经营增长驾驶舱',
+  'operations-overview': '业务数据总览',
+  'role-management': '角色与权限管理'
+}
+
+type ProductShot = keyof typeof shotLabels
+
+const productGallery: Partial<Record<string, ProductShot[]>> = {
+  crm: ['customer-crm', 'customer-orders'],
+  'contract-finance': ['contract-list', 'finance-center', 'invoice-list'],
+  'production-project': ['production-dashboard', 'project-progress'],
+  'ai-workflow': ['ai-workflow-list', 'ai-knowledge-base'],
+  'oa-collaboration': ['approval-center', 'approval-flows'],
+  'enterprise-drive': ['drive-workspace', 'disk-personal'],
+  'business-dashboard': ['business-dashboard', 'operations-overview'],
+  'security-deployment': ['role-management']
+}
+
+const moduleWorkflows: Partial<Record<string, string>> = {
+  crm: '销售团队在销售线索中心筛选、分配和跟进线索，再将有效线索转入客户档案或商机。销售订单页可按客户、状态和日期核对履约进度。',
+  'contract-finance': '业务人员可查询销售合同的金额与审核状态。财务人员从财务管理台处理订单账款、费用和开票，并在发票列表核对客户、开票金额与回款状态。',
+  'production-project': '生产负责人从工作台查看生产计划，并进入物料、质量和设备管理。项目负责人可对照客户、负责人、起止日期与交付进度，跟进延期和优先事项。',
+  'ai-workflow': '管理员可在工作流列表维护草稿与已发布流程，在知识库中管理检索资料和访问范围。可从订单字段校验、项目日报整理等单一任务开始评估。',
+  'oa-collaboration': '员工可从「我的审批」查看申请状态并进入详情。流程管理员可按业务类型维护审批步骤，统一报销、采购和工作汇报等申请的处理路径。',
+  'enterprise-drive': '团队可通过网盘工作台查看近期文件和收藏。项目资料、合同附件与操作手册可按业务归档，并按协作范围共享，便于交付与交接时查找。',
+  'business-dashboard': '管理层可按日期范围和可见组织查看业务数据。在业务总览核对客户、合同与订单等指标，再到经营驾驶舱查看客户转化和订单价值。',
+  'security-deployment': '管理员可按职责配置角色权限，并结合操作留痕追溯关键变更。评估私有化部署时，可与实施团队确认各组织的数据访问范围和目标运行环境。'
+}
+
+const contentShots: Record<Exclude<NonNullable<GenericPageProps['kind']>, 'product'>, Partial<Record<string, ProductShot>>> = {
+  solutions: {
+    'manufacturing-digital-management': 'production-dashboard',
+    'sales-growth-management': 'customer-crm',
+    'project-delivery-control': 'project-progress'
+  },
+  cases: {
+    'equipment-manufacturing-case': 'production-dashboard',
+    'service-group-operation-case': 'business-dashboard'
+  },
+  news: {
+    'ai-workflow-upgrade': 'ai-workflow-list',
+    'integrated-management-system-value': 'operations-overview',
+    'contract-payment-digital-loop': 'finance-center'
+  },
+  resources: {
+    'management-system-whitepaper': 'operations-overview',
+    'product-manual': 'operations-overview'
+  }
+}
 
 const scenarioCards = [
   {
@@ -170,8 +234,8 @@ export function HomePage({ data }: HomePageProps) {
           </div>
           <div className="opening-stage">
             <figure className="opening-window">
-              <figcaption className="window-bar"><i aria-hidden="true" /><span>{data.site.name}</span><strong>真实产品界面</strong></figcaption>
-              <img src="/product-shots/dashboard-overview.png" alt="DT 经营总览，展示客户、合同、项目和审批指标" width={2000} height={1200} />
+              <figcaption className="window-bar"><i aria-hidden="true" /><span>{data.site.name}</span><strong>产品界面 · 演示数据</strong></figcaption>
+              <img src="/product-shots/operations-overview.png" alt="DT 经营总览，展示客户、合同、项目和审批指标（演示数据）" width={1360} height={775} />
             </figure>
           </div>
         </div>
@@ -199,13 +263,13 @@ export function HomePage({ data }: HomePageProps) {
                 <span className="chapter-index" aria-hidden="true">0{index + 1}</span>
                 <h3>{item.title}</h3>
                 <p>{item.text}</p>
-                <img className="story-inline" src={item.image} alt={`${item.label}真实界面`} loading="lazy" />
+                <img className="story-inline" src={item.image} alt={`${item.label}产品界面（演示数据）`} loading="lazy" />
               </article>
             ))}
           </div>
           <div className="story-stage" data-testid="story-stage" data-active={chapter}>
             <div className="story-meter" aria-hidden="true"><i className="story-progress" /></div>
-            <figure className="story-screens" role="img" aria-label={`当前展示：${productSurfaces[chapter].label}`}>
+            <figure className="story-screens" role="img" aria-label={`当前展示：${productSurfaces[chapter].label}（演示数据）`}>
               {productSurfaces.map((item, index) => (
                 <img key={item.image} src={item.image} alt="" data-current={chapter === index} decoding="async" />
               ))}
@@ -445,9 +509,10 @@ function ArticleCard({ item }: { item: ContentItem }) {
 }
 
 export function GenericPage({ kind = 'product', title, blocks, items = [], faqs = [], contact, updates }: GenericPageProps) {
+  const pageKind = updates ? undefined : kind
   const visibleBlocks = blocks.filter((block) => block.visible)
   const intro = visibleBlocks[0]
-  const topFAQs = (kind === 'resources' ? faqs.filter((item) => item.status !== 'draft') : []).slice(0, 6)
+  const topFAQs = (pageKind === 'resources' ? faqs.filter((item) => item.status !== 'draft') : []).slice(0, 6)
   const defaultIntro: Record<NonNullable<GenericPageProps['kind']>, string> = {
     product: '从客户经营到合同财务、项目交付与组织协同，逐项了解 DT 如何把分散的业务流程连接到统一管理平台。',
     solutions: '围绕制造、销售增长与项目交付等实际业务场景，了解管理流程如何串联、关键数据如何协同，以及系统如何支持持续运营。',
@@ -455,26 +520,15 @@ export function GenericPage({ kind = 'product', title, blocks, items = [], faqs 
     news: '查看产品能力更新、企业管理实践与行业观点，持续了解 DT 产品演进和企业数字化管理方法。',
     resources: '获取产品手册、选型资料与部署相关内容。每项资料会说明内容范围和获取方式；需登记的资料可联系团队申请。'
   }
-  const productShots: Record<string, string> = {
-    crm: '/product-shots/customer-crm.png',
-    'contract-finance': '/product-shots/finance-center.png',
-    'production-project': '/product-shots/project-delivery.png',
-    'ai-workflow': '/product-shots/ai-workflow-list.png',
-    'oa-collaboration': '/product-shots/main-shell.png',
-    'enterprise-drive': '/product-shots/disk-center.png',
-    'business-dashboard': '/product-shots/business-dashboard.png'
-  }
-
   return (
-    <main id="main-content" className={`public-inner-page content-page page-${kind}`} tabIndex={-1}>
+    <main id="main-content" className={`public-site public-inner-page content-page page-${updates ? 'updates' : kind}`} tabIndex={-1}>
       <section className={`inner-opening inner-opening-${kind}`}>
         <div className="section-shell">
-          <span className="page-kicker">DT 企业智能管理系统</span>
           <h1>{title}</h1>
-          <p>{intro?.content || defaultIntro[kind]}</p>
-          {kind === 'product' && <a className="primary-action" href="/contact">预约产品演示 <i className="site-arrow" aria-hidden="true" /></a>}
-          {(kind === 'solutions' || kind === 'cases') && <a className="secondary-action" href="/contact">沟通业务场景</a>}
-          {kind === 'resources' && <a className="secondary-action" href="#resource-library">浏览资料与常见问题</a>}
+          <p>{intro?.content || (pageKind ? defaultIntro[pageKind] : '查看已发布版本、更新说明与可用升级包。')}</p>
+          {pageKind === 'product' && <a className="primary-action" href="/contact">预约产品演示 <i className="site-arrow" aria-hidden="true" /></a>}
+          {(pageKind === 'solutions' || pageKind === 'cases') && <a className="secondary-action" href="/contact">沟通业务场景</a>}
+          {pageKind === 'resources' && <a className="secondary-action" href="#resource-library">浏览资料与常见问题</a>}
           {updates && <p>在线升级请在已部署的 DT 系统内发起；下方提供发布记录与可用的更新包。</p>}
         </div>
       </section>
@@ -491,47 +545,59 @@ export function GenericPage({ kind = 'product', title, blocks, items = [], faqs 
       {contact && <ContactSection site={contact} sourcePath="/contact" />}
 
       {items.length ? (
-        <section id={kind === 'resources' ? 'resource-library' : undefined} className={`section-shell generic-grid-section listing-${kind}`} aria-label={`${title}内容`}>
-          {kind === 'product' && <header className="listing-heading"><span>PRODUCT CAPABILITIES</span><h2>贯通企业经营关键链路</h2><p>以统一流程与业务数据连接客户、履约、协作和经营分析，按需了解每项产品能力。</p></header>}
-          {kind === 'solutions' && <header className="listing-heading"><span>SOLUTIONS</span><h2>从业务场景出发，规划协同路径</h2><p>结合企业当前流程与管理重点，选择适合的业务组合，再逐步推进系统建设。</p></header>}
-          {kind === 'cases' && <header className="listing-heading"><span>CUSTOMER PRACTICE</span><h2>聚焦问题、路径与业务协同</h2><p>以下案例以已发布的客户背景和实践描述为准；未公开的数据与企业名称不作推测补充。</p></header>}
-          {kind === 'news' && <header className="listing-heading"><span>INSIGHTS & UPDATES</span><h2>产品演进与管理实践</h2><p>围绕产品更新、业务流程与企业管理，持续分享可参考的建设思路。</p></header>}
-          {kind === 'resources' && <header className="listing-heading"><span>RESOURCE LIBRARY</span><h2>面向选型、使用与部署的资料</h2><p>查看每项资料的内容简介、适用阶段和获取方式。</p></header>}
+        <section id={pageKind === 'resources' ? 'resource-library' : undefined} className={`section-shell generic-grid-section listing-${pageKind || 'updates'}`} aria-label={`${title}内容`}>
+          {pageKind === 'product' && <header className="listing-heading"><h2>业务全链路<br/>在同一平台协同</h2><p>从客户经营到财务履约、项目执行、知识协同与管理分析。按业务流程查看系统中的实际工作界面与模块职责。</p></header>}
+          {pageKind === 'solutions' && <header className="listing-heading"><h2>按业务类型选择建设路径</h2><p>从企业当前流程与管理重点出发，逐步连接订单、交付、财务与组织协同。</p></header>}
+          {pageKind === 'cases' && <header className="listing-heading"><h2>业务实践，呈现实际落地过程</h2><p>根据已公开的背景与实践内容展示，不以推测的企业资料和效果数据替代事实。</p></header>}
+          {pageKind === 'news' && <header className="listing-heading"><h2>产品更新与企业管理观察</h2><p>查看产品能力演进、流程建设经验与经营管理实践。</p></header>}
+          {pageKind === 'resources' && <header className="listing-heading"><h2>为选型与部署提供实用资料</h2><p>浏览现有产品手册、选型资料和常见问题。</p></header>}
           <div className={`generic-grid${updates ? ' release-grid' : ''}`}>
             {items.map((item, index) => {
               const isResource = 'needLead' in item
-              const screenshot = kind === 'product' && 'slug' in item && item.slug ? productShots[item.slug] : undefined
+              const slug = 'slug' in item ? item.slug : undefined
+              const gallery = slug && pageKind === 'product' && Object.hasOwn(productGallery, slug) ? productGallery[slug] : undefined
+              const shots = pageKind && pageKind !== 'product' ? contentShots[pageKind] : undefined
+              const shot = slug && shots && Object.hasOwn(shots, slug) ? shots[slug] : undefined
+              const workflow = gallery && slug ? moduleWorkflows[slug] : undefined
               const publishedAt = 'publishedAt' in item ? item.publishedAt : ''
-              return <article className={`generic-card reveal-card content-entry entry-${kind}`} key={`${item.id}-${item.title}`}>
-                <div className="generic-card-top">
-                  {!('version' in item) && <span className="entry-category">{'category' in item ? item.category : '核心模块'}</span>}
-                  {'version' in item ? <b className="version-pill">{item.version}</b> : null}
+              return <article id={pageKind === 'product' && slug ? `module-${slug}` : undefined} className={`generic-card reveal-card content-entry entry-${pageKind || 'updates'}${gallery || shot ? ' has-visual' : ''}${index % 2 ? ' is-reverse' : ''}`} key={`${item.id}-${item.title}`}>
+                <div className="entry-copy">
+                  {pageKind !== 'product' && <div className="generic-card-top">
+                    {!('version' in item) && <span className="entry-category">{'category' in item ? item.category : ''}</span>}
+                    {'version' in item ? <b className="version-pill">{item.version}</b> : null}
+                  </div>}
+                  {pageKind === 'product' ? <h2>{item.title}</h2> : <h3>{item.title}</h3>}
+                  <p className={pageKind === 'news' ? 'entry-deck' : undefined}>{item.summary}</p>
+                  {pageKind === 'product' && 'detail' in item && <div className="entry-detail">
+                    <p>{item.detail}</p>
+                    {workflow && <p>{workflow}</p>}
+                    <p className="entry-label">核心功能</p>
+                    <ul className="module-feature-list">{item.highlights.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+                  </div>}
+                  {pageKind === 'solutions' && 'body' in item && <section className="entry-detail"><h4>方案路径</h4><p>{item.body}</p><h4>涉及能力</h4></section>}
+                  {pageKind === 'cases' && 'body' in item && <section className="entry-detail"><h4>业务背景与落地实践</h4><p>{item.body}</p></section>}
+                  {pageKind === 'news' && 'body' in item && <section className="entry-detail news-body"><p>{item.body}</p></section>}
+                  <div className="meta-stack">
+                    {'category' in item && item.category ? <span>内容分类：{item.category}</span> : null}
+                    {publishedAt && pageKind !== 'product' ? <time dateTime={publishedAt}>{pageKind === 'news' ? '发布日期' : '发布时间'}：{publishedAt.slice(0, 10)}</time> : null}
+                    {'target' in item && item.target ? <span>目标环境：{item.target}</span> : null}
+                    {'channel' in item && item.channel ? <span>发布渠道：{item.channel}</span> : null}
+                    {'platform' in item && item.platform ? <span>平台标识：{item.platform}</span> : null}
+                    {'build' in item && item.build ? <span>构建号：{item.build}</span> : null}
+                    {'minSupportedVersion' in item && item.minSupportedVersion ? <span>最低可升级版本：{item.minSupportedVersion}</span> : null}
+                  </div>
+                  {pageKind !== 'product' && ('highlights' in item ? (
+                    <div className="tag-row">{item.highlights.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
+                  ) : 'tags' in item ? (
+                    <div className="tag-row">{(item.tags || []).slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
+                  ) : null)}
+                  {'releaseNotesMarkdown' in item && item.releaseNotesMarkdown ? <p className="item-note">{item.releaseNotesMarkdown.split('\n')[0].replace(/^- /, '')}</p> : null}
+                  {'packageUrl' in item && (item.packageUrl ? <a className="primary-action" href={item.packageUrl}>获取更新包 <i className="site-arrow down" aria-hidden="true" /></a> : <span className="package-unavailable">暂未提供更新包</span>)}
+                  {pageKind === 'resources' && isResource && item.link ? <a className="text-link" href={item.link}>{item.needLead ? '咨询获取资料' : '查看资料'} <i className="site-arrow" aria-hidden="true" /></a> : null}
+                  {pageKind === 'resources' && isResource && !item.link ? <a className="text-link" href="/contact">{item.needLead ? '咨询获取资料' : '咨询了解资料'} <i className="site-arrow" aria-hidden="true" /></a> : null}
                 </div>
-                <h3>{item.title}</h3>
-                <p>{item.summary}</p>
-                {kind === 'product' && 'detail' in item && <section className="entry-detail"><h4>业务价值</h4><p>{item.detail}</p><h4>核心功能</h4><ul>{item.highlights.map((feature) => <li key={feature}>{feature}</li>)}</ul></section>}
-                {kind === 'solutions' && 'body' in item && <section className="entry-detail"><h4>方案路径</h4><p>{item.body}</p><h4>涉及能力</h4></section>}
-                {kind === 'cases' && 'body' in item && <section className="entry-detail"><h4>业务背景与落地实践</h4><p>{item.body}</p></section>}
-                {kind === 'news' && 'body' in item && <section className="entry-detail news-body"><h4>内容摘要</h4><p>{item.body}</p></section>}
-                <div className="meta-stack">
-                  {'category' in item && item.category ? <span>内容分类：{item.category}</span> : null}
-                  {publishedAt && kind !== 'product' ? <time dateTime={publishedAt}>{kind === 'news' ? '发布日期' : '发布时间'}：{publishedAt.slice(0, 10)}</time> : null}
-                  {'target' in item && item.target ? <span>目标环境：{item.target}</span> : null}
-                  {'channel' in item && item.channel ? <span>发布渠道：{item.channel}</span> : null}
-                  {'platform' in item && item.platform ? <span>平台标识：{item.platform}</span> : null}
-                  {'build' in item && item.build ? <span>构建号：{item.build}</span> : null}
-                  {'minSupportedVersion' in item && item.minSupportedVersion ? <span>最低可升级版本：{item.minSupportedVersion}</span> : null}
-                </div>
-                {'highlights' in item ? (
-                  <div className="tag-row">{item.highlights.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
-                ) : 'tags' in item ? (
-                  <div className="tag-row">{(item.tags || []).slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
-                ) : null}
-                {'releaseNotesMarkdown' in item && item.releaseNotesMarkdown ? <p className="item-note">{item.releaseNotesMarkdown.split('\n')[0].replace(/^- /, '')}</p> : null}
-                {'packageUrl' in item && (item.packageUrl ? <a className="primary-action" href={item.packageUrl}>获取更新包 <i className="site-arrow down" aria-hidden="true" /></a> : <span className="package-unavailable">暂未提供更新包</span>)}
-                {isResource && item.link ? <a className="text-link" href={item.link}>{item.needLead ? '咨询获取资料' : '查看资料'} <i className="site-arrow" aria-hidden="true" /></a> : null}
-                {isResource && !item.link ? <a className="text-link" href="/contact">{item.needLead ? '咨询获取资料' : '咨询了解资料'} <i className="site-arrow" aria-hidden="true" /></a> : null}
-                {screenshot && <img className="product-entry-image" src={screenshot} alt={`${item.title}产品界面`} loading={index === 0 ? 'eager' : 'lazy'} />}
+                {gallery && <ProductVisual shots={gallery} title={item.title} />}
+                {shot && <ProductVisual shots={[shot]} title={item.title} />}
               </article>
             })}
           </div>
@@ -557,8 +623,24 @@ export function GenericPage({ kind = 'product', title, blocks, items = [], faqs 
   )
 }
 
-function displayItemIcon(item: GenericPageItem) {
-  if ('icon' in item) return item.icon
-  if ('category' in item && item.category) return item.category.slice(0, 2).toUpperCase()
-  return 'DT'
+function ProductVisual({ shots, title }: { shots: ProductShot[]; title: string }) {
+  const [active, setActive] = useState(0)
+  const current = shots[active] || shots[0]
+  const imageUrl = `/product-shots/${current}.png`
+  return (
+    <figure className="content-visual" aria-label={`${title}产品界面`}>
+      <img className="visual-image" data-testid="product-screenshot" src={imageUrl} alt={`DT ${shotLabels[current]}（演示数据）`} width={1360} height={775} loading="lazy" />
+      <figcaption className="visual-caption">
+        <span>{shotLabels[current]}</span>
+        <span>演示数据 <a href={imageUrl} aria-label={`查看${shotLabels[current]}原图`} target="_blank" rel="noreferrer">查看原图</a></span>
+        {shots.length > 1 && <div className="visual-gallery" role="group" aria-label={`${title}界面图集`}>
+          {shots.map((shot, index) => (
+            <button key={shot} type="button" aria-pressed={active === index} onClick={() => setActive(index)}>
+              {shotLabels[shot]}
+            </button>
+          ))}
+        </div>}
+      </figcaption>
+    </figure>
+  )
 }
