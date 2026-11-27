@@ -1,0 +1,30 @@
+.updates-page .section-shell { padding-block: 48px 64px; }
+.updates-page .listing-heading { margin-bottom: 0; }
+.updates-page .listing-heading h2 { max-width: none; }
+.updates-list { margin: 0; padding: 0; list-style: none; }
+.update-entry { display: grid; grid-template-columns: minmax(150px, .36fr) minmax(0, 1.64fr); gap: 12px 64px; padding: 32px 0; border-bottom: 1px solid var(--line); }
+.update-identity { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 3px; }
+.update-identity time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.update-content { display: grid; min-width: 0; justify-items: start; gap: 16px; }
+.update-content h2 { font-size: 24px; }
+.update-summary { max-width: 65ch; }
+.release-notes { display: grid; width: 100%; gap: 9px; padding-block: 15px; border-block: 1px solid var(--line); white-space: pre-wrap; }
+.release-notes h3 { margin-top: 5px; font-size: 16px; }
+.release-note-item { position: relative; padding-left: 17px; }
+.release-note-item::before { position: absolute; left: 0; color: var(--accent); content: "-"; }
+.update-facts { display: flex; flex-wrap: wrap; gap: 14px 28px; margin: 0; }
+.update-facts div { display: grid; gap: 4px; }
+.update-facts dt, .update-checksum > span { color: var(--muted); font-size: 12px; }
+.update-facts dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.update-checksum { display: grid; width: 100%; min-width: 0; gap: 5px; }
+.update-checksum code { overflow-wrap: anywhere; color: var(--ink); font-family: inherit; font-size: 12px; line-height: 1.6; }
+.update-download { margin-top: 2px; }
+.updates-empty { padding-block: 32px; border-bottom: 1px solid var(--line); }
+
+@media (max-width: 720px) {
+  .updates-page .section-shell { padding-block: 34px 44px; }
+  .update-entry { grid-template-columns: 1fr; gap: 16px; padding: 26px 0; }
+  .update-identity { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .update-content h2 { font-size: 21px; }
+  .update-facts { gap: 12px 18px; }
+}

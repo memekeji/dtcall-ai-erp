@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { AdminApp } from './AdminApp'
 import { GenericPage, HomePage, PhoneLinks } from './HomePage'
 import { useDocumentSEO, usePublicData } from './hooks'
+import { UpdatesPage } from './UpdatesPage'
 import './styles.css'
 import './public-site.css'
 
@@ -29,7 +30,7 @@ function PublicShell() {
         <Route path="/cases" element={<GenericPage kind="cases" title={data.pages.cases?.title || '客户案例'} blocks={data.pages.cases?.blocks || data.home.blocks} items={data.cases} />} />
         <Route path="/news" element={<GenericPage kind="news" title={data.pages.news?.title || '新闻动态'} blocks={data.pages.news?.blocks || data.home.blocks} items={data.news} />} />
         <Route path="/resources" element={<GenericPage kind="resources" title={data.pages.resources?.title || '帮助资源'} blocks={data.pages.resources?.blocks || data.home.blocks} items={data.resources.resources} faqs={data.resources.faqs} />} />
-        <Route path="/updates" element={<GenericPage title={data.pages.updates?.title || '版本更新'} blocks={data.pages.updates?.blocks || []} items={data.releases} updates />} />
+        <Route path="/updates" element={<UpdatesPage data={data} />} />
         <Route path="/contact" element={<GenericPage title={data.pages.contact?.title || '联系我们'} blocks={data.pages.contact?.blocks || []} faqs={data.resources.faqs} contact={data.site} />} />
         <Route path="*" element={<GenericPage title="DT 企业智能管理系统" blocks={data.home.blocks} />} />
       </Routes>
@@ -40,7 +41,16 @@ function PublicShell() {
 
 function Header({ data }: { data: NonNullable<ReturnType<typeof usePublicData>['data']> }) {
   const { pathname } = useLocation()
-  const links = data.navigation.filter((item) => item.visible && item.path !== '/updates').map((item) => (
+  const updateItem = data.navigation.find((item) => item.path === '/updates')
+  const links = [...data.navigation.filter((item) => item.path !== '/updates'), {
+    id: updateItem?.id ?? -1,
+    label: '更新日志',
+    path: '/updates',
+    order: updateItem?.order ?? 7,
+    visible: true,
+    position: 'header',
+    target: '_self'
+  }].filter((item) => item.visible).sort((a, b) => a.order - b.order).map((item) => (
     <a key={item.path} href={item.path.startsWith('/') ? item.path : `#${item.path}`} target={item.target || '_self'} rel={item.target === '_blank' ? 'noreferrer' : undefined} aria-current={pathname === item.path ? 'page' : undefined}>{item.label}</a>
   ))
   return (
