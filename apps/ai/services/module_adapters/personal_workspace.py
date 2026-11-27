@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from django.utils import timezone
+from django.db import transaction
 
 from apps.ai.services.module_adapters.base import AIBaseModuleAdapter
 
@@ -71,10 +72,19 @@ class PersonalWorkspaceModuleAdapter(AIBaseModuleAdapter):
         if not permission_check['allowed']:
             return {'success': False, 'message': permission_check['message']}
 
+        reviewer = None
+        if self.resource == 'work_report' and (action.operation == 'submit' or action.context.get('report_reviewer_id')):
+            from apps.personal.forms import WorkReportForm
+            reviewer = WorkReportForm().fields['recipient_users'].queryset.filter(pk=action.context.get('report_reviewer_id')).first()
+            if reviewer is None:
+                return {'success': False, 'message': '请选择一个有效的汇报接收人'}
+
         if action.operation == 'create':
             normalized = self._normalize_payload(action.changes or {}, user, partial=False)
             if not normalized['success']:
                 return normalized
+            if reviewer:
+                normalized['payload'].update({'is_submitted': True, 'submitted_at': 'NOW', '提交给': f'{reviewer.name or reviewer.username} (ID: {reviewer.pk})'})
             return {'success': True, 'change_set': [self._build_change_set('NEW', None, normalized['payload'], 'create')]}
 
         instance = self._get_instance_for_action(action.object_ids[0], user)
@@ -88,8 +98,8 @@ class PersonalWorkspaceModuleAdapter(AIBaseModuleAdapter):
                 after_snapshot.update({'status': 'completed', 'progress': 100, 'completed_at': 'NOW'})
                 changed_fields = ['status', 'progress', 'completed_at']
             elif self.resource == 'work_report':
-                after_snapshot.update({'is_submitted': True, 'submitted_at': 'NOW'})
-                changed_fields = ['is_submitted', 'submitted_at']
+                after_snapshot.update({'is_submitted': True, 'submitted_at': 'NOW', '提交给': f'{reviewer.name or reviewer.username} (ID: {reviewer.pk})'})
+                changed_fields = ['is_submitted', 'submitted_at', '提交给']
             else:
                 changed_fields = ['status']
             return {'success': True, 'change_set': [self._build_change_set(getattr(instance, 'id', action.object_ids[0]), before_snapshot, after_snapshot, 'update', changed_fields)]}
@@ -111,9 +121,16 @@ class PersonalWorkspaceModuleAdapter(AIBaseModuleAdapter):
             normalized = self._normalize_payload(action.changes or {}, user, partial=False)
             if not normalized['success']:
                 return normalized
-            instance = model.objects.create(**normalized['payload'])
+            if self.resource == 'work_report' and action.context.get('report_reviewer_id'):
+                from apps.personal.services.report_workflow import submit_report
+                with transaction.atomic():
+                    instance = model.objects.create(**normalized['payload'])
+                    submit_report(instance, user, reviewer_ids=[action.context['report_reviewer_id']])
+            else:
+                instance = model.objects.create(**normalized['payload'])
             snapshot = self._snapshot_instance(instance)
-            return {'success': True, 'message': 'created', 'change_set': [self._build_change_set(instance.id, None, snapshot, 'create', sorted(snapshot.keys()))]}
+            message = '工作汇报已提交，已生成接收人的审批待办。' if action.context.get('report_reviewer_id') else 'created'
+            return {'success': True, 'message': message, 'change_set': [self._build_change_set(instance.id, None, snapshot, 'create', sorted(snapshot.keys()))]}
 
         instance = self._get_instance_for_action(action.object_ids[0], user)
         if action.operation == 'delete':
@@ -127,9 +144,9 @@ class PersonalWorkspaceModuleAdapter(AIBaseModuleAdapter):
                 instance.completed_at = timezone.now()
                 instance.save()
             elif self.resource == 'work_report':
-                instance.is_submitted = True
-                instance.submitted_at = timezone.now()
-                instance.save()
+                from apps.personal.services.report_workflow import submit_report
+                submit_report(instance, user, reviewer_ids=[action.context['report_reviewer_id']],
+                              cc_user_ids=instance.cc_users.values_list('pk', flat=True))
             return {'success': True, 'message': 'submitted', 'change_set': preview['change_set']}
 
         normalized = self._normalize_payload(action.changes or {}, user, partial=True)

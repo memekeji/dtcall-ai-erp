@@ -158,6 +158,16 @@ def complete_input(user, payload, values):
         validation_schema = {key: item for key, item in field.items()
                              if key not in {'lookup', 'required', 'widget', 'placeholder', 'help_text'}}
         validate_input(value, validation_schema)
+        if request['tool'] == 'related_consent':
+            from apps.ai.services.related_actions import already_registered
+            if not value:
+                return {'success': True, 'related_finished': True, 'message': '已跳过关联操作。'}
+            if already_registered(arguments):
+                return {'success': True, 'related_finished': True, 'message': '本次无需重复建档。'}
+            result = project_mcp_runtime.call_tool(user, 'business_prepare', arguments)
+            if not result.get('success'):
+                raise ValueError(result.get('message') or '无法准备关联操作')
+            return result
         if field.get('format') == 'date':
             from datetime import date
             try:
@@ -213,11 +223,20 @@ def lookup_options(user, payload, key, query):
     request = payload.get('input_request') or {}
     field = (task.get('input_fields') or {}).get(key)
     if (not payload.get('requires_input') or request.get('user_id') != user.pk
-            or not field or field.get('lookup') != 'customer'):
+            or not field or field.get('lookup') not in {'customer', 'report_reviewer'}):
         raise ValueError('该字段不支持此查询')
     from apps.ai.services.mcp_runtime import module_enabled
     from apps.ai.services.module_adapters.order import OrderModuleAdapter
     from apps.ai.services.query_service import query_service
+
+    if field['lookup'] == 'report_reviewer':
+        from apps.personal.forms import WorkReportForm
+        from django.db.models import Q
+        if request.get('arguments', {}).get('resource') != 'work_report' or not module_enabled('work_report'):
+            raise PermissionError('汇报接收人不可用')
+        people = WorkReportForm().fields['recipient_users'].queryset
+        return [{'value': person.pk, 'label': f'{person.name or person.username} (ID: {person.pk})'}
+                for person in people.filter(Q(name__icontains=query[:100]) | Q(username__icontains=query[:100]))[:50]] if query else []
 
     if not module_enabled('customer') or not query_service.check_permission(user, 'customer'):
         raise PermissionError('当前用户没有客户查询权限')

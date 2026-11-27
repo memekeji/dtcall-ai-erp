@@ -657,6 +657,13 @@ layui.use(['layer', 'jquery'], function() {
         scrollMessagesToBottom();
     }
 
+    function appendRelatedOffer(offer) {
+        if (!offer || String(offer.chat_id) !== String(currentChatId)) return;
+        appendRenderedMessage(renderMessage('assistant', offer.content, '', offer.task, []));
+        bindRenderedTaskCards();
+        scrollMessagesToBottom();
+    }
+
     function appendUserMessage(content) {
         appendRenderedMessage(renderMessage('user', content));
     }
@@ -892,6 +899,7 @@ layui.use(['layer', 'jquery'], function() {
                         setAssistantStreamTime(assistantMessage, payload.ai_message_created_at || '');
                         bindRenderedTaskCards();
                         if (payload.chat_id) currentChatId = payload.chat_id;
+                        appendRelatedOffer(payload.related_offer);
                         scrollMessagesToBottom();
                         loadChats();
                         if (window.parent && window.parent !== window) {
@@ -1010,7 +1018,7 @@ layui.use(['layer', 'jquery'], function() {
             var placeholder = field.placeholder ? ' placeholder="' + escapeHtml(field.placeholder) + '"' : '';
             html += '<label for="' + id + '">' + escapeHtml(field.description || key) + (required ? ' *' : '');
             if (field.lookup) {
-                html += '<input type="search" class="ai-input-lookup-search" placeholder="搜索客户名称" autocomplete="off">' +
+                html += '<input type="search" class="ai-input-lookup-search" placeholder="' + (field.lookup === 'report_reviewer' ? '搜索接收人姓名或账号' : '搜索客户名称') + '" autocomplete="off">' +
                     '<select lay-ignore' + attr + '><option value="">请先搜索并选择</option></select>';
             } else if (field.enum || types.indexOf('boolean') >= 0) {
                 var choices = field.enum || [true, false], labels = field.enumNames || (field.enum ? choices : ['是', '否']);
@@ -1061,6 +1069,7 @@ layui.use(['layer', 'jquery'], function() {
                 appendRenderedMessage(renderMessage('assistant', response.ai_message || response.message, response.ai_message_created_at,
                     response.task, response.options, response.recognition_meta, response.components, response.citations));
                 bindRenderedTaskCards();scrollMessagesToBottom();
+                appendRelatedOffer(response.related_offer);
             },
             error:function(xhr) { $form.find('.ai-input-error').text((xhr.responseJSON || {}).message || '提交失败，请重试'); },
             complete:function() { $form.data('submitting', false).find('button').prop('disabled', false).text(task.submit_label || '提交并预览'); }
@@ -1202,6 +1211,7 @@ layui.use(['layer', 'jquery'], function() {
                         bindRenderedTaskCards();
                     }
                 }
+                appendRelatedOffer(response.related_offer);
             },
             error: function(xhr) {
                 layer.close(loadingIndex);
@@ -1355,7 +1365,7 @@ layui.use(['layer', 'jquery'], function() {
                         message_id: ($input.closest('.ai-task-card').data('task') || {}).input_message_id,
                         field: $select.attr('data-input-key'), q: $input.val()
                     }).done(function(response) {
-                        $select.empty().append($('<option>', {value: '', text: response.options.length ? '请选择客户' : '没有匹配客户'}));
+                        $select.empty().append($('<option>', {value: '', text: response.options.length ? '请选择' : '没有匹配结果'}));
                         (response.options || []).forEach(function(option) {
                             $select.append($('<option>', {value: JSON.stringify(option.value), text: option.label}));
                         });

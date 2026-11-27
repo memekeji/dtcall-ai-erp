@@ -149,9 +149,11 @@ class ProjectMCPRuntime:
                 'operation': {'type': 'string', 'enum': ['list', 'count', 'summary']}, 'filters': {'type': 'object'},
             }, ['resource', 'operation']),
             ('business_action_schema', '查看写操作的允许字段和必填信息。必须先查询真实目标 ID，再准备操作。', {
+                'new_report': {'type': 'boolean', 'description': '根据本次提供的内容新建并提交工作汇报'},
                 'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string', 'enum': ['create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
             }, ['resource', 'operation']),
             ('business_prepare', '校验并预览新增、编辑、删除、审批等操作，每次一条记录。用户明确确认后才写入。缺失信息应询问用户。', {
+                'new_report': {'type': 'boolean', 'description': '根据本次提供的内容新建并提交工作汇报'},
                 'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string', 'enum': ['create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
                 'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'maxItems': 1},
                 'changes': {'type': 'object'},
@@ -272,10 +274,21 @@ class ProjectMCPRuntime:
         context['execution_source'] = 'mcp'
         context['mcp_resource'] = resource
         adapter = AIActionGateway().get_adapter(normalized_resource)
-        schema = self.action_schema(resource, operation, adapter)
+        new_report = arguments.get('new_report', False)
+        if new_report and (resource != 'work_report' or operation != 'submit' or arguments.get('object_ids')):
+            raise ValueError('新建并提交只适用于无既有目标的工作汇报')
+        if name == 'business_prepare' and operation != 'create' and not new_report and not arguments.get('object_ids'):
+            raise ValueError('请指定已有目标；根据所给内容新写汇报请使用 new_report=true')
+        if new_report and not any(item['resource'] == resource and item['intent_mode'] == 'write'
+                                  and 'create' in item['operations'] for item in self.capabilities(user)):
+            raise PermissionError('当前用户没有新建汇报权限')
+        schema = self.action_schema(resource, 'create' if new_report else operation, adapter)
+        if resource == 'work_report' and operation == 'submit':
+            schema['properties']['reviewer_id'] = {'type': 'integer', 'minimum': 1, 'description': '提交给', 'lookup': 'report_reviewer'}
+            schema['required'].append('reviewer_id')
         if name == 'business_action_schema':
             return {'success': True, 'resource': resource, 'operation': operation, 'changes': schema,
-                    'requires_object_id': operation != 'create', 'requires_confirmation': True}
+                    'requires_object_id': operation != 'create' and not new_report, 'requires_confirmation': True}
         changes = arguments.get('changes', {})
         if name == 'business_prepare':
             from apps.ai.services.chat_input import input_form
@@ -283,6 +296,11 @@ class ProjectMCPRuntime:
             if form:
                 return form
         validate_input(changes, schema)
+        if resource == 'work_report' and operation == 'submit':
+            changes = dict(changes)
+            context['report_reviewer_id'] = changes.pop('reviewer_id')
+            if new_report:
+                operation = 'create'
         ids = arguments.get('object_ids', [])
         if (operation == 'create' and ids) or (operation != 'create' and len(ids) != 1):
             raise ValueError('新增不能指定目标 ID，其他操作必须且只能指定一个真实目标 ID')
@@ -309,6 +327,8 @@ class ProjectMCPRuntime:
             return preview
         action_label = {'create': '新增', 'update': '修改', 'delete': '删除', 'approve': '通过',
                         'reject': '驳回', 'submit': '提交', 'publish': '发布', 'withdraw': '撤回', 'stock': '执行出入库'}.get(operation, operation)
+        if new_report:
+            action_label = '新建并提交'
         message = f"请核对{action_label}{capability['label']}的变更预览，确认后才会写入。"
         rows = []
         for change in preview.get('change_set') or []:

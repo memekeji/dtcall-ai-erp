@@ -2363,6 +2363,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 payload['ai_message_created_at'] = ai_message.created_at.strftime('%Y-%m-%d %H:%M:%S')
             ai_message.runtime_payload = {
                 'requires_input': payload.get('requires_input', False),
+                'related_source': payload.get('related_source', message if payload.get('source') == 'ai' else ''),
                 'input_request': payload.get('input_request'),
                 'task': task,
                 'options': options,
@@ -2397,6 +2398,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 ai_message.content = payload.get('ai_message')
                 update_fields.append('content')
             ai_message.save(update_fields=update_fields)
+            if (payload.get('source') == 'ai' and payload.get('success') and not payload.get('requires_input')
+                    and not payload.get('requires_confirmation') and not payload.get('requires_client_action')):
+                from apps.ai.services.related_actions import offer_after_success
+                payload['related_offer'] = offer_after_success(user, ai_message, payload.get('related_source', message),
+                                                               payload.get('data_type') or 'query')
         return payload
 
     def _build_pending_operation_follow_up_payload(self, user, chat_id, message):
@@ -2425,7 +2431,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 token=operation.confirmation_token,
                 user=user,
             )
-            return self._build_operation_result_payload(user, chat_id, message, operation, result, 'confirmed')
+            response = self._build_operation_result_payload(user, chat_id, message, operation, result, 'confirmed')
+            from apps.ai.services.related_actions import after_confirmation
+            response['related_offer'] = after_confirmation(user, result)
+            return response
 
         if command == 'cancel':
             result = operation_service.cancel_operation(
@@ -2668,11 +2677,15 @@ class AIInputOperationView(LoginRequiredMixin, View):
                     message.runtime_payload = payload
                     message.save(update_fields=['runtime_payload'])
                 else:
+                    source = (payload.get('input_request') or {}).get('original_query', '')
+                    result['related_source'] = source
+                    description = ('已提交关联操作选择。' if (payload.get('input_request') or {}).get('tool') == 'related_consent'
+                                   else '已提交补充信息，请核对变更预览。')
                     result = AIChatStreamView()._enrich_intent_payload(
-                        request.user, chat_id, '已提交补充信息，请核对变更预览。', result)
-                    if not result.get('operation_id'):
+                        request.user, chat_id, description, result)
+                    if not (result.get('operation_id') or result.get('related_finished') or result.get('requires_input')):
                         raise ValueError('未能生成确认预览，请重试')
-                    payload['task'].update(input_submitted=True, safety_notice='已提交，等待核对下方变更预览。')
+                    payload['task'].update(input_submitted=True, safety_notice='选择已处理。' if result.get('related_finished') else '已提交。')
                     payload['requires_input'] = False
                     payload.pop('input_request', None)
                     message.runtime_payload = payload
@@ -2682,6 +2695,7 @@ class AIInputOperationView(LoginRequiredMixin, View):
 
                 result = mcp_assistant.process(request.user, resume_prompt, chat_id=chat_id,
                                                intent_query=resume_intent_query)
+                result['related_source'] = resume_intent_query
                 result = AIChatStreamView()._enrich_intent_payload(
                     request.user, chat_id, resume_user_message, result)
             return JsonResponse(result)
@@ -2727,6 +2741,9 @@ class AIConfirmOperationView(LoginRequiredMixin, View):
                 user=request.user,
                 **selection,
             )
+            if result.get('success'):
+                from apps.ai.services.related_actions import after_confirmation
+                result['related_offer'] = after_confirmation(request.user, result)
         except Exception:
             logger.exception('AI确认操作执行失败')
             return JsonResponse({

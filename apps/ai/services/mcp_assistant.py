@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 from django.core.serializers.json import DjangoJSONEncoder
 
@@ -43,6 +44,11 @@ class MCPAssistant:
         if not config:
             return self._error('当前未配置可用的 AI 模型，请先配置模型')
         client = AIClient.from_config(config)
+        source_text = str(intent_query or query).split('用户请求: ')[-1]
+        # A supplied report body is a new submission unless the user identifies an existing draft.
+        compose = (re.search(r'日报|周报|月报|工作汇报', source_text) and re.search(r'提交|送审', source_text)
+                   and re.search(r'内容[：:]|撰写|帮我写|整理成|写一份|完善.{0,5}(?:后提交|再提交)', source_text)
+                   and not re.search(r'已有|现有|草稿|(?:编号|\bID)\s*[:：#]?\s*\d+|不要提交|不提交|如何|怎么提交', source_text, re.I))
         tools = project_mcp_runtime.list_tools(user, compact=True)
         native_tools = [{'type': 'function', 'function': {
             'name': tool['name'], 'description': tool['description'], 'parameters': tool['inputSchema'],
@@ -86,6 +92,13 @@ class MCPAssistant:
             if safe_page:
                 messages.append({'role': 'user', 'content': '当前页面：' + json.dumps(self._model_payload(safe_page), ensure_ascii=False)})
         messages.append({'role': 'user', 'content': self._model_payload(query)})
+        if compose:
+            from django.utils import timezone
+            today = timezone.localtime().date() if timezone.is_aware(timezone.now()) else timezone.now().date()
+            messages[0]['content'] += (f' 当前业务日期：{today.isoformat()}。用户提供了新汇报的素材。请直接调用 business_prepare，'
+                'resource=work_report, operation=submit, new_report=true。仅整理用户已述事实，填写 title、summary、completed_work、'
+                'report_type、report_date。可将建议明确写成下一步计划，不能编造已完成事项。缺失的接收人交由表单选择。')
+            native_tools = [tool for tool in native_tools if tool['function']['name'] in {'business_prepare','business_action_schema'}]
         components = []
         calls = []
         called_query_resources = set()
@@ -102,7 +115,7 @@ class MCPAssistant:
         write_schema_checked = False
         write_prepare_attempted = False
         finance_semantic_correction_attempted = False
-        requested_operation = project_mcp_service._infer_operation_from_query(intent_query.lower())
+        requested_operation = 'submit' if compose else project_mcp_service._infer_operation_from_query(intent_query.lower())
         write_requested = requested_operation in {
             'create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock'}
         batch_write_requested = write_requested and any(marker in intent_query for marker in ('所有', '全部', '每个', '每一', '批量'))
@@ -266,6 +279,23 @@ class MCPAssistant:
                         finance_semantic_correction_attempted = True
                         continue
                     try:
+                        if compose:
+                            if function['name'] not in {'business_action_schema', 'business_prepare'} or arguments.get('resource') != 'work_report':
+                                raise ValueError('请根据所给内容起草并提交新汇报，不需要查询旧汇报或操作客户')
+                            arguments = {**arguments, 'operation': 'submit', 'new_report': True, 'object_ids': []}
+                            if function['name'] == 'business_action_schema':
+                                arguments.pop('object_ids')
+                            else:
+                                changes = dict(arguments.get('changes') or {})
+                                if changes.get('summary') and not changes.get('completed_work'):
+                                    changes['completed_work'] = changes['summary']
+                                if not changes.get('next_work'):
+                                    changes['next_work'] = '待明确'
+                                changes.pop('reviewer_id', None)  # Choose the actual recipient locally.
+                                phones = set(re.findall(r'(?<!\d)1[3-9]\d{9}(?!\d)', source_text))
+                                if len(phones) == 1:
+                                    changes = {k: v.replace('[手机号已隐藏]', next(iter(phones))) if isinstance(v, str) else v for k,v in changes.items()}
+                                arguments['changes'] = changes
                         if (write_requested and function['name'] in {'business_action_schema', 'business_prepare', 'business_batch_prepare'}
                                 and arguments.get('operation') != requested_operation):
                             raise ValueError(f'用户要求 {requested_operation} 操作，不能改成 {arguments.get("operation")}；请查看正确的字段契约或询问缺少信息')
