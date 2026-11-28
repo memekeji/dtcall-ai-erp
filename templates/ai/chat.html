@@ -858,7 +858,8 @@ layui.use(['layer', 'jquery'], function() {
                 'Accept': 'text/event-stream'
             },
             body: new URLSearchParams({
-                chat_id: chatId,
+                chat_id: chatId || '',
+                request_id: window.crypto.randomUUID ? window.crypto.randomUUID() : Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function(byte) { return byte.toString(16).padStart(2, '0'); }).join(''),
                 message: text,
                 page_context: JSON.stringify(getStoredPageContext() || {})
             }),
@@ -878,6 +879,8 @@ layui.use(['layer', 'jquery'], function() {
                 buffer += finalChunk || '';
                 buffer = consumeSSEBuffer(buffer, function(frame) {
                     if (frame.event === 'thinking') {
+                        if (activeChatStreamController !== streamController) return;
+                        if (!currentChatId && frame.data && frame.data.chat_id) currentChatId = frame.data.chat_id;
                         setAssistantStreamMessage(assistantMessage, (frame.data && frame.data.message) || '正在思考....');
                         return;
                     }
@@ -888,6 +891,7 @@ layui.use(['layer', 'jquery'], function() {
                     }
                     if (frame.event === 'done') {
                         completed = true;
+                        if (activeChatStreamController !== streamController) return;
                         var payload = frame.data || {};
                         assistantText = payload.ai_message || payload.message || assistantText;
                         setAssistantStreamMessage(assistantMessage, assistantText || '已完成处理');
@@ -1449,7 +1453,7 @@ layui.use(['layer', 'jquery'], function() {
                 });
                 if (selectId) {
                     openChat(selectId);
-                } else if (!currentChatId) {
+                } else if (!currentChatId && !activeChatStreamController) {
                     var firstId = chats[0].id;
                     openChat(firstId);
                 }
@@ -1551,29 +1555,6 @@ layui.use(['layer', 'jquery'], function() {
         var text = typeof forcedText === 'string' ? forcedText : $('#chatInput').val();
         if (!text || !text.trim()) return;
         $('#chatInput').val('');
-
-        if (!currentChatId) {
-            $.ajax({
-                url: '/ai/chat/create/',
-                type: 'POST',
-                data: {title: 'AI助手对话', csrfmiddlewaretoken: csrfToken},
-                success: function(res) {
-                    if (res && res.status === 'success') {
-                        currentChatId = res.chat_id;
-                        loadChats();
-                        dispatchChatMessage(text);
-                    } else {
-                        $('#chatInput').val(text);
-                        layer.msg(res && res.message ? res.message : '创建会话失败');
-                    }
-                },
-                error: function() {
-                    $('#chatInput').val(text);
-                    layer.msg('创建会话失败');
-                }
-            });
-            return;
-        }
 
         dispatchChatMessage(text);
     }

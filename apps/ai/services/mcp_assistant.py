@@ -82,7 +82,10 @@ class MCPAssistant:
         }]
         if chat_id:
             chat = AIChat.objects.get(pk=chat_id, user=user)
-            recent = list(AIChatMessage.objects.filter(chat=chat, role__in=['user', 'assistant']).order_by('-created_at', '-pk')[:12])
+            history = AIChatMessage.objects.filter(chat=chat, role__in=['user', 'assistant'])
+            if context and context.get('history_before_id'):
+                history = history.filter(pk__lt=context['history_before_id'])
+            recent = list(history.order_by('-created_at', '-pk')[:12])
             messages.extend({'role': item.role, 'content': self._model_payload(item.content[:3000])}
                             for item in reversed(recent) if item.role == 'user')
         if context:
