@@ -19,6 +19,7 @@ EXCLUDED_RELEASE_PREFIXES = (
     'go-react-mysql-rewrite/',
     '_recovery_go_react_rewrite/',
     '官网-独立项目/',
+    'docs/plans/',
     '.merge-backup/',
     '.agents/',
 )

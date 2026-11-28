@@ -33,6 +33,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
             'go-react-mysql-rewrite/backend/main.go',
             '_recovery_go_react_rewrite/frontend/package.json',
             '官网-独立项目/package.json',
+            'docs/plans/2026-11-27-official-update-log-design.md',
             '.merge-backup/legacy.txt',
         )
 
