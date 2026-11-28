@@ -1,6 +1,15 @@
 # 首次启用页面更新
 
-新部署直接使用发布包中的 Compose 配置启动，`update-agent` 会随项目自动创建。Web 容器不会挂载宿主发布目录，也不会访问 Docker Socket；只有内部更新代理拥有执行升级所需的权限。
+新部署直接使用发布包中的 Compose 配置启动，`update-agent` 会随项目自动创建，不需要单独配置。Web 容器不会挂载宿主发布目录，也不会访问 Docker Socket；只有内部更新代理拥有执行升级所需的权限。
+
+如果页面仍提示更新代理未启用，说明当前运行的 Compose 配置没有启动该服务。进入项目目录执行：
+
+```bash
+docker compose up -d update-agent
+docker compose logs --tail=100 update-agent
+```
+
+确认 `update-agent` 健康后刷新页面。后续执行完整的 `docker compose up -d` 时，它也会随项目自动启动。
 
 旧版部署只需在 Linux 宿主机执行下面一条命令。命令会从 ZIP 中直接取出引导脚本，不需要先手动解压：
 

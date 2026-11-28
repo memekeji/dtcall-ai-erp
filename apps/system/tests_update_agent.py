@@ -14,6 +14,7 @@ class UpdateAgentTests(SimpleTestCase):
 
         self.assertFalse(result['success'])
         self.assertEqual(result['error_code'], 'update_agent_unavailable')
+        self.assertIn('docker compose up -d update-agent', result['error'])
         self.assertIn('UPDATE_BOOTSTRAP.md', result['error'])
 
     @override_settings(SECRET_KEY='test-update-agent-secret')

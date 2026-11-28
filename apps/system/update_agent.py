@@ -35,8 +35,8 @@ def update_agent_setup_message() -> str:
     """Return the remediation required when a web process cannot reach the agent."""
     return (
         "更新代理未启用，Web 服务无权直接更新 /opt/dtcall。"
-        "请在 Linux 宿主机按 UPDATE_BOOTSTRAP.md 执行首次启用命令，"
-        "确认 update-agent 服务运行后再重试。"
+        "如果当前使用 Docker Compose，请在项目目录执行 docker compose up -d update-agent，"
+        "并用 docker compose logs update-agent 检查启动失败原因；旧版或非 Compose 部署请按 UPDATE_BOOTSTRAP.md 执行首次启用命令。"
     )
 
 

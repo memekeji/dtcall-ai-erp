@@ -10,7 +10,7 @@ docker compose up -d
 
 基础服务包含数据库迁移和一次性静态资源收集，Web、Worker 和 Beat 会等待这两个步骤成功。
 
-更新代理也会随基础 Compose 自动启动。它只在 Compose 内部网络暴露健康检查端口，Web 不挂载宿主发布目录和 Docker Socket。
+更新代理也会随基础 Compose 自动启动。它只在 Compose 内部网络暴露健康检查端口，Web 不挂载宿主发布目录和 Docker Socket。若页面提示代理未启用，请在项目目录执行 `docker compose up -d update-agent`，再用 `docker compose logs --tail=100 update-agent` 检查原因。
 
 ## 可选 ONLYOFFICE
 
