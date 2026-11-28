@@ -1866,6 +1866,20 @@ class AIChatStreamPersistenceTests(TestCase):
                          [('user', '已保存的问题'), ('assistant', '完成')])
         self.assertEqual(AIChatMessage.objects.get(pk=records[2].pk).runtime_payload['stream_state'], 'completed')
 
+    def test_pending_turn_is_excluded_from_prior_conversation_context(self):
+        from apps.ai.models import AIChatMessage
+        from apps.ai.services.enhanced_intent_service import enhanced_intent_service
+        from apps.ai.views import AIChatStreamView
+
+        AIChatMessage.objects.create(chat=self.chat, role='user', content='上一轮问题')
+        AIChatMessage.objects.create(chat=self.chat, role='assistant', content='上一轮答复',
+                                     runtime_payload={'intent_type': 'AI_CHAT'})
+        records = AIChatStreamView()._begin_chat_stream_turn(self.user, self.chat.pk, '当前问题')
+        context = enhanced_intent_service._build_conversation_context(
+            self.user, self.chat.pk, extra_context={'history_before_id': records[1].pk})
+        self.assertEqual(context['previous_user_message'], '上一轮问题')
+        self.assertEqual(context['previous_query'], {'intent_type': 'AI_CHAT'})
+
     def test_first_reply_chunk_is_already_in_history_and_request_cannot_replay(self):
         from apps.ai.views import AIChatStreamView
 

@@ -277,17 +277,17 @@ gunicorn dtcall.asgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} -
 server {
     listen 80;
     server_name your_domain;
-    
+
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
-    
+
     location /static/ {
         alias /path/to/dtcall/static/;
     }
-    
+
     location /media/ {
         alias /path/to/dtcall/media/;
     }
@@ -504,7 +504,12 @@ DT企业智能管理系统在设计上遵循高内聚低耦合的原则，具备
 
 **云存储集成**：系统集成了主流云存储服务，提供统一的文件管理接口，支持阿里云OSS、腾讯云COS、百度云BOS、七牛云Kodo、AWS S3以及WebDAV协议存储，满足企业多样化的存储需求。
 
-**多智能体全栈 AI 升级 (v2.0)**：系统引入了轻量级运行时 Agent SDK 实现无障碍智能交互与语音指令，同时构建了独立解耦的多智能体编排层 (`ai-orchestrator`) 负责自动化营销决策，并配置了 AI 异常检测的 CI/CD 自动化流水线。
+### 近期功能更新
+
+- **AI 业务助手**：支持围绕企业业务数据进行自然语言查询，并通过 MCP 工具调用已授权的业务能力。
+- **安全操作确认**：AI 发起的业务写入先生成操作预览，用户确认后再执行；支持对列表结果多选、全选并确认批量操作。
+- **离线中文语音**：数字助手可使用本地语音识别与语音合成能力，降低对外部语音 API 和网络服务的依赖。
+- **企业业务模块**：持续完善客户、订单、合同、财务、库存、生产、项目、审批及协同办公等模块之间的业务流程。
 
 ## 常见问题
 
