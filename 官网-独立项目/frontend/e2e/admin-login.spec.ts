@@ -159,6 +159,24 @@ test('版本发布授权码可选择有效期、只显示一次并撤销', async
   expect(revoked).toBe(true)
 })
 
+test('版本发布角色权限不足时显示调整方法', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === '/api/admin/release-authorizations') {
+      await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 403, message: '当前账号所属角色没有版本发布权限。请在“用户与角色”中为该角色添加 releases 权限，然后重新登录。', data: null }) })
+      return
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '版本发布' }).click()
+
+  await expect(page.getByRole('alert')).toContainText('添加 releases 权限')
+  await expect(page.getByRole('alert')).toContainText('重新登录')
+})
+
 test('管理会话失效后自动返回登录页', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'expired-token'))
   await page.route('**/api/admin/**', async (route) => {

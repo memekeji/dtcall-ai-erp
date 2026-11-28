@@ -662,6 +662,11 @@ func (s *Store) normalizeLocked() {
 	if len(s.data.Roles) == 0 {
 		s.data.Roles = defaultRoles()
 	}
+	for i := range s.data.Roles {
+		if strings.EqualFold(strings.TrimSpace(s.data.Roles[i].Name), "系统管理员") && !roleHasPermission(s.data.Roles[i], "releases") {
+			s.data.Roles[i].Permissions = append(s.data.Roles[i].Permissions, "releases")
+		}
+	}
 	if len(s.data.Navigation) == 0 {
 		s.data.Navigation = defaultNavigation()
 	}
@@ -2192,19 +2197,27 @@ func (s *Server) withReleasePermission(next http.HandlerFunc) http.HandlerFunc {
 	return s.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		session := currentSession(r)
 		for _, role := range s.store.Snapshot().Roles {
-			if role.Name != session.Role {
+			if !strings.EqualFold(strings.TrimSpace(role.Name), strings.TrimSpace(session.Role)) {
 				continue
 			}
-			for _, permission := range role.Permissions {
-				if permission == "releases" || permission == "all" {
-					next(w, r)
-					return
-				}
+			if roleHasPermission(role, "releases") {
+				next(w, r)
+				return
 			}
 			break
 		}
-		writeJSON(w, http.StatusForbidden, "当前账号没有版本发布权限", nil)
+		writeJSON(w, http.StatusForbidden, "当前账号所属角色没有版本发布权限。请在“用户与角色”中为该角色添加 releases 权限，然后重新登录。", nil)
 	})
+}
+
+func roleHasPermission(role Role, permission string) bool {
+	for _, item := range role.Permissions {
+		item = strings.TrimSpace(item)
+		if strings.EqualFold(item, permission) || strings.EqualFold(item, "all") || item == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) withReleasePublishAuth(next http.HandlerFunc) http.HandlerFunc {

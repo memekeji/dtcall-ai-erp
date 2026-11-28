@@ -279,6 +279,47 @@ func TestReleaseAuthorizationRequiresPermissionAndCanBeRevokedOrExpire(t *testin
 	}
 }
 
+func TestNormalizeRestoresReleasePermissionForSystemAdministratorOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "official-site.json")
+	data := defaultSiteData()
+	data.Roles = []Role{
+		{ID: 1, Name: "系统管理员", Permissions: []string{"dashboard"}},
+		{ID: 2, Name: "销售人员", Permissions: []string{"dashboard"}},
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatalf("encode site data: %v", err)
+	}
+	if err := os.WriteFile(path, encoded, 0600); err != nil {
+		t.Fatalf("write site data: %v", err)
+	}
+
+	store, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("load site data: %v", err)
+	}
+	roles := store.Snapshot().Roles
+	hasReleases := func(role Role) bool {
+		for _, permission := range role.Permissions {
+			if permission == "releases" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasReleases(roles[0]) {
+		t.Fatalf("system administrator permissions = %#v, want releases", roles[0].Permissions)
+	}
+	if hasReleases(roles[1]) {
+		t.Fatalf("sales role unexpectedly received release permission: %#v", roles[1].Permissions)
+	}
+
+	reloaded, err := NewStore(path)
+	if err != nil || !hasReleases(reloaded.Snapshot().Roles[0]) {
+		t.Fatalf("system administrator permission was not persisted: %v", err)
+	}
+}
+
 func TestPublisherAuthorizationAppendsReleaseWithoutReplacingHistory(t *testing.T) {
 	store, mux, adminToken := newReleasePublisherTestServer(t)
 	_, code, _ := createReleaseAuthorization(t, mux, adminToken, "24h")
@@ -343,7 +384,7 @@ func newReleasePublisherTestServer(t *testing.T) (*Store, *http.ServeMux, string
 		t.Fatalf("create test store: %v", err)
 	}
 	if err := store.Update(func(data *SiteData) error {
-		data.Roles = []Role{{Name: "系统管理员", Permissions: []string{"releases"}}}
+		data.Roles = []Role{{Name: " 系统管理员 ", Permissions: []string{" RELEASES "}}}
 		data.Releases = []Release{{ID: 9, Version: "1.0.0", Status: "published"}}
 		return nil
 	}); err != nil {
