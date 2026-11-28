@@ -26,7 +26,7 @@ func TestAdminReleaseUploadStoresDownloadablePackageWithChecksum(t *testing.T) {
 	server.routes(mux)
 
 	token := "release-upload-test-token"
-	adminSessions.Store(token, AdminSession{Token: token, DisplayName: "发布管理员", ExpiresAt: time.Now().Add(time.Hour)})
+	adminSessions.Store(token, AdminSession{Token: token, DisplayName: "发布管理员", Role: "系统管理员", ExpiresAt: time.Now().Add(time.Hour)})
 	t.Cleanup(func() { adminSessions.Delete(token) })
 
 	body := &bytes.Buffer{}
@@ -144,7 +144,7 @@ func TestAdminReleaseUploadRejectsLinuxPackageWithoutUpdateLayout(t *testing.T) 
 	mux := http.NewServeMux()
 	server.routes(mux)
 	token := "release-invalid-package-token"
-	adminSessions.Store(token, AdminSession{Token: token, DisplayName: "发布管理员", ExpiresAt: time.Now().Add(time.Hour)})
+	adminSessions.Store(token, AdminSession{Token: token, DisplayName: "发布管理员", Role: "系统管理员", ExpiresAt: time.Now().Add(time.Hour)})
 	t.Cleanup(func() { adminSessions.Delete(token) })
 
 	body := &bytes.Buffer{}
@@ -197,4 +197,194 @@ func validLinuxDockerReleasePackage(t *testing.T, version string) []byte {
 		t.Fatalf("close release archive: %v", err)
 	}
 	return buffer.Bytes()
+}
+
+func TestReleaseAuthorizationRequiresPermissionAndCanBeRevokedOrExpire(t *testing.T) {
+	store, mux, adminToken := newReleasePublisherTestServer(t)
+	viewerToken := "release-authorization-viewer-session"
+	adminSessions.Store(viewerToken, AdminSession{Token: viewerToken, DisplayName: "销售", Role: "销售人员", ExpiresAt: time.Now().Add(time.Hour)})
+	t.Cleanup(func() { adminSessions.Delete(viewerToken) })
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/release-authorizations", strings.NewReader(`{"validity":"24h"}`))
+	request.Header.Set("Authorization", "Bearer "+viewerToken)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized role status = %d, want %d", response.Code, http.StatusForbidden)
+	}
+	id, code, expiry := createReleaseAuthorization(t, mux, adminToken, "24h")
+	if len(code) < 40 {
+		t.Fatalf("authorization code is too short: %d", len(code))
+	}
+	parsed, err := time.Parse(time.RFC3339, expiry)
+	if err != nil || time.Until(parsed) < 23*time.Hour {
+		t.Fatalf("authorization expiry = %q, err = %v", expiry, err)
+	}
+	stored := store.Snapshot().ReleaseAuthorizations
+	if len(stored) != 1 || stored[0].TokenHash == code || stored[0].TokenHash == "" {
+		t.Fatalf("authorization code is not stored as a hash: %#v", stored)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/admin/releases", nil)
+	request.Header.Set("Authorization", "Bearer "+code)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("active publisher code accessed admin API: status=%d", response.Code)
+	}
+	content, err := os.ReadFile(store.path)
+	if err != nil || bytes.Contains(content, []byte(code)) {
+		t.Fatalf("secret persisted in plaintext or store unreadable: %v", err)
+	}
+	reloaded, err := NewStore(store.path)
+	if err != nil || len(reloaded.Snapshot().ReleaseAuthorizations) != 1 {
+		t.Fatalf("authorization did not survive store reload: %v", err)
+	}
+	listing := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodGet, "/api/admin/release-authorizations", nil)
+	request.Header.Set("Authorization", "Bearer "+adminToken)
+	mux.ServeHTTP(listing, request)
+	if listing.Code != http.StatusOK || strings.Contains(listing.Body.String(), code) || strings.Contains(listing.Body.String(), "tokenHash") {
+		t.Fatalf("authorization listing exposes secret or failed: status=%d body=%s", listing.Code, listing.Body.String())
+	}
+	if strings.Contains(listing.Body.String(), "revokedAt") {
+		t.Fatalf("active authorization must not appear revoked: %s", listing.Body.String())
+	}
+
+	revoked := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodDelete, "/api/admin/release-authorizations/"+id, nil)
+	request.Header.Set("Authorization", "Bearer "+adminToken)
+	mux.ServeHTTP(revoked, request)
+	if revoked.Code != http.StatusOK {
+		t.Fatalf("revoke status = %d, body=%s", revoked.Code, revoked.Body.String())
+	}
+	if response := callPublisherUpload(mux, code, nil, "multipart/form-data; boundary=invalid"); response.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked code upload status = %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+
+	_, expiredCode, _ := createReleaseAuthorization(t, mux, adminToken, "1h")
+	if err := store.Update(func(data *SiteData) error {
+		data.ReleaseAuthorizations[len(data.ReleaseAuthorizations)-1].ExpiresAt = time.Now().Add(-time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatalf("expire authorization: %v", err)
+	}
+	if response := callPublisherUpload(mux, expiredCode, nil, "multipart/form-data; boundary=invalid"); response.Code != http.StatusUnauthorized {
+		t.Fatalf("expired code upload status = %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/admin/releases", nil)
+	request.Header.Set("Authorization", "Bearer "+code)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("publisher code accessed admin API: status=%d", response.Code)
+	}
+}
+
+func TestPublisherAuthorizationAppendsReleaseWithoutReplacingHistory(t *testing.T) {
+	store, mux, adminToken := newReleasePublisherTestServer(t)
+	_, code, _ := createReleaseAuthorization(t, mux, adminToken, "24h")
+
+	form := &bytes.Buffer{}
+	writer := multipart.NewWriter(form)
+	_ = writer.WriteField("version", "2.0.0")
+	_ = writer.WriteField("channel", "stable")
+	_ = writer.WriteField("platform", "linux-docker-x64")
+	file, err := writer.CreateFormFile("package", "dtcall-2.0.0.zip")
+	if err != nil {
+		t.Fatalf("create package field: %v", err)
+	}
+	packageContent := validLinuxDockerReleasePackage(t, "2.0.0")
+	_, _ = file.Write(packageContent)
+	_ = writer.Close()
+	upload := callPublisherUpload(mux, code, form.Bytes(), writer.FormDataContentType())
+	if upload.Code != http.StatusOK {
+		t.Fatalf("publisher upload status = %d, body=%s", upload.Code, upload.Body.String())
+	}
+	var uploaded struct {
+		Data ReleasePackageUpload `json:"data"`
+	}
+	if err := json.Unmarshal(upload.Body.Bytes(), &uploaded); err != nil {
+		t.Fatalf("decode upload: %v", err)
+	}
+	release, err := json.Marshal(Release{
+		Version: "2.0.0", Title: "DTCall 2.0.0", Summary: "test release", PackageName: uploaded.Data.PackageName,
+		Target: "Ubuntu 22.04 x86_64 / Docker Compose", Channel: "stable", Platform: "linux-docker-x64",
+		Build: "build-2", ReleaseNotesMarkdown: "- test release", Status: "published",
+	})
+	if err != nil {
+		t.Fatalf("encode release: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/publisher/releases", bytes.NewReader(release))
+	request.Header.Set("Authorization", "Bearer "+code)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("publish status = %d, body=%s", response.Code, response.Body.String())
+	}
+	items := store.Snapshot().Releases
+	if len(items) != 2 || items[0].Version != "1.0.0" || items[1].Version != "2.0.0" || items[1].Status != "published" {
+		t.Fatalf("release append replaced history or failed: %#v", items)
+	}
+	if items[1].Checksum != uploaded.Data.Checksum || items[1].PackageSize != uploaded.Data.PackageSize {
+		t.Fatalf("published package metadata mismatch: %#v", items[1])
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/publisher/releases", bytes.NewReader(release))
+	request.Header.Set("Authorization", "Bearer "+code)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("duplicate publish status = %d, want %d", response.Code, http.StatusConflict)
+	}
+}
+
+func newReleasePublisherTestServer(t *testing.T) (*Store, *http.ServeMux, string) {
+	t.Helper()
+	store, err := NewStore(filepath.Join(t.TempDir(), "official-site.json"))
+	if err != nil {
+		t.Fatalf("create test store: %v", err)
+	}
+	if err := store.Update(func(data *SiteData) error {
+		data.Roles = []Role{{Name: "系统管理员", Permissions: []string{"releases"}}}
+		data.Releases = []Release{{ID: 9, Version: "1.0.0", Status: "published"}}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed release permissions: %v", err)
+	}
+	token := "release-authorization-admin-session"
+	adminSessions.Store(token, AdminSession{Token: token, DisplayName: "发布管理员", Role: "系统管理员", ExpiresAt: time.Now().Add(time.Hour)})
+	t.Cleanup(func() { adminSessions.Delete(token) })
+	server := &Server{store: store}
+	mux := http.NewServeMux()
+	server.routes(mux)
+	return store, mux, token
+}
+
+func createReleaseAuthorization(t *testing.T, mux *http.ServeMux, adminToken, validity string) (string, string, string) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/release-authorizations", strings.NewReader(`{"validity":"`+validity+`"}`))
+	request.Header.Set("Authorization", "Bearer "+adminToken)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("create authorization status = %d, body=%s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			ID        string `json:"id"`
+			Code      string `json:"code"`
+			ExpiresAt string `json:"expiresAt"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode authorization: %v", err)
+	}
+	return payload.Data.ID, payload.Data.Code, payload.Data.ExpiresAt
+}
+
+func callPublisherUpload(mux *http.ServeMux, code string, body []byte, contentType string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "/api/publisher/releases/upload", bytes.NewReader(body))
+	request.Header.Set("Authorization", "Bearer "+code)
+	request.Header.Set("Content-Type", contentType)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	return response
 }

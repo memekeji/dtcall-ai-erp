@@ -40,6 +40,7 @@ const mysqlSchemaVersion = 1
 const defaultPublicDomain = "https://www.dtcall.cn"
 
 var adminSessions sync.Map
+var errDuplicatePublishedRelease = errors.New("duplicate published release")
 
 var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
 var titleTagPattern = regexp.MustCompile(`(?is)<title[^>]*>\s*(.*?)\s*</title>`)
@@ -57,26 +58,27 @@ type Store struct {
 }
 
 type SiteData struct {
-	Site       SiteConfig       `json:"site"`
-	Navigation []NavigationItem `json:"navigation"`
-	Pages      []Page           `json:"pages"`
-	Products   []Product        `json:"products"`
-	Solutions  []ContentItem    `json:"solutions"`
-	Cases      []ContentItem    `json:"cases"`
-	News       []ContentItem    `json:"news"`
-	Resources  []Resource       `json:"resources"`
-	FAQs       []FAQ            `json:"faqs"`
-	Releases   []Release        `json:"releases"`
-	Leads      []Lead           `json:"leads"`
-	Users      []AdminUser      `json:"users"`
-	Roles      []Role           `json:"roles"`
-	Logs       []OperationLog   `json:"logs"`
-	SEOAudit   []SEOAuditIssue  `json:"seoAudit"`
-	SEOAuditAt string           `json:"seoAuditAt"`
-	UpdatedAt  string           `json:"updatedAt"`
-	NextLeadID int              `json:"nextLeadId"`
-	NextLogID  int              `json:"nextLogId"`
-	NextItemID int              `json:"nextItemId"`
+	Site                  SiteConfig             `json:"site"`
+	Navigation            []NavigationItem       `json:"navigation"`
+	Pages                 []Page                 `json:"pages"`
+	Products              []Product              `json:"products"`
+	Solutions             []ContentItem          `json:"solutions"`
+	Cases                 []ContentItem          `json:"cases"`
+	News                  []ContentItem          `json:"news"`
+	Resources             []Resource             `json:"resources"`
+	FAQs                  []FAQ                  `json:"faqs"`
+	Releases              []Release              `json:"releases"`
+	ReleaseAuthorizations []ReleaseAuthorization `json:"releaseAuthorizations,omitempty"`
+	Leads                 []Lead                 `json:"leads"`
+	Users                 []AdminUser            `json:"users"`
+	Roles                 []Role                 `json:"roles"`
+	Logs                  []OperationLog         `json:"logs"`
+	SEOAudit              []SEOAuditIssue        `json:"seoAudit"`
+	SEOAuditAt            string                 `json:"seoAuditAt"`
+	UpdatedAt             string                 `json:"updatedAt"`
+	NextLeadID            int                    `json:"nextLeadId"`
+	NextLogID             int                    `json:"nextLogId"`
+	NextItemID            int                    `json:"nextItemId"`
 }
 
 type SiteConfig struct {
@@ -219,6 +221,23 @@ type Release struct {
 	Highlights           []string `json:"highlights"`
 }
 
+type ReleaseAuthorization struct {
+	ID        string    `json:"id"`
+	TokenHash string    `json:"tokenHash"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	CreatedBy string    `json:"createdBy"`
+	RevokedAt time.Time `json:"revokedAt,omitempty"`
+}
+
+type ReleaseAuthorizationView struct {
+	ID        string     `json:"id"`
+	CreatedAt time.Time  `json:"createdAt"`
+	ExpiresAt time.Time  `json:"expiresAt"`
+	CreatedBy string     `json:"createdBy"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+}
+
 type FAQ struct {
 	ID       int    `json:"id"`
 	Question string `json:"question"`
@@ -320,6 +339,8 @@ type AdminSession struct {
 	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
+type adminSessionContextKey struct{}
+
 func Run() {
 	store, err := NewStore(dataFile)
 	if err != nil {
@@ -373,6 +394,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/admin/resources", s.withAuth(s.handleAdminResources))
 	mux.HandleFunc("/api/admin/releases", s.withAuth(s.handleAdminReleases))
 	mux.HandleFunc("/api/admin/releases/upload", s.withAuth(s.handleAdminReleaseUpload))
+	mux.HandleFunc("/api/admin/release-authorizations", s.withReleasePermission(s.handleAdminReleaseAuthorizations))
+	mux.HandleFunc("/api/admin/release-authorizations/", s.withReleasePermission(s.handleAdminReleaseAuthorization))
+	mux.HandleFunc("/api/publisher/releases", s.withReleasePublishAuth(s.handlePublisherRelease))
+	mux.HandleFunc("/api/publisher/releases/upload", s.withReleasePublishAuth(s.handleAdminReleaseUpload))
 	mux.HandleFunc("/api/admin/leads", s.withAuth(s.handleAdminLeads))
 	mux.HandleFunc("/api/admin/leads/export", s.withAuth(s.handleAdminLeadExport))
 	mux.HandleFunc("/api/admin/seo/audit", s.withAuth(s.handleAdminSEOAudit))
@@ -585,6 +610,9 @@ func (s *Store) normalizeLocked() {
 	}
 	if s.data.Releases == nil {
 		s.data.Releases = []Release{}
+	}
+	if s.data.ReleaseAuthorizations == nil {
+		s.data.ReleaseAuthorizations = []ReleaseAuthorization{}
 	}
 	if s.data.Leads == nil {
 		s.data.Leads = []Lead{}
@@ -1418,6 +1446,168 @@ func (s *Server) handleAdminReleases(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, "保存成功", items)
 }
 
+func (s *Server) handleAdminReleaseAuthorizations(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	switch r.Method {
+	case http.MethodGet:
+		items := s.store.Snapshot().ReleaseAuthorizations
+		views := make([]ReleaseAuthorizationView, 0, len(items))
+		for _, item := range items {
+			view := ReleaseAuthorizationView{ID: item.ID, CreatedAt: item.CreatedAt, ExpiresAt: item.ExpiresAt, CreatedBy: item.CreatedBy}
+			if !item.RevokedAt.IsZero() {
+				view.RevokedAt = &item.RevokedAt
+			}
+			views = append(views, view)
+		}
+		writeJSON(w, http.StatusOK, "获取成功", views)
+		return
+	case http.MethodPost:
+		var payload struct {
+			Validity string `json:"validity"`
+		}
+		if err := decodeJSON(r, &payload); err != nil {
+			writeJSON(w, http.StatusBadRequest, "授权码有效期格式不正确", nil)
+			return
+		}
+		var lifetime time.Duration
+		switch payload.Validity {
+		case "1h":
+			lifetime = time.Hour
+		case "24h":
+			lifetime = 24 * time.Hour
+		case "7d":
+			lifetime = 7 * 24 * time.Hour
+		default:
+			writeJSON(w, http.StatusBadRequest, "有效期仅支持 1 小时、24 小时或 7 天", nil)
+			return
+		}
+		secret := make([]byte, 32)
+		if _, err := rand.Read(secret); err != nil {
+			writeJSON(w, http.StatusInternalServerError, "生成授权码失败，请重试", nil)
+			return
+		}
+		code := "dtpub_" + base64.RawURLEncoding.EncodeToString(secret)
+		now := time.Now().UTC()
+		session := currentSession(r)
+		var authorization ReleaseAuthorization
+		err := s.store.Update(func(data *SiteData) error {
+			authorization = ReleaseAuthorization{
+				ID: strconv.Itoa(data.NextItemID), TokenHash: releaseAuthorizationHash(code),
+				CreatedAt: now, ExpiresAt: now.Add(lifetime), CreatedBy: session.DisplayName,
+			}
+			data.NextItemID++
+			data.ReleaseAuthorizations = append(data.ReleaseAuthorizations, authorization)
+			appendLog(data, session.DisplayName, "生成版本发布授权码", "release_authorization", 0, clientIP(r))
+			return nil
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, "保存授权码失败", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, "授权码已生成，请立即复制并妥善保存", map[string]interface{}{
+			"id": authorization.ID, "code": code, "createdAt": authorization.CreatedAt,
+			"expiresAt": authorization.ExpiresAt, "createdBy": authorization.CreatedBy,
+		})
+		return
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, "请求方法不允许", nil)
+	}
+}
+
+func (s *Server) handleAdminReleaseAuthorization(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeJSON(w, http.StatusMethodNotAllowed, "请求方法不允许", nil)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/api/admin/release-authorizations/")
+	if id == "" || strings.Contains(id, "/") {
+		writeJSON(w, http.StatusNotFound, "未找到授权码", nil)
+		return
+	}
+	session := currentSession(r)
+	found := false
+	err := s.store.Update(func(data *SiteData) error {
+		for i := range data.ReleaseAuthorizations {
+			if data.ReleaseAuthorizations[i].ID == id {
+				found = true
+				if data.ReleaseAuthorizations[i].RevokedAt.IsZero() {
+					data.ReleaseAuthorizations[i].RevokedAt = time.Now().UTC()
+					appendLog(data, session.DisplayName, "撤销版本发布授权码", "release_authorization", 0, clientIP(r))
+				}
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, "撤销授权码失败", nil)
+		return
+	}
+	if !found {
+		writeJSON(w, http.StatusNotFound, "未找到授权码", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, "授权码已撤销", nil)
+}
+
+func (s *Server) handlePublisherRelease(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, "请求方法不允许", nil)
+		return
+	}
+	var release Release
+	if err := decodeJSON(r, &release); err != nil {
+		writeJSON(w, http.StatusBadRequest, "版本发布数据格式不正确", nil)
+		return
+	}
+	release.Version = strings.TrimSpace(release.Version)
+	release.Channel = strings.TrimSpace(release.Channel)
+	if release.Channel == "" {
+		release.Channel = "stable"
+	}
+	release.Platform = strings.TrimSpace(release.Platform)
+	if release.Platform == "" {
+		release.Platform = "linux-docker-x64"
+	}
+	if strings.TrimSpace(release.Target) == "" {
+		release.Target = "Ubuntu 22.04 x86_64 / Docker Compose"
+	}
+	release.Status = "published"
+	if release.Title == "" {
+		release.Title = "DTCall " + release.Version + " 稳定版"
+	}
+	if release.Highlights == nil {
+		release.Highlights = []string{}
+	}
+	session := currentSession(r)
+	err := s.store.Update(func(data *SiteData) error {
+		for _, existing := range data.Releases {
+			if existing.Version == release.Version && existing.Channel == release.Channel && existing.Platform == release.Platform {
+				return errDuplicatePublishedRelease
+			}
+		}
+		if err := prepareReleaseDelivery(&release); err != nil {
+			return err
+		}
+		release.ID = data.NextItemID
+		data.NextItemID++
+		release.PublishedAt = nowString()
+		release.UpdatedAt = release.PublishedAt
+		data.Releases = append(data.Releases, release)
+		appendLog(data, session.DisplayName, "使用发布授权码发布 DT 系统版本", "release", release.ID, clientIP(r))
+		return nil
+	})
+	if errors.Is(err, errDuplicatePublishedRelease) {
+		writeJSON(w, http.StatusConflict, "相同版本、渠道和平台的发布记录已存在", nil)
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, "版本发布成功", release)
+}
+
 func (s *Server) handleAdminReleaseUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, "请求方法不允许", nil)
@@ -1994,11 +2184,71 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusUnauthorized, "登录状态已过期", nil)
 			return
 		}
-		next(w, r)
+		next(w, r.WithContext(context.WithValue(r.Context(), adminSessionContextKey{}, session)))
 	}
 }
 
+func (s *Server) withReleasePermission(next http.HandlerFunc) http.HandlerFunc {
+	return s.withAuth(func(w http.ResponseWriter, r *http.Request) {
+		session := currentSession(r)
+		for _, role := range s.store.Snapshot().Roles {
+			if role.Name != session.Role {
+				continue
+			}
+			for _, permission := range role.Permissions {
+				if permission == "releases" || permission == "all" {
+					next(w, r)
+					return
+				}
+			}
+			break
+		}
+		writeJSON(w, http.StatusForbidden, "当前账号没有版本发布权限", nil)
+	})
+}
+
+func (s *Server) withReleasePublishAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		if !strings.HasPrefix(header, "Bearer ") {
+			writeJSON(w, http.StatusUnauthorized, "发布授权码无效、已撤销或已过期", nil)
+			return
+		}
+		code := strings.TrimPrefix(header, "Bearer ")
+		if code == "" || strings.TrimSpace(code) != code {
+			writeJSON(w, http.StatusUnauthorized, "发布授权码无效、已撤销或已过期", nil)
+			return
+		}
+		hash := releaseAuthorizationHash(code)
+		now := time.Now().UTC()
+		var issuer string
+		valid := false
+		for _, authorization := range s.store.Snapshot().ReleaseAuthorizations {
+			matched := subtle.ConstantTimeCompare([]byte(authorization.TokenHash), []byte(hash))
+			if matched == 1 && authorization.RevokedAt.IsZero() && now.Before(authorization.ExpiresAt) {
+				issuer = authorization.CreatedBy
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			writeJSON(w, http.StatusUnauthorized, "发布授权码无效、已撤销或已过期", nil)
+			return
+		}
+		session := AdminSession{DisplayName: "发布客户端（" + issuer + "）", Role: "release-publisher"}
+		next(w, r.WithContext(context.WithValue(r.Context(), adminSessionContextKey{}, session)))
+	}
+}
+
+func releaseAuthorizationHash(code string) string {
+	sum := sha256.Sum256([]byte(code))
+	return fmt.Sprintf("%x", sum[:])
+}
+
 func currentSession(r *http.Request) AdminSession {
+	if session, ok := r.Context().Value(adminSessionContextKey{}).(AdminSession); ok {
+		return session
+	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	value, ok := adminSessions.Load(token)
 	if !ok {

@@ -2166,6 +2166,39 @@ th {
 .release-package-current span { color: #7d9288; font-size: 12px; }
 .release-package-notice { color: #17684f !important; font-weight: 800; }
 
+.release-authorization-manager { display: grid; gap: 14px; min-width: 0; border-radius: 7px; background: #fff; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.release-authorization-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; padding-bottom: 14px; border-bottom: 1px solid #e5ece8; }
+.release-authorization-heading h3,
+.release-authorization-list h4 { margin: 0; color: #214a3d; font-size: 15px; }
+.release-authorization-heading p,
+.release-authorization-issued p,
+.release-authorization-list > p { margin: 5px 0 0; color: #46655a; font-size: 14px; line-height: 1.55; }
+.release-authorization-controls { display: flex; align-items: end; gap: 9px; }
+.release-authorization-controls label,
+.release-authorization-issued label { display: grid; gap: 6px; color: #46655a; font-size: 14px; font-weight: 700; }
+.release-authorization-controls select,
+.release-authorization-issued input { min-width: 0; min-height: 38px; border: 1px solid #cddbd5; border-radius: 5px; padding: 0 10px; color: #29453b; font: inherit; background: #fff; }
+.release-authorization-controls .primary-action,
+.release-authorization-issued .secondary-action,
+.release-authorization-list .secondary-action { min-height: 38px; padding: 0 13px; border-radius: 5px; font-size: 14px; white-space: nowrap; }
+.release-authorization-controls .primary-action { background: #17684f; box-shadow: none; }
+.release-authorization-issued { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 7px 10px; }
+.release-authorization-issued input { width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.release-authorization-issued p { grid-column: 1 / -1; margin-top: 0; }
+.release-authorization-error,
+.release-authorization-notice { margin: 0; font-size: 14px; font-weight: 700; }
+.release-authorization-error { color: #a33434; }
+.release-authorization-notice { color: #17684f; }
+.release-authorization-list { display: grid; gap: 8px; min-width: 0; }
+.release-authorization-list ul { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.release-authorization-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 10px 0; border-top: 1px solid #edf2ef; }
+.release-authorization-list li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.release-authorization-list li strong { color: #29453b; font-size: 14px; }
+.release-authorization-list li span { color: #46655a; font-size: 14px; }
+.release-authorization-status { color: #17684f !important; font-weight: 800; }
+.release-authorization-status.inactive { color: #566a60 !important; }
+.release-authorization-list .ghost-action { min-height: 38px; padding: 0 8px; border-radius: 4px; font-size: 14px; }
+
 @media (max-width: 760px) {
   .list-toolbar { align-items: stretch; flex-direction: column; }
   .list-filters { width: 100%; }
@@ -2185,6 +2218,14 @@ th {
   .release-package-uploader { grid-template-columns: 1fr; }
   .release-package-actions { align-items: stretch; flex-direction: column; }
   .release-package-actions input[type="file"] { width: 100%; }
+  .release-authorization-heading { align-items: stretch; flex-direction: column; gap: 12px; }
+  .release-authorization-controls { align-items: stretch; flex-direction: column; }
+  .release-authorization-controls select { width: 100%; }
+  .release-authorization-controls select,
+  .release-authorization-issued input { font-size: 16px; }
+  .release-authorization-list li { align-items: start; flex-direction: column; }
+  .release-authorization-list li > div { align-items: start; flex-direction: column; gap: 5px; }
+  .release-authorization-list .ghost-action { align-self: start; }
 }
 
 @media (max-width: 1080px) {

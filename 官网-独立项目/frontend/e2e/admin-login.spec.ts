@@ -122,6 +122,43 @@ test('版本发布可上传并关联可下载的更新包', async ({ page }) => 
   await expect(page.locator('input[value="2048"]')).toBeVisible()
 })
 
+test('版本发布授权码可选择有效期、只显示一次并撤销', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  let selectedValidity = ''
+  let revoked = false
+  await page.route('**/api/admin/**', async (route) => {
+    const request = route.request()
+    const pathname = new URL(request.url()).pathname
+    if (pathname === '/api/admin/release-authorizations' && request.method() === 'POST') {
+      selectedValidity = request.postDataJSON().validity
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: { id: '31', code: 'dtpub_test-only-authorization-code', createdAt: '2026-11-28T00:00:00Z', expiresAt: '2026-11-29T00:00:00Z', createdBy: '发布管理员' } }) })
+      return
+    }
+    if (pathname === '/api/admin/release-authorizations' && request.method() === 'GET') {
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: [] }) })
+      return
+    }
+    if (pathname === '/api/admin/release-authorizations/31' && request.method() === 'DELETE') {
+      revoked = true
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: null }) })
+      return
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'ok', data: adminFixture(pathname) }) })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: '版本发布' }).click()
+  await page.getByLabel('授权码有效期').selectOption('24h')
+  await page.getByRole('button', { name: '生成授权码' }).click()
+
+  await expect(page.getByLabel('官网发布授权码')).toHaveValue('dtpub_test-only-authorization-code')
+  await expect(page.getByText(/授权码只显示一次/)).toBeVisible()
+  expect(selectedValidity).toBe('24h')
+  await page.getByRole('button', { name: '撤销授权码' }).click()
+  await expect(page.getByRole('status')).toContainText('授权码已撤销')
+  expect(revoked).toBe(true)
+})
+
 test('管理会话失效后自动返回登录页', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'expired-token'))
   await page.route('**/api/admin/**', async (route) => {

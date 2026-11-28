@@ -4,21 +4,26 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import json
 import mimetypes
-import os
 import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+import warnings
 from pathlib import Path
 
 
 DEFAULT_API_BASE_URL = 'https://www.dtcall.cn'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def parse_args() -> argparse.Namespace:
@@ -42,10 +47,12 @@ def _api_request(base_url: str, path: str, method: str, token: str = '', data: b
         headers['Content-Type'] = content_type
     request = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=60) as response:
             payload = json.loads(response.read())
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f'官网接口 {path} 返回 HTTP {error.code}') from None
+        status = error.code
+        error.close()
+        raise RuntimeError(f'官网接口 {path} 返回 HTTP {status}') from None
     except urllib.error.URLError as error:
         raise RuntimeError(f'官网接口 {path} 请求失败：{error.reason}') from None
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
@@ -77,7 +84,7 @@ def _upload_package(base_url: str, path: Path, version: str, channel: str, platf
     ))
     result = _api_request(
         base_url,
-        '/api/admin/releases/upload',
+        '/api/publisher/releases/upload',
         'POST',
         token,
         b''.join(parts),
@@ -88,7 +95,7 @@ def _upload_package(base_url: str, path: Path, version: str, channel: str, platf
     return result
 
 
-def publish_release(package: Path, notes_file: Path, version: str, build: str, api_base_url: str = DEFAULT_API_BASE_URL, summary: str = '', channel: str = 'stable', platform: str = 'linux-docker-x64') -> dict:
+def publish_release(package: Path, notes_file: Path, version: str, build: str, api_base_url: str = DEFAULT_API_BASE_URL, summary: str = '', channel: str = 'stable', platform: str = 'linux-docker-x64', authorization_code: str = '') -> dict:
     parsed_url = urllib.parse.urlparse(api_base_url)
     allowed_hosts = {'www.dtcall.cn', 'localhost', '127.0.0.1', '::1'}
     if (
@@ -111,10 +118,10 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,31}', platform):
         raise ValueError('目标平台格式不正确')
     base_url = api_base_url.rstrip('/')
-    username = os.environ.get('DTCALL_SITE_ADMIN_USERNAME', '')
-    password = os.environ.get('DTCALL_SITE_ADMIN_PASSWORD', '')
-    if not username or not password:
-        raise ValueError('请在环境变量中配置官网发布账号与密码')
+    if not authorization_code.strip():
+        raise ValueError('官网发布授权码不能为空')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{12,128}', authorization_code):
+        raise ValueError('官网发布授权码格式不正确')
     if not package.is_file() or package.stat().st_size == 0:
         raise ValueError('更新包文件不存在或为空')
     if not notes_file.is_file():
@@ -123,27 +130,11 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
     if not notes:
         raise ValueError('更新日志内容不能为空')
 
-    login = _api_request(
-        base_url,
-        '/api/admin/auth/login',
-        'POST',
-        data=json.dumps({'username': username, 'password': password}).encode('utf-8'),
-    )
-    if not isinstance(login, dict) or not login.get('token'):
-        raise RuntimeError('官网管理后台登录未返回有效会话')
-    token = login['token']
-
-    upload = _upload_package(base_url, package, version, channel, platform, token)
+    upload = _upload_package(base_url, package, version, channel, platform, authorization_code)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     if upload.get('checksum') != digest:
         raise RuntimeError('官网返回的更新包 SHA-256 与本地文件不一致')
-    existing = _api_request(base_url, '/api/admin/releases', 'GET', token)
-    if not isinstance(existing, list) or any(not isinstance(item, dict) for item in existing):
-        raise RuntimeError('官网现有版本列表格式不正确')
-    if any(item.get('version') == version and item.get('channel') == channel and item.get('platform') == platform for item in existing):
-        raise RuntimeError(f'官网已经存在版本 {version}，取消重复发布')
 
-    published_at = datetime.now(timezone.utc).isoformat()
     highlights = [line[2:].strip() for line in notes.splitlines() if line.startswith('- ')][:3]
     release_summary = summary.strip() or (highlights[0] if highlights else f'DTCall {version} 稳定版更新')
     release = {
@@ -165,18 +156,16 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
         'dockerImageTags': [],
         'releaseNotesMarkdown': notes,
         'status': 'published',
-        'publishedAt': published_at,
-        'updatedAt': published_at,
         'highlights': highlights,
     }
     saved = _api_request(
         base_url,
-        '/api/admin/releases',
-        'PUT',
-        token,
-        json.dumps([*existing, release], ensure_ascii=False).encode('utf-8'),
+        '/api/publisher/releases',
+        'POST',
+        authorization_code,
+        json.dumps(release, ensure_ascii=False).encode('utf-8'),
     )
-    if not isinstance(saved, list) or not any(isinstance(item, dict) and item.get('version') == version for item in saved):
+    if not isinstance(saved, dict) or saved.get('version') != version:
         raise RuntimeError('官网未确认保存新版本')
     return {'version': version, 'url': f'{DEFAULT_API_BASE_URL}/updates', 'checksum': digest}
 
@@ -184,7 +173,16 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
 def main() -> int:
     args = parse_args()
     try:
-        result = publish_release(args.package, args.release_notes, args.version, args.build, args.api_base_url, args.summary, args.channel, args.platform)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', getpass.GetPassWarning)
+            authorization_code = getpass.getpass('请输入官网后台生成的发布授权码（输入不显示）: ').strip()
+        result = publish_release(args.package, args.release_notes, args.version, args.build, args.api_base_url, args.summary, args.channel, args.platform, authorization_code=authorization_code)
+    except (getpass.GetPassWarning, EOFError):
+        print('官网版本发布失败：当前终端无法安全读取授权码，请在支持隐藏输入的本地终端运行。', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print('\n已取消官网版本发布。', file=sys.stderr)
+        return 1
     except (OSError, RuntimeError, ValueError) as error:
         print(f'官网版本发布失败：{error}', file=sys.stderr)
         return 1

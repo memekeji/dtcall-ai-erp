@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import type { AdminUser, BackupInfo, ContentItem, DashboardStats, FAQ, Lead, NavigationItem, OperationLog, Page, PageBlock, Product, PublicResources, Release, Resource, Role, SEO, SEOAudit, SiteConfig } from './api'
+import type { AdminUser, BackupInfo, ContentItem, DashboardStats, FAQ, Lead, NavigationItem, OperationLog, Page, PageBlock, Product, PublicResources, Release, ReleaseAuthorization, ReleaseAuthorizationIssue, Resource, Role, SEO, SEOAudit, SiteConfig } from './api'
 import { api } from './api'
 
 type AdminTab = 'dashboard' | 'site' | 'navigation' | 'pages' | 'products' | 'solutions' | 'cases' | 'news' | 'resources' | 'releases' | 'leads' | 'seo' | 'users' | 'logs' | 'backups'
@@ -398,7 +398,9 @@ function FAQEditor({ item, setItem }: { item: FAQ; setItem: (item: FAQ) => void 
 }
 
 function ReleasePanel({ items, update }: { items: Release[]; update: (items: Release[]) => void }) {
-  return <PanelIntro title="DT 企业管理系统版本发布" text="上传的发布包由 https://www.dtcall.cn 托管。保存为已发布后，DT 客户端会从固定更新接口获取版本、下载地址和校验信息。"><EditableList items={items} update={update} emptyText="暂无版本发布，点击新增创建客户部署升级包信息。" create={() => ({ id: Date.now(), version: '1.0.0', title: '新版本发布', summary: '', packageUrl: '', checksum: '', checksumType: 'sha256', manifestUrl: '', target: 'Ubuntu 22.04 x86_64 / Docker Compose', channel: 'stable', platform: 'linux-docker-x64', build: '', packageSize: 0, minSupportedVersion: '1.0.0', forceUpdate: false, dockerImageTags: [], releaseNotesMarkdown: '', status: 'draft', publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), highlights: [] })} render={(item, index, setItem) => <>
+  return <PanelIntro title="DT 企业管理系统版本发布" text="上传的发布包由 https://www.dtcall.cn 托管。保存为已发布后，DT 客户端会从固定更新接口获取版本、下载地址和校验信息。"><>
+    <ReleaseAuthorizationManager />
+    <EditableList items={items} update={update} emptyText="暂无版本发布，点击新增创建客户部署升级包信息。" create={() => ({ id: Date.now(), version: '1.0.0', title: '新版本发布', summary: '', packageUrl: '', checksum: '', checksumType: 'sha256', manifestUrl: '', target: 'Ubuntu 22.04 x86_64 / Docker Compose', channel: 'stable', platform: 'linux-docker-x64', build: '', packageSize: 0, minSupportedVersion: '1.0.0', forceUpdate: false, dockerImageTags: [], releaseNotesMarkdown: '', status: 'draft', publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), highlights: [] })} render={(item, index, setItem) => <>
     {field('版本号', item.version, (version) => setItem({ ...item, version }))}
     {field('标题', item.title, (title) => setItem({ ...item, title }))}
     {field('发布渠道', item.channel || 'stable', (channel) => setItem({ ...item, channel }))}
@@ -419,7 +421,109 @@ function ReleasePanel({ items, update }: { items: Release[]; update: (items: Rel
     {field('版本亮点，逗号分隔', (item.highlights || []).join(','), (highlights) => setItem({ ...item, highlights: split(highlights) }))}
     {textareaField('版本说明', item.summary, (summary) => setItem({ ...item, summary }))}
     {textareaField('详细发布说明（Markdown）', item.releaseNotesMarkdown || '', (releaseNotesMarkdown) => setItem({ ...item, releaseNotesMarkdown }))}
-  </>} /></PanelIntro>
+  </>} />
+  </></PanelIntro>
+}
+
+function ReleaseAuthorizationManager() {
+  const [items, setItems] = useState<ReleaseAuthorization[]>([])
+  const [validity, setValidity] = useState('24h')
+  const [issued, setIssued] = useState<ReleaseAuthorizationIssue | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  async function load() {
+    setBusy(true)
+    setError('')
+    try {
+      setItems(await api.admin.releaseAuthorizations())
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '授权码列表加载失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => { void load() }, [])
+
+  async function generate() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    setIssued(null)
+    try {
+      const authorization = await api.admin.createReleaseAuthorization(validity)
+      const { code, ...metadata } = authorization
+      setItems((current) => [metadata, ...current])
+      setIssued({ ...metadata, code })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '授权码生成失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function revoke(id: string) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await api.admin.revokeReleaseAuthorization(id)
+      const revokedAt = new Date().toISOString()
+      setItems((current) => current.map((item) => item.id === id ? { ...item, revokedAt } : item))
+      if (issued?.id === id) setIssued(null)
+      setNotice('授权码已撤销')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '撤销授权码失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyIssuedCode() {
+    if (!issued) return
+    try {
+      await navigator.clipboard.writeText(issued.code)
+      setNotice('授权码已复制')
+    } catch {
+      setError('无法访问剪贴板，请手动复制授权码。')
+    }
+  }
+
+  return <section className="admin-card wide release-authorization-manager" aria-labelledby="release-authorization-heading">
+    <header className="release-authorization-heading">
+      <div><h3 id="release-authorization-heading">外部发布授权</h3><p>为本地发布脚本生成限时授权码。此码只允许上传更新包和追加版本记录。</p></div>
+      <div className="release-authorization-controls">
+        <label>授权码有效期<select aria-label="授权码有效期" value={validity} onChange={(event) => setValidity(event.target.value)}><option value="1h">1 小时</option><option value="24h">24 小时</option><option value="7d">7 天</option></select></label>
+        <button className="primary-action" type="button" onClick={() => void generate()} disabled={busy}>{busy ? '请稍候' : '生成授权码'}</button>
+      </div>
+    </header>
+    {issued ? <div className="release-authorization-issued" aria-live="polite">
+      <label>官网发布授权码<input aria-label="官网发布授权码" value={issued.code} readOnly /></label>
+      <button className="secondary-action" type="button" onClick={() => void copyIssuedCode()}>复制授权码</button>
+      <p>授权码只显示一次，请立即复制并妥善保存。有效至 {formatAuthorizationDate(issued.expiresAt)}；关闭此页后无法再次查看。</p>
+    </div> : null}
+    {error ? <p className="release-authorization-error" role="alert">{error}</p> : null}
+    {notice ? <p className="release-authorization-notice" role="status">{notice}</p> : null}
+    <div className="release-authorization-list" aria-live="polite">
+      <h4>已签发授权码</h4>
+      {items.length ? <ul>{items.map((item) => {
+        const expired = Date.parse(item.expiresAt) <= Date.now()
+        const inactive = Boolean(item.revokedAt) || expired
+        return <li key={item.id}>
+          <div><strong>{item.createdBy}</strong><span>签发于 {formatAuthorizationDate(item.createdAt)} · 有效至 {formatAuthorizationDate(item.expiresAt)}</span><span className={inactive ? 'release-authorization-status inactive' : 'release-authorization-status'}>{item.revokedAt ? '已撤销' : expired ? '已过期' : '有效'}</span></div>
+          {!inactive ? <button className="ghost-action" type="button" onClick={() => void revoke(item.id)} disabled={busy}>撤销授权码</button> : null}
+        </li>
+      })}</ul> : <p>{busy ? '正在加载授权码...' : '暂无授权码'}</p>}
+      {error && !items.length ? <button className="secondary-action" type="button" onClick={() => void load()} disabled={busy}>重试</button> : null}
+    </div>
+  </section>
+}
+
+function formatAuthorizationDate(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
 function ReleasePackageUploader({ release, update }: { release: Release; update: (release: Release) => void }) {

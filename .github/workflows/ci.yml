@@ -118,7 +118,7 @@ jobs:
         python manage.py test apps.crm.tests.test_models -v 2
         python manage.py test apps.customer.tests_crm_leads apps.customer.tests_crm_opportunities apps.customer.tests_crm_automation -v 2
 
-  publish-official-update:
+  build-official-update:
     needs: [test-and-audit, crm-postgresql-model-tests]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -136,13 +136,6 @@ jobs:
         python-version: '3.11'
         cache: pip
         cache-dependency-path: requirements.txt
-    - name: Check official site credentials
-      env:
-        DTCALL_SITE_ADMIN_USERNAME: ${{ secrets.DTCALL_SITE_ADMIN_USERNAME }}
-        DTCALL_SITE_ADMIN_PASSWORD: ${{ secrets.DTCALL_SITE_ADMIN_PASSWORD }}
-      run: |
-        test -n "$DTCALL_SITE_ADMIN_USERNAME" || { echo "Missing Actions secret: DTCALL_SITE_ADMIN_USERNAME" >&2; exit 1; }
-        test -n "$DTCALL_SITE_ADMIN_PASSWORD" || { echo "Missing Actions secret: DTCALL_SITE_ADMIN_PASSWORD" >&2; exit 1; }
     - name: Install DTCall release dependencies
       run: |
         python -m pip install --upgrade pip
@@ -213,18 +206,6 @@ jobs:
                 if digest.hexdigest() != expected:
                     raise SystemExit(f'Release package checksum mismatch: {name}')
         PY
-    - name: Publish package and changelog to the official site
-      env:
-        DTCALL_SITE_ADMIN_USERNAME: ${{ secrets.DTCALL_SITE_ADMIN_USERNAME }}
-        DTCALL_SITE_ADMIN_PASSWORD: ${{ secrets.DTCALL_SITE_ADMIN_PASSWORD }}
-      run: |
-        python scripts/publish_official_release.py \
-          --package "dist/releases/dtcall-release-${VERSION}-linux-x86_64.zip" \
-          --release-notes release-notes.md \
-          --version "$VERSION" \
-          --build "$BUILD" \
-          --summary "$RELEASE_SUMMARY"
-
   deploy-with-ai-sidecar:
     needs: [test-and-audit, crm-postgresql-model-tests]
     runs-on: ubuntu-latest

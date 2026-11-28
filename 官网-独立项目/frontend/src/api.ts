@@ -172,6 +172,18 @@ export type ReleasePackageUpload = {
   manifestUrl: string
 }
 
+export type ReleaseAuthorization = {
+  id: string
+  createdAt: string
+  expiresAt: string
+  createdBy: string
+  revokedAt?: string
+}
+
+export type ReleaseAuthorizationIssue = ReleaseAuthorization & {
+  code: string
+}
+
 export type FAQ = {
   id?: number
   question: string
@@ -964,6 +976,9 @@ export const api = {
       requestData<{ resources: BackendResource[]; faqs: FAQ[] }>('/api/admin/resources', { method: 'PUT', body: JSON.stringify({ resources: items.resources.map(toResource), faqs: items.faqs }) }).then((data) => ({ resources: (data.resources || []).map(fromResource), faqs: data.faqs || [] })),
     releases: () => requestData<BackendRelease[]>('/api/admin/releases').then((items) => (items || []).map(fromRelease)),
     saveReleases: (items: Release[]) => requestData<BackendRelease[]>('/api/admin/releases', { method: 'PUT', body: JSON.stringify(items.map(toRelease)) }).then((saved) => (saved || []).map(fromRelease)),
+    releaseAuthorizations: () => requestData<ReleaseAuthorization[]>('/api/admin/release-authorizations'),
+    createReleaseAuthorization: (validity: string) => requestData<ReleaseAuthorizationIssue>('/api/admin/release-authorizations', { method: 'POST', body: JSON.stringify({ validity }) }),
+    revokeReleaseAuthorization: (id: string) => requestData<null>(`/api/admin/release-authorizations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     uploadReleasePackage: async (file: File, version: string, channel: string, platform: string): Promise<ReleasePackageUpload> => {
       const form = new FormData()
       form.set('package', file)
