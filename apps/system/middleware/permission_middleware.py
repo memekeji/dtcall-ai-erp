@@ -69,6 +69,9 @@ class PermissionMiddleware:
         return HttpResponseRedirect(login_url)
 
     def _should_skip_permission_check(self, path):
+        if path in ('/', '/logout/'):
+            return True
+
         skip_urls = [
             '/user/login/', '/user/logout/', '/user/login-submit/',
             '/static/', '/media/', '/favicon.ico', '/captcha/',

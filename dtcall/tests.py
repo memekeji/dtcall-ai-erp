@@ -816,6 +816,48 @@ class ProjectSmokeTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/user/login/')
 
+    def test_root_redirects_to_login_for_authenticated_user_without_permissions(self):
+        user = get_user_model().objects.create_user(
+            username='project_smoke_no_permission',
+            password='test-pass-123',
+        )
+        self.client.force_login(user)
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], '/user/login/')
+
+    def test_logout_is_available_to_authenticated_user_without_permissions(self):
+        user = get_user_model().objects.create_user(
+            username='project_smoke_logout_no_permission',
+            password='test-pass-123',
+        )
+        for path in ('/logout/', '/user/logout/'):
+            with self.subTest(path=path):
+                self.client.force_login(user)
+                session = self.client.session
+                session['admin_id'] = user.id
+                session.save()
+
+                response = self.client.get(path)
+
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response['Location'], '/user/login/')
+                self.assertNotIn('_auth_user_id', self.client.session)
+                self.assertNotIn('admin_id', self.client.session)
+
+    def test_business_page_still_requires_permissions(self):
+        user = get_user_model().objects.create_user(
+            username='project_smoke_denied',
+            password='test-pass-123',
+        )
+        self.client.force_login(user)
+
+        response = self.client.get('/user/employee/')
+
+        self.assertEqual(response.status_code, 403)
+
     def test_login_page_is_accessible(self):
         response = self.client.get(reverse('user:login'))
 
