@@ -1,9 +1,15 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react'
 import type { AdminUser, BackupInfo, ContentItem, DashboardStats, FAQ, Lead, NavigationItem, OperationLog, Page, PageBlock, Product, PublicResources, Release, ReleaseAuthorization, ReleaseAuthorizationIssue, Resource, Role, SEO, SEOAudit, SiteConfig } from './api'
 import { api } from './api'
 
 type AdminTab = 'dashboard' | 'site' | 'navigation' | 'pages' | 'products' | 'solutions' | 'cases' | 'news' | 'resources' | 'releases' | 'leads' | 'seo' | 'users' | 'logs' | 'backups'
 type AdminNavGroup = '总览' | '内容管理' | '获客增长' | '系统设置'
+
+const permissionOptions = [
+  ['dashboard', '经营总览'], ['site', '站点配置'], ['content', '内容管理'],
+  ['releases', '版本发布'], ['leads', '咨询申请'], ['seo', 'SEO 体检'],
+  ['users', '用户与角色'], ['logs', '操作日志'], ['backups', '数据备份']
+] as const
 
 type AdminData = {
   dashboard: DashboardStats | null
@@ -143,7 +149,7 @@ export function AdminApp() {
         await api.admin.updateRoles(data.roles)
       }
       await loadAll()
-      setNotice(tab === 'releases' ? '保存成功，DT 企业管理系统版本发布已更新' : '保存成功，后台配置已发布到官网')
+      setNotice(tab === 'releases' ? '版本记录已保存' : tab === 'leads' ? '咨询跟进记录已保存' : tab === 'users' ? '后台用户与角色已保存' : '后台配置已保存并发布')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '保存失败')
     } finally {
@@ -216,11 +222,16 @@ export function AdminApp() {
           <span className="admin-brand-mark">DT</span>
           <div><strong>官网运营</strong><span>Official Site Console</span></div>
         </div>
-        <nav>
+        <label className="admin-mobile-navigation">后台页面
+          <select aria-label="切换后台页面" value={tab} onChange={(event) => setTab(event.target.value as AdminTab)}>
+            {navGroups.map((group) => <optgroup key={group} label={group}>{tabs.filter((item) => item.group === group).map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</optgroup>)}
+          </select>
+        </label>
+        <nav aria-label="后台导航">
           {navGroups.map((group) => <div className="admin-nav-group" key={group}>
             <span className="admin-nav-group-title">{group}</span>
             {tabs.filter((item) => item.group === group).map((item) => (
-              <button className={tab === item.key ? 'active' : ''} key={item.key} onClick={() => setTab(item.key)}><span>{item.label}</span></button>
+              <button className={tab === item.key ? 'active' : ''} aria-current={tab === item.key ? 'page' : undefined} key={item.key} onClick={() => setTab(item.key)}><span>{item.label}</span></button>
             ))}
           </div>)}
         </nav>
@@ -228,17 +239,16 @@ export function AdminApp() {
       <section className="admin-workspace">
         <header className="admin-topbar">
           <div>
-            <span className="eyebrow">{currentTab?.group} / {currentTab?.label}</span>
             <h1>{tab === 'dashboard' ? '官网经营总览' : currentTab?.label}</h1>
             <p>{currentTab?.desc}</p>
           </div>
           <div className="admin-actions">
             <button className="secondary-action" onClick={() => void loadAll(true)} disabled={loading}>刷新</button>
-            {isSaveable(tab) ? <button className="primary-action" onClick={saveCurrent} disabled={loading}>保存并发布</button> : null}
+            {isSaveable(tab) ? <button className="primary-action" onClick={saveCurrent} disabled={loading}>{tab === 'leads' ? '保存跟进记录' : tab === 'users' ? '保存用户与权限' : tab === 'site' ? '保存站点配置' : tab === 'releases' ? '保存版本记录' : '保存并发布'}</button> : null}
             <button className="ghost-action" onClick={logout}>退出</button>
           </div>
         </header>
-        {notice ? <div className="admin-notice">{notice}</div> : null}
+        {notice ? <div className="admin-notice" role="status">{notice}</div> : null}
         {renderPanel(tab, data, setData, createBackup, setTab, runSEOAudit, seoAuditing)}
       </section>
     </main>
@@ -314,7 +324,7 @@ function SitePanel({ site, update }: { site: SiteConfig; update: (site: SiteConf
 }
 
 function NavigationPanel({ items, update }: { items: NavigationItem[]; update: (items: NavigationItem[]) => void }) {
-  return <EditableList items={items} update={update} emptyText="暂无导航，点击新增创建顶部或页脚导航。" create={() => ({ id: Date.now(), label: '新导航', path: '/', order: items.length + 1, visible: true, position: 'header', target: '_self' })} render={(item, index, setItem) => <>
+  return <EditableList label="导航" items={items} update={update} emptyText="暂无导航，点击新增创建顶部或页脚导航。" create={() => ({ id: Date.now(), label: '新导航', path: '/', order: items.length + 1, visible: true, position: 'header', target: '_self' })} render={(item, index, setItem) => <>
     {field('名称', item.label, (label) => setItem({ ...item, label }))}
     {field('路径', item.path, (path) => setItem({ ...item, path }))}
     {selectField('位置', item.position || 'header', ['header', 'footer'], (position) => setItem({ ...item, position }))}
@@ -325,7 +335,7 @@ function NavigationPanel({ items, update }: { items: NavigationItem[]; update: (
 }
 
 function PagePanel({ items, update }: { items: Page[]; update: (items: Page[]) => void }) {
-  return <EditableList items={items} update={update} emptyText="暂无页面，点击新增创建独立页面。" create={() => ({ id: Date.now(), slug: 'new-page', title: '新页面', summary: '', path: '/new-page', seo: emptySEO(), blocks: [newPageBlock()], status: 'draft', updatedAt: new Date().toISOString() })} render={(item, index, setItem) => <>
+  return <EditableList label="页面" items={items} update={update} emptyText="暂无页面，点击新增创建独立页面。" create={() => ({ id: Date.now(), slug: 'new-page', title: '新页面', summary: '', path: '/new-page', seo: emptySEO(), blocks: [newPageBlock()], status: 'draft', updatedAt: new Date().toISOString() })} render={(item, index, setItem) => <>
     {field('页面标题', item.title, (title) => setItem({ ...item, title }))}
     {field('页面标识', item.slug, (slug) => setItem({ ...item, slug }))}
     {field('独立页面路径', item.path, (path) => setItem({ ...item, path }))}
@@ -337,7 +347,7 @@ function PagePanel({ items, update }: { items: Page[]; update: (items: Page[]) =
 }
 
 function ProductPanel({ items, update }: { items: Product[]; update: (items: Product[]) => void }) {
-  return <EditableList items={items} update={update} emptyText="暂无产品能力，点击新增创建首页产品卡片。" create={() => ({ id: Date.now(), slug: 'new-product', title: '新产品', summary: '', icon: '✦', tags: [], highlights: [], metrics: [], detail: '', seo: emptySEO(), status: 'draft', order: items.length + 1, updatedAt: new Date().toISOString() })} render={(item, index, setItem) => <>
+  return <EditableList label="产品" items={items} update={update} emptyText="暂无产品能力，点击新增创建首页产品卡片。" create={() => ({ id: Date.now(), slug: 'new-product', title: '新产品', summary: '', icon: '✦', tags: [], highlights: [], metrics: [], detail: '', seo: emptySEO(), status: 'draft', order: items.length + 1, updatedAt: new Date().toISOString() })} render={(item, index, setItem) => <>
     {field('标题', item.title, (title) => setItem({ ...item, title }))}
     {field('标识', item.slug, (slug) => setItem({ ...item, slug }))}
     {field('图标', item.icon, (icon) => setItem({ ...item, icon }))}
@@ -352,7 +362,7 @@ function ProductPanel({ items, update }: { items: Product[]; update: (items: Pro
 }
 
 function ContentPanel({ title, type, items, update }: { title: string; type: string; items: ContentItem[]; update: (items: ContentItem[]) => void }) {
-  return <EditableList items={items} update={update} emptyText={`暂无${title}，点击新增创建内容。`} create={() => ({ id: Date.now(), slug: 'new-content', title: `新${title}`, summary: '', category: title, cover: '', tags: [], body: '', type, recommended: true, seo: emptySEO(), status: 'draft', order: items.length + 1, publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString() })} render={(item, index, setItem) => <>
+  return <EditableList label={title} items={items} update={update} emptyText={`暂无${title}，点击新增创建内容。`} create={() => ({ id: Date.now(), slug: 'new-content', title: `新${title}`, summary: '', category: title, cover: '', tags: [], body: '', type, recommended: true, seo: emptySEO(), status: 'draft', order: items.length + 1, publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString() })} render={(item, index, setItem) => <>
     {field('标题', item.title, (value) => setItem({ ...item, title: value }))}
     {field('标识', item.slug, (value) => setItem({ ...item, slug: value }))}
     {field('分类', item.category, (value) => setItem({ ...item, category: value }))}
@@ -369,7 +379,7 @@ function ContentPanel({ title, type, items, update }: { title: string; type: str
 }
 
 function ResourcesPanel({ data, update }: { data: PublicResources; update: (data: PublicResources) => void }) {
-  return <div className="admin-stack"><PanelIntro title="资源下载" text="资料、手册、白皮书等资源会在资源中心展示，可设置是否需要线索登记。"><EditableList items={data.resources} update={(resources) => update({ ...data, resources })} emptyText="暂无资源，点击新增创建资料。" create={() => ({ id: Date.now(), title: '新资源', category: '资料', summary: '', link: '#', order: data.resources.length + 1, status: 'published', slug: 'new-resource', needLead: false, tags: [], publishedAt: new Date().toISOString(), seo: emptySEO() })} render={(item, index, setItem) => <ResourceEditor item={item} setItem={setItem} />} /></PanelIntro><PanelIntro title="FAQ" text="维护官网常见问题，帮助客户自助了解产品、部署与版本更新。"><EditableList items={data.faqs} update={(faqs) => update({ ...data, faqs })} emptyText="暂无 FAQ，点击新增创建问题。" create={() => ({ id: Date.now(), question: '新问题', answer: '答案', category: '产品', sort: data.faqs.length + 1, status: 'published' })} render={(item, index, setItem) => <FAQEditor item={item} setItem={setItem} />} /></PanelIntro></div>
+  return <div className="admin-stack"><PanelIntro title="资源下载" text="资料、手册、白皮书等资源会在资源中心展示，可设置是否需要线索登记。"><EditableList label="资料" items={data.resources} update={(resources) => update({ ...data, resources })} emptyText="暂无资源，点击新增创建资料。" create={() => ({ id: Date.now(), title: '新资源', category: '资料', summary: '', link: '#', order: data.resources.length + 1, status: 'published', slug: 'new-resource', needLead: false, tags: [], publishedAt: new Date().toISOString(), seo: emptySEO() })} render={(item, index, setItem) => <ResourceEditor item={item} setItem={setItem} />} /></PanelIntro><PanelIntro title="FAQ" text="维护官网常见问题，帮助客户自助了解产品、部署与版本更新。"><EditableList label="常见问题" items={data.faqs} update={(faqs) => update({ ...data, faqs })} emptyText="暂无 FAQ，点击新增创建问题。" create={() => ({ id: Date.now(), question: '新问题', answer: '答案', category: '产品', sort: data.faqs.length + 1, status: 'published' })} render={(item, index, setItem) => <FAQEditor item={item} setItem={setItem} />} /></PanelIntro></div>
 }
 
 function ResourceEditor({ item, setItem }: { item: Resource; setItem: (item: Resource) => void }) {
@@ -398,17 +408,28 @@ function FAQEditor({ item, setItem }: { item: FAQ; setItem: (item: FAQ) => void 
 }
 
 function ReleasePanel({ items, update }: { items: Release[]; update: (items: Release[]) => void }) {
-  return <PanelIntro title="DT 企业管理系统版本发布" text="上传的发布包由 https://www.dtcall.cn 托管。保存为已发布后，DT 客户端会从固定更新接口获取版本、下载地址和校验信息。"><>
-    <ReleaseAuthorizationManager />
-    <EditableList items={items} update={update} emptyText="暂无版本发布，点击新增创建客户部署升级包信息。" create={() => ({ id: Date.now(), version: '1.0.0', title: '新版本发布', summary: '', packageUrl: '', checksum: '', checksumType: 'sha256', manifestUrl: '', target: 'Ubuntu 22.04 x86_64 / Docker Compose', channel: 'stable', platform: 'linux-docker-x64', build: '', packageSize: 0, minSupportedVersion: '1.0.0', forceUpdate: false, dockerImageTags: [], releaseNotesMarkdown: '', status: 'draft', publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), highlights: [] })} render={(item, index, setItem) => <>
+  const [view, setView] = useState<'versions' | 'authorization'>('versions')
+  return <div className="admin-stack">
+    <nav className="admin-subnav" aria-label="版本发布功能">
+      <button type="button" aria-current={view === 'versions' ? 'page' : undefined} onClick={() => setView('versions')}>版本记录 <span>{items.length}</span></button>
+      <button type="button" aria-current={view === 'authorization' ? 'page' : undefined} onClick={() => setView('authorization')}>外部发布授权</button>
+    </nav>
+    {view === 'authorization' ? <ReleaseAuthorizationManager /> :
+    <EditableList label="版本" statuses={['draft', 'published', 'hidden']} columns={[
+      { label: '渠道', value: (item) => optionLabel('发布渠道', item.channel || 'stable') },
+      { label: '构建号', value: (item) => item.build || '—' },
+      { label: '更新包', value: (item) => item.packageUrl ? item.packageName || '已关联' : '未关联' },
+      { label: '发布时间', value: (item) => item.status === 'published' ? formatAuthorizationDate(item.publishedAt) : '—' }
+    ]} items={items} update={update} emptyText="暂无版本发布，点击新增创建客户部署升级包信息。" create={() => ({ id: Date.now(), version: '1.0.0', title: '新版本发布', summary: '', packageUrl: '', checksum: '', checksumType: 'sha256', manifestUrl: '', target: 'Ubuntu 22.04 x86_64 / Docker Compose', channel: 'stable', platform: 'linux-docker-x64', build: '', packageSize: 0, minSupportedVersion: '1.0.0', forceUpdate: false, dockerImageTags: [], releaseNotesMarkdown: '', status: 'draft', publishedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), highlights: [] })} render={(item, index, setItem) => <>
     {field('版本号', item.version, (version) => setItem({ ...item, version }))}
     {field('标题', item.title, (title) => setItem({ ...item, title }))}
-    {field('发布渠道', item.channel || 'stable', (channel) => setItem({ ...item, channel }))}
+    {selectField('发布渠道', item.channel || 'stable', ['stable', 'beta', 'preview'], (channel) => setItem({ ...item, channel }))}
     {readonlyField('平台标识', 'linux-docker-x64')}
     {field('构建号', item.build || '', (build) => setItem({ ...item, build }))}
     {field('目标环境', item.target, (target) => setItem({ ...item, target }))}
     {selectField('状态', item.status, ['published', 'draft', 'hidden'], (status) => setItem({ ...item, status }))}
     <ReleasePackageUploader release={item} update={setItem} />
+    <details className="admin-editor-section full"><summary>校验与兼容性</summary><div className="admin-form-grid">
     {readonlyField('更新包地址', item.packageUrl, '上传更新包后自动生成')}
     {readonlyField('校验码', item.checksum, '上传更新包后自动生成')}
     {readonlyField('校验算法', item.checksumType || 'sha256')}
@@ -417,12 +438,13 @@ function ReleasePanel({ items, update }: { items: Release[]; update: (items: Rel
     {field('最低可升级版本', item.minSupportedVersion || '', (minSupportedVersion) => setItem({ ...item, minSupportedVersion }))}
     {switchField('是否强制更新', Boolean(item.forceUpdate), (forceUpdate) => setItem({ ...item, forceUpdate }))}
     {field('Docker 镜像标签，逗号分隔', (item.dockerImageTags || []).join(','), (dockerImageTags) => setItem({ ...item, dockerImageTags: split(dockerImageTags) }))}
+    </div></details>
     {field('发布时间', item.publishedAt, (publishedAt) => setItem({ ...item, publishedAt }))}
     {field('版本亮点，逗号分隔', (item.highlights || []).join(','), (highlights) => setItem({ ...item, highlights: split(highlights) }))}
     {textareaField('版本说明', item.summary, (summary) => setItem({ ...item, summary }))}
     {textareaField('详细发布说明（Markdown）', item.releaseNotesMarkdown || '', (releaseNotesMarkdown) => setItem({ ...item, releaseNotesMarkdown }))}
-  </>} />
-  </></PanelIntro>
+  </>} />}
+  </div>
 }
 
 function ReleaseAuthorizationManager() {
@@ -508,14 +530,22 @@ function ReleaseAuthorizationManager() {
     {notice ? <p className="release-authorization-notice" role="status">{notice}</p> : null}
     <div className="release-authorization-list" aria-live="polite">
       <h4>已签发授权码</h4>
-      {items.length ? <ul>{items.map((item) => {
-        const expired = Date.parse(item.expiresAt) <= Date.now()
-        const inactive = Boolean(item.revokedAt) || expired
-        return <li key={item.id}>
-          <div><strong>{item.createdBy}</strong><span>签发于 {formatAuthorizationDate(item.createdAt)} · 有效至 {formatAuthorizationDate(item.expiresAt)}</span><span className={inactive ? 'release-authorization-status inactive' : 'release-authorization-status'}>{item.revokedAt ? '已撤销' : expired ? '已过期' : '有效'}</span></div>
-          {!inactive ? <button className="ghost-action" type="button" onClick={() => void revoke(item.id)} disabled={busy}>撤销授权码</button> : null}
-        </li>
-      })}</ul> : <p>{busy ? '正在加载授权码...' : '暂无授权码'}</p>}
+      {items.length ? <div className="admin-table-scroll" role="region" aria-label="授权记录表格" tabIndex={0}>
+        <table className="admin-table" aria-label="已签发授权码">
+          <thead><tr><th scope="col">签发人</th><th scope="col">签发时间</th><th scope="col">到期时间</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <tbody>{items.map((item) => {
+            const expired = Date.parse(item.expiresAt) <= Date.now()
+            const inactive = Boolean(item.revokedAt) || expired
+            return <tr key={item.id}>
+              <th scope="row">{item.createdBy}</th>
+              <td>{formatAuthorizationDate(item.createdAt)}</td>
+              <td>{formatAuthorizationDate(item.expiresAt)}</td>
+              <td><StatusBadge value={item.revokedAt ? 'revoked' : expired ? 'expired' : 'valid'} /></td>
+              <td>{inactive ? '—' : <button className="admin-row-action" type="button" onClick={() => void revoke(item.id)} disabled={busy}>撤销授权码</button>}</td>
+            </tr>
+          })}</tbody>
+        </table>
+      </div> : <p>{busy ? '正在加载授权码…' : '暂无授权码'}</p>}
       {error && !items.length ? <button className="secondary-action" type="button" onClick={() => void load()} disabled={busy}>重试</button> : null}
     </div>
   </section>
@@ -551,25 +581,63 @@ function ReleasePackageUploader({ release, update }: { release: Release; update:
     }
   }
 
-  return <section className="release-package-uploader full"><div><span>PACKAGE DELIVERY</span><h3>更新包管理</h3><p>上传 Linux Docker ZIP 包后由 www.dtcall.cn 自动生成下载地址、SHA-256 与更新检测地址。保存并发布后，已部署 DT 客户端才能检测、下载并校验更新包。</p></div><div className="release-package-actions"><label>选择更新包<input type="file" accept=".zip,application/zip" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label><button className="secondary-action" type="button" onClick={() => void upload()} disabled={!file || uploading}>{uploading ? '正在上传' : '上传并关联'}</button></div>{release.packageName ? <div className="release-package-current"><strong>{release.packageName}</strong><span>{release.packageSize ? `${Math.ceil(release.packageSize / 1024)} KB` : '等待保存'} · SHA-256</span></div> : null}{notice ? <p className="release-package-notice" role="status">{notice}</p> : null}</section>
+  return <section className="release-package-uploader full"><div><h3>更新包</h3><p>上传 Linux Docker ZIP 包后由 www.dtcall.cn 自动生成下载地址、SHA-256 与更新检测地址。保存并发布后，已部署 DT 客户端才能检测、下载并校验更新包。</p></div><div className="release-package-actions"><label>选择更新包<input type="file" accept=".zip,application/zip" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label><button className="secondary-action" type="button" onClick={() => void upload()} disabled={!file || uploading}>{uploading ? '正在上传' : '上传并关联'}</button></div>{release.packageName ? <div className="release-package-current"><strong>{release.packageName}</strong><span>{release.packageSize ? `${Math.ceil(release.packageSize / 1024)} KB` : '等待保存'} · SHA-256</span></div> : null}{notice ? <p className="release-package-notice" role="status">{notice}</p> : null}</section>
 }
 
 function LeadPanel({ items, update }: { items: Lead[]; update: (items: Lead[]) => void }) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('all')
+  const [editor, setEditor] = useState<{ index: number; draft: Lead } | null>(null)
   const statuses = ['new', 'contacted', 'qualified', 'closed', 'invalid']
-  const visibleItems = items.filter((item) => {
+  const visibleItems = items.map((item, index) => ({ item, index })).filter(({ item }) => {
     const searchable = [item.name, item.company, item.phone, item.email, item.demandType, item.sourcePath].filter(Boolean).join(' ').toLowerCase()
-    return (!query || searchable.includes(query.trim().toLowerCase())) && (status === 'all' || item.status === status)
+    return searchable.includes(query.trim().toLowerCase()) && (status === 'all' || (item.status || 'new') === status)
   })
   const openCount = items.filter((item) => !['closed', 'invalid', 'lost'].includes(item.status || 'new')).length
   const websiteCount = items.filter((item) => Boolean(item.sourcePath?.startsWith('/'))).length
-  const updateLead = (index: number, next: Lead) => update(items.map((item, itemIndex) => itemIndex === index ? next : item))
 
-  return <div className="lead-inbox"><section className="lead-inbox-overview"><div><span>WEBSITE INQUIRIES</span><h2>官网咨询申请</h2><p>集中处理用户从申请试用、预约演示和联系我们表单提交的咨询，不作为手工 CRM 录入入口。</p></div><div className="lead-inbox-stats"><span><strong>{openCount}</strong>待处理申请</span><span><strong>{websiteCount}</strong>官网表单来源</span></div></section><section className="lead-inbox-toolbar"><div className="list-filters"><input type="search" aria-label="搜索咨询申请" value={query} placeholder="搜索联系人、公司或来源页面" onChange={(event) => setQuery(event.target.value)} /><select aria-label="筛选申请状态" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">全部状态</option>{statuses.map((item) => <option value={item} key={item}>{statusLabel(item)}</option>)}</select></div><span>显示 {visibleItems.length} / {items.length} 条官网申请</span></section>{visibleItems.length ? <div className="lead-application-list">{visibleItems.map((item) => {
-    const index = items.indexOf(item)
-    return <article className="lead-application-card" key={item.id || `${item.name}-${index}`}><header><div><span className={`status-chip ${statusClass(item.status || 'new')}`}>{statusLabel(item.status || 'new')}</span><span className="lead-source-label">{item.sourcePath?.startsWith('/') ? '官网表单申请' : '历史手工录入'}</span></div><time>{item.createdAt || '时间未记录'}</time></header><div className="lead-application-main"><div><h3>{item.name || '未命名咨询人'}</h3><p>{item.company || '未填写公司'} · {item.phone || '未填写电话'}{item.email ? ` · ${item.email}` : ''}</p></div><dl><div><dt>来源页面</dt><dd>{item.sourcePath || '未记录来源'}</dd></div><div><dt>申请类型</dt><dd>{item.demandType || '网站咨询'}</dd></div></dl></div><div className="lead-application-fields"><label>跟进状态<select value={item.status || 'new'} onChange={(event) => updateLead(index, { ...item, status: event.target.value })}>{statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label><label>申请需求<textarea value={item.message || ''} onChange={(event) => updateLead(index, { ...item, message: event.target.value })} /></label></div><section className="lead-followups"><div className="lead-followups-head"><div><span>FOLLOW-UP</span><h4>跟进记录</h4></div><button type="button" className="secondary-action" onClick={() => updateLead(index, { ...item, followups: [...(item.followups || []), newLeadFollowup()] })}>新增跟进</button></div>{item.followups?.length ? item.followups.map((followup, followupIndex) => <div className="lead-followup-editor" key={`${followup.createdAt}-${followupIndex}`}><span>{followup.createdAt}</span><input aria-label="跟进内容" value={followup.content} placeholder="记录本次沟通情况" onChange={(event) => updateLead(index, { ...item, followups: (item.followups || []).map((current, currentIndex) => currentIndex === followupIndex ? { ...current, content: event.target.value } : current) })} /><input aria-label="下一步动作" value={followup.nextAction} placeholder="下一步动作" onChange={(event) => updateLead(index, { ...item, followups: (item.followups || []).map((current, currentIndex) => currentIndex === followupIndex ? { ...current, nextAction: event.target.value } : current) })} /></div>) : <p className="lead-followup-empty">尚未记录跟进动作，可在联系客户后补充沟通结果和下一步计划。</p>}</section></article>
-  })}</div> : <EmptyState text="当前没有匹配的官网咨询申请。用户提交试用或咨询表单后，会自动显示在这里。" />}</div>
+  return <div className="lead-inbox">
+    <section className="lead-inbox-overview">
+      <div><h2>官网咨询申请</h2><p>筛选申请并查看联系信息；跟进记录只在打开对应申请后编辑。</p></div>
+      <div className="lead-inbox-stats"><span><strong>{openCount}</strong>待处理</span><span><strong>{websiteCount}</strong>官网来源</span></div>
+    </section>
+    <section className="admin-register" aria-label="咨询申请列表">
+      <div className="admin-list-tools">
+        <div className="list-filters">
+          <input type="search" aria-label="搜索咨询申请" value={query} placeholder="搜索联系人、公司或来源页面" onChange={(event) => setQuery(event.target.value)} />
+          <select aria-label="筛选申请状态" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">全部状态</option>{statuses.map((value) => <option value={value} key={value}>{statusLabel(value)}</option>)}</select>
+        </div>
+      </div>
+      {visibleItems.length ? <div className="admin-table-scroll" role="region" aria-label="咨询申请表格" tabIndex={0}>
+        <table className="admin-table" aria-label="咨询申请">
+          <thead><tr><th scope="col">联系人</th><th scope="col">公司与联系方式</th><th scope="col">申请类型</th><th scope="col">来源页面</th><th scope="col">提交时间</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <tbody>{visibleItems.map(({ item, index }) => <tr key={item.id || index}>
+            <th scope="row">{item.name || '未命名咨询人'}</th>
+            <td>{item.company || '未填写公司'}<br />{item.phone || '未填写电话'}{item.email ? ` · ${item.email}` : ''}</td>
+            <td>{item.demandType || '网站咨询'}</td>
+            <td>{item.sourcePath || '未记录'}</td>
+            <td>{item.createdAt || '未记录'}</td>
+            <td><StatusBadge value={item.status || 'new'} /></td>
+            <td><button type="button" className="admin-row-action" onClick={() => setEditor({ index, draft: item })}>查看 / 跟进</button></td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <EmptyState text="当前没有匹配的官网咨询申请。用户提交试用或咨询表单后，会自动显示在这里。" />}
+      <footer className="admin-list-footer">显示 {visibleItems.length} / {items.length} 条官网申请</footer>
+    </section>
+    {editor && <RecordEditor title={`咨询申请 · ${editor.draft.name || '未命名联系人'}`} onClose={() => setEditor(null)} onApply={() => { updateItem(items, update, editor.index, editor.draft); setEditor(null) }}>
+      <div className="lead-detail-readonly full"><span>公司</span><strong>{editor.draft.company || '未填写'}</strong><span>联系电话</span><strong>{editor.draft.phone || '未填写'}</strong><span>邮箱</span><strong>{editor.draft.email || '未填写'}</strong><span>来源页面</span><strong>{editor.draft.sourcePath || '未记录'}</strong><span>提交时间</span><strong>{editor.draft.createdAt || '未记录'}</strong></div>
+      <label>跟进状态<select value={editor.draft.status || 'new'} onChange={(event) => setEditor((current) => current && { ...current, draft: { ...current.draft, status: event.target.value } })}>{statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label>
+      <label className="full">申请需求<textarea value={editor.draft.message || ''} onChange={(event) => setEditor((current) => current && { ...current, draft: { ...current.draft, message: event.target.value } })} /></label>
+      <section className="lead-followups admin-editor-section full">
+        <div className="lead-followups-head"><h3>跟进记录</h3><button type="button" className="secondary-action" onClick={() => setEditor((current) => current && { ...current, draft: { ...current.draft, followups: [...(current.draft.followups || []), newLeadFollowup()] } })}>新增跟进</button></div>
+        {editor.draft.followups?.length ? editor.draft.followups.map((followup, followupIndex) => <div className="lead-followup-editor" key={`${followup.createdAt}-${followupIndex}`}>
+          <time>{followup.createdAt}</time>
+          <label>沟通记录<input aria-label="跟进内容" value={followup.content} placeholder="记录本次沟通情况" onChange={(event) => setEditor((current) => current && ({ ...current, draft: { ...current.draft, followups: (current.draft.followups || []).map((record, index) => index === followupIndex ? { ...record, content: event.target.value } : record) } }))} /></label>
+          <label>下一步动作<input aria-label="下一步动作" value={followup.nextAction} placeholder="下一步动作" onChange={(event) => setEditor((current) => current && ({ ...current, draft: { ...current.draft, followups: (current.draft.followups || []).map((record, index) => index === followupIndex ? { ...record, nextAction: event.target.value } : record) } }))} /></label>
+        </div>) : <p className="lead-followup-empty">尚未记录跟进动作。</p>}
+      </section>
+    </RecordEditor>}
+  </div>
 }
 
 function SEOPanel({ audit, pages, products, runAudit, auditing }: { audit: SEOAudit | null; pages: Page[]; products: Product[]; runAudit: () => void; auditing: boolean }) {
@@ -578,15 +646,15 @@ function SEOPanel({ audit, pages, products, runAudit, auditing }: { audit: SEOAu
 }
 
 function UsersPanel({ users, roles, updateUsers, updateRoles }: { users: AdminUser[]; roles: Role[]; updateUsers: (items: AdminUser[]) => void; updateRoles: (items: Role[]) => void }) {
-  return <div className="admin-stack"><PanelIntro title="后台用户" text="维护可登录官网管理后台的用户。修改密码时填写新密码，不修改则留空。"><EditableList items={users} update={updateUsers} emptyText="暂无用户，点击新增创建后台账号。" create={() => ({ id: Date.now(), username: 'new-user', password: '', displayName: '新用户', role: roles[0]?.name || '内容运营', status: 'active', createdAt: new Date().toISOString() })} render={(item, index, setItem) => <>
+  return <div className="admin-stack"><PanelIntro title="后台用户" text="维护可登录官网管理后台的用户。修改密码时填写新密码，不修改则留空。"><EditableList label="后台用户" columns={[{ label: '账号', value: (item) => item.username }, { label: '角色', value: (item) => item.role }]} items={users} update={updateUsers} emptyText="暂无用户，点击新增创建后台账号。" create={() => ({ id: Date.now(), username: 'new-user', password: '', displayName: '新用户', role: roles[0]?.name || '内容运营', status: 'active', createdAt: new Date().toISOString() })} render={(item, index, setItem) => <>
     {field('账号', item.username, (username) => setItem({ ...item, username }))}
     {field('显示名', item.displayName, (displayName) => setItem({ ...item, displayName }))}
     {selectField('角色', item.role, roles.map((role) => role.name), (role) => setItem({ ...item, role }))}
     {selectField('状态', item.status, ['active', 'disabled'], (status) => setItem({ ...item, status }))}
-    {field('新密码', item.password || '', (password) => setItem({ ...item, password }))}
-  </>} /></PanelIntro><PanelIntro title="角色权限" text="维护角色名称和权限点，系统管理员建议保留完整权限。"><EditableList items={roles} update={updateRoles} emptyText="暂无角色，点击新增创建角色。" create={() => ({ id: Date.now(), name: '新角色', permissions: [], createdAt: new Date().toISOString() })} render={(item, index, setItem) => <>
+    <label>新密码<input type="password" autoComplete="new-password" value={item.password || ''} onChange={(event) => setItem({ ...item, password: event.target.value })} /></label>
+  </>} /></PanelIntro><PanelIntro title="角色权限" text="维护角色名称和权限点，系统管理员建议保留完整权限。"><EditableList label="角色" columns={[{ label: '权限数量', value: (item) => String(item.permissions?.length ?? 0) }]} items={roles} update={updateRoles} emptyText="暂无角色，点击新增创建角色。" create={() => ({ id: Date.now(), name: '新角色', permissions: [], createdAt: new Date().toISOString() })} render={(item, index, setItem) => <>
     {field('角色名称', item.name, (name) => setItem({ ...item, name }))}
-    {field('权限，逗号分隔', (item.permissions || []).join(','), (permissions) => setItem({ ...item, permissions: split(permissions) }))}
+    <fieldset className="permission-picker full"><legend>后台权限</legend>{permissionOptions.map(([permission, label]) => <label key={permission}><input type="checkbox" checked={(item.permissions ?? []).includes(permission)} onChange={(event) => setItem({ ...item, permissions: event.target.checked ? [...(item.permissions ?? []), permission] : (item.permissions ?? []).filter((value) => value !== permission) })} />{label}</label>)}</fieldset>
   </>} /></PanelIntro></div>
 }
 
@@ -616,34 +684,123 @@ function SEOEditor({ seo, update }: { seo: SEO; update: (seo: SEO) => void }) {
   return <section className="seo-editor full"><h3>SEO 设置</h3>{field('SEO 标题', seo.title, (title) => update({ ...seo, title }))}{field('关键词', seo.keywords, (keywords) => update({ ...seo, keywords }))}{textareaField('描述', seo.description, (description) => update({ ...seo, description }))}{field('Canonical', seo.canonical, (canonical) => update({ ...seo, canonical }))}{field('OG 标题', seo.ogTitle, (ogTitle) => update({ ...seo, ogTitle }))}{field('OG 描述', seo.ogDescription, (ogDescription) => update({ ...seo, ogDescription }))}{field('OG 图片', seo.ogImage, (ogImage) => update({ ...seo, ogImage }))}</section>
 }
 
-function EditableList<T>({ items, update, create, render, emptyText }: { items: T[]; update: (items: T[]) => void; create: () => T; render: (item: T, index: number, setItem: (item: T) => void) => JSX.Element; emptyText: string }) {
+type ListRecord = { id?: number; status?: string; visible?: boolean; title?: string; label?: string; question?: string; name?: string; displayName?: string; username?: string; version?: string; category?: string; slug?: string; path?: string }
+type ListColumn<T> = { label: string; value: (item: T) => ReactNode }
+
+function EditableList<T extends ListRecord>({ items, update, create, render, emptyText, columns, statuses, label = '内容', search, editLabel = '编辑' }: {
+  items: T[]
+  update: (items: T[]) => void
+  create?: () => T
+  render: (item: T, index: number, setItem: (item: T) => void) => JSX.Element
+  emptyText: string
+  columns?: ListColumn<T>[]
+  statuses?: string[]
+  label?: string
+  search?: (item: T) => string
+  editLabel?: string
+}) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('all')
+  const [editor, setEditor] = useState<{ index: number; draft: T } | null>(null)
+  const [page, setPage] = useState(1)
+  const availableStatuses = [...new Set([...(statuses || []), ...items.map(itemStatus).filter(Boolean)])]
   const filtered = items.map((item, index) => ({ item, index })).filter(({ item }) => {
-    const record = item as Record<string, unknown>
-    const searchable = [record.title, record.label, record.question, record.name, record.username, record.version, record.category, record.slug].filter(Boolean).join(' ').toLowerCase()
-    return (!query || searchable.includes(query.trim().toLowerCase())) && (status === 'all' || record.status === status)
+    const text = search?.(item) || [item.title, item.label, item.question, item.name, item.displayName, item.username, item.version, item.category, item.slug, item.path].filter(Boolean).join(' ')
+    return text.toLowerCase().includes(query.trim().toLowerCase()) && (status === 'all' || itemStatus(item) === status)
   })
-  return <div className="editable-list"><div className="list-toolbar"><div className="list-filters"><input type="search" aria-label="搜索内容" value={query} placeholder="搜索标题、名称或标识" onChange={(event) => setQuery(event.target.value)} /><select aria-label="按状态筛选" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">全部状态</option><option value="published">已发布</option><option value="draft">草稿</option><option value="hidden">已隐藏</option><option value="active">启用</option><option value="disabled">停用</option></select></div><div className="list-toolbar-actions"><span>显示 {filtered.length} / {items.length} 条</span><button className="secondary-action" type="button" onClick={() => update([...items, create()])}>新增内容</button></div></div>{items.length ? (filtered.length ? filtered.map(({ item, index }) => <section className="editor-card" key={index}><div className="editor-card-head"><div className="editor-card-title"><span className={`status-chip ${statusClass(itemStatus(item))}`}>{statusLabel(itemStatus(item))}</span><strong>{itemTitle(item, index)}</strong></div><button className="ghost-action" type="button" onClick={() => update(items.filter((_, itemIndex) => itemIndex !== index))}>删除</button></div><div className="admin-form-grid">{render(item, index, (next) => update(items.map((current, itemIndex) => itemIndex === index ? next : current)))}</div></section>) : <EmptyState text="没有匹配的内容，请调整搜索词或状态筛选。" />) : <EmptyState text={emptyText} />}</div>
+  const pageSize = 12
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const shown = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const fields = columns || [{ label: '标识 / 分类', value: (item: T) => item.path || item.category || item.slug || item.username || '—' }]
+
+  function apply() {
+    if (!editor) return
+    if (editor.index === -1) {
+      update([editor.draft, ...items])
+      setQuery('')
+      setStatus('all')
+      setPage(1)
+    } else {
+      updateItem(items, update, editor.index, editor.draft)
+    }
+    setEditor(null)
+  }
+
+  function remove() {
+    if (!editor || !window.confirm(`移除「${itemTitle(editor.draft)}」？保存更改后生效。`)) return
+    update(items.filter((_, index) => index !== editor.index))
+    setEditor(null)
+  }
+
+  return <section className="admin-register" aria-label={`${label}列表`}>
+    <div className="admin-list-tools">
+      <div className="list-filters">
+        <input type="search" aria-label={`搜索${label}`} value={query} placeholder={`搜索${label}`} onChange={(event) => { setQuery(event.target.value); setPage(1) }} />
+        {availableStatuses.length > 0 && <select aria-label="按状态筛选" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1) }}>
+          <option value="all">全部状态</option>{availableStatuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+        </select>}
+      </div>
+      {create && <button className="primary-action" type="button" onClick={() => setEditor({ index: -1, draft: create() })}>新增{label}</button>}
+    </div>
+    {shown.length ? <div className="admin-table-scroll" role="region" aria-label={`${label}表格`} tabIndex={0}>
+      <table className="admin-table" aria-label={label}>
+        <thead><tr><th scope="col">{label === '版本' ? '版本 / 标题' : '名称'}</th>{fields.map((field) => <th scope="col" key={field.label}>{field.label}</th>)}{availableStatuses.length > 0 && <th scope="col">状态</th>}<th scope="col">操作</th></tr></thead>
+        <tbody>{shown.map(({ item, index }) => <tr key={item.id ?? index}>
+          <th scope="row">{item.version && <small className="admin-version">{item.version}</small>}{itemTitle(item)}</th>
+          {fields.map((field) => <td key={field.label}>{field.value(item)}</td>)}
+          {availableStatuses.length > 0 && <td>{itemStatus(item) ? <StatusBadge value={itemStatus(item)} /> : '—'}</td>}
+          <td><button className="admin-row-action" type="button" onClick={() => setEditor({ index, draft: item })}>{editLabel}</button></td>
+        </tr>)}</tbody>
+      </table>
+    </div> : <EmptyState text={items.length ? '没有匹配的记录，请调整筛选条件。' : emptyText} />}
+    <footer className="admin-list-footer"><span>匹配 {filtered.length} / 共 {items.length} 条</span>{pageCount > 1 && <div className="admin-pagination">
+      <button type="button" className="secondary-action" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>上一页</button>
+      <span>{currentPage} / {pageCount}</span>
+      <button type="button" className="secondary-action" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>下一页</button>
+    </div>}</footer>
+    {editor && <RecordEditor title={editor.index < 0 ? `新增${label}` : `${editLabel} · ${itemTitle(items[editor.index] || editor.draft)}`} onClose={() => setEditor(null)} onApply={apply} onRemove={create && editor.index >= 0 ? remove : undefined}>
+      {render(editor.draft, editor.index, (draft) => setEditor((current) => current && { ...current, draft }))}
+    </RecordEditor>}
+  </section>
 }
 
-function itemTitle<T>(item: T, index: number) {
-  const record = item as Record<string, unknown>
-  return String(record.title || record.label || record.question || record.name || record.username || record.version || `条目 #${index + 1}`)
+function RecordEditor({ title, onClose, onApply, onRemove, children }: { title: string; onClose: () => void; onApply: () => void; onRemove?: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} className="admin-record-editor" aria-labelledby={titleId} onClose={onClose}>
+    <form onSubmit={(event) => { event.preventDefault(); onApply() }}>
+      <header><h2 id={titleId}>{title}</h2><button type="button" className="ghost-action" onClick={() => dialog.current?.close()}>关闭</button></header>
+      <div className="admin-form-grid admin-record-fields">{children}</div>
+      <footer>
+        <span className="admin-editor-hint">应用后，请在页面顶部保存。</span>
+        {onRemove && <button type="button" className="admin-remove-action" onClick={onRemove}>删除</button>}
+        <div className="admin-record-actions"><button type="button" className="secondary-action" onClick={() => dialog.current?.close()}>取消</button><button className="primary-action" type="submit">应用修改</button></div>
+      </footer>
+    </form>
+  </dialog>
 }
 
-function itemStatus<T>(item: T) {
-  const record = item as Record<string, unknown>
-  return String(record.status || 'draft')
+function itemTitle(item: ListRecord) {
+  return item.title || item.label || item.question || item.displayName || item.name || item.username || item.version || '未命名'
+}
+
+function itemStatus(item: ListRecord) {
+  return item.status || (typeof item.visible === 'boolean' ? item.visible ? 'active' : 'hidden' : '')
+}
+
+function StatusBadge({ value }: { value: string }) {
+  return <span className={`status-chip ${statusClass(value)}`}>{statusLabel(value)}</span>
 }
 
 function statusLabel(status: string) {
-  return ({ published: '已发布', draft: '草稿', hidden: '已隐藏', active: '启用', disabled: '停用', new: '新线索', contacted: '已联系', qualified: '已确认', closed: '已结案', invalid: '无效' } as Record<string, string>)[status] || status
+  return ({ published: '已发布', draft: '草稿', hidden: '已隐藏', active: '启用', disabled: '停用', new: '新线索', contacted: '已联系', qualified: '已确认', closed: '已结案', invalid: '无效', valid: '有效', revoked: '已撤销', expired: '已过期' } as Record<string, string>)[status] || status
 }
 
 function statusClass(status: string) {
-  if (status === 'published' || status === 'active' || status === 'closed') return 'success'
-  if (status === 'hidden' || status === 'disabled' || status === 'invalid') return 'muted'
+  if (status === 'published' || status === 'active' || status === 'closed' || status === 'valid') return 'success'
+  if (status === 'hidden' || status === 'disabled' || status === 'invalid' || status === 'revoked' || status === 'expired') return 'muted'
   return 'warning'
 }
 
@@ -676,12 +833,13 @@ function switchField(label: string, value: boolean, update: (value: boolean) => 
 }
 
 function selectField(label: string, value: string, options: string[], update: (value: string) => void) {
-  const values = options.length ? options : [value || '']
+  const values = options.length ? value && !options.includes(value) ? [...options, value] : options : [value || '']
   return <label>{label}<select value={value || values[0]} onChange={(event) => update(event.target.value)}>{values.map((item) => <option value={item} key={item}>{optionLabel(label, item)}</option>)}</select></label>
 }
 
 function optionLabel(label: string, value: string) {
   if (label === '状态') return statusLabel(value)
+  if (label === '发布渠道') return ({ stable: '稳定版', beta: '测试版', preview: '预览版' } as Record<string, string>)[value] || value
   if (label === '位置') return value === 'header' ? '顶部导航' : value === 'footer' ? '页脚导航' : value
   if (label === '打开方式') return value === '_self' ? '当前窗口' : value === '_blank' ? '新窗口' : value
   return value

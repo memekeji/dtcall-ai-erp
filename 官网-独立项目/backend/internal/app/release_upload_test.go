@@ -320,6 +320,69 @@ func TestNormalizeRestoresReleasePermissionForSystemAdministratorOnly(t *testing
 	}
 }
 
+func TestAdminReleaseEditsAndDeletionPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "official-site.json")
+	packageDir := filepath.Join(t.TempDir(), "packages")
+	t.Setenv("DTCALL_SITE_RELEASE_DIR", packageDir)
+	if err := os.MkdirAll(packageDir, 0755); err != nil {
+		t.Fatalf("create package directory: %v", err)
+	}
+	packageName := "dtcall-1.2.3.zip"
+	if err := os.WriteFile(filepath.Join(packageDir, packageName), validLinuxDockerReleasePackage(t, "1.2.3"), 0600); err != nil {
+		t.Fatalf("write package: %v", err)
+	}
+	data := defaultSiteData()
+	data.Releases = []Release{{ID: 701, Version: "1.2.3", PackageName: packageName, Status: "draft"}}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatalf("encode site data: %v", err)
+	}
+	if err := os.WriteFile(path, encoded, 0600); err != nil {
+		t.Fatalf("write site data: %v", err)
+	}
+	store, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("load site data: %v", err)
+	}
+	token := "release-empty-save-session"
+	adminSessions.Store(token, AdminSession{Token: token, DisplayName: "版本管理员", ExpiresAt: time.Now().Add(time.Hour)})
+	t.Cleanup(func() { adminSessions.Delete(token) })
+	server := &Server{store: store}
+	mux := http.NewServeMux()
+	server.routes(mux)
+	put := func(body string, want int) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPut, "/api/admin/releases", strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Fatalf("release save status = %d, want %d, body=%s", response.Code, want, response.Body.String())
+		}
+	}
+	put(`[{"id":701,"version":"1.2.3","status":"published"}]`, http.StatusBadRequest)
+	put(`[{"id":701,"version":"1.2.3","status":"published","packageName":"dtcall-1.2.3.zip","target":"Docker / MySQL 8.0","releaseNotesMarkdown":"Corrected notes"}]`, http.StatusOK)
+	public := httptest.NewRecorder()
+	mux.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/api/public/releases", nil))
+	if !strings.Contains(public.Body.String(), `"releaseNotesMarkdown":"Corrected notes"`) {
+		t.Fatalf("saved release does not appear on the public list: %s", public.Body.String())
+	}
+	put(`[]`, http.StatusOK)
+	if got := store.Snapshot().Releases; len(got) != 0 {
+		t.Fatalf("empty release save recreated records: %#v", got)
+	}
+	reloaded, err := NewStore(path)
+	if err != nil {
+		t.Fatalf("reload site data: %v", err)
+	}
+	if got := reloaded.Snapshot().Releases; len(got) != 0 {
+		t.Fatalf("empty release save was not persisted: %#v", got)
+	}
+	if _, err := os.Stat(filepath.Join(packageDir, packageName)); err != nil {
+		t.Fatalf("saving the release list must not delete the package file: %v", err)
+	}
+}
+
 func TestPublisherAuthorizationAppendsReleaseWithoutReplacingHistory(t *testing.T) {
 	store, mux, adminToken := newReleasePublisherTestServer(t)
 	_, code, _ := createReleaseAuthorization(t, mux, adminToken, "24h")

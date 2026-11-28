@@ -21,7 +21,7 @@ test('运营驾驶舱按真实内容状态提供待办与治理入口', async ({
   await page.goto('/admin')
 
   if (test.info().project.name === 'mobile') {
-    await expect(page.getByRole('button', { name: '经营总览' })).toBeVisible()
+    await expect(page.getByLabel('切换后台页面')).toHaveValue('dashboard')
   } else {
     await expect(page.getByText('总览', { exact: true })).toBeVisible()
     await expect(page.getByText('内容管理', { exact: true })).toBeVisible()
@@ -50,13 +50,19 @@ test('内容运营人员可筛选并新增新闻内容', async ({ page }) => {
   })
 
   await page.goto('/admin')
-  await page.getByRole('button', { name: '新闻动态' }).click()
+  await openAdminTab(page, '新闻动态', 'news')
 
   await expect(page.getByRole('heading', { name: '新闻动态' })).toBeVisible()
-  await expect(page.getByRole('searchbox', { name: '搜索内容' })).toBeVisible()
+  await expect(page.getByRole('searchbox', { name: '搜索新闻动态' })).toBeVisible()
   await expect(page.getByRole('combobox', { name: '按状态筛选' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '新增内容' })).toBeVisible()
-  await expect(page.locator('.editor-card .status-chip.success')).toHaveText('已发布')
+  await page.getByRole('button', { name: '新增新闻动态' }).click()
+  const editor = page.getByRole('dialog')
+  await expect(editor).toBeVisible()
+  await expect(page.locator('.editor-card')).toHaveCount(0)
+  await editor.getByLabel('标题', { exact: true }).fill('系统升级通知')
+  await editor.getByRole('button', { name: '应用修改' }).click()
+  await expect(page.getByRole('row', { name: /系统升级通知.*草稿/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /产品动态.*已发布/ })).toBeVisible()
 })
 
 test('咨询申请以官网表单来源和跟进动作为中心', async ({ page }) => {
@@ -66,14 +72,16 @@ test('咨询申请以官网表单来源和跟进动作为中心', async ({ page 
   })
 
   await page.goto('/admin')
-  await page.getByRole('button', { name: '咨询申请' }).click()
+  await openAdminTab(page, '咨询申请', 'leads')
 
-  const firstApplication = page.locator('.lead-application-card').first()
+  const firstApplication = page.getByRole('row', { name: /王经理/ })
   await expect(page.getByRole('heading', { name: '官网咨询申请' })).toBeVisible()
-  await expect(firstApplication.getByText('官网表单申请', { exact: true })).toBeVisible()
-  await expect(firstApplication.getByText('来源页面', { exact: true })).toBeVisible()
   await expect(firstApplication.getByText('/contact', { exact: true })).toBeVisible()
-  await expect(firstApplication.getByRole('button', { name: '新增跟进' })).toBeVisible()
+  await firstApplication.getByRole('button', { name: '查看 / 跟进' }).click()
+  const editor = page.getByRole('dialog')
+  await expect(editor.getByText('来源页面', { exact: true })).toBeVisible()
+  await expect(editor.getByText('官网表单申请', { exact: true })).toHaveCount(0)
+  await expect(editor.getByRole('button', { name: '新增跟进' })).toBeVisible()
   await expect(page.getByRole('button', { name: '新增内容' })).toHaveCount(0)
 })
 
@@ -91,13 +99,29 @@ test('SEO 体检可在线检查并显示最新检测结果', async ({ page }) =>
   })
 
   await page.goto('/admin')
-  await page.getByRole('button', { name: 'SEO 体检' }).click()
+  await openAdminTab(page, 'SEO 体检', 'seo')
   await page.getByRole('button', { name: '立即在线检测' }).click()
   await expect(page.getByRole('button', { name: '正在检测...' })).toBeDisabled()
   completeAudit?.()
 
   await expect(page.getByText('/contact：缺少页面描述', { exact: true })).toBeVisible()
   await expect(page.getByText(/最近在线检测：/)).toBeVisible()
+})
+
+test('版本先按表格浏览，取消编辑不修改列表', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  await page.route('**/api/admin/**', (route) => route.fulfill({ json: { code: 200, data: adminFixture(new URL(route.request().url()).pathname) } }))
+  await page.goto('/admin')
+  await openAdminTab(page, '版本发布', 'releases')
+  const row = page.getByRole('row', { name: /DT 企业管理系统 1\.2\.3 稳定版.*草稿/ })
+  await expect(row).toBeVisible()
+  await expect(page.getByLabel('版本号', { exact: true })).toHaveCount(0)
+  await row.getByRole('button', { name: '编辑' }).click()
+  const editor = page.getByRole('dialog')
+  await editor.getByLabel('标题', { exact: true }).fill('不应保存的标题')
+  await editor.getByRole('button', { name: '取消' }).click()
+  await expect(row).toBeVisible()
+  await expect(page.getByText('不应保存的标题')).toHaveCount(0)
 })
 
 test('版本发布可上传并关联可下载的更新包', async ({ page }) => {
@@ -112,14 +136,20 @@ test('版本发布可上传并关联可下载的更新包', async ({ page }) => 
   })
 
   await page.goto('/admin')
-  await page.getByRole('button', { name: '版本发布' }).click()
-  await page.getByLabel('选择更新包').setInputFiles({ name: 'dtcall-1.2.3.zip', mimeType: 'application/zip', buffer: Buffer.from('release package') })
-  await page.getByRole('button', { name: '上传并关联' }).click()
+  await openAdminTab(page, '版本发布', 'releases')
+  const row = page.getByRole('row', { name: /DT 企业管理系统 1\.2\.3 稳定版.*草稿/ })
+  await row.getByRole('button', { name: '编辑' }).click()
+  const editor = page.getByRole('dialog')
+  await editor.getByLabel('选择更新包').setInputFiles({ name: 'dtcall-1.2.3.zip', mimeType: 'application/zip', buffer: Buffer.from('release package') })
+  await editor.getByRole('button', { name: '上传并关联' }).click()
 
-  await expect(page.getByText('已生成 SHA-256 校验码', { exact: true })).toBeVisible()
-  await expect(page.getByLabel('更新包地址')).toHaveValue('https://www.dtcall.cn/downloads/releases/dtcall-1.2.3.zip')
-  await expect(page.getByLabel('更新包地址')).toHaveAttribute('readonly', '')
-  await expect(page.locator('input[value="2048"]')).toBeVisible()
+  await expect(editor.getByText('已生成 SHA-256 校验码', { exact: true })).toBeVisible()
+  await expect(editor.getByLabel('更新包地址')).toHaveValue('https://www.dtcall.cn/downloads/releases/dtcall-1.2.3.zip')
+  await expect(editor.getByLabel('更新包地址')).toHaveAttribute('readonly', '')
+  await editor.locator('details > summary').click()
+  await expect(editor.locator('input[value="2048"]')).toBeVisible()
+  await editor.getByRole('button', { name: '应用修改' }).click()
+  await expect(page.getByRole('row', { name: /dtcall-1\.2\.3\.zip.*草稿/ })).toBeVisible()
 })
 
 test('版本发布授权码可选择有效期、只显示一次并撤销', async ({ page }) => {
@@ -147,7 +177,8 @@ test('版本发布授权码可选择有效期、只显示一次并撤销', async
   })
 
   await page.goto('/admin')
-  await page.getByRole('button', { name: '版本发布' }).click()
+  await openAdminTab(page, '版本发布', 'releases')
+  await page.getByRole('button', { name: '外部发布授权' }).click()
   await page.getByLabel('授权码有效期').selectOption('24h')
   await page.getByRole('button', { name: '生成授权码' }).click()
 
@@ -171,10 +202,43 @@ test('版本发布角色权限不足时显示调整方法', async ({ page }) => 
   })
 
   await page.goto('/admin')
-  await page.getByRole('button', { name: '版本发布' }).click()
+  await openAdminTab(page, '版本发布', 'releases')
+  await page.getByRole('button', { name: '外部发布授权' }).click()
 
   await expect(page.getByRole('alert')).toContainText('添加 releases 权限')
   await expect(page.getByRole('alert')).toContainText('重新登录')
+})
+
+test('角色权限通过勾选项编辑并保存', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dt-site-admin-token', 'test-token'))
+  let savedRoles: Array<{ name: string; permissions: string[] }> = []
+  await page.route('**/api/admin/**', async (route) => {
+    const request = route.request()
+    const pathname = new URL(request.url()).pathname
+    if (pathname === '/api/admin/roles' && request.method() === 'PUT') {
+      savedRoles = request.postDataJSON()
+      await route.fulfill({ json: { code: 200, data: savedRoles } })
+      return
+    }
+    const data = pathname.endsWith('/roles')
+      ? [{ id: 1, name: '内容运营', permissions: ['dashboard', 'content'], createdAt: '2026-11-28' }]
+      : adminFixture(pathname)
+    await route.fulfill({ json: { code: 200, data } })
+  })
+
+  await page.goto('/admin')
+  await openAdminTab(page, '用户与角色', 'users')
+  const row = page.getByRole('row', { name: /内容运营.*2/ })
+  await row.getByRole('button', { name: '编辑' }).click()
+  const editor = page.getByRole('dialog')
+  const releasePermission = editor.getByLabel('版本发布', { exact: true })
+  await expect(releasePermission).not.toBeChecked()
+  await releasePermission.check()
+  await editor.getByRole('button', { name: '应用修改' }).click()
+  await expect(page.getByRole('row', { name: /内容运营.*3/ })).toBeVisible()
+  await page.getByRole('button', { name: '保存用户与权限' }).click()
+  await expect(page.getByRole('status')).toContainText('后台用户与角色已保存')
+  expect(savedRoles[0].permissions).toContain('releases')
 })
 
 test('管理会话失效后自动返回登录页', async ({ page }) => {
@@ -208,4 +272,12 @@ function adminFixture(pathname: string): unknown {
   if (pathname.endsWith('/releases')) return [{ id: 6, version: '1.2.3', title: 'DT 企业管理系统 1.2.3 稳定版', summary: '版本说明', packageUrl: '', checksum: '', checksumType: 'sha256', target: 'Linux Docker', channel: 'stable', platform: 'linux-docker-x64', build: '20260729.1', packageSize: 0, status: 'draft', publishedAt: '2026-07-29', updatedAt: '2026-07-29', highlights: [] }]
   if (pathname.endsWith('/logs')) return [{ id: 1, user: '管理员', action: '发布新闻', targetType: 'news', targetId: 5, ip: '127.0.0.1', createdAt: '2026-07-29 12:00' }]
   return []
+}
+
+async function openAdminTab(page: import('playwright/test').Page, label: string, value: string) {
+  if (test.info().project.name === 'mobile') {
+    await page.getByLabel('切换后台页面').selectOption(value)
+  } else {
+    await page.getByRole('button', { name: label, exact: true }).click()
+  }
 }

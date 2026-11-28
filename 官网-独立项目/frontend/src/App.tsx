@@ -4,6 +4,7 @@ import { GenericPage, HomePage, PhoneLinks } from './HomePage'
 import { useDocumentSEO, usePublicData } from './hooks'
 import { UpdatesPage } from './UpdatesPage'
 import './styles.css'
+import './admin-workspace.css'
 import './public-site.css'
 
 function PublicShell() {

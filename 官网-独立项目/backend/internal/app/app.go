@@ -679,9 +679,6 @@ func (s *Store) normalizeLocked() {
 	if len(s.data.News) < 4 {
 		s.data.News = defaultNews(nowString())
 	}
-	if len(s.data.Releases) == 0 {
-		s.data.Releases = defaultReleases(nowString())
-	}
 	applyLegacySiteRefresh(&s.data)
 }
 
@@ -690,7 +687,6 @@ func applyLegacySiteRefresh(data *SiteData) {
 	refreshLegacyNavigation(data.Navigation)
 	refreshLegacyPages(data.Pages)
 	refreshLegacyFAQs(&data.FAQs)
-	refreshLegacyReleases(&data.Releases)
 }
 
 func refreshLegacySiteConfig(site *SiteConfig) {
@@ -802,29 +798,6 @@ func refreshLegacyFAQs(items *[]FAQ) {
 	}
 	if len(*items) < 4 {
 		*items = defaultFAQs()
-	}
-}
-
-func refreshLegacyReleases(items *[]Release) {
-	if len(*items) == 0 {
-		*items = defaultReleases(nowString())
-		return
-	}
-	legacy := len(*items) <= 2 && ((*items)[0].Version == "v3.6.0" || (*items)[0].Version == "v3.5.2" || strings.Contains((*items)[0].Target, "MySQL 8.0"))
-	if legacy {
-		*items = defaultReleases(nowString())
-		return
-	}
-	for i := range *items {
-		if !releasePackageReady((*items)[i]) {
-			(*items)[i].Status = "draft"
-			(*items)[i].PackageURL = ""
-			(*items)[i].ManifestURL = ""
-			(*items)[i].Checksum = ""
-			(*items)[i].PackageSize = 0
-			continue
-		}
-		(*items)[i] = releaseWithOfficialDelivery((*items)[i])
 	}
 }
 
@@ -1422,16 +1395,19 @@ func (s *Server) handleAdminReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var items []Release
-	if err := decodeJSON(r, &items); err != nil {
+	if err := decodeJSON(r, &items); err != nil || items == nil {
 		writeJSON(w, http.StatusBadRequest, "版本发布数据格式不正确", nil)
 		return
+	}
+	for i := range items {
+		if err := prepareReleaseDelivery(&items[i]); err != nil {
+			writeJSON(w, http.StatusBadRequest, fmt.Sprintf("第 %d 条版本记录（%s）：%v", i+1, items[i].Version, err), nil)
+			return
+		}
 	}
 	session := currentSession(r)
 	if err := s.store.Update(func(data *SiteData) error {
 		for i := range items {
-			if err := prepareReleaseDelivery(&items[i]); err != nil {
-				return err
-			}
 			if items[i].ID <= 0 {
 				items[i].ID = data.NextItemID
 				data.NextItemID++
@@ -2732,7 +2708,7 @@ const (
 func defaultSiteData() SiteData {
 	now := nowString()
 	site := SiteConfig{SiteName: "DT 企业智能管理系统", Company: defaultContactCompany, Slogan: "轻奢蓝金未来科技风的一体化企业智能管理平台", Logo: "DT", Favicon: "", Phone: defaultContactPhone, Email: defaultContactEmail, Address: defaultContactAddress, ICP: "", Domain: defaultPublicDomain, ThemePrimary: "#0D4FBE", SeoTitle: "DT 企业智能管理系统 - CRM、合同、财务、项目、OA 一体化企业管理平台", SeoKeywords: "企业管理系统,CRM系统,合同管理系统,财务管理系统,项目管理系统,OA系统,私有化部署,在线更新,企业一体化平台", SeoDescription: "DT 企业智能管理系统覆盖 CRM、合同、财务、项目、OA、AI 协同、私有化部署与官网更新中心，帮助企业构建统一流程、统一数据和持续升级能力。", OgImage: ""}
-	return SiteData{Site: site, Navigation: defaultNavigation(), Pages: defaultPages(now), Products: defaultProducts(now), Solutions: defaultSolutions(now), Cases: defaultCases(now), News: defaultNews(now), Resources: defaultResources(now), FAQs: defaultFAQs(), Releases: defaultReleases(now), Users: defaultUsers(), Roles: defaultRoles(), Logs: []OperationLog{}, UpdatedAt: now, NextLeadID: 1, NextLogID: 1, NextItemID: 1000}
+	return SiteData{Site: site, Navigation: defaultNavigation(), Pages: defaultPages(now), Products: defaultProducts(now), Solutions: defaultSolutions(now), Cases: defaultCases(now), News: defaultNews(now), Resources: defaultResources(now), FAQs: defaultFAQs(), Releases: []Release{}, Users: defaultUsers(), Roles: defaultRoles(), Logs: []OperationLog{}, UpdatedAt: now, NextLeadID: 1, NextLogID: 1, NextItemID: 1000}
 }
 
 func defaultPages(now string) []Page {
@@ -2797,12 +2773,6 @@ func defaultResources(now string) []Resource {
 
 func defaultFAQs() []FAQ {
 	return []FAQ{{ID: 601, Question: "DT 企业智能管理系统支持私有化部署吗？", Answer: "支持。系统可根据企业安全、合规和网络环境要求进行私有化部署，并可结合企业现有组织架构和权限体系配置。", Category: "部署", Sort: 1, Status: "published"}, {ID: 602, Question: "DT 企业管理系统版本更新如何发布给客户？", Answer: "官网版本更新中心用于发布客户已部署 DT 企业管理系统的版本号、升级包地址、校验码、目标环境和升级说明，客户可据此安全获取更新。", Category: "版本更新", Sort: 2, Status: "published"}, {ID: 603, Question: "系统适合哪些企业？", Answer: "适合需要统一管理客户、合同、财务、生产、项目、OA、知识文档和 AI 工作流的成长型企业、制造企业、项目型企业与集团组织。", Category: "产品", Sort: 3, Status: "published"}}
-}
-
-func defaultReleases(now string) []Release {
-	return []Release{
-		{ID: 701, Version: "1.0.0", Title: "DT 企业管理系统 1.0.0 稳定版", Summary: "待上传正式 Linux Docker Compose 更新包后发布。", PackageURL: "", Checksum: "", ChecksumType: "sha256", ManifestURL: "", Target: "Ubuntu 22.04 x86_64 / Docker Compose", Channel: "stable", Platform: "linux-docker-x64", Build: "20260701.1", PackageSize: 0, MinSupportedVersion: "1.0.0", ForceUpdate: false, DockerImageTags: []string{"dtcall-web:1.0.0", "dtcall-ai-orchestrator:1.0.0"}, ReleaseNotesMarkdown: "- 待上传正式更新包\n- 上传后由官网固定更新接口发布", Status: "draft", PublishedAt: now, UpdatedAt: now, Highlights: []string{"等待更新包上传"}},
-	}
 }
 
 func defaultUsers() []AdminUser {
