@@ -1,20 +1,22 @@
 import json
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
+from django.http import HttpResponseBadRequest, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.contract.models import Product, Supplier
 from apps.inventory.models import Inventory, InventoryItem, PurchasePriceHistory
-from apps.production.models import BOM, ProductionPlan
+from apps.production.models import BOM, BOMItem, ProductionPlan
+from apps.system.context_processors import get_permission_from_src
 
 from .forms import (
     DemandForecastPlanForm,
@@ -22,6 +24,7 @@ from .forms import (
     ForecastRunForm,
     OutsourceIssueOrderForm,
     OutsourceStatusForm,
+    OutsourceSupplierForm,
     PRBatchApproveForm,
     PRQuickApproveForm,
     PRReviewEvaluateForm,
@@ -80,7 +83,10 @@ from .services.sample_service import (
     is_pickup_overdue,
 )
 from .services.sequence_service import generate_business_code
-from .services.source_service import sync_supply_chain_sources
+from .services.source_service import (
+    create_outsource_from_plan, eligible_production_plans, has_usable_plan_bom,
+    source_sync_types, sync_supply_chain_sources,
+)
 
 
 PRICE_COMPONENT_FIELDS = [
@@ -115,6 +121,9 @@ OUTSOURCE_STATUS_ACTIONS = {
         'message': '委外发料流程关闭',
     },
 }
+OUTSOURCE_PREPARATION_STATUSES = {
+    OutsourceIssueOrder.STATUS_DRAFT, OutsourceIssueOrder.STATUS_SHORTAGE, OutsourceIssueOrder.STATUS_READY,
+}
 
 
 def _generate_serial(prefix, model, date_part=True):
@@ -148,9 +157,12 @@ def _decimal_from_ai(value, default):
     if value in (None, ''):
         return Decimal(str(default or 0))
     try:
-        return Decimal(str(value))
-    except Exception:
-        return Decimal(str(default or 0))
+        result = Decimal(str(value))
+        if result.is_finite() and 0 <= result < Decimal('1000000000000'):
+            return result
+    except (InvalidOperation, ValueError):
+        pass
+    return Decimal(str(default or 0))
 
 
 def _coerce_price_payload_from_document(document):
@@ -166,12 +178,15 @@ def _coerce_price_payload_from_document(document):
 
 def _build_outsource_inventory_lookup(material_codes):
     inventory_lookup = {}
-    for inventory in Inventory.objects.filter(item__code__in=material_codes).select_related('item'):
-        data = inventory_lookup.setdefault(inventory.item.code, {
+    for item in InventoryItem.objects.filter(code__in=material_codes, status=1):
+        inventory_lookup[item.code] = {
             'available_quantity': Decimal('0'),
-            'specification': inventory.item.specification,
-        })
-        data['available_quantity'] += inventory.available_quantity
+            'specification': item.specification,
+            'unit': item.unit,
+            'id': item.pk,
+        }
+    for item_code, available in Inventory.objects.filter(item__code__in=inventory_lookup).values_list('item__code', 'available_quantity'):
+        inventory_lookup[item_code]['available_quantity'] += max(available, Decimal('0'))
     return inventory_lookup
 
 
@@ -194,7 +209,7 @@ def _get_object_events(object_type, object_id, limit=20):
     ).select_related('operator')[:limit]
 
 
-def _source_url(source_type, source_id):
+def _source_url(user, source_type, source_id):
     if not source_id:
         return ''
     routes = {
@@ -203,7 +218,12 @@ def _source_url(source_type, source_id):
         'purchase_order': 'inventory:purchase_order_detail',
     }
     route_name = routes.get(source_type)
-    return reverse(route_name, args=[source_id]) if route_name else ''
+    if not route_name:
+        return ''
+    url = reverse(route_name, args=[source_id])
+    permissions = get_permission_from_src(url)
+    permissions = (permissions,) if isinstance(permissions, str) else permissions or ()
+    return url if user.is_superuser or any(user.has_perm(code if '.' in code else f'user.{code}') for code in permissions) else ''
 
 
 def _source_snapshot_rows(snapshot):
@@ -230,15 +250,14 @@ def _source_snapshot_rows(snapshot):
     ]
 
 
-def _build_supply_chain_source_summary():
-    risk_rows = build_inventory_analysis_summary().get('risk_rows', [])
+def _build_supply_chain_source_summary(inventory_summary=None):
     return {
         'source_product_count': Product.objects.count(),
         'source_supplier_count': Supplier.objects.filter(is_active=True).count(),
         'source_inventory_item_count': InventoryItem.objects.count(),
         'source_production_plan_count': ProductionPlan.objects.count(),
         'source_bom_count': BOM.objects.count(),
-        'source_inventory_risk_count': sum(1 for row in risk_rows if row['risk_level'] in {'high', 'medium'}),
+        'source_inventory_risk_count': sum(inventory_summary[key] for key in ('high_risk_count', 'medium_risk_count')) if inventory_summary else 0,
     }
 
 
@@ -262,7 +281,8 @@ def dashboard(request):
         'ai_dashboard_summary': dashboard_insight.content if dashboard_insight else '',
         'ai_dashboard_insight': dashboard_insight,
     }
-    context.update(_build_supply_chain_source_summary())
+    context.update(_build_supply_chain_source_summary(inventory_summary))
+    context['can_sync_sources'] = bool(source_sync_types(request.user))
     return render(request, 'supply_chain/dashboard.html', context)
 
 
@@ -354,7 +374,7 @@ def forecast_detail(request, pk):
         'snapshots': plan.snapshots.order_by('-create_time')[:10],
         'results': plan.results.prefetch_related('reviews').order_by('-create_time')[:10],
         'events': _get_object_events('demand_forecast_plan', plan.id),
-        'source_url': _source_url(plan.source_type, plan.source_id),
+        'source_url': _source_url(request.user, plan.source_type, plan.source_id),
     }
     return render(request, 'supply_chain/forecast_detail.html', context)
 
@@ -436,7 +456,7 @@ def forecast_run(request, pk):
         actual_quantity = form.cleaned_data.get('actual_quantity')
         confidence = (
             calculate_forecast_accuracy(predicted_quantity, actual_quantity)
-            if actual_quantity else _decimal_from_ai(ai_forecast.get('confidence'), '80.00')
+            if actual_quantity is not None else min(_decimal_from_ai(ai_forecast.get('confidence'), '80.00'), Decimal('100'))
         )
         result = DemandForecastResult.objects.create(
             forecast_plan=plan,
@@ -580,7 +600,17 @@ def outsource_list(request):
 def outsource_create(request):
     if request.method == 'POST':
         form = OutsourceIssueOrderForm(request.POST)
-        if form.is_valid():
+        if form.is_valid() and form.cleaned_data['production_plan']:
+            with transaction.atomic():
+                plan = eligible_production_plans().select_for_update().filter(pk=form.cleaned_data['production_plan'].pk).first()
+                if not plan or not has_usable_plan_bom(plan) or plan.product_id != form.cleaned_data['product'].pk:
+                    form.add_error('production_plan', '请选择产品一致且绑定有效BOM的生产计划')
+                else:
+                    order, created = create_outsource_from_plan(plan, request.user, supplier=form.cleaned_data['supplier'], quantity=form.cleaned_data['quantity'])
+                    if not created:
+                        messages.info(request, '该生产计划已有委外发料单，未重复创建')
+                    return redirect('supply_chain:outsource_detail', pk=order.pk)
+        elif form.is_valid():
             order = form.save(commit=False)
             order.code = _generate_serial('OIO', OutsourceIssueOrder)
             order.created_by = request.user
@@ -627,34 +657,40 @@ def outsource_detail(request, pk):
         ),
         'status_logs': status_logs,
         'events': _get_object_events('outsource_issue_order', order.id),
-        'source_url': _source_url('production_plan', order.production_plan_id),
+        'source_url': _source_url(request.user, 'production_plan', order.production_plan_id),
     }
+    if order.status in OUTSOURCE_PREPARATION_STATUSES and request.user.has_perm('user.change_supply_chain_outsource'):
+        context['supplier_form'] = OutsourceSupplierForm(initial={'supplier': order.supplier_id})
     return render(request, 'supply_chain/outsource_detail.html', context)
 
 
 @login_required
 def outsource_check(request, pk):
-    order = get_object_or_404(OutsourceIssueOrder.objects.select_related('production_plan__bom', 'product'), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:outsource_detail', pk=pk)
-    if order.status not in {
-        OutsourceIssueOrder.STATUS_DRAFT,
-        OutsourceIssueOrder.STATUS_SHORTAGE,
-        OutsourceIssueOrder.STATUS_READY,
-    }:
+    with transaction.atomic():
+        return _check_outsource_order(request, get_object_or_404(OutsourceIssueOrder.objects.select_for_update(), pk=pk))
+
+
+def _check_outsource_order(request, order):
+    pk = order.pk
+    if order.status not in OUTSOURCE_PREPARATION_STATUSES:
         messages.error(request, '当前状态不允许重新执行齐套校验')
         return redirect('supply_chain:outsource_detail', pk=pk)
 
     bom = getattr(order.production_plan, 'bom', None)
-    if bom is None and order.product_id:
-        bom = BOM.objects.filter(product=order.product).order_by('-id').first()
-    if bom is None:
+    if bom is None and not order.production_plan_id and order.product_id:
+        candidates = list(BOM.objects.filter(product=order.product, status=True).order_by('pk')[:2])
+        bom = candidates[0] if len(candidates) == 1 else None
+    if bom is None or not bom.status or bom.product_id not in (None, order.product_id):
         messages.error(request, '未找到可用BOM，无法执行齐套校验')
         return redirect('supply_chain:outsource_detail', pk=pk)
 
-    inventory_lookup = _build_outsource_inventory_lookup(
-        bom.items.values_list('material_code', flat=True),
-    )
+    lines = list(bom.items.order_by('pk'))
+    if not lines or any(not line.material_code.strip() or line.quantity <= 0 for line in lines):
+        messages.error(request, 'BOM缺少有效物料明细，请核对物料编码和用量')
+        return redirect('supply_chain:outsource_detail', pk=pk)
+    inventory_lookup = _build_outsource_inventory_lookup({line.material_code for line in lines})
 
     with transaction.atomic():
         order.status = OutsourceIssueOrder.STATUS_CHECKING
@@ -662,21 +698,26 @@ def outsource_check(request, pk):
         order.items.all().delete()
 
         item_payloads = []
-        for bom_item in bom.items.all():
+        for bom_item in lines:
             payload = build_issue_item_payload(
                 bom_item={
                     'material_name': bom_item.material_name,
                     'material_code': bom_item.material_code,
                     'specification': bom_item.specification,
                     'quantity': bom_item.quantity,
+                    'unit': bom_item.unit,
                 },
                 plan_quantity=order.quantity,
                 inventory_lookup=inventory_lookup,
             )
             item_payloads.append(payload)
+            inventory = inventory_lookup.get(bom_item.material_code)
+            if inventory and payload['status'] != OutsourceIssueItem.STATUS_SPEC_MISMATCH:
+                inventory['available_quantity'] = max(inventory['available_quantity'] - payload['required_quantity'], Decimal('0'))
             OutsourceIssueItem.objects.create(
                 issue_order=order,
                 bom_item=bom_item,
+                inventory_item_id=inventory['id'] if inventory else None,
                 material_name=payload['material_name'],
                 material_code=payload['material_code'],
                 specification=payload['specification'],
@@ -690,7 +731,7 @@ def outsource_check(request, pk):
         shortage_details = [
             f"{item['material_name']}缺口{item['shortage_quantity']}"
             for item in item_payloads
-            if item.get('status') == 'shortage'
+            if item.get('status') in {'shortage', 'spec_mismatch'}
         ]
         ai_advice = supply_chain_ai.outsource_completeness_advice(
             order_code=order.code,
@@ -735,6 +776,32 @@ def outsource_check(request, pk):
 def outsource_status_update(request, pk):
     order = get_object_or_404(OutsourceIssueOrder, pk=pk)
     if request.method != 'POST':
+        return redirect('supply_chain:outsource_detail', pk=pk)
+
+    if request.POST.get('action') == 'update_supplier':
+        form = OutsourceSupplierForm(request.POST)
+        with transaction.atomic():
+            order = get_object_or_404(OutsourceIssueOrder.objects.select_for_update(), pk=pk)
+            if order.status not in OUTSOURCE_PREPARATION_STATUSES:
+                messages.error(request, '开始备料后不能变更委外供应商')
+            elif not form.is_valid():
+                messages.error(request, '请选择启用的供应商')
+            else:
+                supplier = form.cleaned_data['supplier']
+                if supplier.pk != order.supplier_id:
+                    previous_id = order.supplier_id
+                    order.supplier = supplier
+                    order.save(update_fields=['supplier', 'update_time'])
+                    OutsourceIssueStatusLog.objects.create(
+                        issue_order=order, from_status=order.status, to_status=order.status,
+                        message=f'更新供应商：{supplier.name}', operator=request.user,
+                    )
+                    log_supply_chain_event(
+                        event_type='outsource_supplier_updated', title=f'委外发料单 {order.code} 更新供应商',
+                        object_type='outsource_issue_order', object_id=pk,
+                        payload={'previous_supplier_id': previous_id, 'supplier_id': supplier.pk}, operator=request.user,
+                    )
+                messages.success(request, '供应商已保存')
         return redirect('supply_chain:outsource_detail', pk=pk)
 
     form = OutsourceStatusForm(request.POST)
@@ -865,7 +932,7 @@ def pr_review_detail(request, pk):
         'evidence_rows': evidence_rows,
         'source_snapshot_rows': _source_snapshot_rows(task.source_snapshot),
         'events': _get_object_events('pr_review_task', task.id),
-        'source_url': _source_url(task.source_type, task.source_id),
+        'source_url': _source_url(request.user, task.source_type, task.source_id),
     }
     return render(request, 'supply_chain/pr_review_detail.html', context)
 
@@ -1176,7 +1243,7 @@ def price_review_detail(request, pk):
             if latest_analysis_event else {}
         ),
         'events': _get_object_events('price_review_order', order.id),
-        'source_url': reverse('inventory:purchase_order_detail', args=[order.purchase_order_id]) if order.purchase_order_id else '',
+        'source_url': _source_url(request.user, 'purchase_order', order.purchase_order_id),
     }
     return render(request, 'supply_chain/price_review_detail.html', context)
 
@@ -1666,12 +1733,15 @@ def forecast_trend(request):
     product_id = (request.GET.get("product_id") or "").strip()
     product = None
     if product_id:
-        product = get_object_or_404(Product, pk=product_id)
+        if not product_id.isascii() or not product_id.isdecimal() or len(product_id) > 18:
+            return HttpResponseBadRequest('产品参数无效')
+        product = get_object_or_404(Product, pk=int(product_id))
     trend = build_forecast_trend_data(product=product)
     context = {
         "page_title": "预测历史趋势",
         "product": product,
         "product_id": product_id,
+        "products": Product.objects.filter(pk__in=DemandForecastPlan.objects.values('product_id')).order_by('name', 'pk'),
         **trend,
     }
     return render(request, "supply_chain/forecast_trend.html", context)
@@ -1771,64 +1841,32 @@ def _generate_forecast_answer(plan, result, question, ctx):
 def outsource_generate_from_plan(request):
     """Generate outsource issue orders from production plans."""
     if request.method == "POST":
-        plan_ids = request.POST.getlist("plan_ids")
-        if not plan_ids:
-            messages.error(request, "请至少选择一个生产计划")
+        raw_ids = request.POST.getlist('plan_ids')
+        if not raw_ids or len(raw_ids) > 100 or any(not pk.isascii() or not pk.isdecimal() or len(pk) > 18 for pk in raw_ids):
+            messages.error(request, '请选择 1 至 100 个有效生产计划')
             return redirect("supply_chain:outsource_generate_from_plan")
-
-        plans = ProductionPlan.objects.filter(pk__in=plan_ids).select_related("product")
+        plan_ids = {int(pk) for pk in raw_ids}
         created_count = 0
         with transaction.atomic():
-            for plan in plans:
-                bom = BOM.objects.filter(product=plan.product).order_by("-id").first()
-                if bom is None:
-                    continue
-                existing = OutsourceIssueOrder.objects.filter(
-                    production_plan=plan,
-                    status__in=[
-                        OutsourceIssueOrder.STATUS_DRAFT,
-                        OutsourceIssueOrder.STATUS_SHORTAGE,
-                        OutsourceIssueOrder.STATUS_READY,
-                    ],
-                ).exists()
-                if existing:
-                    continue
-                order = OutsourceIssueOrder.objects.create(
-                    code=_generate_serial("OIO", OutsourceIssueOrder),
-                    production_plan=plan,
-                    product=plan.product,
-                    quantity=plan.quantity or 1,
-                    created_by=request.user,
-                )
-                OutsourceIssueStatusLog.objects.create(
-                    issue_order=order,
-                    from_status="",
-                    to_status=order.status,
-                    message=f"从生产计划 {plan.code} 自动生成",
-                    operator=request.user,
-                )
-                created_count += 1
+            for plan in eligible_production_plans().select_for_update().filter(pk__in=plan_ids).order_by('pk'):
+                if has_usable_plan_bom(plan):
+                    _, created = create_outsource_from_plan(plan, request.user)
+                    created_count += int(created)
 
-        messages.success(request, f"已从 {len(plan_ids)} 个生产计划生成 {created_count} 条委外发料单")
+        messages.success(request, f'已生成 {created_count} 条委外发料单，跳过 {len(plan_ids) - created_count} 条已有单据或不符合生成条件的计划')
         return redirect("supply_chain:outsource_list")
 
-    plans = ProductionPlan.objects.filter(
-        status__in=[1, 2, 3],
-    ).select_related("product", "bom").order_by("-create_time")
-
-    plan_data = []
-    for plan in plans:
-        has_existing = OutsourceIssueOrder.objects.filter(production_plan=plan).exists()
-        plan_data.append({
-            "plan": plan,
-            "has_existing": has_existing,
-            "bom_count": BOM.objects.filter(product=plan.product).count(),
-        })
-
-    context = {
-        "page_title": "从生产计划生成委外发料单",
-        "plan_data": plan_data,
-    }
+    plans = eligible_production_plans().select_related('product', 'bom').annotate(
+        has_existing=Exists(OutsourceIssueOrder.objects.filter(production_plan_id=OuterRef('pk'))),
+        bom_has_lines=Exists(BOMItem.objects.filter(bom_id=OuterRef('bom_id'))),
+        bom_has_invalid_lines=Exists(BOMItem.objects.filter(bom_id=OuterRef('bom_id'), quantity__lte=0)),
+    ).order_by('-create_time', '-pk')
+    page = _paginate_queryset(request, plans, per_page=50)
+    for plan in page:
+        plan.can_generate = bool(not plan.has_existing and plan.bom_id and plan.bom.status
+                                 and plan.bom.product_id in (None, plan.product_id)
+                                 and plan.bom_has_lines and not plan.bom_has_invalid_lines)
+    context = {'page_title': '从生产计划生成委外发料单', 'plans': page}
     return render(request, "supply_chain/outsource_generate_from_plan.html", context)
 
 
@@ -1837,7 +1875,7 @@ sample_statistics.permission_required = 'user.view_supply_chain_sample'
 forecast_trend.permission_required = 'user.view_supply_chain_forecast'
 forecast_qa.permission_required = 'user.view_supply_chain_forecast'
 price_review_report.permission_required = 'user.view_supply_chain_price_review'
-outsource_generate_from_plan.permission_required = 'user.view_supply_chain_outsource'
+outsource_generate_from_plan.permission_required = 'user.add_supply_chain_outsource'
 
 
 @login_required
@@ -1846,26 +1884,24 @@ def source_sync(request):
         return redirect('supply_chain:dashboard')
 
     target = (request.POST.get('target') or 'dashboard').strip()
-    with transaction.atomic():
-        result = sync_supply_chain_sources(user=request.user)
-
-    messages.success(
-        request,
-        '已同步项目真实业务来源：'
-        f"预测 {result['forecast_created']} 条，"
-        f"委外 {result['outsource_created']} 条，"
-        f"PR {result['pr_created']} 条，"
-        f"核价 {result['price_review_created']} 条，"
-        '打样不会自动生成，请按真实需求创建。',
-    )
-    allowed_targets = {
-        'dashboard': 'supply_chain:dashboard',
-        'forecast_list': 'supply_chain:forecast_list',
-        'outsource_list': 'supply_chain:outsource_list',
-        'pr_review_list': 'supply_chain:pr_review_list',
-        'price_review_list': 'supply_chain:price_review_list',
-    }
-    return redirect(allowed_targets.get(target, 'supply_chain:dashboard'))
+    targets = {'dashboard': None, 'forecast_list': 'forecast', 'outsource_list': 'outsource',
+               'pr_review_list': 'pr', 'price_review_list': 'price_review'}
+    if target not in targets:
+        return HttpResponseBadRequest('同步业务类型无效')
+    kinds = source_sync_types(request.user)
+    kind = targets[target]
+    if kind:
+        kinds &= {kind}
+    view_code = 'pr_review' if kind == 'pr' else kind or 'dashboard'
+    if not kinds or not request.user.has_perm(f'user.view_supply_chain_{view_code}'):
+        return HttpResponseForbidden('没有权限同步此业务来源')
+    result = sync_supply_chain_sources(user=request.user, kinds=kinds)
+    labels = {'forecast': '预测', 'outsource': '委外', 'pr': 'PR', 'price_review': '核价'}
+    counts = '、'.join(f"{label} {result[f'{key}_created']} 条" for key, label in labels.items() if key in kinds)
+    messages.success(request, f'同步完成，新增 {counts}。已有单据未重复创建。')
+    if result['skipped']:
+        messages.warning(request, f"跳过 {len(result['skipped'])} 条未绑定可用 BOM 的委外计划：" + '；'.join(result['skipped'][:3]))
+    return redirect(f'supply_chain:{target}')
 
 
 source_sync.permission_required = (

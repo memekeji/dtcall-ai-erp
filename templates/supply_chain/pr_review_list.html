@@ -23,6 +23,7 @@
                     </div>
                 </div>
                 <div class="sc-toolbar-right">
+                    {% if perms.user.add_supply_chain_pr_review %}
                     <form method="post" action="{% url 'supply_chain:source_sync' %}">
                         {% csrf_token %}
                         <input type="hidden" name="target" value="pr_review_list">
@@ -30,9 +31,12 @@
                             <i class="layui-icon layui-icon-refresh-3"></i> 同步待审领料申请
                         </button>
                     </form>
+                    {% endif %}
+                    {% if perms.user.add_supply_chain_pr_review %}
                     <a href="{% url 'supply_chain:pr_review_create' %}" class="layui-btn layui-btn-sm">
                         <i class="layui-icon layui-icon-add-1"></i> 新建 PR 审核任务
                     </a>
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -81,7 +85,7 @@
                 </div>
             </form>
 
-            <div class="sc-form-section">
+            {% if perms.user.approve_supply_chain_pr_review and batch_ready_count %}<div class="sc-form-section">
                 <div class="sc-form-section-title">周期批量审批</div>
                 <form class="layui-form" method="post" action="{% url 'supply_chain:pr_review_batch_approve' %}">
                     {% csrf_token %}
@@ -90,11 +94,11 @@
                             <input type="text" name="note" placeholder="输入本轮周期审批备注，例如：周一 MRP 批量放行" class="layui-input">
                         </div>
                         <div class="layui-col-md4">
-                            <button type="submit" class="layui-btn">执行周期批量审批</button>
+                            <button type="submit" class="layui-btn">审批全部 {{ batch_ready_count }} 条可批量放行任务</button>
                         </div>
                     </div>
                 </form>
-            </div>
+            </div>{% endif %}
 
             <table class="layui-table sc-table-compact" lay-skin="line">
                 <thead>

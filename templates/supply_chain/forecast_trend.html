@@ -23,7 +23,10 @@
                 </div>
                 <div class="sc-toolbar-right">
                     <form class="layui-form" method="get" style="display:inline-flex;gap:8px;align-items:center;">
-                        <input type="text" name="product_id" value="{{ product_id }}" placeholder="产品ID筛选" class="layui-input">
+                        <select name="product_id" aria-label="按产品筛选" class="layui-input" lay-ignore>
+                            <option value="">全部产品</option>
+                            {% for option in products %}<option value="{{ option.pk }}"{% if product.pk == option.pk %} selected{% endif %}>{{ option.code }} · {{ option.name }}</option>{% endfor %}
+                        </select>
                         <button class="layui-btn layui-btn-sm" type="submit"><i class="layui-icon layui-icon-search"></i></button>
                         <a href="{% url 'supply_chain:forecast_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">返回列表</a>
                     </form>

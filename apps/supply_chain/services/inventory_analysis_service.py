@@ -9,13 +9,17 @@ def _to_decimal(value):
     return Decimal(str(value or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
+def _inventory_totals():
+    return {row['item_id']: row for row in Inventory.objects.values('item_id').annotate(
+        total_quantity=Sum('quantity'), total_available=Sum('available_quantity'),
+    )}
+
+
 def build_inventory_analysis_rows():
     rows = []
+    totals = _inventory_totals()
     for item in InventoryItem.objects.all().order_by('code'):
-        inventory_total = Inventory.objects.filter(item=item).aggregate(
-            total_quantity=Sum('quantity'),
-            total_available=Sum('available_quantity'),
-        )
+        inventory_total = totals.get(item.pk, {})
         available_quantity = _to_decimal(inventory_total.get('total_available'))
         total_quantity = _to_decimal(inventory_total.get('total_quantity'))
         safety_stock = _to_decimal(item.safety_stock)
@@ -56,21 +60,18 @@ def build_inventory_analysis_summary():
 
 def build_inventory_deep_analysis():
     """Deep inventory analysis: turnover rate, dead stock, ABC classification."""
-    from django.db.models import Sum, Q
     from django.utils import timezone
     import datetime
 
     rows = []
     items = InventoryItem.objects.all().order_by("-standard_cost")
     total_value = Decimal("0")
+    totals = _inventory_totals()
 
     for item in items:
-        inv = Inventory.objects.filter(item=item).aggregate(
-            total_qty=Sum("quantity"),
-            avail_qty=Sum("available_quantity"),
-        )
-        total_qty = _to_decimal(inv.get("total_qty"))
-        avail_qty = _to_decimal(inv.get("avail_qty"))
+        inv = totals.get(item.pk, {})
+        total_qty = _to_decimal(inv.get('total_quantity'))
+        avail_qty = _to_decimal(inv.get('total_available'))
         standard_cost = _to_decimal(getattr(item, "standard_cost", 0) or 0)
         item_value = avail_qty * standard_cost
         total_value += item_value
@@ -88,10 +89,11 @@ def build_inventory_deep_analysis():
     abc_rows = []
     for r in rows:
         cumulative += r["item_value"]
+        prior_pct = (cumulative - r['item_value']) / total_value * 100 if total_value else 100
         pct = float(cumulative / total_value * 100) if total_value else 0
-        if pct <= 70:
+        if prior_pct < 70:
             abc = "A"
-        elif pct <= 90:
+        elif prior_pct < 90:
             abc = "B"
         else:
             abc = "C"
@@ -112,7 +114,7 @@ def build_inventory_deep_analysis():
     dead_stock_count = sum(1 for r in abc_rows if r.get("is_dead_stock"))
     dead_stock_value = sum(r["item_value"] for r in abc_rows if r.get("is_dead_stock"))
 
-    safety_breach = sum(1 for r in abc_rows if r["avail_qty"] <= _to_decimal(getattr(r["item"], "safety_stock", 0) or 0))
+    safety_breach = sum(1 for r in abc_rows if 0 < r['item'].safety_stock and r['avail_qty'] <= r['item'].safety_stock)
 
     return {
         "value_rows": abc_rows,

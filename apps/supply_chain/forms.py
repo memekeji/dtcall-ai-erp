@@ -1,8 +1,10 @@
 import json
+from decimal import Decimal
 
 from pathlib import Path
 
 from django import forms
+from apps.contract.models import Supplier
 
 from .models import (
     DemandForecastPlan,
@@ -34,6 +36,13 @@ class DemandForecastPlanForm(_BaseStyledModelForm):
         super().__init__(*args, **kwargs)
         self.fields['product'].required = True
 
+    def clean(self):
+        data = super().clean()
+        start, end = data.get('period_start'), data.get('period_end')
+        if start and end and end < start:
+            self.add_error('period_end', '结束日期不能早于开始日期')
+        return data
+
     class Meta:
         model = DemandForecastPlan
         fields = [
@@ -52,7 +61,7 @@ class DemandForecastPlanForm(_BaseStyledModelForm):
 
 class ForecastRunForm(forms.Form):
     manual_adjustment = forms.DecimalField(max_digits=14, decimal_places=2, required=False)
-    actual_quantity = forms.DecimalField(max_digits=14, decimal_places=2, required=False)
+    actual_quantity = forms.DecimalField(max_digits=14, decimal_places=2, min_value=0, required=False)
 
 
 class ForecastReviewForm(forms.Form):
@@ -66,6 +75,14 @@ class ForecastReviewForm(forms.Form):
 
 
 class OutsourceIssueOrderForm(_BaseStyledModelForm):
+    quantity = forms.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0.01'))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .services.source_service import eligible_production_plans
+        self.fields['production_plan'].queryset = eligible_production_plans().order_by('-create_time', '-pk')
+        self.fields['product'].required = True
+
     class Meta:
         model = OutsourceIssueOrder
         fields = [
@@ -83,6 +100,13 @@ class OutsourceStatusForm(forms.Form):
         ('notify_pickup', '通知领料'),
         ('close_order', '关闭订单'),
     ))
+
+
+class OutsourceSupplierForm(forms.Form):
+    supplier = forms.ModelChoiceField(
+        queryset=Supplier.objects.filter(is_active=True).order_by('name', 'pk'),
+        label='委外供应商', widget=forms.Select(attrs={'class': 'layui-input'}),
+    )
 
 
 class PRReviewTaskForm(_BaseStyledModelForm):
@@ -253,6 +277,7 @@ class PriceReviewDocumentForm(forms.Form):
 
 
 class SampleRequestForm(_BaseStyledModelForm):
+    quantity = forms.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0.01'))
     class Meta:
         model = SampleRequest
         fields = [
@@ -270,7 +295,7 @@ class SampleRequestForm(_BaseStyledModelForm):
 
 
 class SampleReceiptForm(forms.Form):
-    received_quantity = forms.DecimalField(max_digits=14, decimal_places=2)
+    received_quantity = forms.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0.01'))
     location = forms.CharField(max_length=100)
     photo_file = forms.FileField(required=False)
 

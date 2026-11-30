@@ -29,14 +29,14 @@
 </div><aside class="sc-detail-side">
     <div class="layui-card sc-sticky-panel"><div class="layui-card-header">下一步操作</div><div class="layui-card-body">
         <a href="{% url 'supply_chain:forecast_qa' plan.id %}" class="layui-btn layui-btn-fluid layui-btn-primary">进入智能问答</a>
-        {% if plan.status == 'draft' or plan.status == 'generated' or plan.status == 'rejected' %}
+        {% if perms.user.add_supply_chain_forecast %}{% if plan.status == 'draft' or plan.status == 'generated' or plan.status == 'rejected' %}
         <form method="post" action="{% url 'supply_chain:forecast_run' plan.id %}" class="sc-work-form">{% csrf_token %}
             <div class="sc-form-hint">系统自动读取销售、库存、生产与采购数据。</div>
             <label class="sc-field-label">人工修正量（可选）</label><input type="number" step="0.01" name="manual_adjustment" class="layui-input">
             <label class="sc-field-label">实际需求量（回溯时填写）</label><input type="number" step="0.01" name="actual_quantity" class="layui-input">
             <button class="layui-btn layui-btn-fluid">生成预测并发起评审</button>
-        </form>{% endif %}
-        {% if latest_review and latest_review.status == 'pending' %}
+        </form>{% endif %}{% endif %}
+        {% if perms.user.approve_supply_chain_forecast and latest_review and latest_review.status == 'pending' %}
         <form method="post" action="{% url 'supply_chain:forecast_review' latest_review.id %}" class="sc-work-form">{% csrf_token %}<input type="hidden" name="decision" value="approve"><input name="comment" placeholder="通过意见" class="layui-input"><button class="layui-btn layui-btn-fluid layui-btn-normal">评审通过</button></form>
         <form method="post" action="{% url 'supply_chain:forecast_review' latest_review.id %}" class="sc-work-form">{% csrf_token %}<input type="hidden" name="decision" value="reject"><input name="comment" placeholder="驳回原因" class="layui-input"><button class="layui-btn layui-btn-fluid layui-btn-danger">评审驳回</button></form>
         {% endif %}

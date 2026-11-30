@@ -23,6 +23,7 @@
                     </div>
                 </div>
                 <div class="sc-toolbar-right">
+                    {% if perms.user.add_supply_chain_price_review %}
                     <form method="post" action="{% url 'supply_chain:source_sync' %}">
                         {% csrf_token %}
                         <input type="hidden" name="target" value="price_review_list">
@@ -30,10 +31,13 @@
                             <i class="layui-icon layui-icon-refresh-3"></i> 同步采购订单报价
                         </button>
                     </form>
+                    {% endif %}
                     <a href="{% url 'supply_chain:price_review_report' %}" class="layui-btn layui-btn-sm layui-btn-primary"><i class="layui-icon layui-icon-chart"></i> 成本报表</a>
+                    {% if perms.user.add_supply_chain_price_review %}
                     <a href="{% url 'supply_chain:price_review_create' %}" class="layui-btn layui-btn-sm">
                         <i class="layui-icon layui-icon-add-1"></i> 新建单价复核单
                     </a>
+                    {% endif %}
                 </div>
             </div>
         </div>

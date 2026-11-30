@@ -141,14 +141,13 @@ def _insight_response(insight):
     })
 
 
-def _finish_refresh(request, insight):
-    next_route = request.POST.get('next')
-    if next_route:
+def _finish_refresh(request, insight, route):
+    if request.POST.get('next') == route:
         if insight.status == insight.STATUS_SUCCESS:
             messages.success(request, 'AI分析已刷新')
         else:
             messages.warning(request, 'AI刷新失败，已保留上次有效结论')
-        return redirect(next_route)
+        return redirect(route)
     return _insight_response(insight)
 
 
@@ -172,7 +171,7 @@ def dashboard_ai_refresh(request):
             ][:5],
         ),
     )
-    return _finish_refresh(request, insight)
+    return _finish_refresh(request, insight, 'supply_chain:dashboard')
 
 
 @login_required
@@ -196,7 +195,7 @@ def inventory_ai_refresh(request):
             ][:5],
         ),
     )
-    return _finish_refresh(request, insight)
+    return _finish_refresh(request, insight, 'supply_chain:inventory_analysis')
 
 
 @login_required
@@ -222,7 +221,7 @@ def sample_ai_refresh(request):
             overdue_details=overdue_details,
         ),
     )
-    return _finish_refresh(request, insight)
+    return _finish_refresh(request, insight, 'supply_chain:sample_list')
 
 
 forecast_ai_summary.permission_required = 'user.view_supply_chain_forecast'
