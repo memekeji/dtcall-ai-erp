@@ -43,6 +43,11 @@ class ConversationConsumer(AsyncWebsocketConsumer):
             return
 
         action = payload.get('action')
+        if action in {'send', 'read'}:
+            from apps.system.middleware.deployment_license import READ_ONLY_MESSAGE, writes_allowed
+            if not await database_sync_to_async(writes_allowed)():
+                await self.send_json_error(READ_ONLY_MESSAGE, code='deployment_read_only')
+                return
         if action == 'send':
             content = payload.get('content', '')
             try:

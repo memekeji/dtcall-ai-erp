@@ -21,6 +21,10 @@ from apps.system.database_setup import initialize_database_on_startup
 
 initialize_database_on_startup()
 
+from apps.system.deployment import start_sync_worker
+
+start_sync_worker()
+
 from apps.message.routing import websocket_urlpatterns  # noqa: E402
 
 application = ProtocolTypeRouter({

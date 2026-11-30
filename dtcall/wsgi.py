@@ -20,3 +20,7 @@ application = get_wsgi_application()
 from apps.system.database_setup import initialize_database_on_startup
 
 initialize_database_on_startup()
+
+from apps.system.deployment import start_sync_worker
+
+start_sync_worker()

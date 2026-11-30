@@ -150,6 +150,9 @@
 </head>
 <body>
     <div class="layui-fluid">
+        {% if request.user.is_superuser %}
+        <p style="margin-bottom: 12px"><a class="layui-btn layui-btn-primary" href="{% url 'system:deployment_settings' %}">部署授权与使用统计</a></p>
+        {% endif %}
         <div class="layui-row layui-col-space15">
             <div class="layui-col-md12">
                 <div class="layui-card">

@@ -15,6 +15,7 @@ SKIP_URL_PREFIXES = [
     '/get-new-captcha/',
     '/favicon.ico',
     '/setup/database/',
+    '/system/deployment/',
     '/message/unread-count/',
     '/api/token/',
 ]

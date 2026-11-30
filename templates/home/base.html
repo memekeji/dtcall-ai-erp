@@ -2739,6 +2739,7 @@
 
     {% if not is_embedded %}
     <script src="{% static 'js/update.js' %}"></script>
+    {% if request.user.is_authenticated %}{% include 'config/deployment_prompt.html' %}{% endif %}
 
     <!-- 更新日记弹窗 -->
     <div class="changelog-overlay" id="changelogOverlay" style="display:none;">

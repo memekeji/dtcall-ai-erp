@@ -1,0 +1,30 @@
+.deployment-dialog, .deployment-settings { color: #24353b; line-height: 1.6; }
+.deployment-dialog {
+    inline-size: min(36rem, calc(100% - 2rem));
+    max-block-size: calc(100% - 2rem);
+    padding: 1.5rem;
+    border: 1px solid #c9d5da;
+    border-radius: 8px;
+    box-sizing: border-box;
+    color-scheme: light;
+}
+.deployment-dialog::backdrop { background: rgb(16 28 34 / 54%); }
+.deployment-dialog h2, .deployment-settings h2 { font-size: 1.375rem; margin: 0 0 .75rem; font-weight: 650; }
+.deployment-dialog p, .deployment-settings p { margin: .65rem 0; overflow-wrap: anywhere; }
+.deployment-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; margin: .8rem 0; }
+.deployment-actions .layui-btn { margin: 0; }
+.deployment-choice { display: flex; align-items: center; gap: .45rem; }
+.deployment-choice input { inline-size: 1rem; block-size: 1rem; accent-color: #08776b; }
+.deployment-notice:not([hidden]) {
+    position: fixed; inset-block-end: 1rem; inset-inline: 1rem auto; z-index: 1010;
+    max-inline-size: calc(100% - 2rem); padding: .65rem .9rem;
+    border: 1px solid #bb8f42; border-radius: 6px; background: #fff8e8; color: #5b4015;
+}
+.deployment-notice a, .deployment-settings a:not(.layui-btn) { color: #155d75; text-decoration: underline; }
+.deployment-settings { box-sizing: border-box; max-inline-size: 56rem; margin: 0 auto; padding: 1.5rem; }
+.deployment-settings h1 { font-size: 2rem; font-weight: 650; margin: .65rem 0 1.2rem; }
+.deployment-settings section { padding: 1rem 0; border-top: 1px solid #d6e1e5; }
+.deployment-settings dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; }
+.deployment-settings dd { margin: 0; overflow-wrap: anywhere; }
+.deployment-settings summary { cursor: pointer; }
+.deployment-dialog :focus-visible, .deployment-settings :focus-visible { outline: 2px solid #155d75; outline-offset: 3px; }

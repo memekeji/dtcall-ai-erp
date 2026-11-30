@@ -1,0 +1,262 @@
+import base64
+import json
+import os
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from unittest import skipUnless
+from unittest.mock import patch
+
+import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from django.core.management import call_command
+from django.db import connection
+from django.test import Client, RequestFactory, TestCase, override_settings
+from django.urls import reverse
+
+from apps.system import deployment
+from apps.system.middleware.deployment_license import DeploymentLicenseMiddleware
+
+
+UUID = 'e0381ee6-f0f7-4279-9322-38aa36fadb55'
+
+
+@override_settings(STORAGES={
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
+class DeploymentTests(TestCase):
+    def setUp(self):
+        self.now = int(time.time() * 1000)
+        self.key = Ed25519PrivateKey.generate()
+        public = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        config = override_settings(DTCALL_LICENSE_PUBLIC_KEY=base64.b64encode(public).decode(), TELEMETRY_DISABLED=False)
+        config.enable()
+        self.addCleanup(config.disable)
+        self.state = deployment.get_state()
+
+    def signed(self, issued=None, expires=0, uuid=UUID, revision=1):
+        issued = self.now if issued is None else issued
+        claims = {'uuid': uuid, 'status': 'expired' if expires and expires <= issued else 'active',
+                  'expiresAt': expires, 'issuedAt': issued, 'revision': revision}
+        signature = self.key.sign(b'dtcall-license-v1\n' + json.dumps(claims, separators=(',', ':')).encode())
+        return {'claims': claims, 'signature': base64.urlsafe_b64encode(signature).decode().rstrip('=')}
+
+    def test_first_run_and_verified_offline_cache_both_end_after_ten_days(self):
+        self.assertEqual(deployment.license_status(self.state, self.state.initialized_at), 'initial_grace')
+        self.assertEqual(deployment.license_status(self.state, self.state.initialized_at + deployment.TEN_DAYS), 'offline_expired')
+        self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
+        self.state.refresh_from_db()
+        self.assertEqual(deployment.license_status(self.state, self.now + deployment.TEN_DAYS - 1), 'active')
+        self.assertEqual(deployment.license_status(self.state, self.now + deployment.TEN_DAYS), 'offline_expired')
+
+    def test_renewal_cannot_be_rolled_back_and_expiration_beats_offline_cache(self):
+        self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100, revision=2), UUID, now=self.now))
+        self.assertFalse(deployment.accept_license(self.signed(issued=self.now + 1000), UUID, now=self.now + 1000))
+        self.assertFalse(deployment.accept_license(self.signed(uuid='c59fa4ad-b6aa-41e1-949c-d622a488cc98', revision=3), UUID, now=self.now))
+        self.state.refresh_from_db()
+        self.assertEqual(deployment.license_status(self.state, self.now - 1000), 'expired')
+
+    @patch('apps.system.deployment.request_official')
+    def test_initial_or_rejected_consent_registers_without_a_single_statistic(self, send):
+        send.return_value = {'uuid': UUID, 'license': self.signed()}
+        self.assertIsNone(self.state.telemetry_choice)
+        deployment.sync_once()
+        self.state.refresh_from_db()
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0], 'register')
+        self.assertEqual(set(send.call_args.args[1]), {'instanceKey'})
+        self.assertNotEqual(send.call_args.args[1]['instanceKey'], self.state.instance_key)
+        self.assertEqual(self.state.uuid, UUID)
+        deployment.set_telemetry(False)
+        deployment.sync_once()
+        self.assertEqual(send.call_count, 1)
+
+    @patch('apps.system.deployment.request_official')
+    @patch('apps.system.deployment.statistics')
+    def test_weekly_report_and_withdrawal(self, statistics, send):
+        deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now)
+        deployment.set_telemetry(True)
+        statistics.return_value = {'uuid': UUID}
+        send.return_value = {}
+        deployment.sync_once()
+        deployment.sync_once()
+        statistics.assert_called_once()
+        self.assertEqual([call.args[0] for call in send.call_args_list], ['telemetry'])
+        deployment.set_telemetry(False)
+        self.state.refresh_from_db()
+        self.assertTrue(self.state.delete_pending)
+        self.assertEqual(self.state.reported_at, 0)
+        deployment.sync_once()
+        self.assertEqual(send.call_args.args, ('telemetry', {'uuid': UUID}))
+        self.assertEqual(send.call_args.kwargs['method'], 'DELETE')
+        self.state.refresh_from_db()
+        self.assertFalse(self.state.delete_pending)
+
+    def test_invalid_signature_and_old_replay_cannot_extend_access(self):
+        signed = self.signed()
+        self.assertTrue(deployment.accept_license(signed, UUID, allow_register=True, now=self.now))
+        self.assertFalse(deployment.accept_license(signed, UUID, now=self.now + 100))
+        self.state.refresh_from_db()
+        self.state.license['claims']['expiresAt'] = 999
+        self.assertEqual(deployment.license_status(self.state, self.now), 'invalid_license')
+
+    def test_clock_progress_does_not_renew_cache_and_large_rollback_locks(self):
+        self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
+        self.state.refresh_from_db()
+        later = self.now + deployment.TEN_DAYS
+        self.assertTrue(deployment.observe_clock(self.state, later))
+        self.assertEqual(self.state.last_verified_at, self.now)
+        self.assertEqual(deployment.license_status(self.state, later), 'offline_expired')
+        self.assertEqual(deployment.license_status(self.state, later - deployment.CLOCK_SKEW), 'offline_expired')
+        self.assertEqual(deployment.license_status(self.state, later - deployment.CLOCK_SKEW - 1), 'clock_rollback')
+
+    @override_settings(TELEMETRY_DISABLED=True)
+    @patch('apps.system.deployment.request_official')
+    def test_forced_off_is_persisted_without_disabling_registration(self, send):
+        self.assertEqual(deployment.set_telemetry(True).telemetry_choice, 'declined')
+        send.return_value = {'uuid': UUID, 'license': self.signed()}
+        deployment.sync_once()
+        self.state.refresh_from_db()
+        self.assertEqual(self.state.uuid, UUID)
+        self.assertEqual(self.state.telemetry_choice, 'declined')
+
+    def test_readonly_preserves_reads_and_blocks_writes(self):
+        from django.http import HttpResponse
+
+        deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now)
+        middleware = DeploymentLicenseMiddleware(lambda request: HttpResponse('ok'))
+        factory = RequestFactory()
+        self.assertEqual(middleware(factory.post('/customer/create/')).status_code, 423)
+        self.assertEqual(middleware(factory.get('/customer/')).status_code, 200)
+        self.assertEqual(middleware(factory.post('/user/login-submit/')).status_code, 200)
+
+    def test_cli_disable_cannot_be_overridden_by_web_settings(self):
+        deployment.set_telemetry(True)
+        call_command('telemetry', 'disable')
+        self.assertTrue(deployment.telemetry_forced_off())
+        self.assertEqual(deployment.set_telemetry(True).telemetry_choice, 'declined')
+        call_command('telemetry', 'unlock')
+        self.assertFalse(deployment.telemetry_forced_off())
+        self.assertEqual(deployment.get_state().telemetry_choice, 'declined')
+
+    def test_explicit_consent_records_the_protocol_version(self):
+        state = deployment.set_telemetry(True)
+        self.assertEqual(state.data.get('consent_version'), '1')
+        self.assertGreater(state.consent_at, 0)
+        self.assertEqual(deployment.set_telemetry(False).data.get('consent_version'), '')
+
+    def test_readonly_returns_locked_when_a_get_view_attempts_to_write(self):
+        deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now)
+
+        def mutating_get(request):
+            with connection.cursor() as cursor:
+                cursor.execute('UPDATE system_deployment_record SET state = %s', ['{}'])
+
+        response = DeploymentLicenseMiddleware(mutating_get)(RequestFactory().get('/home/'))
+        self.assertEqual(response.status_code, 423)
+
+    def test_browser_choice_is_pending_and_existing_customer_export_keeps_its_audit(self):
+        from apps.crm.models import DataExportAudit
+        from apps.user.models import Admin
+
+        admin = Admin.objects.create_superuser(username='deployment-admin', password='not-a-real-password')
+        self.client.force_login(admin)
+        self.assertTrue(self.client.get(reverse('system:deployment_status')).json()['needsChoice'])
+        self.assertContains(self.client.get(reverse('system:deployment_settings')), '启用可选使用统计')
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(admin)
+        self.assertEqual(csrf_client.post(reverse('system:deployment_settings'), {'action': 'accept'}).status_code, 403)
+        self.client.post(reverse('system:deployment_settings'), {'action': 'decline'})
+        self.assertFalse(self.client.get(reverse('system:deployment_status')).json()['needsChoice'])
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
+        response = self.client.get(reverse('customer:crm_customer_export'), {'purpose': '只读导出测试'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(DataExportAudit.objects.count(), 1)
+
+    @skipUnless(os.getenv('DTCALL_TEST_SITE_BINARY'), '官网 Go 可执行文件未配置')
+    def test_real_website_registration_statistics_expiry_and_device_renewal(self):
+        binary = str(Path(os.environ['DTCALL_TEST_SITE_BINARY']).resolve())
+        seed = self.key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            host, port = sock.getsockname()
+        site = f'http://{host}:{port}'
+        password = secrets.token_urlsafe(24)
+        env = dict(os.environ, DTCALL_SITE_ADDR=f'{host}:{port}', DTCALL_SITE_MYSQL_DSN='',
+                   DTCALL_LICENSE_PRIVATE_KEY=base64.b64encode(seed).decode())
+        with tempfile.TemporaryDirectory() as directory:
+            storage = Path(directory) / 'storage'
+            storage.mkdir()
+            (storage / 'official-site.json').write_text(json.dumps({'users': [
+                {'id': 1, 'username': 'admin', 'password': password, 'displayName': 'Test Admin', 'role': '系统管理员', 'status': 'active'},
+            ]}), encoding='utf-8')
+            server = subprocess.Popen([binary], cwd=directory, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                with httpx.Client(base_url=site, timeout=3, trust_env=False) as client:
+                    self._exercise_site(server, client, site, password)
+            finally:
+                server.terminate()
+                server.wait(timeout=5)
+
+    def _exercise_site(self, server, client, site, password):
+        for _ in range(80):
+            self.assertIsNone(server.poll(), '临时官网提前关闭')
+            try:
+                login = client.post('/api/admin/auth/login', json={'username': 'admin', 'password': password})
+                break
+            except httpx.ConnectError:
+                time.sleep(0.05)
+        else:
+            self.fail('临时官网未启动')
+        self.assertEqual(login.status_code, 200, login.text)
+        auth = {'Authorization': 'Bearer ' + login.json()['data']['token']}
+        admin_endpoint = '/api/admin/deployments'
+        public_base = f'{site}/api/public/deployments'
+
+        def listed():
+            response = client.get(admin_endpoint, headers=auth)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()['data'][0]
+
+        with override_settings(DTCALL_LICENSE_URL=public_base, DEBUG=True):
+            deployment.set_telemetry(False)
+            deployment.sync_once()
+            uuid = deployment.get_state().uuid
+            self.assertTrue(uuid)
+            self.assertEqual(deployment.license_status(), 'active')
+            self.assertEqual(listed(), {'uuid': uuid, 'expiresAt': None, 'status': 'active', 'lastReport': None, 'telemetry': None})
+            deployment.set_telemetry(True)
+            deployment.sync_once()
+            self.assertEqual(set(listed()['telemetry']), {'uuid', 'version', 'environment', 'departmentCount', 'userRange', 'customerRange', 'orderRange', 'logo'})
+            deployment.set_telemetry(False)
+            deployment.sync_once()
+            self.assertIsNone(listed()['telemetry'])
+            self.assertEqual(client.put(admin_endpoint, headers=auth, json={'uuid': uuid, 'expiresAt': '2020-01-01T00:00:00Z'}).status_code, 200)
+            deployment.refresh_license()
+            self.assertEqual(deployment.license_status(), 'expired')
+
+            from apps.user.models import Admin, Menu, SystemModule
+            admin = Admin.objects.create_superuser(username='device-test', password='not-a-real-password')
+            self.client.force_login(admin)
+            module = SystemModule.objects.create(name='授权测试', code='deployment-test', is_active=True)
+            menu = Menu.objects.create(title='测试入口', src='/home/main/', module=module, status=1)
+            pin = reverse('home:quick_menu_pin')
+            payload = {'menu_id': menu.pk, 'is_pinned': True}
+            self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 423)
+            self.assertFalse(admin.menu_preferences.filter(menu=menu).exists())
+            self.assertEqual(client.put(admin_endpoint, headers=auth, json={'uuid': uuid, 'expiresAt': ''}).status_code, 200)
+            cors = client.options(f'{public_base}/license', headers={'Origin': 'http://device.local', 'Access-Control-Request-Method': 'POST'})
+            self.assertEqual(cors.headers.get('access-control-allow-origin'), '*')
+            device_response = client.post(f'{public_base}/license', json={'uuid': uuid}, headers={'Origin': 'http://device.local'})
+            self.assertEqual(device_response.status_code, 200)
+            with patch('apps.system.deployment.request_official', side_effect=httpx.ConnectError('server offline')):
+                refreshed = self.client.post(reverse('system:deployment_status'), device_response.json()['data'], content_type='application/json')
+            self.assertEqual(refreshed.json()['status'], 'active')
+            self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 200)
+            self.assertTrue(admin.menu_preferences.get(menu=menu).is_pinned)

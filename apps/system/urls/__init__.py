@@ -1,9 +1,12 @@
 from django.urls import path, include
 from apps.system import views
+from apps.system import deployment_license_views
 
 app_name = 'system'
 
 urlpatterns = [
+    path('deployment/', deployment_license_views.status_view, name='deployment_status'),
+    path('deployment/settings/', deployment_license_views.settings_view, name='deployment_settings'),
     path('config/', views.config_list, name='config_list'),
     path('config/toggle/', views.config_toggle, name='config_toggle'),
     path('config/update/', views.config_update, name='config_update'),

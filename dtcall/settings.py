@@ -251,6 +251,10 @@ ONLYOFFICE_DOCUMENT_TITLE_MAX_LENGTH = _env_int('ONLYOFFICE_DOCUMENT_TITLE_MAX_L
 
 # Application definition
 AUTH_USER_MODEL = 'user.Admin'
+DTCALL_LICENSE_URL = os.environ.get('DTCALL_LICENSE_URL', '').strip() or 'https://www.dtcall.cn/api/public/deployments'
+DTCALL_LICENSE_PUBLIC_KEY = os.environ.get('DTCALL_LICENSE_PUBLIC_KEY', '').strip()
+DTCALL_DEPLOYMENT_WORKER = 'test' not in sys.argv[1:2]
+TELEMETRY_DISABLED = _env_bool('TELEMETRY_DISABLED')
 CELERY_BEAT_AVAILABLE = (
     find_spec('celery') is not None
     and find_spec('django_celery_beat') is not None
@@ -326,6 +330,7 @@ MIDDLEWARE = [
     'apps.system.middleware.module_access_middleware.ModuleAccessMiddleware',
     'apps.system.middleware.data_permission_middleware.DataPermissionMiddleware',
     'apps.system.middleware.permission_middleware.PermissionMiddleware',
+    'apps.system.middleware.deployment_license.DeploymentLicenseMiddleware',
     'apps.system.middleware.operation_log_middleware.OperationLogMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]

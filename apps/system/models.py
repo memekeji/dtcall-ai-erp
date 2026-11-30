@@ -14,6 +14,10 @@ except ImportError:
     OAMeetingRoom = None
 
 
+class DeploymentRecord(models.Model):
+    state = models.TextField()
+
+
 class AssetCategory(models.Model):
     """资产分类"""
     name = models.CharField(max_length=100, verbose_name='分类名称')
