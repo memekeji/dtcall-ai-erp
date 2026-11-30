@@ -6,9 +6,7 @@
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Group
 from apps.user.config.permission_nodes import PERMISSION_NODES
-from apps.user.models.permission import DepartmentGroup
 from apps.user.models import Admin
-from apps.department.models import Department
 from django.core.cache import cache
 import logging
 
@@ -19,6 +17,7 @@ AUTH_CACHE_TIMEOUT = 5 * 60
 # The role editor configures user.* nodes. These older module checks and grants
 # refer to the same operations, not to a general app-label wildcard.
 LEGACY_ROLE_PERMISSIONS = {
+    'user.view_admin': 'user.view_employee',
     **{f'message.{entry["codename"]}': f'user.{entry["codename"]}'
        for key in ('conversation_center', 'message_center', 'message_preference', 'message_stats')
        for entry in PERMISSION_NODES['personal']['children'][key]['permissions']},
@@ -71,15 +70,13 @@ class AdminAuthBackend(ModelBackend):
             return cached
 
         try:
-            department = Department.objects.filter(id=user_obj.did).first()
-
-            if department and department.status == 1:
-                department_groups = DepartmentGroup.objects.filter(
-                    department=department)
-                department_group_ids = {
-                    dg.group.id for dg in department_groups}
-                cache.set(cache_key, department_group_ids, AUTH_CACHE_TIMEOUT)
-                return department_group_ids
+            department_groups = Group.objects.filter(
+                department_groups__department_id=user_obj.did,
+                department_groups__department__status=1,
+            ).exclude(extension__status=False)
+            department_group_ids = set(department_groups.values_list('id', flat=True))
+            cache.set(cache_key, department_group_ids, AUTH_CACHE_TIMEOUT)
+            return department_group_ids
         except Exception as e:
             logger.error(f"获取用户部门角色失败: {e}")
 

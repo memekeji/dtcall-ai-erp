@@ -5,6 +5,7 @@ from pathlib import Path
 
 from django.core.management import call_command
 from django.apps import apps
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -373,6 +374,9 @@ class EmployeeEntryDateFormTests(TestCase):
         })
         self.assertTrue(employee_form.is_valid(), employee_form.errors)
         employee = employee_form.save()
+        employee.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='change_employee',
+        ))
         self.client.force_login(employee)
 
         response = self.client.post(
@@ -429,6 +433,9 @@ class EmployeeEntryDateFormTests(TestCase):
         })
         self.assertTrue(employee_form.is_valid(), employee_form.errors)
         employee = employee_form.save()
+        employee.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='change_employee',
+        ))
         self.client.force_login(employee)
 
         response = self.client.post(
@@ -490,11 +497,14 @@ class EmployeeContractAndCenterFormTests(TestCase):
         self.position = Position.objects.create(title='合同测试岗位', status=1)
         self.employee = Admin.objects.create_user(
             username='contract-center-test', password='test-password',
-            name='合同测试员工', mobile='13800138000', email='', status=1,
+            name='合同测试员工', mobile='13800138000', email='', status=1, did=self.department.pk,
         )
         self.client.force_login(self.employee)
 
     def test_contract_create_renders_contract_fields_and_saves_contract(self):
+        self.employee.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='add_employee_contract',
+        ))
         response = self.client.get(reverse('user:employee_contract_add'))
 
         self.assertEqual(response.status_code, 200)

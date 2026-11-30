@@ -4,20 +4,26 @@ from django.http import JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from apps.department.models import Department
 from django.db.models import Q
+from apps.user.department_scope import filter_departments_by_scope
 
 
 class DepartmentListAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
     """部门列表API视图"""
-    permission_required = 'department.view_department'
+    permission_required = 'user.view_department'
 
     def get(self, request):
         """获取部门列表"""
-        page = int(request.GET.get('page', 1))
-        limit = int(request.GET.get('limit', 20))
+        try:
+            page = int(request.GET.get('page', 1))
+            limit = int(request.GET.get('limit', 20))
+            if not 1 <= page <= 1000000 or not 1 <= limit <= 200:
+                raise ValueError
+        except ValueError:
+            return JsonResponse({'code': 400, 'msg': '分页参数无效'}, status=400)
         keyword = request.GET.get('keyword', '')
         status = request.GET.get('status', '')
 
-        queryset = Department.objects.all()
+        queryset = filter_departments_by_scope(Department.objects.all(), request.user)
 
         if keyword:
             queryset = queryset.filter(
@@ -57,12 +63,12 @@ class DepartmentListAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
 class DepartmentDetailAPIView(
         LoginRequiredMixin, PermissionRequiredMixin, View):
     """部门详情API视图"""
-    permission_required = 'department.view_department'
+    permission_required = 'user.view_department'
 
     def get(self, request, pk):
         """获取部门详情"""
         try:
-            dept = Department.objects.get(id=pk)
+            dept = filter_departments_by_scope(Department.objects.all(), request.user).get(id=pk)
             data = {
                 'id': dept.id,
                 'title': dept.name,  # 使用name字段作为title
@@ -83,8 +89,8 @@ class DepartmentDetailAPIView(
         except Department.DoesNotExist:
             return JsonResponse({
                 'code': 404,
-                'msg': 'Department not found'
-            })
+                'msg': '部门不存在'
+            }, status=404)
 
 
 class DepartmentListView(LoginRequiredMixin, ListView):

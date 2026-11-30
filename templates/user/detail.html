@@ -115,7 +115,7 @@
     </div>
 
     <div class="action-buttons">
-        <a href="javascript:;" class="layui-btn layui-btn-normal edit-employee" data-id="{{ employee.id }}">编辑</a>
+        {% if can_edit_employee %}<a href="javascript:;" class="layui-btn layui-btn-normal edit-employee" data-id="{{ employee.id }}">编辑</a>{% endif %}
         <a href="javascript:;" class="layui-btn layui-btn-primary close-panel">返回</a>
     </div>
 
@@ -155,8 +155,6 @@
         <h3>其他信息</h3>
         <table class="info-table">
             <tr><td>SIP账号</td><td>{{ employee.sip_account|default:'-' }}</td></tr>
-            <tr><td>SIP密码</td><td>{{ employee.sip_password|default:'-' }}</td></tr>
-            <tr><td>数据权限</td><td>暂未配置</td></tr>
             <tr><td>备注信息</td><td>{{ employee.desc|default:'-'|linebreaks }}</td></tr>
         </table>
     </div>

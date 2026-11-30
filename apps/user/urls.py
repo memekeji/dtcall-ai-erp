@@ -1,11 +1,12 @@
 from django.urls import path, include
 from django.shortcuts import redirect
 from .views import admin_views, department_views, menu_views, log_views, group_views
+from apps.department.views import DepartmentListView
 from .views.group_permission_view import GroupPermissionView, MenuPermissionsAPIView
 from .views.department_role_views import DepartmentRoleManagementView, DepartmentRoleListAPIView
 from .views.employee_views import (
     EmployeeListView, EmployeeDetailView, EmployeeCreateView, EmployeeUpdateView, EmployeeDeleteView,
-    EmployeeListAPIView, EmployeeFileView, EmployeeTransferListView, EmployeeDimissionListView,
+    EmployeeListAPIView, EmployeeTransferListView, EmployeeDimissionListView,
     RewardPunishmentListView, RewardPunishmentCreateView, RewardPunishmentUpdateView, RewardPunishmentDeleteView,
     EmployeeCareListView, EmployeeCareCreateView, EmployeeCareUpdateView, EmployeeCareDeleteView,
     EmployeeContractListView, EmployeeContractDetailView, EmployeeContractCreateView,
@@ -58,7 +59,7 @@ urlpatterns = [
     # 员工专项管理
     path(
         'employee/<int:pk>/file/',
-        EmployeeFileView.as_view(),
+        EmployeeDetailView.as_view(),
         name='employee_file'),
     path(
         'employee/transfer/',
@@ -138,7 +139,7 @@ urlpatterns = [
     # 部门管理
     path(
         'department/',
-        department_views.DepartmentListView.as_view(),
+        DepartmentListView.as_view(),
         name='department_list'),
     path(
         'department/<int:pk>/',

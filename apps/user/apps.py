@@ -8,6 +8,7 @@ class UserConfig(AppConfig):
     verbose_name = '用户管理'
 
     def ready(self):
+        from . import signals  # noqa: F401
         post_migrate.connect(
             init_permission_basic_data_after_migrate,
             sender=self,

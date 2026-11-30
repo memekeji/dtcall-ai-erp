@@ -1,0 +1,17 @@
+<section class="layui-card" aria-labelledby="employee-contract-heading">
+    <h2 class="layui-card-header" id="employee-contract-heading">员工合同 · {{ contract.contract_number }}</h2>
+    <div class="layui-card-body">
+        <table class="layui-table">
+            <tbody>
+                <tr><th scope="row">员工</th><td>{{ contract.employee.name|default:contract.employee.username }}</td></tr>
+                <tr><th scope="row">部门</th><td>{{ contract.department.name }}</td></tr>
+                <tr><th scope="row">岗位</th><td>{{ contract.position }}</td></tr>
+                <tr><th scope="row">类型</th><td>{{ contract.get_contract_type_display }}</td></tr>
+                <tr><th scope="row">状态</th><td>{{ contract.get_status_display }}</td></tr>
+                <tr><th scope="row">合同起止日期</th><td>{{ contract.start_date|date:'Y-m-d' }} 至 {{ contract.end_date|date:'Y-m-d' }}</td></tr>
+                <tr><th scope="row">基本工资</th><td>{{ contract.salary }}</td></tr>
+                <tr><th scope="row">备注</th><td>{{ contract.remarks|default:'—'|linebreaksbr }}</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>

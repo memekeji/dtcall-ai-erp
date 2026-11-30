@@ -245,6 +245,7 @@ PERMISSION_NODES = {
                     {'codename': 'delete_department', 'name': '删除部门'},
                     {'codename': 'toggle_department_status', 'name': '禁用/启用部门'},
                     {'codename': 'manage_department_role', 'name': '角色管理'},
+                    {'codename': 'access_all_departments', 'name': '全部部门数据范围'},
                 ]
             },
             'position': {
@@ -264,7 +265,6 @@ PERMISSION_NODES = {
                     {'codename': 'add_employee', 'name': '新增员工'},
                     {'codename': 'change_employee', 'name': '编辑员工'},
                     {'codename': 'delete_employee', 'name': '删除员工'},
-                    {'codename': 'batch_import_employee', 'name': '批量导入'},
                 ]
             },
             'reward_punishment': {
@@ -284,6 +284,15 @@ PERMISSION_NODES = {
                     {'codename': 'change_employee_care', 'name': '编辑关怀'},
                     {'codename': 'delete_employee_care', 'name': '删除关怀'},
                 ]
+            },
+            'employee_contract': {
+                'name': '员工合同',
+                'permissions': [
+                    {'codename': 'view_employee_contract', 'name': '查看员工合同'},
+                    {'codename': 'add_employee_contract', 'name': '新增员工合同'},
+                    {'codename': 'change_employee_contract', 'name': '编辑员工合同'},
+                    {'codename': 'delete_employee_contract', 'name': '删除员工合同'},
+                ],
             },
         }
     },

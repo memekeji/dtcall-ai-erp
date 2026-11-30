@@ -610,6 +610,7 @@
         </div>
     </div>
 
+    {{ department_tree|json_script:"department-tree-data" }}
     <script type="text/html" id="statusTpl">
     {% verbatim %}
         {{#  if(d.is_active == 1) { }}
@@ -627,7 +628,7 @@
             <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
             {% endif %}
             {% if perms.user.manage_department_role or perms.user.change_role %}<a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="role_management">角色管理</a>{% endif %}
-            {% if perms.department.change_department %}{% verbatim %}
+            {% if perms.user.toggle_department_status %}{% verbatim %}
             {{#  if(Number(d.status) === 1 || d.is_active === true || d.is_active === 1 || d.is_active === '1'){ }}
             <a class="layui-btn layui-btn-xs" lay-event="disable">禁用</a>
             {{#  } else { }}
@@ -771,7 +772,7 @@
             }
 
             // 渲染部门树形结构
-            var departmentData = JSON.parse('{{ department_tree_json|safe|default:"[]" }}');
+            var departmentData = JSON.parse(document.getElementById('department-tree-data').textContent);
             if (departmentData && departmentData.length > 0) {
                 layui.tree.render({
                     elem: '#departmentTree',

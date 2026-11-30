@@ -7,6 +7,7 @@ from django.db import transaction
 from apps.user.models.permission import DepartmentGroup
 from apps.department.models import Department
 from apps.user.auth_backend import clear_user_permission_cache
+from apps.user.department_scope import filter_departments_by_scope
 from apps.user.models import Admin
 from .role_assignment_views import can_change_role_assignments
 
@@ -27,7 +28,7 @@ class DepartmentRoleManagementView(
         """获取部门角色管理页面"""
         try:
             # 获取部门信息
-            department = Department.objects.get(id=department_id)
+            department = filter_departments_by_scope(Department.objects.all(), request.user).get(id=department_id)
 
             # 获取所有角色
             roles = Group.objects.select_related('extension').order_by('name', 'id')
@@ -81,7 +82,7 @@ class DepartmentRoleManagementView(
                 return JsonResponse({'code': 400, 'msg': '所选角色不存在'}, status=400)
 
             with transaction.atomic():
-                department = Department.objects.select_for_update().get(pk=department_id)
+                department = filter_departments_by_scope(Department.objects.select_for_update(), request.user).get(pk=department_id)
                 assignments = DepartmentGroup.objects.filter(department=department)
                 previous_ids = set(assignments.values_list('group_id', flat=True))
                 if not can_change_role_assignments(request.user, previous_ids, selected_role_ids):
@@ -106,13 +107,13 @@ class DepartmentRoleManagementView(
 class DepartmentRoleListAPIView(
         LoginRequiredMixin, PermissionRequiredMixin, View):
     """获取部门角色列表API"""
-    permission_required = 'department.view_department'
+    permission_required = 'user.view_department'
 
     def get(self, request, department_id):
         """获取部门已分配的角色列表"""
         try:
             # 获取部门信息
-            department = Department.objects.get(id=department_id)
+            department = filter_departments_by_scope(Department.objects.all(), request.user).get(id=department_id)
 
             # 获取部门已分配的角色
             department_roles = DepartmentGroup.objects.filter(
@@ -128,4 +129,4 @@ class DepartmentRoleListAPIView(
             return JsonResponse(
                 {'code': 200, 'msg': '获取成功', 'data': roles_data})
         except Department.DoesNotExist:
-            return JsonResponse({'code': 404, 'msg': '部门不存在'})
+            return JsonResponse({'code': 404, 'msg': '部门不存在'}, status=404)

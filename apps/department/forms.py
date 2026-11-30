@@ -2,6 +2,7 @@ from django import forms
 from django.forms import ValidationError
 from .models import Department, normalize_department_name
 from apps.user.models import Admin
+from apps.user.department_scope import can_activate_department_roles, filter_departments_by_scope, filter_employees_by_department
 
 
 class DepartmentForm(forms.ModelForm):
@@ -87,13 +88,17 @@ class DepartmentForm(forms.ModelForm):
             try:
                 pid_int = int(pid_value)
                 # 验证部门是否存在
-                if Department.objects.filter(id=pid_int).exists():
-                    return pid_int
-                else:
-                    raise ValidationError('选择的上级部门不存在')
+                seen = {self.instance.pk}
+                ancestor = pid_int
+                while ancestor:
+                    if ancestor in seen:
+                        raise ValidationError('上级部门不能形成循环')
+                    seen.add(ancestor)
+                    ancestor = Department.objects.filter(pk=ancestor).values_list('pid', flat=True).first()
+                return pid_int
             except (ValueError, TypeError):
                 return None
-        return None  # 0或空表示无上级部门
+        return 0
 
     def clean_name(self):
         name = str(self.cleaned_data.get('name') or '').strip()
@@ -103,6 +108,9 @@ class DepartmentForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if self.operator is not None and self.instance.pk and self.instance.status != 1 and cleaned_data.get('status') == '1':
+            if not can_activate_department_roles(self.operator, self.instance.pk):
+                self.add_error('status', '不能恢复超出本人权限范围的部门角色')
         name = cleaned_data.get('name')
         if not name:
             return cleaned_data
@@ -135,16 +143,30 @@ class DepartmentForm(forms.ModelForm):
 
         # 获取所有对应的Admin对象
         try:
-            return Admin.objects.filter(id__in=leader_ids)
+            leaders = self.fields['manager'].queryset.filter(id__in=leader_ids)
+            if leaders.count() != len(set(leader_ids)):
+                raise ValidationError('部分负责人不在管理范围内')
+            return leaders
         except (ValueError, TypeError):
             raise ValidationError('负责人ID格式错误')
 
     def __init__(self, *args, **kwargs):
+        self.operator = operator = kwargs.pop('operator', None)
         super().__init__(*args, **kwargs)
 
         # 动态设置上级部门choices
         departments = Department.objects.all().order_by('sort', 'id')
+        if operator is not None:
+            departments = filter_departments_by_scope(departments, operator)
+            self.fields['manager'].queryset = filter_employees_by_department(Admin.objects.all(), operator)
+            if self.instance.pk:
+                if not departments.filter(pk=self.instance.pid).exists() and self.instance.pid:
+                    self.fields['pid'].disabled = True
+                if not operator.has_perm('user.toggle_department_status'):
+                    self.fields['status'].disabled = True
         pid_choices = [(0, '无上级部门（顶级部门）')]  # 默认选项
+        if self.fields['pid'].disabled:
+            pid_choices.append((self.instance.pid, '原上级部门'))
         for dept in departments:
             # 排除自己（编辑时不能选择自己为上级）
             if self.instance and self.instance.id and dept.id == self.instance.id:

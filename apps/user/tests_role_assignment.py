@@ -1,4 +1,5 @@
 from io import StringIO
+from datetime import date
 
 from captcha.models import CaptchaStore
 from django.conf import settings
@@ -9,7 +10,7 @@ from django.urls import reverse
 from django.core.management import call_command
 
 from apps.department.models import Department
-from apps.user.models import Admin, Menu, SystemModule
+from apps.user.models import Admin, EmployeeContract, Menu, SystemModule
 from apps.user.models.permission import DepartmentGroup
 from apps.user.views.group_permission_view import GroupPermissionView
 
@@ -199,21 +200,18 @@ class UserRoleAssignmentTests(TestCase):
     def test_department_role_changes_immediately_update_member_permissions(self):
         self.role.permissions.add(self.permission)
         self.assertFalse(self.user.has_perm('user.view_role'))
-
         response = self.client.post(
             reverse('user:department_role_management', kwargs={
                 'department_id': self.department.id,
             }),
             {'department_role_ids[]': [self.role.id]},
         )
-
         self.assertEqual(response.status_code, 200)
         self.assertTrue(self.user.has_perm('user.view_role'))
         page = self.client.get(reverse('user:department_role_management', kwargs={
             'department_id': self.department.id,
         }))
         self.assertContains(page, '测试角色（部门）')
-
         self.client.post(
             reverse('user:department_role_management', kwargs={
                 'department_id': self.department.id,
@@ -221,4 +219,251 @@ class UserRoleAssignmentTests(TestCase):
             {'department_role_ids[]': []},
         )
         self.assertFalse(self.user.has_perm('user.view_role'))
+
+    def test_department_employee_role_opens_employee_page_and_list_api(self):
+        self.role.permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission',
+            codename='view_employee',
+        ))
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        cache.clear()
+        self.client.force_login(self.user)
+
+        page = self.client.get(reverse('user:employee_list'))
+        listing = self.client.get(reverse('user:admin_list'), {
+            'dept_id': self.department.pk,
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.json()['code'], 0)
+
+    def test_employee_list_and_record_access_are_limited_to_visible_departments(self):
+        other_department = Department.objects.create(name='员工范围外部门', code='ROLE003')
+        other_employee = Admin.objects.create_user(
+            username='employee-outside-scope', password='test-password',
+            name='范围外员工', did=other_department.pk, status=1,
+        )
+        self.role.permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=['view_employee', 'change_employee'],
+        ))
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        self.user.auth_dids = str(self.department.pk)
+        self.user.son_dids = ''
+        self.user.save(update_fields=['auth_dids', 'son_dids'])
+        cache.clear()
+        self.client.force_login(self.user)
+
+        listing = self.client.get(reverse('user:admin_list'), HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        outside_filter = self.client.get(reverse('user:admin_list'), {
+            'dept_id': other_department.pk,
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        detail = self.client.get(reverse('user:employee_detail', args=[other_employee.pk]))
+        edit = self.client.get(reverse('user:employee_update', args=[other_employee.pk]))
+
+        self.assertEqual(listing.status_code, 200)
+        self.assertNotIn(other_employee.pk, {item['id'] for item in listing.json()['data']})
+        self.assertEqual(outside_filter.status_code, 403)
+        self.assertEqual(detail.status_code, 404)
+        self.assertEqual(edit.status_code, 404)
+        self.user.auth_dids = f'bad, {other_department.pk},'
+        self.user.save(update_fields=['auth_dids'])
+        self.assertEqual(self.client.get(reverse('user:employee_detail', args=[other_employee.pk])).status_code, 200)
+        self.user.auth_dids = ''
+        self.user.save(update_fields=['auth_dids'])
+        self.role.permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='access_all_departments',
+        ))
+        cache.clear()
+        self.assertEqual(self.client.get(reverse('user:employee_detail', args=[other_employee.pk])).status_code, 200)
+
+    def test_employee_mutations_require_the_matching_permission(self):
+        self.client.force_login(self.user)
+        employee = Admin.objects.create_user(
+            username='employee-mutation-target', password='test-password',
+            name='修改目标', did=self.department.pk, status=1,
+        )
+
+        update = self.client.post(reverse('user:employee_update', args=[employee.pk]), {'name': '越权修改'})
+        delete = self.client.post(reverse('user:employee_delete'), {'ids[]': [employee.pk]})
+        reset_password = self.client.post(reverse('user:employee_reset_password', args=[employee.pk]), {'password': 'changed'})
+        change_status = self.client.post(reverse('user:employee_change_status', args=[employee.pk]), {'status': 0})
+
+        self.assertEqual(update.status_code, 403)
+        self.assertEqual(delete.status_code, 403)
+        self.assertEqual(reset_password.status_code, 403)
+        self.assertEqual(change_status.status_code, 403)
+        employee.refresh_from_db()
+        self.assertEqual(employee.name, '修改目标')
+        self.assertEqual(employee.status, 1)
+
+    def test_employee_write_actions_are_visible_only_to_authorized_users(self):
+        self.role.permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission',
+            codename='view_employee',
+        ))
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        cache.clear()
+        self.client.force_login(self.user)
+        page = self.client.get(reverse('user:employee_list'))
+        self.assertEqual(page.status_code, 200)
+        body = page.content.decode()
+        self.assertNotIn('id="addBtn"', body)
+        self.assertNotIn("lay-event=\"edit\"", body)
+        self.assertNotIn("lay-event=\"resetPwd\"", body)
+        self.assertNotIn("lay-event=\"delete\"", body)
+
+    def test_employee_create_checks_destination_and_writes_usable_password(self):
+        other_department = Department.objects.create(name='员工表单范围外部门', code='ROLE006')
+        self.role.permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=['view_employee', 'add_employee'],
+        ))
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        cache.clear()
+        self.client.force_login(self.user)
+        payload = {
+            'username': 'created-outside-department', 'password': 'Valid-Employee-Password-2026!',
+            'name': '越界新员工', 'email': '', 'mobile': '13800138000', 'sex': '1',
+            'did': str(other_department.pk), 'type': '正式员工', 'job_number': 'OUT001',
+            'status': '1', 'entry_time': '2026-11-30', 'position_id': '0', 'pid': '0',
+            'secondary_departments': [other_department.pk], 'sip_account': '',
+            'sip_password': '', 'desc': '',
+        }
+        url = reverse('user:employee_create')
+        response = self.client.post(url, payload)
+        self.assertIn('did', response.json()['form_errors'])
+        self.assertFalse(Admin.objects.filter(username='created-outside-department').exists())
+        payload['did'] = self.department.pk
+        response = self.client.post(url, payload)
+        self.assertEqual(response.json()['code'], 0, response.json())
+        employee = Admin.objects.get(pk=response.json()['data']['id'])
+        self.assertFalse(employee.secondary_departments.exists())
+        from apps.user.auth_backend import AdminAuthBackend
+        self.assertEqual(AdminAuthBackend().authenticate(None, employee.username, payload['password']), employee)
+
+    def test_disabled_department_and_main_department_change_invalidate_role_cache(self):
+        self.role.permissions.add(self.permission)
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        self.assertTrue(self.user.has_perm('user.view_role'))
+
+        response = self.client.post(reverse('department_change_status', args=[self.department.pk]), {'status': 0})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.user.has_perm('user.view_role'))
+        self.client.post(reverse('department_change_status', args=[self.department.pk]), {'status': 1})
+        self.assertTrue(self.user.has_perm('user.view_role'))
+        other_department = Department.objects.create(name='权限调岗目标', code='ROLE004')
+        self.user.did = other_department.pk
+        self.user.save(update_fields=['did'])
+        self.assertFalse(self.user.has_perm('user.view_role'))
+
+    def test_department_role_management_cannot_change_outside_visible_department(self):
+        self.role.permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission',
+            codename='manage_department_role',
+        ))
+        self.user.auth_dids = str(self.department.pk)
+        self.user.save(update_fields=['auth_dids'])
+        other_department = Department.objects.create(name='角色管理范围外', code='ROLE005')
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        cache.clear()
+        self.client.force_login(self.user)
+
+        inside = self.client.get(reverse('user:department_role_management', args=[self.department.pk]))
+        outside = self.client.get(reverse('user:department_role_management', args=[other_department.pk]))
+        outside_save = self.client.post(reverse('user:department_role_management', args=[other_department.pk]), {})
+
+        self.assertEqual(inside.status_code, 200)
+        self.assertEqual(outside.status_code, 404)
+        self.assertEqual(outside_save.status_code, 404)
+
+    def test_department_staff_cannot_manage_more_privileged_accounts(self):
+        self.operator.did = self.department.pk
+        self.operator.save(update_fields=['did'])
+        self.role.permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=['change_employee', 'delete_employee', 'change_role'],
+        ))
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        cache.clear()
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.post(reverse('user:employee_reset_password', args=[self.operator.pk]), {
+            'password': 'test-password',
+        }).status_code, 403)
+        self.assertEqual(self.client.post(reverse('user:employee_change_status', args=[self.operator.pk]), {
+            'status': '0',
+        }).status_code, 403)
+        self.assertEqual(self.client.post(reverse('user:admin_delete'), {'ids[]': [self.operator.pk]}).status_code, 403)
+        self.assertEqual(self.client.post(reverse('user:user_role_assignment'), {'user_id': self.operator.pk}).status_code, 403)
+
+    def test_department_reactivation_requires_authority_over_its_roles(self):
+        self.department.status = 0
+        self.department.save()
+        self.role.permissions.add(self.permission)
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='toggle_department_status',
+        ))
+        cache.clear()
+        self.client.force_login(self.user)
+        url = reverse('department_change_status', args=[self.department.pk])
+        self.assertEqual(self.client.post(url, {'status': 1}).status_code, 403)
+        self.department.refresh_from_db()
+        self.assertEqual(self.department.status, 0)
+        self.user.user_permissions.add(self.permission)
+        cache.clear()
+        self.assertEqual(self.client.post(url, {'status': 1}).json()['code'], 0)
+
+    def test_department_tree_and_employee_selector_hide_other_departments(self):
+        outside = Department.objects.create(name='组织架构范围外')
+        self.department.pid = outside.pk
+        self.department.save()
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='view_department',
+        ))
+        cache.clear()
+        self.client.force_login(self.user)
+        self.assertEqual([d['id'] for d in self.client.get(reverse('department_tree_api')).json()['data']], [self.department.pk])
+        self.assertEqual([d['id'] for d in self.client.get(reverse('department_list_api')).json()['data']], [self.department.pk])
+        self.assertEqual(self.client.get(reverse('department_detail', args=[outside.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('department_employees_api', args=[outside.pk])).status_code, 404)
+
+    def test_direct_permission_changes_clear_warm_permissions(self):
+        self.assertFalse(self.user.has_perm('user.view_role'))
+        self.permission.admin_set.add(self.user)
+        self.assertTrue(self.user.has_perm('user.view_role'))
+        self.permission.admin_set.clear()
+        self.assertFalse(self.user.has_perm('user.view_role'))
+
+    def test_employee_contract_permission_and_scope_apply_to_detail_and_delete(self):
+        contract = EmployeeContract.objects.create(
+            employee=self.user, department=self.department, contract_number='SCOPE-CONTRACT',
+            contract_type='fixed', start_date=date(2026, 1, 1), end_date=date(2026, 12, 31),
+            salary=10000, position='复测岗位',
+        )
+        other = Department.objects.create(name='合同管理范围外')
+        viewer = Admin.objects.create_user(username='contract-scope-viewer', did=other.pk)
+        viewer.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=['view_employee', 'view_employee_contract', 'delete_employee_contract'],
+        ))
+        self.client.force_login(viewer)
+        self.assertEqual(self.client.get(reverse('user:employee_contract_detail', args=[contract.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse('user:employee_contract_delete', args=[contract.pk])).status_code, 404)
+        viewer.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='access_all_departments',
+        ))
+        response = self.client.get(reverse('user:employee_contract_detail', args=[contract.pk]))
+        self.assertContains(response, contract.contract_number)
+        self.assertEqual(list(self.client.get(reverse('user:employee_detail', args=[self.user.pk])).context['contracts']), [contract])
+        viewer.user_permissions.remove(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='view_employee_contract',
+        ))
+        response = self.client.get(reverse('user:employee_detail', args=[self.user.pk]))
+        self.assertEqual(list(response.context['contracts']), [])
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(reverse('user:employee_delete'), {'ids[]': [self.user.pk]}).status_code, 409)
+        self.assertTrue(EmployeeContract.objects.filter(pk=contract.pk).exists())
 
