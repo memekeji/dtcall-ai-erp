@@ -407,10 +407,15 @@ class NotificationPreferenceViewSet(viewsets.ModelViewSet):
         return JsonResponse({'code': 400, 'msg': serializer.errors})
 
 
+class CanViewConversations(IsAuthenticated):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and request.user.has_perm('message.view_conversation_center')
+
+
 class ConversationViewSet(viewsets.ReadOnlyModelViewSet):
     """统一在线沟通会话 API"""
     serializer_class = ConversationSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CanViewConversations]
     filter_backends = [SearchFilter, OrderingFilter]
     search_fields = ['name', 'messages__content']
     ordering_fields = ['current_user_pinned', 'last_message_at', 'created_at', 'updated_at']
@@ -823,7 +828,7 @@ class UnreadCountView(views.APIView):
 
 class ConversationContactView(views.APIView):
     """组织通讯录轻量搜索"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CanViewConversations]
 
     def _serialize_user(self, user, department_name=''):
         return {
@@ -929,8 +934,9 @@ def message_center_page(request):
 def conversation_center_page(request):
     """统一在线沟通页面"""
     if not request.user.has_perm('message.view_conversation_center'):
-        return render(request, '403.html', {'message': '您没有权限访问在线沟通'})
-    ConversationService.sync_system_conversations()
+        return render(request, '403.html', {'message': '您没有权限访问在线沟通'}, status=403)
+    if not getattr(request, 'deployment_read_only', False):
+        ConversationService.sync_system_conversations()
     return render(request, 'message/conversation_center.html')
 
 
@@ -952,7 +958,7 @@ def message_stats_page(request):
 
 class MessageRecallView(views.APIView):
     """消息撤回视图"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CanViewConversations]
     
     def post(self, request, conversation_id, message_id):
         """撤回消息 - 完整版本:检查已读状态"""

@@ -12,6 +12,7 @@ import logging
 logger = logging.getLogger('django')
 
 PERMISSION_CACHE_TIMEOUT = 5 * 60
+SELF_SERVICE_ROUTES = {'user:employee_center', 'user:employee_center_update'}
 
 
 class PermissionMiddleware:
@@ -41,6 +42,8 @@ class PermissionMiddleware:
 
         if not self._has_permission(request, path):
             logger.warning(f"用户 {request.user.username} 尝试访问无权限的URL: {path}")
+            if self._is_ajax_request(request):
+                return JsonResponse({'code': 403, 'msg': '您没有权限执行此操作'}, status=403)
             return HttpResponseForbidden("您没有权限访问该页面")
 
         return self.get_response(request)
@@ -108,7 +111,9 @@ class PermissionMiddleware:
             from apps.user.models import Menu
             from django.core.cache import cache
 
-            resolver_match = resolve(path)
+            resolver_match = resolve(request.path_info)
+            if resolver_match.view_name in SELF_SERVICE_ROUTES:
+                return True
             view_func = resolver_match.func
 
             permission_required = getattr(

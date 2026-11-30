@@ -1,6 +1,5 @@
 """
 角色管理视图模块
-使用PermissionManager统一权限处理逻辑
 支持根据权限管理详细设计文档精确控制权限
 """
 import json
@@ -11,11 +10,10 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.contrib.auth.models import Group, Permission
 from django.shortcuts import render
 from django.core.exceptions import ObjectDoesNotExist
-from django.core.cache import cache
 from django.db.models import Q
+from django.db import transaction
 
-from apps.user.utils.permission_utils import PermissionManager
-from apps.user.auth_backend import clear_user_permission_cache
+from apps.user.auth_backend import clear_user_permission_cache, LEGACY_ROLE_PERMISSIONS
 from apps.user.models import Admin
 from apps.user.models.permission import DepartmentGroup
 from apps.user.models.menu import Menu
@@ -51,7 +49,7 @@ def _resolve_permission_id_by_codename(codename, permission_cache=None):
     if normalized_codename in permission_cache:
         return permission_cache[normalized_codename]
     permission = Permission.objects.filter(
-        content_type__app_label='user',
+        content_type__app_label='user', content_type__model='permission',
         codename=normalized_codename,
     ).only('id').first()
     permission_cache[normalized_codename] = (
@@ -60,14 +58,17 @@ def _resolve_permission_id_by_codename(codename, permission_cache=None):
     return permission_cache[normalized_codename]
 
 
+def _configured_code(permission):
+    code = f'{permission.content_type.app_label}.{permission.codename}'
+    return LEGACY_ROLE_PERMISSIONS.get(code, code)
+
+
 def clear_permission_cache_for_group(group_id):
     """清除角色相关的所有权限缓存
 
     Args:
         group_id: 角色ID
     """
-    from apps.user.models import Admin
-
     try:
         group = Group.objects.get(id=group_id)
 
@@ -82,13 +83,6 @@ def clear_permission_cache_for_group(group_id):
         for user in users:
             clear_user_permission_cache(user.id, user.did)
 
-        # 清除角色的权限数据缓存
-        cache.delete(f'group_permissions_{group_id}')
-        cache.delete(f'group_menu_tree_{group_id}')
-
-        # 清除系统配置缓存（因为权限配置可能影响系统配置）
-        cache.delete('system_configs')
-
         return True
     except Group.DoesNotExist:
         return False
@@ -102,14 +96,11 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
         """获取角色权限配置页面"""
         try:
             group = Group.objects.get(id=pk)
-            permissions = Permission.objects.all()
-            group_permissions = group.permissions.all()
-
-            permission_data = PermissionManager.get_permission_data(
-                list(permissions))
-            group_permission_ids = [perm.id for perm in group_permissions]
+            catalog = self._get_all_defined_permission_nodes()
+            granted = {_configured_code(perm) for perm in group.permissions.select_related('content_type')}
+            group_permission_ids = [item['id'] for item in catalog if item['full_codename'] in granted]
             permission_summary = self._build_permission_summary(
-                group_permission_ids)
+                group_permission_ids, catalog)
 
             try:
                 extension = group.extension
@@ -121,8 +112,6 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
             return render(request, 'permission/role_permission.html', {
                 'group': group,
-                'permissions': permission_data,
-                'group_permissions': group_permissions,
                 'group_permission_ids': group_permission_ids,
                 'permission_summary': permission_summary,
                 'menu_tree': menu_tree,
@@ -130,61 +119,49 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
             })
 
         except Group.DoesNotExist:
-            return JsonResponse({'code': 404, 'msg': '角色不存在'})
+            return JsonResponse({'code': 404, 'msg': '角色不存在'}, status=404)
 
     def post(self, request, pk):
         """更新角色权限"""
         try:
-            group = Group.objects.get(id=pk)
-            permission_ids = request.POST.getlist('permissions[]', [])
+            raw_ids = request.POST.getlist('permissions[]')
+            if any(not pid.isascii() or not pid.isdecimal() or len(pid) > 19 for pid in raw_ids):
+                return JsonResponse({'code': 400, 'msg': '权限参数无效'}, status=400)
+            selected_ids = {int(pid) for pid in raw_ids}
+            catalog = {item['id']: item['full_codename'] for item in self._get_all_defined_permission_nodes()}
+            if selected_ids - catalog.keys():
+                return JsonResponse({'code': 400, 'msg': '权限目录已更新，请刷新后重试'}, status=400)
 
-            if not permission_ids:
-                permission_ids = []
-
-            permission_ids = [int(pid) for pid in permission_ids if pid]
-
-            old_permissions = set(
-                group.permissions.values_list(
-                    'id', flat=True))
-            new_permissions = set(permission_ids)
-
-            permissions_to_add = new_permissions - old_permissions
-            permissions_to_remove = old_permissions - new_permissions
-
-            if permissions_to_remove:
-                remove_perms = Permission.objects.filter(
-                    id__in=permissions_to_remove)
-                group.permissions.remove(*remove_perms)
-
-            if permissions_to_add:
-                add_perms = Permission.objects.filter(
-                    id__in=permissions_to_add)
-                group.permissions.add(*add_perms)
-
-            clear_permission_cache_for_group(pk)
+            with transaction.atomic():
+                group = Group.objects.select_for_update().get(pk=pk)
+                old = list(group.permissions.select_related('content_type'))
+                managed_codes = set(catalog.values())
+                selected_codes = {catalog[pid] for pid in selected_ids}
+                old_codes = {_configured_code(perm) for perm in old} & managed_codes
+                if not request.user.is_superuser and not (
+                    (old_codes ^ selected_codes) <= request.user.get_all_permissions()
+                ):
+                    return JsonResponse({'code': 403, 'msg': '不能修改超出本人权限范围的授权'}, status=403)
+                unmanaged_ids = {perm.id for perm in old if _configured_code(perm) not in managed_codes}
+                group.permissions.set(selected_ids | unmanaged_ids)
+            clear_permission_cache_for_group(group.id)
 
             return JsonResponse({
                 'code': 200,
                 'msg': '权限配置成功',
                 'data': {
-                    'permissions_count': len(permission_ids),
-                    'added': len(permissions_to_add),
-                    'removed': len(permissions_to_remove)
+                    'permissions_count': len(selected_ids),
+                    'added': len(selected_codes - old_codes),
+                    'removed': len(old_codes - selected_codes),
                 }
             })
 
         except Group.DoesNotExist:
-            return JsonResponse({'code': 404, 'msg': '角色不存在'})
-        except Exception as e:
-            return JsonResponse({'code': 500, 'msg': f'保存失败: {str(e)}'})
+            return JsonResponse({'code': 404, 'msg': '角色不存在'}, status=404)
 
-    def _build_permission_summary(self, group_permission_ids):
-        all_permissions = self._get_all_defined_permission_nodes()
+    def _build_permission_summary(self, group_permission_ids, all_permissions):
         total = len(all_permissions)
-        selected = sum(
-            1 for permission in all_permissions
-            if permission['id'] in group_permission_ids
-        )
+        group_permission_ids = set(group_permission_ids)
         category_summary = defaultdict(lambda: {
             'name': '',
             'total': 0,
@@ -203,7 +180,7 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
         return {
             'total': total,
-            'selected': selected,
+            'selected': len(group_permission_ids),
             'page_total': len([
                 item for item in all_permissions
                 if item['category'] == '页面权限'
@@ -222,10 +199,11 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
         content_permissions = {
             permission.codename: permission
             for permission in Permission.objects.filter(
-                content_type__app_label='user'
+                content_type__app_label='user', content_type__model='permission'
             ).select_related('content_type')
         }
         result = []
+        seen_ids = set()
 
         def collect(
             node_key,
@@ -240,8 +218,9 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
             for permission_config in node_data.get('permissions', []):
                 codename = permission_config['codename']
                 permission = content_permissions.get(codename)
-                if not permission:
+                if not permission or permission.id in seen_ids:
                     continue
+                seen_ids.add(permission.id)
                 metadata = get_permission_metadata(
                     codename, permission_config['name'])
                 result.append({
@@ -461,7 +440,6 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
         '工艺路线': 'process',
         '生产任务': 'production_task',
         '生产计划': 'production_plan',
-        '生产任务': 'production_task',
         '资源调度': 'resource_dispatch',
         '质量管理': 'quality_check',
         '设备监控': 'equipment_monitor',
@@ -501,36 +479,29 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
         try:
             menu = Menu.objects.get(id=menu_id)
 
-            group_permission_ids = []
-
             group_id = request.GET.get('group_id')
             if group_id:
-                try:
-                    group = Group.objects.filter(id=group_id).first()
-                    if group:
-                        group_permission_ids = list(
-                            group.permissions.values_list('id', flat=True)
-                        )
-                except (ValueError, TypeError):
-                    pass
-
-            if not group_permission_ids:
-                group_ids = request.user.groups.values_list('id', flat=True)
-                for gid in group_ids:
-                    group = Group.objects.filter(id=gid).first()
-                    if group:
-                        group_permission_ids.extend(
-                            group.permissions.values_list('id', flat=True)
-                        )
-                group_permission_ids = list(set(group_permission_ids))
+                if not group_id.isascii() or not group_id.isdecimal() or len(group_id) > 18:
+                    return JsonResponse({'code': 400, 'msg': '角色参数无效'}, status=400)
+                group = Group.objects.get(pk=int(group_id))
+                granted = {_configured_code(perm) for perm in group.permissions.select_related('content_type')}
+            else:
+                granted = request.user.get_all_permissions()
+            group_permission_ids = {
+                perm.id for code, perm in permission_node_mapper._build_permission_cache().items()
+                if '*' in granted or f'user.{code}' in granted
+            }
 
             menu_code = self._get_menu_code(menu)
+            catalog_ids = {item['id'] for item in GroupPermissionView()._get_all_defined_permission_nodes()}
             related_permissions = self._get_related_permissions(
-                menu_code, group_permission_ids)
+                menu_code, group_permission_ids, catalog_ids)
             view_permission = self._get_view_permission(menu, group_permission_ids)
-            if view_permission:
+            if view_permission and view_permission['id'] in catalog_ids:
                 related_permissions = self._remove_duplicate_permission(
                     related_permissions, view_permission['id'])
+            else:
+                view_permission = None
 
             data = {
                 'menu_id': menu.id,
@@ -545,17 +516,14 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
                 'msg': 'success',
                 'data': data
             })
+        except Group.DoesNotExist:
+            return JsonResponse({'code': 404, 'msg': '角色不存在'}, status=404)
 
         except Menu.DoesNotExist:
             return JsonResponse({
                 'code': 404,
                 'msg': '菜单不存在'
-            })
-        except Exception as e:
-            return JsonResponse({
-                'code': 500,
-                'msg': f'获取菜单权限失败: {str(e)}'
-            })
+            }, status=404)
 
     def _get_menu_code(self, menu):
         """根据菜单获取对应的权限节点代码
@@ -572,8 +540,10 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
             return self.MENU_TITLE_TO_CODE[menu_title]
 
         permission_codename = _resolve_menu_permission_codename(menu)
-        if permission_codename and permission_codename.startswith('view_'):
-            return permission_codename[5:]
+        if isinstance(permission_codename, str):
+            codename = permission_codename.rsplit('.', 1)[-1]
+            if codename.startswith('view_'):
+                return codename[5:]
 
         return None
 
@@ -600,7 +570,7 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
             if '.' in permission_codename else permission_codename
         )
         permission = Permission.objects.filter(
-            content_type__app_label='user',
+            content_type__app_label='user', content_type__model='permission',
             codename=normalized_codename,
         ).select_related('content_type').first()
         if not permission:
@@ -608,7 +578,7 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
         return self._format_permission(
             permission, permission.name, group_permission_ids)
 
-    def _get_related_permissions(self, menu_code, group_permission_ids):
+    def _get_related_permissions(self, menu_code, group_permission_ids, catalog_ids):
         """根据菜单代码获取相关权限（支持层级显示）
 
         根据设计文档要求：
@@ -694,7 +664,7 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
                     break
 
         if not related_perms:
-            all_perms = Permission.objects.all()
+            all_perms = (perm for perm in perm_cache.values() if perm.id in catalog_ids)
             for perm in all_perms:
                 codename = perm.codename
                 if menu_code and (codename.startswith(f'view_{menu_code}') or

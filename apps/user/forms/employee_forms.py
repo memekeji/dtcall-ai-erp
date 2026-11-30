@@ -268,6 +268,25 @@ class EmployeeForm(forms.ModelForm):
         return user
 
 
+class PersonalProfileForm(forms.ModelForm):
+    email = forms.EmailField(required=False, widget=EmployeeForm.Meta.widgets['email'])
+    sex = forms.TypedChoiceField(
+        coerce=int, choices=((0, '未设置'), (1, '男'), (2, '女')),
+        label='性别', widget=forms.Select(attrs={'class': 'layui-input'}),
+    )
+
+    class Meta:
+        model = Admin
+        fields = ('name', 'sex', 'mobile', 'email', 'home_address',
+                  'current_address', 'contact', 'contact_mobile', 'desc')
+        widgets = {field: EmployeeForm.Meta.widgets[field] for field in fields}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in ('home_address', 'current_address', 'contact', 'contact_mobile', 'desc'):
+            self.fields[field].required = False
+
+
 class EmployeeFileForm(forms.ModelForm):
     class Meta:
         model = EmployeeFile

@@ -5,7 +5,8 @@
 
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Group
-from apps.user.models.permission import DepartmentGroup, GroupExtension
+from apps.user.config.permission_nodes import PERMISSION_NODES
+from apps.user.models.permission import DepartmentGroup
 from apps.user.models import Admin
 from apps.department.models import Department
 from django.core.cache import cache
@@ -14,6 +15,24 @@ import logging
 logger = logging.getLogger('django')
 
 AUTH_CACHE_TIMEOUT = 5 * 60
+
+# The role editor configures user.* nodes. These older module checks and grants
+# refer to the same operations, not to a general app-label wildcard.
+LEGACY_ROLE_PERMISSIONS = {
+    **{f'message.{entry["codename"]}': f'user.{entry["codename"]}'
+       for key in ('conversation_center', 'message_center', 'message_preference', 'message_stats')
+       for entry in PERMISSION_NODES['personal']['children'][key]['permissions']},
+    **{f'department.{action}_department': f'user.{action}_department'
+       for action in ('view', 'add', 'change', 'delete')},
+}
+
+
+def effective_role_permissions(permissions):
+    permissions = set(permissions)
+    for legacy, configured in LEGACY_ROLE_PERMISSIONS.items():
+        if legacy in permissions or configured in permissions:
+            permissions.update((legacy, configured))
+    return permissions
 
 
 def clear_user_permission_cache(user_id, department_id=None):
@@ -208,26 +227,10 @@ class AdminAuthBackend(ModelBackend):
 
         all_group_ids = self._get_all_user_groups(user_obj)
 
-        permissions = set()
-
-        groups = Group.objects.filter(id__in=all_group_ids)
-
-        for group in groups:
-            try:
-                try:
-                    group_extension = GroupExtension.objects.filter(
-                        group=group).first()
-                    if group_extension is not None and not group_extension.status:
-                        continue
-                except Exception:
-                    pass
-
-                for perm in group.permissions.all():
-                    perm_str = f"{perm.content_type.app_label}.{perm.codename}"
-                    permissions.add(perm_str)
-            except Exception as e:
-                logger.error(f"获取角色权限失败 (group_id={group.id}): {e}")
-                continue
+        groups = Group.objects.filter(id__in=all_group_ids).exclude(extension__status=False)
+        permissions = {f'{app}.{code}' for app, code in groups.values_list(
+            'permissions__content_type__app_label', 'permissions__codename',
+        ) if code}
 
         cache.set(cache_key, permissions, AUTH_CACHE_TIMEOUT)
         return permissions
@@ -279,7 +282,7 @@ class AdminAuthBackend(ModelBackend):
         cache_key = f'user_all_perms_{user_obj.id}'
         cached = cache.get(cache_key)
         if cached is not None:
-            return cached
+            return effective_role_permissions(cached)
 
         user_permissions = self.get_user_permissions(user_obj, obj)
         group_permissions = self.get_group_permissions(user_obj, obj)
@@ -287,4 +290,4 @@ class AdminAuthBackend(ModelBackend):
         all_permissions = user_permissions | group_permissions
 
         cache.set(cache_key, all_permissions, AUTH_CACHE_TIMEOUT)
-        return all_permissions
+        return effective_role_permissions(all_permissions)

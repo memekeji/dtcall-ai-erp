@@ -663,11 +663,11 @@
                 {% endif %}
                 <div class="role-info-item">
                     <span class="role-info-label">当前权限数：</span>
-                    <span class="role-info-value">{% if permission_summary %}{{ permission_summary.selected }}{% else %}{{ group_permissions.count }}{% endif %}</span>
+                    <span class="role-info-value" id="currentPermissionCount">{{ permission_summary.selected }}</span>
                 </div>
                 <div class="role-info-item">
                     <span class="role-info-label">系统总权限数：</span>
-                    <span class="role-info-value">{% if permission_summary %}{{ permission_summary.total }}{% else %}{{ permissions|length }}{% endif %}</span>
+                    <span class="role-info-value">{{ permission_summary.total }}</span>
                 </div>
             {% endif %}
         </div>
@@ -830,7 +830,7 @@ layui.use(['form', 'layer', 'jquery'], function(){
     }
 
     function updateSelectedSummary() {
-        $('#selectedSummary').text(getSelectedIds().length);
+        $('#selectedSummary, #currentPermissionCount').text(getSelectedIds().length);
     }
 
     function loadPermissionDraft() {

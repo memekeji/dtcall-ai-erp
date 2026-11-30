@@ -45,40 +45,10 @@
     background-color: #fafafa;
 }
 
-.employee-center-form .avatar-upload:hover {
-    border-color: #3498db;
-}
-
 .employee-center-form .avatar-upload img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-}
-
-.employee-center-form .avatar-upload input {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-    top: 0;
-    left: 0;
-    opacity: 0;
-    cursor: pointer;
-}
-
-.employee-center-form .avatar-upload-text {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    color: #595959;
-    font-size: 12px;
-    text-align: center;
-}
-
-.employee-center-form .avatar-hint {
-    text-align: center;
-    color: #666;
-    font-size: 12px;
 }
 
 /* 表单操作按钮样式 */
@@ -97,21 +67,15 @@
 <div class="employee-center-form">
     <form id="employeeForm" class="layui-form" method="post" enctype="multipart/form-data" action="{{ request.path }}" novalidate autocomplete="off">
         {% csrf_token %}
-        <input type="hidden" id="operationType" value="update">
-        <input type="hidden" id="employeeId" value="{{ form.instance.id }}">
         
         <!-- 基本信息 -->
         <div class="form-section">
             <h3 class="form-section-title">基本信息</h3>
             <div class="form-row">
-                <!-- 头像上传 -->
                 <div class="form-col" style="display: flex; flex-direction: column; align-items: center;">
                     <div class="avatar-upload">
-                        <img id="avatarPreview" src="{% if form.instance.thumb %}{{ form.instance.thumb }}{% else %}{% static 'img/user-avatar.png' %}{% endif %}" alt="头像">
-                        {% if not form.instance.thumb %}<div class="avatar-upload-text">点击上传</div>{% endif %}
-                        <input type="file" name="thumb" id="avatarUpload" accept="image/*">
+                        <img src="{% if form.instance.thumb %}{{ form.instance.thumb }}{% else %}{% static 'img/user-avatar.png' %}{% endif %}" alt="头像">
                     </div>
-                    <div class="avatar-hint">支持JPG、PNG格式，建议尺寸120x120px</div>
                 </div>
                 
                 <!-- 个人信息 -->
@@ -165,8 +129,7 @@
                             <div class="layui-form-item">
                                 <label class="layui-form-label">工号</label>
                                 <div class="layui-input-block">
-                                    {{ form.job_number }}
-                                    {{ form.job_number.errors }}
+                                    <span>{{ form.instance.job_number|default:'未设置' }}</span>
                                 </div>
                             </div>
                         </div>
@@ -175,8 +138,7 @@
                             <div class="layui-form-item">
                                 <label class="layui-form-label">职位</label>
                                 <div class="layui-input-block">
-                                    {{ form.position_name }}
-                                    {{ form.position_name.errors }}
+                                    <span>{{ form.instance.position_name|default:'未设置' }}</span>
                                 </div>
                             </div>
                         </div>
@@ -266,18 +228,6 @@
 <script>
     // 使用闭包避免全局变量冲突
     (function() {
-        // 头像预览
-        document.getElementById('avatarUpload').addEventListener('change', function(e) {
-            var file = e.target.files[0];
-            if (file) {
-                var reader = new FileReader();
-                reader.onload = function(e) {
-                    document.getElementById('avatarPreview').src = e.target.result;
-                }
-                reader.readAsDataURL(file);
-            }
-        });
-        
         // 确保所有选择框都有正确的初始值
         setTimeout(function() {
             layui.use('form', function(form) {

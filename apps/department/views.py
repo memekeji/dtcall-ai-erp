@@ -13,6 +13,7 @@ from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.middleware.csrf import get_token
 from apps.common.views_utils import generic_form_view
+from apps.user.decorators.permission_decorators import permission_required
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,7 @@ class DepartmentListView(PermissionRequiredMixin, ListView):
 
 
 @login_required
+@permission_required('department.add_department')
 def department_create(request):
     """创建部门视图"""
     return generic_form_view(
@@ -85,12 +87,13 @@ def department_create(request):
         Department,
         DepartmentForm,
         'department/form.html',
-        'department:department_list',
+        'department_list',
         None
     )
 
 
 @login_required
+@permission_required('department.change_department')
 def department_update(request, pk):
     """更新部门视图"""
     return generic_form_view(
@@ -98,7 +101,7 @@ def department_update(request, pk):
         Department,
         DepartmentForm,
         'department/form.html',
-        'department:department_list',
+        'department_list',
         pk
     )
 
@@ -162,6 +165,7 @@ def department_detail(request, pk):
 
 
 @login_required
+@permission_required('department.delete_department')
 def department_delete(request, department_id):
     """删除部门视图"""
     if request.method == 'POST':

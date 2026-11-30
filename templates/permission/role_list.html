@@ -579,6 +579,7 @@ layui.use(['form', 'layer', 'laypage', 'jquery'], function(){
     // 添加角色
     window.addRole = function() {
         $('#roleFormContent')[0].reset();
+        $('#roleFormContent input[name="status"]').prop('disabled', false);
         $('#roleId').val('');
         layer.open({
             type: 1,
@@ -603,7 +604,8 @@ layui.use(['form', 'layer', 'laypage', 'jquery'], function(){
                         $('#roleId').val(role.id);
                         $('input[name="name"]').val(role.name);
                         $('textarea[name="description"]').val(role.description || '');
-                        $('input[name="status"]').prop('checked', role.status === 1);
+                        $('#roleFormContent input[name="status"]').prop('checked', role.status === 1)
+                            .prop('disabled', {% if perms.user.toggle_role_status %}false{% else %}true{% endif %});
                         form.render();
                         
                         layer.open({
@@ -627,11 +629,12 @@ layui.use(['form', 'layer', 'laypage', 'jquery'], function(){
         form.on('submit(roleFormSubmit)', function(data){
             var roleId = $('#roleId').val();
             var url = roleId ? '/user/group/' + roleId + '/update/' : '/user/group/create/';
-            var method = roleId ? 'POST' : 'POST';
+            var status = $('#roleFormContent input[name="status"]');
+            if (!status.prop('disabled')) data.field.status = String(status.prop('checked'));
             
             $.ajax({
                 url: url,
-                type: method,
+                type: 'POST',
                 data: data.field,
                 success: function(res){
                     if(res.code === 200){
@@ -643,8 +646,8 @@ layui.use(['form', 'layer', 'laypage', 'jquery'], function(){
                         layer.msg(res.msg || '保存失败');
                     }
                 },
-                error: function(){
-                    layer.msg('网络错误，请重试');
+                error: function(xhr){
+                    layer.msg(xhr.responseJSON?.msg || '网络错误，请重试');
                 }
             });
             return false;

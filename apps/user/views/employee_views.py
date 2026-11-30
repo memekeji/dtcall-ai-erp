@@ -18,7 +18,7 @@ from apps.user.models.admin import Admin
 from apps.department.models import Department
 from apps.user.forms import EmployeeForm
 from apps.user.forms.employee_forms import (
-    RewardPunishmentForm, EmployeeCareForm, EmployeeContractForm
+    RewardPunishmentForm, EmployeeCareForm, EmployeeContractForm, PersonalProfileForm,
 )
 from apps.user.utils.date_utils import (
     date_to_legacy_date, format_legacy_date, format_legacy_datetime,
@@ -871,7 +871,7 @@ class EmployeeCenterView(CustomLoginRequiredMixin, DetailView):
 class EmployeeCenterUpdateView(CustomLoginRequiredMixin, UpdateView):
     """员工个人中心更新视图"""
     model = Admin
-    form_class = EmployeeForm
+    form_class = PersonalProfileForm
     template_name = 'user/center_form.html'
 
     def get_object(self):
@@ -879,15 +879,11 @@ class EmployeeCenterUpdateView(CustomLoginRequiredMixin, UpdateView):
         return self.request.user
 
     def form_valid(self, form):
-        with transaction.atomic():
-            # 使用form.save()直接保存，因为表单的save方法已经处理了密码和次要部门
-            employee = form.save()
-
-            return JsonResponse({
-                'code': 0,
-                'msg': '个人信息更新成功',
-                'data': {'id': employee.id}
-            })
+        employee = form.save(commit=False)
+        employee.save(update_fields=form.fields)
+        return JsonResponse({
+            'code': 0, 'msg': '个人信息更新成功', 'data': {'id': employee.id},
+        })
 
     def form_invalid(self, form):
         return JsonResponse({
