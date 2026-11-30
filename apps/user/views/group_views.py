@@ -289,6 +289,8 @@ class GroupStatusToggleView(LoginRequiredMixin, PermissionRequiredMixin, View):
                 group=group)
             extension.status = not extension.status
             extension.save()
+            from .group_permission_view import clear_permission_cache_for_group
+            clear_permission_cache_for_group(group.id)
 
             return JsonResponse({
                 'code': 200,

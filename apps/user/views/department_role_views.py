@@ -3,8 +3,11 @@ from django.http import JsonResponse
 from django.shortcuts import render
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.auth.models import Group
+from django.db import transaction
 from apps.user.models.permission import DepartmentGroup
 from apps.department.models import Department
+from apps.user.auth_backend import clear_user_permission_cache
+from apps.user.models import Admin
 
 
 class DepartmentRoleManagementView(
@@ -27,18 +30,27 @@ class DepartmentRoleManagementView(
             department_role_ids = [dg.group.id for dg in department_roles]
 
             # 获取部门员工数
-            from apps.user.models import Admin
             staff_count = Admin.objects.filter(
                 did=department_id, status=1).count()
 
             # 获取部门员工角色列表
             staff_list = Admin.objects.filter(did=department_id, status=1)
+            inherited_roles = list(
+                Group.objects.filter(department_groups__department=department)
+            )
+            inherited_role_ids = {role.id for role in inherited_roles}
             user_roles = []
             for staff in staff_list:
-                staff_roles = staff.groups.all()
+                direct_roles = list(staff.groups.all())
+                direct_role_ids = {role.id for role in direct_roles}
+                staff_roles = direct_roles + [
+                    role for role in inherited_roles
+                    if role.id not in direct_role_ids
+                ]
                 user_roles.append({
                     'user': staff,
-                    'roles': staff_roles
+                    'roles': staff_roles,
+                    'inherited_role_ids': inherited_role_ids - direct_role_ids,
                 })
 
             return render(request, 'permission/department_role.html', {
@@ -59,22 +71,23 @@ class DepartmentRoleManagementView(
             department = Department.objects.get(id=department_id)
 
             # 获取选中的角色ID列表
-            selected_role_ids = request.POST.getlist(
-                'department_role_ids[]', [])
-            selected_role_ids = [
-                int(rid) for rid in selected_role_ids if rid.isdigit()]
+            raw_role_ids = request.POST.getlist('department_role_ids[]', [])
+            if any(not role_id.isdecimal() for role_id in raw_role_ids):
+                return JsonResponse({'code': 400, 'msg': '角色参数无效'}, status=400)
+            selected_role_ids = {int(role_id) for role_id in raw_role_ids}
+            roles = list(Group.objects.filter(id__in=selected_role_ids))
+            if len(roles) != len(selected_role_ids):
+                return JsonResponse({'code': 400, 'msg': '所选角色不存在'}, status=400)
 
-            # 删除该部门的所有现有角色分配
-            DepartmentGroup.objects.filter(department=department).delete()
+            with transaction.atomic():
+                DepartmentGroup.objects.filter(department=department).delete()
+                DepartmentGroup.objects.bulk_create([
+                    DepartmentGroup(department=department, group=role)
+                    for role in roles
+                ])
 
-            # 添加新的角色分配
-            for role_id in selected_role_ids:
-                try:
-                    role = Group.objects.get(id=role_id)
-                    DepartmentGroup.objects.create(
-                        department=department, group=role)
-                except Group.DoesNotExist:
-                    continue
+            for user in Admin.objects.filter(did=department_id).only('id'):
+                clear_user_permission_cache(user.id, department_id)
 
             return JsonResponse({'code': 200, 'msg': '部门角色分配成功'})
         except Department.DoesNotExist:
@@ -97,13 +110,11 @@ class DepartmentRoleListAPIView(
                 department=department).select_related('group')
 
             # 构建角色列表数据
-            roles_data = []
-            for dg in department_roles:
-                roles_data.append({
+            roles_data = [{
                     'id': dg.group.id,
                     'name': dg.group.name,
                     'description': dg.group.extension.description if hasattr(dg.group, 'extension') else ''
-                })
+                } for dg in department_roles]
 
             return JsonResponse(
                 {'code': 200, 'msg': '获取成功', 'data': roles_data})

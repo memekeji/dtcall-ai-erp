@@ -16,6 +16,19 @@ logger = logging.getLogger('django')
 AUTH_CACHE_TIMEOUT = 5 * 60
 
 
+def clear_user_permission_cache(user_id, department_id=None):
+    cache.delete_many([
+        f'user_dept_groups_{user_id}_{department_id}',
+        f'user_all_groups_{user_id}',
+        f'user_group_perms_{user_id}',
+        f'user_perms_{user_id}',
+        f'user_all_perms_{user_id}',
+        f'menus_user_{user_id}',
+        f'menus_user_{user_id}_v{cache.get("menu_cache_version", 1)}',
+        f'dashboard_menu_{user_id}',
+    ])
+
+
 class AdminAuthBackend(ModelBackend):
     """
     自定义认证后端，处理Admin模型的权限检查

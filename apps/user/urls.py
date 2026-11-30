@@ -13,10 +13,15 @@ from .views.employee_views import (
 )
 from .views.admin_views import ResetPasswordView, ChangeStatusView
 from .views.employee_views import EmployeeCenterView, EmployeeCenterUpdateView
+from .views.role_assignment_views import (
+    UserRoleAssignmentAPIView, UserRoleListAPIView,
+)
 
 app_name = 'user'
 
 urlpatterns = [
+    path('role-assignment/', UserRoleAssignmentAPIView.as_view(), name='user_role_assignment'),
+    path('<int:user_id>/roles/', UserRoleListAPIView.as_view(), name='user_roles'),
     # 菜单管理
     path('menu/', menu_views.MenuListAPIView.as_view(), name='menu_list'),
     path(

@@ -293,7 +293,7 @@
                 <td>
                     {% if user_role.roles %}
                     {% for role in user_role.roles %}
-                    <span class="layui-badge layui-bg-blue">{{ role.name }}</span>
+                    <span class="layui-badge layui-bg-blue">{{ role.name }}{% if role.id in user_role.inherited_role_ids %}（部门）{% endif %}</span>
                     {% endfor %}
                     {% else %}
                     <span class="layui-badge layui-bg-gray">未分配</span>
@@ -407,7 +407,7 @@ layui.use(['form', 'layer', 'jquery'], function(){
         
         // 获取用户当前角色
         $.ajax({
-            url: '/system/permission/user/' + userId + '/roles/',
+            url: '/user/' + userId + '/roles/',
             type: 'GET',
             success: function(res) {
                 if(res.code === 200) {
@@ -430,7 +430,7 @@ layui.use(['form', 'layer', 'jquery'], function(){
                     yes: function(index, layero) {
                         // 提交表单
                         $.ajax({
-                            url: '/system/permission/user-role-assignment/',
+                            url: '/user/role-assignment/',
                             type: 'POST',
                             data: $('#roleAssignFormContent').serialize(),
                             success: function(res) {

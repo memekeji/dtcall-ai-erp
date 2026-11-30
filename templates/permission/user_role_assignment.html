@@ -381,7 +381,7 @@ layui.use(['form', 'layer', 'jquery'], function(){
         
         // 获取用户当前角色
         $.ajax({
-            url: '/api/user/' + userId + '/roles/',
+            url: '/user/' + userId + '/roles/',
             type: 'GET',
             success: function(res) {
                 if(res.code === 200) {
@@ -404,7 +404,7 @@ layui.use(['form', 'layer', 'jquery'], function(){
                     yes: function(index, layero) {
                         // 提交表单
                         $.ajax({
-                            url: '/system/permission/user-role-assignment/',
+                            url: '/user/role-assignment/',
                             type: 'POST',
                             data: $('#roleAssignFormContent').serialize(),
                             success: function(res) {

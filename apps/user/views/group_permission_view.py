@@ -12,8 +12,12 @@ from django.contrib.auth.models import Group, Permission
 from django.shortcuts import render
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.cache import cache
+from django.db.models import Q
 
 from apps.user.utils.permission_utils import PermissionManager
+from apps.user.auth_backend import clear_user_permission_cache
+from apps.user.models import Admin
+from apps.user.models.permission import DepartmentGroup
 from apps.user.models.menu import Menu
 from apps.user.config.permission_nodes import (
     PERMISSION_NODES,
@@ -67,13 +71,16 @@ def clear_permission_cache_for_group(group_id):
     try:
         group = Group.objects.get(id=group_id)
 
-        # 获取该角色的所有用户
-        users = Admin.objects.filter(groups=group)
+        department_ids = DepartmentGroup.objects.filter(
+            group=group,
+        ).values_list('department_id', flat=True)
+        users = Admin.objects.filter(
+            Q(groups=group) | Q(did__in=department_ids),
+        ).distinct().only('id', 'did')
 
         # 清除每个用户的菜单缓存
         for user in users:
-            cache.delete(f'menus_user_{user.id}')
-            cache.delete(f'dashboard_menu_{user.id}')
+            clear_user_permission_cache(user.id, user.did)
 
         # 清除角色的权限数据缓存
         cache.delete(f'group_permissions_{group_id}')
