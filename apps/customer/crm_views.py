@@ -612,7 +612,8 @@ def crm_workbench(request):
         'overdue_tasks': overdue_tasks.select_related('customer', 'opportunity')[:10],
         'risk_opportunities': risk_opportunities[:10],
         'recent_activities': SalesActivity.active.filter(
-            opportunity_id__in=opportunities.values_list('id', flat=True)
+            Q(opportunity_id__in=opportunities.values_list('id', flat=True))
+            | Q(fieldvisit__isnull=False, customer__in=customer_scope(request.user))
         ).select_related('customer', 'opportunity', 'owner')[:10],
     }
     context.update(_build_crm_dashboard_context(request.user, filters))
@@ -935,7 +936,8 @@ def crm_activity_task_center(request):
     return render(request, 'customer/crm/activity_task_center.html', {
         'tasks': tasks[:100],
         'activities': SalesActivity.active.filter(
-            opportunity_id__in=opportunities.values_list('id', flat=True)
+            Q(opportunity_id__in=opportunities.values_list('id', flat=True))
+            | Q(fieldvisit__isnull=False, customer__in=customer_scope(request.user))
         ).select_related('customer', 'opportunity', 'owner')[:100],
         'opportunities': opportunities[:100],
         'task_statuses': SalesTask.STATUS_CHOICES,

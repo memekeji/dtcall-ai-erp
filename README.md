@@ -432,6 +432,15 @@ python manage.py purge_marketing_payloads
 
 完整上线门禁与回测记录见 [商业化上线检查清单](docs/release/commercial-readiness-checklist.md)。
 
+### 考勤、外勤、访客与工资单
+
+安装或升级后，执行 `python manage.py migrate --noinput`、`python manage.py init_permissions`、`python manage.py init_menus --keep-extra`、`python manage.py ensure_default_flows`，以及 `python manage.py collectstatic --noinput`，然后重启服务。在角色管理的「考勤、外勤、访客与工资单」中按岗位授权，部门主管的数据范围沿用现有部门权限。前台权限可以跨部门登记到访与签离，应单独授予前台岗位。
+
+- 排班管理员先建班次，再按员工或部门排班。跨午夜的班次归属开班日。启用定位围栏后，定位缺失、精度不足或超出半径的打卡会标为待审核；补卡通过审批后只影响结算，不改原始打卡。外勤签到需要 HTTPS 和浏览器定位授权，定位是审核证据，不作为防伪保证。
+- 外勤从个人办公或客户详情发起，复用 CRM 销售活动，完成并审核后可纳入同班次考勤。访客凭预约编号登记，按被访人确认、前台签到、前台签离推进；可关联现有日程或会议。访客证件仅录入后四位，联系方式在列表和导出中脱敏。
+- 工资期间可设置期末自动生成草稿。财务先预览和复核，再锁定、登记发放；系统不会划款。迟到、早退、缺勤与外勤作为复核数据，不自动叠加扣款；社保、公积金和个税由财务录入，不套用未经配置的税率。未排班人员会在草稿中提示缺少考勤覆盖。
+- Docker Compose 的 `workforce-scheduler` 处理到期草稿与访客超时提醒。非 Docker 部署需在系统定时任务中每 5 分钟执行一次 `python manage.py process_workforce`。
+
 ## 目录结构
 
 DT企业智能管理系统采用标准的Django项目结构，目录组织清晰规范，便于维护和扩展。以下是主要目录的说明：

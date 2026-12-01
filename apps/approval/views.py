@@ -15,6 +15,7 @@ from datetime import datetime as dt, date as dt_date, timedelta
 import json
 
 from .models import ApprovalType, ApprovalFlow, ApprovalStep, Approval, ApprovalRecord, ApprovalFlowEdge, ApprovalTask
+from .services.default_flows import WORKFORCE_APPROVALS
 from .forms import ApprovalTypeForm, ApprovalFlowForm, ApprovalStepForm
 from apps.department.models import Department
 
@@ -1440,7 +1441,7 @@ def approval_detail(request, pk):
         'pending_tasks': pending_tasks,
         'has_pending_tasks': has_pending_tasks,
         'can_withdraw': _can_withdraw_approval(approval, request.user),
-        'can_force_end': request.user.is_staff or request.user.is_superuser,
+        'can_force_end': approval.business_type not in WORKFORCE_APPROVALS and (request.user.is_staff or request.user.is_superuser),
         'now': now,
         'page_title': '审批详情 - ' + approval.title,
     }
@@ -1501,6 +1502,8 @@ def approval_action(request, pk):
         return JsonResponse({'success': False, 'message': '请在物流供应商框架合同页面核对当前版本并处理审批', 'action_url': '/contract/supplier/framework-contracts/'}, status=400)
 
     try:
+        if not _can_view_approval(approval, request.user):
+            return JsonResponse({'success': False, 'message': '无权访问此审批'}, status=403)
         data = json.loads(request.body)
         action = data.get('action', '')
         comment = data.get('comment', '')
@@ -1521,6 +1524,14 @@ def approval_action(request, pk):
         is_atomic_business_sync = approval.business_type == 'overdue_fulfillment'
         from apps.approval.services.business_approval import sync_business_record
         with transaction.atomic():
+            approval = Approval.objects.select_for_update().get(pk=pk)
+            if approval.status not in (0, 1):
+                return JsonResponse({'success': False, 'message': '该审批已完成'}, status=409)
+            if approval.business_type in WORKFORCE_APPROVALS:
+                if action in ('force_end', 'timeout'):
+                    return JsonResponse({'success': False, 'message': '请通过审批节点处理此申请'}, status=403)
+                if approval.applicant_id == user.pk and action not in ('withdraw', 'urge'):
+                    return JsonResponse({'success': False, 'message': '不能处理本人申请'}, status=403)
             now = timezone.now()
 
             if action == 'withdraw':
@@ -1772,7 +1783,7 @@ def apply_approval(request):
     user = request.user
     user_dept_id = getattr(user, 'did', None)
 
-    flows = ApprovalFlow.objects.filter(is_active=True)
+    flows = ApprovalFlow.objects.filter(is_active=True).exclude(business_key__in=WORKFORCE_APPROVALS)
 
     available_flows = []
     for flow in flows:
@@ -1824,7 +1835,7 @@ def apply_approval(request):
 
 @login_required
 def create_approval(request, flow_id):
-    flow = get_object_or_404(ApprovalFlow, pk=flow_id, is_active=True)
+    flow = get_object_or_404(ApprovalFlow.objects.exclude(business_key__in=WORKFORCE_APPROVALS), pk=flow_id, is_active=True)
     steps = flow.steps.all().order_by('step_order')
 
     if request.method == 'POST':
@@ -1862,7 +1873,7 @@ def get_available_flows(request):
     user = request.user
     user_dept_id = getattr(user, 'did', None)
 
-    flows = ApprovalFlow.objects.filter(is_active=True)
+    flows = ApprovalFlow.objects.filter(is_active=True).exclude(business_key__in=WORKFORCE_APPROVALS)
 
     available_flows = []
     for flow in flows:

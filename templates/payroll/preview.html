@@ -1,0 +1,20 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工资差异预览</title>
+<link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+<link rel="stylesheet" href="{% static 'css/workforce.css' %}">
+</head>
+<body><main class="workforce">
+<a href="{% url 'payroll:period_list' %}{% if is_embedded %}?embedded=1{% endif %}">返回工资期间</a>
+<h1>{{ period.name }}工资差异预览</h1>
+<p>金额单位为元。预览按当前来源数据计算，保存草稿时会重新核对。</p>
+<div class="entry" style="overflow-x:auto">
+<table class="layui-table"><thead><tr><th scope="col">员工</th><th scope="col">原实发</th><th scope="col">预计实发</th><th scope="col">差额</th><th scope="col">提示</th></tr></thead>
+<tbody>{% for employee, previous, estimated, delta, error in comparison %}<tr><td>{{ employee }}</td><td>{{ previous|default_if_none:'—' }}</td><td>{{ estimated|default_if_none:'—' }}</td><td>{{ delta|default_if_none:'—' }}</td><td>{{ error }}</td></tr>{% empty %}<tr><td colspan="5">本期没有覆盖计薪日期的员工合同。</td></tr>{% endfor %}</tbody></table>
+</div>
+{% if page.has_other_pages %}<nav aria-label="分页">{% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">上一页</a>{% endif %} 第 {{ page.number }} / {{ page.paginator.num_pages }} 页 {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">下一页</a>{% endif %}</nav>{% endif %}
+</main></body></html>

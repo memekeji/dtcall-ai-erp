@@ -1,0 +1,166 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+
+class WorkforceTests(TestCase):
+    def setUp(self):
+        self.employee = get_user_model().objects.create_user(username='worker', did=1, status=1)
+        self.manager = get_user_model().objects.create_user(username='manager', did=1, status=1, is_superuser=True)
+
+    def test_punch_retry_preserves_original_and_locked_day(self):
+        from apps.oa.models import AttendanceDay, AttendancePunch
+        from apps.oa.workforce import punch, settle_day
+
+        now = timezone.now()
+        day = AttendanceDay.objects.create(employee=self.employee, department_id=1,
+                                           work_date=now.date(), starts_at=now - timedelta(hours=1),
+                                           ends_at=now + timedelta(hours=1))
+        first = punch(day.pk, self.employee, 'in')
+        self.assertEqual(punch(day.pk, self.employee, 'in').pk, first.pk)
+        punch(day.pk, self.employee, 'out')
+        with patch('apps.oa.workforce.timezone.now', return_value=now + timedelta(hours=2)):
+            settled = settle_day(day.pk, self.manager)
+        self.assertTrue(settled.locked_at)
+        self.assertEqual(settled.result['late'], True)
+        self.assertEqual(settled.result['early'], True)
+        self.assertEqual(AttendancePunch.objects.filter(day=day).count(), 2)
+        with self.assertRaises(ValidationError):
+            punch(day.pk, self.employee, 'in')
+
+    def test_visit_creates_one_crm_activity_and_checks_customer_scope(self):
+        from apps.crm.models import SalesActivity
+        from apps.customer.models import Customer
+        from apps.oa.models import FieldVisit
+        from apps.oa.workforce import visit_checkin
+
+        customer = Customer.objects.create(name='客户', belong_uid=self.employee.pk)
+        now = timezone.now()
+        visit = FieldVisit.objects.create(employee=self.employee, department_id=1, customer=customer,
+                                          purpose='现场沟通', address='客户办公室',
+                                          starts_at=now - timedelta(minutes=10), ends_at=now + timedelta(hours=1))
+        with self.assertRaises(FieldVisit.DoesNotExist):
+            visit_checkin(visit.pk, self.manager, 31, 121, 10)
+        first = visit_checkin(visit.pk, self.employee, 31, 121, 10)
+        self.assertEqual(visit_checkin(visit.pk, self.employee, 31, 121, 10).pk, first.pk)
+        self.assertEqual(SalesActivity.objects.filter(customer=customer).count(), 1)
+
+    def test_visitor_cannot_enter_before_host_confirmation(self):
+        from apps.oa.models import VisitorAppointment
+        from apps.oa.workforce import transition_visitor
+
+        now = timezone.now()
+        visit = VisitorAppointment.objects.create(host=self.employee, department_id=1, created_by=self.employee,
+                                                  visitor_name='李女士', purpose='会议', starts_at=now,
+                                                  ends_at=now + timedelta(hours=1))
+        with self.assertRaises(ValidationError):
+            transition_visitor(visit.pk, self.manager, 'arrived')
+        transition_visitor(visit.pk, self.employee, 'confirmed')
+        transition_visitor(visit.pk, self.manager, 'arrived')
+        self.assertTrue(transition_visitor(visit.pk, self.manager, 'departed').departed_at)
+
+    def test_payroll_uses_business_date_and_ignores_unclassified_approval(self):
+        from apps.approval.models import Approval, ApprovalType
+        from apps.payroll.models import PayrollPeriod
+        from apps.payroll.services import PayrollGenerationService
+
+        leave = ApprovalType.objects.create(name='请假', code='leave')
+        Approval.objects.create(title='请假', type_id=leave.pk, applicant_id=self.employee.pk,
+                                content='{"start_date":"2020-01-31","end_date":"2020-02-01","days":2}', status=2)
+        Approval.objects.create(title='客户合同包含请假条款', applicant_id=self.employee.pk,
+                                content='{"date":"2020-01-31","days":20}', status=2)
+        period = PayrollPeriod.objects.create(name='测试', year=2020, month=1)
+        self.assertEqual(PayrollGenerationService(period).generate_for_employee(self.employee).leave_days, 1)
+
+    def test_approved_correction_and_reviewed_visit_feed_locked_attendance(self):
+        from apps.approval.services.business_approval import process_business_approval
+        from apps.customer.models import Customer
+        from apps.oa.models import AttendanceDay, FieldVisit
+        from apps.oa.workforce import finish_visit, request_correction, review_visit, settle_day, visit_checkin
+
+        now = timezone.now()
+        day = AttendanceDay.objects.create(employee=self.employee, department_id=1, work_date=now.date(),
+                                           starts_at=now - timedelta(hours=1), ends_at=now + timedelta(hours=1))
+        correction = request_correction(day.pk, self.employee, 'in', day.starts_at, '办公手机故障')
+        self.assertIn('办公手机故障', correction.approval.content)
+        self.assertEqual(process_business_approval(correction.approval, self.manager, 'approve').status, 2)
+        customer = Customer.objects.create(name='现场客户', belong_uid=self.employee.pk)
+        visit = FieldVisit.objects.create(employee=self.employee, customer=customer, department_id=1,
+                                          purpose='验收', address='现场', starts_at=day.starts_at, ends_at=day.ends_at)
+        visit_checkin(visit.pk, self.employee, 31, 121, 5)
+        with patch('apps.oa.workforce.timezone.now', return_value=day.ends_at + timedelta(hours=2)):
+            with self.assertRaisesMessage(ValidationError, '请先审核'):
+                settle_day(day.pk, self.manager)
+        finish_visit(visit.pk, self.employee, '已验收', '交付回访')
+        review_visit(visit.pk, self.manager, True, '已核对')
+        with patch('apps.oa.workforce.timezone.now', return_value=day.ends_at + timedelta(hours=2)):
+            settled = settle_day(day.pk, self.manager)
+        self.assertEqual(settled.result['visit_ids'], [visit.pk])
+        self.assertEqual(settled.result['approval_ids'], [correction.approval_id])
+        self.assertFalse(settled.result['absent'])
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    })
+    def test_department_permissions_and_self_service_wages(self):
+        from django.contrib.auth.models import Permission
+        from apps.oa.models import AttendanceDay
+        from apps.payroll.models import PayrollPeriod, Payslip
+
+        from django.contrib.contenttypes.models import ContentType
+        content_type = ContentType.objects.get_for_model(self.employee)
+        for code in ('view_attendance', 'view_own_payslip', 'manage_attendance'):
+            perm, _ = Permission.objects.get_or_create(content_type=content_type, codename=code, defaults={'name': code})
+            self.employee.user_permissions.add(perm)
+        now = timezone.now()
+        foreign = AttendanceDay.objects.create(employee=self.manager, department_id=2, work_date=now.date(),
+                                                starts_at=now-timedelta(hours=4), ends_at=now-timedelta(hours=3))
+        period = PayrollPeriod.objects.create(year=2020, month=1, name='2020年1月')
+        Payslip.objects.create(period=period, employee=self.employee, status='confirmed')
+        Payslip.objects.create(period=period, employee=self.manager, status='confirmed')
+        self.client.force_login(self.employee)
+        self.assertEqual(self.client.get('/oa/attendance/').status_code, 200)
+        self.assertEqual(self.client.post('/oa/attendance/manage/', {'action': 'settle', 'id': foreign.pk}).status_code, 404)
+        self.assertEqual(self.client.get('/payroll/payslips/').status_code, 403)
+        response = self.client.get('/payroll/mine/', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual([row['employee_id'] for row in response.json()['data']], [self.employee.pk])
+
+    def test_visitor_reminder_is_sent_once(self):
+        from django.core.management import call_command
+        from apps.message.models import Message
+        from apps.oa.models import VisitorAppointment
+
+        now = timezone.now()
+        appointment = VisitorAppointment.objects.create(host=self.employee, department_id=1, created_by=self.manager,
+            visitor_name='逾期访客', purpose='会议', starts_at=now-timedelta(hours=2), ends_at=now-timedelta(hours=1), status='arrived')
+        call_command('process_workforce')
+        call_command('process_workforce')
+        appointment.refresh_from_db()
+        self.assertIsNotNone(appointment.reminded_at)
+        self.assertEqual(Message.objects.filter(related_object_type='visitor_appointment', related_object_id=appointment.pk).count(), 1)
+
+    def test_manager_can_only_assign_a_customer_visible_to_the_employee(self):
+        from django.contrib.auth.models import Permission
+        from django.contrib.contenttypes.models import ContentType
+        from apps.customer.models import Customer
+        from apps.oa.models import FieldVisit
+
+        perm, _ = Permission.objects.get_or_create(content_type=ContentType.objects.get_for_model(self.employee),
+                                                   codename='view_field_visits', defaults={'name': '外出拜访'})
+        self.employee.user_permissions.add(perm)
+        private_customer = Customer.objects.create(name='员工不可见客户', belong_uid=self.manager.pk)
+        customer = Customer.objects.create(name='员工客户', belong_uid=self.employee.pk)
+        now = timezone.now()
+        starts_at = timezone.make_aware(now) if timezone.is_naive(now) else now
+        plan = {'action': 'create', 'assignee': self.employee.pk, 'purpose': '验收', 'address': '客户办公地',
+                'starts_at': starts_at.isoformat(), 'ends_at': (starts_at + timedelta(hours=1)).isoformat()}
+        self.client.force_login(self.manager)
+        self.client.post('/oa/visits/manage/', {**plan, 'customer': private_customer.pk})
+        self.assertFalse(FieldVisit.objects.exists())
+        self.client.post('/oa/visits/manage/', {**plan, 'customer': customer.pk})
+        self.assertEqual(FieldVisit.objects.get().employee_id, self.employee.pk)

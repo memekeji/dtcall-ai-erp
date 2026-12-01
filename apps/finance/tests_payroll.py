@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import patch
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -116,3 +117,41 @@ class PayrollGenerationTests(TestCase):
 
         self.assertEqual(first.id, second.id)
         self.assertEqual(Payslip.objects.filter(period=period, employee=self.employee).count(), 1)
+
+    def test_month_end_automation_preview_and_confirmation_preserve_sources(self):
+        from django.core.exceptions import ValidationError
+        from django.core.management import call_command
+        from django.utils import timezone
+        from apps.oa.models import AttendanceDay
+        from apps.payroll.models import PayrollPeriod, Payslip
+        from apps.payroll.services import PayrollGenerationService, generate_period_drafts, lock_period
+
+        period = PayrollPeriod.objects.create(name='2026年7月', year=2026, month=7, auto_generate=True)
+        now = timezone.now()
+        day = AttendanceDay.objects.create(employee=self.employee, department_id=self.department.pk,
+            work_date=date(2026, 7, 8), starts_at=now, ends_at=now + timedelta(hours=1), locked_at=now,
+            result={'worked': True, 'leave_days': '1', 'overtime_hours': '0', 'visit_ids': [7]})
+        with self.assertRaisesMessage(ValidationError, '请先确认'):
+            Payslip(period=period, employee=self.employee).mark_paid()
+        preview, previous = PayrollGenerationService(period).calculate(self.employee)
+        self.assertIsNone(previous)
+        self.assertEqual(preview.source_snapshot['attendance'][0]['id'], day.pk)
+        self.assertFalse(period.payslips.exists())
+        with patch('apps.oa.management.commands.process_workforce.local_time',
+                                               return_value=now.replace(year=2026, month=8, day=2)):
+            call_command('process_workforce')
+            call_command('process_workforce')
+        slip = period.payslips.get(employee=self.employee)
+        self.assertEqual(slip.leave_days, Decimal('2.00'))
+        self.assertEqual(slip.source_snapshot['attendance_totals']['field_days'], 1)
+        EmployeeContract.objects.filter(employee=self.employee).update(salary=12000)
+        with self.assertRaisesMessage(ValidationError, '重新生成'):
+            lock_period(period.pk)
+        generate_period_drafts(period.pk)
+        lock_period(period.pk)
+        EmployeeContract.objects.filter(employee=self.employee).update(salary=15000)
+        with self.assertRaisesMessage(ValidationError, '已锁定'):
+            generate_period_drafts(period.pk)
+        slip.refresh_from_db()
+        self.assertEqual(slip.base_salary, Decimal('12000'))
+        self.assertEqual(slip.status, Payslip.STATUS_CONFIRMED)

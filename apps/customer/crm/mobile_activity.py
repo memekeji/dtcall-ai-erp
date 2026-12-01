@@ -12,7 +12,10 @@ from .events import publish_event
 
 def _decimal(value, field_name):
     try:
-        return Decimal(str(value))
+        result = Decimal(str(value))
+        if not result.is_finite():
+            raise ValueError
+        return result
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValidationError({field_name: '必须是有效数字'}) from exc
 
@@ -43,7 +46,7 @@ def check_in_visit(*, customer, actor, latitude, longitude, accuracy_meters,
 
     with transaction.atomic():
         activity = SalesActivity.objects.create(
-            activity_type='visit', subject=f'拜访：{customer.name}',
+            activity_type='visit', subject=f'拜访：{customer.name}'[:255],
             content=str(notes or '').strip(), occurred_at=device_recorded_at,
             owner=actor, customer=customer, created_by=actor,
         )

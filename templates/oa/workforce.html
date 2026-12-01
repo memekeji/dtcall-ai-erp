@@ -1,0 +1,112 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+<link rel="stylesheet" href="{% static 'css/workforce.css' %}">
+<script defer src="{% static 'js/workforce.js' %}"></script>
+</head>
+<body>
+<main class="workforce">
+<nav aria-label="个人办公">
+    {% for name, url in tabs %}<a href="{{ url }}{% if is_embedded %}?embedded=1{% endif %}" {% if name == title %}aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+</nav>
+<h1>{{ title }}</h1>
+{% for message in messages %}<p class="notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
+{% if rule_form %}
+<details {% if rule_instance %}open{% endif %}>
+    <summary>编辑班次与办公地点</summary>
+    <p>{% for rule in rules %}<a href="?rule={{ rule.pk }}{% if is_embedded %}&amp;embedded=1{% endif %}">{{ rule.name }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+    <form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="rule">
+        {% if rule_instance %}<input type="hidden" name="id" value="{{ rule_instance.pk }}">{% endif %}
+        {{ rule_form.as_div }}<button class="layui-btn">保存班次</button>
+    </form>
+</details>
+{% endif %}
+{% if shift_form %}
+<details><summary>安排员工或部门班次</summary>
+    <p>下班时间早于上班时间时，班次于次日结束。工作日以班次规则为准。</p>
+    <form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="schedule">{{ shift_form.as_div }}<button class="layui-btn">保存排班</button></form>
+</details>
+{% endif %}
+{% if visit_form %}
+<details open><summary>新建拜访计划</summary>
+    <form method="get" class="compact">{% if is_embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+        <label for="visit-customer">先选客户</label><select id="visit-customer" name="customer" required><option value="">请选择</option>{% for value, label in visit_form.fields.customer.choices %}{% if value %}<option value="{{ value }}" {% if value|stringformat:'s' == request.GET.customer %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select><button class="layui-btn layui-btn-primary">载入客户资料</button>
+    </form>
+    {% if visit_form.initial.customer %}<form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="create">{{ visit_form.as_div }}<button class="layui-btn">建立拜访计划</button></form>{% endif %}
+</details>
+{% endif %}
+{% if visitor_form %}<details><summary>登记访客预约</summary>
+    <form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="create">{{ visitor_form.as_div }}<button class="layui-btn">保存预约</button></form>
+</details>{% endif %}
+{% if restriction_form %}<details><summary>维护访客访问限制</summary>
+    <form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="restrict">{{ restriction_form.as_div }}<button class="layui-btn">保存限制</button></form>
+    <ul>{% for item in restrictions %}<li>{{ item.visitor_name }} · {{ item.reason }} <form method="post" class="inline">{% csrf_token %}<input type="hidden" name="id" value="{{ item.pk }}"><button name="action" value="lift" class="layui-btn layui-btn-primary layui-btn-xs">解除</button></form></li>{% endfor %}</ul>
+</details>{% endif %}
+<form method="get" class="compact">
+    {% if is_embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+    {% if group == 'visitors' %}<label for="reference">预约编号</label><input id="reference" name="reference" value="{{ request.GET.reference }}" maxlength="36">
+    {% else %}<label for="work-date">日期</label><input id="work-date" name="date" type="date" value="{{ request.GET.date }}">{% endif %}
+    <button class="layui-btn layui-btn-primary">筛选</button>
+    {% if section == 'visitors/manage' and perms.user.export_visitors %}<button class="layui-btn layui-btn-primary" name="export" value="1">导出筛选结果</button>{% endif %}
+</form>
+{% for row in rows %}
+<article class="entry">
+{% if group == 'attendance' %}
+    <h2>{{ row.work_date|date:'Y-m-d' }} · {{ row.rule_snapshot.name|default:'排班' }}{% if section != 'attendance' %} · {{ row.employee }}{% endif %}</h2>
+    <p>{{ row.starts_at|date:'m-d H:i' }} 至 {{ row.ends_at|date:'m-d H:i' }} · {% if row.locked_at %}已锁定{% elif row.rest %}休息日{% else %}待日结{% endif %}</p>
+    <ul>{% for item in row.punches.all %}<li>{{ item.get_kind_display }} {{ item.recorded_at|date:'m-d H:i:s' }}{% if item.anomaly %} · {{ item.anomaly }}{% endif %}{% if item.location and section != 'attendance' %} · {{ item.location.latitude }}, {{ item.location.longitude }}（精度 {{ item.location.accuracy }} 米）{% endif %}</li>{% endfor %}
+    {% for item in row.corrections.all %}<li>补卡 {{ item.get_kind_display }} {{ item.corrected_at|date:'m-d H:i' }} · {% if perms.user.view_approval_request %}<a href="{% url 'approval:approval_detail' item.approval_id %}">{{ item.approval.get_status_display }}</a>{% else %}{{ item.approval.get_status_display }}{% endif %}</li>{% endfor %}</ul>
+    {% if row.locked_at %}<p>日结结果 · {% if row.result.worked %}已出勤 {% endif %}{% if row.result.late %}迟到 {% endif %}{% if row.result.early %}早退 {% endif %}{% if row.result.absent %}缺勤 {% endif %}{% if row.result.incomplete %}缺卡 {% endif %}{% if row.result.rest %}休息 {% endif %}请假 {{ row.result.leave_days }} 天 · 加班 {{ row.result.overtime_hours }} 小时 · 已核外勤 {{ row.result.visit_ids|length }} 次</p>
+    {% elif section == 'attendance' and not row.rest %}
+        {% if row.punch_window %}<form method="post" class="compact" {% if row.rule_snapshot.radius %}data-locate="optional"{% endif %}>{% csrf_token %}<input type="hidden" name="action" value="punch"><input type="hidden" name="id" value="{{ row.pk }}">
+            <button class="layui-btn" name="kind" value="in">上班打卡</button><button class="layui-btn layui-btn-primary" name="kind" value="out">下班打卡</button><span role="status"></span></form>{% endif %}
+        <details><summary>申请补卡</summary><form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="correct"><input type="hidden" name="id" value="{{ row.pk }}">{% for field in correction_form %}<div><label>{{ field.label }} {{ field }}</label></div>{% endfor %}<button class="layui-btn">提交补卡</button></form></details>
+    {% elif section == 'attendance/manage' and row.ends_at <= now %}<form method="post" class="compact">{% csrf_token %}<input type="hidden" name="action" value="settle"><input type="hidden" name="id" value="{{ row.pk }}"><label>审核说明 <input name="note" maxlength="300"></label><button class="layui-btn">锁定日结</button></form>{% endif %}
+{% elif group == 'visits' %}
+    <h2>{{ row.purpose }} · {{ row.customer_name }}{% if section != 'visits' %} · {{ row.employee }}{% endif %}</h2>
+    <p>{{ row.starts_at|date:'Y-m-d H:i' }} 至 {{ row.ends_at|date:'m-d H:i' }} · {{ row.status_label }} · {{ row.address }}</p>
+    {% if row.approval_id and perms.user.view_approval_request %}<a href="{% url 'approval:approval_detail' row.approval_id %}">查看审批</a>{% endif %}
+    {% if row.activity_id %}<p>签到时间 {{ row.activity.occurred_at|date:'m-d H:i:s' }} · CRM 活动 {{ row.activity_id }}</p>{% endif %}
+    {% for evidence in row.activity.checkin_evidence %}<p>签到坐标 {{ evidence.latitude }}, {{ evidence.longitude }} · 精度 {{ evidence.accuracy_meters }} 米{% if evidence.accuracy_meters > 100 %} · 定位精度偏低{% endif %}</p>{% endfor %}
+    {% if section == 'visits' %}{% for file in row.attachments.all %}{% if not file.delete_time %}<p>附件 <a href="{% url 'disk:file_download' file.pk %}">{{ file.name }}</a></p>{% endif %}{% endfor %}{% elif row.attachments.all %}<p>已关联 {{ row.attachments.all|length }} 份附件，按原网盘权限访问。</p>{% endif %}
+    {% if row.result %}<p>{{ row.result|linebreaksbr }}{% if row.next_step %}<br>下一步：{{ row.next_step }}{% endif %}</p>{% endif %}
+    {% if row.review_note %}<p>审核说明：{{ row.review_note }}</p>{% endif %}
+    {% if not row.cancelled_at and not row.reviewed_at %}
+        {% if section == 'visits' %}
+            {% if not row.activity_id %}
+                {% if row.checkin_window %}{% if not row.approval_id or row.approval.status == 2 %}<form method="post" class="compact" data-locate="required">{% csrf_token %}<input type="hidden" name="action" value="checkin"><input type="hidden" name="id" value="{{ row.pk }}"><button class="layui-btn">定位签到</button><span role="status"></span></form>{% endif %}{% endif %}
+                {% if row.approval.status != 1 %}<form method="post" class="compact">{% csrf_token %}<input type="hidden" name="id" value="{{ row.pk }}"><button name="action" value="cancel" class="layui-btn layui-btn-primary">取消计划</button></form>{% endif %}
+            {% elif not row.finished_at %}<form method="post" class="fields">{% csrf_token %}<input type="hidden" name="action" value="finish"><input type="hidden" name="id" value="{{ row.pk }}"><label>拜访结果<textarea name="result" maxlength="2000" required></textarea></label><label>下一步<input name="next_step" maxlength="300"></label><label>关联本人网盘文件<select name="attachments" multiple size="3">{% for file in own_files %}<option value="{{ file.pk }}">{{ file.name }}</option>{% endfor %}</select></label><button class="layui-btn">提交结果</button></form>{% endif %}
+        {% elif row.employee_id != request.user.pk %}<form method="post" class="compact">{% csrf_token %}<input type="hidden" name="action" value="review"><input type="hidden" name="id" value="{{ row.pk }}"><label>审核说明 <input name="note" maxlength="300" required></label>{% if row.finished_at %}<button class="layui-btn" name="accepted" value="yes">计入外勤</button>{% endif %}<button class="layui-btn layui-btn-primary" name="accepted" value="no">不计入</button></form>{% endif %}
+    {% endif %}
+{% else %}
+    <h2>{{ row.visitor_name }} · {{ row.get_status_display }}{% if row.overdue %} · 已逾期{% endif %}</h2>
+    <p>被访人 {{ row.host }} · {{ row.purpose }}{% if row.masked_phone %} · {{ row.masked_phone }}{% endif %}{% if row.document_last4 %} · 证件后四位 {{ row.document_last4 }}{% endif %}</p>
+    <p>{{ row.starts_at|date:'Y-m-d H:i' }} 至 {{ row.ends_at|date:'m-d H:i' }} · 预约编号 <code>{{ row.reference }}</code></p>
+    {% if row.meeting_id %}<p>会议：{{ row.meeting.title }}{% if row.meeting.room %} · {{ row.meeting.room.name }}{% endif %}</p>{% elif row.schedule_id %}<p>日程：{{ row.schedule.title }}</p>{% endif %}
+    {% if row.arrived_at %}<p>到访 {{ row.arrived_at|date:'m-d H:i' }}{% if row.departed_at %} · 签离 {{ row.departed_at|date:'m-d H:i' }}{% endif %}</p>{% endif %}
+    {% if row.approval_id and perms.user.view_approval_request %}<a href="{% url 'approval:approval_detail' row.approval_id %}">查看审批</a>{% endif %}
+    <form method="post" class="compact">{% csrf_token %}<input type="hidden" name="id" value="{{ row.pk }}">
+        {% if section == 'visitors' %}
+            {% if row.status == 'booked' and row.host_id == request.user.pk %}{% if not row.approval_id or row.approval.status == 2 %}<button name="action" value="confirmed" class="layui-btn">确认预约</button>{% endif %}{% endif %}
+            {% if row.status == 'booked' or row.status == 'confirmed' %}<button name="action" value="cancelled" class="layui-btn layui-btn-primary">取消预约</button>{% endif %}
+        {% elif section == 'visitors/desk' %}
+            {% if row.status == 'confirmed' %}<button name="action" value="arrived" class="layui-btn">登记到访</button>{% elif row.status == 'arrived' %}<button name="action" value="departed" class="layui-btn">登记签离</button>{% endif %}
+        {% endif %}
+    </form>
+{% endif %}
+</article>
+{% empty %}<p class="notice">暂无记录。{% if section == 'attendance' %}请联系考勤管理员安排班次。{% endif %}</p>{% endfor %}
+{% if page.has_other_pages %}<nav aria-label="分页">
+    {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">上一页</a>{% endif %}
+    <span>第 {{ page.number }} / {{ page.paginator.num_pages }} 页</span>
+    {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">下一页</a>{% endif %}
+</nav>{% endif %}
+</main>
+</body>
+</html>

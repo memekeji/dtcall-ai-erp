@@ -218,6 +218,13 @@ services:
       - media_data:/app/media
     restart: unless-stopped
 
+  workforce-scheduler:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py process_workforce || true; sleep 300; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
   ai-orchestrator:
     build: .
     command: ['python', 'manage.py', 'run_ai_orchestrator']

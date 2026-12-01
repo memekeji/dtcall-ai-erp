@@ -1,0 +1,25 @@
+body { margin: 0; background: #f5f7fa; color: #202b38; }
+.workforce { max-width: 1100px; margin: auto; padding: clamp(16px, 3vw, 32px); }
+.workforce h1 { margin: 16px 0; font-size: 26px; font-weight: 700; }
+.workforce h2 { margin: 0 0 6px; font-size: 17px; font-weight: 650; }
+.workforce nav, .compact { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.workforce nav { margin-block: 8px; }
+.workforce a { color: #1555a5; text-decoration: underline; text-underline-offset: 3px; }
+.workforce nav a { padding: 8px 10px; }
+.workforce nav [aria-current] { background: #e7eefb; border-radius: 5px; font-weight: 700; }
+.workforce details, .entry, .notice { margin-block: 10px; padding: 14px; border: 1px solid #d9e1ea; border-radius: 8px; background: white; overflow-wrap: anywhere; }
+.workforce summary { cursor: pointer; font-weight: 650; }
+.workforce p, .workforce li { line-height: 1.65; }
+.entry ul { margin-block: 6px; }
+.entry li { list-style: disc inside; }
+.compact { margin-block: 10px; }
+.inline { display: inline; }
+.fields { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 12px; align-items: end; }
+.fields label { display: block; font-weight: 500; }
+.workforce input:not([type=checkbox], [type=hidden]), .workforce select, .workforce textarea { box-sizing: border-box; padding: 7px; min-height: 38px; border: 1px solid #8c9bad; border-radius: 4px; background: white; font: inherit; color: inherit; }
+.fields input:not([type=checkbox], [type=hidden]), .fields select, .fields textarea { display: block; width: 100%; }
+.compact select, .compact input { max-width: 100%; }
+.workforce button + button { margin-inline-start: 0; }
+.workforce :focus-visible { outline: 2px solid #1555a5; outline-offset: 2px; }
+.notice.error { border-color: #b85b5b; color: #8e2424; }
+.notice.success { border-color: #449377; color: #126043; }

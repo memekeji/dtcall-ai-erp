@@ -41,14 +41,14 @@ def payroll_operations():
         'overtime_hour_rate': {'type': 'number', 'minimum': 0},
     }, ['year', 'month'])
     for name, route, permission, method, schema, target in [
-        ('period_list', 'period_list', 'view_payrollperiod', 'GET', obj({'page': ID, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), None),
-        ('payslip_list', 'payslip_list', 'view_payslip', 'GET', obj({'period': ID, 'page': ID, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), None),
-        ('period_create', 'period_create', 'add_payrollperiod', 'POST', period_schema, None),
-        ('period_generate', 'period_generate', 'change_payrollperiod', 'POST', obj(), ('payroll', 'PayrollPeriod', 'period_id')),
-        ('payslip_paid', 'payslip_paid', 'change_payslip', 'POST', obj(), ('payroll', 'Payslip', 'payslip_id')),
+        ('period_list', 'period_list', 'view_payroll', 'GET', obj({'page': ID, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), None),
+        ('payslip_list', 'payslip_list', 'view_payroll', 'GET', obj({'period': ID, 'page': ID, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), None),
+        ('period_create', 'period_create', 'manage_payroll', 'POST', period_schema, None),
+        ('period_generate', 'period_generate', 'manage_payroll', 'POST', obj(), ('payroll', 'PayrollPeriod', 'period_id')),
+        ('payslip_paid', 'payslip_paid', 'pay_payroll', 'POST', obj(), ('payroll', 'Payslip', 'payslip_id')),
     ]:
         item = {'name': 'payroll.' + name, 'label': dict(period_list='查询工资期间', payslip_list='查询工资单', period_create='新增工资期间', period_generate='生成工资单', payslip_paid='标记工资发放')[name],
-                'route': 'payroll:' + route, 'permission': 'payroll.' + permission, 'method': method,
+                'route': 'payroll:' + route, 'permission': 'user.' + permission, 'method': method,
                 'read': method == 'GET', 'encoding': 'form', 'schema': schema,
                 'params': obj({target[2]: ID}, [target[2]]) if target else obj()}
         if target:

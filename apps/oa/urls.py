@@ -1,6 +1,7 @@
 from django.urls import path
 from django.views.generic import RedirectView
 from . import views, ai_views
+from .workforce_views import SECTIONS, workforce
 
 urlpatterns = [
     path(
@@ -86,3 +87,9 @@ urlpatterns = [
 
     path('user/all/', views.get_all_users, name='all_users'),
 ]
+
+for section, (_, permission) in SECTIONS.items():
+    def section_view(request, key=section):
+        return workforce(request, key)
+    section_view.permission_required = f'user.{permission}'
+    urlpatterns.append(path(f'{section}/', section_view, name='workforce_' + section.replace('/', '_')))

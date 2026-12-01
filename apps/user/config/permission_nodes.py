@@ -310,6 +310,24 @@ PERMISSION_NODES = {
                     ('hrbp_config', '流程配置'), ('payroll', '薪资管理'),
                 )
             },
+            'workforce': {
+                'name': '考勤、外勤、访客与工资单',
+                'permissions': [
+                    {'codename': 'view_attendance', 'name': '个人打卡及补卡'},
+                    {'codename': 'manage_attendance', 'name': '部门排班与日结'},
+                    {'codename': 'configure_attendance', 'name': '配置考勤班次与围栏'},
+                    {'codename': 'view_field_visits', 'name': '创建及查看本人拜访'},
+                    {'codename': 'manage_field_visits', 'name': '审核部门外勤'},
+                    {'codename': 'view_visitors', 'name': '查看及创建访客预约'},
+                    {'codename': 'manage_visitors', 'name': '查看部门访客'},
+                    {'codename': 'operate_visitors', 'name': '前台登记与签离'},
+                    {'codename': 'restrict_visitors', 'name': '维护访客限制'},
+                    {'codename': 'export_visitors', 'name': '导出部门访客记录'},
+                    {'codename': 'view_own_payslip', 'name': '查看本人工资单'},
+                    {'codename': 'confirm_payroll', 'name': '确认及锁定工资单'},
+                    {'codename': 'pay_payroll', 'name': '登记工资发放'},
+                ],
+            },
             'employee_contract': {
                 'name': '员工合同',
                 'permissions': [
