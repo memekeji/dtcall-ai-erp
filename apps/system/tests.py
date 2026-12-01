@@ -1051,6 +1051,45 @@ class UpdateCenterPermissionTests(TestCase):
 
 
 class MenuPermissionMappingTests(TestCase):
+    def test_enabled_local_menu_routes_have_configurable_permissions(self):
+        from django.urls import resolve
+
+        catalog = set(get_all_permission_codenames())
+        for menu in system_menus.values():
+            url = menu['src'].partition('?')[0]
+            if menu['status'] != 1 or not url.startswith('/') or url.startswith('//'):
+                continue
+            with self.subTest(url=url):
+                resolve(url)
+                requirement = get_permission_from_src(url)
+                codes = (requirement,) if isinstance(requirement, str) else requirement or ()
+                self.assertTrue(any(code.rsplit('.', 1)[-1] in catalog for code in codes))
+
+    def test_hr_and_advanced_finance_menu_nodes_are_configurable(self):
+        catalog = set(get_all_permission_codenames())
+        for url in ('/hrbp/positions/', '/hrbp/dashboard/', '/hrbp/screening/', '/hrbp/interviews/',
+                    '/hrbp/exams/', '/hrbp/onboarding/', '/hrbp/config/', '/payroll/',
+                    '/finance/payment/', '/finance/advanced/receivable/'):
+            with self.subTest(url=url):
+                self.assertIn(get_permission_from_src(url), catalog)
+
+    def test_read_only_role_can_open_its_finance_page_but_not_payroll(self):
+        from django.contrib.auth.models import Permission
+        from django.contrib.contenttypes.models import ContentType
+        from apps.home.views import _build_menu_tree
+
+        user = get_user_model().objects.create_user(username='finance-page-role', password='test-only-secret')
+        content_type, _ = ContentType.objects.get_or_create(app_label='user', model='permission')
+        perm, _ = Permission.objects.get_or_create(content_type=content_type, codename='view_payment', defaults={'name': '查看付款'})
+        user.user_permissions.add(perm)
+        menus = [Menu(id=90001, title='付款', src='/finance/payment/'), Menu(id=90002, title='薪资', src='/payroll/')]
+        self.assertEqual(_build_menu_tree(menus, user.get_all_permissions(), False)[1], menus[:1])
+        self.client.force_login(user)
+        self.assertEqual(self.client.get('/finance/payment/').status_code, 200)
+        denied = self.client.get('/payroll/')
+        self.assertContains(denied, 'dtcall:access-denied', status_code=403)
+        self.assertEqual(self.client.post('/payroll/periods/create/', HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 403)
+
     def test_menu_urls_map_to_expected_permissions(self):
         cases = {
             '/finance/': 'view_finance',

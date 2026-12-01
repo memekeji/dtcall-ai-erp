@@ -565,6 +565,16 @@ class StockTransferWorkflowTests(TestCase):
 
 
 class InventoryOrderAndCheckWorkflowTests(TestCase):
+    def test_production_stock_documents_cannot_be_created_through_manual_inventory_api(self):
+        for view, type_key, route in (
+            (StockInView, 'stock_in_type', '/inventory/api/stockin/'),
+            (StockOutView, 'stock_out_type', '/inventory/api/stockout/'),
+        ):
+            with self.subTest(route=route):
+                response = self.response_data(view().create(self.request(route, {type_key: 'production'})))
+                self.assertEqual(response['code'], 1)
+                self.assertIn('过账生成', response['msg'])
+
     def setUp(self):
         self.user = Admin.objects.create_user(
             username='inventory-order-user', password='test-pass-123',
@@ -654,6 +664,9 @@ class InventoryOrderAndCheckWorkflowTests(TestCase):
         self.assertEqual(created['code'], 0)
         order = SalesOrder.objects.get(pk=created['data']['id'])
 
+        # Changing the master prices must not reprice an existing order or its shipment.
+        InventoryItem.objects.filter(pk=self.item.pk).update(retail_price=300, wholesale_price=500)
+
         checked = self.response_data(SalesOrderView().check(self.request('/inventory/api/sales/check/'), order.id))
         self.assertEqual(checked['code'], 0)
         stock_out = StockOut.objects.get(pk=checked['data']['stock_out_id'])
@@ -668,6 +681,7 @@ class InventoryOrderAndCheckWorkflowTests(TestCase):
         self.assertEqual(order.status, 4)
         self.assertEqual(order.shipped_quantity, 3)
         self.assertEqual(order.shipped_amount, 60)
+        self.assertEqual(order.items.get().unit_price, 20)
         self.assertEqual(stock_out.total_amount, 45)
         self.assertEqual(Inventory.objects.get(
             item=self.item, warehouse=self.warehouse, batch_number='SALE-BATCH').quantity, 5)

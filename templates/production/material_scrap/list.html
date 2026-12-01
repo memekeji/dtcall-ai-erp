@@ -13,7 +13,7 @@
         <div class="production-page-title"><h2>物料报废管理</h2></div>
         <div class="production-toolbar">
             <div>
-                <button class="layui-btn layui-btn-danger" onclick="openRightPopup('新建物料报废', '{% url 'production:material_scrap_add' %}')">新建报废单</button>
+                {% if perms.user.manage_production_stock %}<button class="layui-btn layui-btn-danger" onclick="openRightPopup('新建物料报废', '{% url 'production:material_scrap_add' %}')">新建报废单</button>{% endif %}
                 <a class="layui-btn layui-btn-primary" href="{% url 'production:material_management_dashboard' %}">返回物料管理</a>
             </div>
             <div class="production-help">报废会同步库存报废台账，并从可用库存中真实扣减。</div>
@@ -50,11 +50,11 @@
                             <td><span class="production-tag {% if doc.status == 3 %}ok{% elif doc.status == 2 %}warn{% elif doc.status == 4 %}danger{% else %}warn{% endif %}">{{ doc.get_status_display }}</span></td>
                             <td class="production-table-actions">
                                 <button class="layui-btn layui-btn-xs layui-btn-primary" onclick="openRightPopup('报废详情', '{% url 'production:material_scrap_detail' doc.pk %}')">详情</button>
-                                {% if doc.status == 1 %}
+                                {% if perms.user.manage_production_stock and doc.status == 1 %}
                                 <button class="layui-btn layui-btn-xs" onclick="openRightPopup('编辑报废单', '{% url 'production:material_scrap_edit' doc.pk %}')">编辑</button>
                                 <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="approveScrap({{ doc.pk }})">审核</button>
                                 <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="cancelScrap({{ doc.pk }})">取消</button>
-                                {% elif doc.status == 2 %}
+                                {% elif perms.user.manage_production_stock and doc.status == 2 %}
                                 <button class="layui-btn layui-btn-xs layui-btn-warm" onclick="executeScrap({{ doc.pk }})">执行报废</button>
                                 {% endif %}
                             </td>
@@ -69,22 +69,27 @@
     </div>
 
     <script src="{% static 'layui/layui.js' %}"></script>
+    <form id="production-action-form" method="post" hidden>{% csrf_token %}</form>
     <script>
+        const actionForm = document.getElementById('production-action-form');
         function approveScrap(id) {
             layui.layer.confirm('确认审核该物料报废单吗？', function(index) {
-                window.location.href = '{% url "production:material_scrap_approve" 0 %}'.replace('0', id);
+                actionForm.action = '{% url "production:material_scrap_approve" 0 %}'.replace('/0/', '/' + id + '/');
+                actionForm.submit();
                 layui.layer.close(index);
             });
         }
         function executeScrap(id) {
             layui.layer.confirm('执行后会真实扣减库存并写入报废台账，确认继续吗？', function(index) {
-                window.location.href = '{% url "production:material_scrap_execute" 0 %}'.replace('0', id);
+                actionForm.action = '{% url "production:material_scrap_execute" 0 %}'.replace('/0/', '/' + id + '/');
+                actionForm.submit();
                 layui.layer.close(index);
             });
         }
         function cancelScrap(id) {
             layui.layer.confirm('确认取消该物料报废单吗？', function(index) {
-                window.location.href = '{% url "production:material_scrap_cancel" 0 %}'.replace('0', id);
+                actionForm.action = '{% url "production:material_scrap_cancel" 0 %}'.replace('/0/', '/' + id + '/');
+                actionForm.submit();
                 layui.layer.close(index);
             });
         }

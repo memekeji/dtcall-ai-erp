@@ -228,6 +228,22 @@ document.addEventListener('DOMContentLoaded', function() {
         return changed;
     }
 
+    window.addEventListener('message', event => {
+        if (event.origin !== window.location.origin || event.data?.type !== 'dtcall:access-denied') return;
+        const frame = Array.from(document.querySelectorAll('.layui-tab-content iframe'))
+            .find(item => item.contentWindow === event.source);
+        if (!frame) return;
+        const tabId = frame.closest('.layui-tab-item').getAttribute('lay-id');
+        const active = tabId === getActiveTabId();
+        closeTabById(tabId, {keepAtLeastOne: false});
+        if (!getActiveTabId()) openDashboardTab(false);
+        if (active) {
+            const message = document.createElement('span');
+            message.textContent = event.data.message || '您没有权限访问该页面';
+            layui.layer.alert(message.innerHTML, {title: '无法访问'});
+        }
+    });
+
     function closeAllTabs() {
         const tabTitles = Array.from(document.querySelectorAll('.layui-tab-title li'));
         if (tabTitles.length <= 1) {

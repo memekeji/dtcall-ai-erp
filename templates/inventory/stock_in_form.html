@@ -35,7 +35,7 @@
                                 <div class="layui-input-block">
                                     <select name="stock_in_type" id="stock_in_type" lay-verify="required">
                                         <option value="purchase">采购入库</option>
-                                        <option value="production">生产入库</option>
+                                        {% if stock_document_id or request.GET.id %}<option value="production">生产入库</option>{% endif %}
                                         <option value="return">退货入库</option>
                                         <option value="transfer">调拨入库</option>
                                         <option value="other">其他入库</option>
@@ -139,7 +139,7 @@
             var layer = layui.layer;
             var laydate = layui.laydate;
             
-            var id = getQueryParam('id');
+            var id = '{{ stock_document_id|default_if_none:""|escapejs }}' || getQueryParam('id');
             var items = [];
             
             if(id){

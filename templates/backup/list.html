@@ -13,9 +13,9 @@
 <main class="page">
     <div class="toolbar">
         <div class="actions">
-            <button class="layui-btn layui-btn-sm" onclick="showBackupForm()"><i class="layui-icon layui-icon-add-1"></i> 新建备份</button>
-            <a href="{% url 'system:backup_policy_list' %}" class="layui-btn layui-btn-primary layui-btn-sm"><i class="layui-icon layui-icon-set"></i> 自动策略</a>
-            <a href="{% url 'system:restore_list' %}" class="layui-btn layui-btn-primary layui-btn-sm"><i class="layui-icon layui-icon-refresh"></i> 恢复中心</a>
+            {% if perms.user.add_backup %}<button class="layui-btn layui-btn-sm" onclick="showBackupForm()"><i class="layui-icon layui-icon-add-1"></i> 新建备份</button>{% endif %}
+            {% if perms.user.view_backup_policy %}<a href="{% url 'system:backup_policy_list' %}" class="layui-btn layui-btn-primary layui-btn-sm"><i class="layui-icon layui-icon-set"></i> 自动策略</a>{% endif %}
+            {% if perms.user.restore_backup and not mysql_backup %}<a href="{% url 'system:restore_list' %}" class="layui-btn layui-btn-primary layui-btn-sm"><i class="layui-icon layui-icon-refresh"></i> 恢复中心</a>{% endif %}
         </div>
         <form method="get" class="filters layui-form">
             <select name="backup_type"><option value="">全部类型</option>{% for key,name in backup_types %}<option value="{{ key }}" {% if backup_type == key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
@@ -38,10 +38,10 @@
                     <td>{% if backup.policy %}{{ backup.policy.name }}{% else %}手工备份{% endif %}</td>
                     <td>{{ backup.completed_at|default:backup.created_at|date:'Y-m-d H:i' }}</td>
                     <td><div class="row-actions">
-                        <button class="layui-btn layui-btn-primary layui-btn-xs" onclick="backupAction({{ backup.id }},'verify')" title="校验"><i class="layui-icon layui-icon-ok-circle"></i></button>
-                        <button class="layui-btn layui-btn-primary layui-btn-xs" onclick="backupAction({{ backup.id }},'drill')" title="恢复演练"><i class="layui-icon layui-icon-engine"></i></button>
-                        {% if backup.status == 'completed' %}<a class="layui-btn layui-btn-primary layui-btn-xs" href="{% url 'system:download_backup' backup.id %}" title="下载"><i class="layui-icon layui-icon-download-circle"></i></a>{% endif %}
-                        <button class="layui-btn layui-btn-danger layui-btn-xs" onclick="confirmRestore({{ backup.id }},'{{ backup.name|escapejs }}')" title="还原"><i class="layui-icon layui-icon-refresh"></i></button>
+                        {% if perms.user.change_backup and backup.status == 'completed' %}<button class="layui-btn layui-btn-primary layui-btn-xs" onclick="backupAction({{ backup.id }},'verify')" aria-label="校验" title="校验"><i class="layui-icon layui-icon-ok-circle"></i></button>{% endif %}
+                        {% if request.user.is_superuser and backup.status == 'completed' and not mysql_backup %}<button class="layui-btn layui-btn-primary layui-btn-xs" onclick="backupAction({{ backup.id }},'drill')" aria-label="恢复演练" title="恢复演练"><i class="layui-icon layui-icon-engine"></i></button>{% endif %}
+                        {% if perms.user.download_backup and backup.status == 'completed' %}<a class="layui-btn layui-btn-primary layui-btn-xs" href="{% url 'system:download_backup' backup.id %}" aria-label="下载" title="下载"><i class="layui-icon layui-icon-download-circle"></i></a>{% endif %}
+                        {% if request.user.is_superuser and backup.drill_status == 'passed' and not mysql_backup %}<button class="layui-btn layui-btn-danger layui-btn-xs" onclick="confirmRestore({{ backup.id }},'{{ backup.name|escapejs }}')" aria-label="还原" title="还原"><i class="layui-icon layui-icon-refresh"></i></button>{% endif %}
                     </div></td>
                 </tr>
             {% empty %}<tr><td colspan="8"><div class="empty">暂无备份记录</div></td></tr>{% endfor %}

@@ -10,7 +10,9 @@
 </head>
 <body>
     <div class="layui-fluid production-container">
-        <div class="production-page-title"><h2>材料出库详情</h2></div>
+        <div class="production-page-title"><h2>生产领料单详情</h2>
+            {% if inventory_document %}<a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'inventory:stock_out_detail' inventory_document.pk %}">仓储出库单 {{ inventory_document.code }}</a>{% endif %}
+        </div>
         <div class="production-section-card">
             <div class="production-section-header">
                 <span>{{ issue.code }}</span>

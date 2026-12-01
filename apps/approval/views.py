@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
 from django.contrib import messages
 from django.core.paginator import Paginator
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
@@ -474,6 +475,13 @@ def _get_user_pending_task(approval, user):
         if _user_can_handle_step(user, approval, task.step):
             return task
     return None
+
+
+def _can_view_approval(approval, user):
+    return (user.is_superuser or user.pk in (approval.applicant_id, approval.reviewer_id)
+            or str(user.pk) in {str(pk) for pk in (approval.cc_user_ids or [])}
+            or approval.tasks.filter(handler=user).exists()
+            or _get_user_pending_task(approval, user) is not None)
 
 
 def _create_intervention_task(approval, step, handler=None, result=''):
@@ -1404,6 +1412,8 @@ def get_pending_approvals(request):
 @login_required
 def approval_detail(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if not _can_view_approval(approval, request.user):
+        raise PermissionDenied
 
     flow = approval.flow
     steps = []
@@ -1440,6 +1450,8 @@ def approval_detail(request, pk):
 @login_required
 def process_approval(request, pk):
     approval = get_object_or_404(Approval, pk=pk)
+    if not _can_view_approval(approval, request.user):
+        raise PermissionDenied
     if approval.business_type == 'logistics_supplier_contract':
         return redirect('contract:supplier_framework_contracts')
 
@@ -1895,6 +1907,7 @@ def get_available_flows(request):
 
 
 @login_required
+@require_POST
 def delete_item(request, model_name, pk):
     model_map = {
         'approvaltype': ApprovalType,
@@ -1907,6 +1920,10 @@ def delete_item(request, model_name, pk):
         return JsonResponse({'success': False,
                              'message': '无效的模型类型'},
                             json_dumps_params={'ensure_ascii': False})
+
+    scope = 'type' if model_name == 'approvaltype' else 'flow'
+    if not request.user.has_perm(f'user.manage_approval_{scope}'):
+        return JsonResponse({'success': False, 'message': '您无权管理此审批配置'}, status=403)
 
     try:
         obj = get_object_or_404(model_class, pk=pk)

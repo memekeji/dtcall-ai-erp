@@ -941,6 +941,7 @@ def attachment_download(request, file_path):
 @module_active_required()
 def backup_list(request):
     """数据备份列表"""
+    from django.db import connection
     search = request.GET.get('search', '')
     backup_type = request.GET.get('backup_type', '')
     
@@ -964,6 +965,7 @@ def backup_list(request):
         'search': search,
         'backup_type': backup_type,
         'backup_types': SystemBackup.BACKUP_TYPES,
+        'mysql_backup': connection.vendor == 'mysql',
     }
     return render(request, 'backup/list.html', context)
 

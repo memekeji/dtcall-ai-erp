@@ -13,7 +13,7 @@
         <div class="production-page-title"><h2>材料出库管理</h2></div>
         <div class="production-toolbar">
             <div>
-                <button class="layui-btn" onclick="openRightPopup('新建材料出库', '{% url 'production:material_issue_add' %}')">新建出库单</button>
+                {% if perms.user.manage_production_stock %}<button class="layui-btn" onclick="openRightPopup('新建材料出库', '{% url 'production:material_issue_add' %}')">新建出库单</button>{% endif %}
                 <a class="layui-btn layui-btn-primary" href="{% url 'production:material_management_dashboard' %}">返回物料管理</a>
             </div>
             <div class="production-help">审核后进入待执行；执行出库会自动扣减库存并生成库存出库台账。</div>
@@ -54,11 +54,11 @@
                             </td>
                             <td class="production-table-actions">
                                 <button class="layui-btn layui-btn-xs layui-btn-primary" onclick="openRightPopup('出库详情', '{% url 'production:material_issue_detail' issue.pk %}')">详情</button>
-                                {% if issue.status == 1 %}
+                                {% if perms.user.manage_production_stock and issue.status == 1 %}
                                 <button class="layui-btn layui-btn-xs" onclick="openRightPopup('编辑出库单', '{% url 'production:material_issue_edit' issue.pk %}')">编辑</button>
                                 <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="approveIssue({{ issue.pk }})">审核</button>
                                 <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="cancelIssue({{ issue.pk }})">取消</button>
-                                {% elif issue.status == 2 %}
+                                {% elif perms.user.manage_production_stock and issue.status == 2 %}
                                 <button class="layui-btn layui-btn-xs layui-btn-warm" onclick="executeIssue({{ issue.pk }})">执行出库</button>
                                 {% endif %}
                             </td>
@@ -73,24 +73,29 @@
     </div>
 
     <script src="{% static 'layui/layui.js' %}"></script>
+    <form id="production-action-form" method="post" hidden>{% csrf_token %}</form>
     <script>
+        const actionForm = document.getElementById('production-action-form');
         function approveIssue(id) {
             layui.layer.confirm('确认审核该材料出库单吗？', function(index) {
-                window.location.href = '{% url "production:material_issue_approve" 0 %}'.replace('0', id);
+                actionForm.action = '{% url "production:material_issue_approve" 0 %}'.replace('/0/', '/' + id + '/');
+                actionForm.submit();
                 layui.layer.close(index);
             });
         }
 
         function executeIssue(id) {
             layui.layer.confirm('执行后会同步扣减库存，确认继续吗？', function(index) {
-                window.location.href = '{% url "production:material_issue_execute" 0 %}'.replace('0', id);
+                actionForm.action = '{% url "production:material_issue_execute" 0 %}'.replace('/0/', '/' + id + '/');
+                actionForm.submit();
                 layui.layer.close(index);
             });
         }
 
         function cancelIssue(id) {
             layui.layer.confirm('确认取消该材料出库单吗？', function(index) {
-                window.location.href = '{% url "production:material_issue_cancel" 0 %}'.replace('0', id);
+                actionForm.action = '{% url "production:material_issue_cancel" 0 %}'.replace('/0/', '/' + id + '/');
+                actionForm.submit();
                 layui.layer.close(index);
             });
         }

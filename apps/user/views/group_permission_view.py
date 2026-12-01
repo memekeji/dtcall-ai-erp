@@ -26,14 +26,7 @@ from apps.system.middleware.data_permission_middleware import (
     PermissionChecker
 )
 from apps.user.services.permission_node_mapper import permission_node_mapper
-from apps.system.context_processors import get_permission_from_src
-
-
-def _resolve_menu_permission_codename(menu):
-    permission_required = getattr(menu, 'permission_required', None)
-    if permission_required:
-        return permission_required
-    return get_permission_from_src(menu.src)
+from apps.system.context_processors import menu_permission_requirement as _resolve_menu_permission_codename
 
 
 def _resolve_permission_id_by_codename(codename, permission_cache=None):

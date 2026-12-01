@@ -1279,7 +1279,7 @@ system_menus = {
     },
     1251: {
         "id": 1251,
-        "title": "材料出库",
+        "title": "生产领料单",
         "src": "/production/material/issue/",
         "pid_id": 1249,
         "sort": 1227,
@@ -1287,7 +1287,7 @@ system_menus = {
     },
     1252: {
         "id": 1252,
-        "title": "物料入库",
+        "title": "生产退料单",
         "src": "/production/material/return/",
         "pid_id": 1249,
         "sort": 1228,

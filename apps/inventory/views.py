@@ -845,6 +845,8 @@ class StockInView(InventoryMixin):
     def create(self, request):
         try:
             data = json.loads(request.body)
+            if data.get('stock_in_type') == 'production':
+                raise ValueError('生产入库单由生产管理中的成品入库过账生成')
             items_data = data.pop('items', [])
             if not isinstance(items_data, list) or not items_data:
                 raise ValueError('入库明细不能为空')
@@ -1099,6 +1101,8 @@ class StockOutView(InventoryMixin):
     def create(self, request):
         try:
             data = json.loads(request.body)
+            if data.get('stock_out_type') == 'production':
+                raise ValueError('生产领料出库单由生产管理中的领料单过账生成')
             items_data = data.pop('items', [])
             if not isinstance(items_data, list) or not items_data:
                 raise ValueError('出库明细不能为空')
@@ -3149,16 +3153,16 @@ def stock_in_list(request):
     return render(request, 'inventory/stock_in_list.html')
 
 
-def stock_in_form(request):
-    return render(request, 'inventory/stock_in_form.html')
+def stock_in_form(request, pk=None):
+    return render(request, 'inventory/stock_in_form.html', {'stock_document_id': pk})
 
 
 def stock_out_list(request):
     return render(request, 'inventory/stock_out_list.html')
 
 
-def stock_out_form(request):
-    return render(request, 'inventory/stock_out_form.html')
+def stock_out_form(request, pk=None):
+    return render(request, 'inventory/stock_out_form.html', {'stock_document_id': pk})
 
 
 def transfer_list(request):

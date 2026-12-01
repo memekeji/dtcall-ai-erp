@@ -17,7 +17,7 @@
 <div class="wrap">
     <div class="panel">
         <h2 style="margin-bottom:14px;">工资期间</h2>
-        <form class="period-form" method="post" action="{% url 'payroll:period_create' %}">
+        {% if perms.user.manage_payroll %}<form class="period-form" method="post" action="{% url 'payroll:period_create' %}">
             {% csrf_token %}
             <div><label>年份</label><input class="layui-input" name="year" type="number" value="2026"></div>
             <div><label>月份</label><input class="layui-input" name="month" type="number" min="1" max="12"></div>
@@ -25,7 +25,7 @@
             <div><label>请假系数</label><input class="layui-input" name="leave_deduction_rate" value="1"></div>
             <div><label>加班倍率</label><input class="layui-input" name="overtime_hour_rate" value="1.5"></div>
             <button class="layui-btn layui-btn-normal" type="submit">新增期间</button>
-        </form>
+        </form>{% endif %}
         <table class="layui-table">
             <thead><tr><th>期间</th><th>工作日</th><th>请假系数</th><th>加班倍率</th><th>状态</th><th>工资单</th><th>操作</th></tr></thead>
             <tbody>
@@ -38,10 +38,10 @@
                 <td>{{ period.get_status_display }}</td>
                 <td>{{ period.payslip_count }}</td>
                 <td>
-                    <form method="post" action="{% url 'payroll:period_generate' period.id %}" style="display:inline;">
+                    {% if perms.user.manage_payroll %}<form method="post" action="{% url 'payroll:period_generate' period.id %}" style="display:inline;">
                         {% csrf_token %}
                         <button class="layui-btn layui-btn-xs" type="submit">自动生成</button>
-                    </form>
+                    </form>{% endif %}
                     <a class="layui-btn layui-btn-primary layui-btn-xs" href="{% url 'payroll:payslip_list' %}?period={{ period.id }}">工资单</a>
                 </td>
             </tr>

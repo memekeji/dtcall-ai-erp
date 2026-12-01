@@ -1627,6 +1627,8 @@ class ProductReceipt(models.Model):
     receipt_date = models.DateField(default=timezone.now, verbose_name='入库日期')
     receipt_quantity = models.DecimalField(
         max_digits=10, decimal_places=2, verbose_name='入库数量')
+    unit_cost_snapshot = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True, verbose_name='审核单位成本')
     storage_location = models.CharField(max_length=100, verbose_name='存储位置')
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

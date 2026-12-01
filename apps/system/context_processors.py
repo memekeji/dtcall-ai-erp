@@ -49,6 +49,8 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/system/log/': 'view_operation_log',
     '/system/attachment/': 'view_attachment',
     '/system/backup/': 'view_backup',
+    '/system/backup/policy/': 'view_backup_policy',
+    '/system/restore/': 'restore_backup',
     '/system/permission/role/': 'view_role',
     '/system/position/': 'view_position',
     '/system/employee/': 'view_employee',
@@ -94,7 +96,7 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/finance/invoice/': 'view_invoice',
     '/finance/receiveinvoice/': 'view_receive_invoice',
     '/finance/payment/': 'view_payment',
-    '/finance/invoice-request/': 'view_finance',
+    '/finance/invoice-request/': 'view_invoicerequest',
     '/finance/income/': 'view_payment_receive',
     '/finance/advanced/account/': 'view_finance',
     '/finance/advanced/receivable/': 'view_finance',
@@ -108,7 +110,7 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/finance/advanced/period-close/': 'view_finance',
     '/finance/advanced/budget/': 'view_finance',
     '/finance/advanced/cost-allocation/': 'view_finance',
-    '/finance/order-finance/': 'view_finance',
+    '/finance/order-finance/': 'view_orderfinancerecord',
     '/finance/advanced/fixed-asset/': 'view_finance',
     '/finance/advanced/tax/': 'view_finance',
     '/finance/advanced/financial-report/': 'view_finance',
@@ -314,6 +316,9 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/system/permission/': 'view_permission',
     '/data_screen/': 'view_data_screen',
     '/finance_screen/': 'view_finance_screen',
+    '/home/dashboard/finance/': 'view_finance_screen',
+    '/home/dashboard/business/': 'view_business_screen',
+    '/home/dashboard/production/': 'view_production_screen',
     '/business_screen/': 'view_business_screen',
     '/production_screen/': 'view_production_screen',
     '/personal/workcalendar/': 'view_work_calendar',
@@ -359,6 +364,30 @@ MENU_URL_TO_PERMISSION_MAP = {
 MENU_URL_TO_PERMISSION_MAP_NORMALIZED = {
     key.rstrip('/'): value for key, value in MENU_URL_TO_PERMISSION_MAP.items()
 }
+MENU_URL_TO_PERMISSION_MAP_NORMALIZED.update({
+    '/hrbp/positions': 'view_hrbp_positions',
+    '/hrbp/dashboard': 'view_hrbp_dashboard',
+    '/hrbp/screening': 'view_hrbp_screening',
+    '/hrbp/interviews': 'view_hrbp_interviews',
+    '/hrbp/exams': 'view_hrbp_exams',
+    '/hrbp/onboarding': 'view_hrbp_onboarding',
+    '/hrbp/config': 'view_hrbp_config',
+    '/payroll': 'view_payroll',
+    '/contract/ai/review/list': 'view_contract_ai_review',
+    '/approval/my': 'view_approval_request',
+    '/approval/pending': 'view_approval_request',
+    '/approval/apply': 'add_approval_request',
+    '/approval/approval_type': 'view_approval_type',
+    '/approval/approvalflow': 'view_approval_flow',
+    **{f'/system/admin_office/{path}': permission for path, permission in {
+        'asset_repair': 'view_asset_repair', 'vehicle': 'view_vehicle_info',
+        'vehicle_maintenance': 'view_vehicle_maintenance', 'vehicle_fee': 'view_vehicle_fee',
+        'vehicle_oil': 'view_vehicle_oil', 'meeting_room': 'view_meeting_room',
+        'document/create': 'add_document', 'document': 'view_document_view',
+        'document_category': 'view_document_category', 'seal': 'view_seal_management',
+        'seal_application/create': 'add_seal_application', 'seal_application': 'view_seal_record',
+    }.items()},
+})
 
 
 def _normalize_permission(permission_code):
@@ -376,6 +405,16 @@ def get_permission_from_src(src):
         return None
 
     normalized_src = src.rstrip('/') or '/'
+    if normalized_src.startswith('/system/backup/policy/'):
+        return 'view_backup_policy'
+    if normalized_src.startswith('/approval/apply/'):
+        return 'add_approval_request'
+
+    if normalized_src.startswith('/finance/advanced/'):
+        from apps.user.config.permission_nodes import ADVANCED_FINANCE_MENUS
+        feature = ADVANCED_FINANCE_MENUS.get(normalized_src.split('/')[3])
+        if feature:
+            return f'view_{feature[0]}'
 
     if normalized_src in MENU_URL_TO_PERMISSION_MAP_NORMALIZED:
         return MENU_URL_TO_PERMISSION_MAP_NORMALIZED[normalized_src]
@@ -442,6 +481,10 @@ def get_permission_from_src(src):
     return None
 
 
+def menu_permission_requirement(menu):
+    return getattr(menu, 'permission_required', None) or get_permission_from_src(menu.src)
+
+
 def get_menus(request):
     """获取当前用户可访问的菜单列表"""
     if request.GET.get('embedded') == '1':
@@ -490,13 +533,7 @@ def get_menus(request):
 
     def check_menu_permission(menu):
         """检查用户是否有权限访问菜单"""
-        perm_codename = None
-
-        permission_required = getattr(menu, 'permission_required', None)
-        if permission_required:
-            perm_codename = permission_required
-        else:
-            perm_codename = get_permission_from_src(menu.src)
+        perm_codename = menu_permission_requirement(menu)
 
         if not perm_codename:
             return None

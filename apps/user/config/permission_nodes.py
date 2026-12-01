@@ -7,6 +7,19 @@
 例如: user.view_notice, user.add_department
 """
 
+ADVANCED_FINANCE_MENUS = {
+    'account': ('financeaccount', '资金账户'), 'receivable': ('accountsreceivable', '应收账款'),
+    'payable': ('accountspayable', '应付账款'), 'cash-flow-plan': ('cashflowplan', '资金计划'),
+    'bank-transaction': ('banktransaction', '银行流水'), 'bank-reconciliation': ('bankreconciliation', '银行对账'),
+    'chart-account': ('chartofaccount', '会计科目'), 'ledger-voucher': ('ledgervoucher', '会计凭证'),
+    'voucher-line': ('ledgervoucherline', '凭证明细'), 'period-close': ('financialperiodclose', '期间结账'),
+    'budget': ('financebudget', '预算管理'), 'cost-allocation': ('costallocation', '成本分摊'),
+    'fixed-asset': ('fixedasset', '固定资产'), 'tax': ('taxrecord', '税务管理'),
+    'financial-report': ('financialreport', '财务报表'), 'financial-ratio': ('financialratio', '财务指标'),
+    'expense-accrual': ('expenseaccrual', '费用计提'),
+}
+
+
 PERMISSION_ACTIONS = {
     'view': {
         'label': '页面查看',
@@ -284,6 +297,18 @@ PERMISSION_NODES = {
                     {'codename': 'change_employee_care', 'name': '编辑关怀'},
                     {'codename': 'delete_employee_care', 'name': '删除关怀'},
                 ]
+            },
+            **{
+                code: {'name': name, 'permissions': [
+                    {'codename': f'view_{code}', 'name': f'查看{name}'},
+                    {'codename': f'manage_{code}', 'name': f'管理{name}'},
+                ] if code != 'hrbp_dashboard' else [{'codename': f'view_{code}', 'name': f'查看{name}'}]}
+                for code, name in (
+                    ('hrbp_positions', 'AI-HRBP'), ('hrbp_dashboard', '招聘仪表盘'),
+                    ('hrbp_screening', '候选人筛选'), ('hrbp_interviews', '面试管理'),
+                    ('hrbp_exams', '在线考核'), ('hrbp_onboarding', '入职管理'),
+                    ('hrbp_config', '流程配置'), ('payroll', '薪资管理'),
+                )
             },
             'employee_contract': {
                 'name': '员工合同',
@@ -630,6 +655,21 @@ PERMISSION_NODES = {
                     {'codename': 'view_finance', 'name': '菜单查看'},
                 ]
             },
+            **{
+                code: {'name': name, 'permissions': [
+                    {'codename': f'{action}_{code}', 'name': f'{label}{name}'}
+                    for action, label in (('view', '查看'), ('add', '新增'), ('change', '编辑'), ('delete', '删除'))
+                ]}
+                for code, name in ADVANCED_FINANCE_MENUS.values()
+            },
+            'invoicerequest': {'name': '开票申请', 'permissions': [
+                {'codename': 'view_invoicerequest', 'name': '查看开票申请'},
+                {'codename': 'add_invoicerequest', 'name': '新增开票申请'},
+                {'codename': 'change_invoicerequest', 'name': '处理开票申请'},
+            ]},
+            'orderfinancerecord': {'name': '订单财务', 'permissions': [
+                {'codename': 'view_orderfinancerecord', 'name': '查看订单财务'},
+            ]},
             'reimbursement': {
                 'name': '报销管理',
                 'permissions': [
@@ -1078,10 +1118,12 @@ PERMISSION_NODES = {
                 'name': '生产工作台',
                 'permissions': [
                     {'codename': 'view_production', 'name': '菜单查看'},
+                    {'codename': 'manage_production_stock', 'name': '管理生产领料、退料、报废及成品入库'},
                 ]
             },
             'baseinfo': {
                 'name': '基础信息',
+                'permissions': [{'codename': 'view_production_baseinfo', 'name': '查看生产基础信息'}],
                 'children': {
                     'procedure': {
                         'name': '基本工序',
@@ -1345,6 +1387,22 @@ PERMISSION_NODES = {
                 ]
             },
         }
+    },
+
+    'approval': {
+        'name': '审批管理',
+        'permissions': [
+            {'codename': 'view_approval_type', 'name': '查看审批类型'},
+            {'codename': 'manage_approval_type', 'name': '管理审批类型'},
+            {'codename': 'view_approval_flow', 'name': '查看审批流程'},
+            {'codename': 'manage_approval_flow', 'name': '管理审批流程'},
+            {'codename': 'view_approval_request', 'name': '查看本人或待办审批'},
+            {'codename': 'add_approval_request', 'name': '发起审批'},
+        ],
+    },
+    'contract_ai_review': {
+        'name': 'AI 合同审查',
+        'permissions': [{'codename': 'view_contract_ai_review', 'name': '访问 AI 合同审查'}],
     },
 
     # 13. 企业网盘

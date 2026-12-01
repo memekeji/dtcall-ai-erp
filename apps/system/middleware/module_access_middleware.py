@@ -1,6 +1,7 @@
-from django.http import HttpResponseForbidden, JsonResponse
+from django.http import JsonResponse
 
 from apps.system.decorators.module_check import get_module_from_request
+from apps.system.middleware.permission_middleware import permission_popup
 
 
 SKIP_PATH_PREFIXES = (
@@ -37,4 +38,4 @@ class ModuleAccessMiddleware:
                 'msg': message,
                 'data': {'module_code': module.code},
             }, status=403)
-        return HttpResponseForbidden(message)
+        return permission_popup(request, message)

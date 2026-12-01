@@ -45,10 +45,12 @@
         <div class="production-toolbar" style="margin-top: 16px;">
             <div>
                 <button class="layui-btn" onclick="location.href='{% url 'production:material_request_add' %}'">新建领料申请</button>
+                {% if perms.user.manage_production_stock %}
                 <button class="layui-btn layui-btn-normal" onclick="location.href='{% url 'production:material_issue_add' %}'">新建材料出库</button>
                 <button class="layui-btn layui-btn-primary" onclick="location.href='{% url 'production:material_return_add' %}'">新建物料入库</button>
                 <button class="layui-btn layui-btn-danger" onclick="location.href='{% url 'production:material_scrap_add' %}'">新建废料/报废</button>
                 <button class="layui-btn layui-btn-warm" onclick="location.href='{% url 'production:product_receipt_add' %}'">新建成品入库</button>
+                {% endif %}
             </div>
         </div>
 

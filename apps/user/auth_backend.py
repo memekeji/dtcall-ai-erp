@@ -5,7 +5,7 @@
 
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Group
-from apps.user.config.permission_nodes import PERMISSION_NODES
+from apps.user.config.permission_nodes import ADVANCED_FINANCE_MENUS, PERMISSION_NODES
 from apps.user.models import Admin
 from django.core.cache import cache
 import logging
@@ -23,6 +23,16 @@ LEGACY_ROLE_PERMISSIONS = {
        for entry in PERMISSION_NODES['personal']['children'][key]['permissions']},
     **{f'department.{action}_department': f'user.{action}_department'
        for action in ('view', 'add', 'change', 'delete')},
+    **{f'finance.{action}_{model}': f'user.{action}_{role_code}'
+       for model, role_code in (('payment', 'payment'), ('invoice', 'invoice'),
+                                ('expense', 'reimbursement'), ('income', 'payment_receive'))
+       for action in ('view', 'add', 'change', 'delete', 'approve', 'submit')},
+    **{f'finance.{action}_{code}': f'user.{action}_{code}'
+       for code, _ in ADVANCED_FINANCE_MENUS.values()
+       for action in ('view', 'add', 'change', 'delete')},
+    **{f'finance.{code}': f'user.{code}' for code in (
+        'view_invoicerequest', 'add_invoicerequest', 'change_invoicerequest', 'view_orderfinancerecord',
+    )},
 }
 
 
@@ -174,7 +184,7 @@ class AdminAuthBackend(ModelBackend):
         if '*' in all_permissions:
             return True
 
-        return perm in all_permissions
+        return perm in all_permissions or LEGACY_ROLE_PERMISSIONS.get(perm) in all_permissions
 
     def has_module_perms(self, user_obj, app_label):
         """

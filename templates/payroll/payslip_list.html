@@ -47,12 +47,12 @@
                 <td>{{ payslip.smart_summary }}</td>
                 <td>{{ payslip.get_status_display }}</td>
                 <td>
-                    {% if payslip.status != 'paid' %}
+                    {% if payslip.status != 'paid' and perms.user.manage_payroll %}
                     <form method="post" action="{% url 'payroll:payslip_paid' payslip.id %}">
                         {% csrf_token %}
                         <button class="layui-btn layui-btn-xs layui-btn-normal" type="submit">标记发放</button>
                     </form>
-                    {% else %}
+                    {% elif payslip.status == 'paid' %}
                     已发放
                     {% endif %}
                 </td>
