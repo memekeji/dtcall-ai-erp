@@ -2,7 +2,50 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase, override_settings
+from django.contrib.auth.models import AnonymousUser
+from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.urls import resolve, reverse
+
+
+class UpdateAccessTests(SimpleTestCase):
+    def call_endpoint(self, name, *permissions, method='get', anonymous=False):
+        from apps.system.middleware.permission_middleware import PermissionMiddleware
+
+        path = reverse(f'system:{name}')
+        request = getattr(RequestFactory(), method)(path, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        request.user = AnonymousUser() if anonymous else Mock(
+            is_authenticated=True, is_superuser=False, status=1, username='update-test',
+            has_perm=lambda permission: permission in permissions,
+        )
+        return PermissionMiddleware(lambda req: resolve(req.path_info).func(req))(request)
+
+    @patch('apps.system.version_service.get_rollback_info', return_value={'previous_target': '/private/old'})
+    @patch('apps.system.version_service.check_for_updates', return_value={'latest_version': '20261201.2', 'update_available': True})
+    def test_config_viewer_and_editor_can_check_for_updates(self, check, rollback_info):
+        viewer = self.call_endpoint('version_info_api', 'user.view_config')
+        self.assertEqual(viewer.status_code, 200)
+        self.assertIn(b'20261201.2', viewer.content)
+        self.assertNotIn(b'/private/old', viewer.content)
+        rollback_info.assert_not_called()
+
+        editor = self.call_endpoint('version_info_api', 'user.change_config')
+        self.assertEqual(editor.status_code, 200)
+        self.assertEqual(check.call_count, 2)
+
+    @patch('apps.system.version_service.check_for_updates', return_value={})
+    def test_check_rejects_anonymous_and_unrelated_roles(self, check):
+        self.assertEqual(self.call_endpoint('version_info_api', anonymous=True).status_code, 401)
+        self.assertEqual(self.call_endpoint('version_info_api', 'user.view_version').status_code, 403)
+        check.assert_not_called()
+
+    @patch('apps.system.update_agent.dispatch_update_action', return_value={'success': True})
+    def test_update_actions_require_change_config(self, dispatch):
+        for name in ('update_backup_api', 'update_execute_api', 'update_import_package_api', 'update_rollback_api'):
+            with self.subTest(name=name):
+                self.assertEqual(self.call_endpoint(name, 'user.view_config', method='post').status_code, 403)
+        dispatch.assert_not_called()
+        self.assertEqual(self.call_endpoint('update_backup_api', 'user.change_config', method='post').status_code, 200)
+        dispatch.assert_called_once_with('backup')
 
 
 class UpdateAgentTests(SimpleTestCase):

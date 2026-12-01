@@ -13,9 +13,10 @@ from django.contrib import messages
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods, require_POST
 from django.contrib.auth.decorators import user_passes_test
-from apps.system.update_permissions import can_manage_update_center
+from apps.system.update_permissions import (
+    can_manage_update_center, update_center_manage_required, update_center_view_required,
+)
 superuser_required = user_passes_test(lambda u: u.is_superuser)
-update_center_manage_required = user_passes_test(can_manage_update_center)
 from apps.system.decorators.module_check import module_active_required
 from django.core.paginator import Paginator
 from django.db.models import Q
@@ -1450,6 +1451,7 @@ def department_page(request):
 # ============================================================================
 
 @login_required
+@update_center_view_required
 @require_http_methods(['GET'])
 def version_info_api(request):
     """Return current version, commit, and latest available update info."""
@@ -1470,7 +1472,7 @@ def version_info_api(request):
             'checked_at': datetime.now().isoformat(),
         }
 
-    rollback_info = get_rollback_info()
+    rollback_info = get_rollback_info() if can_manage_update_center(request.user) else None
 
     return JsonResponse({
         'success': True,

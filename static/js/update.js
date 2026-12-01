@@ -109,7 +109,7 @@
         }
         throw new Error('更新服务返回了非 JSON 响应（HTTP ' + response.status + '），请检查更新服务和反向代理配置。');
       }
-      if (!response.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + response.status));
+      if (!response.ok) throw new Error((data && (data.error || data.message || data.msg)) || ('HTTP ' + response.status));
       return data;
     });
   }
@@ -164,7 +164,7 @@
       $versionStatusText.textContent = '可更新至 v' + STATE.latestVersion;
       $versionStatusText.classList.add('has-update');
       $versionStatus.classList.add('has-update');
-      if ($btnUpdateNow) {
+      if ($btnUpdateNow && isUpdateManageable()) {
         $btnUpdateNow.style.display = 'inline-flex';
         $btnUpdateNow.classList.add('has-update');
       }
@@ -184,7 +184,7 @@
     }
 
     if ($btnRollback) {
-      $btnRollback.style.display = STATE.canRollback ? 'inline-flex' : 'none';
+      $btnRollback.style.display = STATE.canRollback && isUpdateManageable() ? 'inline-flex' : 'none';
     }
   }
 
@@ -241,7 +241,7 @@
     var body = document.getElementById('changelogBody');
     var updateBtn = document.getElementById('changelogUpdateBtn');
     if (tag) tag.textContent = STATE.latestVersion ? 'v' + STATE.latestVersion : 'v' + STATE.currentVersion;
-    if (updateBtn) updateBtn.style.display = STATE.updateAvailable ? '' : 'none';
+    if (updateBtn) updateBtn.style.display = STATE.updateAvailable && isUpdateManageable() ? '' : 'none';
     if (!body) return;
 
     var html = '';
