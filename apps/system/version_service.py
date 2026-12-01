@@ -16,6 +16,7 @@ from apps.system.update_center_service import (  # noqa: F401
     ensure_deploy_layout,
     extract_release_package,
     fetch_latest_release_info,
+    fetch_release_history,
     finalize_staged_release,
     get_current_branch,
     get_current_commit,
@@ -36,6 +37,7 @@ from apps.system.update_center_service import (  # noqa: F401
     stage_release_to_version_dir,
     switch_current_release,
     update_center_latest_url,
+    update_center_releases_url,
     verify_release_package,
 )
 

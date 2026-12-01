@@ -20,6 +20,8 @@
     latestVersion: '',
     canRollback: false,
     changelog: [],
+    updates: [],
+    updateCount: 0,
     checkedAt: '',
     release: null,
     releaseNotes: '',
@@ -139,13 +141,16 @@
     }
   }
 
-  function updateUI(data) {
+  function updateUI(data, options) {
+    options = options || {};
     STATE.currentVersion = data.current_version || '';
     STATE.currentCommit = data.current_commit || '';
     STATE.updateAvailable = !!data.update_available;
     STATE.latestVersion = data.latest_version || '';
     STATE.canRollback = !!data.can_rollback;
     STATE.changelog = data.changelog || [];
+    STATE.updates = Array.isArray(data.updates) ? data.updates : [];
+    STATE.updateCount = Number(data.update_count || STATE.updates.length || 0);
     STATE.checkedAt = data.checked_at || '';
     STATE.release = data.release || null;
     STATE.releaseNotes = data.release_notes || '';
@@ -186,6 +191,33 @@
     if ($btnRollback) {
       $btnRollback.style.display = STATE.canRollback && isUpdateManageable() ? 'inline-flex' : 'none';
     }
+
+    if (STATE.updateAvailable && options.showChangelog) {
+      if (!options.silent || shouldShowAutomaticPrompt()) {
+        showChangelogModal();
+        if (options.silent) rememberAutomaticPrompt();
+      }
+    }
+  }
+
+  function automaticPromptKey() {
+    return 'dtcall:update-prompted:' + (STATE.latestVersion || 'unknown');
+  }
+
+  function shouldShowAutomaticPrompt() {
+    try {
+      return !window.localStorage.getItem(automaticPromptKey());
+    } catch (error) {
+      return true;
+    }
+  }
+
+  function rememberAutomaticPrompt() {
+    try {
+      window.localStorage.setItem(automaticPromptKey(), String(Date.now()));
+    } catch (error) {
+      // Storage can be disabled; automatic display still remains best effort.
+    }
   }
 
   function setStatus(text, isError) {
@@ -199,7 +231,7 @@
 
   function checkUpdateSilent() {
     apiGet('/system/version/info/').then(function (res) {
-      if (res.success) updateUI(res.data);
+      if (res.success) updateUI(res.data, { showChangelog: true, silent: true });
     }).catch(function () {});
   }
 
@@ -213,7 +245,7 @@
       CHECKING = false;
       if ($btnCheckUpdate) $btnCheckUpdate.classList.remove('checking');
       if (res.success) {
-        updateUI(res.data);
+        updateUI(res.data, { showChangelog: true, silent: false });
       } else {
         setStatus('检查失败', true);
       }
@@ -240,7 +272,11 @@
     var tag = document.getElementById('changelogVersionTag');
     var body = document.getElementById('changelogBody');
     var updateBtn = document.getElementById('changelogUpdateBtn');
-    if (tag) tag.textContent = STATE.latestVersion ? 'v' + STATE.latestVersion : 'v' + STATE.currentVersion;
+    if (tag) {
+      tag.textContent = STATE.updateCount > 1
+        ? STATE.updateCount + ' 个版本'
+        : (STATE.latestVersion ? 'v' + STATE.latestVersion : 'v' + STATE.currentVersion);
+    }
     if (updateBtn) updateBtn.style.display = STATE.updateAvailable && isUpdateManageable() ? '' : 'none';
     if (!body) return;
 
@@ -256,20 +292,38 @@
       html += '</div>';
     }
 
-    if (STATE.releaseNotes) {
-      html += '<div class="changelog-markdown">' + markdownToHtml(STATE.releaseNotes) + '</div>';
-    }
-
-    if (STATE.changelog && STATE.changelog.length) {
-      html += '<ul class="changelog-list">';
-      STATE.changelog.forEach(function (line, i) {
-        var isNew = i < 3 ? ' changelog-item-new' : '';
-        html += '<li class="changelog-item' + isNew + '">';
-        html += '<span class="changelog-msg">' + escapeHtml(String(line || '')) + '</span>';
-        html += '</li>';
-      });
-      html += '</ul>';
-    }
+    var updates = STATE.updates.length ? STATE.updates : [{
+      version: STATE.latestVersion,
+      build: STATE.release && STATE.release.build,
+      highlights: STATE.changelog,
+      release_notes: STATE.releaseNotes,
+    }];
+    updates.forEach(function (item) {
+      html += '<section class="changelog-release">';
+      html += '<div class="changelog-release-header">';
+      html += '<strong>v' + escapeHtml(String(item.version || '')) + '</strong>';
+      if (item.build) html += '<span>构建号：' + escapeHtml(String(item.build)) + '</span>';
+      if (item.published_at) html += '<time>' + escapeHtml(String(item.published_at)) + '</time>';
+      html += '</div>';
+      if (item.title || item.summary) {
+        html += '<div class="changelog-release-summary">';
+        if (item.title) html += '<strong>' + escapeHtml(String(item.title)) + '</strong>';
+        if (item.summary) html += '<p>' + escapeHtml(String(item.summary)) + '</p>';
+        html += '</div>';
+      }
+      if (item.release_notes) html += '<div class="changelog-markdown">' + markdownToHtml(item.release_notes) + '</div>';
+      if (!item.release_notes && Array.isArray(item.highlights) && item.highlights.length) {
+        html += '<ul class="changelog-list">';
+        item.highlights.forEach(function (line, i) {
+          var isNew = i < 3 ? ' changelog-item-new' : '';
+          html += '<li class="changelog-item' + isNew + '">';
+          html += '<span class="changelog-msg">' + escapeHtml(String(line || '')) + '</span>';
+          html += '</li>';
+        });
+        html += '</ul>';
+      }
+      html += '</section>';
+    });
 
     if (!html) {
       html = '<div class="changelog-empty">暂无更新记录</div>';

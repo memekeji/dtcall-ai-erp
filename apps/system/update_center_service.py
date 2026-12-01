@@ -125,6 +125,17 @@ def update_center_latest_url(
     return f"{DEFAULT_UPDATE_CENTER.rstrip('/')}/api/public/updates/latest?{urlencode(query)}"
 
 
+def update_center_releases_url(
+    channel: Optional[str] = None,
+    platform: Optional[str] = None,
+) -> str:
+    query = {
+        "channel": channel or DEFAULT_UPDATE_CHANNEL,
+        "platform": platform or DEFAULT_UPDATE_PLATFORM,
+    }
+    return f"{DEFAULT_UPDATE_CENTER.rstrip('/')}/api/public/releases?{urlencode(query)}"
+
+
 def fetch_latest_release_info(
     version: Optional[str] = None,
     channel: Optional[str] = None,
@@ -145,6 +156,23 @@ def fetch_latest_release_info(
     if not isinstance(data, dict):
         raise ValueError("更新中心返回的数据格式无效")
     return data
+
+
+def fetch_release_history(
+    channel: Optional[str] = None,
+    platform: Optional[str] = None,
+    timeout: int = 20,
+) -> list[dict[str, Any]]:
+    response = requests.get(
+        update_center_releases_url(channel=channel, platform=platform),
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        raise ValueError("更新中心返回的发布列表格式无效")
+    return [item for item in data if isinstance(item, dict)]
 
 
 def fetch_release_info_for_target(
@@ -174,6 +202,8 @@ def check_for_updates() -> dict[str, Any]:
         "latest_version": None,
         "update_available": False,
         "changelog": [],
+        "updates": [],
+        "update_count": 0,
         "checked_at": datetime.now().isoformat(),
         "source": "official_update_center",
         "release": None,
@@ -196,6 +226,85 @@ def check_for_updates() -> dict[str, Any]:
                 "platform": data.get("platform") or release.get("platform") or DEFAULT_UPDATE_PLATFORM,
             }
         )
+        if update_available and latest_version:
+            channel = result["channel"]
+            platform = result["platform"]
+            try:
+                history = fetch_release_history(channel=channel, platform=platform, timeout=8)
+                updates = []
+                for item in history:
+                    item_version = item.get("version")
+                    if not item_version or item.get("status") != "published":
+                        continue
+                    if compare_versions(item_version, current_version) <= 0:
+                        continue
+                    if compare_versions(item_version, latest_version) > 0:
+                        continue
+                    if item.get("channel") and item.get("channel") != channel:
+                        continue
+                    if item.get("platform") and item.get("platform") != platform:
+                        continue
+                    updates.append(
+                        {
+                            "version": item_version,
+                            "build": item.get("build") or "",
+                            "title": item.get("title") or "",
+                            "summary": item.get("summary") or "",
+                            "published_at": item.get("publishedAt") or item.get("published_at") or "",
+                            "highlights": item.get("highlights") if isinstance(item.get("highlights"), list) else [],
+                            "release_notes": item.get("releaseNotesMarkdown") or item.get("release_notes") or "",
+                            "channel": item.get("channel") or channel,
+                            "platform": item.get("platform") or platform,
+                        }
+                    )
+                updates.sort(key=lambda item: version_parts(item["version"]))
+                latest_item = next(
+                    (
+                        item for item in updates
+                        if normalize_version(item["version"]) == normalize_version(latest_version)
+                    ),
+                    None,
+                )
+                if latest_item:
+                    latest_item["release_notes"] = latest_item["release_notes"] or result.get("release_notes") or ""
+                    latest_item["highlights"] = latest_item["highlights"] or (
+                        changelog if isinstance(changelog, list) else []
+                    )
+                    latest_item["build"] = latest_item["build"] or release.get("build") or ""
+                    latest_item["summary"] = latest_item["summary"] or release.get("summary") or ""
+                else:
+                    updates.append(
+                        {
+                            "version": latest_version,
+                            "build": release.get("build") or "",
+                            "title": release.get("title") or "",
+                            "summary": release.get("summary") or "",
+                            "published_at": release.get("publishedAt") or "",
+                            "highlights": changelog if isinstance(changelog, list) else [],
+                            "release_notes": result.get("release_notes") or "",
+                            "channel": channel,
+                            "platform": platform,
+                        }
+                    )
+                    updates.sort(key=lambda item: version_parts(item["version"]))
+                result["updates"] = updates[-50:]
+                result["update_count"] = len(result["updates"])
+            except Exception as exc:
+                result["history_error"] = str(exc)
+                result["updates"] = [
+                    {
+                        "version": latest_version,
+                        "build": release.get("build") or "",
+                        "title": release.get("title") or "",
+                        "summary": release.get("summary") or "",
+                        "published_at": release.get("publishedAt") or "",
+                        "highlights": changelog if isinstance(changelog, list) else [],
+                        "release_notes": result.get("release_notes") or "",
+                        "channel": channel,
+                        "platform": platform,
+                    }
+                ]
+                result["update_count"] = 1
     except Exception as exc:
         logger.warning("update center check failed: %s", exc)
         result["error"] = str(exc)

@@ -20,11 +20,17 @@ class UpdateAccessTests(SimpleTestCase):
         return PermissionMiddleware(lambda req: resolve(req.path_info).func(req))(request)
 
     @patch('apps.system.version_service.get_rollback_info', return_value={'previous_target': '/private/old'})
-    @patch('apps.system.version_service.check_for_updates', return_value={'latest_version': '20261201.2', 'update_available': True})
+    @patch('apps.system.version_service.check_for_updates', return_value={
+        'latest_version': '20261201.2',
+        'update_available': True,
+        'update_count': 2,
+        'updates': [{'version': '20261201.1', 'release_notes': '# Update notes'}],
+    })
     def test_config_viewer_and_editor_can_check_for_updates(self, check, rollback_info):
         viewer = self.call_endpoint('version_info_api', 'user.view_config')
         self.assertEqual(viewer.status_code, 200)
         self.assertIn(b'20261201.2', viewer.content)
+        self.assertIn(b'Update notes', viewer.content)
         self.assertNotIn(b'/private/old', viewer.content)
         rollback_info.assert_not_called()
 
@@ -46,6 +52,67 @@ class UpdateAccessTests(SimpleTestCase):
         dispatch.assert_not_called()
         self.assertEqual(self.call_endpoint('update_backup_api', 'user.change_config', method='post').status_code, 200)
         dispatch.assert_called_once_with('backup')
+
+
+class UpdateReleaseHistoryTests(SimpleTestCase):
+    @patch('apps.system.update_center_service.get_current_commit', return_value='current-build')
+    @patch('apps.system.update_center_service.get_current_version', return_value='2026.11.04.2')
+    @patch('apps.system.update_center_service.requests.get')
+    @patch('apps.system.update_center_service.fetch_latest_release_info')
+    def test_check_includes_all_published_intermediate_releases_in_ascending_order(
+        self, fetch_latest, mock_get, get_version, get_commit
+    ):
+        from apps.system.update_center_service import check_for_updates
+
+        fetch_latest.return_value = {
+            'updateAvailable': True,
+            'latestVersion': '20261201.1',
+            'release': {'version': '20261201.1', 'releaseNotesMarkdown': '# Latest'},
+            'highlights': ['latest highlight'],
+        }
+        mock_get.return_value.json.return_value = {
+            'data': [
+                {'version': '20261201.1', 'status': 'published', 'channel': 'stable', 'platform': 'linux-docker-x64', 'highlights': ['latest']},
+                {'version': '20261130.5', 'status': 'published', 'channel': 'stable', 'platform': 'linux-docker-x64', 'highlights': ['30']},
+                {'version': '20261128.local1', 'status': 'published', 'channel': 'stable', 'platform': 'linux-docker-x64', 'highlights': ['local']},
+                {'version': '2026.11.28.5', 'status': 'published', 'channel': 'stable', 'platform': 'linux-docker-x64', 'highlights': ['28']},
+                {'version': '2026.11.03.5', 'status': 'published', 'channel': 'stable', 'platform': 'linux-docker-x64'},
+                {'version': '20261202.1', 'status': 'draft', 'channel': 'stable', 'platform': 'linux-docker-x64'},
+                {'version': '20261201.2', 'status': 'published', 'channel': 'beta', 'platform': 'linux-docker-x64'},
+            ]
+        }
+
+        result = check_for_updates()
+
+        self.assertEqual(
+            [item['version'] for item in result['updates']],
+            ['2026.11.28.5', '20261128.local1', '20261130.5', '20261201.1'],
+        )
+        self.assertEqual(result['update_count'], 4)
+        self.assertEqual(result['updates'][-1]['release_notes'], '# Latest')
+
+    @patch('apps.system.update_center_service.get_current_commit', return_value='current-build')
+    @patch('apps.system.update_center_service.get_current_version', return_value='1.0.0')
+    @patch('apps.system.update_center_service.requests.get', side_effect=RuntimeError('history unavailable'))
+    @patch('apps.system.update_center_service.fetch_latest_release_info')
+    def test_history_failure_preserves_latest_release_and_updateability(
+        self, fetch_latest, mock_get, get_version, get_commit
+    ):
+        from apps.system.update_center_service import check_for_updates
+
+        fetch_latest.return_value = {
+            'updateAvailable': True,
+            'latestVersion': '1.1.0',
+            'release': {'version': '1.1.0', 'releaseNotesMarkdown': '# Latest release'},
+            'highlights': ['latest highlight'],
+        }
+
+        result = check_for_updates()
+
+        self.assertTrue(result['update_available'])
+        self.assertEqual(result['latest_version'], '1.1.0')
+        self.assertEqual([item['version'] for item in result['updates']], ['1.1.0'])
+        self.assertEqual(result['history_error'], 'history unavailable')
 
 
 class UpdateAgentTests(SimpleTestCase):

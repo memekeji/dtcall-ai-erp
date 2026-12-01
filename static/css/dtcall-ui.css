@@ -1120,6 +1120,47 @@ html.dt-embedded-document form.layui-form:not(#searchForm):not(.dt-list-search) 
     padding: 0;
 }
 
+.changelog-release + .changelog-release {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid #eef2f6;
+}
+
+.changelog-release-header {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    color: #64748b;
+    font-size: 11px;
+}
+
+.changelog-release-header strong {
+    color: #0f172a;
+    font-size: 15px;
+}
+
+.changelog-release-header time {
+    margin-left: auto;
+}
+
+.changelog-release-summary {
+    margin: 0 0 10px;
+    color: #334155;
+    line-height: 1.6;
+}
+
+.changelog-release-summary strong {
+    display: block;
+    color: #1e293b;
+    font-size: 13px;
+}
+
+.changelog-release-summary p {
+    margin: 2px 0 0;
+}
+
 .changelog-item {
     display: flex;
     align-items: flex-start;
