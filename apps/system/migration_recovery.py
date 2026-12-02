@@ -4,6 +4,7 @@ import logging
 import re
 from contextlib import contextmanager
 from copy import copy
+from uuid import uuid4
 
 import sqlparse
 from sqlparse import tokens
@@ -43,6 +44,22 @@ def _check_tokens(expression):
             break
         items = items[1:-1]
     return items
+
+
+def _check_from_create(ddl, name):
+    """Extract one named CHECK from the server's CREATE TABLE output."""
+    items = _check_tokens(ddl)
+    for index in range(len(items) - 4):
+        if (items[index] != 'CONSTRAINT' or items[index + 1].strip('`') != name
+                or items[index + 2:index + 4] != ['CHECK', '(']):
+            continue
+        start = index + 3
+        depth = 0
+        for end in range(start, len(items)):
+            depth += (items[end] == '(') - (items[end] == ')')
+            if depth == 0:
+                return items[start + 1:end]
+    return None
 
 
 class RecoverySchemaEditor(DatabaseSchemaEditor):
@@ -235,9 +252,33 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
             rows = cursor.fetchall()
         if not rows:
             return False
-        if len(rows) == 1 and rows[0][1] == 'YES' and _check_tokens(rows[0][0]) == _check_tokens(parts['check']):
+        if len(rows) == 1 and rows[0][1] == 'YES' and (
+            _check_tokens(rows[0][0]) == _check_tokens(parts['check'])
+            or self._canonical_check_matches(table, name, parts['check'])
+        ):
             return True
         raise MigrationRecoveryError(f'Check constraint definition differs: {table}.{name}')
+
+    def _canonical_check_matches(self, table, name, check):
+        # ALTER TABLE can commit implicitly, even for a temporary table.
+        if self.connection.in_atomic_block or not self.connection.get_autocommit():
+            return False
+        source = self.quote_name(table)
+        probe = self.quote_name(f'dtcall_check_{uuid4().hex}')
+        expected_name = 'dtcall_check_expected'
+        with self.connection.cursor() as cursor:
+            cursor.execute(f'SHOW CREATE TABLE {source}')
+            actual = _check_from_create(cursor.fetchone()[1], name)
+            if actual is None:
+                return False
+            # Same column types and collations, no business data or durable DDL.
+            cursor.execute(f'CREATE TEMPORARY TABLE {probe} LIKE {source}')
+            try:
+                cursor.execute(f'ALTER TABLE {probe} ADD CONSTRAINT {self.quote_name(expected_name)} CHECK ({check})')
+                cursor.execute(f'SHOW CREATE TABLE {probe}')
+                return actual == _check_from_create(cursor.fetchone()[1], expected_name)
+            finally:
+                cursor.execute(f'DROP TEMPORARY TABLE {probe}')
 
     def _verified_foreign_key(self, parts):
         table, columns = parts['table'].table, parts['column'].columns

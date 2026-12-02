@@ -119,11 +119,26 @@ class MigrationRecoveryTests(SimpleTestCase):
                         name='`positive_value`', check='`value` >= 0')
         self.cursor.fetchall.return_value = [('((`value` >= 0))', 'YES')]
         self.editor.execute(sql)
-        for row in [('(`value` >= 0)', 'NO'), ('(`value` > 0)', 'YES')]:
-            self.cursor.fetchall.return_value = [row]
-            with self.assertRaisesMessage(MigrationRecoveryError, 'sample.positive_value'):
-                self.editor.execute(sql)
+        with patch.object(self.editor, '_canonical_check_matches', return_value=False) as canonical:
+            for row in [('(`value` >= 0)', 'NO'), ('(`value` > 0)', 'YES')]:
+                self.cursor.fetchall.return_value = [row]
+                with self.assertRaisesMessage(MigrationRecoveryError, 'sample.positive_value'):
+                    self.editor.execute(sql)
+            canonical.assert_called_once_with('sample', 'positive_value', '`value` >= 0')
         execute.assert_not_called()
+
+    def test_existing_check_uses_database_canonical_form(self):
+        self.connection.in_atomic_block = False
+        with patch.object(self.editor, 'quote_name', side_effect=lambda name: f'`{name}`'):
+            self.cursor.fetchone.side_effect = [
+                ('sample', "CREATE TABLE `sample` (`kind` varchar(20), CONSTRAINT `kind_valid` CHECK ((`kind` in (_utf8mb4'a',_utf8mb4'b'))))"),
+                ('probe', "CREATE TEMPORARY TABLE `probe` (`kind` varchar(20), CONSTRAINT `dtcall_check_expected` CHECK ((`kind` in (_utf8mb4'a',_utf8mb4'b'))))"),
+            ]
+            self.assertTrue(self.editor._canonical_check_matches('sample', 'kind_valid', "`kind` IN ('a', 'b')"))
+        commands = [args[0] for args, kwargs in self.cursor.execute.call_args_list]
+        self.assertTrue(commands[1].startswith('CREATE TEMPORARY TABLE '))
+        self.assertTrue(commands[-1].startswith('DROP TEMPORARY TABLE '))
+        self.assertNotIn('ALTER TABLE `sample`', '\n'.join(commands))
 
     def test_wider_column_must_match_later_schema(self):
         def field(width):
