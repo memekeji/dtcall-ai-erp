@@ -4,6 +4,8 @@ import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
 
+from apps.system.migration_recovery import ResumeAIOperationModel
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -21,7 +23,7 @@ class Migration(migrations.Migration):
                 verbose_name="API接口地址",
             ),
         ),
-        migrations.CreateModel(
+        ResumeAIOperationModel(
             name="AIOperation",
             fields=[
                 (
@@ -155,7 +157,7 @@ class Migration(migrations.Migration):
                 "ordering": ["-created_at"],
             },
         ),
-        migrations.CreateModel(
+        ResumeAIOperationModel(
             name="AIOperationChangeSet",
             fields=[
                 (
@@ -220,7 +222,7 @@ class Migration(migrations.Migration):
                 "ordering": ["sequence", "id"],
             },
         ),
-        migrations.CreateModel(
+        ResumeAIOperationModel(
             name="AIOperationConfirmation",
             fields=[
                 (
@@ -276,7 +278,7 @@ class Migration(migrations.Migration):
                 "db_table": "ai_operation_confirmation",
             },
         ),
-        migrations.CreateModel(
+        ResumeAIOperationModel(
             name="AIOperationRollback",
             fields=[
                 (

@@ -8,6 +8,7 @@ partially applied operation or an unrelated schema conflict.
 from __future__ import annotations
 
 import logging
+import re
 
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.operations.fields import AddField, AlterField, RemoveField
@@ -45,6 +46,95 @@ def _constraints(connection, table_name):
 
 class MigrationRecoveryError(RuntimeError):
     """The live schema is neither safely complete nor safely creatable."""
+
+
+class ResumeSoftDeleteIndex(AlterField):
+    """Resume CRM 0003, where AlterField only adds a deleted_at index."""
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        connection = schema_editor.connection
+        model = to_state.apps.get_model(app_label, self.model_name)
+        if (connection.vendor == "mysql" and not schema_editor.collect_sql
+                and self.allow_migrate_model(connection.alias, model)):
+            table = model._meta.db_table
+            field = model._meta.get_field(self.name)
+            column = field.column
+            name = schema_editor._create_index_name(table, [column])
+            with connection.cursor() as cursor:
+                cursor.execute(f"SHOW INDEX FROM {schema_editor.quote_name(table)}")
+                parts = [row for row in cursor.fetchall() if row[2] == name]
+                if parts:
+                    cursor.execute(f"SHOW FULL COLUMNS FROM {schema_editor.quote_name(table)} WHERE Field = %s", [column])
+                    definition = cursor.fetchone()
+            if parts:
+                if len(parts) == 1:
+                    row = parts[0]
+                    visibility = row[13] if len(row) > 13 else None
+                    visible = visibility is None or visibility == ("NO" if connection.mysql_is_mariadb else "YES")
+                    if (row[1] == 1 and row[4:6] == (column, "A") and row[7] is None
+                            and row[10] == "BTREE" and visible and definition
+                            and definition[1].lower() == field.db_type(connection) and definition[3] == "YES"
+                            and definition[5] is None and definition[6] == ""):
+                        return
+                raise MigrationRecoveryError(f"已有索引结构与预期不符：{table}.{name}")
+        return super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+
+def _mysql_column_type(value):
+    value = value.lower().strip()
+    value = re.sub(r"^(bigint|int|integer|smallint)\(\d+\)", r"\1", value)
+    return {"integer": "int", "integer unsigned": "int unsigned", "bool": "tinyint(1)"}.get(value, value)
+
+
+class ResumeAIOperationModel(CreateModel):
+    """Resume AI 0008, including foreign keys Django adds after CREATE TABLE."""
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        connection = schema_editor.connection
+        model = to_state.apps.get_model(app_label, self.name)
+        table = model._meta.db_table
+        if (connection.vendor != "mysql" or schema_editor.collect_sql
+                or not self.allow_migrate_model(connection.alias, model)
+                or table not in _table_names(connection)):
+            return super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+        # These four historical models have only column-level keys and FKs.
+        # ponytail: extend this check if these historical table definitions gain named constraints.
+        fields = {field.column: field for field in model._meta.local_fields}
+        with connection.cursor() as cursor:
+            if connection.introspection.get_storage_engine(cursor, table) != "InnoDB":
+                raise MigrationRecoveryError(f"已有表的存储引擎不符合预期：{table}")
+            description = {column.name: column for column in connection.introspection.get_table_description(cursor, table)}
+            cursor.execute(f"SHOW FULL COLUMNS FROM {schema_editor.quote_name(table)}")
+            columns = {row[0]: row for row in cursor.fetchall()}
+        if fields.keys() != columns.keys():
+            raise MigrationRecoveryError(f"已有表的列与预期不符：{table}")
+        constraints = _constraints(connection, table)
+        missing_fks = []
+        for column, field in fields.items():
+            row = columns[column]
+            expected = field.db_type(connection)
+            expected_auto = expected.lower().endswith(" auto_increment")
+            expected_type = _mysql_column_type(expected.lower().removesuffix(" auto_increment"))
+            actual_type = "json" if description[column].has_json_constraint else _mysql_column_type(row[1])
+            if (actual_type != expected_type or (row[3] == "YES") != field.null
+                    or (row[6] == "auto_increment") != expected_auto or row[5] is not None
+                    or row[6] not in {"", "auto_increment"}):
+                raise MigrationRecoveryError(f"已有列的定义与预期不符：{table}.{column}")
+            keys = [key for key in constraints.values() if list(key["columns"]) == [column]]
+            if field.primary_key and not any(key["primary_key"] for key in keys):
+                raise MigrationRecoveryError(f"已有表缺少主键：{table}.{column}")
+            if field.unique and not any(key["unique"] for key in keys):
+                raise MigrationRecoveryError(f"已有表缺少唯一键：{table}.{column}")
+            if field.is_relation and field.db_constraint:
+                expected_fk = (field.target_field.model._meta.db_table, field.target_field.column)
+                actual_fks = {key["foreign_key"] for key in keys if key["foreign_key"]}
+                if actual_fks - {expected_fk}:
+                    raise MigrationRecoveryError(f"已有外键引用与预期不符：{table}.{column}")
+                if not actual_fks:
+                    missing_fks.append(field)
+        for field in missing_fks:
+            schema_editor.execute(schema_editor._create_fk_sql(model, field, "_fk_%(to_table)s_%(to_column)s"))
 
 
 def _field_exists(connection, model, field):
@@ -146,7 +236,7 @@ def operation_is_already_satisfied(
 
     # These operations have no safe generic inspection predicate. In
     # particular, data migrations must never be marked complete from schema.
-    if isinstance(operation, AlterField) or not isinstance(
+    if isinstance(operation, (AlterField, ResumeAIOperationModel)) or not isinstance(
         operation,
         (
             CreateModel,
@@ -232,7 +322,7 @@ def apply_recovered_migration(migration, project_state, schema_editor):
             )
             continue
 
-        if isinstance(operation, CreateModel) and (
+        if isinstance(operation, CreateModel) and not isinstance(operation, ResumeAIOperationModel) and (
             project_state.apps.get_model(migration.app_label, operation.name)._meta.db_table
             in _table_names(schema_editor.connection)
         ):
