@@ -3,6 +3,7 @@
 import logging
 import re
 from contextlib import contextmanager
+from copy import copy
 
 import sqlparse
 from sqlparse import tokens
@@ -21,6 +22,7 @@ class MigrationRecoveryError(RuntimeError):
 
 def _column_type(value):
     value = value.lower().strip()
+    value = re.sub(r'^(?:decimal|numeric)\(\s*(\d+)\s*,\s*(\d+)\s*\)', r'decimal(\1,\2)', value)
     value = re.sub(r'^(bigint|int|integer|smallint)\(\d+\)', r'\1', value)
     return {'integer': 'int', 'integer unsigned': 'int unsigned', 'bool': 'tinyint(1)'}.get(value, value)
 
@@ -59,29 +61,48 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
                         columns[column.name] = (row[0], 'json', *row[2:])
             return columns
 
-    def _matches_column(self, field, row):
+    def _matches_column(self, field, row, *, pending_add=False):
         expected = field.db_type(self.connection).lower()
         suffix = ' auto_increment'
+        nullable = row[3] == 'YES'
+        default_matches = row[5] is None or (self.connection.mysql_is_mariadb and nullable and row[5] == 'NULL')
+        extra = (row[6] or '').lower()
+        # A new ordinary column can be committed before Django removes its
+        # temporary server default or tightens nullability. Never reuse a
+        # generated column, key, or relation on the strength of this rule.
+        recoverable = (pending_add and not field.primary_key and not field.unique
+                       and not field.is_relation and not field.generated
+                       and extra in {'', 'default_generated'}
+                       and (nullable == field.null or (nullable and self._can_backfill(field))))
         return (
             _column_type(expected.removesuffix(suffix)) == _column_type(row[1])
-            and (row[3] == 'YES') == field.null
-            and row[6] == ('auto_increment' if expected.endswith(suffix) else '')
-            and (row[5] is None or (self.connection.mysql_is_mariadb and field.null and row[5] == 'NULL'))
             and not field.has_db_default()
             and (not getattr(field, 'db_collation', None) or row[2] == field.db_collation)
+            and (recoverable or (nullable == field.null and default_matches
+                                  and extra == ('auto_increment' if expected.endswith(suffix) else '')))
         )
 
-    def _verify_column(self, table, field, row, keys, *, allow_wider=False):
+    @staticmethod
+    def _can_backfill(field):
+        return field.has_default() and field.default is not None and (
+            not callable(field.default) or field.default is dict or field.default is list
+        )
+
+    def _verify_column(self, table, field, row, keys, *, allow_wider=False, pending_add=False):
         latest = self.target_fields.get((table, field.column))
         width = re.fullmatch(r'varchar\((\d+)\)', field.db_type(self.connection))
         wider = re.fullmatch(r'varchar\((\d+)\)', row[1]) if width else None
-        compatible = self._matches_column(field, row) or (
+        compatible = self._matches_column(field, row, pending_add=pending_add) or (
             allow_wider and wider and latest and int(wider[1]) > int(width[1])
             and field.null == latest.null and field.db_collation == latest.db_collation
             and self._matches_column(latest, row)
         )
         if not compatible:
-            raise MigrationRecoveryError(f'Column type, nullability or default differs: {table}.{field.column} ({row[1]})')
+            raise MigrationRecoveryError(
+                f'Column definition differs: {table}.{field.column} '
+                f'(actual type={row[1]}, nullable={row[3]}, default_present={row[5] is not None}, '
+                f'extra={row[6] or "none"}; expected type={field.db_type(self.connection)}, nullable={field.null})'
+            )
         matching = [key for key in keys.values() if list(key['columns']) == [field.column]]
         if field.primary_key and not any(key['primary_key'] for key in matching):
             raise MigrationRecoveryError(f'Missing primary key: {table}.{field.column}')
@@ -108,7 +129,7 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
             field = fields.get(name) or self.target_fields.get((table, name))
             if field is None:
                 raise MigrationRecoveryError(f'Unrecognized column on existing table: {table}.{name}')
-            self._verify_column(table, field, row, keys, allow_wider=True)
+            self._verify_column(table, field, row, keys, allow_wider=True, pending_add=name not in fields)
         for constraint in model._meta.constraints:
             sql = constraint.create_sql(model, self)
             if sql is not None and not self._verified_statement(sql):
@@ -129,11 +150,34 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
         column = self._columns(table).get(field.column)
         if column is None:
             return super().add_field(model, field)
-        self._verify_column(table, field, column, self._constraints(table), allow_wider=True)
+        self._verify_column(table, field, column, self._constraints(table), allow_wider=True, pending_add=True)
+        if not self._matches_column(field, column) and self._matches_column(field, column, pending_add=True):
+            self._finish_added_column(model, field, column)
+            self._verify_column(table, field, self._columns(table)[field.column], self._constraints(table))
         if field.is_relation and field.db_constraint:
             self.deferred_sql.append(self._create_fk_sql(model, field, '_fk_%(to_table)s_%(to_column)s'))
         self.deferred_sql.extend(self._field_indexes_sql(model, field))
         logger.info('Reusing verified migration column: %s.%s', table, field.column)
+
+    def _finish_added_column(self, model, field, current):
+        table = self.quote_name(model._meta.db_table)
+        column = self.quote_name(field.column)
+        if current[3] == 'YES' and not field.null:
+            if not {'STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'} & self.connection.sql_mode:
+                raise MigrationRecoveryError(f'Strict SQL mode is required to tighten nullability: {table}.{column}')
+            default = self.effective_default(field)
+            if default is None:
+                raise MigrationRecoveryError(f'No safe default for NULL rows: {table}.{column}')
+            # Preserve physical metadata that MODIFY would otherwise reset.
+            definition_field = copy(field)
+            definition_field.db_collation = current[2]
+            definition_field.db_comment = current[8]
+            definition, params = self.column_sql(model, definition_field)
+            self.execute(f'UPDATE {table} SET {column} = %s WHERE {column} IS NULL', [default])
+            self.execute(f'ALTER TABLE {table} MODIFY COLUMN {column} {definition}', params or None)
+        else:
+            self.execute(f'ALTER TABLE {table} ALTER COLUMN {column} DROP DEFAULT')
+        logger.info('Completed interrupted column definition: %s.%s', model._meta.db_table, field.column)
 
     def remove_field(self, model, field):
         if (not self.collect_sql and not field.many_to_many and field.column
