@@ -26,7 +26,8 @@ def status_view(request):
         state = deployment.get_state()
     status = deployment.license_status(state)
     try:
-        verify_url = f'{deployment.official_base()}/license' if state.uuid else ''
+        base = deployment.official_base() if state.uuid else ''
+        verify_url = f'{base}/{deployment.verification_endpoint(base)}' if base else ''
     except ValueError:
         verify_url = ''
     return JsonResponse({'uuid': state.uuid, 'status': status, 'verifyUrl': verify_url,

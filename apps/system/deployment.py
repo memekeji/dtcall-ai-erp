@@ -29,6 +29,7 @@ CONSENT_VERSION = '1'
 RETRY_DELAY = 5 * 60 * 1000
 VERIFY_INTERVAL = 60 * 60 * 1000
 CLOCK_SKEW = 5 * 60 * 1000
+OFFICIAL_LICENSE_BASE = 'https://www.dtcall.cn/api/public/deployments'
 _sync_lock = threading.Lock()
 _worker_pid = None
 
@@ -82,6 +83,10 @@ def _save(state):
     return False
 
 
+def _license_verifier():
+    return Ed25519PublicKey.from_public_bytes(base64.b64decode(settings.DTCALL_LICENSE_PUBLIC_KEY, validate=True))
+
+
 def _verify_signature(signed, expected_uuid, now=None):
     try:
         uuid = UUID(expected_uuid)
@@ -101,12 +106,8 @@ def _verify_signature(signed, expected_uuid, now=None):
             return None
         if (now is not None and abs(claims['issuedAt'] - now) > CLOCK_SKEW) or claims['issuedAt'] <= 0 or claims['expiresAt'] < 0 or claims['revision'] < 1:
             return None
-        if not settings.DTCALL_LICENSE_PUBLIC_KEY:
-            return None
-        public = base64.b64decode(settings.DTCALL_LICENSE_PUBLIC_KEY, validate=True)
-        verifier = Ed25519PublicKey.from_public_bytes(public)
         canonical = {key: claims[key] for key in ('uuid', 'status', 'expiresAt', 'issuedAt', 'revision')}
-        verifier.verify(signature, b'dtcall-license-v1\n' + json.dumps(canonical, separators=(',', ':')).encode())
+        _license_verifier().verify(signature, b'dtcall-license-v1\n' + json.dumps(canonical, separators=(',', ':')).encode())
         return claims
     except (AttributeError, KeyError, TypeError, ValueError, InvalidSignature):
         return None
@@ -152,10 +153,17 @@ def license_status(state=None, now=None):
 
 
 def official_base():
-    base = httpx.URL(settings.DTCALL_LICENSE_URL)
+    try:
+        base = httpx.URL(settings.DTCALL_LICENSE_URL)
+    except httpx.InvalidURL:
+        raise ValueError('授权服务地址无效') from None
     if not base.host or (base.scheme != 'https' and not (settings.DEBUG and base.scheme == 'http' and base.host in {'127.0.0.1', 'localhost'})) or base.userinfo or base.query or base.fragment:
         raise ValueError('授权服务必须使用 HTTPS')
     return str(base).rstrip('/')
+
+
+def verification_endpoint(base):
+    return 'verify' if base == OFFICIAL_LICENSE_BASE else 'license'
 
 
 def request_official(endpoint, payload, *, method='POST', headers=None):
@@ -284,17 +292,28 @@ def sync_once():
 
 
 def _sync_license(state):
-    if not settings.DTCALL_LICENSE_PUBLIC_KEY:
+    try:
+        _license_verifier()
+    except ValueError:
+        logger.warning('部署授权未同步：请配置有效的 DTCALL_LICENSE_PUBLIC_KEY（官网 Ed25519 验签公钥）')
         return
     try:
         if state.uuid:
-            accept_license(request_official('license', {'uuid': state.uuid}), state.uuid)
+            accepted = accept_license(request_official(verification_endpoint(official_base()), {'uuid': state.uuid}), state.uuid)
         else:
             key = _fernet().decrypt(state.instance_key.encode()).decode()
             result = request_official('register', {'instanceKey': key})
-            accept_license(result['license'], result['uuid'], allow_register=True)
-    except (httpx.HTTPError, InvalidToken, KeyError, TypeError, ValueError):
-        logger.debug('授权同步暂不可用，使用本地缓存')
+            accepted = accept_license(result['license'], result['uuid'], allow_register=True)
+        if not accepted:
+            logger.warning('部署授权未更新：签名、授权时序或部署 UUID 校验未通过；保留本地缓存')
+    except httpx.HTTPStatusError as exc:
+        logger.warning('部署授权未同步：官网返回 HTTP %s；保留本地缓存', exc.response.status_code)
+    except httpx.RequestError:
+        logger.warning('部署授权未同步：无法连接官网；保留本地缓存')
+    except InvalidToken:
+        logger.warning('部署授权未同步：无法解密部署凭据；请检查 DJANGO_SECRET_KEY 是否变更')
+    except (KeyError, TypeError, ValueError):
+        logger.warning('部署授权未同步：请检查授权地址及官网接口响应；保留本地缓存')
 
 
 def refresh_license():

@@ -20,6 +20,7 @@ from django.urls import reverse
 
 from apps.system import deployment
 from apps.system.middleware.deployment_license import DeploymentLicenseMiddleware
+from apps.system.models import DeploymentRecord
 
 
 UUID = 'e0381ee6-f0f7-4279-9322-38aa36fadb55'
@@ -76,6 +77,25 @@ class DeploymentTests(TestCase):
         deployment.set_telemetry(False)
         deployment.sync_once()
         self.assertEqual(send.call_count, 1)
+
+    @override_settings(DTCALL_LICENSE_PUBLIC_KEY='')
+    @patch('apps.system.deployment.request_official')
+    def test_missing_signing_configuration_is_diagnosed_without_contacting_site(self, send):
+        with self.assertLogs(deployment.__name__, level='WARNING') as logs:
+            deployment.refresh_license()
+        self.assertIn('DTCALL_LICENSE_PUBLIC_KEY', logs.output[0])
+        send.assert_not_called()
+
+    @override_settings(TELEMETRY_DISABLED=True, DTCALL_LICENSE_URL='https://www.dtcall.cn/api/public/deployments/')
+    @patch('apps.system.deployment.request_official')
+    def test_official_verification_uses_proxy_safe_route_after_registration(self, send):
+        send.side_effect = [{'uuid': UUID, 'license': self.signed()}, self.signed(expires=self.now - 1, revision=2)]
+        deployment.sync_once()
+        deployment.refresh_license()
+        self.assertEqual([call.args[0] for call in send.call_args_list], ['register', 'verify'])
+        self.assertEqual(set(send.call_args_list[0].args[1]), {'instanceKey'})
+        self.assertEqual(deployment.get_state().uuid, UUID)
+        self.assertEqual(deployment.license_status(), 'expired')
 
     @patch('apps.system.deployment.request_official')
     @patch('apps.system.deployment.statistics')
@@ -222,22 +242,38 @@ class DeploymentTests(TestCase):
         def listed():
             response = client.get(admin_endpoint, headers=auth)
             self.assertEqual(response.status_code, 200, response.text)
-            return response.json()['data'][0]
+            return {row['uuid']: row for row in response.json()['data']}
 
-        with override_settings(DTCALL_LICENSE_URL=public_base, DEBUG=True):
+        with override_settings(DTCALL_LICENSE_URL=public_base, DEBUG=True), \
+                patch.object(deployment, 'OFFICIAL_LICENSE_BASE', public_base):
             deployment.set_telemetry(False)
             deployment.sync_once()
             uuid = deployment.get_state().uuid
             self.assertTrue(uuid)
             self.assertEqual(deployment.license_status(), 'active')
-            self.assertEqual(listed(), {'uuid': uuid, 'expiresAt': None, 'status': 'active', 'lastReport': None, 'telemetry': None})
+            self.assertEqual(listed(), {uuid: {'uuid': uuid, 'expiresAt': None, 'status': 'active', 'lastReport': None, 'telemetry': None}})
+            first = deployment.get_state()
+            DeploymentRecord.objects.filter(pk=1).delete()
+            with override_settings(TELEMETRY_DISABLED=True):
+                deployment.sync_once()
+            second_uuid = deployment.get_state().uuid
+            self.assertTrue(second_uuid)
+            self.assertNotEqual(second_uuid, uuid)
+            self.assertEqual(set(listed()), {uuid, second_uuid})
+            self.assertTrue(all(row['expiresAt'] is None and row['telemetry'] is None for row in listed().values()))
+            DeploymentRecord.objects.filter(pk=1).update(state=json.dumps(dict(first.data, uuid='', license=None, license_due=0)))
+            deployment.sync_once()
+            self.assertEqual(deployment.get_state().uuid, uuid)
+            self.assertEqual(set(listed()), {uuid, second_uuid})
             deployment.set_telemetry(True)
             deployment.sync_once()
-            self.assertEqual(set(listed()['telemetry']), {'uuid', 'version', 'environment', 'departmentCount', 'userRange', 'customerRange', 'orderRange', 'logo'})
+            self.assertEqual(set(listed()[uuid]['telemetry']), {'uuid', 'version', 'environment', 'departmentCount', 'userRange', 'customerRange', 'orderRange', 'logo'})
             deployment.set_telemetry(False)
             deployment.sync_once()
-            self.assertIsNone(listed()['telemetry'])
+            self.assertIsNone(listed()[uuid]['telemetry'])
             self.assertEqual(client.put(admin_endpoint, headers=auth, json={'uuid': uuid, 'expiresAt': '2020-01-01T00:00:00Z'}).status_code, 200)
+            self.assertEqual(listed()[uuid]['expiresAt'], '2020-01-01T00:00:00Z')
+            self.assertIsNone(listed()[second_uuid]['expiresAt'])
             deployment.refresh_license()
             self.assertEqual(deployment.license_status(), 'expired')
 
@@ -251,9 +287,11 @@ class DeploymentTests(TestCase):
             self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 423)
             self.assertFalse(admin.menu_preferences.filter(menu=menu).exists())
             self.assertEqual(client.put(admin_endpoint, headers=auth, json={'uuid': uuid, 'expiresAt': ''}).status_code, 200)
-            cors = client.options(f'{public_base}/license', headers={'Origin': 'http://device.local', 'Access-Control-Request-Method': 'POST'})
+            verify_url = self.client.get(reverse('system:deployment_status')).json()['verifyUrl']
+            self.assertEqual(verify_url, f'{public_base}/verify')
+            cors = client.options(verify_url, headers={'Origin': 'http://device.local', 'Access-Control-Request-Method': 'POST'})
             self.assertEqual(cors.headers.get('access-control-allow-origin'), '*')
-            device_response = client.post(f'{public_base}/license', json={'uuid': uuid}, headers={'Origin': 'http://device.local'})
+            device_response = client.post(verify_url, json={'uuid': uuid}, headers={'Origin': 'http://device.local'})
             self.assertEqual(device_response.status_code, 200)
             with patch('apps.system.deployment.request_official', side_effect=httpx.ConnectError('server offline')):
                 refreshed = self.client.post(reverse('system:deployment_status'), device_response.json()['data'], content_type='application/json')
