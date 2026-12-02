@@ -9,12 +9,14 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from uuid import UUID
 
 import httpx
 from cryptography.exceptions import InvalidSignature
 from cryptography.fernet import Fernet, InvalidToken
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from django.conf import settings
 from django.db import DatabaseError, close_old_connections
 from PIL import Image
@@ -32,6 +34,10 @@ CLOCK_SKEW = 5 * 60 * 1000
 OFFICIAL_LICENSE_BASE = 'https://www.dtcall.cn/api/public/deployments'
 _sync_lock = threading.Lock()
 _worker_pid = None
+
+
+def now_ms():
+    return int(time.time() * 1000)
 
 
 def telemetry_forced_off(state=None):
@@ -83,8 +89,50 @@ def _save(state):
     return False
 
 
+@lru_cache(maxsize=4)
+def _bundled_public_key(base_dir):
+    try:
+        return (Path(base_dir) / 'LICENSE_PUBLIC_KEY').read_text(encoding='ascii').strip()
+    except FileNotFoundError:
+        return ''
+
+
 def _license_verifier():
-    return Ed25519PublicKey.from_public_bytes(base64.b64decode(settings.DTCALL_LICENSE_PUBLIC_KEY, validate=True))
+    key = settings.DTCALL_LICENSE_PUBLIC_KEY
+    if not key and official_base() == OFFICIAL_LICENSE_BASE:
+        key = _bundled_public_key(settings.BASE_DIR)
+    return Ed25519PublicKey.from_public_bytes(base64.b64decode(key, validate=True))
+
+
+def _instance_secret(state):
+    return _fernet().decrypt(state.instance_key.encode()).decode('ascii')
+
+
+def _deployment_key(secret):
+    seed = hmac.digest(secret.encode('ascii'), b'dtcall-deployment-signing-v2', 'sha256')
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def _deployment_public_key(key):
+    return base64.b64encode(key.public_key().public_bytes_raw()).decode('ascii')
+
+
+def _license_bound(state):
+    return 'publicKey' in (state.license or {}).get('claims', {})
+
+
+def deployment_proof(state, *, migrate=False):
+    secret = _instance_secret(state)
+    key = _deployment_key(secret)
+    body = {'uuid': state.uuid, 'publicKey': _deployment_public_key(key),
+            'instanceKeyHash': hashlib.sha256(secret.encode('ascii')).hexdigest(),
+            'issuedAt': now_ms()}
+    body['signature'] = base64.urlsafe_b64encode(key.sign(
+        b'dtcall-deployment-sync-v2\n' + json.dumps(body, separators=(',', ':')).encode()
+    )).decode('ascii').rstrip('=')
+    if migrate:
+        body['legacyKey'] = secret
+    return body
 
 
 def _verify_signature(signed, expected_uuid, now=None):
@@ -99,21 +147,24 @@ def _verify_signature(signed, expected_uuid, now=None):
         if not isinstance(value, str) or len(value) != 86:
             return None
         signature = base64.b64decode(value + '==', altchars=b'-_', validate=True)
-        required = {'uuid', 'status', 'expiresAt', 'issuedAt', 'revision'}
-        if not isinstance(claims, dict) or set(claims) != required or any(type(claims[key]) is not int for key in ('issuedAt', 'expiresAt', 'revision')):
+        fields = ('uuid', 'status', 'expiresAt', 'issuedAt', 'revision')
+        if isinstance(claims, dict) and 'publicKey' in claims:
+            fields += ('publicKey',)
+        if not isinstance(claims, dict) or set(claims) != set(fields) or any(type(claims[key]) is not int for key in ('issuedAt', 'expiresAt', 'revision')):
             return None
         if claims['uuid'] != expected_uuid or claims['status'] not in {'active', 'expired', 'revoked'}:
             return None
         if (now is not None and abs(claims['issuedAt'] - now) > CLOCK_SKEW) or claims['issuedAt'] <= 0 or claims['expiresAt'] < 0 or claims['revision'] < 1:
             return None
-        canonical = {key: claims[key] for key in ('uuid', 'status', 'expiresAt', 'issuedAt', 'revision')}
-        _license_verifier().verify(signature, b'dtcall-license-v1\n' + json.dumps(canonical, separators=(',', ':')).encode())
+        canonical = {key: claims[key] for key in fields}
+        prefix = b'dtcall-license-v2\n' if 'publicKey' in claims else b'dtcall-license-v1\n'
+        _license_verifier().verify(signature, prefix + json.dumps(canonical, separators=(',', ':')).encode())
         return claims
-    except (AttributeError, KeyError, TypeError, ValueError, InvalidSignature):
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, InvalidSignature):
         return None
 
 
-def accept_license(signed, expected_uuid, *, allow_register=False, now=None):
+def accept_license(signed, expected_uuid, *, allow_register=False, require_binding=False, now=None):
     now = int(time.time() * 1000) if now is None else int(now)
     claims = _verify_signature(signed, expected_uuid, now)
     if claims is None:
@@ -121,6 +172,11 @@ def accept_license(signed, expected_uuid, *, allow_register=False, now=None):
     for _ in range(5):
         state = get_state()
         if (state.uuid and expected_uuid != state.uuid) or (not state.uuid and not allow_register):
+            return False
+        if 'publicKey' in claims:
+            if not _matches_binding(state, claims):
+                return False
+        elif require_binding or _license_bound(state):
             return False
         previous = (state.license or {}).get('claims', {})
         if (claims['revision'], claims['issuedAt']) <= (previous.get('revision', 0), previous.get('issuedAt', 0)):
@@ -132,6 +188,19 @@ def accept_license(signed, expected_uuid, *, allow_register=False, now=None):
     return False
 
 
+def _matches_binding(state, claims):
+    try:
+        return claims['publicKey'] == _deployment_public_key(_deployment_key(_instance_secret(state)))
+    except (InvalidToken, ValueError):
+        return False
+
+
+def accept_bound_license(envelope):
+    claims = envelope.get('claims') if isinstance(envelope, dict) else None
+    uuid = claims.get('uuid') if isinstance(claims, dict) else None
+    return accept_license(envelope, uuid, allow_register=True, require_binding=True)
+
+
 def license_status(state=None, now=None):
     state = state or get_state()
     now = int(time.time() * 1000) if now is None else int(now)
@@ -140,7 +209,7 @@ def license_status(state=None, now=None):
     effective_now = max(now, state.highest_clock)
     if state.license:
         claims = _verify_signature(state.license, state.uuid)
-        if claims is None:
+        if claims is None or ('publicKey' in claims and not _matches_binding(state, claims)):
             return 'invalid_license'
         if claims['status'] != 'active':
             return claims['status']
@@ -294,14 +363,22 @@ def sync_once():
 def _sync_license(state):
     try:
         _license_verifier()
-    except ValueError:
-        logger.warning('部署授权未同步：请配置有效的 DTCALL_LICENSE_PUBLIC_KEY（官网 Ed25519 验签公钥）')
+    except (ValueError, OSError):
+        logger.warning('部署授权未同步：验签公钥不可用，请检查发行包或 DTCALL_LICENSE_PUBLIC_KEY')
         return
     try:
-        if state.uuid:
+        if official_base() == OFFICIAL_LICENSE_BASE:
+            try:
+                result = request_official('sync', deployment_proof(state))
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 409 or _license_bound(state):
+                    raise
+                result = request_official('sync', deployment_proof(state, migrate=True))
+            accepted = accept_bound_license(result)
+        elif state.uuid:
             accepted = accept_license(request_official(verification_endpoint(official_base()), {'uuid': state.uuid}), state.uuid)
         else:
-            key = _fernet().decrypt(state.instance_key.encode()).decode()
+            key = _instance_secret(state)
             result = request_official('register', {'instanceKey': key})
             accepted = accept_license(result['license'], result['uuid'], allow_register=True)
         if not accepted:

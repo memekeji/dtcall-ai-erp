@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import shutil
@@ -39,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--compose-file', type=Path, default=ROOT / 'docker-compose.yml')
     parser.add_argument('--env-example', type=Path, default=ROOT / '.env.example')
     parser.add_argument('--release-notes-file', type=Path)
+    parser.add_argument('--license-public-key-file', type=Path, help='经官网运维核对的 Ed25519 公钥文件')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'dist' / 'releases')
     parser.add_argument('--image-archive', action='append', type=Path, default=[])
     return parser.parse_args()
@@ -71,6 +73,14 @@ def sha256(path: Path) -> str:
 def write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding='utf-8', newline='\n')
+
+
+def bundle_license_public_key(source: Path, stage: Path) -> None:
+    text = source.read_text(encoding='ascii').strip()
+    key = base64.b64decode(text, validate=True)
+    if len(key) != 32 or base64.b64encode(key).decode('ascii') != text:
+        raise ValueError('发行包需要标准 Base64 格式的 Ed25519 公钥')
+    write_text(stage / 'LICENSE_PUBLIC_KEY', text + '\n')
 
 
 def copy_project(target: Path) -> None:
@@ -282,6 +292,8 @@ def build_package(args: argparse.Namespace) -> Path:
     with tempfile.TemporaryDirectory(prefix='dtcall-release-') as temporary:
         stage = Path(temporary)
         copy_project(stage)
+        if args.license_public_key_file:
+            bundle_license_public_key(args.license_public_key_file, stage)
         copy_voice_models(stage)
         write_text(stage / 'VERSION', version + '\n')
         write_text(stage / 'BUILD', args.build.strip() + '\n')

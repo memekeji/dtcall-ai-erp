@@ -1,14 +1,29 @@
 import unittest
+import base64
 import hashlib
 import json
 import tempfile
 from unittest.mock import patch
 from pathlib import Path
 
-from scripts.build_release_zip import copy_voice_models, is_python_release_file, shell_scripts
+from scripts.build_release_zip import bundle_license_public_key, copy_voice_models, is_python_release_file, shell_scripts
 
 
 class PythonReleaseFileSelectionTests(unittest.TestCase):
+    def test_bundles_only_canonical_public_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'public.txt'
+            stage = root / 'stage'
+            source.write_bytes(base64.b64encode(b'a' * 64))
+            with self.assertRaises(ValueError):
+                bundle_license_public_key(source, stage)
+            self.assertFalse((stage / 'LICENSE_PUBLIC_KEY').exists())
+            public_key = base64.b64encode(b'a' * 32)
+            source.write_bytes(public_key)
+            bundle_license_public_key(source, stage)
+            self.assertEqual((stage / 'LICENSE_PUBLIC_KEY').read_bytes(), public_key + b'\n')
+
     def test_release_copies_only_verified_voice_model_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

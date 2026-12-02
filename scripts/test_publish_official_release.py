@@ -1,11 +1,13 @@
 import json
 import hashlib
 import argparse
+import base64
 import io
 import getpass
 import tempfile
 import threading
 import unittest
+import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +18,28 @@ from scripts.publish_official_release import publish_release
 
 
 class OfficialReleasePublisherTests(unittest.TestCase):
+    def test_official_upload_requires_matching_bundled_public_key(self):
+        public_key = base64.b64encode(b'a' * 32).decode('ascii')
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(publish_official_release, '_api_request') as api, \
+                patch.object(publish_official_release, '_upload_package') as upload:
+            package = Path(temporary) / 'release.zip'
+            notes = Path(temporary) / 'notes.md'
+            notes.write_text('- Change\n', encoding='utf-8')
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr('VERSION', '2.0.0')
+            with self.assertRaisesRegex(ValueError, '内置官网公钥'):
+                publish_release(package, notes, '2.0.0', 'build', authorization_code='private-publish-code')
+            api.assert_not_called()
+            with zipfile.ZipFile(package, 'a') as archive:
+                archive.writestr('LICENSE_PUBLIC_KEY', public_key + '\n')
+            api.return_value = {'publicKey': base64.b64encode(b'b' * 32).decode('ascii')}
+            with self.assertRaisesRegex(ValueError, '不一致'):
+                publish_release(package, notes, '2.0.0', 'build', authorization_code='private-publish-code')
+            upload.assert_not_called()
+            api.return_value = {'publicKey': public_key}
+            publish_official_release.verify_bundled_license_key(package)
+
     def setUp(self):
         self.calls = []
         self.releases = [{'id': 7, 'version': '1.0.0', 'title': 'Existing release'}]

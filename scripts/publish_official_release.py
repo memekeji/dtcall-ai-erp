@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import hashlib
 import json
@@ -15,6 +16,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import warnings
+import zipfile
 from pathlib import Path
 
 
@@ -95,6 +97,23 @@ def _upload_package(base_url: str, path: Path, version: str, channel: str, platf
     return result
 
 
+def verify_bundled_license_key(package: Path) -> None:
+    try:
+        with zipfile.ZipFile(package) as archive:
+            item = archive.getinfo('LICENSE_PUBLIC_KEY')
+            if item.file_size > 64:
+                raise ValueError('公钥文件过大')
+            public_key = archive.read(item).decode('ascii').strip()
+        key = base64.b64decode(public_key, validate=True)
+        if len(key) != 32 or base64.b64encode(key).decode('ascii') != public_key:
+            raise ValueError('公钥格式不正确')
+    except (KeyError, ValueError, zipfile.BadZipFile) as error:
+        raise ValueError('正式更新包缺少有效的内置官网公钥') from error
+    data = _api_request(DEFAULT_API_BASE_URL, '/api/public/deployments/public-key', 'GET')
+    if not isinstance(data, dict) or data.get('publicKey') != public_key:
+        raise ValueError('更新包内置公钥与官网签发公钥不一致')
+
+
 def publish_release(package: Path, notes_file: Path, version: str, build: str, api_base_url: str = DEFAULT_API_BASE_URL, summary: str = '', channel: str = 'stable', platform: str = 'linux-docker-x64', authorization_code: str = '') -> dict:
     parsed_url = urllib.parse.urlparse(api_base_url)
     allowed_hosts = {'www.dtcall.cn', 'localhost', '127.0.0.1', '::1'}
@@ -130,6 +149,8 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
     if not notes:
         raise ValueError('更新日志内容不能为空')
 
+    if parsed_url.hostname == 'www.dtcall.cn':
+        verify_bundled_license_key(package)
     upload = _upload_package(base_url, package, version, channel, platform, authorization_code)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     if upload.get('checksum') != digest:

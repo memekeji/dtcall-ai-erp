@@ -14,7 +14,7 @@
     <section>
         <h2>部署授权</h2>
         <dl>
-            <dt>部署 UUID</dt><dd><code>{{ uuid|default:'尚未登记' }}</code></dd>
+            <dt>部署 UUID</dt><dd><code data-deployment-uuid>{{ uuid|default:'尚未登记' }}</code></dd>
             <dt>状态</dt><dd data-deployment-label>
                 {% if deployment_status == 'active' %}授权有效{% elif deployment_status == 'initial_grace' %}首次验证等待中{% else %}只读模式{% endif %}
             </dd>

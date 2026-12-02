@@ -20,6 +20,8 @@
         const text = readOnlyMessages[state.status];
         if (notice) notice.hidden = !text;
         if (statusLabel) statusLabel.textContent = text || (state.status === 'active' ? '授权有效' : '首次验证等待中');
+        const uuid = document.querySelector('[data-deployment-uuid]');
+        if (uuid && state.uuid) uuid.textContent = state.uuid;
         if (state.needsChoice && consent && !consent.open && !message?.open) consent.showModal();
         if (text && text !== lastNotice && message && !message.open && !consent?.open) {
             document.getElementById('deployment-message-text').textContent = text;
@@ -38,12 +40,16 @@
             if (!response.ok) return;
             const state = await response.json();
             showStatus(state);
-            if (!state.uuid || !state.verifyUrl) return;
-            const official = await fetch(state.verifyUrl, {
+            if (!state.relay) return;
+            const sendProof = (url, body) => fetch(url, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 cache: 'no-store', redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
-                signal: AbortSignal.timeout(5000), body: JSON.stringify({ uuid: state.uuid }),
+                signal: AbortSignal.timeout(5000), body: JSON.stringify(body),
             });
+            let official = await sendProof(state.relay.url, state.relay.body);
+            if (state.relay.legacyUrl && official.status === 409) {
+                official = await sendProof(state.relay.legacyUrl, { uuid: state.uuid });
+            }
             if (!official.ok) return;
             const { data } = await official.json();
             const verified = await fetch(statusURL, {

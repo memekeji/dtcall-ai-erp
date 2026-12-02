@@ -1,5 +1,6 @@
 import json
 
+from cryptography.fernet import InvalidToken
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
@@ -15,22 +16,39 @@ from apps.system import deployment
 @require_http_methods(['GET', 'POST'])
 def status_view(request):
     state = deployment.get_state()
+    try:
+        base = deployment.official_base()
+    except ValueError:
+        base = ''
+    official = base == deployment.OFFICIAL_LICENSE_BASE
     if request.method == 'POST':
-        if len(request.body) > 2048 or not state.uuid:
-            return JsonResponse({'msg': '部署尚未登记或签名过大'}, status=400)
+        if len(request.body) > 2048:
+            return JsonResponse({'msg': '授权响应过大'}, status=400)
         try:
             envelope = json.loads(request.body)
         except (ValueError, UnicodeError):
             return JsonResponse({'msg': '授权响应格式不正确'}, status=400)
-        deployment.accept_license(envelope, state.uuid)
+        accepted = bool(state.uuid and deployment.accept_license(envelope, state.uuid))
+        if official and not state.uuid:
+            accepted = deployment.accept_bound_license(envelope)
         state = deployment.get_state()
+        # A newer check may have completed in another browser or worker.
+        if not accepted and (state.license is None or envelope != state.license):
+            return JsonResponse({'msg': '授权签名、身份或时序校验未通过'}, status=400)
     status = deployment.license_status(state)
-    try:
-        base = deployment.official_base() if state.uuid else ''
-        verify_url = f'{base}/{deployment.verification_endpoint(base)}' if base else ''
-    except ValueError:
-        verify_url = ''
-    return JsonResponse({'uuid': state.uuid, 'status': status, 'verifyUrl': verify_url,
+    relay = None
+    if request.method == 'GET' and base and (status != 'active' or state.last_verified_at + deployment.VERIFY_INTERVAL <= deployment.now_ms()):
+        try:
+            deployment._license_verifier()
+            if official:
+                relay = {'url': f'{base}/sync', 'body': deployment.deployment_proof(state)}
+                if state.uuid and not deployment._license_bound(state):
+                    relay['legacyUrl'] = f'{base}/verify'
+            elif state.uuid:
+                relay = {'url': f'{base}/{deployment.verification_endpoint(base)}', 'body': {'uuid': state.uuid}}
+        except (InvalidToken, OSError, ValueError):
+            pass
+    return JsonResponse({'uuid': state.uuid, 'status': status, 'relay': relay,
                          'needsChoice': request.user.is_superuser and state.telemetry_choice is None
                          and not deployment.telemetry_forced_off(state)})
 
