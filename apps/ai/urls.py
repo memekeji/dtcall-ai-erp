@@ -179,6 +179,7 @@ urlpatterns = [
 
     # AI聊天
     path('chat/', views.AIChatView.as_view(), name='chat'),
+    path('chat/request/<uuid:request_id>/', views.AIChatRequestStatusView.as_view(), name='chat_request_status'),
     path(
         'chat/<int:pk>/',
         views.AIChatDetailView.as_view(),

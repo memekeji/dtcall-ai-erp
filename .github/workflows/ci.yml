@@ -72,6 +72,11 @@ jobs:
         python manage.py check
         python manage.py makemigrations --check --dry-run
 
+    - name: Verify AI chat streaming and recovery
+      run: |
+        node scripts/test_ai_chat_stream.cjs
+        node scripts/test_ai_chat_recovery.cjs
+
     - name: Run DTCall Django tests
       run: python manage.py test dtcall.tests -v 2
 

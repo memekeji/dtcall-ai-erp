@@ -257,6 +257,8 @@ layui.use(['layer', 'jquery'], function() {
     var voiceAudioChunks = [];
     var voiceRecordingStream = null;
     var activeChatStreamController = null;
+    var chatLoadSequence = 0;
+    var chatHistoryLoading = false;
 
     var escapeHtml = (window.DTCallCommon && window.DTCallCommon.escapeHtml) || function(text) {
         return String(text || '').replace(/[&<>"']/g, function(m) {
@@ -848,9 +850,50 @@ layui.use(['layer', 'jquery'], function() {
         var streamController = new AbortController();
         activeChatStreamController = streamController;
         var completed = false;
+        var requestId;
         var timeout = setTimeout(function() { streamController.abort(); }, 180000);
 
-        return fetch('/ai/chat/stream/', {
+        function isCurrent() {
+            return activeChatStreamController === streamController;
+        }
+
+        function recoverSavedReply(attempt) {
+            if (!isCurrent() || !requestId) return Promise.resolve(false);
+            setAssistantStreamMessage(assistantMessage, '回复连接中断，正在恢复已保存的处理结果…');
+            return fetch('/ai/chat/request/' + requestId + '/', {
+                headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store',
+                signal: AbortSignal.timeout(5000)
+            }).then(function(response) {
+                if (!response.ok) throw new Error('恢复请求失败');
+                return response.json();
+            }).then(function(result) {
+                if (!isCurrent()) return true;
+                if (result.chat_id) currentChatId = result.chat_id;
+                var reply = result.reply || {};
+                if (result.state === 'pending') {
+                    if (attempt >= 29) return false;
+                    return new Promise(function(resolve) { setTimeout(resolve, 2000); })
+                        .then(function() { return recoverSavedReply(attempt + 1); });
+                }
+                setAssistantStreamMessage(assistantMessage, reply.content || '本次处理已结束，请查看会话记录。');
+                setAssistantStreamComponents(assistantMessage, reply.components || []);
+                setAssistantStreamRecognitionMeta(assistantMessage, reply.recognition_meta);
+                setAssistantStreamCitations(assistantMessage, reply.citations);
+                setAssistantStreamTask(assistantMessage, reply.task, reply.options || []);
+                setAssistantStreamTime(assistantMessage, reply.created_at);
+                loadChats();
+                return true;
+            }).catch(function() {
+                if (!isCurrent()) return true;
+                if (attempt >= 2) return false;
+                return new Promise(function(resolve) { setTimeout(resolve, 2000); })
+                    .then(function() { return recoverSavedReply(attempt + 1); });
+            });
+        }
+
+        return Promise.resolve().then(function() {
+            requestId = window.crypto.randomUUID ? window.crypto.randomUUID() : Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function(byte) { return byte.toString(16).padStart(2, '0'); }).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
+            return fetch('/ai/chat/stream/', {
             method: 'POST',
             headers: {
                 'X-CSRFToken': csrfToken,
@@ -859,11 +902,12 @@ layui.use(['layer', 'jquery'], function() {
             },
             body: new URLSearchParams({
                 chat_id: chatId || '',
-                request_id: window.crypto.randomUUID ? window.crypto.randomUUID() : Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function(byte) { return byte.toString(16).padStart(2, '0'); }).join(''),
+                request_id: requestId,
                 message: text,
                 page_context: JSON.stringify(getStoredPageContext() || {})
             }),
             signal: streamController.signal
+            });
         }).then(function(response) {
             if (!response.ok) {
                 throw new Error('HTTP ' + response.status);
@@ -878,6 +922,7 @@ layui.use(['layer', 'jquery'], function() {
             function processBuffer(finalChunk, flush) {
                 buffer += finalChunk || '';
                 buffer = consumeSSEBuffer(buffer, function(frame) {
+                    if (!isCurrent()) return;
                     if (frame.event === 'thinking') {
                         if (activeChatStreamController !== streamController) return;
                         if (!currentChatId && frame.data && frame.data.chat_id) currentChatId = frame.data.chat_id;
@@ -932,17 +977,22 @@ layui.use(['layer', 'jquery'], function() {
                         return;
                     }
                     processBuffer(decoder.decode(result.value, {stream: true}));
-                    if (completed) return reader.cancel();
+                    if (completed) return reader.cancel().catch(function() {});
                     return readChunk();
                 });
             }
 
             return readChunk();
         }).catch(function(error) {
-            var message = error.name === 'AbortError' ? '回复等待已结束，请重新打开会话查看处理结果。' : (error.message || '发送失败，请重试');
-            window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
-            setAssistantStreamMessage(assistantMessage, message);
-            layer.msg(message);
+            clearTimeout(timeout);
+            if (!isCurrent() || completed) return;
+            return recoverSavedReply(0).then(function(recovered) {
+                if (recovered || !isCurrent()) return;
+                var message = '暂时无法获取回复。消息可能仍在处理，请刷新当前会话核对结果，避免重复提交。';
+                window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
+                setAssistantStreamMessage(assistantMessage, message);
+                layer.msg(message);
+            });
         }).finally(function() {
             clearTimeout(timeout);
             if (activeChatStreamController === streamController) {
@@ -1466,6 +1516,8 @@ layui.use(['layer', 'jquery'], function() {
 
     function openChat(chatId) {
         abortActiveChatStream();
+        var sequence = ++chatLoadSequence;
+        chatHistoryLoading = true;
         currentChatId = chatId;
         $('#chatMessages').html('');
         $('#chatList .layui-menu-item').removeClass('layui-this');
@@ -1476,7 +1528,8 @@ layui.use(['layer', 'jquery'], function() {
             type: 'GET',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
             success: function(res) {
-                if (String(currentChatId) !== String(chatId)) return;
+                if (sequence !== chatLoadSequence || String(currentChatId) !== String(chatId)) return;
+                chatHistoryLoading = false;
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
@@ -1489,6 +1542,8 @@ layui.use(['layer', 'jquery'], function() {
                 sendPendingMessageIfNeeded();
             },
             error: function() {
+                if (sequence !== chatLoadSequence) return;
+                chatHistoryLoading = false;
                 layer.msg('加载消息失败');
             }
         });
@@ -1542,6 +1597,11 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function sendMessage(forcedText) {
+        if (chatHistoryLoading) {
+            if (typeof forcedText === 'string') $('#chatInput').val(forcedText);
+            layer.msg('正在加载会话记录，请稍后发送');
+            return;
+        }
         if (activeChatStreamController) {
             layer.msg('当前回复仍在处理中，请等待完成后再发送');
             return;
@@ -1617,7 +1677,7 @@ layui.use(['layer', 'jquery'], function() {
             sendMessage();
         }
     });
-    window.addEventListener('pagehide', function() { cleanupServerVoiceInput(); });
+    window.addEventListener('pagehide', function() { abortActiveChatStream(); cleanupServerVoiceInput(); });
 
     window.addEventListener('message', function(event) {
         if (event.origin !== window.location.origin || event.source !== window.parent || !event.data || event.data.type !== 'ai_voice_message') return;

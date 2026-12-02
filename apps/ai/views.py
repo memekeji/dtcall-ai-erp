@@ -931,6 +931,7 @@ class AIChatDetailView(
             'created_at': message.created_at.strftime('%Y-%m-%d %H:%M:%S')
         }
         if isinstance(payload, dict):
+            data['stream_state'] = payload.get('stream_state')
             task = payload.get('task')
             options = payload.get('options')
             if isinstance(task, dict):
@@ -1035,6 +1036,26 @@ class AIChatDetailView(
         if user_id:
             filters['user_id'] = user_id
         return AIOperation.objects.filter(**filters).order_by('-created_at').first()
+
+
+class AIChatRequestStatusView(LoginRequiredMixin, View):
+    """Recover one saved turn without resubmitting or executing it."""
+
+    def get(self, request, request_id):
+        sent = get_object_or_404(AIChatMessage, request_id=request_id, role='user', chat__user=request.user)
+        reply = sent.chat.messages.filter(role='assistant', pk__gt=sent.pk,
+            runtime_payload__reply_to_id=sent.pk).order_by('pk').first()
+        if reply is None:
+            return JsonResponse({'message': '回复尚未保存'}, status=404)
+        serializer = AIChatDetailView()
+        serializer.request = request
+        serializer.message_operations = {item.ai_message_id: item for item in
+            AIOperation.objects.filter(ai_message=reply, user=request.user).order_by('created_at')}
+        response = JsonResponse({'chat_id': sent.chat_id,
+                                 'state': reply.runtime_payload.get('stream_state', 'pending'),
+                                 'reply': serializer._serialize_message(reply)})
+        response['Cache-Control'] = 'no-store'
+        return response
 
 
 class AIChatDeleteView(
@@ -2170,7 +2191,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             chat = self._chat_for_message(user, chat_id)
             sent = AIChatMessage.objects.create(chat=chat, role='user', content=message, request_id=request_id)
             reply = AIChatMessage.objects.create(chat=chat, role='assistant', content='消息已保存，尚未收到完整回复。',
-                                                 runtime_payload={'stream_state': 'pending'})
+                                                 runtime_payload={'stream_state': 'pending', 'reply_to_id': sent.pk})
             chat.save(update_fields=['updated_at'])
         return chat, sent, reply
 
@@ -2184,7 +2205,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         def finish_pending(state, text):
             if saved_records:
                 AIChatMessage.objects.filter(pk=saved_records[2].pk, runtime_payload__stream_state='pending').update(
-                    content=text, runtime_payload={'stream_state': state})
+                    content=text, runtime_payload={'stream_state': state, 'reply_to_id': saved_records[1].pk})
 
         try:
             yield None
@@ -2392,7 +2413,8 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             if hasattr(ai_message, 'created_at') and ai_message.created_at:
                 payload['ai_message_created_at'] = ai_message.created_at.strftime('%Y-%m-%d %H:%M:%S')
             ai_message.runtime_payload = {
-                **({'stream_state': 'completed' if payload.get('success') else 'failed'} if saved_records else {}),
+                **({'stream_state': 'completed' if payload.get('success') else 'failed',
+                    'reply_to_id': saved_records[1].pk} if saved_records else {}),
                 'requires_input': payload.get('requires_input', False),
                 'related_source': payload.get('related_source', message if payload.get('source') == 'ai' else ''),
                 'input_request': payload.get('input_request'),
@@ -2520,6 +2542,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             if saved_records:
                 ai_message.content = ai_response
                 ai_message.runtime_payload['stream_state'] = 'completed' if success else 'failed'
+                ai_message.runtime_payload['reply_to_id'] = saved_records[1].pk
             ai_message.save(update_fields=['content', 'runtime_payload'] if saved_records else ['runtime_payload'])
         return payload
 
