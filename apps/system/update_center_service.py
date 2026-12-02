@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import time
 import zipfile
@@ -360,7 +361,15 @@ def backup_database() -> dict[str, Any]:
         filepath = backup_dir / f"pre_update_backup_{version}_{timestamp}.sqlite3"
         if not db_path.exists():
             return {"success": False, "error": f"DB not found: {db_path}"}
-        shutil.copy2(str(db_path), str(filepath))
+        from contextlib import closing
+
+        try:
+            with closing(sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro', uri=True)) as source, \
+                 closing(sqlite3.connect(filepath)) as target:
+                source.backup(target)
+        except sqlite3.Error as exc:
+            filepath.unlink(missing_ok=True)
+            return {"success": False, "error": str(exc)}
         return {"success": True, "file": str(filepath), "size_bytes": filepath.stat().st_size}
 
     if "mysql" in engine:
@@ -462,15 +471,18 @@ def sha256_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_release_package(release: dict[str, Any]) -> dict[str, Any]:
+def download_release_package(release: dict[str, Any], *, allow_redirects: bool = True,
+                             destination: Optional[Path] = None) -> dict[str, Any]:
     package_url = str(release.get("packageUrl") or "").strip()
     if not package_url:
         return {"success": False, "error": "发布版本未配置更新包地址"}
     filename = package_url.rstrip("/").split("/")[-1] or f"dtcall-release-{release.get('version', 'unknown')}.zip"
-    target = downloads_root() / filename
+    target = destination if destination is not None else downloads_root() / filename
     try:
-        with requests.get(package_url, stream=True, timeout=120) as response:
+        with requests.get(package_url, stream=True, timeout=120, allow_redirects=allow_redirects) as response:
             response.raise_for_status()
+            if response.status_code != 200:
+                return {"success": False, "error": f"更新包地址返回 HTTP {response.status_code}"}
             with target.open("wb") as handle:
                 for chunk in response.iter_content(chunk_size=1024 * 1024):
                     if chunk:
@@ -497,11 +509,11 @@ def verify_release_package(package_path: str | Path, expected_checksum: Optional
     return {"success": True, "checksum": actual, "file": str(path), "size_bytes": path.stat().st_size}
 
 
-def extract_release_package(package_path: str | Path) -> dict[str, Any]:
+def extract_release_package(package_path: str | Path, *, destination: Optional[Path] = None) -> dict[str, Any]:
     path = Path(package_path)
     if not path.exists():
         return {"success": False, "error": f"更新包不存在: {path}"}
-    target = staging_root() / f"{path.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    target = destination if destination is not None else staging_root() / f"{path.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     target.mkdir(parents=True, exist_ok=True)
     try:
         with zipfile.ZipFile(path, "r") as archive:

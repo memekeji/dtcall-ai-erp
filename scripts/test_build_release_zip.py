@@ -66,8 +66,8 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
     def test_generated_baota_update_script_repairs_department_schema_before_reload(self):
         scripts = shell_scripts()
 
-        script = scripts['baota_update.sh']
-        self.assertLess(script.index('-m pip install'), script.index('rsync -a --delete'))
+        script = scripts['baota_update.sh'].replace('"${manage[@]}"', 'manage.py')
+        self.assertLess(script.index('-m pip install'), script.index('rsync -a "${ownership[@]}"'))
         self.assertIn('ffmpeg', script)
         self.assertIn('runtime/voice/', script)
 
@@ -88,7 +88,6 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('manage.py migrate --noinput', script)
         self.assertLess(script.index('manage.py migrate --noinput'), script.index('manage.py collectstatic --noinput'))
         self.assertIn('manage.py check --deploy', script)
-        self.assertIn('kill -HUP', script)
         self.assertLess(
             script.index('manage.py migrate contract --noinput'),
             script.index('manage.py migrate customer --noinput'),
@@ -110,10 +109,9 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('0012_customerorder_expiry_date_and_more', script)
         self.assertIn('0007_expense_approval', script)
         self.assertIn('0011_accountspayable_purchase_contract_id', script)
-        self.assertLess(
-            script.index('manage.py check --deploy'),
-            script.index('kill -HUP'),
-        )
+        self.assertIn('manage.py check --deploy', script)
+        self.assertNotIn('pgrep', script)
+        self.assertNotIn('kill -HUP', script)
         self.assertNotIn('docker compose', script)
 
     def test_generated_baota_update_script_targets_the_current_dtcall_project(self):
@@ -143,10 +141,10 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertNotIn('source "$normalized_env_file"', script)
         self.assertNotIn("tr -d '\\r' < \"$env_file\"", script)
 
-    def test_generated_baota_update_script_does_not_block_migrations_on_backup_failure(self):
+    def test_generated_baota_update_script_stops_before_replacing_files_on_backup_failure(self):
         script = shell_scripts()['baota_update.sh']
 
-        self.assertIn('Warning: database backup failed; continuing with deployment', script)
+        self.assertIn('fail "Database backup failed; no application files were replaced', script)
         self.assertIn('if backup_result=', script)
         self.assertNotIn('|| fail "database backup failed: $backup_result"', script)
 

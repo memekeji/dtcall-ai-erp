@@ -1,0 +1,113 @@
+import json
+import tempfile
+import os
+import sqlite3
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from django.test import RequestFactory, SimpleTestCase, override_settings
+
+
+class BaotaUpdateTests(SimpleTestCase):
+    def test_wrong_project_cannot_be_signalled(self):
+        from apps.system.baota_update import gunicorn_master
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / 'proc' / '123'
+            proc.mkdir(parents=True)
+            (proc / 'status').write_text('Uid:\t1001 1001 1001 1001\n')
+            (proc / 'cmdline').write_bytes(b'gunicorn: master [dtcall.wsgi:application]\0')
+            with patch('apps.system.baota_update.os.geteuid', return_value=1001, create=True), \
+                 patch('apps.system.baota_update.process_cwd', return_value=root / 'other'):
+                with self.assertRaisesMessage(ValueError, '不属于'):
+                    gunicorn_master(123, root / 'project', proc.parent)
+
+    def test_job_persists_result_and_refuses_concurrent_update(self):
+        from apps.system.baota_update import BaotaJobs
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'state.json'
+            apply = Mock(return_value={'success': True, 'new_version': '2.0'})
+            jobs = BaotaJobs(state, apply)
+            with patch('apps.system.baota_update.Thread') as thread:
+                accepted = jobs.submit('2.0')
+                self.assertTrue(accepted['pending'])
+                self.assertFalse(jobs.submit('2.1')['success'])
+                thread.call_args.kwargs['target'](*thread.call_args.kwargs['args'])
+            result = json.loads(state.read_text(encoding='utf-8'))
+            self.assertEqual(result['job_id'], accepted['job_id'])
+            self.assertEqual(result['new_version'], '2.0')
+            self.assertFalse(result['pending'])
+            apply.assert_called_once_with('2.0')
+
+    @patch('apps.system.baota_update.backup_database', return_value={'success': False, 'error': 'offline'})
+    @patch('apps.system.baota_update.verify_staged_package', return_value=('2.0', 'build-2'))
+    @patch('apps.system.baota_update.extract_release_package', return_value={'success': True, 'staging_dir': '/stage'})
+    @patch('apps.system.baota_update.verify_release_package', return_value={'success': True})
+    @patch('apps.system.baota_update.download_release_package', return_value={'success': True, 'file': '/release.zip'})
+    @patch('apps.system.baota_update.fetch_release_info_for_target')
+    @patch('apps.system.baota_update.get_current_version', return_value='1.0')
+    @patch('apps.system.baota_update.replace_application')
+    def test_backup_failure_prevents_copy(self, replace, _current, fetch, *_):
+        from apps.system.baota_update import apply_baota_update
+
+        fetch.return_value = {'release': {'version': '2.0', 'build': 'build-2', 'status': 'published',
+                              'packageUrl': 'https://www.dtcall.cn/downloads/releases/release.zip', 'checksum': 'e' * 64}}
+        pid_file = Mock()
+        pid_file.read_text.return_value = '123'
+        with patch('apps.system.baota_update.check_baota_target', return_value=(123, '1.0')), \
+             patch('apps.system.baota_update.tempfile.TemporaryDirectory') as work, \
+             patch('apps.system.baota_update.sha256_of_file', return_value='same'):
+            work.return_value.__enter__.return_value = '/work'
+            with self.assertRaisesMessage(ValueError, '数据库备份失败'):
+                apply_baota_update('2.0', pid_file, 'example.test', 8000)
+        replace.assert_not_called()
+
+    @override_settings(DTCALL_WSGI_RELEASE_IDENTITY=('1.0', 'old-worker'))
+    @patch('apps.system.version_service.get_system_health', return_value={
+        'status': 'healthy', 'version': '2.0', 'commit': 'on-disk',
+    })
+    def test_health_reports_running_worker_not_disk(self, _health):
+        from apps.system.views import update_health_api
+
+        request = RequestFactory().get('/system/version/health/')
+        self.assertEqual(json.loads(update_health_api(request).content), {
+            'status': 'healthy', 'version': '1.0', 'commit': 'old-worker',
+        })
+        local = RequestFactory().get('/system/version/health/', HTTP_X_DTCALL_BAOTA_HEALTH='1')
+        self.assertEqual(len(json.loads(update_health_api(local).content)['instance']), 64)
+
+    def test_native_dispatch_never_sends_an_offline_archive_path(self):
+        from apps.system.update_agent import dispatch_update_action
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(os.environ, {'DTCALL_UPDATE_AGENT_URL': ''}), \
+             patch('apps.system.update_agent.baota_agent_directory', return_value=Path(directory)), \
+             patch('apps.system.update_agent.socket.AF_UNIX', 1, create=True), \
+             patch('apps.system.update_agent.socket.socket') as connect:
+            self.assertFalse(dispatch_update_action('offline-import', {'zip_path': 'other.zip'})['success'])
+            connect.assert_not_called()
+            connection = connect.return_value.__enter__.return_value
+            connection.makefile.return_value.__enter__.return_value.readline.return_value = b'{"success":true,"pending":true}'
+            self.assertTrue(dispatch_update_action('online-update', {'target_version': '2.0'})['pending'])
+            self.assertEqual(json.loads(connection.sendall.call_args.args[0]), {'target_version': '2.0'})
+
+    def test_sqlite_backup_includes_committed_wal_transactions(self):
+        from contextlib import closing
+        from apps.system.update_center_service import backup_database
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'data.sqlite3'
+            with closing(sqlite3.connect(db)) as live:
+                live.execute('PRAGMA journal_mode=WAL')
+                live.execute('CREATE TABLE sample (value integer)')
+                live.execute('INSERT INTO sample VALUES (7)')
+                live.commit()
+                with override_settings(DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': db}}), \
+                     patch('apps.system.update_center_service.BASE_DIR', root):
+                    result = backup_database()
+                self.assertTrue(result['success'])
+                with closing(sqlite3.connect(result['file'])) as backup:
+                    self.assertEqual(backup.execute('SELECT value FROM sample').fetchall(), [(7,)])

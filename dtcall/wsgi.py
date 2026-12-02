@@ -21,6 +21,12 @@ from apps.system.database_setup import initialize_database_on_startup
 
 initialize_database_on_startup()
 
+from django.conf import settings
+from apps.system.update_center_service import get_current_commit, get_current_version
+
+# Disk may have been replaced while old workers are still serving requests.
+settings.DTCALL_WSGI_RELEASE_IDENTITY = (get_current_version(), get_current_commit())
+
 from apps.system.deployment import start_sync_worker
 
 start_sync_worker()

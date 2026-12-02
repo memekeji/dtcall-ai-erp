@@ -111,7 +111,11 @@
         }
         throw new Error('更新服务返回了非 JSON 响应（HTTP ' + response.status + '），请检查更新服务和反向代理配置。');
       }
-      if (!response.ok) throw new Error((data && (data.error || data.message || data.msg)) || ('HTTP ' + response.status));
+      if (!response.ok) {
+        var apiError = new Error((data && (data.error || data.message || data.msg)) || ('HTTP ' + response.status));
+        apiError.status = response.status;
+        throw apiError;
+      }
       return data;
     });
   }
@@ -191,6 +195,8 @@
     if ($btnRollback) {
       $btnRollback.style.display = STATE.canRollback && isUpdateManageable() ? 'inline-flex' : 'none';
     }
+    var offlineButton = document.getElementById('btnImportOfflinePackage');
+    if (offlineButton) offlineButton.style.display = data.baota_update ? 'none' : '';
 
     if (STATE.updateAvailable && options.showChangelog) {
       if (!options.silent || shouldShowAutomaticPrompt()) {
@@ -358,7 +364,7 @@
       return;
     }
     var msg = '确认更新到 v' + STATE.latestVersion + '？\n\n';
-    msg += '本次升级将从官网更新中心获取发布包，并执行版本目录切换。\n';
+    msg += '本次升级将从官网获取发布包，更新过程中服务可能短暂不可用。\n';
     msg += '确认继续？';
     if (!confirm(msg)) return;
     executeUpdate();
@@ -375,11 +381,32 @@
     showProgressOverlay('正在执行在线升级...', '步骤 1/3：请求官网更新中心');
     apiPost('/system/version/update/', { target_version: STATE.latestVersion }).then(function (res) {
       if (!res.success) throw new Error(res.error || '更新失败');
+      if (res.pending && res.job_id) return waitForBaotaUpdate(res.job_id);
+    }).then(function () {
       updateProgress('在线升级完成，准备刷新...', 100);
       finishWithSuccess('更新成功，系统将在 3 秒后刷新。');
     }).catch(function (err) {
       failUpdate(err);
     });
+  }
+
+  function waitForBaotaUpdate(jobId) {
+    var deadline = Date.now() + 75 * 60 * 1000;
+    updateProgress('宝塔正在后台升级，服务重载期间会自动重试...', 25);
+    function next() {
+      return new Promise(function (resolve) { setTimeout(resolve, 3000); }).then(poll);
+    }
+    function poll() {
+      if (Date.now() >= deadline) throw new Error('未确认升级完成，请查看宝塔执行器日志，不要重复提交。');
+      return apiGet('/system/version/update/status/?job=' + encodeURIComponent(jobId)).then(function (result) {
+        if (result.pending) return next();
+        if (!result.success) throw new Error(result.error || '宝塔升级失败');
+      }, function (err) {
+        if (err.status === 401 || err.status === 403 || err.status === 404) throw err;
+        return next();
+      });
+    }
+    return next();
   }
 
   function openOfflineFileChooser() {
