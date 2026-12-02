@@ -18,6 +18,17 @@ AUTH_CACHE_TIMEOUT = 5 * 60
 # refer to the same operations, not to a general app-label wildcard.
 LEGACY_ROLE_PERMISSIONS = {
     'user.view_admin': 'user.view_employee',
+    'user.view_disk_index': 'user.view_disk',
+    'marketing.view_marketingcampaign': 'user.view_ai_robot',
+    'finance.view_statistics': 'user.view_statistics',
+    **{f'ai.{action}_{model}': f'user.{action}_{code}'
+       for model, code in (('aimodelconfig', 'model_config'), ('aiknowledgebase', 'knowledge_base'),
+                           ('aiworkflow', 'ai_workflow'))
+       for action in ('view', 'add', 'change', 'delete')},
+    **{f'marketing.{code}': f'user.{code}' for code in (
+        'view_channelcredential', 'add_channelcredential', 'change_channelcredential',
+        'add_marketingcampaign', 'change_marketingcampaign',
+    )},
     **{f'message.{entry["codename"]}': f'user.{entry["codename"]}'
        for key in ('conversation_center', 'message_center', 'message_preference', 'message_stats')
        for entry in PERMISSION_NODES['personal']['children'][key]['permissions']},

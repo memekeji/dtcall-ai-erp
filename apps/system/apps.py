@@ -1,18 +1,14 @@
-import logging
-
 from django.apps import AppConfig
+from django.core.management.base import CommandError
 from django.db.models.signals import post_migrate
-
-logger = logging.getLogger(__name__)
 
 
 def sync_system_menus_after_migrate(sender, **kwargs):
-    if sender.name != 'apps.system':
+    if sender.name != 'apps.system' or kwargs.get('using') != 'default':
         return
-    from apps.system.menu_sync import sync_menus_from_config_safely
-    result = sync_menus_from_config_safely(delete_extra=True)
-    if result and result.get('errors'):
-        logger.error('系统菜单自动同步存在失败项: %s', result['errors'])
+    from apps.system.menu_sync import sync_menus_from_config
+    if sync_menus_from_config(delete_extra=False)['errors']:
+        raise CommandError('系统菜单同步失败，请检查服务端日志')
 
 
 class SystemConfig(AppConfig):

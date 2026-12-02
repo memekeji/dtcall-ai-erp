@@ -748,6 +748,7 @@ PERMISSION_NODES = {
             },
             'finance_statistics': {
                 'name': '财务统计',
+                'permissions': [{'codename': 'view_statistics', 'name': '查看全部财务统计'}],
                 'children': {
                     'reimbursement_record': {
                         'name': '报销记录',
@@ -850,6 +851,11 @@ PERMISSION_NODES = {
                         'permissions': [
                             {'codename': 'view_ai_robot', 'name': '菜单查看'},
                             {'codename': 'config_ai_robot', 'name': '配置机器人'},
+                            {'codename': 'view_channelcredential', 'name': '查看营销渠道'},
+                            {'codename': 'add_channelcredential', 'name': '新增营销渠道'},
+                            {'codename': 'change_channelcredential', 'name': '验证营销渠道'},
+                            {'codename': 'add_marketingcampaign', 'name': '新增营销活动'},
+                            {'codename': 'change_marketingcampaign', 'name': '管理营销活动'},
                         ]
                     },
                 }

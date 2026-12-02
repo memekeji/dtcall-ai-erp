@@ -127,20 +127,14 @@ class PermissionMiddleware:
 
     def _has_permission(self, request, path):
         try:
-            from apps.system.context_processors import get_permission_from_src
+            from apps.system.context_processors import get_permission_from_src, route_permission_requirement
             from apps.user.models import Menu
             from django.core.cache import cache
 
             resolver_match = resolve(request.path_info)
             if resolver_match.view_name in SELF_SERVICE_ROUTES:
                 return True
-            view_func = resolver_match.func
-
-            permission_required = getattr(
-                view_func, 'permission_required', None)
-            if permission_required is None:
-                permission_required = getattr(
-                    getattr(view_func, 'view_class', None), 'permission_required', None)
+            permission_required = route_permission_requirement(resolver_match)
 
             if permission_required:
                 if isinstance(permission_required, str):

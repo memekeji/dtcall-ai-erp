@@ -63,7 +63,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
                 self.assertIn('bootstrap_update_agent.sh', scripts[name])
                 self.assertNotIn('import_release_package', scripts[name])
 
-    def test_generated_baota_update_script_repairs_department_schema_before_reload(self):
+    def test_generated_baota_update_script_uses_guarded_migration_before_reload(self):
         scripts = shell_scripts()
 
         script = scripts['baota_update.sh'].replace('"${manage[@]}"', 'manage.py')
@@ -71,39 +71,11 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('ffmpeg', script)
         self.assertIn('runtime/voice/', script)
 
-        self.assertIn('manage.py repair_department_schema', script)
-        self.assertIn(
-            'manage.py repair_department_schema --record-migration', script
-        )
-        self.assertIn('manage.py repair_department_schema --check', script)
-        self.assertIn('manage.py migrate contract --noinput', script)
-        self.assertIn('manage.py migrate customer --noinput', script)
-        self.assertIn(
-            'manage.py repair_finance_expense_schema --record-migration', script
-        )
-        self.assertIn('manage.py migrate finance --noinput', script)
-        self.assertIn('manage.py repair_finance_expense_schema --check', script)
-        self.assertNotIn('manage.py migrate_idempotent --noinput', script)
+        self.assertNotIn('manage.py migrate', script)
         self.assertIn('manage.py collectstatic --noinput', script)
-        self.assertIn('manage.py migrate --noinput', script)
-        self.assertLess(script.index('manage.py migrate --noinput'), script.index('manage.py collectstatic --noinput'))
+        self.assertIn('manage.py prepare_database', script)
+        self.assertLess(script.index('manage.py prepare_database'), script.index('manage.py collectstatic --noinput'))
         self.assertIn('manage.py check --deploy', script)
-        self.assertLess(
-            script.index('manage.py migrate contract --noinput'),
-            script.index('manage.py migrate customer --noinput'),
-        )
-        self.assertLess(
-            script.index('manage.py migrate customer --noinput'),
-            script.index('manage.py repair_finance_expense_schema --record-migration'),
-        )
-        self.assertLess(
-            script.index('manage.py repair_finance_expense_schema --record-migration'),
-            script.index('manage.py migrate finance --noinput'),
-        )
-        self.assertLess(
-            script.index('manage.py migrate finance --noinput'),
-            script.index('manage.py repair_department_schema'),
-        )
         self.assertIn('0010_customerorder_order_type_and_supplier', script)
         self.assertIn('0011_customer_name_unique', script)
         self.assertIn('0012_customerorder_expiry_date_and_more', script)

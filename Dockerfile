@@ -37,7 +37,7 @@ COPY . /app/
 
 # 启动脚本
 COPY docker-entrypoint.sh /app/
-RUN mkdir -p /app/media /app/staticfiles && \
+RUN mkdir -p /app/media /app/staticfiles /app/backups && \
     chmod +x /app/docker-entrypoint.sh && \
     chown -R dtcall:dtcall /app
 

@@ -84,7 +84,7 @@ class InfrastructureContractTests(SimpleTestCase):
         }
         self.assertTrue(required_patterns.issubset(patterns))
 
-    def test_entrypoint_forwards_commands_and_defaults_to_multi_worker_asgi_without_migrate(self):
+    def test_entrypoint_prepares_database_before_default_multi_worker_asgi_start(self):
         entrypoint = self.read_project_file('docker-entrypoint.sh')
 
         self.assertIn('if [ "$#" -gt 0 ]; then', entrypoint)
@@ -94,6 +94,7 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('GUNICORN_WORKERS:-4', entrypoint)
         self.assertIn('dtcall.asgi:application', entrypoint)
         self.assertNotIn('manage.py migrate', entrypoint)
+        self.assertLess(entrypoint.index('manage.py prepare_database --startup'), entrypoint.index('exec gunicorn'))
         self.assertNotIn('||', entrypoint)
         self.assertLess(entrypoint.index('exec "$@"'), entrypoint.index('exec gunicorn'))
 
@@ -361,7 +362,7 @@ class InfrastructureContractTests(SimpleTestCase):
 
         self.assertEqual(
             services['migration']['command'],
-            ['python', 'manage.py', 'migrate', '--noinput'],
+            ['python', 'manage.py', 'prepare_database', '--startup'],
         )
         self.assertEqual(services['migration']['restart'], 'no')
 

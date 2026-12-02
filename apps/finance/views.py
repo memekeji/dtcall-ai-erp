@@ -2933,11 +2933,16 @@ class FinanceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
             return build_error_response(f"获取统计数据失败: {str(e)}")
 
 
-class ReimbursementStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
+class ScopedStatisticsPermissionMixin(FinancePermissionMixin):
+    def has_permission(self):
+        return any(self.request.user.has_perm(code) for code in self.permission_required)
+
+
+class ReimbursementStatisticsView(LoginRequiredMixin, ScopedStatisticsPermissionMixin, View):
     """报销统计"""
 
     login_url = "/user/login/"
-    permission_required = 'finance.view_statistics'
+    permission_required = ('user.view_reimbursement_record', 'finance.view_statistics')
 
     def get(self, request):
         return render(
@@ -2947,11 +2952,11 @@ class ReimbursementStatisticsView(LoginRequiredMixin, FinancePermissionMixin, Vi
         )
 
 
-class InvoiceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
+class InvoiceStatisticsView(LoginRequiredMixin, ScopedStatisticsPermissionMixin, View):
     """发票统计"""
 
     login_url = "/user/login/"
-    permission_required = 'finance.view_statistics'
+    permission_required = ('user.view_invoice_record', 'finance.view_statistics')
 
     def get(self, request):
         return render(
@@ -2961,11 +2966,11 @@ class InvoiceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
         )
 
 
-class ReceiveInvoiceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
+class ReceiveInvoiceStatisticsView(LoginRequiredMixin, ScopedStatisticsPermissionMixin, View):
     """收票统计"""
 
     login_url = "/user/login/"
-    permission_required = 'finance.view_statistics'
+    permission_required = ('user.view_receive_invoice_record', 'finance.view_statistics')
 
     def get(self, request):
         return render(
@@ -2975,11 +2980,11 @@ class ReceiveInvoiceStatisticsView(LoginRequiredMixin, FinancePermissionMixin, V
         )
 
 
-class PaymentReceiveStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
+class PaymentReceiveStatisticsView(LoginRequiredMixin, ScopedStatisticsPermissionMixin, View):
     """收付款统计"""
 
     login_url = "/user/login/"
-    permission_required = 'finance.view_statistics'
+    permission_required = ('user.view_payment_receive_record', 'finance.view_statistics')
 
     def get(self, request):
         if request.path.endswith("/paymentreceive/statistics/"):
@@ -3008,11 +3013,11 @@ class PaymentReceiveStatisticsView(LoginRequiredMixin, FinancePermissionMixin, V
         )
 
 
-class PaymentStatisticsView(LoginRequiredMixin, FinancePermissionMixin, View):
+class PaymentStatisticsView(LoginRequiredMixin, ScopedStatisticsPermissionMixin, View):
     """付款统计"""
 
     login_url = "/user/login/"
-    permission_required = 'finance.view_statistics'
+    permission_required = ('user.view_payment_record', 'finance.view_statistics')
 
     def get(self, request):
         return render(

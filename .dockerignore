@@ -4,6 +4,10 @@
 .gitignore
 *.sqlite3
 media/
+backups/
+*.migration.lock
+dist/
+.merge-backup/
 logs/
 .playwright-cli/
 .worktrees/

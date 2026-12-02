@@ -233,24 +233,8 @@ rsync -a "${ownership[@]}" \\
 mkdir -p "$project_root/runtime/voice"
 rsync -a "${ownership[@]}" "$staging_dir/runtime/voice/" "$project_root/runtime/voice/"
 
-# Apply the release application's migrations that are required by the current
-# cross-module schema. The customer order migration depends on contract 0011.
-"${manage[@]}" migrate contract --noinput
-"${manage[@]}" migrate customer --noinput
-# A previous release may have created approval_id before its migration record
-# was written. Verify the complete MySQL structure before recording 0007.
-"${manage[@]}" repair_finance_expense_schema --record-migration
-"${manage[@]}" migrate finance --noinput
-"${manage[@]}" repair_finance_expense_schema --check
-
-# Repair the explicitly verified department schema drift before anything else.
-# This command never scans or changes migrations from other applications.
-"${manage[@]}" repair_department_schema --record-migration
-"${manage[@]}" repair_department_schema --check
-# Include migrations from AI and every other shipped application before reload.
-"${manage[@]}" migrate --noinput
-"${manage[@]}" init_permissions
-"${manage[@]}" init_menus --keep-extra
+# Apply the checked migration graph and record the schema version before restart.
+"${manage[@]}" prepare_database
 "${manage[@]}" ensure_default_flows
 "${manage[@]}" collectstatic --noinput
 "${manage[@]}" check --deploy
@@ -258,7 +242,6 @@ rsync -a "${ownership[@]}" "$staging_dir/runtime/voice/" "$project_root/runtime/
 department_migrations="$("${manage[@]}" showmigrations department --plan)"
 grep -Eq '\\[X\\].*0003_department_normalized_name_unique' <<<"$department_migrations" \\
     || fail "department migration 0003_department_normalized_name_unique is not applied"
-"${manage[@]}" repair_department_schema --check
 employee_migrations="$("${manage[@]}" showmigrations user --plan)"
 grep -Eq '\\[X\\].*0004_normalize_admin_legacy_timestamps' <<<"$employee_migrations" \\
     || fail "employee migration 0004_normalize_admin_legacy_timestamps is not applied"
@@ -315,7 +298,7 @@ def build_package(args: argparse.Namespace) -> Path:
                 f'Build: {args.build}\n\n'
                 '## 部署说明\n\n'
                 '上传并解压不会自动执行数据库迁移。宝塔 Gunicorn 部署必须执行包内 '
-                '`scripts/baota_update.sh`，或在项目目录运行 `python manage.py migrate --noinput`，'
+                '`scripts/baota_update.sh`，或在项目目录运行 `python manage.py prepare_database`，'
                 '确认 `customer.0012_customerorder_expiry_date_and_more` 显示 `[X]` 后再重启 Web。\n'
             ),
         )

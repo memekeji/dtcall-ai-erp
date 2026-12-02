@@ -163,8 +163,7 @@ def apply_baota_update(version, pid_file, host, port):
         try:
             gunicorn_master(pid, BASE_DIR)
             replace_application(stage, BASE_DIR, snapshot)
-            for args in (('migrate', '--noinput'), ('init_permissions',), ('init_menus', '--keep-extra'),
-                         ('ensure_default_flows',), ('collectstatic', '--noinput'), ('check',)):
+            for args in (('prepare_database',), ('ensure_default_flows',), ('collectstatic', '--noinput'), ('check',)):
                 subprocess.run([sys.executable, 'manage.py', *args], cwd=BASE_DIR, check=True, timeout=600)
             if int(pid_file.read_text(encoding='utf-8').strip()) != pid:
                 raise ValueError('Gunicorn 主进程在升级中发生变化，未发送重载信号')

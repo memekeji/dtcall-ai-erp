@@ -1,4 +1,7 @@
 import logging
+from urllib.parse import urlsplit
+
+from django.urls import Resolver404, resolve
 from apps.user.models import SystemConfiguration as SystemConfig, Menu
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -240,12 +243,13 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/ai/knowledge-base/': 'view_knowledge_base',
     '/ai/config/models/': 'view_model_config',
     '/ai/tasks/': 'view_ai_task',
-    '/disk/': 'view_disk_index',
-    '/disk/home/': 'view_disk_index',
-    '/disk/file/': 'view_disk_index',
-    '/disk/folder/': 'view_disk_index',
+    '/ai/model-config/': 'view_model_config',
+    '/disk/': 'view_disk',
+    '/disk/home/': 'view_disk',
+    '/disk/file/': 'view_disk',
+    '/disk/folder/': 'view_disk',
     '/disk/share/': 'view_share_management',
-    '/disk/collection/': 'view_disk_index',
+    '/disk/collection/': 'view_disk',
     '/disk/starred/': 'view_starred_file',
     '/disk/personal/': 'view_personal_file',
     '/disk/recycle/': 'view_recycle',
@@ -489,8 +493,22 @@ def get_permission_from_src(src):
     return None
 
 
+def route_permission_requirement(match):
+    view = match.func
+    return (getattr(view, 'permission_required', None)
+            or getattr(getattr(view, 'view_class', None), 'permission_required', None))
+
+
 def menu_permission_requirement(menu):
-    return getattr(menu, 'permission_required', None) or get_permission_from_src(menu.src)
+    src = menu.src or ''
+    if not src.startswith('/') or src.startswith('//'):
+        return None
+    try:
+        path = urlsplit(src).path
+        match = resolve(path)
+    except (Resolver404, ValueError):
+        return None
+    return route_permission_requirement(match) or get_permission_from_src(path)
 
 
 def get_menus(request):

@@ -237,10 +237,12 @@ export AUTO_MIGRATE_ON_STARTUP=True
 推荐复制 `.env.example` 为 `.env` 后按环境填写，不建议直接修改 `dtcall/settings.py`。首次部署或切换数据库后，可手动运行数据库迁移命令创建所需表结构：
 
 ```bash
-python manage.py migrate --noinput
+python manage.py prepare_database
 ```
 
-如果项目启动时未检测到可用数据库、数据库连接失败，或数据库可连接但尚未创建基础表，系统会自动跳转到 `/setup/database/`。在该页面验证连接成功后，系统会写入 `.env` 并自动执行基础迁移；当数据库可连接且已有数据表时，该配置页会被禁止访问。
+未配置数据库时可从 `/setup/database/` 完成首次安装。已配置的数据库如果连接、备份或迁移失败，停止本次启动并检查日志。Docker Compose 会先等待迁移服务，宝塔 Gunicorn 和直接启动也会检查待应用的迁移。`AUTO_MIGRATE_ON_STARTUP=false` 时，存在待迁移项会阻止启动，需由管理员先运行 `python manage.py prepare_database`。
+
+结构版本保存在 `system_schemaversion`，由 Django 迁移标识计算。只有在待迁移项完成并通过结构检查后才更新。已有数据库先生成并校验备份：宝塔默认在项目的 `backups/pre_migration`，Compose 保存在 `schema_backups` 持久卷。MySQL/MariaDB 需安装匹配的 `mysqldump` 或 `mariadb-dump`，PostgreSQL 需 `pg_dump` 和 `pg_restore`。生产升级请安排维护窗口，先停旧版 Web 和任务写入进程，并在数据库副本演练；MySQL DDL 失败可能部分提交，程序不会自动清库、伪造未验证的迁移记录或覆盖数据库恢复。
 
 如果需要初始化默认数据，可以执行数据初始化命令：
 
@@ -266,7 +268,7 @@ python manage.py runserver
 
 ```bash
 pip install gunicorn
-python manage.py migrate --noinput
+python manage.py prepare_database
 python manage.py collectstatic --noinput
 gunicorn dtcall.asgi:application --bind ${APP_HOST:-0.0.0.0}:${APP_PORT:-8000} --worker-class uvicorn.workers.UvicornWorker --workers ${GUNICORN_WORKERS:-2} --timeout ${GUNICORN_TIMEOUT:-120}
 ```
@@ -434,7 +436,7 @@ python manage.py purge_marketing_payloads
 
 ### 考勤、外勤、访客与工资单
 
-安装或升级后，执行 `python manage.py migrate --noinput`、`python manage.py init_permissions`、`python manage.py init_menus --keep-extra`、`python manage.py ensure_default_flows`，以及 `python manage.py collectstatic --noinput`，然后重启服务。在角色管理的「考勤、外勤、访客与工资单」中按岗位授权，部门主管的数据范围沿用现有部门权限。前台权限可以跨部门登记到访与签离，应单独授予前台岗位。
+手动升级时，执行 `python manage.py prepare_database`、`python manage.py ensure_default_flows` 和 `python manage.py collectstatic --noinput`，然后重启服务。在角色管理的「考勤、外勤、访客与工资单」中按岗位授权，部门主管的数据范围沿用现有部门权限。前台权限可以跨部门登记到访与签离，应单独授予前台岗位。
 
 - 排班管理员先建班次，再按员工或部门排班。跨午夜的班次归属开班日。启用定位围栏后，定位缺失、精度不足或超出半径的打卡会标为待审核；补卡通过审批后只影响结算，不改原始打卡。外勤签到需要 HTTPS 和浏览器定位授权，定位是审核证据，不作为防伪保证。
 - 外勤从个人办公或客户详情发起，复用 CRM 销售活动，完成并审核后可纳入同班次考勤。访客凭预约编号登记，按被访人确认、前台签到、前台签离推进；可关联现有日程或会议。访客证件仅录入后四位，联系方式在列表和导出中脱敏。

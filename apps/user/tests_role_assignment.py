@@ -160,6 +160,35 @@ class UserRoleAssignmentTests(TestCase):
         catalog_ids = {entry['id'] for entry in GroupPermissionView()._get_all_defined_permission_nodes()}
         self.assertTrue(catalog_ids <= set(admin_role.permissions.values_list('id', flat=True)))
 
+    def test_recruitment_menu_uses_route_after_rename_and_separates_view_from_actions(self):
+        menu = Menu.objects.get(src='/hrbp/screening/')
+        menu.title = '自定义筛选入口'
+        menu.save(update_fields=['title'])
+        details = self.client.get(reverse('user:menu_permissions', args=[menu.pk]), {'group_id': self.role.pk}).json()['data']
+        self.assertEqual(details['view_permission']['codename'], 'view_hrbp_screening')
+        codes = {p['codename'] for group in details['permissions'].values() for items in group.values() for p in items}
+        self.assertEqual(codes, {'manage_hrbp_screening'})
+        self.role.permissions.add(details['view_permission']['id'])
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(menu.src).status_code, 200)
+        self.assertEqual(self.client.post('/hrbp/screening/batch-approve/', HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 403)
+
+    def test_model_configuration_permission_not_ai_task_permission(self):
+        menu = Menu.objects.get(src='/ai/model-config/list/')
+        details = self.client.get(reverse('user:menu_permissions', args=[menu.pk]), {'group_id': self.role.pk}).json()['data']
+        self.assertEqual(details['view_permission']['codename'], 'view_model_config')
+        self.role.permissions.add(details['view_permission']['id'])
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(menu.src).status_code, 200)
+
+    def test_init_permissions_does_not_regrant_removed_admin_permissions(self):
+        admin_role = Group.objects.get(name='管理员')
+        admin_role.permissions.remove(self.permission)
+        call_command('init_permissions', verbosity=0)
+        self.assertFalse(admin_role.permissions.filter(pk=self.permission.pk).exists())
+
     def test_department_view_permission_does_not_bypass_route_write_permission(self):
         self.role.permissions.add(Permission.objects.get(
             content_type__app_label='user', content_type__model='permission', codename='view_department',

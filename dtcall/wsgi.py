@@ -13,13 +13,12 @@ from dtcall.startup_tasks import start_project_risk_scheduler_subprocess
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dtcall.settings')
 
-start_project_risk_scheduler_subprocess(context='wsgi')
-
 application = get_wsgi_application()
 
 from apps.system.database_setup import initialize_database_on_startup
 
 initialize_database_on_startup()
+start_project_risk_scheduler_subprocess(context='wsgi')
 
 from django.conf import settings
 from apps.system.update_center_service import get_current_commit, get_current_version
