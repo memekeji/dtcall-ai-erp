@@ -6,6 +6,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
+from apps.system.migration_checkpoint import CheckpointedMigrate
 from apps.system.migration_recovery import MigrationRecoveryError, recovery_schema_editor
 
 
@@ -24,7 +25,7 @@ class Command(BaseCommand):
 
         try:
             with recovery_schema_editor(connection):
-                call_command('migrate', database=connection.alias, plan=options['plan'],
+                call_command(CheckpointedMigrate(connection), database=connection.alias, plan=options['plan'],
                              interactive=options['interactive'], verbosity=options['verbosity'],
                              stdout=self.stdout, stderr=self.stderr)
         except MigrationRecoveryError as error:

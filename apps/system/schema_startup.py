@@ -10,7 +10,7 @@ from django.apps import apps
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import OperationalError, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 
@@ -18,6 +18,11 @@ from apps.system.models import SchemaVersion
 from apps.system.services.backup_service import BackupService
 
 logger = logging.getLogger(__name__)
+MYSQL_RETRYABLE = {1205, 1213, 2002, 2003, 2006, 2013}
+
+
+def _retryable_mysql(error):
+    return connection.vendor == 'mysql' and error.args and error.args[0] in MYSQL_RETRYABLE
 
 
 @contextmanager
@@ -64,7 +69,14 @@ def migration_lock():
             raise CommandError('等待数据库迁移锁超时')
         try:
             yield
-        finally:
+        except BaseException:
+            # Disconnecting releases the session lock without masking the first failure.
+            if connection.vendor == 'mysql':
+                connection.close()
+            else:
+                cursor.execute(release, [key])
+            raise
+        else:
             cursor.execute(release, [key])
 
 
@@ -89,9 +101,10 @@ def migration_state():
     if any(backward for _, backward in plan):
         raise CommandError('启动时不允许回退数据库迁移')
     tables = set(connection.introspection.table_names())
-    if plan and not loader.applied_migrations and tables - {'django_migrations'}:
+    internal = {'django_migrations', 'dtcall_migration_checkpoint'}
+    if plan and not loader.applied_migrations and tables - internal:
         raise CommandError('已有表但缺少 Django 迁移记录；请先核对并修复迁移历史')
-    return version, bool(plan), bool(tables - {'django_migrations'})
+    return version, bool(plan), bool(tables - internal)
 
 
 def backup_schema():
@@ -136,16 +149,18 @@ def repair_known_mysql_drift():
         call_command('repair_finance_expense_schema', record_migration=True)
 
 
-def prepare_schema(*, apply=True):
+def _prepare_schema_once(apply, backup_done):
     with migration_lock():
         version, pending, existing = migration_state()
         if pending:
             if not apply:
                 raise CommandError('有待执行的迁移；请运行 python manage.py prepare_database')
             if existing:
-                backup_schema()
+                if not backup_done:
+                    backup_schema()
+                    backup_done.append(True)
                 repair_known_mysql_drift()
-            command = 'migrate_idempotent' if existing and connection.vendor == 'mysql' else 'migrate'
+            command = 'migrate_idempotent' if connection.vendor == 'mysql' else 'migrate'
             call_command(command, interactive=False)
             version, remaining, _ = migration_state()
             if remaining:
@@ -161,3 +176,17 @@ def prepare_schema(*, apply=True):
                 initialize_system_seed_data(force=True)
             SchemaVersion.objects.update_or_create(pk=1, defaults={'version': version})
         return pending
+
+
+def prepare_schema(*, apply=True):
+    backup_done = []
+    for attempt in range(3):
+        try:
+            return _prepare_schema_once(apply, backup_done)
+        except OperationalError as error:
+            if not apply or not _retryable_mysql(error) or attempt == 2:
+                raise
+            connection.close()
+            logger.warning('MySQL migration temporarily unavailable (code=%s); rechecking after retry %s/2',
+                           error.args[0], attempt + 1)
+            time.sleep(2 ** attempt)

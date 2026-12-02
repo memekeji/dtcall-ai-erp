@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.core.management.base import CommandError
+from django.db import OperationalError
 from django.test import SimpleTestCase
 
 
@@ -8,6 +9,27 @@ from django.test import SimpleTestCase
 @patch('apps.system.database_setup._schema_gaps', return_value=((), {}))
 @patch('apps.system.schema_startup.repair_known_mysql_drift')
 class SchemaStartupTests(SimpleTestCase):
+    @patch('apps.system.schema_startup.time.sleep')
+    @patch('apps.system.schema_startup.connection')
+    @patch('apps.system.schema_startup.SchemaVersion')
+    @patch('apps.system.schema_startup.call_command')
+    @patch('apps.system.schema_startup.backup_schema')
+    @patch('apps.system.schema_startup.migration_state')
+    def test_temporary_mysql_error_reacquires_lock_and_rechecks_plan(
+        self, state, backup, migrate, version, connection, sleep, repair, gaps, lock,
+    ):
+        from apps.system.schema_startup import prepare_schema
+
+        connection.vendor = 'mysql'
+        state.side_effect = [('new', True, True), ('new', True, True), ('new', False, True)]
+        migrate.side_effect = [OperationalError(2013, 'lost connection'), None]
+        self.assertTrue(prepare_schema())
+        self.assertEqual(lock.call_count, 2)
+        backup.assert_called_once()
+        connection.close.assert_called_once()
+        self.assertEqual(migrate.call_count, 2)
+        version.objects.update_or_create.assert_called_once()
+
     @patch('apps.system.schema_startup.connection')
     @patch('apps.system.schema_startup.SchemaVersion')
     @patch('apps.system.schema_startup.call_command')

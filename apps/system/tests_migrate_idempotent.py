@@ -5,12 +5,42 @@ from unittest.mock import MagicMock, call, patch
 from django.db.backends.ddl_references import Columns, Statement, Table
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
 from django.db import models
+from django.db.migrations import Migration, RunPython
 from django.test import SimpleTestCase
 
 from apps.system.migration_recovery import MigrationRecoveryError, RecoverySchemaEditor, recovery_schema_editor
 
 
 class MigrationRecoveryTests(SimpleTestCase):
+    def test_data_migrations_use_checkpoint_without_changing_original_operation(self):
+        from apps.system.migration_checkpoint import CheckpointedMigrate
+
+        migrate = CheckpointedMigrate(self.connection)
+        migrate.verbosity = 0
+        migration = Migration('0001_arbitrary', 'future_app')
+        operation = RunPython(RunPython.noop, atomic=True)
+        migration.operations = [operation]
+        with patch.object(migrate, '_validate_receipts'), patch.object(migrate, 'run_checkpointed') as run:
+            migrate.migration_progress_callback('apply_start', migration)
+            migration.operations[0].database_forwards('future_app', self.editor, None, None)
+            run.assert_called_once()
+        self.assertTrue(operation.atomic)
+        self.assertFalse(migration.operations[0].atomic)
+
+    def test_unknown_checkpoint_stops_before_any_migration_operation(self):
+        from apps.system.migration_checkpoint import CheckpointedMigrate
+
+        migrate = CheckpointedMigrate(self.connection)
+        migrate.verbosity = 0
+        migration = Migration('0001_arbitrary', 'future_app')
+        operation = RunPython(RunPython.noop)
+        migration.operations = [operation]
+        for receipt, message in [((0, 'different', 1), 'definition changed'), ((0, 'different', 0), 'Cannot prove')]:
+            with patch.object(migrate, '_ensure_journal'), patch.object(migrate, '_query', return_value=receipt):
+                with self.assertRaisesMessage(MigrationRecoveryError, message):
+                    migrate.migration_progress_callback('apply_start', migration)
+            self.assertIs(migration.operations[0], operation)
+
     def setUp(self):
         self.connection = MagicMock(mysql_is_mariadb=False)
         self.editor = RecoverySchemaEditor(self.connection, atomic=False)
