@@ -145,7 +145,8 @@ def prepare_schema(*, apply=True):
             if existing:
                 backup_schema()
                 repair_known_mysql_drift()
-            call_command('migrate', interactive=False)
+            command = 'migrate_idempotent' if existing and connection.vendor == 'mysql' else 'migrate'
+            call_command(command, interactive=False)
             version, remaining, _ = migration_state()
             if remaining:
                 raise CommandError('数据库仍有未完成迁移')

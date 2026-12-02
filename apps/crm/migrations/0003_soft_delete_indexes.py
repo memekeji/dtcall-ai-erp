@@ -2,8 +2,6 @@
 
 from django.db import migrations, models
 
-from apps.system.migration_recovery import ResumeSoftDeleteIndex
-
 
 class Migration(migrations.Migration):
 
@@ -12,91 +10,91 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="automationrule",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="competitor",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="customerteammember",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="lead",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="opportunity",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="opportunitycompetitor",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="opportunityproduct",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="opportunitystage",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="quote",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="quoteline",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="salesactivity",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="salespipeline",
             name="deleted_at",
             field=models.DateTimeField(
                 blank=True, db_index=True, null=True, verbose_name="删除时间"
             ),
         ),
-        ResumeSoftDeleteIndex(
+        migrations.AlterField(
             model_name="salestask",
             name="deleted_at",
             field=models.DateTimeField(

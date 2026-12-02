@@ -1,372 +1,261 @@
-"""Migration recovery primitives for interrupted MySQL deployments.
-
-This module deliberately works at Django migration-operation level.  Catching
-``ALTER TABLE`` errors is unsafe: the same MySQL error code can describe a
-partially applied operation or an unrelated schema conflict.
-"""
-
-from __future__ import annotations
+"""Resume verifiable MySQL DDL while keeping Django's normal migration runner."""
 
 import logging
 import re
+from contextlib import contextmanager
 
-from django.db.migrations.executor import MigrationExecutor
-from django.db.migrations.operations.fields import AddField, AlterField, RemoveField
-from django.db.migrations.operations.models import (
-    AddConstraint,
-    AddIndex,
-    CreateModel,
-    RemoveConstraint,
-    RemoveIndex,
-    RenameField,
-)
-from django.db.migrations.operations.special import RunPython
-from django.db.transaction import atomic
+import sqlparse
+from sqlparse import tokens
+
+from django.db.backends.ddl_references import Columns, Statement
+from django.db.backends.mysql.schema import DatabaseSchemaEditor
+from django.db.migrations.loader import MigrationLoader
 
 
 logger = logging.getLogger(__name__)
 
 
-def _table_names(connection):
-    with connection.cursor() as cursor:
-        return set(connection.introspection.table_names(cursor))
-
-
-def _columns(connection, table_name):
-    with connection.cursor() as cursor:
-        description = connection.introspection.get_table_description(cursor, table_name)
-    converter = connection.introspection.identifier_converter
-    return {converter(column.name) for column in description}
-
-
-def _constraints(connection, table_name):
-    with connection.cursor() as cursor:
-        return connection.introspection.get_constraints(cursor, table_name)
-
-
 class MigrationRecoveryError(RuntimeError):
-    """The live schema is neither safely complete nor safely creatable."""
+    pass
 
 
-class ResumeSoftDeleteIndex(AlterField):
-    """Resume CRM 0003, where AlterField only adds a deleted_at index."""
-
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        connection = schema_editor.connection
-        model = to_state.apps.get_model(app_label, self.model_name)
-        if (connection.vendor == "mysql" and not schema_editor.collect_sql
-                and self.allow_migrate_model(connection.alias, model)):
-            table = model._meta.db_table
-            field = model._meta.get_field(self.name)
-            column = field.column
-            name = schema_editor._create_index_name(table, [column])
-            with connection.cursor() as cursor:
-                cursor.execute(f"SHOW INDEX FROM {schema_editor.quote_name(table)}")
-                parts = [row for row in cursor.fetchall() if row[2] == name]
-                if parts:
-                    cursor.execute(f"SHOW FULL COLUMNS FROM {schema_editor.quote_name(table)} WHERE Field = %s", [column])
-                    definition = cursor.fetchone()
-            if parts:
-                if len(parts) == 1:
-                    row = parts[0]
-                    visibility = row[13] if len(row) > 13 else None
-                    visible = visibility is None or visibility == ("NO" if connection.mysql_is_mariadb else "YES")
-                    if (row[1] == 1 and row[4:6] == (column, "A") and row[7] is None
-                            and row[10] == "BTREE" and visible and definition
-                            and definition[1].lower() == field.db_type(connection) and definition[3] == "YES"
-                            and definition[5] is None and definition[6] == ""):
-                        return
-                raise MigrationRecoveryError(f"已有索引结构与预期不符：{table}.{name}")
-        return super().database_forwards(app_label, schema_editor, from_state, to_state)
-
-
-def _mysql_column_type(value):
+def _column_type(value):
     value = value.lower().strip()
-    value = re.sub(r"^(bigint|int|integer|smallint)\(\d+\)", r"\1", value)
-    return {"integer": "int", "integer unsigned": "int unsigned", "bool": "tinyint(1)"}.get(value, value)
+    value = re.sub(r'^(bigint|int|integer|smallint)\(\d+\)', r'\1', value)
+    return {'integer': 'int', 'integer unsigned': 'int unsigned', 'bool': 'tinyint(1)'}.get(value, value)
 
 
-class ResumeAIOperationModel(CreateModel):
-    """Resume AI 0008, including foreign keys Django adds after CREATE TABLE."""
+def _check_tokens(expression):
+    # MySQL may wrap the whole expression or keyword groups in parentheses.
+    # Ignore outer wrappers only; inner grouping and literal values are significant.
+    items = [token.normalized if token.ttype in tokens.Keyword else token.value
+             for statement in sqlparse.parse(expression) for token in statement.flatten()
+             if not token.is_whitespace]
+    while items[:1] == ['('] and items[-1:] == [')']:
+        level = 0
+        for index, item in enumerate(items):
+            level += (item == '(') - (item == ')')
+            if level == 0:
+                break
+        if index != len(items) - 1:
+            break
+        items = items[1:-1]
+    return items
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        connection = schema_editor.connection
-        model = to_state.apps.get_model(app_label, self.name)
-        table = model._meta.db_table
-        if (connection.vendor != "mysql" or schema_editor.collect_sql
-                or not self.allow_migrate_model(connection.alias, model)
-                or table not in _table_names(connection)):
-            return super().database_forwards(app_label, schema_editor, from_state, to_state)
 
-        # These four historical models have only column-level keys and FKs.
-        # ponytail: extend this check if these historical table definitions gain named constraints.
-        fields = {field.column: field for field in model._meta.local_fields}
-        with connection.cursor() as cursor:
-            if connection.introspection.get_storage_engine(cursor, table) != "InnoDB":
-                raise MigrationRecoveryError(f"已有表的存储引擎不符合预期：{table}")
-            description = {column.name: column for column in connection.introspection.get_table_description(cursor, table)}
-            cursor.execute(f"SHOW FULL COLUMNS FROM {schema_editor.quote_name(table)}")
+class RecoverySchemaEditor(DatabaseSchemaEditor):
+    def _constraints(self, table):
+        with self.connection.cursor() as cursor:
+            return self.connection.introspection.get_constraints(cursor, table)
+
+    def _columns(self, table):
+        with self.connection.cursor() as cursor:
+            cursor.execute(f'SHOW FULL COLUMNS FROM {self.quote_name(table)}')
             columns = {row[0]: row for row in cursor.fetchall()}
-        if fields.keys() != columns.keys():
-            raise MigrationRecoveryError(f"已有表的列与预期不符：{table}")
-        constraints = _constraints(connection, table)
-        missing_fks = []
-        for column, field in fields.items():
-            row = columns[column]
-            expected = field.db_type(connection)
-            expected_auto = expected.lower().endswith(" auto_increment")
-            expected_type = _mysql_column_type(expected.lower().removesuffix(" auto_increment"))
-            actual_type = "json" if description[column].has_json_constraint else _mysql_column_type(row[1])
-            if (actual_type != expected_type or (row[3] == "YES") != field.null
-                    or (row[6] == "auto_increment") != expected_auto or row[5] is not None
-                    or row[6] not in {"", "auto_increment"}):
-                raise MigrationRecoveryError(f"已有列的定义与预期不符：{table}.{column}")
-            keys = [key for key in constraints.values() if list(key["columns"]) == [column]]
-            if field.primary_key and not any(key["primary_key"] for key in keys):
-                raise MigrationRecoveryError(f"已有表缺少主键：{table}.{column}")
-            if field.unique and not any(key["unique"] for key in keys):
-                raise MigrationRecoveryError(f"已有表缺少唯一键：{table}.{column}")
-            if field.is_relation and field.db_constraint:
-                expected_fk = (field.target_field.model._meta.db_table, field.target_field.column)
-                actual_fks = {key["foreign_key"] for key in keys if key["foreign_key"]}
-                if actual_fks - {expected_fk}:
-                    raise MigrationRecoveryError(f"已有外键引用与预期不符：{table}.{column}")
-                if not actual_fks:
-                    missing_fks.append(field)
-        for field in missing_fks:
-            schema_editor.execute(schema_editor._create_fk_sql(model, field, "_fk_%(to_table)s_%(to_column)s"))
+            if self.connection.mysql_is_mariadb:
+                for column in self.connection.introspection.get_table_description(cursor, table):
+                    if column.has_json_constraint:
+                        row = columns[column.name]
+                        columns[column.name] = (row[0], 'json', *row[2:])
+            return columns
 
-
-def _field_exists(connection, model, field):
-    if field.many_to_many:
-        return field.remote_field.through._meta.db_table in _table_names(connection)
-    return (
-        model._meta.db_table in _table_names(connection)
-        and connection.introspection.identifier_converter(field.column)
-        in _columns(connection, model._meta.db_table)
-    )
-
-
-def _constraint_is_database_noop(operation, model, schema_editor):
-    """Return true only where Django itself emits no MySQL DDL for a constraint."""
-    constraint = operation.constraint
-    return constraint.create_sql(model, schema_editor) is None
-
-
-def _spider_extra_fields_normalization_completed(connection):
-    """Detect the irreversible end state of spider migration 0012.
-
-    ``0012`` creates the row-based replacement, transfers JSON values, and
-    only then drops ``EnterpriseFiling.extra_fields``.  A missing legacy
-    column together with the replacement table therefore proves that rerunning
-    either the old add-column step or data conversion would be wrong.
-    """
-    tables = _table_names(connection)
-    filing_table = "spider_enterprisefiling"
-    replacement_table = "spider_enterprisefilingextrafield"
-    return (
-        filing_table in tables
-        and replacement_table in tables
-        and "extra_fields" not in _columns(connection, filing_table)
-    )
-
-
-def _model_columns_exist(connection, model, schema_editor):
-    if model._meta.db_table not in _table_names(connection):
-        return False
-    existing_columns = _columns(connection, model._meta.db_table)
-    converter = connection.introspection.identifier_converter
-    has_all_columns = all(
-        field.many_to_many
-        or converter(field.column) in existing_columns
-        for field in model._meta.local_fields
-    )
-    has_all_many_to_many_tables = all(
-        field.remote_field.through._meta.db_table in _table_names(connection)
-        for field in model._meta.local_many_to_many
-    )
-    has_all_indexes = all(
-        index.name in _constraints(connection, model._meta.db_table)
-        for index in model._meta.indexes
-    )
-    has_all_constraints = all(
-        (
-            constraint.name in _constraints(connection, model._meta.db_table)
-            or constraint.create_sql(model, schema_editor) is None
-        )
-        for constraint in model._meta.constraints
-    )
-    return (
-        has_all_columns
-        and has_all_many_to_many_tables
-        and has_all_indexes
-        and has_all_constraints
-    )
-
-
-def operation_is_already_satisfied(
-    operation,
-    migration,
-    app_label,
-    old_state,
-    to_state,
-    connection,
-    schema_editor,
-):
-    """Whether a schema operation is demonstrably already reflected in MySQL.
-
-    Only operations with an exact, inspectable end condition return ``True``.
-    Alterations and data operations deliberately return ``False`` so their
-    normal Django implementation remains responsible for success or failure.
-    """
-    migration_key = f"{migration.app_label}.{migration.name}"
-    if (
-        migration_key == "spider.0010_enterprise_website_resolution"
-        and isinstance(operation, AddField)
-        and operation.model_name == "enterprisefiling"
-        and operation.name == "extra_fields"
-    ):
-        return _spider_extra_fields_normalization_completed(connection)
-
-    if (
-        migration_key == "spider.0012_normalize_enterprise_filing_extra_fields"
-        and isinstance(operation, RunPython)
-    ):
-        return _spider_extra_fields_normalization_completed(connection)
-
-    # These operations have no safe generic inspection predicate. In
-    # particular, data migrations must never be marked complete from schema.
-    if isinstance(operation, (AlterField, ResumeAIOperationModel)) or not isinstance(
-        operation,
-        (
-            CreateModel,
-            AddField,
-            RemoveField,
-            AddIndex,
-            RemoveIndex,
-            AddConstraint,
-            RemoveConstraint,
-            RenameField,
-        ),
-    ):
-        return False
-
-    apps = to_state.apps
-
-    if isinstance(operation, CreateModel):
-        model = apps.get_model(app_label, operation.name)
-        return _model_columns_exist(connection, model, schema_editor)
-
-    if isinstance(operation, AddField):
-        model = apps.get_model(app_label, operation.model_name)
-        return _field_exists(connection, model, model._meta.get_field(operation.name))
-
-    if isinstance(operation, RemoveField):
-        model = old_state.apps.get_model(app_label, operation.model_name)
-        field = model._meta.get_field(operation.name)
-        return not _field_exists(connection, model, field)
-
-    if isinstance(operation, AddIndex):
-        model = apps.get_model(app_label, operation.model_name)
-        return operation.index.name in _constraints(connection, model._meta.db_table)
-
-    if isinstance(operation, RemoveIndex):
-        model = apps.get_model(app_label, operation.model_name)
-        return operation.name not in _constraints(connection, model._meta.db_table)
-
-    if isinstance(operation, AddConstraint):
-        model = apps.get_model(app_label, operation.model_name)
+    def _matches_column(self, field, row):
+        expected = field.db_type(self.connection).lower()
+        suffix = ' auto_increment'
         return (
-            operation.constraint.name in _constraints(connection, model._meta.db_table)
-            or _constraint_is_database_noop(operation, model, schema_editor)
+            _column_type(expected.removesuffix(suffix)) == _column_type(row[1])
+            and (row[3] == 'YES') == field.null
+            and row[6] == ('auto_increment' if expected.endswith(suffix) else '')
+            and (row[5] is None or (self.connection.mysql_is_mariadb and field.null and row[5] == 'NULL'))
+            and not field.has_db_default()
+            and (not getattr(field, 'db_collation', None) or row[2] == field.db_collation)
         )
 
-    if isinstance(operation, RemoveConstraint):
-        model = apps.get_model(app_label, operation.model_name)
-        return operation.name not in _constraints(connection, model._meta.db_table)
-
-    if isinstance(operation, RenameField):
-        old_model = old_state.apps.get_model(app_label, operation.model_name)
-        model = apps.get_model(app_label, operation.model_name)
-        table_name = old_model._meta.db_table
-        columns = _columns(connection, table_name)
-        converter = connection.introspection.identifier_converter
-        new_column = converter(model._meta.get_field(operation.new_name).column)
-        old_column = converter(old_model._meta.get_field(operation.old_name).column)
-        return new_column in columns and old_column not in columns
-
-    return False
-
-
-def apply_recovered_migration(migration, project_state, schema_editor):
-    """Apply one migration, skipping only inspected, already-complete DDL."""
-    for operation in migration.operations:
-        old_state = project_state.clone()
-        operation.state_forwards(migration.app_label, project_state)
-
-        already_satisfied = operation_is_already_satisfied(
-            operation,
-            migration,
-            migration.app_label,
-            old_state,
-            project_state,
-            schema_editor.connection,
-            schema_editor,
+    def _verify_column(self, table, field, row, keys, *, allow_wider=False):
+        latest = self.target_fields.get((table, field.column))
+        width = re.fullmatch(r'varchar\((\d+)\)', field.db_type(self.connection))
+        wider = re.fullmatch(r'varchar\((\d+)\)', row[1]) if width else None
+        compatible = self._matches_column(field, row) or (
+            allow_wider and wider and latest and int(wider[1]) > int(width[1])
+            and field.null == latest.null and field.db_collation == latest.db_collation
+            and self._matches_column(latest, row)
         )
-        if already_satisfied:
-            logger.warning(
-                "Migration recovery skipped verified operation %s in %s.%s",
-                operation.describe(),
-                migration.app_label,
-                migration.name,
-            )
-            continue
+        if not compatible:
+            raise MigrationRecoveryError(f'Column type, nullability or default differs: {table}.{field.column} ({row[1]})')
+        matching = [key for key in keys.values() if list(key['columns']) == [field.column]]
+        if field.primary_key and not any(key['primary_key'] for key in matching):
+            raise MigrationRecoveryError(f'Missing primary key: {table}.{field.column}')
+        if field.unique and not any(key['unique'] for key in matching):
+            raise MigrationRecoveryError(f'Missing unique key: {table}.{field.column}')
+        if field.is_relation and field.db_constraint:
+            expected = (field.target_field.model._meta.db_table, field.target_field.column)
+            if any(key['foreign_key'] not in (None, expected) for key in matching):
+                raise MigrationRecoveryError(f'Foreign key target differs: {table}.{field.column}')
 
-        if isinstance(operation, CreateModel) and not isinstance(operation, ResumeAIOperationModel) and (
-            project_state.apps.get_model(migration.app_label, operation.name)._meta.db_table
-            in _table_names(schema_editor.connection)
-        ):
-            raise MigrationRecoveryError(
-                "Migration recovery found a partially created table: "
-                f"{project_state.apps.get_model(migration.app_label, operation.name)._meta.db_table}. "
-                "No migration was recorded for this operation."
-            )
+    def create_model(self, model):
+        table = model._meta.db_table
+        if self.collect_sql or table not in self.connection.introspection.table_names():
+            return super().create_model(model)
+        with self.connection.cursor() as cursor:
+            if self.connection.introspection.get_storage_engine(cursor, table) != 'InnoDB':
+                raise MigrationRecoveryError(f'Unexpected storage engine: {table}')
+        columns, keys = self._columns(table), self._constraints(table)
+        fields = {field.column: field for field in model._meta.local_fields if field.column}
+        missing = fields.keys() - columns.keys()
+        if missing:
+            raise MigrationRecoveryError(f'Missing columns on existing table {table}: {", ".join(sorted(missing))}')
+        for name, row in columns.items():
+            field = fields.get(name) or self.target_fields.get((table, name))
+            if field is None:
+                raise MigrationRecoveryError(f'Unrecognized column on existing table: {table}.{name}')
+            self._verify_column(table, field, row, keys, allow_wider=True)
+        for constraint in model._meta.constraints:
+            sql = constraint.create_sql(model, self)
+            if sql is not None and not self._verified_statement(sql):
+                # CREATE TABLE would have created inline constraints atomically.
+                raise MigrationRecoveryError(f'Cannot verify existing table constraint: {table}.{constraint.name}')
+        self.table_sql(model)  # Collect Django's deferred FKs and unique_together statements.
+        self.deferred_sql.extend(self._model_indexes_sql(model))
+        for field in model._meta.local_many_to_many:
+            through = field.remote_field.through
+            if through._meta.auto_created:
+                self.create_model(through)
+        logger.info('Reusing verified migration table: %s', table)
 
-        atomic_operation = operation.atomic or (
-            migration.atomic and operation.atomic is not False
-        )
-        if not schema_editor.atomic_migration and atomic_operation:
-            with atomic(schema_editor.connection.alias):
-                operation.database_forwards(
-                    migration.app_label, schema_editor, old_state, project_state
-                )
-        else:
-            operation.database_forwards(
-                migration.app_label, schema_editor, old_state, project_state
-            )
-    return project_state
+    def add_field(self, model, field):
+        table = model._meta.db_table
+        if self.collect_sql or field.many_to_many or not field.column:
+            return super().add_field(model, field)
+        column = self._columns(table).get(field.column)
+        if column is None:
+            return super().add_field(model, field)
+        self._verify_column(table, field, column, self._constraints(table), allow_wider=True)
+        if field.is_relation and field.db_constraint:
+            self.deferred_sql.append(self._create_fk_sql(model, field, '_fk_%(to_table)s_%(to_column)s'))
+        self.deferred_sql.extend(self._field_indexes_sql(model, field))
+        logger.info('Reusing verified migration column: %s.%s', table, field.column)
+
+    def remove_field(self, model, field):
+        if (not self.collect_sql and not field.many_to_many and field.column
+                and field.column not in self._columns(model._meta.db_table)):
+            return
+        return super().remove_field(model, field)
+
+    def alter_field(self, model, old_field, new_field, strict=False):
+        if not self.collect_sql and old_field.column and new_field.column and old_field.column != new_field.column:
+            table = model._meta.db_table
+            columns = self._columns(table)
+            if new_field.column in columns:
+                if (old_field.column in columns or old_field.is_relation or new_field.is_relation
+                        or old_field.deconstruct()[1:] != new_field.deconstruct()[1:]):
+                    raise MigrationRecoveryError(f'Ambiguous column rename: {table}.{old_field.column} -> {new_field.column}')
+                self._verify_column(table, new_field, columns[new_field.column], self._constraints(table))
+                return
+        return super().alter_field(model, old_field, new_field, strict)
+
+    def remove_constraint(self, model, constraint):
+        if not self.collect_sql and constraint.name not in self._constraints(model._meta.db_table):
+            return
+        return super().remove_constraint(model, constraint)
+
+    def remove_index(self, model, index):
+        if not self.collect_sql and index.name not in self._constraints(model._meta.db_table):
+            return
+        return super().remove_index(model, index)
+
+    def execute(self, sql, params=()):
+        if not self.collect_sql and self._verified_statement(sql):
+            return
+        return super().execute(sql, params)
+
+    def _verified_statement(self, sql):
+        if not isinstance(sql, Statement):
+            return False
+        if sql.template == self.sql_create_fk:
+            return self._verified_foreign_key(sql.parts)
+        if sql.template in (self.sql_create_index, self.sql_create_unique):
+            return self._verified_index(sql.parts, unique=sql.template == self.sql_create_unique)
+        if sql.template == self.sql_create_check:
+            return self._verified_check(sql.parts)
+        return False
+
+    def _verified_check(self, parts):
+        table, name = parts['table'].table, str(parts['name']).strip('`')
+        enabled = "'YES'" if self.connection.mysql_is_mariadb else 't.ENFORCED'
+        with self.connection.cursor() as cursor:
+            cursor.execute(f'''SELECT c.CHECK_CLAUSE, {enabled}
+                               FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c
+                                 ON c.CONSTRAINT_SCHEMA=t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME=t.CONSTRAINT_NAME
+                               WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME=%s AND t.CONSTRAINT_TYPE='CHECK'
+                                 AND t.CONSTRAINT_NAME=%s''', [table, name])
+            rows = cursor.fetchall()
+        if not rows:
+            return False
+        if len(rows) == 1 and rows[0][1] == 'YES' and _check_tokens(rows[0][0]) == _check_tokens(parts['check']):
+            return True
+        raise MigrationRecoveryError(f'Check constraint definition differs: {table}.{name}')
+
+    def _verified_foreign_key(self, parts):
+        table, columns = parts['table'].table, parts['column'].columns
+        expected = (parts['to_table'].table, parts['to_column'].columns[0])
+        with self.connection.cursor() as cursor:
+            cursor.execute('''SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_SCHEMA = DATABASE(),
+                                    k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE
+                             FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+                               ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME
+                              AND r.TABLE_NAME=k.TABLE_NAME
+                             WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME=%s
+                             ORDER BY k.ORDINAL_POSITION''', [table])
+            rows = cursor.fetchall()
+        name = str(parts['name']).strip('`')
+        matched = False
+        for key, column, local, ref_table, ref_column, delete, update in rows:
+            if key.casefold() != name.casefold() and column not in columns:
+                continue
+            if (sum(row[0] == key for row in rows) != 1 or column not in columns or not local
+                    or (ref_table, ref_column) != expected
+                    or not {delete, update} <= {'RESTRICT', 'NO ACTION'}):
+                raise MigrationRecoveryError(f'Foreign key definition differs: {table}.{key}')
+            matched = True
+        return matched
+
+    def _verified_index(self, parts, *, unique):
+        columns = parts.get('columns')
+        if (not isinstance(columns, Columns) or parts.get('extra') or parts.get('condition')
+                or getattr(columns, 'opclasses', None)):
+            return False
+        table = parts['table'].table
+        name = str(parts['name']).strip('`')
+        with self.connection.cursor() as cursor:
+            cursor.execute(f'SHOW INDEX FROM {self.quote_name(table)}')
+            names = [col[0].lower() for col in cursor.description]
+            matching = [dict(zip(names, row)) for row in cursor.fetchall() if row[2].casefold() == name.casefold()]
+        if not matching:
+            return False
+        suffixes = columns.col_suffixes
+        expected = [(column, 'D' if i < len(suffixes) and suffixes[i] == 'DESC' else 'A')
+                    for i, column in enumerate(columns.columns)]
+        matching.sort(key=lambda row: row['seq_in_index'])
+        if ([(row['column_name'], row['collation']) for row in matching] == expected
+                and all(row['non_unique'] == int(not unique) and row['sub_part'] is None
+                        and row['index_type'] == 'BTREE' and row.get('visible', 'YES') == 'YES'
+                        and row.get('ignored', 'NO') == 'NO' for row in matching)):
+            return True
+        raise MigrationRecoveryError(f'Index definition differs: {table}.{name}')
 
 
-class IdempotentMigrationExecutor(MigrationExecutor):
-    """Django executor that resumes only operations verified as complete."""
-
-    def apply_migration(self, state, migration, fake=False, fake_initial=False):
-        migration_recorded = False
-        if self.progress_callback:
-            self.progress_callback("apply_start", migration, fake)
-
-        if not fake and fake_initial:
-            fake, state = self.detect_soft_applied(state, migration)
-
-        if not fake:
-            with self.connection.schema_editor(atomic=migration.atomic) as schema_editor:
-                state = apply_recovered_migration(migration, state, schema_editor)
-                if not schema_editor.deferred_sql:
-                    self.record_migration(migration)
-                    migration_recorded = True
-
-        if not migration_recorded:
-            self.record_migration(migration)
-        if self.progress_callback:
-            self.progress_callback("apply_success", migration, fake)
-        return state
+@contextmanager
+def recovery_schema_editor(connection):
+    target_fields = {
+        (model._meta.db_table, field.column): field
+        for model in MigrationLoader(connection).project_state().apps.get_models(include_auto_created=True)
+        for field in model._meta.local_fields if field.column
+    }
+    # The connection wrapper is thread-local. Restore it even on migration failure.
+    original = connection.SchemaEditorClass
+    editor = type('ConfiguredRecoverySchemaEditor', (RecoverySchemaEditor,), {'target_fields': target_fields})
+    connection.SchemaEditorClass = editor
+    try:
+        yield
+    finally:
+        connection.SchemaEditorClass = original

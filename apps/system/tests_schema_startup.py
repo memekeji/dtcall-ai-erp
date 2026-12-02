@@ -8,6 +8,20 @@ from django.test import SimpleTestCase
 @patch('apps.system.database_setup._schema_gaps', return_value=((), {}))
 @patch('apps.system.schema_startup.repair_known_mysql_drift')
 class SchemaStartupTests(SimpleTestCase):
+    @patch('apps.system.schema_startup.connection')
+    @patch('apps.system.schema_startup.SchemaVersion')
+    @patch('apps.system.schema_startup.call_command')
+    @patch('apps.system.schema_startup.backup_schema')
+    @patch('apps.system.schema_startup.migration_state')
+    def test_existing_mysql_uses_adaptive_migration(self, state, backup, migrate, version, connection, *_):
+        from apps.system.schema_startup import prepare_schema
+
+        connection.vendor = 'mysql'
+        state.side_effect = [('new', True, True), ('new', False, True)]
+        self.assertTrue(prepare_schema())
+        backup.assert_called_once()
+        migrate.assert_called_once_with('migrate_idempotent', interactive=False)
+
     @patch('apps.system.schema_startup.SchemaVersion')
     @patch('apps.system.schema_startup.call_command')
     @patch('apps.system.schema_startup.backup_schema')
