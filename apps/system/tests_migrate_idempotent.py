@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.db.backends.ddl_references import Columns, Statement, Table
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
 from django.db import connection, models
-from django.db.migrations import AddField, AlterField, CreateModel, Migration, RemoveField, RunPython
+from django.db.migrations import AddField, AlterField, CreateModel, Migration, RemoveField, RenameField, RunPython
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import SimpleTestCase, TransactionTestCase
 from django.utils import timezone
@@ -86,6 +86,25 @@ class MigrationRecoveryTests(SimpleTestCase):
         self.connection.cursor.assert_not_called()
         with self.assertRaisesMessage(MigrationRecoveryError, 'sample.summary'):
             self.editor._verify_column('sample', field, row[:1] + ('longtext',) + row[2:], {}, pending_add=True)
+
+    def test_future_rename_requires_equivalent_field_and_no_opaque_operation(self):
+        from django.db.migrations.state import ProjectState
+
+        state = ProjectState()
+        CreateModel('Sample', [('active', models.BooleanField(default=True))]).state_forwards('example', state)
+        model = state.apps.get_model('example', 'Sample')
+        original = model._meta.get_field('active')
+        rename = RenameField('sample', 'active', 'is_active')
+        rename.state_forwards('example', state)
+        final = state.apps.get_model('example', 'Sample')._meta.get_field('is_active')
+        self.editor.target_fields[model._meta.db_table, final.column] = final
+        self.editor.pending_operations = [('example', rename)]
+        self.assertIs(self.editor._renamed_later(model, original), final)
+        self.editor.pending_operations = [('example', RunPython(RunPython.noop)), ('example', rename)]
+        self.assertIsNone(self.editor._renamed_later(model, original))
+        self.editor.pending_operations = [('example', rename)]
+        final.null = True
+        self.assertIsNone(self.editor._renamed_later(model, original))
 
     def test_decimal_type_alias_allows_recovery_but_not_precision_change(self):
         field = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'))
@@ -206,6 +225,35 @@ class MigrationRecoveryTests(SimpleTestCase):
 
 @skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')
 class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
+    def test_crm_history_replay_preserves_renamed_fields_and_current_constraints(self):
+        from django.db.migrations.executor import MigrationExecutor
+
+        from apps.crm.models import AutomationRule, Competitor, QuoteLine
+        from apps.system.schema_startup import migration_state
+
+        rows = [Competitor.objects.create(name=f'History {value}', is_active=value) for value in (False, True)]
+        AutomationRule.objects.bulk_create([
+            AutomationRule(code='shared-rule', name='Rule', trigger_type='test', version=version)
+            for version in (1, 2)
+        ])
+        recorder = MigrationRecorder(connection)
+        affected = MigrationExecutor(connection).loader.graph.backwards_plan(('crm', '0001_initial'))
+        self.addCleanup(lambda: [recorder.migration_qs.get_or_create(app=app, name=name) for app, name in affected])
+        for app, name in affected:
+            recorder.record_unapplied(app, name)
+
+        call_command('migrate_idempotent', interactive=False, verbosity=0)
+
+        self.assertFalse(migration_state()[1])
+        self.assertEqual(list(Competitor.objects.filter(pk__in=[row.pk for row in rows]).order_by('pk')
+                              .values_list('is_active', flat=True)), [False, True])
+        self.assertEqual(list(AutomationRule.objects.filter(code='shared-rule').order_by('version')
+                              .values_list('version', flat=True)), [1, 2])
+        editor = RecoverySchemaEditor(connection)
+        self.assertNotIn('active', editor._columns(Competitor._meta.db_table))
+        constraint = next(obj for obj in QuoteLine._meta.constraints if obj.name == 'crm_quote_line_money_nonnegative')
+        self.assertTrue(editor._verified_statement(constraint.create_sql(QuoteLine, editor)))
+
     def test_interrupted_evidence_hash_backfill_resumes_without_deleting_evidence(self):
         from django.db.migrations.executor import MigrationExecutor
 

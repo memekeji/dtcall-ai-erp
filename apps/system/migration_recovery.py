@@ -9,14 +9,20 @@ from uuid import uuid4
 import sqlparse
 from sqlparse import tokens
 
+from django.db import models
 from django.db.backends.ddl_references import Columns, Statement
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
-from django.db.migrations import AddField, AlterField, RemoveField
+from django.db.migrations import (
+    AddConstraint, AddField, AddIndex, AlterField, CreateModel,
+    RemoveConstraint, RemoveField, RemoveIndex, RenameField,
+)
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.utils import field_references
 
 
 logger = logging.getLogger(__name__)
+PLAIN_DDL = (AddConstraint, AddField, AddIndex, AlterField, CreateModel,
+             RemoveConstraint, RemoveField, RemoveIndex, RenameField)
 
 
 class MigrationRecoveryError(RuntimeError):
@@ -89,6 +95,64 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
             ):
                 return False
         return False
+
+    def _field_change_later(self, model, field):
+        meta = model._meta
+        label = (meta.app_label, meta.model_name)
+        for app, operation in self.pending_operations:
+            kind = type(operation)
+            if kind is CreateModel:
+                owner = (app, operation.name_lower)
+                if owner == label or operation.options.get('db_table') == meta.db_table:
+                    return None
+                related = [candidate for _, candidate in operation.fields]
+            elif kind in (AddField, AlterField, RemoveField, RenameField):
+                owner = (app, operation.model_name_lower)
+                if owner == label and operation.references_field(meta.model_name, field.name, app):
+                    return operation
+                related = [operation.field] if operation.field is not None else []
+            elif kind in (AddConstraint, RemoveConstraint, AddIndex, RemoveIndex):
+                if (app, operation.model_name_lower) == label:
+                    obj = getattr(operation, 'constraint', None) or getattr(operation, 'index', None)
+                    if type(obj) not in (models.CheckConstraint, models.UniqueConstraint, models.Index):
+                        return None
+                    fields = {name.lstrip('-') for name in getattr(obj, 'fields', ())}
+                    expressions = (*getattr(obj, 'expressions', ()), getattr(obj, 'condition', None))
+                    for expression in expressions:
+                        if expression is not None:
+                            fields.update(reference[0] for reference in model._get_expr_references(expression))
+                    if field.name in fields:
+                        return None
+                continue
+            else:
+                return None
+            if any(candidate.generated or field_references(owner, candidate, label, field.name, field)
+                   for candidate in related):
+                return None
+        return None
+
+    def _renamed_later(self, model, field):
+        meta = model._meta
+        if ((meta.db_table, field.column) in self.target_fields or field.primary_key or field.unique
+                or field.db_index or field.db_column or field.is_relation or field.generated
+                or meta.indexes or meta.constraints or meta.unique_together or meta.order_with_respect_to):
+            return None
+        change = self._field_change_later(model, field)
+        if type(change) is RenameField and change.old_name == field.name:
+            renamed = self.target_fields.get((meta.db_table, change.new_name))
+            if renamed and field.deconstruct()[1:] == renamed.deconstruct()[1:]:
+                return renamed
+        return None
+
+    def _relaxed_unique_later(self, model, field):
+        change = self._field_change_later(model, field)
+        final = self.target_fields.get((model._meta.db_table, field.column))
+        if type(change) is not AlterField or final is None or change.field.deconstruct()[1:] != final.deconstruct()[1:]:
+            return False
+        _, old_type, old_args, old_options = field.deconstruct()
+        _, new_type, new_args, new_options = change.field.deconstruct()
+        return (old_options.pop('unique', False) and not change.field.unique
+                and (old_type, old_args, old_options) == (new_type, new_args, new_options))
 
     def _constraints(self, table):
         with self.connection.cursor() as cursor:
@@ -168,16 +232,28 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
         fields = {field.column: field for field in model._meta.local_fields if field.column}
         absent = fields.keys() - columns.keys()
         obsolete = {name for name in absent if self._removed_later(model, fields[name])}
+        renamed = set()
+        for name in absent - obsolete:
+            field = self._renamed_later(model, fields[name])
+            if field is not None and field.column in columns and field.column not in fields:
+                renamed.add(field.column)
+                obsolete.add(name)
+                logger.info('Keeping verified future rename on %s: %s -> %s', table, name, field.column)
         missing = absent - obsolete
         if missing:
             raise MigrationRecoveryError(f'Missing columns on existing table {table}: {", ".join(sorted(missing))}')
         if obsolete:
-            logger.info('Keeping removed historical columns absent on %s: %s', table, ', '.join(sorted(obsolete)))
+            logger.info('Keeping historical columns absent on %s: %s', table, ', '.join(sorted(obsolete)))
         for name, row in columns.items():
             field = fields.get(name) or self.target_fields.get((table, name))
             if field is None:
                 raise MigrationRecoveryError(f'Unrecognized column on existing table: {table}.{name}')
-            self._verify_column(table, field, row, keys, allow_wider=True, pending_add=name not in fields)
+            if (field.unique and not field.primary_key and not field.is_relation
+                    and not any(key['unique'] and list(key['columns']) == [name] for key in keys.values())
+                    and self._relaxed_unique_later(model, field)):
+                # Validate the unchanged column definition without demanding the superseded single-column key.
+                field = self.target_fields[table, name]
+            self._verify_column(table, field, row, keys, allow_wider=True, pending_add=name not in fields and name not in renamed)
         for constraint in model._meta.constraints:
             sql = constraint.create_sql(model, self)
             if sql is not None and not self._verified_statement(sql):
@@ -185,6 +261,9 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
                 raise MigrationRecoveryError(f'Cannot verify existing table constraint: {table}.{constraint.name}')
         self.table_sql(model)  # Collect Django's deferred FKs and unique_together statements.
         self.deferred_sql.extend(self._model_indexes_sql(model))
+        if not hasattr(self, 'reused_tables'):
+            self.reused_tables = set()
+        self.reused_tables.add(table)
         for field in model._meta.local_many_to_many:
             through = field.remote_field.through
             if through._meta.auto_created:
@@ -245,9 +324,65 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
                 return
         return super().alter_field(model, old_field, new_field, strict)
 
-    def remove_constraint(self, model, constraint):
-        if not self.collect_sql and constraint.name not in self._constraints(model._meta.db_table):
+    def _future_objects(self, model, name):
+        label = (model._meta.app_label, model._meta.model_name)
+        for app, operation in self.pending_operations:
+            if type(operation) not in PLAIN_DDL:
+                return
+            if (app, getattr(operation, 'model_name_lower', '')) == label:
+                obj = getattr(operation, 'constraint', None) or getattr(operation, 'index', None)
+                if getattr(obj or operation, 'name', None) == name:
+                    yield operation
+
+    def _matches_replacement_constraint(self, model, constraint, operation):
+        if type(operation) is not AddConstraint or operation.constraint == constraint:
+            return False
+        future = self.target_models.get(model._meta.db_table)
+        if future is None or operation.constraint not in future._meta.constraints:
+            return False
+        sql = operation.constraint.create_sql(future, self)
+        return sql is not None and self._verified_statement(sql)
+
+    def add_constraint(self, model, constraint):
+        if (not self.collect_sql and type(constraint) in (models.CheckConstraint, models.UniqueConstraint)
+                and model._meta.db_table in getattr(self, 'reused_tables', ())):
+            future = self._future_objects(model, constraint.name)
+            if type(next(future, None)) is RemoveConstraint:
+                if (constraint.name not in self._constraints(model._meta.db_table)
+                        and (type(constraint) is models.CheckConstraint or len(constraint.fields) > 1)):
+                    return
+                sql = constraint.create_sql(model, self)
+                try:
+                    if sql is not None and self._verified_statement(sql):
+                        return
+                except MigrationRecoveryError:
+                    if self._matches_replacement_constraint(model, constraint, next(future, None)):
+                        return
+                    raise
+        return super().add_constraint(model, constraint)
+
+    def add_index(self, model, index):
+        if (not self.collect_sql and type(index) is models.Index
+                and model._meta.db_table in getattr(self, 'reused_tables', ())
+                and type(next(self._future_objects(model, index.name), None)) is RemoveIndex
+                and index.name not in self._constraints(model._meta.db_table)):
             return
+        return super().add_index(model, index)
+
+    def remove_constraint(self, model, constraint):
+        if not self.collect_sql:
+            if constraint.name not in self._constraints(model._meta.db_table):
+                return
+            future = next(self._future_objects(model, constraint.name), None)
+            if type(future) is AddConstraint and future.constraint != constraint:
+                sql = constraint.create_sql(model, self)
+                try:
+                    if sql is not None:
+                        self._verified_statement(sql)
+                except MigrationRecoveryError:
+                    if self._matches_replacement_constraint(model, constraint, future):
+                        return
+                    raise
         return super().remove_constraint(model, constraint)
 
     def remove_index(self, model, index):
@@ -372,15 +507,17 @@ def recovery_schema_editor(connection):
     forward = [(migration.app_label, operation) for migration, _, operation in operations]
     future = {(migration.app_label, migration.name, index): position + 1
               for position, (migration, index, operation) in enumerate(operations)}
+    target_models = {model._meta.db_table: model for model in loader.project_state().apps.get_models(include_auto_created=True)}
     target_fields = {
         (model._meta.db_table, field.column): field
-        for model in loader.project_state().apps.get_models(include_auto_created=True)
+        for model in target_models.values()
         for field in model._meta.local_fields if field.column
     }
     # The connection wrapper is thread-local. Restore it even on migration failure.
     original = connection.SchemaEditorClass
     editor = type('ConfiguredRecoverySchemaEditor', (RecoverySchemaEditor,), {
-        'target_fields': target_fields, 'future_operations': future, 'forward_operations': forward,
+        'target_fields': target_fields, 'target_models': target_models,
+        'future_operations': future, 'forward_operations': forward,
     })
     connection.SchemaEditorClass = editor
     try:

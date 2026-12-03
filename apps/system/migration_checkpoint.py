@@ -10,7 +10,7 @@ from functools import partial
 
 from django.core.management.commands.migrate import Command as MigrateCommand
 from django.db import router, transaction
-from django.db.migrations import CreateModel, RunPython, RunSQL, SeparateDatabaseAndState
+from django.db.migrations import AddConstraint, AddIndex, CreateModel, RemoveConstraint, RunPython, RunSQL, SeparateDatabaseAndState
 
 from apps.system.migration_recovery import MigrationRecoveryError
 
@@ -68,9 +68,9 @@ class CheckpointedMigrate(MigrateCommand):
             future = getattr(self.connection.SchemaEditorClass, 'future_operations', {})
             for index, operation in enumerate(operations):
                 offset = future.get((migration.app_label, migration.name, index))
-                if type(operation) is CreateModel and offset is not None:
+                if type(operation) in (CreateModel, AddConstraint, AddIndex, RemoveConstraint) and offset is not None:
                     wrapped = copy(operation)
-                    wrapped.database_forwards = partial(self._create_with_future, operation, offset)
+                    wrapped.database_forwards = partial(self._run_with_future, operation, offset)
                     operations[index] = wrapped
                     continue
                 if not isinstance(operation, OPAQUE_OPERATIONS):
@@ -88,7 +88,7 @@ class CheckpointedMigrate(MigrateCommand):
         super().migration_progress_callback(action, migration, fake)
 
     @staticmethod
-    def _create_with_future(operation, offset, app_label, editor, from_state, to_state):
+    def _run_with_future(operation, offset, app_label, editor, from_state, to_state):
         editor.pending_operations = editor.forward_operations[offset:]
         try:
             operation.database_forwards(app_label, editor, from_state, to_state)
