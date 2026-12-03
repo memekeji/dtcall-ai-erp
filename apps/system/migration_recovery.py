@@ -24,9 +24,10 @@ class MigrationRecoveryError(RuntimeError):
 
 
 def _column_type(value):
-    value = value.lower().strip()
+    value = ' '.join(value.lower().split())
     value = re.sub(r'^(?:decimal|numeric)\(\s*(\d+)\s*,\s*(\d+)\s*\)', r'decimal(\1,\2)', value)
     value = re.sub(r'^(bigint|int|integer|smallint)\(\d+\)', r'\1', value)
+    value = re.sub(r'^double precision(?=$|[ (])', 'double', value)
     return {'integer': 'int', 'integer unsigned': 'int unsigned', 'bool': 'tinyint(1)'}.get(value, value)
 
 

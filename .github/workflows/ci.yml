@@ -123,8 +123,43 @@ jobs:
         python manage.py test apps.crm.tests.test_models -v 2
         python manage.py test apps.customer.tests_crm_leads apps.customer.tests_crm_opportunities apps.customer.tests_crm_automation -v 2
 
+  mysql-migration-tests:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_ENGINE: mysql
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 3306
+      DATABASE_NAME: dtcall_ci
+      DATABASE_USER: root
+      DATABASE_PASSWORD: ci-mysql-password
+      DJANGO_SECRET_KEY: ci-mysql-secret
+    services:
+      mysql:
+        image: mysql:8.0.42
+        env:
+          MYSQL_DATABASE: dtcall_ci
+          MYSQL_ROOT_PASSWORD: ci-mysql-password
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+    - uses: actions/checkout@v3
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        cache: pip
+    - name: Install dependencies
+      run: python -m pip install -r requirements.txt
+    - name: Verify migration recovery on MySQL
+      run: python manage.py test apps.system.tests_migrate_idempotent -v 2
+
   build-official-update:
-    needs: [test-and-audit, crm-postgresql-model-tests]
+    needs: [test-and-audit, crm-postgresql-model-tests, mysql-migration-tests]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     env:
@@ -212,7 +247,7 @@ jobs:
                     raise SystemExit(f'Release package checksum mismatch: {name}')
         PY
   deploy-with-ai-sidecar:
-    needs: [test-and-audit, crm-postgresql-model-tests]
+    needs: [test-and-audit, crm-postgresql-model-tests, mysql-migration-tests]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:

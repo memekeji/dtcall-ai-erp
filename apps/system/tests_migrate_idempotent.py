@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import MagicMock, call, patch
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db.backends.ddl_references import Columns, Statement, Table
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
@@ -96,6 +97,16 @@ class MigrationRecoveryTests(SimpleTestCase):
                                    ('decimal(15,2)', 'STORED GENERATED')]:
             with self.assertRaisesMessage(MigrationRecoveryError, 'sample.subtotal'):
                 self.editor._verify_column('sample', field, row[:1] + (column_type,) + row[2:6] + (extra,), {}, pending_add=True)
+
+    def test_double_precision_alias_does_not_accept_other_float_types(self):
+        field = models.FloatField()
+        field.set_attributes_from_name('score')
+        self.connection.data_types = {'FloatField': 'double precision'}
+        row = ('score', 'double', None, 'NO', '', None, '')
+        self.editor._verify_column('sample', field, row, {})
+        for different in ('float', 'double unsigned', 'double(8,2)'):
+            with self.subTest(different=different), self.assertRaises(MigrationRecoveryError):
+                self.editor._verify_column('sample', field, row[:1] + (different,) + row[2:], {})
 
     def test_finishing_interrupted_add_only_backfills_null_rows(self):
         self.connection.ops.quote_name.side_effect = lambda name: f'`{name}`'
@@ -195,6 +206,36 @@ class MigrationRecoveryTests(SimpleTestCase):
 
 @skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')
 class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
+    def test_database_round_trips_django_column_type_map(self):
+        fields = []
+        for name in connection.data_types:
+            field_class = getattr(models, name)
+            if name == 'OneToOneField':
+                field = field_class(get_user_model(), on_delete=models.CASCADE)
+            elif name.endswith('AutoField'):
+                field = field_class(primary_key=True)
+            elif name == 'DecimalField':
+                field = field_class(max_digits=15, decimal_places=2)
+            elif name in ('CharField', 'FileField', 'FilePathField', 'SlugField'):
+                field = field_class(max_length=48)
+            else:
+                field = field_class()
+            field.set_attributes_from_name('sample')
+            fields.append((name, field))
+
+        editor = RecoverySchemaEditor(connection)
+        with connection.cursor() as cursor:
+            for name, field in fields:
+                with self.subTest(field=name):
+                    definition = field.db_type(connection)
+                    key = ' PRIMARY KEY' if field.primary_key else ''
+                    cursor.execute(f'CREATE TABLE dtcall_type_probe (sample {definition} NOT NULL{key})')
+                    try:
+                        row = editor._columns('dtcall_type_probe')['sample']
+                        self.assertTrue(editor._matches_column(field, row), (definition, row[1:7]))
+                    finally:
+                        cursor.execute('DROP TABLE dtcall_type_probe')
+
     def test_clocked_schedule_survives_replay_of_historical_schema(self):
         from django_celery_beat.models import ClockedSchedule, PeriodicTask
 
