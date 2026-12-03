@@ -240,6 +240,23 @@ class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
                                      purchase_price=Decimal('783.45'))
         record = FixedAsset.objects.create(status='paused', accumulated_depreciation=Decimal('18.35'),
                                            remark='Keep finance evidence')
+        editor = RecoverySchemaEditor(connection)
+        table = FixedAsset._meta.db_table
+        target = Asset._meta.db_table
+        [fk] = [name for name, key in editor._constraints(table).items()
+                if key['columns'] == ['asset_id'] and key['foreign_key'] == (target, 'id')]
+        quoted_fk = editor.quote_name(fk)
+        drop_fk = f'ALTER TABLE {table} DROP FOREIGN KEY {quoted_fk}'
+        add_fk = f'ALTER TABLE {table} ADD CONSTRAINT {quoted_fk} FOREIGN KEY (asset_id) REFERENCES {target} (id)'
+        editor.execute(drop_fk)
+
+        def restore_test_schema():
+            if not any(key['foreign_key'] == (target, 'id') and key['columns'] == ['asset_id']
+                       for key in editor._constraints(table).values()):
+                FixedAsset.objects.filter(pk=record.pk).update(asset=None)
+                editor.execute(add_fk)
+
+        self.addCleanup(restore_test_schema)
         recorder = MigrationRecorder(connection)
         origin = ('finance', '0003_costallocation_financialperiodclose_financialreport_and_more')
         affected = MigrationExecutor(connection).loader.graph.backwards_plan(origin)
@@ -261,7 +278,22 @@ class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
         self.assertEqual(runner._query(f'SELECT completed FROM {TABLE} WHERE migration=%s',
                                        [ASSET_LINK_STEP[0]], fetch=True), (0,))
 
+        FixedAsset.objects.filter(pk=record.pk).update(asset_id=asset.pk + 1)
+        with self.assertRaisesMessage(CommandError, 'contains unlinked assets'):
+            call_command('migrate_idempotent', interactive=False, verbosity=0)
+        record.refresh_from_db()
+        self.assertEqual(record.asset_id, asset.pk + 1)
+        self.assertFalse(recorder.migration_qs.filter(app=origin[0], name=origin[1]).exists())
+
         FixedAsset.objects.filter(pk=record.pk).update(asset=asset)
+        editor.execute(add_fk + ' ON DELETE CASCADE')
+        try:
+            with self.assertRaisesMessage(CommandError, 'Foreign key definition differs'):
+                call_command('migrate_idempotent', interactive=False, verbosity=0)
+            self.assertFalse(recorder.migration_qs.filter(app=origin[0], name=origin[1]).exists())
+        finally:
+            editor.execute(drop_fk)
+
         call_command('migrate_idempotent', interactive=False, verbosity=0)
         self.assertFalse(migration_state()[1])
         self.assertIsNone(runner._query(f'SELECT completed FROM {TABLE} WHERE migration=%s',
@@ -269,8 +301,10 @@ class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
         record.refresh_from_db()
         self.assertEqual((record.asset_id, record.status, record.accumulated_depreciation, record.remark),
                          (asset.pk, 'paused', Decimal('18.35'), 'Keep finance evidence'))
-        columns = RecoverySchemaEditor(connection)._columns(FixedAsset._meta.db_table)
-        self.assertFalse(ASSET_LEGACY_COLUMNS & columns.keys())
+        self.assertFalse(ASSET_LEGACY_COLUMNS & editor._columns(table).keys())
+        self.assertTrue(editor._verified_statement(editor._create_fk_sql(
+            FixedAsset, FixedAsset._meta.get_field('asset'), '_fk_%(to_table)s_%(to_column)s',
+        )))
 
     def test_crm_history_replay_preserves_renamed_fields_and_current_constraints(self):
         from django.db.migrations.executor import MigrationExecutor

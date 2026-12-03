@@ -81,7 +81,7 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
     future_operations = {}
     asset_link_pending = False
 
-    def verified_asset_replacement(self, model, columns):
+    def verified_asset_replacement(self, model, columns, *, restore_fk=False):
         table = model._meta.db_table
         if table != 'finance_fixed_asset' or ASSET_LEGACY_COLUMNS <= columns.keys() or 'asset_id' not in columns:
             return False
@@ -93,8 +93,7 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
         keys = self._constraints(table)
         self._verify_column(table, field, columns['asset_id'], keys)
         fk = self._create_fk_sql(model, field, '_fk_%(to_table)s_%(to_column)s')
-        if not self._verified_statement(fk):
-            raise MigrationRecoveryError(f'Missing verified replacement foreign key: {table}.asset_id')
+        has_fk = self._verified_statement(fk)
         source, target, target_id = map(self.quote_name, (table, field.target_field.model._meta.db_table,
                                                         field.target_field.column))
         with self.connection.cursor() as cursor:
@@ -103,6 +102,16 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
             if cursor.fetchone() is not None:
                 raise MigrationRecoveryError(f'Cannot verify legacy asset conversion: {table} contains unlinked assets; '
                                              'compare the pre-migration backup before retrying')
+            if restore_fk and not has_fk:
+                cursor.execute('SELECT @@SESSION.foreign_key_checks')
+                if cursor.fetchone() != (1,):
+                    raise MigrationRecoveryError(f'Foreign key checks must be enabled to repair {table}.asset_id')
+        if restore_fk and not has_fk:
+            # AddField defers its FK until schema editor exit. Restore it before recording the data step.
+            self.execute(fk)
+            if not self._verified_statement(fk):
+                raise MigrationRecoveryError(f'Cannot verify replacement foreign key: {table}.asset_id')
+            logger.info('Restored verified replacement foreign key: %s.asset_id', table)
         return True
 
     def _removed_later(self, model, field):

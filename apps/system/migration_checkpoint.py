@@ -145,7 +145,7 @@ class CheckpointedMigrate(MigrateCommand):
         asset_linked = False
         if (*key, fingerprint) == ASSET_LINK_STEP:
             model = from_state.apps.get_model('finance', 'FixedAsset')
-            asset_linked = editor.verified_asset_replacement(model, editor._columns(model._meta.db_table))
+            asset_linked = editor.verified_asset_replacement(model, editor._columns(model._meta.db_table), restore_fk=True)
         if receipt == (fingerprint, 1):
             logger.info('Reusing completed data migration: %s', location)
             return
