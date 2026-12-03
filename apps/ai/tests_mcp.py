@@ -512,6 +512,43 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertIn('无效工具调用', result['message'])
         call.assert_not_called()
 
+    def test_unavailable_native_batch_candidate_returns_tool_error_and_recovers(self):
+        from apps.ai.services.mcp_assistant import mcp_assistant
+
+        user = login_user()
+        client = MagicMock()
+        client.tool_completion.side_effect = [
+            {'tool_calls': [{'id': 'unsupported', 'type': 'function', 'function': {
+                'name': 'native_operation', 'arguments': {
+                    'operation_name': 'disk.file.permanent_delete', 'arguments': {},
+                },
+            }}]},
+            {'tool_calls': [{'id': 'preview', 'type': 'function', 'function': {
+                'name': 'business_batch_prepare', 'arguments': {
+                    'resource': 'disk', 'operation': 'delete', 'filters': {},
+                },
+            }}]},
+        ]
+        preview = {'success': True, 'requires_confirmation': True,
+                   'action_plan': {'resource': 'batch'}, 'message': 'Preview ready'}
+        with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config',
+                   return_value={'model_name': 'test-model'}), \
+                patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=[]), \
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool', return_value=preview) as call:
+            result = mcp_assistant.process(user, '\u5220\u9664\u7f51\u76d8\u4e2d\u6240\u6709\u6587\u4ef6')
+
+        self.assertTrue(result.get('requires_confirmation'), result)
+        self.assertEqual(client.tool_completion.call_count, 2)
+        error = next(item for item in client.tool_completion.call_args_list[1].args[0]
+                     if item.get('tool_call_id') == 'unsupported')
+        self.assertEqual(error['role'], 'tool')
+        self.assertEqual(error['tool_call_id'], 'unsupported')
+        self.assertFalse(json.loads(error['content'])['success'])
+        call.assert_called_once_with(user, 'business_batch_prepare', {
+            'resource': 'disk', 'operation': 'delete', 'filters': {},
+        })
+
 
 class MCPDatabaseTests(TestCase):
     def setUp(self):

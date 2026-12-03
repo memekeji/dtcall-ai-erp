@@ -254,7 +254,13 @@ class MCPAssistant:
                         is_read = False
                         if function['name'] == 'native_operation':
                             from apps.ai.services.native_mcp import native_mcp_registry
-                            is_read = not native_mcp_registry.schema(user, arguments.get('operation_name'))['write']
+                            try:
+                                is_read = not native_mcp_registry.schema(user, arguments.get('operation_name'))['write']
+                            except (ValueError, PermissionError, KeyError, TypeError) as exc:
+                                calls.append({'name': function['name'], 'success': False})
+                                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps({
+                                    'success': False, 'message': str(exc)}, ensure_ascii=False)})
+                                continue
                         if not is_read:
                             calls.append({'name': function['name'], 'success': False})
                             messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps({
