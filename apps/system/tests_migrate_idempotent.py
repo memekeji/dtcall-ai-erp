@@ -41,7 +41,7 @@ class MigrationRecoveryTests(SimpleTestCase):
         operation = RunPython(RunPython.noop)
         migration.operations = [operation]
         for receipt, message in [((0, 'different', 1), 'definition changed'), ((0, 'different', 0), 'Cannot prove')]:
-            with patch.object(migrate, '_ensure_journal'), patch.object(migrate, '_query', return_value=receipt):
+            with patch.object(migrate, '_ensure_journal'), patch.object(migrate, '_query', return_value=[receipt]):
                 with self.assertRaisesMessage(MigrationRecoveryError, message):
                     migrate.migration_progress_callback('apply_start', migration)
             self.assertIs(migration.operations[0], operation)
@@ -206,6 +206,60 @@ class MigrationRecoveryTests(SimpleTestCase):
 
 @skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')
 class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
+    def test_interrupted_evidence_hash_backfill_resumes_without_deleting_evidence(self):
+        from django.db.migrations.executor import MigrationExecutor
+
+        from apps.spider.models import EnterpriseProfile, FieldEvidence, SourceDocument
+        from apps.system.migration_checkpoint import TABLE, CheckpointedMigrate, _fingerprint
+
+        profile = EnterpriseProfile.objects.create(name='Resume evidence')
+        document = SourceDocument.objects.create(source_key='test', source_url='https://example.com/test',
+                                                 content_hash='resume-document', observed_at=timezone.now())
+        rows = [FieldEvidence.objects.create(profile=profile, document=document, field_name='history',
+                                             field_value=value, observed_at=timezone.now())
+                for value in ('already hashed', '\u5f85\u6062\u590d\U0001f4dd ')]
+        FieldEvidence.objects.filter(pk=rows[1].pk).update(field_value_hash='')
+
+        name = '0003_remove_fieldevidence_spider_evidence_field_uniq_and_more'
+        recorder = MigrationRecorder(connection)
+        self.addCleanup(recorder.migration_qs.get_or_create, app='spider', name=name)
+        recorder.record_unapplied('spider', name)
+        with recovery_schema_editor(connection):
+            runner = CheckpointedMigrate(connection)
+            runner.verbosity = 0
+            executor = MigrationExecutor(connection, runner.migration_progress_callback)
+            migration = executor.loader.get_migration('spider', name)
+            state = executor.loader.project_state([('spider', name)], at_end=False)
+            runner._ensure_journal()
+            self.addCleanup(runner._query, f'DELETE FROM {TABLE} WHERE migration=%s', [str(migration)])
+            for step, completed in ((0, 1), (1, 1), (2, 0)):
+                runner._query(f'INSERT INTO {TABLE} (migration, step, fingerprint, completed) VALUES (%s,%s,%s,%s)',
+                              [str(migration), step, _fingerprint(migration), completed])
+
+            def interrupt_on_receipt(execute, sql, params, many, context):
+                result = execute(sql, params, many, context)
+                if sql.startswith(f'UPDATE {TABLE}'):
+                    raise RuntimeError('interrupted before commit')
+                return result
+
+            with connection.execute_wrapper(interrupt_on_receipt), self.assertRaisesMessage(RuntimeError, 'interrupted before commit'):
+                executor.apply_migration(state, migration)
+            self.assertEqual(FieldEvidence.objects.get(pk=rows[1].pk).field_value_hash, '')
+            self.assertEqual(runner._query(f'SELECT completed FROM {TABLE} WHERE migration=%s AND step=2',
+                                           [str(migration)], fetch=True), (0,))
+
+            executor = MigrationExecutor(connection, runner.migration_progress_callback)
+            migration = executor.loader.get_migration('spider', name)
+            state = executor.loader.project_state([('spider', name)], at_end=False)
+            executor.apply_migration(state, migration)
+            self.assertIsNone(runner._query(f'SELECT step FROM {TABLE} WHERE migration=%s', [str(migration)], fetch=True))
+
+        for row in rows:
+            restored = FieldEvidence.objects.get(pk=row.pk)
+            self.assertEqual(restored.field_value, row.field_value)
+            self.assertEqual(restored.field_value_hash, row.field_value_hash)
+        self.assertTrue(recorder.migration_qs.filter(app='spider', name=name).exists())
+
     def test_database_round_trips_django_column_type_map(self):
         fields = []
         for name in connection.data_types:

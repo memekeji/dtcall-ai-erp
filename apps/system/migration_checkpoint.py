@@ -9,7 +9,7 @@ from copy import copy
 from functools import partial
 
 from django.core.management.commands.migrate import Command as MigrateCommand
-from django.db import transaction
+from django.db import router, transaction
 from django.db.migrations import CreateModel, RunPython, RunSQL, SeparateDatabaseAndState
 
 from apps.system.migration_recovery import MigrationRecoveryError
@@ -19,6 +19,23 @@ logger = logging.getLogger(__name__)
 TABLE = 'dtcall_migration_checkpoint'
 NESTED_TRANSACTION = re.compile(r'^(?:SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) [`\w]+$', re.I)
 OPAQUE_OPERATIONS = (RunPython, RunSQL, SeparateDatabaseAndState)
+
+
+def _backfill_evidence_hash(editor, state):
+    evidence = state.apps.get_model('spider', 'FieldEvidence')
+    table = editor.quote_name(evidence._meta.db_table)
+    # Match Python sha256(str(value).encode('utf-8')), including Unicode and trailing spaces.
+    digest = "SHA2(CONVERT(COALESCE(field_value, '') USING utf8mb4), 256)"
+    with editor.connection.cursor() as cursor:
+        cursor.execute(f'UPDATE {table} SET field_value_hash={digest} '
+                       f'WHERE NOT (BINARY field_value_hash <=> {digest})')
+
+
+# Only the exact, audited historical forward operation can resume an old receipt.
+REPLAYABLE_DATA = {
+    ('spider.0003_remove_fieldevidence_spider_evidence_field_uniq_and_more', 2,
+     'bc12cada826815cb86d9b386501cfba3ed68067a97b3aaaf8c88e2f95df46ef5'): _backfill_evidence_hash,
+}
 
 
 def _fingerprint(migration):
@@ -81,6 +98,8 @@ class CheckpointedMigrate(MigrateCommand):
     def _query(self, sql, parameters=(), *, fetch=False):
         with self.connection.cursor() as cursor:
             cursor.execute(sql, parameters)
+            if fetch == 'all':
+                return cursor.fetchall()
             if fetch:
                 return cursor.fetchone()
 
@@ -98,14 +117,17 @@ class CheckpointedMigrate(MigrateCommand):
 
     def _validate_receipts(self, migration):
         self._ensure_journal()
-        receipt = self._query(f'''SELECT step, fingerprint, completed FROM {TABLE}
-            WHERE migration=%s ORDER BY completed, step LIMIT 1''', [str(migration)], fetch=True)
-        if receipt is not None:
-            step, fingerprint, completed = receipt
-            if not completed:
+        receipts = self._query(f'''SELECT step, fingerprint, completed FROM {TABLE}
+            WHERE migration=%s ORDER BY step''', [str(migration)], fetch='all')
+        if not receipts:
+            return
+        expected = _fingerprint(migration)
+        for step, fingerprint, completed in receipts:
+            operation = migration.operations[step] if step < len(migration.operations) else None
+            if not completed and not (type(operation) is RunPython and fingerprint == expected
+                                      and (str(migration), step, fingerprint) in REPLAYABLE_DATA):
                 raise MigrationRecoveryError(f'Cannot prove the result of {migration}, operation {step + 1}; inspect the pre-migration backup')
-            if (fingerprint != _fingerprint(migration) or step >= len(migration.operations)
-                    or not isinstance(migration.operations[step], OPAQUE_OPERATIONS)):
+            if fingerprint != expected or not isinstance(operation, OPAQUE_OPERATIONS):
                 raise MigrationRecoveryError(f'Migration definition changed before recovery: {migration}, operation {step + 1}')
 
     def run_checkpointed(self, migration, index, operation, app_label, editor, from_state, to_state):
@@ -118,16 +140,17 @@ class CheckpointedMigrate(MigrateCommand):
         self._ensure_journal()
         receipt = self._query(f'SELECT fingerprint, completed FROM {TABLE} WHERE migration=%s AND step=%s',
                               key, fetch=True)
-        if receipt is not None:
-            if receipt != (fingerprint, 1):
-                raise MigrationRecoveryError(f'Cannot prove the result of {location}; inspect the pre-migration backup')
+        replay = REPLAYABLE_DATA.get((*key, fingerprint)) if type(operation) is RunPython else None
+        if receipt == (fingerprint, 1):
             logger.info('Reusing completed data migration: %s', location)
             return
+        if receipt is not None and (not replay or receipt != (fingerprint, 0)):
+            raise MigrationRecoveryError(f'Cannot prove the result of {location}; inspect the pre-migration backup')
 
         # Explicit atomic=True is the contract for same-database DML only.
         # Opaque operations retain Django's original transaction behavior, but
         # an interrupted outcome cannot be assumed to be safe to replay.
-        transactional = type(operation) is RunPython and operation.atomic is True
+        transactional = type(operation) is RunPython and (operation.atomic is True or replay is not None)
         if transactional:
             unsafe_engine = self._query("""SELECT TABLE_NAME FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND ENGINE<>'InnoDB' LIMIT 1""", fetch=True)
@@ -137,13 +160,21 @@ class CheckpointedMigrate(MigrateCommand):
             self._query(f'INSERT INTO {TABLE} (migration, step, fingerprint, completed) VALUES (%s,%s,%s,0)',
                         [*key, fingerprint])
 
-        needs_atomic = operation.atomic or (migration.atomic and operation.atomic is not False)
+        needs_atomic = transactional or operation.atomic or (migration.atomic and operation.atomic is not False)
         with transaction.atomic(connection.alias) if needs_atomic else nullcontext():
             guard = connection.execute_wrapper(_data_sql_only) if transactional else nullcontext()
             with guard:
-                operation.database_forwards(app_label, editor, from_state, to_state)
-            if transactional:
+                if replay:
+                    if router.allow_migrate(connection.alias, app_label, **operation.hints):
+                        replay(editor, from_state)
+                else:
+                    operation.database_forwards(app_label, editor, from_state, to_state)
+            if receipt is not None:
+                self._query(f'UPDATE {TABLE} SET completed=1 WHERE migration=%s AND step=%s', key)
+            elif transactional:
                 self._query(f'INSERT INTO {TABLE} (migration, step, fingerprint, completed) VALUES (%s,%s,%s,1)',
                             [*key, fingerprint])
         if not transactional:
             self._query(f'UPDATE {TABLE} SET completed=1 WHERE migration=%s AND step=%s', key)
+        if receipt is not None:
+            logger.info('Resumed interrupted data migration: %s', location)
