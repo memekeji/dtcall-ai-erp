@@ -80,7 +80,7 @@ class PayslipListView(LoginRequiredMixin, View):
         if own:
             periods = periods.filter(payslips__employee=request.user,
                                      payslips__status__in=(Payslip.STATUS_CONFIRMED, Payslip.STATUS_PAID))
-        return render(request, 'payroll/payslip_list.html', {
+        return render(request, 'payroll/own_payslips.html' if own else 'payroll/payslip_list.html', {
             'payslips': page.object_list, 'page': page, 'own': own,
             'periods': periods, 'current_period_id': period_id or '',
         })

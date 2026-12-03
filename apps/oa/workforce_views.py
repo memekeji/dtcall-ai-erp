@@ -234,20 +234,26 @@ def workforce(request, section):
         return redirect(url)
 
     user = request.user
+    status = request.GET.get('status', '')
     context = {'title': title, 'section': section, 'group': group, 'now': timezone.now(),
-               'tabs': [(name, section_url(key)) for key, (name, perm) in SECTIONS.items() if user.has_perm(f'user.{perm}')]}
+               'management': '/' in section, 'page_url': section_url(section), 'status_filter': status}
     if group == 'attendance':
         manage = section.endswith('/manage')
         rows = attendance_rows(user, manage)
         if manage:
+            context['status_choices'] = [('pending', '待日结'), ('settled', '已日结'), ('rest', '休息日')]
+            if status == 'pending':
+                rows = rows.filter(locked_at__isnull=True, rest=False, ends_at__lte=context['now'])
+            elif status == 'settled':
+                rows = rows.filter(locked_at__isnull=False)
+            elif status == 'rest':
+                rows = rows.filter(rest=True)
             context['shift_form'] = ShiftForm(user)
             if user.has_perm('user.configure_attendance'):
                 selected = request.GET.get('rule')
                 instance = AttendanceRule.objects.filter(pk=selected).first() if valid_id(selected) else None
                 context.update(rule_form=RuleForm(instance=instance), rule_instance=instance,
                                rules=AttendanceRule.objects.order_by('name'))
-        else:
-            context['correction_form'] = CorrectionForm()
     elif group == 'visits':
         rows = visit_rows(user, section.endswith('/manage'))
         customer = request.GET.get('customer')
@@ -256,8 +262,17 @@ def workforce(request, section):
             context['visit_form'].initial['customer'] = customer
         if section == 'visits':
             context['own_files'] = DiskFile.objects.filter(owner=user, delete_time__isnull=True)[:50]
+        else:
+            context['status_choices'] = [('pending', '待审核'), ('reviewed', '已审核')]
+            if status == 'pending':
+                rows = rows.filter(finished_at__isnull=False, reviewed_at__isnull=True, cancelled_at__isnull=True)
+            elif status == 'reviewed':
+                rows = rows.filter(reviewed_at__isnull=False)
     else:
         rows = visitor_rows(user, section)
+        context['status_choices'] = VisitorAppointment.Status.choices
+        if status in VisitorAppointment.Status.values:
+            rows = rows.filter(status=status)
         if section in ('visitors', 'visitors/desk'):
             context['visitor_form'] = VisitorForm(user)
         if section == 'visitors/manage':
@@ -285,6 +300,10 @@ def workforce(request, section):
     if section == 'attendance':
         for row in page.object_list:
             row.punch_window = row.starts_at - timedelta(hours=2) <= context['now'] <= row.ends_at + timedelta(hours=2)
+            kinds = {punch.kind for punch in row.punches.all()}
+            row.can_punch_in = 'in' not in kinds
+            row.can_punch_out = 'out' not in kinds
+            row.correction_form = CorrectionForm(auto_id=f'id_correction_{row.pk}_%s')
     if section == 'visits':
         for row in page.object_list:
             row.checkin_window = row.starts_at - timedelta(hours=1) <= context['now'] <= row.ends_at + timedelta(hours=2)

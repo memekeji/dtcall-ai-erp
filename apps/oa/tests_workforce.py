@@ -2,13 +2,17 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+                                      'LOCATION': 'workforce-test-isolated'}})
 class WorkforceTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.employee = get_user_model().objects.create_user(username='worker', did=1, status=1)
         self.manager = get_user_model().objects.create_user(username='manager', did=1, status=1, is_superuser=True)
 
@@ -124,11 +128,39 @@ class WorkforceTests(TestCase):
         Payslip.objects.create(period=period, employee=self.employee, status='confirmed')
         Payslip.objects.create(period=period, employee=self.manager, status='confirmed')
         self.client.force_login(self.employee)
-        self.assertEqual(self.client.get('/oa/attendance/').status_code, 200)
+        personal = self.client.get('/oa/attendance/')
+        self.assertContains(personal, '个人办公')
+        self.assertNotContains(personal, '/oa/attendance/manage/')
         self.assertEqual(self.client.post('/oa/attendance/manage/', {'action': 'settle', 'id': foreign.pk}).status_code, 404)
         self.assertEqual(self.client.get('/payroll/payslips/').status_code, 403)
         response = self.client.get('/payroll/mine/', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual([row['employee_id'] for row in response.json()['data']], [self.employee.pk])
+        self.assertTemplateUsed(self.client.get('/payroll/mine/'), 'payroll/own_payslips.html')
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    })
+    def test_management_menu_and_visitor_status_filter(self):
+        from apps.oa.models import VisitorAppointment
+        from apps.user.models import Menu
+
+        management = ('/oa/attendance/manage/', '/oa/visits/manage/', '/oa/visitors/desk/', '/oa/visitors/manage/')
+        personal = ('/oa/attendance/', '/oa/visits/', '/oa/visitors/', '/payroll/mine/')
+        self.assertEqual(dict(Menu.objects.filter(src__in=management + personal).values_list('src', 'pid_id')),
+                         {**dict.fromkeys(management, 1107), **dict.fromkeys(personal, 1162)})
+        self.client.force_login(self.employee)
+        for url in management:
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        now = timezone.now()
+        for status in ('confirmed', 'arrived'):
+            VisitorAppointment.objects.create(host=self.manager, created_by=self.manager,
+                                              visitor_name=status, purpose='test', status=status,
+                                              starts_at=now, ends_at=now + timedelta(hours=1))
+        self.client.force_login(self.manager)
+        filtered = self.client.get('/oa/visitors/manage/', {'status': 'arrived'})
+        self.assertContains(filtered, '人事管理')
+        self.assertEqual([row.visitor_name for row in filtered.context['rows']], ['arrived'])
 
     def test_visitor_reminder_is_sent_once(self):
         from django.core.management import call_command

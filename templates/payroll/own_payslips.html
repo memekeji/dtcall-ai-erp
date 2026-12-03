@@ -1,0 +1,53 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>我的工资单</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/workforce.css' %}">
+</head>
+<body>
+<main class="workforce">
+    <header class="workforce-header"><h1>我的工资单</h1><span class="workforce-area">个人办公</span></header>
+    <section class="workforce-records" aria-labelledby="payslip-history">
+        <div class="workforce-toolbar">
+            <div><h2 id="payslip-history">发放记录</h2><span class="workforce-count">{{ page.paginator.count }} 条</span></div>
+            <form method="get" class="compact">
+                {% if is_embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+                <label for="own-period">工资期间</label>
+                <select id="own-period" name="period"><option value="">全部期间</option>{% for period in periods %}<option value="{{ period.id }}" {% if current_period_id == period.id|stringformat:'s' %}selected{% endif %}>{{ period.name }}</option>{% endfor %}</select>
+                <button class="layui-btn layui-btn-primary"><i class="layui-icon layui-icon-search" aria-hidden="true"></i> 筛选</button>
+                {% if current_period_id %}<a class="layui-btn layui-btn-primary" href="{% url 'payroll:own_payslips' %}{% if is_embedded %}?embedded=1{% endif %}">清除筛选</a>{% endif %}
+            </form>
+        </div>
+        {% for payslip in payslips %}
+        <article class="entry">
+            <div class="entry-title"><h3>{{ payslip.period.name }}</h3><span class="workforce-status {% if payslip.status == 'paid' %}is-success{% else %}is-pending{% endif %}">{{ payslip.get_status_display }}</span></div>
+            <dl class="payslip-totals">
+                <div><dt>实发工资</dt><dd>¥{{ payslip.net_salary|floatformat:2 }}</dd></div>
+                <div><dt>应发工资</dt><dd>¥{{ payslip.gross_salary|floatformat:2 }}</dd></div>
+                <div><dt>基本工资</dt><dd>¥{{ payslip.base_salary|floatformat:2 }}</dd></div>
+            </dl>
+            <details><summary>工资明细</summary>
+                <dl class="payslip-detail">
+                    <div><dt>请假扣款（{{ payslip.leave_days }} 天）</dt><dd>¥{{ payslip.leave_deduction|floatformat:2 }}</dd></div>
+                    <div><dt>加班工资（{{ payslip.overtime_hours }} 小时）</dt><dd>¥{{ payslip.overtime_amount|floatformat:2 }}</dd></div>
+                    <div><dt>奖励</dt><dd>¥{{ payslip.reward_amount|floatformat:2 }}</dd></div>
+                    <div><dt>处罚扣款</dt><dd>¥{{ payslip.punishment_amount|floatformat:2 }}</dd></div>
+                    <div><dt>社保</dt><dd>¥{{ payslip.social_security|floatformat:2 }}</dd></div>
+                    <div><dt>公积金</dt><dd>¥{{ payslip.housing_fund|floatformat:2 }}</dd></div>
+                    <div><dt>个人所得税</dt><dd>¥{{ payslip.tax_amount|floatformat:2 }}</dd></div>
+                </dl>
+                {% if payslip.smart_summary %}<p>{{ payslip.smart_summary }}</p>{% endif %}
+                {% with summary=payslip.source_snapshot.attendance_totals %}{% if summary %}<p>应出勤 {{ summary.scheduled_days }} 天 · 出勤 {{ summary.worked }} 天 · 外勤 {{ summary.field_days }} 天 · 迟到 {{ summary.late }} · 早退 {{ summary.early }} · 缺勤 {{ summary.absent }} · 缺卡 {{ summary.incomplete }}</p>{% endif %}{% endwith %}
+            </details>
+        </article>
+        {% empty %}<div class="workforce-empty"><i class="layui-icon layui-icon-file" aria-hidden="true"></i><p>{% if current_period_id %}该期间暂无已确认的工资单{% else %}暂无已确认的工资单{% endif %}</p></div>{% endfor %}
+        {% if page.has_other_pages %}<nav class="workforce-pagination" aria-label="分页">{% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">上一页</a>{% endif %}<span>第 {{ page.number }} / {{ page.paginator.num_pages }} 页</span>{% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">下一页</a>{% endif %}</nav>{% endif %}
+    </section>
+</main>
+</body>
+</html>
