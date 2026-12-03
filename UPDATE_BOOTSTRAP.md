@@ -4,7 +4,23 @@
 
 宝塔部署**不需要**安装 Docker，也不应将 Gunicorn 改为 root。先用包含本执行器的新版本包完成一次离线升级，保留项目数据库和文件备份，然后在宝塔中只重启目标项目。包内 `scripts/baota_update.sh` 不会猜测或发送进程信号；运行该脚本时显式设置 `DTCALL_BAOTA_PROJECT_ROOT`、`DTCALL_BAOTA_PYTHON`，并用 `DTCALL_BAOTA_WEB_USER` 指定该项目的非 root 运行用户，使同步后的应用文件归该用户所有。
 
-在该项目的 Gunicorn 配置里设置专用 `pidfile`（例如 `/www/wwwroot/erp51mimu/run/gunicorn.pid`，先确保父目录可写）及 `preload_app = False`，确认宝塔开机启动已启用。应用入口必须是 `dtcall.wsgi:application`，Gunicorn 的工作目录必须是本项目根目录。重启该项目后，以宿主管理员身份注册执行器一次：
+在该项目的 Gunicorn 配置里设置专用 `pidfile`（例如 `/www/wwwroot/erp51mimu/run/gunicorn.pid`，先确保父目录可写）及 `preload_app = False`，确认宝塔开机启动已启用。应用入口必须是 `dtcall.wsgi:application`，Gunicorn 的工作目录必须是本项目根目录。
+
+从项目根目录启动且未指定其他配置时，Gunicorn 使用项目的 `gunicorn.conf.py`，在启动或重载 worker 之前执行数据库准备。如果宝塔通过 `-c` 使用面板专用配置，请在该配置内接入下面两个钩子，保留现有端口、用户和 PID 文件。已有同名钩子时，把调用合并到原函数中，不要覆盖原逻辑：
+
+```python
+from dtcall.gunicorn_hooks import prepare_database
+
+def on_starting(server):
+    prepare_database(server)
+
+def on_reload(server):
+    prepare_database(server)
+```
+
+暂时不能修改面板配置时，可在目标项目停止后，以项目运行用户和项目虚拟环境执行 `python manage.py prepare_database`，成功后再启动。Worker 只校验数据库结构版本，不运行迁移也不等待迁移锁。
+
+重启该项目后，以宿主管理员身份注册执行器一次：
 
 ```bash
 sudo bash /www/wwwroot/erp51mimu/scripts/install_baota_update_agent.sh \

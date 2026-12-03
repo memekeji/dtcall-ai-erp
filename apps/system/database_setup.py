@@ -288,14 +288,16 @@ def initialize_system_seed_data(force=False):
     return True
 
 
-def initialize_database_on_startup():
-    """Apply migrations once before Gunicorn/ASGI starts serving requests."""
+def initialize_database_on_startup(*, web_entrypoint=False):
+    """Prepare the schema, or only verify it when imported by Gunicorn."""
     if not has_explicit_database_config():
         return False
     from apps.system.schema_startup import prepare_schema
 
     enabled = os.environ.get('AUTO_MIGRATE_ON_STARTUP', 'True').strip().lower() in ('1', 'true', 'yes', 'on')
     enabled = enabled and os.environ.get('DTCALL_SKIP_STARTUP_MIGRATE', '').strip() != '1'
+    if web_entrypoint and os.environ.get('SERVER_SOFTWARE', '').lower().startswith('gunicorn/'):
+        enabled = False
     migrated = prepare_schema(apply=enabled)
     _clear_state_cache()
     return migrated

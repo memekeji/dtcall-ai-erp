@@ -17,7 +17,7 @@ application = get_wsgi_application()
 
 from apps.system.database_setup import initialize_database_on_startup
 
-initialize_database_on_startup()
+initialize_database_on_startup(web_entrypoint=True)
 start_project_risk_scheduler_subprocess(context='wsgi')
 
 from django.conf import settings

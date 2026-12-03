@@ -240,7 +240,7 @@ export AUTO_MIGRATE_ON_STARTUP=True
 python manage.py prepare_database
 ```
 
-未配置数据库时可从 `/setup/database/` 完成首次安装。已配置的数据库如果连接、备份或迁移失败，停止本次启动并检查日志。Docker Compose 会先等待迁移服务，宝塔 Gunicorn 和直接启动也会检查待应用的迁移。`AUTO_MIGRATE_ON_STARTUP=false` 时，存在待迁移项会阻止启动，需由管理员先运行 `python manage.py prepare_database`。
+未配置数据库时可从 `/setup/database/` 完成首次安装。已配置的数据库如果连接、备份或迁移失败，停止本次启动并检查日志。Docker 默认入口和 Gunicorn 主进程钩子在 worker 启动前准备数据库，worker 只校验结构版本。宝塔自定义 Gunicorn 配置请参照 [宝塔启动配置](UPDATE_BOOTSTRAP.md) 接入钩子。`AUTO_MIGRATE_ON_STARTUP=false` 时，请由管理员先运行 `python manage.py prepare_database`。
 
 结构版本保存在 `system_schemaversion`，由 Django 迁移标识计算。只有在待迁移项完成并通过结构检查后才更新。已有数据库先生成并校验备份：宝塔默认在项目的 `backups/pre_migration`，Compose 保存在 `schema_backups` 持久卷。MySQL/MariaDB 需安装匹配的 `mysqldump` 或 `mariadb-dump`，PostgreSQL 需 `pg_dump` 和 `pg_restore`。生产升级请安排维护窗口，先停旧版 Web 和任务写入进程，并在数据库副本演练；MySQL DDL 失败可能部分提交，程序不会自动清库、伪造未验证的迁移记录或覆盖数据库恢复。
 

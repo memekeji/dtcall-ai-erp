@@ -733,6 +733,17 @@ class DatabaseSetupConfigValidationTests(SimpleTestCase):
 
 
 class DatabaseSetupMigrationOutputTests(SimpleTestCase):
+    @patch('apps.system.schema_startup.prepare_schema', return_value=False)
+    def test_gunicorn_application_import_can_only_check_schema(self, prepare):
+        env = {'DATABASE_ENGINE': 'sqlite', 'AUTO_MIGRATE_ON_STARTUP': 'True',
+               'DTCALL_SKIP_STARTUP_MIGRATE': '', 'SERVER_SOFTWARE': 'gunicorn/21.2.0'}
+        with patch.dict(os.environ, env):
+            database_setup.initialize_database_on_startup(web_entrypoint=True)
+            prepare.assert_called_once_with(apply=False)
+            prepare.reset_mock()
+            database_setup.initialize_database_on_startup()
+            prepare.assert_called_once_with(apply=True)
+
     @patch('apps.system.schema_startup.prepare_schema', return_value=True)
     def test_configured_startup_runs_schema_preparation(self, prepare):
         with patch.dict(os.environ, {'DATABASE_ENGINE': 'sqlite', 'AUTO_MIGRATE_ON_STARTUP': 'True', 'DTCALL_SKIP_STARTUP_MIGRATE': ''}):

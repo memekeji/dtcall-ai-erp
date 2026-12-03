@@ -9,6 +9,19 @@ from django.test import SimpleTestCase
 @patch('apps.system.database_setup._schema_gaps', return_value=((), {}))
 @patch('apps.system.schema_startup.repair_known_mysql_drift')
 class SchemaStartupTests(SimpleTestCase):
+    @patch('apps.system.schema_startup.SchemaVersion')
+    @patch('apps.system.schema_startup.migration_state', return_value=('new', False, True))
+    def test_check_only_never_locks_or_seeds(self, state, version, repair, gaps, lock):
+        from apps.system.schema_startup import prepare_schema
+
+        version.objects.filter.return_value.exists.return_value = True
+        self.assertFalse(prepare_schema(apply=False))
+        lock.assert_not_called()
+        version.objects.update_or_create.assert_not_called()
+        version.objects.filter.return_value.exists.return_value = False
+        with self.assertRaisesMessage(CommandError, 'prepare_database'):
+            prepare_schema(apply=False)
+
     @patch('apps.system.schema_startup.time.sleep')
     @patch('apps.system.schema_startup.connection')
     @patch('apps.system.schema_startup.SchemaVersion')
@@ -105,7 +118,7 @@ class SchemaStartupTests(SimpleTestCase):
     def test_disabled_automation_still_blocks_outdated_schema(self, state, backup, migrate, version, *_):
         from apps.system.schema_startup import prepare_schema
 
-        with self.assertRaisesMessage(CommandError, '有待执行的迁移'):
+        with self.assertRaisesMessage(CommandError, 'prepare_database'):
             prepare_schema(apply=False)
         backup.assert_not_called()
         migrate.assert_not_called()

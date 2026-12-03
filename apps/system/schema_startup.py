@@ -149,12 +149,10 @@ def repair_known_mysql_drift():
         call_command('repair_finance_expense_schema', record_migration=True)
 
 
-def _prepare_schema_once(apply, backup_done):
+def _prepare_schema_once(backup_done):
     with migration_lock():
         version, pending, existing = migration_state()
         if pending:
-            if not apply:
-                raise CommandError('有待执行的迁移；请运行 python manage.py prepare_database')
             if existing:
                 if not backup_done:
                     backup_schema()
@@ -179,12 +177,17 @@ def _prepare_schema_once(apply, backup_done):
 
 
 def prepare_schema(*, apply=True):
+    if not apply:
+        version, pending, _ = migration_state()
+        if pending or not SchemaVersion.objects.filter(pk=1, version=version).exists():
+            raise CommandError('数据库尚未准备好；请先在 Web worker 外运行 python manage.py prepare_database')
+        return False
     backup_done = []
     for attempt in range(3):
         try:
-            return _prepare_schema_once(apply, backup_done)
+            return _prepare_schema_once(backup_done)
         except OperationalError as error:
-            if not apply or not _retryable_mysql(error) or attempt == 2:
+            if not _retryable_mysql(error) or attempt == 2:
                 raise
             connection.close()
             logger.warning('MySQL migration temporarily unavailable (code=%s); rechecking after retry %s/2',
