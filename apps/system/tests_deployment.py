@@ -27,7 +27,7 @@ from apps.system.models import DeploymentRecord
 UUID = 'e0381ee6-f0f7-4279-9322-38aa36fadb55'
 
 
-@override_settings(STORAGES={
+@override_settings(DTCALL_DEPLOYMENT_DOMAIN='erp.example.test', DTCALL_MACHINE_ID='test-machine', STORAGES={
     'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
 })
@@ -71,7 +71,7 @@ class DeploymentTests(TestCase):
                 with override_settings(DTCALL_LICENSE_URL='https://custom.example/deployments'):
                     self.assertIsNone(deployment._verify_signature(self.signed(), UUID))
 
-    def test_browser_can_register_without_exposing_the_deployment_secret(self):
+    def test_browser_cannot_write_authorization_state(self):
         from apps.user.models import Admin
 
         Admin.objects.create_superuser(username='relay-admin', password='test-only-password')
@@ -79,16 +79,9 @@ class DeploymentTests(TestCase):
         path = reverse('system:deployment_status')
         with override_settings(DTCALL_LICENSE_URL=deployment.OFFICIAL_LICENSE_BASE, TELEMETRY_DISABLED=True):
             data = self.client.get(path).json()
-            self.assertEqual(data['relay']['url'], deployment.OFFICIAL_LICENSE_BASE + '/sync')
-            proof = data['relay']['body']
-            self.assertEqual(set(proof), {'uuid', 'publicKey', 'instanceKeyHash', 'issuedAt', 'signature'})
-            self.assertEqual(proof['uuid'], '')
-            wrong = self.signed(public_key='wrong')
-            self.assertEqual(self.client.post(path, wrong, content_type='application/json').status_code, 400)
-            signed = self.signed(issued=proof['issuedAt'], public_key=proof['publicKey'])
-            self.assertEqual(self.client.post(path, signed, content_type='application/json').json()['status'], 'active')
-            self.assertEqual(deployment.get_state().uuid, UUID)
-            self.assertFalse(deployment.accept_license(self.signed(revision=2), UUID))
+            self.assertIsNone(data['relay'])
+            self.assertEqual(self.client.post(path, self.signed()['claims'], content_type='application/json').status_code, 405)
+            self.assertEqual(deployment.get_state().uuid, '')
 
     def test_renewal_cannot_be_rolled_back_and_expiration_beats_offline_cache(self):
         self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
@@ -100,14 +93,14 @@ class DeploymentTests(TestCase):
 
     @patch('apps.system.deployment.request_official')
     def test_initial_or_rejected_consent_registers_without_a_single_statistic(self, send):
-        send.return_value = {'uuid': UUID, 'license': self.signed()}
+        send.return_value = self.signed()['claims']
         self.assertIsNone(self.state.telemetry_choice)
         deployment.sync_once()
         self.state.refresh_from_db()
         send.assert_called_once()
-        self.assertEqual(send.call_args.args[0], 'register')
-        self.assertEqual(set(send.call_args.args[1]), {'instanceKey'})
-        self.assertNotEqual(send.call_args.args[1]['instanceKey'], self.state.instance_key)
+        self.assertEqual(send.call_args.args[0], 'direct')
+        self.assertEqual(set(send.call_args.args[1]), {'uuid', 'machineCode', 'domain'})
+        self.assertNotIn(settings.DTCALL_MACHINE_ID, send.call_args.args[1].values())
         self.assertEqual(self.state.uuid, UUID)
         deployment.set_telemetry(False)
         deployment.sync_once()
@@ -115,24 +108,27 @@ class DeploymentTests(TestCase):
 
     @override_settings(DTCALL_LICENSE_PUBLIC_KEY='')
     @patch('apps.system.deployment.request_official')
-    def test_missing_signing_configuration_is_diagnosed_without_contacting_site(self, send):
-        with self.assertLogs(deployment.__name__, level='WARNING') as logs:
-            deployment.refresh_license()
-        self.assertIn('DTCALL_LICENSE_PUBLIC_KEY', logs.output[0])
-        send.assert_not_called()
+    def test_no_public_key_required_and_cache_is_bound_to_machine_and_domain(self, send):
+        send.return_value = self.signed()['claims']
+        deployment.refresh_license()
+        self.assertEqual(deployment.license_status(), 'active')
+        self.assertEqual(deployment.license_status(now=self.now + deployment.TEN_DAYS), 'offline_expired')
+        with override_settings(DTCALL_MACHINE_ID='other-machine'):
+            self.assertEqual(deployment.license_status(), 'invalid_license')
+        with override_settings(DTCALL_DEPLOYMENT_DOMAIN='other.example.test'):
+            self.assertEqual(deployment.license_status(), 'invalid_license')
 
     @override_settings(TELEMETRY_DISABLED=True, DTCALL_LICENSE_URL='https://www.dtcall.cn/api/public/deployments/')
     @patch('apps.system.deployment.request_official')
     def test_official_verification_uses_proxy_safe_route_after_registration(self, send):
-        def sign(_path, proof):
+        def sign(_path, proof, **kwargs):
             existing = bool(proof['uuid'])
-            return self.signed(issued=proof['issuedAt'], public_key=proof['publicKey'],
-                               expires=self.now - 1 if existing else 0, revision=2 if existing else 1)
+            return self.signed(expires=self.now - 1 if existing else 0, revision=2 if existing else 1)['claims']
 
         send.side_effect = sign
         deployment.sync_once()
         deployment.refresh_license()
-        self.assertEqual([call.args[0] for call in send.call_args_list], ['sync', 'sync'])
+        self.assertEqual([call.args[0] for call in send.call_args_list], ['direct', 'direct'])
         self.assertEqual([call.args[1]['uuid'] for call in send.call_args_list], ['', UUID])
         self.assertTrue(all('legacyKey' not in call.args[1] for call in send.call_args_list))
         self.assertEqual(deployment.get_state().uuid, UUID)
@@ -181,7 +177,7 @@ class DeploymentTests(TestCase):
     @patch('apps.system.deployment.request_official')
     def test_forced_off_is_persisted_without_disabling_registration(self, send):
         self.assertEqual(deployment.set_telemetry(True).telemetry_choice, 'declined')
-        send.return_value = {'uuid': UUID, 'license': self.signed()}
+        send.return_value = self.signed()['claims']
         deployment.sync_once()
         self.state.refresh_from_db()
         self.assertEqual(self.state.uuid, UUID)
@@ -241,16 +237,15 @@ class DeploymentTests(TestCase):
         self.assertEqual(DataExportAudit.objects.count(), 1)
 
     @skipUnless(os.getenv('DTCALL_TEST_SITE_BINARY'), '官网 Go 可执行文件未配置')
-    def test_real_website_registration_statistics_expiry_and_device_renewal(self):
+    def test_real_website_registration_statistics_expiry_and_renewal_without_keys(self):
         binary = str(Path(os.environ['DTCALL_TEST_SITE_BINARY']).resolve())
-        seed = self.key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             host, port = sock.getsockname()
         site = f'http://{host}:{port}'
         password = secrets.token_urlsafe(24)
         env = dict(os.environ, DTCALL_SITE_ADDR=f'{host}:{port}', DTCALL_SITE_MYSQL_DSN='',
-                   DTCALL_LICENSE_PRIVATE_KEY=base64.b64encode(seed).decode())
+                   DTCALL_LICENSE_PRIVATE_KEY='')
         with tempfile.TemporaryDirectory() as directory:
             storage = Path(directory) / 'storage'
             storage.mkdir()
@@ -285,8 +280,7 @@ class DeploymentTests(TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             return {row['uuid']: row for row in response.json()['data']}
 
-        with override_settings(DTCALL_LICENSE_URL=public_base, DEBUG=True), \
-                patch.object(deployment, 'OFFICIAL_LICENSE_BASE', public_base):
+        with override_settings(DTCALL_LICENSE_URL=public_base, DEBUG=True, DTCALL_LICENSE_PUBLIC_KEY=''):
             from apps.user.models import Admin, Menu, SystemModule
             admin = Admin.objects.create_superuser(username='device-test', password='not-a-real-password')
             self.client.force_login(admin)
@@ -300,19 +294,13 @@ class DeploymentTests(TestCase):
             first = deployment.get_state()
             DeploymentRecord.objects.filter(pk=1).delete()
             with override_settings(TELEMETRY_DISABLED=True):
-                with patch('apps.system.deployment.request_official', side_effect=httpx.ConnectError('server offline')):
-                    deployment.sync_once()
-                    relay = self.client.get(status_url).json()['relay']
-                    self.assertEqual(relay['body']['uuid'], '')
-                    result = client.post(relay['url'], json=relay['body'], headers={'Origin': 'http://device.local'})
-                    self.assertEqual(result.status_code, 201, result.text)
-                    self.assertEqual(self.client.post(status_url, result.json()['data'], content_type='application/json').json()['status'], 'active')
+                deployment.sync_once()
             second_uuid = deployment.get_state().uuid
             self.assertTrue(second_uuid)
             self.assertNotEqual(second_uuid, uuid)
             self.assertEqual(set(listed()), {uuid, second_uuid})
             self.assertTrue(all(row['expiresAt'] is None and row['telemetry'] is None for row in listed().values()))
-            DeploymentRecord.objects.filter(pk=1).update(state=json.dumps(dict(first.data, uuid='', license=None, license_due=0)))
+            DeploymentRecord.objects.filter(pk=1).update(state=json.dumps(dict(first.data, uuid='', direct_license=None, license_due=0)))
             deployment.sync_once()
             self.assertEqual(deployment.get_state().uuid, uuid)
             self.assertEqual(set(listed()), {uuid, second_uuid})
@@ -335,15 +323,10 @@ class DeploymentTests(TestCase):
             self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 423)
             self.assertFalse(admin.menu_preferences.filter(menu=menu).exists())
             self.assertEqual(client.put(admin_endpoint, headers=auth, json={'uuid': uuid, 'expiresAt': ''}).status_code, 200)
-            relay = self.client.get(status_url).json()['relay']
-            verify_url = relay['url']
-            self.assertEqual(verify_url, f'{public_base}/sync')
-            cors = client.options(verify_url, headers={'Origin': 'http://device.local', 'Access-Control-Request-Method': 'POST'})
-            self.assertEqual(cors.headers.get('access-control-allow-origin'), '*')
-            device_response = client.post(verify_url, json=relay['body'], headers={'Origin': 'http://device.local'})
-            self.assertEqual(device_response.status_code, 200)
             with patch('apps.system.deployment.request_official', side_effect=httpx.ConnectError('server offline')):
-                refreshed = self.client.post(reverse('system:deployment_status'), device_response.json()['data'], content_type='application/json')
-            self.assertEqual(refreshed.json()['status'], 'active')
+                deployment.refresh_license()
+            self.assertEqual(self.client.get(status_url).json()['status'], 'expired')
+            deployment.refresh_license()
+            self.assertEqual(self.client.get(status_url).json()['status'], 'active')
             self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 200)
             self.assertTrue(admin.menu_preferences.get(menu=menu).is_pinned)

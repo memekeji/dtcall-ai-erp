@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -32,6 +33,7 @@ RETRY_DELAY = 5 * 60 * 1000
 VERIFY_INTERVAL = 60 * 60 * 1000
 CLOCK_SKEW = 5 * 60 * 1000
 OFFICIAL_LICENSE_BASE = 'https://www.dtcall.cn/api/public/deployments'
+DOMAIN = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
 _sync_lock = threading.Lock()
 _worker_pid = None
 
@@ -207,6 +209,21 @@ def license_status(state=None, now=None):
     if now + CLOCK_SKEW < state.highest_clock:
         return 'clock_rollback'
     effective_now = max(now, state.highest_clock)
+    if state.data.get('direct_denied'):
+        return 'revoked'
+    if state.data.get('direct_license'):
+        try:
+            cached = json.loads(_fernet().decrypt(state.data['direct_license'].encode()))
+            if cached['binding'] != direct_binding(state) or cached['claims']['uuid'] != state.uuid:
+                return 'invalid_license'
+            claims = cached['claims']
+            if claims['status'] != 'active':
+                return claims['status']
+            if claims['expiresAt'] and effective_now >= claims['expiresAt']:
+                return 'expired'
+            return 'offline_expired' if effective_now >= min(claims['issuedAt'], state.last_verified_at) + TEN_DAYS else 'active'
+        except (InvalidToken, KeyError, OSError, TypeError, ValueError):
+            return 'invalid_license'
     if state.license:
         claims = _verify_signature(state.license, state.uuid)
         if claims is None or ('publicKey' in claims and not _matches_binding(state, claims)):
@@ -219,6 +236,60 @@ def license_status(state=None, now=None):
             return 'offline_expired'
         return 'active'
     return 'initial_grace' if effective_now - state.initialized_at < TEN_DAYS else 'offline_expired'
+
+
+@lru_cache(maxsize=1)
+def _host_machine_id():
+    if os.name == 'nt':
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Cryptography',
+                            0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            return winreg.QueryValueEx(key, 'MachineGuid')[0]
+    for path in ('/etc/machine-id', '/var/lib/dbus/machine-id'):
+        try:
+            value = Path(path).read_text(encoding='ascii').strip()
+        except FileNotFoundError:
+            continue
+        if re.fullmatch(r'[0-9a-fA-F]{32}', value) and int(value, 16):
+            return value
+    raise ValueError('缺少稳定机器标识，请设置 DTCALL_MACHINE_ID')
+
+
+def direct_binding(state):
+    def domain_name(value):
+        return value.rstrip('.').lower().encode('idna').decode('ascii')
+
+    domain = domain_name(settings.DTCALL_DEPLOYMENT_DOMAIN)
+    if not domain:
+        names = {domain_name(host) for host in settings.ALLOWED_HOSTS if DOMAIN.fullmatch(domain_name(host))}
+        if len(names) == 1:
+            domain = names.pop()
+    if not DOMAIN.fullmatch(domain) or len(domain) > 253:
+        raise ValueError('请设置 DTCALL_DEPLOYMENT_DOMAIN 为部署主域名')
+    identity = settings.DTCALL_MACHINE_ID or _host_machine_id()
+    code = hmac.digest(_instance_secret(state).encode('ascii'), b'dtcall-machine-v1\0' + identity.encode(), 'sha256').hex()
+    return {'base': official_base(), 'machineCode': code, 'domain': domain}
+
+
+def accept_direct_license(state, claims, binding, now):
+    fields = {'uuid', 'status', 'issuedAt', 'expiresAt', 'revision'}
+    if not isinstance(claims, dict) or claims.keys() != fields:
+        return False
+    uid = UUID(claims['uuid'])
+    if (uid.version != 4 or str(uid) != claims['uuid'] or (state.uuid and state.uuid != str(uid))
+            or claims['status'] not in {'active', 'expired', 'revoked'}
+            or any(type(claims[key]) is not int for key in ('issuedAt', 'expiresAt', 'revision'))
+            or abs(claims['issuedAt'] - now) > CLOCK_SKEW or claims['expiresAt'] < 0 or claims['revision'] < 1):
+        return False
+    previous = state.data.get('direct_license')
+    if previous:
+        old = json.loads(_fernet().decrypt(previous.encode()))['claims']
+        if (claims['revision'], claims['issuedAt']) <= (old['revision'], old['issuedAt']):
+            return False
+    sealed = _fernet().encrypt(json.dumps({'binding': binding, 'claims': claims}).encode()).decode()
+    state.data.update(uuid=str(uid), direct_license=sealed, direct_denied=False, license=None,
+                      last_verified_at=now, highest_clock=max(state.highest_clock, now), license_due=now + VERIFY_INTERVAL)
+    return _save(state)
 
 
 def official_base():
@@ -362,34 +433,22 @@ def sync_once():
 
 def _sync_license(state):
     try:
-        _license_verifier()
-    except (ValueError, OSError):
-        logger.warning('部署授权未同步：验签公钥不可用，请检查发行包或 DTCALL_LICENSE_PUBLIC_KEY')
-        return
-    try:
-        if official_base() == OFFICIAL_LICENSE_BASE:
-            try:
-                result = request_official('sync', deployment_proof(state))
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code != 409 or _license_bound(state):
-                    raise
-                result = request_official('sync', deployment_proof(state, migrate=True))
-            accepted = accept_bound_license(result)
-        elif state.uuid:
-            accepted = accept_license(request_official(verification_endpoint(official_base()), {'uuid': state.uuid}), state.uuid)
-        else:
-            key = _instance_secret(state)
-            result = request_official('register', {'instanceKey': key})
-            accepted = accept_license(result['license'], result['uuid'], allow_register=True)
-        if not accepted:
-            logger.warning('部署授权未更新：签名、授权时序或部署 UUID 校验未通过；保留本地缓存')
+        binding = direct_binding(state)
+        headers = {'Authorization': 'Bearer ' + _instance_secret(state)}
+        result = request_official('direct', {'uuid': state.uuid, 'machineCode': binding['machineCode'],
+                                             'domain': binding['domain']}, headers=headers)
+        if not accept_direct_license(state, result, binding, now_ms()):
+            logger.warning('部署授权未更新：官网响应身份或时序不匹配；保留本地缓存')
     except httpx.HTTPStatusError as exc:
-        logger.warning('部署授权未同步：官网返回 HTTP %s；保留本地缓存', exc.response.status_code)
+        if exc.response.status_code == 409:
+            state.data['direct_denied'] = True
+            _save(state)
+        logger.warning('部署授权未同步：官网返回 HTTP %s', exc.response.status_code)
     except httpx.RequestError:
         logger.warning('部署授权未同步：无法连接官网；保留本地缓存')
     except InvalidToken:
         logger.warning('部署授权未同步：无法解密部署凭据；请检查 DJANGO_SECRET_KEY 是否变更')
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, OSError, TypeError, ValueError, AttributeError):
         logger.warning('部署授权未同步：请检查授权地址及官网接口响应；保留本地缓存')
 
 
