@@ -1,3 +1,5 @@
+import json
+
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
@@ -10,11 +12,21 @@ from apps.system import deployment
 
 @login_required
 @never_cache
-@require_http_methods(['GET'])
+@require_http_methods(['GET', 'POST'])
 def status_view(request):
+    if request.method == 'POST':
+        try:
+            payload = json.loads(request.body) if len(request.body) <= 2048 else None
+        except (ValueError, UnicodeError):
+            payload = None
+        if not deployment.accept_relay(payload):
+            return JsonResponse({'msg': '未能核验官网授权响应'}, status=400)
     state = deployment.get_state()
-    deployment.start_sync_worker()
-    return JsonResponse({'uuid': state.uuid, 'status': deployment.license_status(state), 'relay': None,
+    if request.method == 'GET' and settings.DTCALL_DEPLOYMENT_WORKER:
+        state = deployment.observe_deployment_domain(state, request)
+        state = deployment.sync_license_if_due(state)
+    relay = deployment.relay_offer(state) if request.method == 'GET' else None
+    return JsonResponse({'uuid': state.uuid, 'status': deployment.license_status(state), 'relay': relay,
                          'needsChoice': request.user.is_superuser and state.telemetry_choice is None
                          and not deployment.telemetry_forced_off(state)})
 

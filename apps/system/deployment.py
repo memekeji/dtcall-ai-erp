@@ -20,6 +20,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from django.conf import settings
 from django.db import DatabaseError, close_old_connections
+from django.http.request import split_domain_port
 from PIL import Image
 
 from apps.user.models import SystemConfiguration
@@ -32,6 +33,7 @@ CONSENT_VERSION = '1'
 RETRY_DELAY = 5 * 60 * 1000
 VERIFY_INTERVAL = 60 * 60 * 1000
 CLOCK_SKEW = 5 * 60 * 1000
+RELAY_WINDOW = 2 * 60 * 1000
 OFFICIAL_LICENSE_BASE = 'https://www.dtcall.cn/api/public/deployments'
 DOMAIN = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
 _sync_lock = threading.Lock()
@@ -214,7 +216,10 @@ def license_status(state=None, now=None):
     if state.data.get('direct_license'):
         try:
             cached = json.loads(_fernet().decrypt(state.data['direct_license'].encode()))
-            if cached['binding'] != direct_binding(state) or cached['claims']['uuid'] != state.uuid:
+            binding = direct_binding(state)
+            if not cached['binding']['domain']:
+                binding['domain'] = ''
+            if cached['binding'] != binding or cached['claims']['uuid'] != state.uuid:
                 return 'invalid_license'
             claims = cached['claims']
             if claims['status'] != 'active':
@@ -256,19 +261,80 @@ def _host_machine_id():
 
 
 def direct_binding(state):
-    def domain_name(value):
-        return value.rstrip('.').lower().encode('idna').decode('ascii')
-
-    domain = domain_name(settings.DTCALL_DEPLOYMENT_DOMAIN)
-    if not domain:
-        names = {domain_name(host) for host in settings.ALLOWED_HOSTS if DOMAIN.fullmatch(domain_name(host))}
-        if len(names) == 1:
-            domain = names.pop()
-    if not DOMAIN.fullmatch(domain) or len(domain) > 253:
-        raise ValueError('请设置 DTCALL_DEPLOYMENT_DOMAIN 为部署主域名')
-    identity = settings.DTCALL_MACHINE_ID or _host_machine_id()
+    domain = state.data.get('deployment_domain', '')
+    if 'deployment_domain' not in state.data and state.data.get('direct_license'):
+        # Preserve a domain established by the previous release, even without an env override.
+        cached = json.loads(_fernet().decrypt(state.data['direct_license'].encode()))
+        domain = cached['binding']['domain']
+    portable = state.data.get('portable_machine', False)
+    identity = 'portable-installation' if portable else settings.DTCALL_MACHINE_ID
+    if not identity:
+        try:
+            identity = _host_machine_id()
+        except (OSError, ValueError):
+            identity = 'portable-installation'
+            portable = True
     code = hmac.digest(_instance_secret(state).encode('ascii'), b'dtcall-machine-v1\0' + identity.encode(), 'sha256').hex()
-    return {'base': official_base(), 'machineCode': code, 'domain': domain}
+    binding = {'base': direct_service_base(), 'machineCode': code, 'domain': domain}
+    if portable:
+        binding['portable'] = True
+    return binding
+
+
+def observe_deployment_domain(state, request):
+    if (not request.user.is_superuser or not request.is_secure()
+            or state.data.get('deployment_domain')):
+        return state
+    host, _ = split_domain_port(request.META.get('HTTP_HOST', '').lower())
+    allowed = {value.lower().rstrip('.') for value in settings.ALLOWED_HOSTS}
+    if not DOMAIN.fullmatch(host) or host not in allowed:
+        return state
+    try:
+        if direct_binding(state)['domain']:
+            return state
+    except (InvalidToken, KeyError, ValueError):
+        return state
+    state.data.update(deployment_domain=host, license_due=0)
+    _save(state)
+    return get_state()
+
+
+def _relay_mac(state, purpose, *values):
+    key = hashlib.sha256(_instance_secret(state).encode('ascii')).digest()
+    payload = '\n'.join((f'dtcall-relay-{purpose}-v1', *map(str, values))).encode('ascii')
+    return hmac.digest(key, payload, 'sha256').hex()
+
+
+def relay_offer(state):
+    now = now_ms()
+    if (not state.uuid or not state.data.get('direct_license')
+            or (now < state.last_verified_at + VERIFY_INTERVAL and license_status(state, now) == 'active')):
+        return None
+    try:
+        binding = direct_binding(state)
+        uuid, machine, domain, nonce = state.uuid, binding['machineCode'], binding['domain'], secrets.token_hex(16)
+        return {'url': f"{binding['base']}/relay", 'body': {
+            'uuid': uuid, 'machineCode': machine, 'domain': domain, 'nonce': nonce, 'issuedAt': now,
+            'proof': _relay_mac(state, 'request', uuid, machine, domain, nonce, now),
+        }}
+    except (InvalidToken, KeyError, ValueError):
+        return None
+
+
+def accept_relay(response):
+    state = get_state()
+    try:
+        binding = direct_binding(state)
+        claims, nonce, proof = response['claims'], response['nonce'], response['proof']
+        now = now_ms()
+        if (not state.uuid or not state.data.get('direct_license') or not re.fullmatch(r'[0-9a-f]{32}', nonce)
+                or not 0 <= now - claims['issuedAt'] <= RELAY_WINDOW):
+            return False
+        expected = _relay_mac(state, 'response', state.uuid, binding['machineCode'], binding['domain'], nonce,
+                              claims['issuedAt'], claims['status'], claims['expiresAt'], claims['revision'])
+        return hmac.compare_digest(expected, proof) and accept_direct_license(state, claims, binding, now)
+    except (InvalidToken, AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return False
 
 
 def accept_direct_license(state, claims, binding, now):
@@ -288,7 +354,8 @@ def accept_direct_license(state, claims, binding, now):
             return False
     sealed = _fernet().encrypt(json.dumps({'binding': binding, 'claims': claims}).encode()).decode()
     state.data.update(uuid=str(uid), direct_license=sealed, direct_denied=False, license=None,
-                      last_verified_at=now, highest_clock=max(state.highest_clock, now), license_due=now + VERIFY_INTERVAL)
+                      last_verified_at=now, highest_clock=max(state.highest_clock, now), license_due=now + VERIFY_INTERVAL,
+                      deployment_domain=binding['domain'], portable_machine=binding.get('portable', False))
     return _save(state)
 
 
@@ -306,9 +373,20 @@ def verification_endpoint(base):
     return 'verify' if base == OFFICIAL_LICENSE_BASE else 'license'
 
 
+def direct_service_base():
+    if settings.DEBUG:
+        try:
+            base = official_base()
+            if httpx.URL(base).host in {'127.0.0.1', 'localhost'}:
+                return base
+        except ValueError:
+            pass
+    return OFFICIAL_LICENSE_BASE
+
+
 def request_official(endpoint, payload, *, method='POST', headers=None):
     with httpx.Client(timeout=httpx.Timeout(3.0, connect=2.0), follow_redirects=False) as client:
-        response = client.request(method, f'{official_base()}/{endpoint}', json=payload, headers=headers)
+        response = client.request(method, f'{direct_service_base()}/{endpoint}', json=payload, headers=headers)
         if method == 'DELETE' and response.status_code == 409:
             return None
         response.raise_for_status()
@@ -390,14 +468,21 @@ def statistics(uuid):
     }
 
 
-def sync_once():
-    state = set_telemetry(False) if settings.TELEMETRY_DISABLED else get_state()
-    now = int(time.time() * 1000)
-    observe_clock(state, now)
+def sync_license_if_due(state):
+    now = now_ms()
     if now >= state.license_due:
         state.data['license_due'] = now + RETRY_DELAY
         if _save(state):
             _sync_license(state)
+            return get_state()
+    return state
+
+
+def sync_once():
+    state = set_telemetry(False) if settings.TELEMETRY_DISABLED else get_state()
+    now = now_ms()
+    observe_clock(state, now)
+    sync_license_if_due(state)
 
     state = get_state()
     if not state.uuid or now < state.telemetry_due:

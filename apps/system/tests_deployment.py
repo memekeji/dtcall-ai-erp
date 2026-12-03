@@ -80,7 +80,7 @@ class DeploymentTests(TestCase):
         with override_settings(DTCALL_LICENSE_URL=deployment.OFFICIAL_LICENSE_BASE, TELEMETRY_DISABLED=True):
             data = self.client.get(path).json()
             self.assertIsNone(data['relay'])
-            self.assertEqual(self.client.post(path, self.signed()['claims'], content_type='application/json').status_code, 405)
+            self.assertEqual(self.client.post(path, self.signed()['claims'], content_type='application/json').status_code, 400)
             self.assertEqual(deployment.get_state().uuid, '')
 
     def test_renewal_cannot_be_rolled_back_and_expiration_beats_offline_cache(self):
@@ -116,7 +116,24 @@ class DeploymentTests(TestCase):
         with override_settings(DTCALL_MACHINE_ID='other-machine'):
             self.assertEqual(deployment.license_status(), 'invalid_license')
         with override_settings(DTCALL_DEPLOYMENT_DOMAIN='other.example.test'):
-            self.assertEqual(deployment.license_status(), 'invalid_license')
+            self.assertEqual(deployment.license_status(), 'active')
+
+    @override_settings(DTCALL_MACHINE_ID='', DTCALL_DEPLOYMENT_DOMAIN='', ALLOWED_HOSTS=['*'], DTCALL_DEPLOYMENT_WORKER=True)
+    @patch('apps.system.deployment.request_official')
+    @patch('apps.system.deployment._host_machine_id', side_effect=ValueError)
+    def test_no_domain_or_machine_configuration_blocks_neither_startup_nor_verification(self, host, send):
+        from apps.system.middleware.deployment_license import writes_allowed
+
+        self.assertFalse(writes_allowed())
+        send.return_value = self.signed()['claims']
+        deployment.sync_once()
+        self.assertTrue(writes_allowed())
+        args = send.call_args.args[1]
+        self.assertEqual(args['domain'], '')
+        self.assertRegex(args['machineCode'], r'^[a-f0-9]{64}$')
+        host.side_effect = None
+        host.return_value = 'appeared-later'
+        self.assertEqual(deployment.direct_binding(deployment.get_state())['machineCode'], args['machineCode'])
 
     @override_settings(TELEMETRY_DISABLED=True, DTCALL_LICENSE_URL='https://www.dtcall.cn/api/public/deployments/')
     @patch('apps.system.deployment.request_official')
@@ -323,10 +340,24 @@ class DeploymentTests(TestCase):
             self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 423)
             self.assertFalse(admin.menu_preferences.filter(menu=menu).exists())
             self.assertEqual(client.put(admin_endpoint, headers=auth, json={'uuid': uuid, 'expiresAt': ''}).status_code, 200)
+            state = deployment.get_state()
+            state.data.update(last_verified_at=deployment.now_ms() - deployment.VERIFY_INTERVAL - 1, license_due=0)
+            self.assertTrue(deployment._save(state))
             with patch('apps.system.deployment.request_official', side_effect=httpx.ConnectError('server offline')):
-                deployment.refresh_license()
-            self.assertEqual(self.client.get(status_url).json()['status'], 'expired')
-            deployment.refresh_license()
+                with override_settings(DTCALL_DEPLOYMENT_WORKER=True, ALLOWED_HOSTS=['erp.example.test']):
+                    status = self.client.get(status_url, secure=True, HTTP_HOST='erp.example.test').json()
+                self.assertEqual(status['status'], 'expired')
+                self.assertEqual(status['relay']['body']['domain'], 'erp.example.test')
+                relay = status['relay']
+                self.assertNotIn(deployment._instance_secret(state), json.dumps(relay))
+                result = client.post(relay['url'], json=relay['body'], headers={'Origin': 'https://erp.example.test'})
+                self.assertEqual(result.status_code, 200, result.text)
+                envelope = result.json()['data']
+                forged = dict(envelope, proof='0' * 64)
+                self.assertEqual(self.client.post(status_url, forged, content_type='application/json').status_code, 400)
+                self.assertEqual(self.client.post(status_url, envelope, content_type='application/json').status_code, 200)
+                self.assertEqual(self.client.post(status_url, envelope, content_type='application/json').status_code, 400)
             self.assertEqual(self.client.get(status_url).json()['status'], 'active')
+            deployment.refresh_license()
             self.assertEqual(self.client.post(pin, payload, content_type='application/json').status_code, 200)
             self.assertTrue(admin.menu_preferences.get(menu=menu).is_pinned)

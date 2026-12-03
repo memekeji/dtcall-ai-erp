@@ -2,6 +2,7 @@ import re
 import time
 from contextlib import ExitStack
 
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, connections
 from django.http import JsonResponse
@@ -29,7 +30,8 @@ def writes_allowed():
         now = int(time.time() * 1000)
         if not observe_clock(state, now):
             state = get_state()
-        return license_status(state, now) in {'active', 'initial_grace'}
+        status = license_status(state, now)
+        return status == 'active' or (status == 'initial_grace' and not settings.DTCALL_DEPLOYMENT_WORKER)
     except (DatabaseError, ValueError, KeyError):
         return False
 
