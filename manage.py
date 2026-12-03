@@ -45,19 +45,8 @@ def configure_runserver_addrport():
     sys.argv.insert(2, f'{app_host}:{app_port}')
 
 
-def env_bool(name, default=False):
-    value = os.environ.get(name)
-    if value is None:
-        return default
-    return value.strip().lower() in ('1', 'true', 'yes', 'on')
-
-
 def run_startup_migrations():
     if len(sys.argv) < 2 or sys.argv[1] != 'runserver':
-        return
-    if not env_bool('AUTO_MIGRATE_ON_STARTUP', True):
-        return
-    if env_bool('DTCALL_SKIP_STARTUP_MIGRATE', False):
         return
     if os.environ.get('DTCALL_STARTUP_MIGRATED') == '1':
         return
@@ -68,22 +57,14 @@ def run_startup_migrations():
         )
         return
 
-    os.environ['DTCALL_STARTUP_MIGRATED'] = '1'
-    env = os.environ.copy()
-    env['DTCALL_SKIP_STARTUP_MIGRATE'] = '1'
-    print('Running startup database migrations...')
     try:
         subprocess.check_call(
-            [sys.executable, str(BASE_DIR / 'manage.py'), 'migrate', '--noinput'],
+            [sys.executable, str(BASE_DIR / 'manage.py'), 'prepare_database', '--startup'],
             cwd=str(BASE_DIR),
-            env=env,
         )
     except subprocess.CalledProcessError as exc:
-        print(
-            'Startup database migrations failed; '
-            'the web database setup page will handle configuration. '
-            f'Exit code: {exc.returncode}'
-        )
+        raise SystemExit(exc.returncode) from None
+    os.environ['DTCALL_STARTUP_MIGRATED'] = '1'
 
 
 def has_explicit_database_config():

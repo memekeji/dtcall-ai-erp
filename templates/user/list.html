@@ -3,14 +3,25 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>企业员工管理</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
     <link rel="stylesheet" href="{% static 'css/common.css' %}">
-    <style>
+<style>
         .layui-container {
             width: 100% !important;
             max-width: none !important;
             padding: 0;
+        }
+        @media (max-width: 768px) {
+            .layui-container > .layui-row > .layui-col-md12 { flex-direction: column; }
+            .layui-col-md12 > .tree-box { width: 100%; min-height: 0; max-height: 180px; overflow: auto; border-right: 0; }
+            .layui-col-md12 > .content-box { width: 100%; min-width: 0; margin: 0; padding: 12px; box-sizing: border-box; }
+            .content-box .layui-table-view { max-width: 100%; }
+            .search-bar .layui-form-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+            .search-bar .layui-inline { display: flex; width: 100%; margin: 0; align-items: center; }
+            .search-bar .layui-form-label { width: 74px; padding-left: 0; }
+            .search-bar .layui-form-item .layui-input-inline { flex: 1; min-width: 0; margin: 0; }
         }
         body, html {
             margin: 0;
@@ -232,8 +243,7 @@
                                     </div>
                                     <button class="layui-btn" id="searchBtn">搜索</button>
                                     <div style="display: inline-block; margin-left: 200px;">
-                                    <button class="layui-btn" id="batchImportBtn">批量导入</button>
-                                    <button class="layui-btn" id="addBtn">添加员工</button>
+                                    {% if perms.user.add_employee %}<button class="layui-btn" id="addBtn">添加员工</button>{% endif %}
                                     </div>
                                 </div>
                             </div>
@@ -260,6 +270,7 @@
         </div>
     </div>
 
+    {{ department_tree|json_script:"employee-department-tree" }}
     <script type="text/html" id="statusTpl">
     {% verbatim %}
         {{#  if(d.status == 1) { }}
@@ -273,17 +284,23 @@
     </script>
 
     <script type="text/html" id="barTpl">
-    {% verbatim %}
         <a class="layui-btn layui-btn-xs" lay-event="detail">查看</a>
+        {% if perms.user.change_employee %}{% verbatim %}
+        {{# if(d.can_manage) { }}
         <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
         <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="resetPwd">重置密码</a>
-        {{#  if(d.status == 1) { }}
+        {{#  if(!d.is_self && d.status == 1) { }}
             <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="disable">禁止登录</a>
         {{#  } else if(d.status == 0) { }}
             <a class="layui-btn layui-btn-xs layui-btn-success" lay-event="enable">恢复正常</a>
         {{#  } }}
+        {{# } }}
+        {% endverbatim %}{% endif %}
+        {% if perms.user.delete_employee %}{% verbatim %}
+        {{# if(d.can_manage && !d.is_self) { }}
         <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
-    {% endverbatim %}
+        {{# } }}
+        {% endverbatim %}{% endif %}
     </script>
     <script src="{% static 'js/jquery.min.js' %}"></script>
     <script src="{% static 'layui/layui.js' %}"></script>
@@ -344,7 +361,7 @@
 
             // 渲染部门树形结构
             // 使用后端传递的部门树形数据渲染
-            var departmentData = JSON.parse('{{ department_tree|safe|default:"[]" }}');
+            var departmentData = JSON.parse(document.getElementById('employee-department-tree').textContent || '[]') || [];
             if (departmentData && departmentData.length > 0) {
                 tree.render({
                     elem: '#departmentTree',
@@ -353,7 +370,6 @@
                     showCheckbox: false,
                     id: 'departmentTreeId',
                     click: function(obj) {
-                        $('input[name=dept_id]').val(obj.data.id);
                         table.reload('employeeTable', {
                             where: { dept_id: obj.data.id },
                             page: { curr: 1 }
@@ -367,9 +383,13 @@
             // 渲染员工表格
             table.render({
                 elem: '#employeeTable',
-                url: '/user/admin/list/?_=' + Date.now(),
+                url: '{% url "user:admin_list" %}',
                 cache: false,
                 page: true,
+                error: function(xhr) {
+                    var message = xhr.responseJSON && xhr.responseJSON.msg;
+                    layer.msg(message || (xhr.status === 403 ? '没有权限查看员工' : '员工列表加载失败，请重试'));
+                },
                 cols: [[
                     { field: 'id', title: 'ID', width: 80 },
                     { field: 'thumb', title: '头像', width: 80, templet: function(d) { return '<div><img src="' + (d.thumb || '/static/img/user-avatar.png') + '" class="avatar"></div>'; } },
@@ -584,58 +604,6 @@
         $('#addBtn').click(function() {
             loadEmployeeForm('/user/employee/create/', '添加员工');
         });
-
-            // 批量导入按钮
-            $('#batchImportBtn').click(function() {
-                // 先关闭可能打开的侧边弹窗
-                closePanel();
-                layer.open({
-                    type: 1,
-                    title: '批量导入员工',
-                    area: ['80%', '100%'],
-                    content: '<div style="padding: 20px;"><input type="file" id="importFile" accept=".xlsx,.xls"><p style="margin-top: 10px; color: #666;">请选择Excel文件进行导入</p></div>',
-                    btn: ['导入', '取消'],
-                    yes: function(index) {
-                        var file = $('#importFile')[0].files[0];
-                        if (!file) {
-                            layer.msg('请选择文件');
-                            return;
-                        }
-                        var formData = new FormData();
-                        formData.append('file', file);
-                        $.ajax({
-                            url: '/user/batch_import/',
-                            type: 'post',
-                            data: formData,
-                            contentType: false,
-                            processData: false,
-                            success: function(res) {
-                                if (res.code === 0) {
-                                    layer.msg('导入成功');
-                                    table.reload('employeeTable');
-                                    layer.close(index);
-                                } else {
-                                    layer.msg(res.msg);
-                                    layer.close(index);
-                                }
-                                // 确保所有遮罩层和限制都被移除
-                                $('.layui-layer-shade').remove();
-                                $('body').removeClass('slide-panel-open');
-                            }
-                        });
-                    },
-                    cancel: function() {
-                        // 关闭弹窗时确保所有遮罩层和限制都被移除
-                        $('.layui-layer-shade').remove();
-                        $('body').removeClass('slide-panel-open');
-                    },
-                    end: function() {
-                        // 弹窗关闭时确保所有遮罩层和限制都被移除
-                        $('.layui-layer-shade').remove();
-                        $('body').removeClass('slide-panel-open');
-                    }
-                });
-            });
 
             // 搜索按钮
             $('#searchBtn').click(function() {

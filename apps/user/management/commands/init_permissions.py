@@ -53,12 +53,12 @@ class Command(BaseCommand):
                 return
             with transaction.atomic():
                 self._clear_permissions()
-                permissions = self._create_permissions()
-                self._create_default_admin_role(permissions)
+                permissions, _ = self._create_permissions()
+                self._create_default_admin_role(permissions, reset=True)
         else:
             with transaction.atomic():
-                permissions = self._create_permissions()
-                self._create_default_admin_role(permissions)
+                permissions, new_codes = self._create_permissions()
+                self._create_default_admin_role(permissions, new_codes=new_codes)
 
     def _write(self, message, style=None):
         if self.verbosity > 0:
@@ -166,26 +166,22 @@ class Command(BaseCommand):
         return Permission.objects.filter(
             content_type=content_type,
             codename__in=[item['codename'] for item in permissions],
-        )
+        ), [item.codename for item in permissions_to_create]
 
-    def _create_default_admin_role(self, permissions):
+    def _create_default_admin_role(self, permissions, *, new_codes=(), reset=False):
         group, created = Group.objects.get_or_create(
             name=DEFAULT_ADMIN_ROLE['name'])
-        group.permissions.set(permissions)
-        extension, _ = GroupExtension.objects.get_or_create(group=group)
-        fields_to_update = []
-        if extension.description != DEFAULT_ADMIN_ROLE['description']:
-            extension.description = DEFAULT_ADMIN_ROLE['description']
-            fields_to_update.append('description')
-        if not extension.status:
-            extension.status = True
-            fields_to_update.append('status')
-        if fields_to_update:
-            extension.save(update_fields=[*fields_to_update, 'updated_at'])
+        if reset:
+            group.permissions.set(permissions)
+        elif created:
+            group.permissions.add(*permissions)
+        elif new_codes:
+            group.permissions.add(*permissions.filter(codename__in=new_codes))
+        GroupExtension.objects.get_or_create(group=group, defaults={'description': DEFAULT_ADMIN_ROLE['description']})
         action_text = '创建' if created else '更新'
         if self.verbosity > 0:
             self._write(
-                f"{action_text}默认管理员角色: {group.name}，已授予 {permissions.count()} 个权限",
+                f"{action_text}默认管理员角色: {group.name}，当前 {group.permissions.count()} 个权限",
                 self.style.SUCCESS,
             )
 

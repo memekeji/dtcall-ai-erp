@@ -237,6 +237,7 @@
         <!-- 客户基本信息头部 -->
         <div class="customer-header">
             <div class="customer-name">{{ customer.name }}</div>
+            {% if perms.user.view_field_visits %}<a class="layui-btn layui-btn-sm layui-btn-primary" href="{% url 'workforce_editor_visits_create' %}?customer={{ customer.pk }}{% if is_embedded %}&amp;embedded=1{% endif %}">安排拜访</a>{% endif %}
             <div class="customer-info">
                 <div class="info-item">
                     <i class="layui-icon layui-icon-username"></i>

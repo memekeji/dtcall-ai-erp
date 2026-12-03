@@ -1,6 +1,7 @@
 from django.urls import path
 from django.views.generic import RedirectView
 from . import views, ai_views
+from .workforce_views import EDITORS, SECTIONS, workforce, workforce_editor
 
 urlpatterns = [
     path(
@@ -86,3 +87,19 @@ urlpatterns = [
 
     path('user/all/', views.get_all_users, name='all_users'),
 ]
+
+for section, (_, permission) in SECTIONS.items():
+    def section_view(request, key=section):
+        return workforce(request, key)
+    section_view.permission_required = f'user.{permission}'
+    urlpatterns.append(path(f'{section}/', section_view, name='workforce_' + section.replace('/', '_')))
+
+for section, editors in EDITORS.items():
+    for action in editors:
+        urlpatterns.append(path(f'{section}/{action}/', workforce_editor, {'section': section, 'action': action},
+                                 name='workforce_editor_' + section.replace('/', '_') + '_' + action))
+
+urlpatterns.append(path('attendance/manage/rule/<int:rule_id>/', workforce_editor,
+                        {'section': 'attendance/manage', 'action': 'rule'}, name='workforce_rule_edit'))
+urlpatterns.append(path('attendance/<int:day_id>/correction/', workforce_editor,
+                        {'section': 'attendance', 'action': 'correct'}, name='workforce_correction_create'))

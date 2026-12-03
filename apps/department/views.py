@@ -4,8 +4,10 @@ from django.contrib.auth.mixins import PermissionRequiredMixin
 from .models import Department
 from .forms import DepartmentForm
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
 import json
 import logging
+from functools import partial
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.contrib.auth.decorators import login_required
@@ -13,8 +15,28 @@ from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.middleware.csrf import get_token
 from apps.common.views_utils import generic_form_view
+from apps.user.decorators.permission_decorators import permission_required
+from apps.user.department_scope import can_activate_department_roles, filter_departments_by_scope, filter_employees_by_department, visible_department_ids
+from apps.user.models import Admin
 
 logger = logging.getLogger(__name__)
+
+
+def scoped_departments(user):
+    return filter_departments_by_scope(Department.objects.all(), user)
+
+
+def department_tree(departments):
+    nodes = {dept.pk: {'id': dept.pk, 'title': dept.name, 'name': dept.name, 'children': []}
+             for dept in departments}
+    roots = []
+    for dept in departments:
+        parent = nodes.get(dept.pid)
+        if parent is None:
+            roots.append(nodes[dept.pk])
+        else:
+            parent['children'].append(nodes[dept.pk])
+    return roots
 
 
 @method_decorator(login_required, name='dispatch')
@@ -28,77 +50,49 @@ class DepartmentListView(PermissionRequiredMixin, ListView):
 
     def get_queryset(self):
         # 获取查询集并添加搜索功能
-        queryset = Department.objects.all()
+        queryset = scoped_departments(self.request.user)
         # 检查是否有搜索参数
         search = self.request.GET.get('search', '')
         if search:
             queryset = queryset.filter(name__icontains=search)
 
-        # 构建层级排序的部门列表
-        def build_department_tree(parent_id=0, level=0):
-            departments = []
-            # 获取当前层级的部门，按sort和id排序
-            current_departments = queryset.filter(
-                pid=parent_id).order_by('sort', 'id')
-            for dept in current_departments:
-                # 设置部门层级
-                dept.level = level
-                departments.append(dept)
-                # 递归获取子部门
-                departments.extend(build_department_tree(dept.id, level + 1))
-            return departments
-
-        departments_with_level = build_department_tree()
-        return departments_with_level
+        return queryset.order_by('level', 'sort', 'id')
 
     def get_context_data(self, ** kwargs):
         context = super().get_context_data(**kwargs)
         get_token(self.request)
         # 获取顶级部门并构建树形结构字典
-        top_departments = Department.objects.filter(pid=0).order_by('sort')
-        department_tree = self.build_hierarchy(top_departments)
-        # 将部门树形数据序列化为JSON字符串
-        context['department_tree_json'] = json.dumps(
-            department_tree, cls=DjangoJSONEncoder)
+        context['department_tree'] = department_tree(list(scoped_departments(self.request.user).order_by('sort', 'id')))
         # 将搜索参数添加到上下文，用于在模板中显示
         context['search'] = self.request.GET.get('search', '')
         return context
 
-    def build_hierarchy(self, departments):
-        hierarchy = []
-        for dept in departments:
-            children = Department.objects.filter(pid=dept.id).order_by('sort')
-            dept_dict = {
-                'id': dept.id,
-                'title': dept.name,  # 使用name字段代替title
-                'children': self.build_hierarchy(children)
-            }
-            hierarchy.append(dept_dict)
-        return hierarchy
-
-
 @login_required
+@permission_required('department.add_department')
 def department_create(request):
     """创建部门视图"""
     return generic_form_view(
         request,
         Department,
-        DepartmentForm,
+        partial(DepartmentForm, operator=request.user),
         'department/form.html',
-        'department:department_list',
+        'department_list',
         None
     )
 
 
 @login_required
+@permission_required('department.change_department')
+@transaction.atomic
 def department_update(request, pk):
     """更新部门视图"""
+    get_object_or_404(scoped_departments(request.user).select_for_update(), pk=pk)
     return generic_form_view(
         request,
         Department,
-        DepartmentForm,
+        partial(DepartmentForm, operator=request.user),
         'department/form.html',
-        'department:department_list',
+        'department_list',
         pk
     )
 
@@ -106,24 +100,23 @@ def department_update(request, pk):
 @login_required
 def department_detail(request, pk):
     """部门详情视图"""
+    departments = scoped_departments(request.user)
+    department = get_object_or_404(departments, pk=pk)
     try:
-        # 获取部门对象
-        department = get_object_or_404(Department, id=pk)
-
         # 获取父部门信息
         parent_department = None
         if department.pid:
-            parent_department = Department.objects.filter(
+            parent_department = departments.filter(
                 id=department.pid).first()
 
         # 获取子部门列表
-        children_departments = Department.objects.filter(
+        children_departments = departments.filter(
             pid=pk).order_by(
             'sort', 'id')
 
         # 获取负责人信息
         manager_info = None
-        if department.manager:
+        if department.manager and filter_employees_by_department(Admin.objects.filter(pk=department.manager_id), request.user).exists():
             manager_info = {
                 'id': department.manager.id,
                 'name': department.manager.name or department.manager.username,
@@ -134,8 +127,10 @@ def department_detail(request, pk):
         def get_department_path(dept_id):
             path = []
             current_id = dept_id
-            while current_id:
-                dept = Department.objects.filter(id=current_id).first()
+            seen = set()
+            while current_id and current_id not in seen:
+                seen.add(current_id)
+                dept = departments.filter(id=current_id).first()
                 if dept:
                     path.insert(0, {'id': dept.id, 'name': dept.name})
                     current_id = dept.pid
@@ -162,16 +157,19 @@ def department_detail(request, pk):
 
 
 @login_required
+@permission_required('department.delete_department')
 def department_delete(request, department_id):
     """删除部门视图"""
     if request.method == 'POST':
         try:
-            department = Department.objects.get(id=department_id)
+            department = scoped_departments(request.user).get(id=department_id)
             # 检查是否有子部门
             has_children = Department.objects.filter(
                 pid=department_id).exists()
             if has_children:
                 return JsonResponse({'code': 1, 'msg': '该部门下有子部门，无法删除'})
+            if Admin.objects.filter(did=department_id).exists():
+                return JsonResponse({'code': 1, 'msg': '请先迁移该部门员工'}, status=409)
 
             department.delete()  # 使用硬删除
             return JsonResponse({'code': 0, 'msg': '删除成功'})
@@ -188,7 +186,8 @@ def department_delete(request, department_id):
 def department_list_api(request):
     """部门列表API接口"""
     # 获取所有部门并按照层级和排序正确排序
-    departments = Department.objects.all().order_by('level', 'sort')
+    departments = scoped_departments(request.user).select_related('manager').prefetch_related('department_groups__group').order_by('level', 'sort', 'id')
+    visible_ids = visible_department_ids(request.user)
 
     # 创建部门ID到部门对象的映射，用于快速查找父部门
     dept_map = {}
@@ -196,13 +195,6 @@ def department_list_api(request):
         dept_map[dept.id] = dept
 
     # 计算部门层级
-    def calculate_level(dept_id, level=1):
-        """递归计算部门层级"""
-        dept = dept_map.get(dept_id)
-        if not dept or not dept.pid:
-            return level
-        return calculate_level(dept.pid, level + 1)
-
     data = []
     for dept in departments:
         # 获取父部门名称
@@ -215,7 +207,7 @@ def department_list_api(request):
         # 获取负责人名称和电话
         leader_name = ''
         leader_phone = ''
-        if dept.manager:
+        if dept.manager and (visible_ids is None or dept.manager.did in visible_ids):
             # 增强健壮性，确保正确显示中文名称
             # 先检查name字段是否有值且不为空字符串
             if hasattr(
@@ -230,21 +222,17 @@ def department_list_api(request):
                 leader_phone = dept.manager.mobile or ''
 
         # 计算层级
-        level = calculate_level(dept.id)
+        level = dept.level + 1
 
         # 获取部门已分配的角色（使用DepartmentGroup模型）
-        from apps.user.models.permission import DepartmentGroup
-
-        # 获取部门已分配的角色
-        department_group_roles = DepartmentGroup.objects.filter(
-            department=dept)
+        department_group_roles = dept.department_groups.all()
         # 获取角色名称列表
         role_names = [dg.group.name for dg in department_group_roles]
 
         data.append({
             'id': dept.id,
             'name': dept.name,  # 使用name字段
-            'parent_id': dept.pid,  # 确保返回parent_id字段，用于前端构建树形结构
+            'parent_id': dept.pid if dept.pid in dept_map else 0,
             'parent_name': parent_name,
             'leader_name': leader_name,
             'leader_phone': leader_phone,  # 添加负责人电话
@@ -263,41 +251,15 @@ def department_list_api(request):
 @login_required
 def department_tree_api(request):
     """部门树API接口，用于获取部门层级结构"""
-    # 获取所有部门
-    departments = Department.objects.all()
-
-    # 构建部门树
-    def build_tree(parent_id=0):
-        """递归构建部门树"""
-        tree = []
-        # 获取当前父部门下的子部门，按sort和id排序
-        current_departments = departments.filter(
-            pid=parent_id).order_by('sort', 'id')
-        for dept in current_departments:
-            # 递归获取子部门
-            children = build_tree(dept.id)
-            # 构建部门树节点
-            tree_node = {
-                'id': dept.id,
-                'title': dept.name,
-                'name': dept.name,
-                'children': children
-            }
-            tree.append(tree_node)
-        return tree
-
-    # 从根部门开始构建树
-    department_tree = build_tree()
-
-    return JsonResponse({'code': 0, 'data': department_tree})
+    return JsonResponse({'code': 0, 'data': department_tree(list(scoped_departments(request.user).order_by('sort', 'id')))})
 
 
 @login_required
 def department_employees_api(request, department_id):
     """根据部门ID获取员工列表API"""
+    get_object_or_404(scoped_departments(request.user), pk=department_id)
     try:
         # 获取指定部门的所有员工
-        from apps.user.models import Admin
         employees = Admin.objects.filter(did=department_id, status=1)
 
         # 构建员工列表
@@ -339,6 +301,9 @@ class DepartmentCodeGenerateView(PermissionRequiredMixin, View):
             data = json.loads(request.body)
             department_name = data.get('name', '').strip()
             parent_id = data.get('pid', 0)
+            parent_id = int(parent_id or 0)
+            if parent_id and not scoped_departments(request.user).filter(pk=parent_id).exists():
+                return JsonResponse({'code': 404, 'msg': '上级部门不存在'}, status=404)
 
             if not department_name:
                 return JsonResponse({'code': 1, 'msg': '部门名称不能为空'})
@@ -374,15 +339,13 @@ class DepartmentManagersView(PermissionRequiredMixin, View):
         department_id = request.GET.get('pid')  # 前端发送的是pid参数
 
         # 导入正确的Admin模型
-        from apps.user.models import Admin
-
         # 如果department_id为空或0，显示所有用户
         if not department_id or department_id == '0':
-            managers = Admin.objects.filter(status=1)  # 状态为1表示正常员工
+            managers = filter_employees_by_department(Admin.objects.filter(status=1), request.user)
         else:
             try:
                 # 显示该部门内的用户
-                managers = Admin.objects.filter(did=department_id, status=1)
+                managers = filter_employees_by_department(Admin.objects.filter(did=department_id, status=1), request.user)
             except Exception as e:
                 return JsonResponse({'code': 1, 'msg': str(e)})
 
@@ -413,7 +376,7 @@ class ManagerPhoneView(PermissionRequiredMixin, View):
         from apps.user.models import Admin
 
         try:
-            manager = Admin.objects.get(id=manager_id)
+            manager = filter_employees_by_department(Admin.objects.all(), request.user).get(id=manager_id)
             phone = manager.mobile or ''  # Admin模型只有mobile字段
 
             return JsonResponse({'code': 0, 'msg': 'success', 'data': phone})
@@ -433,28 +396,10 @@ class ManagerSelectView(PermissionRequiredMixin, View):
 
     def get(self, request):
         # 获取所有部门数据
-        departments = Department.objects.all().order_by('sort', 'id')
-
-        # 构建部门树形结构
-        def build_department_tree(parent_id=0):
-            tree = []
-            current_departments = departments.filter(
-                pid=parent_id).order_by('sort', 'id')
-            for dept in current_departments:
-                children = build_department_tree(dept.id)
-                tree_item = {
-                    'id': dept.id,
-                    'title': dept.name,
-                    'children': children
-                }
-                tree.append(tree_item)
-            return tree
-
-        department_tree = build_department_tree()
+        departments = list(scoped_departments(request.user).order_by('sort', 'id'))
 
         # 获取所有用户数据
-        from apps.user.models import Admin
-        users = Admin.objects.filter(status=1).values(
+        users = filter_employees_by_department(Admin.objects.filter(status=1), request.user).values(
             'id', 'username', 'name', 'mobile', 'did')
 
         # 获取部门名称映射
@@ -473,7 +418,7 @@ class ManagerSelectView(PermissionRequiredMixin, View):
             })
 
         context = {
-            'departments': json.dumps(department_tree, cls=DjangoJSONEncoder),
+            'departments': json.dumps(department_tree(departments), cls=DjangoJSONEncoder),
             'users': json.dumps(user_list, cls=DjangoJSONEncoder)
         }
 
@@ -488,9 +433,11 @@ class ManagerSelectView(PermissionRequiredMixin, View):
 @method_decorator(login_required, name='dispatch')
 class DepartmentChangeStatusView(PermissionRequiredMixin, View):
     """修改部门状态（启用/禁用）"""
-    permission_required = 'department.change_department'
+    permission_required = 'user.toggle_department_status'
 
+    @transaction.atomic
     def post(self, request, department_id):
+        department = get_object_or_404(scoped_departments(request.user).select_for_update(), pk=department_id)
         """修改部门状态"""
         try:
             # 获取状态参数
@@ -506,9 +453,10 @@ class DepartmentChangeStatusView(PermissionRequiredMixin, View):
             except ValueError:
                 return JsonResponse({'code': 1, 'msg': '状态值必须是数字'})
 
-            # 获取部门对象
-            department = get_object_or_404(Department, id=department_id)
+            if status == 1 and department.status != 1 and not can_activate_department_roles(request.user, department.pk):
+                return JsonResponse({'code': 403, 'msg': '不能恢复超出本人权限范围的部门角色'}, status=403)
 
+            # 获取部门对象
             # 同时更新status和is_active字段，确保数据一致性
             department.status = status
             department.is_active = (status == 1)

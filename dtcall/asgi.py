@@ -19,7 +19,11 @@ django_asgi_app = get_asgi_application()
 
 from apps.system.database_setup import initialize_database_on_startup
 
-initialize_database_on_startup()
+initialize_database_on_startup(web_entrypoint=True)
+
+from apps.system.deployment import start_sync_worker
+
+start_sync_worker()
 
 from apps.message.routing import websocket_urlpatterns  # noqa: E402
 

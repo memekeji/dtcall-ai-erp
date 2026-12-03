@@ -107,6 +107,37 @@ class ProjectMCPRuntime:
         readable = sorted({item['resource'] for item in capabilities if item['intent_mode'] == 'query' and not item['resource'].startswith('native:')})
         writable = sorted({item['resource'] for item in capabilities if item['intent_mode'] == 'write' and not item['resource'].startswith('native:')})
         definitions = [
+            ('customer_deal_ranking', '服务端统计成交客户订单金额、合计、排名和最大客户。沿用系统存在订单的成交口径，包含所有履约状态，不等于已收款。不要自行从分页订单计算排名。', {
+                'filters': {'type': 'object', 'properties': {
+                    'scope': {'type': 'string', 'enum': ['owned_by_me']},
+                    'customer_name': {'type': 'string', 'maxLength': 255},
+                    'time_range': {'type': 'string', 'enum': ['today', 'yesterday', 'this_week', 'last_week', 'this_month', 'last_month', 'this_year', 'last_year']},
+                    'page': {'type': 'integer', 'minimum': 1},
+                    'page_size': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+                }, 'additionalProperties': False},
+            }, []),
+            ('request_input', '在对话中动态收集完成当前请求所需的结构化信息。字段由模型按当前任务定义，但只支持受限类型，不执行任何业务写入；提交后继续当前对话。只收集必要字段，不要索取密码、密钥等凭据。', {
+                'title': {'type': 'string', 'minLength': 1, 'maxLength': 100},
+                'purpose': {'type': 'string', 'minLength': 1, 'maxLength': 500},
+                'fields': {'type': 'array', 'minItems': 1, 'maxItems': 20, 'items': {
+                    'type': 'object', 'properties': {
+                        'key': {'type': 'string', 'pattern': '^[a-z][a-z0-9_]{0,31}$'},
+                        'label': {'type': 'string', 'minLength': 1, 'maxLength': 80},
+                        'type': {'type': 'string', 'enum': ['text', 'textarea', 'integer', 'number', 'date', 'time', 'datetime', 'boolean', 'select']},
+                        'required': {'type': 'boolean'},
+                        'options': {'type': 'array', 'maxItems': 50, 'items': {
+                            'type': 'object', 'properties': {
+                                'value': {'type': 'string', 'minLength': 1, 'maxLength': 100},
+                                'label': {'type': 'string', 'minLength': 1, 'maxLength': 100},
+                            }, 'required': ['value', 'label'], 'additionalProperties': False}},
+                        'initial_value': {'anyOf': [
+                            {'type': 'string', 'maxLength': 2000}, {'type': 'integer'},
+                            {'type': 'number'}, {'type': 'boolean'}]},
+                        'placeholder': {'type': 'string', 'maxLength': 200},
+                        'help_text': {'type': 'string', 'maxLength': 300},
+                    }, 'required': ['key', 'label', 'type', 'required'], 'additionalProperties': False,
+                }},
+            }, ['title', 'purpose', 'fields']),
             ('project_capabilities', '查看当前用户可用的业务能力、模块、操作和字段契约，支持关键词检索和分页。', {
                 'query': {'type': 'string', 'maxLength': 100}, 'offset': {'type': 'integer', 'minimum': 0},
             }, []),
@@ -118,9 +149,11 @@ class ProjectMCPRuntime:
                 'operation': {'type': 'string', 'enum': ['list', 'count', 'summary']}, 'filters': {'type': 'object'},
             }, ['resource', 'operation']),
             ('business_action_schema', '查看写操作的允许字段和必填信息。必须先查询真实目标 ID，再准备操作。', {
+                'new_report': {'type': 'boolean', 'description': '根据本次提供的内容新建并提交工作汇报'},
                 'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string', 'enum': ['create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
             }, ['resource', 'operation']),
             ('business_prepare', '校验并预览新增、编辑、删除、审批等操作，每次一条记录。用户明确确认后才写入。缺失信息应询问用户。', {
+                'new_report': {'type': 'boolean', 'description': '根据本次提供的内容新建并提交工作汇报'},
                 'resource': {'type': 'string', 'enum': writable}, 'operation': {'type': 'string', 'enum': ['create', 'update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
                 'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'maxItems': 1},
                 'changes': {'type': 'object'},
@@ -150,6 +183,8 @@ class ProjectMCPRuntime:
                 'operation_name': {'type': 'string', 'enum': sorted({item['resource'].removeprefix('native:') for item in capabilities if item['resource'].startswith('native:')})}, 'arguments': {'type': 'object'},
             }, ['operation_name', 'arguments']),
         ]
+        if not all(resource in readable for resource in ('customer', 'order')):
+            definitions = [item for item in definitions if item[0] != 'customer_deal_ranking']
         for definition in definitions:
             if compact and definition[0] in {'native_operation', 'native_operation_schema'}:
                 definition[2]['operation_name'].pop('enum', None)
@@ -165,6 +200,11 @@ class ProjectMCPRuntime:
         if name not in tools:
             raise PermissionError('未登录或工具不可用')
         validate_input(arguments, tools[name]['inputSchema'])
+        if name == 'customer_deal_ranking':
+            return query_service.customer_deal_ranking(user, arguments.get('filters') or {})
+        if name == 'request_input':
+            from apps.ai.services.chat_input import prepare_custom_input
+            return prepare_custom_input(user, arguments)
         if name == 'business_batch_prepare':
             from apps.ai.services.batch_operations import prepare_business_batch
             return prepare_business_batch(self, user, arguments)
@@ -193,6 +233,13 @@ class ProjectMCPRuntime:
             operation_name = arguments['operation_name']
             if name == 'native_operation_schema':
                 return {'success': True, **native_mcp_registry.schema(user, operation_name)}
+            contract = native_mcp_registry.schema(user, operation_name)
+            if contract['write']:
+                from apps.ai.services.chat_input import input_form
+                form = input_form(user, name, arguments, arguments['arguments'],
+                                  contract['input_schema'], 'arguments', contract['label'])
+                if form:
+                    return form
             try:
                 return native_mcp_registry.prepare(user, operation_name, arguments['arguments'])
             except (ObjectDoesNotExist, Http404, PermissionDenied):
@@ -227,12 +274,33 @@ class ProjectMCPRuntime:
         context['execution_source'] = 'mcp'
         context['mcp_resource'] = resource
         adapter = AIActionGateway().get_adapter(normalized_resource)
-        schema = self.action_schema(resource, operation, adapter)
+        new_report = arguments.get('new_report', False)
+        if new_report and (resource != 'work_report' or operation != 'submit' or arguments.get('object_ids')):
+            raise ValueError('新建并提交只适用于无既有目标的工作汇报')
+        if name == 'business_prepare' and operation != 'create' and not new_report and not arguments.get('object_ids'):
+            raise ValueError('请指定已有目标；根据所给内容新写汇报请使用 new_report=true')
+        if new_report and not any(item['resource'] == resource and item['intent_mode'] == 'write'
+                                  and 'create' in item['operations'] for item in self.capabilities(user)):
+            raise PermissionError('当前用户没有新建汇报权限')
+        schema = self.action_schema(resource, 'create' if new_report else operation, adapter)
+        if resource == 'work_report' and operation == 'submit':
+            schema['properties']['reviewer_id'] = {'type': 'integer', 'minimum': 1, 'description': '提交给', 'lookup': 'report_reviewer'}
+            schema['required'].append('reviewer_id')
         if name == 'business_action_schema':
             return {'success': True, 'resource': resource, 'operation': operation, 'changes': schema,
-                    'requires_object_id': operation != 'create', 'requires_confirmation': True}
+                    'requires_object_id': operation != 'create' and not new_report, 'requires_confirmation': True}
         changes = arguments.get('changes', {})
+        if name == 'business_prepare':
+            from apps.ai.services.chat_input import input_form
+            form = input_form(user, name, arguments, changes, schema, 'changes', capability['label'])
+            if form:
+                return form
         validate_input(changes, schema)
+        if resource == 'work_report' and operation == 'submit':
+            changes = dict(changes)
+            context['report_reviewer_id'] = changes.pop('reviewer_id')
+            if new_report:
+                operation = 'create'
         ids = arguments.get('object_ids', [])
         if (operation == 'create' and ids) or (operation != 'create' and len(ids) != 1):
             raise ValueError('新增不能指定目标 ID，其他操作必须且只能指定一个真实目标 ID')
@@ -259,6 +327,8 @@ class ProjectMCPRuntime:
             return preview
         action_label = {'create': '新增', 'update': '修改', 'delete': '删除', 'approve': '通过',
                         'reject': '驳回', 'submit': '提交', 'publish': '发布', 'withdraw': '撤回', 'stock': '执行出入库'}.get(operation, operation)
+        if new_report:
+            action_label = '新建并提交'
         message = f"请核对{action_label}{capability['label']}的变更预览，确认后才会写入。"
         rows = []
         for change in preview.get('change_set') or []:

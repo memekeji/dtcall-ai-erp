@@ -582,7 +582,7 @@
                                 <div class="toolbar-actions">
                                     <button type="button" class="layui-btn layui-btn-primary toolbar-btn" id="resetBtn">重置</button>
                                     <button type="button" class="layui-btn layui-btn-primary toolbar-btn" id="searchBtn">搜索</button>
-                                    <button type="button" class="layui-btn layui-btn-normal toolbar-btn" id="addBtn">添加部门</button>
+                                    {% if perms.department.add_department %}<button type="button" class="layui-btn layui-btn-normal toolbar-btn" id="addBtn">添加部门</button>{% endif %}
                                 </div>
                             </div>
                         </div>
@@ -610,6 +610,7 @@
         </div>
     </div>
 
+    {{ department_tree|json_script:"department-tree-data" }}
     <script type="text/html" id="statusTpl">
     {% verbatim %}
         {{#  if(d.is_active == 1) { }}
@@ -621,19 +622,21 @@
     </script>
 
     <script type="text/html" id="barTpl">
-    {% verbatim %}
         <div class="table-inline-actions">
             <a class="layui-btn layui-btn-xs layui-btn-primary" lay-event="detail">查看</a>
+            {% if perms.department.change_department %}
             <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
-            <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="role_management">角色管理</a>
+            {% endif %}
+            {% if perms.user.manage_department_role or perms.user.change_role %}<a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="role_management">角色管理</a>{% endif %}
+            {% if perms.user.toggle_department_status %}{% verbatim %}
             {{#  if(Number(d.status) === 1 || d.is_active === true || d.is_active === 1 || d.is_active === '1'){ }}
             <a class="layui-btn layui-btn-xs" lay-event="disable">禁用</a>
             {{#  } else { }}
             <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="enable">启用</a>
             {{#  } }}
-            <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
+            {% endverbatim %}{% endif %}
+            {% if perms.department.delete_department %}<a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>{% endif %}
         </div>
-    {% endverbatim %}
     </script>
 
     <script src="{% static 'js/jquery.min.js' %}"></script>
@@ -769,7 +772,7 @@
             }
 
             // 渲染部门树形结构
-            var departmentData = JSON.parse('{{ department_tree_json|safe|default:"[]" }}');
+            var departmentData = JSON.parse(document.getElementById('department-tree-data').textContent);
             if (departmentData && departmentData.length > 0) {
                 layui.tree.render({
                     elem: '#departmentTree',

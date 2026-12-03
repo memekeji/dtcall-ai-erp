@@ -20,6 +20,8 @@
     latestVersion: '',
     canRollback: false,
     changelog: [],
+    updates: [],
+    updateCount: 0,
     checkedAt: '',
     release: null,
     releaseNotes: '',
@@ -109,7 +111,11 @@
         }
         throw new Error('更新服务返回了非 JSON 响应（HTTP ' + response.status + '），请检查更新服务和反向代理配置。');
       }
-      if (!response.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + response.status));
+      if (!response.ok) {
+        var apiError = new Error((data && (data.error || data.message || data.msg)) || ('HTTP ' + response.status));
+        apiError.status = response.status;
+        throw apiError;
+      }
       return data;
     });
   }
@@ -139,13 +145,16 @@
     }
   }
 
-  function updateUI(data) {
+  function updateUI(data, options) {
+    options = options || {};
     STATE.currentVersion = data.current_version || '';
     STATE.currentCommit = data.current_commit || '';
     STATE.updateAvailable = !!data.update_available;
     STATE.latestVersion = data.latest_version || '';
     STATE.canRollback = !!data.can_rollback;
     STATE.changelog = data.changelog || [];
+    STATE.updates = Array.isArray(data.updates) ? data.updates : [];
+    STATE.updateCount = Number(data.update_count || STATE.updates.length || 0);
     STATE.checkedAt = data.checked_at || '';
     STATE.release = data.release || null;
     STATE.releaseNotes = data.release_notes || '';
@@ -164,7 +173,7 @@
       $versionStatusText.textContent = '可更新至 v' + STATE.latestVersion;
       $versionStatusText.classList.add('has-update');
       $versionStatus.classList.add('has-update');
-      if ($btnUpdateNow) {
+      if ($btnUpdateNow && isUpdateManageable()) {
         $btnUpdateNow.style.display = 'inline-flex';
         $btnUpdateNow.classList.add('has-update');
       }
@@ -184,7 +193,36 @@
     }
 
     if ($btnRollback) {
-      $btnRollback.style.display = STATE.canRollback ? 'inline-flex' : 'none';
+      $btnRollback.style.display = STATE.canRollback && isUpdateManageable() ? 'inline-flex' : 'none';
+    }
+    var offlineButton = document.getElementById('btnImportOfflinePackage');
+    if (offlineButton) offlineButton.style.display = data.baota_update ? 'none' : '';
+
+    if (STATE.updateAvailable && options.showChangelog) {
+      if (!options.silent || shouldShowAutomaticPrompt()) {
+        showChangelogModal();
+        if (options.silent) rememberAutomaticPrompt();
+      }
+    }
+  }
+
+  function automaticPromptKey() {
+    return 'dtcall:update-prompted:' + (STATE.latestVersion || 'unknown');
+  }
+
+  function shouldShowAutomaticPrompt() {
+    try {
+      return !window.localStorage.getItem(automaticPromptKey());
+    } catch (error) {
+      return true;
+    }
+  }
+
+  function rememberAutomaticPrompt() {
+    try {
+      window.localStorage.setItem(automaticPromptKey(), String(Date.now()));
+    } catch (error) {
+      // Storage can be disabled; automatic display still remains best effort.
     }
   }
 
@@ -199,7 +237,7 @@
 
   function checkUpdateSilent() {
     apiGet('/system/version/info/').then(function (res) {
-      if (res.success) updateUI(res.data);
+      if (res.success) updateUI(res.data, { showChangelog: true, silent: true });
     }).catch(function () {});
   }
 
@@ -213,7 +251,7 @@
       CHECKING = false;
       if ($btnCheckUpdate) $btnCheckUpdate.classList.remove('checking');
       if (res.success) {
-        updateUI(res.data);
+        updateUI(res.data, { showChangelog: true, silent: false });
       } else {
         setStatus('检查失败', true);
       }
@@ -240,8 +278,12 @@
     var tag = document.getElementById('changelogVersionTag');
     var body = document.getElementById('changelogBody');
     var updateBtn = document.getElementById('changelogUpdateBtn');
-    if (tag) tag.textContent = STATE.latestVersion ? 'v' + STATE.latestVersion : 'v' + STATE.currentVersion;
-    if (updateBtn) updateBtn.style.display = STATE.updateAvailable ? '' : 'none';
+    if (tag) {
+      tag.textContent = STATE.updateCount > 1
+        ? STATE.updateCount + ' 个版本'
+        : (STATE.latestVersion ? 'v' + STATE.latestVersion : 'v' + STATE.currentVersion);
+    }
+    if (updateBtn) updateBtn.style.display = STATE.updateAvailable && isUpdateManageable() ? '' : 'none';
     if (!body) return;
 
     var html = '';
@@ -256,20 +298,38 @@
       html += '</div>';
     }
 
-    if (STATE.releaseNotes) {
-      html += '<div class="changelog-markdown">' + markdownToHtml(STATE.releaseNotes) + '</div>';
-    }
-
-    if (STATE.changelog && STATE.changelog.length) {
-      html += '<ul class="changelog-list">';
-      STATE.changelog.forEach(function (line, i) {
-        var isNew = i < 3 ? ' changelog-item-new' : '';
-        html += '<li class="changelog-item' + isNew + '">';
-        html += '<span class="changelog-msg">' + escapeHtml(String(line || '')) + '</span>';
-        html += '</li>';
-      });
-      html += '</ul>';
-    }
+    var updates = STATE.updates.length ? STATE.updates : [{
+      version: STATE.latestVersion,
+      build: STATE.release && STATE.release.build,
+      highlights: STATE.changelog,
+      release_notes: STATE.releaseNotes,
+    }];
+    updates.forEach(function (item) {
+      html += '<section class="changelog-release">';
+      html += '<div class="changelog-release-header">';
+      html += '<strong>v' + escapeHtml(String(item.version || '')) + '</strong>';
+      if (item.build) html += '<span>构建号：' + escapeHtml(String(item.build)) + '</span>';
+      if (item.published_at) html += '<time>' + escapeHtml(String(item.published_at)) + '</time>';
+      html += '</div>';
+      if (item.title || item.summary) {
+        html += '<div class="changelog-release-summary">';
+        if (item.title) html += '<strong>' + escapeHtml(String(item.title)) + '</strong>';
+        if (item.summary) html += '<p>' + escapeHtml(String(item.summary)) + '</p>';
+        html += '</div>';
+      }
+      if (item.release_notes) html += '<div class="changelog-markdown">' + markdownToHtml(item.release_notes) + '</div>';
+      if (!item.release_notes && Array.isArray(item.highlights) && item.highlights.length) {
+        html += '<ul class="changelog-list">';
+        item.highlights.forEach(function (line, i) {
+          var isNew = i < 3 ? ' changelog-item-new' : '';
+          html += '<li class="changelog-item' + isNew + '">';
+          html += '<span class="changelog-msg">' + escapeHtml(String(line || '')) + '</span>';
+          html += '</li>';
+        });
+        html += '</ul>';
+      }
+      html += '</section>';
+    });
 
     if (!html) {
       html = '<div class="changelog-empty">暂无更新记录</div>';
@@ -304,7 +364,7 @@
       return;
     }
     var msg = '确认更新到 v' + STATE.latestVersion + '？\n\n';
-    msg += '本次升级将从官网更新中心获取发布包，并执行版本目录切换。\n';
+    msg += '本次升级将从官网获取发布包，更新过程中服务可能短暂不可用。\n';
     msg += '确认继续？';
     if (!confirm(msg)) return;
     executeUpdate();
@@ -321,11 +381,32 @@
     showProgressOverlay('正在执行在线升级...', '步骤 1/3：请求官网更新中心');
     apiPost('/system/version/update/', { target_version: STATE.latestVersion }).then(function (res) {
       if (!res.success) throw new Error(res.error || '更新失败');
+      if (res.pending && res.job_id) return waitForBaotaUpdate(res.job_id);
+    }).then(function () {
       updateProgress('在线升级完成，准备刷新...', 100);
       finishWithSuccess('更新成功，系统将在 3 秒后刷新。');
     }).catch(function (err) {
       failUpdate(err);
     });
+  }
+
+  function waitForBaotaUpdate(jobId) {
+    var deadline = Date.now() + 75 * 60 * 1000;
+    updateProgress('宝塔正在后台升级，服务重载期间会自动重试...', 25);
+    function next() {
+      return new Promise(function (resolve) { setTimeout(resolve, 3000); }).then(poll);
+    }
+    function poll() {
+      if (Date.now() >= deadline) throw new Error('未确认升级完成，请查看宝塔执行器日志，不要重复提交。');
+      return apiGet('/system/version/update/status/?job=' + encodeURIComponent(jobId)).then(function (result) {
+        if (result.pending) return next();
+        if (!result.success) throw new Error(result.error || '宝塔升级失败');
+      }, function (err) {
+        if (err.status === 401 || err.status === 403 || err.status === 404) throw err;
+        return next();
+      });
+    }
+    return next();
   }
 
   function openOfflineFileChooser() {

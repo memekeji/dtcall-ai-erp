@@ -8,6 +8,7 @@ class UserConfig(AppConfig):
     verbose_name = '用户管理'
 
     def ready(self):
+        from . import signals  # noqa: F401
         post_migrate.connect(
             init_permission_basic_data_after_migrate,
             sender=self,
@@ -16,11 +17,8 @@ class UserConfig(AppConfig):
 
 
 def init_permission_basic_data_after_migrate(sender, **kwargs):
-    if sender.name != 'apps.user':
+    if sender.name != 'apps.user' or kwargs.get('using') != 'default':
         return
 
-    try:
-        from django.core.management import call_command
-        call_command('init_permissions', verbosity=0)
-    except Exception as exc:
-        print(f'初始化权限基础数据失败: {exc}')
+    from django.core.management import call_command
+    call_command('init_permissions', verbosity=0)

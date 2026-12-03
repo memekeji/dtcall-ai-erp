@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from apps.system.menu_sync import sync_menus_from_config
 
@@ -23,7 +23,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR(
                     f"ID:{error['id']} {error['title']} - {error['message']}"
                 ))
-            return 1
+            raise CommandError('菜单同步失败，请检查服务端日志')
 
         self.stdout.write(self.style.SUCCESS(
             '菜单同步完成：'
@@ -36,4 +36,3 @@ class Command(BaseCommand):
             f"更新模块 {result['module_updated']} 个，"
             f"配置总数 {result['total']} 个"
         ))
-        return 0

@@ -127,7 +127,7 @@ def _build_menu_tree(
     Returns:
         tuple: (top_menus, all_filtered_menus)
     """
-    from apps.system.context_processors import get_permission_from_src
+    from apps.system.context_processors import menu_permission_requirement, _normalize_permission
 
     menu_dict = {menu.id: menu for menu in available_menus}
 
@@ -144,46 +144,18 @@ def _build_menu_tree(
         return top_menus, available_menus
 
     def _check_permission(codename):
-        """检查是否有权限，支持view_*和add_*等权限"""
+        """Use the actual entry permission, never substitute view for write."""
         if not codename:
             return False
 
         if isinstance(codename, (list, tuple, set)):
             return any(_check_permission(item) for item in codename)
 
-        full_perm = f'user.{codename}' if not codename.startswith(
-            'user.') else codename
-        if full_perm in user_permissions or codename in user_permissions:
-            return True
-
-        view_codename = codename
-        if codename.startswith('add_'):
-            view_codename = 'view_' + codename[4:]
-        elif codename.startswith('change_'):
-            view_codename = 'view_' + codename[7:]
-        elif codename.startswith('delete_'):
-            view_codename = 'view_' + codename[7:]
-
-        view_full = f'user.{view_codename}'
-        if view_full in user_permissions or view_codename in user_permissions:
-            return True
-
-        return False
+        return _normalize_permission(codename) in user_permissions
 
     def has_menu_access(menu):
         """检查用户是否有权限访问菜单"""
-        permission_required = getattr(menu, 'permission_required', None)
-        if permission_required:
-            if _check_permission(permission_required):
-                return True
-
-        if menu.src and menu.src != 'javascript:;':
-            inferred_perm = get_permission_from_src(menu.src)
-            if inferred_perm:
-                if _check_permission(inferred_perm):
-                    return True
-
-        return False
+        return _check_permission(menu_permission_requirement(menu))
 
     def get_descendants(menu_id):
         """获取菜单的所有直接子菜单"""

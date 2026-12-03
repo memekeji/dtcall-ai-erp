@@ -157,6 +157,9 @@ def merge_customers(*, primary_customer, merged_customer, actor=None, field_deci
         counts['converted_leads'] = models.QuerySet.update(
             lead_queryset, converted_customer=primary
         )
+        from apps.oa.models import FieldVisit
+
+        FieldVisit.objects.filter(customer=merged).update(customer=primary)
         counts['activities'] = SalesActivity.objects.filter(
             customer=merged
         ).update(customer=primary)

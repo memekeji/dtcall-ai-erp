@@ -748,6 +748,62 @@ class SupplyChainViewTests(TestCase):
         self.assertEqual(SampleReceipt.objects.count(), 0)
         self.assertEqual(SamplePickupRecord.objects.count(), 0)
 
+    def test_forecast_sync_only_generates_forecasts(self):
+        from apps.supply_chain.models import DemandForecastPlan, OutsourceIssueOrder
+
+        response = self.client.post(reverse('supply_chain:source_sync'), {'target': 'forecast_list'})
+        self.assertRedirects(response, reverse('supply_chain:forecast_list'))
+        self.assertTrue(DemandForecastPlan.objects.filter(source_id=self.production_plan.pk).exists())
+        self.assertFalse(OutsourceIssueOrder.objects.exists())
+
+    def test_outsource_plan_generation_and_sync_reuse_the_same_order(self):
+        from apps.supply_chain.models import OutsourceIssueOrder
+
+        self.client.post(reverse('supply_chain:outsource_generate_from_plan'), {'plan_ids': [self.production_plan.pk]})
+        order = OutsourceIssueOrder.objects.get(production_plan=self.production_plan)
+        order.status = OutsourceIssueOrder.STATUS_CLOSED
+        order.save(update_fields=['status'])
+        self.client.post(reverse('supply_chain:source_sync'), {'target': 'outsource_list'})
+        self.client.post(reverse('supply_chain:outsource_generate_from_plan'), {'plan_ids': [self.production_plan.pk]})
+        self.assertEqual(OutsourceIssueOrder.objects.filter(production_plan=self.production_plan).count(), 1)
+        self.assertEqual(order.source_id, self.production_plan.pk)
+
+    def test_repeated_bom_material_does_not_reuse_available_stock(self):
+        from apps.supply_chain.models import OutsourceIssueOrder
+
+        line = self.bom.items.get()
+        duplicate = self.bom.items.get()
+        duplicate.pk = None
+        duplicate.save(force_insert=True)
+        order = OutsourceIssueOrder.objects.create(
+            code='OIO-REPEATED', production_plan=self.production_plan,
+            product=self.product, quantity=100, created_by=self.user,
+        )
+        self.client.post(reverse('supply_chain:outsource_check', args=[order.pk]))
+        order.refresh_from_db()
+        self.assertEqual(order.status, OutsourceIssueOrder.STATUS_SHORTAGE)
+        self.assertEqual(sum(item.shortage_quantity for item in order.items.all()), Decimal('30'))
+        self.assertTrue(order.items.filter(bom_item=line, inventory_item=self.inventory_item).exists())
+
+    def test_generated_outsource_supplier_can_be_added_before_picking(self):
+        from apps.supply_chain.models import OutsourceIssueOrder
+
+        self.client.post(reverse('supply_chain:outsource_generate_from_plan'), {'plan_ids': [self.production_plan.pk]})
+        order = OutsourceIssueOrder.objects.get(production_plan=self.production_plan)
+        self.assertContains(self.client.get(reverse('supply_chain:outsource_detail', args=[order.pk])), '保存供应商')
+        url = reverse('supply_chain:outsource_status_update', args=[order.pk])
+        payload = {'action': 'update_supplier', 'supplier': self.supplier.pk}
+        self.client.post(url, payload)
+        order.refresh_from_db()
+        self.assertEqual(order.supplier, self.supplier)
+        self.assertTrue(order.status_logs.filter(message__contains=self.supplier.name).exists())
+        order.supplier = None
+        order.status = OutsourceIssueOrder.STATUS_PICKING
+        order.save(update_fields=['supplier', 'status'])
+        self.client.post(url, payload)
+        order.refresh_from_db()
+        self.assertIsNone(order.supplier_id)
+
     def test_can_approve_forecast_review(self):
         from apps.supply_chain.models import (
             DemandForecastPlan,
@@ -1110,6 +1166,24 @@ class SupplyChainPermissionTests(TestCase):
         response = self.client.get(reverse('supply_chain:dashboard'))
 
         self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, reverse('supply_chain:source_sync'))
+        self.assertNotContains(response, reverse('supply_chain:forecast_list'))
+        self.assertEqual(self.client.post(reverse('supply_chain:source_sync')).status_code, 403)
+
+    def test_outsource_read_permission_cannot_generate_orders(self):
+        self.user.user_permissions.add(Permission.objects.get(
+            codename='view_supply_chain_outsource', content_type__app_label='user',
+        ))
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse('supply_chain:outsource_generate_from_plan')).status_code, 403)
+        self.assertEqual(self.client.post(reverse('supply_chain:outsource_generate_from_plan')).status_code, 403)
+
+    def test_disabled_supply_chain_module_rejects_even_administrator(self):
+        from apps.user.models import SystemModule
+
+        SystemModule.objects.update_or_create(code='supply_chain', defaults={'name': '供应链管理', 'is_active': False})
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse('supply_chain:dashboard')).status_code, 403)
 
     def test_normal_user_is_blocked_without_supply_chain_permission(self):
         cache.clear()

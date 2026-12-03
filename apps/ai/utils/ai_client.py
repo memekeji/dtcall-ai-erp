@@ -125,12 +125,22 @@ class BaseAIClient:
 
     def _make_request(self, method, url, **kwargs):
         """通用请求方法，包含重试机制"""
+        from django.conf import settings
+        from urllib.parse import urlsplit
+
+        if getattr(settings, 'AI_REQUIRE_LOCAL_MODEL', False):
+            parsed = urlsplit(url)
+            if parsed.scheme not in {'http', 'https'} or parsed.hostname not in {'localhost', '127.0.0.1', '::1'}:
+                raise AIClientError('已启用仅本机模型策略，禁止向外部模型发送数据', error_code='local_model_required')
+        kwargs['allow_redirects'] = False
         for attempt in range(self.max_retries + 1):
             try:
                 response = requests.request(
                     method, url, timeout=self.timeout, **kwargs
                 )
                 response.raise_for_status()
+                if 300 <= response.status_code < 400:
+                    raise AIClientError('模型接口发生重定向，请直接配置最终可信接口地址', error_code='redirect_blocked')
                 return response
             except requests.exceptions.HTTPError as e:
                 if attempt == self.max_retries:

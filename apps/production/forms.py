@@ -977,7 +977,7 @@ class MaterialIssueForm(forms.ModelForm):
     class Meta:
         model = MaterialIssue
         fields = ['code', 'material_request', 'production_plan', 'issue_date',
-                  'total_amount', 'status', 'description']
+                  'description']
         widgets = {
             'code': forms.TextInput(
                 attrs={
@@ -992,13 +992,6 @@ class MaterialIssueForm(forms.ModelForm):
                 attrs={
                     'class': 'form-control',
                     'type': 'date'}),
-            'status': forms.Select(
-                attrs={
-                    'class': 'form-control'}),
-            'total_amount': forms.NumberInput(
-                attrs={
-                    'class': 'form-control',
-                    'step': '0.01'}),
             'description': forms.Textarea(
                 attrs={
                     'class': 'form-control',
@@ -1008,11 +1001,6 @@ class MaterialIssueForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['material_request'].required = False
-        self.fields['status'].required = False
-        self.fields['total_amount'].required = False
-        self.fields['status'].initial = 1
-        self.fields['status'].widget = forms.HiddenInput()
-        self.fields['total_amount'].widget = forms.HiddenInput()
 
 
 class MaterialIssueItemForm(forms.ModelForm):
@@ -1040,7 +1028,7 @@ class MaterialReturnForm(forms.ModelForm):
     class Meta:
         model = MaterialReturn
         fields = ['code', 'material_issue', 'production_plan', 'return_date',
-                  'status', 'total_amount', 'return_reason']
+                  'return_reason']
         widgets = {
             'code': forms.TextInput(
                 attrs={
@@ -1055,13 +1043,6 @@ class MaterialReturnForm(forms.ModelForm):
                 attrs={
                     'class': 'form-control',
                     'type': 'date'}),
-            'status': forms.Select(
-                attrs={
-                    'class': 'form-control'}),
-            'total_amount': forms.NumberInput(
-                attrs={
-                    'class': 'form-control',
-                    'step': '0.01'}),
             'return_reason': forms.Textarea(
                 attrs={
                     'class': 'form-control',
@@ -1071,11 +1052,6 @@ class MaterialReturnForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['material_issue'].required = False
-        self.fields['status'].required = False
-        self.fields['total_amount'].required = False
-        self.fields['status'].initial = 1
-        self.fields['status'].widget = forms.HiddenInput()
-        self.fields['total_amount'].widget = forms.HiddenInput()
 
 
 class MaterialReturnItemForm(forms.ModelForm):
@@ -1258,8 +1234,6 @@ class ProductReceiptForm(forms.ModelForm):
             'receipt_date',
             'receipt_quantity',
             'storage_location',
-            'created_by',
-            'status',
             'remarks']
         widgets = {
             'code': forms.TextInput(attrs={'class': 'form-control'}),
@@ -1268,8 +1242,6 @@ class ProductReceiptForm(forms.ModelForm):
             'receipt_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
             'receipt_quantity': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01'}),
             'storage_location': forms.TextInput(attrs={'class': 'form-control'}),
-            'created_by': forms.Select(attrs={'class': 'form-control'}),
-            'status': forms.Select(attrs={'class': 'form-control'}),
             'remarks': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
         }
 
@@ -1287,11 +1259,6 @@ class ProductReceiptForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['completion_report'].required = False
-        self.fields['created_by'].required = False
-        self.fields['status'].required = False
-        self.fields['created_by'].widget = forms.HiddenInput()
-        self.fields['status'].widget = forms.HiddenInput()
-        self.fields['status'].initial = 1
 
 
 class MaterialScrapForm(forms.ModelForm):
@@ -1299,25 +1266,18 @@ class MaterialScrapForm(forms.ModelForm):
     class Meta:
         model = MaterialScrap
         fields = ['code', 'material_issue', 'production_plan', 'scrap_date',
-                  'status', 'total_amount', 'scrap_reason']
+                  'scrap_reason']
         widgets = {
             'code': forms.TextInput(attrs={'class': 'form-control'}),
             'material_issue': forms.Select(attrs={'class': 'form-control'}),
             'production_plan': forms.Select(attrs={'class': 'form-control'}),
             'scrap_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
-            'status': forms.Select(attrs={'class': 'form-control'}),
-            'total_amount': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01'}),
             'scrap_reason': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['material_issue'].required = False
-        self.fields['status'].required = False
-        self.fields['total_amount'].required = False
-        self.fields['status'].initial = 1
-        self.fields['status'].widget = forms.HiddenInput()
-        self.fields['total_amount'].widget = forms.HiddenInput()
 
 
 class MaterialScrapItemForm(forms.ModelForm):

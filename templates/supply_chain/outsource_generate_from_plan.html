@@ -16,8 +16,7 @@
                     <div>
                         <h3>{{ page_title }}</h3>
                         <div class="sc-summary-line">
-                            <span>共 {{ plan_data|length }} 个可选生产计划</span>
-                            <span>勾选后一键生成委外发料单</span>
+                            <span>共 {{ plans.paginator.count }} 条生产计划</span>
                         </div>
                     </div>
                 </div>
@@ -32,7 +31,7 @@
                 <table class="layui-table sc-table-compact" lay-skin="line">
                     <thead>
                         <tr>
-                            <th width="50"><input type="checkbox" id="select-all"></th>
+                            <th width="50"><input type="checkbox" id="select-all" aria-label="选择本页可生成计划"></th>
                             <th>计划编号</th>
                             <th>产品</th>
                             <th>计划数量</th>
@@ -41,19 +40,19 @@
                         </tr>
                     </thead>
                     <tbody>
-                    {% for pd in plan_data %}
+                    {% for plan in plans %}
                         <tr>
                             <td>
-                                {% if not pd.has_existing and pd.bom_count > 0 %}
-                                <input type="checkbox" name="plan_ids" value="{{ pd.plan.id }}">
+                                {% if plan.can_generate %}
+                                <input type="checkbox" name="plan_ids" value="{{ plan.pk }}" aria-label="选择 {{ plan.code }}">
                                 {% endif %}
                             </td>
-                            <td>{{ pd.plan.code }}</td>
-                            <td>{{ pd.plan.product|default:'-' }}</td>
-                            <td>{{ pd.plan.quantity }}</td>
-                            <td><span class="sc-pill {% if pd.bom_count > 0 %}success{% else %}danger{% endif %}">{{ pd.bom_count }} 个BOM</span></td>
+                            <td>{{ plan.code }}</td>
+                            <td>{{ plan.product }}</td>
+                            <td>{{ plan.quantity }} {{ plan.unit }}</td>
+                            <td>{{ plan.bom.code|default:'未绑定' }}{% if not plan.has_existing and not plan.can_generate %}（不可用）{% endif %}</td>
                             <td>
-                                {% if pd.has_existing %}
+                                {% if plan.has_existing %}
                                 <span class="sc-pill warning">已有</span>
                                 {% else %}
                                 <span class="sc-note">无</span>
@@ -65,9 +64,15 @@
                     {% endfor %}
                     </tbody>
                 </table>
-                <button type="submit" class="layui-btn">一键生成委外发料单</button>
+                <button type="submit" class="layui-btn">生成所选委外发料单</button>
             </form>
-        </div>
+            {% if plans.has_other_pages %}
+            <nav class="sc-action-group" aria-label="生产计划分页">
+                {% if plans.has_previous %}<a href="?page={{ plans.previous_page_number }}">上一页</a>{% endif %}
+                <span>{{ plans.number }} / {{ plans.paginator.num_pages }}</span>
+                {% if plans.has_next %}<a href="?page={{ plans.next_page_number }}">下一页</a>{% endif %}
+            </nav>
+            {% endif %}
 
 <script>
 document.getElementById('select-all').addEventListener('change', function() {

@@ -1507,7 +1507,7 @@ class AIChatStreamingResponseTests(SimpleTestCase):
                 'event: thinking\ndata: {"message": "正在思考...."}\n\n',
                 'event: done\ndata: {"success": true, "chat_id": 5}\n\n',
             ]),
-        ):
+        ), patch.object(AIChatStreamView, '_begin_chat_stream_turn', return_value=(SimpleNamespace(pk=5), None, None)):
             response = AIChatStreamView.as_view()(request)
 
         self.assertEqual(response.status_code, 200)
@@ -1536,7 +1536,7 @@ class AIChatStreamingResponseTests(SimpleTestCase):
                 'event: chunk\ndata: {"content": "好"}\n\n',
                 'event: done\ndata: {"success": true, "ai_message": "你好", "status": "success"}\n\n',
             ]),
-        ):
+        ), patch.object(AIChatStreamView, '_begin_chat_stream_turn', return_value=(SimpleNamespace(pk=5), None, None)):
             response = AIChatStreamView.as_view()(request)
 
         self.assertEqual(response.status_code, 200)
@@ -1808,6 +1808,100 @@ class AIChatRecordPersistenceTests(TestCase):
             list(AIChatMessage.objects.filter(chat=chat).values_list('role', 'content')),
             [('user', '你好'), ('assistant', '你好，我在')],
         )
+
+
+class AIChatStreamPersistenceTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from apps.ai.models import AIChat
+
+        self.user = get_user_model().objects.create_user(username='stream-persistence')
+        self.chat = AIChat.objects.create(user=self.user, session_id='stream-persistence', title='Stream test')
+
+    def test_stream_request_persists_both_messages_before_response_is_consumed(self):
+        from django.test import RequestFactory
+        from django.http import StreamingHttpResponse
+        from apps.ai.views import AIChatStreamView
+        from apps.ai.models import AIChatMessage
+
+        request = RequestFactory().post('/ai/chat/stream/', {'chat_id': self.chat.pk, 'message': '会丢失吗'},
+                                        HTTP_ACCEPT='text/event-stream')
+        request.user = self.user
+        request.session = {}
+        with patch.object(AIChatStreamView, '_stream_chat_events', return_value=iter([])) as stream:
+            response = AIChatStreamView.as_view()(request)
+        self.assertIsInstance(response, StreamingHttpResponse)
+        self.assertEqual(list(AIChatMessage.objects.filter(chat=self.chat).values_list('role', 'content')),
+                         [('user', '会丢失吗'), ('assistant', '消息已保存，尚未收到完整回复。')])
+        self.assertTrue(stream.call_args.kwargs['saved_records'])
+
+    def test_closed_stream_marks_saved_turn_interrupted(self):
+        from apps.ai.views import AIChatStreamView
+        from apps.ai.models import AIChatMessage
+
+        view = AIChatStreamView()
+        records = view.save_chat_record(self.user, self.chat.pk, '正在生成的问题', '回复生成中…')
+        assistant = records[2]
+        assistant.runtime_payload = {'stream_state': 'pending'}
+        assistant.save(update_fields=['runtime_payload'])
+        stream = view._stream_chat_events(self.user, self.chat.pk, '正在生成的问题', saved_records=records)
+        next(stream)
+        stream.close()
+        assistant.refresh_from_db()
+        self.assertEqual(assistant.runtime_payload['stream_state'], 'interrupted')
+        self.assertIn('用户消息已保存', assistant.content)
+        self.assertEqual(AIChatMessage.objects.filter(chat=self.chat).count(), 2)
+
+    def test_completed_stream_updates_reserved_messages_instead_of_duplicating(self):
+        from apps.ai.views import AIChatStreamView
+        from apps.ai.models import AIChatMessage
+
+        view = AIChatStreamView()
+        records = view.save_chat_record(self.user, self.chat.pk, '已保存的问题', '回复生成中…')
+        payload = view._enrich_intent_payload(self.user, self.chat.pk, '已保存的问题',
+                    {'success': True, 'source': 'ai', 'message': '完成', 'ai_message': '完成'}, saved_records=records)
+        self.assertEqual(payload['chat_id'], self.chat.pk)
+        self.assertEqual(AIChatMessage.objects.filter(chat=self.chat).count(), 2)
+        self.assertEqual(list(AIChatMessage.objects.filter(chat=self.chat).values_list('role', 'content')),
+                         [('user', '已保存的问题'), ('assistant', '完成')])
+        self.assertEqual(AIChatMessage.objects.get(pk=records[2].pk).runtime_payload['stream_state'], 'completed')
+
+    def test_pending_turn_is_excluded_from_prior_conversation_context(self):
+        from apps.ai.models import AIChatMessage
+        from apps.ai.services.enhanced_intent_service import enhanced_intent_service
+        from apps.ai.views import AIChatStreamView
+
+        AIChatMessage.objects.create(chat=self.chat, role='user', content='上一轮问题')
+        AIChatMessage.objects.create(chat=self.chat, role='assistant', content='上一轮答复',
+                                     runtime_payload={'intent_type': 'AI_CHAT'})
+        records = AIChatStreamView()._begin_chat_stream_turn(self.user, self.chat.pk, '当前问题')
+        context = enhanced_intent_service._build_conversation_context(
+            self.user, self.chat.pk, extra_context={'history_before_id': records[1].pk})
+        self.assertEqual(context['previous_user_message'], '上一轮问题')
+        self.assertEqual(context['previous_query'], {'intent_type': 'AI_CHAT'})
+
+    def test_first_reply_chunk_is_already_in_history_and_request_cannot_replay(self):
+        from apps.ai.views import AIChatStreamView
+
+        request = RequestFactory().post('/ai/chat/stream/', {'chat_id': self.chat.pk, 'message': '问题',
+            'request_id': 'c98aa04f-afbf-40f0-8b63-b094572cb564'})
+        request.user, request.session = self.user, {}
+        events = [{'type': 'chunk', 'content': '完整回复'}, {'type': 'done', 'payload': {
+            'success': True, 'message': '完整回复', 'components': [{'type': 'table', 'rows': []}]}}]
+        with patch('apps.ai.views.enhanced_intent_service.stream_user_request', return_value=iter(events)) as model:
+            response = AIChatStreamView.as_view()(request)
+            frames = iter(response.streaming_content)
+            self.assertIn(b'event: thinking', next(frames))
+            self.assertIn(b'event: chunk', next(frames))
+            # RequestFactory does not isolate request_finished from the TestCase transaction.
+            with patch('django.http.response.signals.request_finished.send'):
+                response.close()
+            self.assertEqual(AIChatStreamView.as_view()(request).status_code, 409)
+            model.assert_called_once()
+        reply = self.chat.messages.get(role='assistant')
+        self.assertEqual(reply.content, '完整回复')
+        self.assertEqual(reply.runtime_payload['components'], events[-1]['payload']['components'])
+        self.assertEqual(self.chat.messages.count(), 2)
 
 
 class AIChatHistorySerializationTests(SimpleTestCase):

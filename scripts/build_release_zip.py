@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import shutil
@@ -19,6 +20,7 @@ EXCLUDED_RELEASE_PREFIXES = (
     'go-react-mysql-rewrite/',
     '_recovery_go_react_rewrite/',
     '官网-独立项目/',
+    'docs/plans/',
     '.merge-backup/',
     '.agents/',
 )
@@ -38,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--compose-file', type=Path, default=ROOT / 'docker-compose.yml')
     parser.add_argument('--env-example', type=Path, default=ROOT / '.env.example')
     parser.add_argument('--release-notes-file', type=Path)
+    parser.add_argument('--license-public-key-file', type=Path, help='经官网运维核对的 Ed25519 公钥文件')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'dist' / 'releases')
     parser.add_argument('--image-archive', action='append', type=Path, default=[])
     return parser.parse_args()
@@ -70,6 +73,14 @@ def sha256(path: Path) -> str:
 def write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding='utf-8', newline='\n')
+
+
+def bundle_license_public_key(source: Path, stage: Path) -> None:
+    text = source.read_text(encoding='ascii').strip()
+    key = base64.b64decode(text, validate=True)
+    if len(key) != 32 or base64.b64encode(key).decode('ascii') != text:
+        raise ValueError('发行包需要标准 Base64 格式的 Ed25519 公钥')
+    write_text(stage / 'LICENSE_PUBLIC_KEY', text + '\n')
 
 
 def copy_project(target: Path) -> None:
@@ -119,6 +130,7 @@ project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/dtcall}"
 python_bin="${DTCALL_BAOTA_PYTHON:-/www/server/pyporject_evn/dtcall/bin/python}"
 env_file="${DTCALL_BAOTA_ENV_FILE:-${project_root}/.env}"
 backup_root="${DTCALL_BAOTA_BACKUP_ROOT:-${project_root}/../dtcall-update-backups}"
+web_user="${DTCALL_BAOTA_WEB_USER:-}"
 
 fail() {
     echo "Baota update failed: $*" >&2
@@ -132,6 +144,13 @@ command -v rsync >/dev/null 2>&1 || fail "rsync is required"
 [[ -x "$python_bin" ]] || fail "Python environment not found: $python_bin"
 [[ -f "$package" ]] || fail "release package not found: $package"
 [[ -f "$env_file" ]] || fail "environment file not found: $env_file"
+ownership=()
+manage=("$python_bin" manage.py)
+if [[ -n "$web_user" ]]; then
+    [[ "$web_user" =~ ^[a-z_][a-z0-9_-]*$ && "$(id -u "$web_user")" != 0 ]] || fail "invalid non-root Web user"
+    ownership=("--chown=$web_user:$(id -gn "$web_user")")
+    manage=(sudo -u "$web_user" -- "$python_bin" manage.py)
+fi
 
 staging_dir="$(mktemp -d)"
 cleanup() {
@@ -202,79 +221,57 @@ rsync -a \\
 # Bash: application .env files can contain non-Shell metadata or Windows CRLF.
 
 cd "$project_root"
-if backup_result="$($python_bin manage.py shell -c 'from apps.system.update_center_service import backup_database; result = backup_database(); assert result.get("success"), result; print(result.get("file"))' 2>&1)"; then
+if backup_result="$("${manage[@]}" shell -c 'from apps.system.update_center_service import backup_database; result = backup_database(); assert result.get("success") and result.get("size_bytes"), result; print(result.get("file"))' 2>&1)"; then
     backup_status="completed"
 else
-    backup_status="failed"
-    echo "Warning: database backup failed; continuing with deployment: $backup_result" >&2
+    fail "Database backup failed; no application files were replaced: $backup_result"
 fi
 
 # Install required runtimes before replacing the running application's source.
-$python_bin -m pip install -r "$staging_dir/requirements.txt"
+"$python_bin" -m pip install -r "$staging_dir/requirements.txt"
 if ! command -v ffmpeg >/dev/null 2>&1; then
     command -v apt-get >/dev/null 2>&1 || fail "ffmpeg is required for offline speech recognition"
     apt-get update && apt-get install -y ffmpeg
 fi
 
-rsync -a --delete \\
+rsync -a "${ownership[@]}" \\
     --exclude '.env' --exclude 'media/' --exclude 'runtime/' \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
+    --exclude 'backups/' --exclude '*.sqlite3*' --exclude '*.pid' \\
     --exclude '.git/' "$staging_dir/" "$project_root/"
 
 mkdir -p "$project_root/runtime/voice"
-rsync -a "$staging_dir/runtime/voice/" "$project_root/runtime/voice/"
+rsync -a "${ownership[@]}" "$staging_dir/runtime/voice/" "$project_root/runtime/voice/"
 
-# Apply the release application's migrations that are required by the current
-# cross-module schema. The customer order migration depends on contract 0011.
-$python_bin manage.py migrate contract --noinput
-$python_bin manage.py migrate customer --noinput
-# A previous release may have created approval_id before its migration record
-# was written. Verify the complete MySQL structure before recording 0007.
-$python_bin manage.py repair_finance_expense_schema --record-migration
-$python_bin manage.py migrate finance --noinput
-$python_bin manage.py repair_finance_expense_schema --check
+# Apply the checked migration graph and record the schema version before restart.
+"${manage[@]}" prepare_database
+"${manage[@]}" ensure_default_flows
+"${manage[@]}" collectstatic --noinput
+"${manage[@]}" check --deploy
 
-# Repair the explicitly verified department schema drift before anything else.
-# This command never scans or changes migrations from other applications.
-$python_bin manage.py repair_department_schema --record-migration
-$python_bin manage.py repair_department_schema --check
-# Include migrations from AI and every other shipped application before reload.
-$python_bin manage.py migrate --noinput
-$python_bin manage.py collectstatic --noinput
-$python_bin manage.py check --deploy
-
-department_migrations="$($python_bin manage.py showmigrations department --plan)"
+department_migrations="$("${manage[@]}" showmigrations department --plan)"
 grep -Eq '\\[X\\].*0003_department_normalized_name_unique' <<<"$department_migrations" \\
     || fail "department migration 0003_department_normalized_name_unique is not applied"
-$python_bin manage.py repair_department_schema --check
-employee_migrations="$($python_bin manage.py showmigrations user --plan)"
+employee_migrations="$("${manage[@]}" showmigrations user --plan)"
 grep -Eq '\\[X\\].*0004_normalize_admin_legacy_timestamps' <<<"$employee_migrations" \\
     || fail "employee migration 0004_normalize_admin_legacy_timestamps is not applied"
-customer_migrations="$($python_bin manage.py showmigrations customer --plan)"
+customer_migrations="$("${manage[@]}" showmigrations customer --plan)"
 grep -Eq '\\[X\\].*0010_customerorder_order_type_and_supplier' <<<"$customer_migrations" \\
     || fail "customer migration 0010_customerorder_order_type_and_supplier is not applied"
 grep -Eq '\\[X\\].*0011_customer_name_unique' <<<"$customer_migrations" \\
     || fail "customer migration 0011_customer_name_unique is not applied"
 grep -Eq '\\[X\\].*0012_customerorder_expiry_date_and_more' <<<"$customer_migrations" \\
     || fail "customer migration 0012_customerorder_expiry_date_and_more is not applied"
-finance_migrations="$($python_bin manage.py showmigrations finance --plan)"
+finance_migrations="$("${manage[@]}" showmigrations finance --plan)"
 grep -Eq '\\[X\\].*0007_expense_approval' <<<"$finance_migrations" \\
     || fail "finance migration 0007_expense_approval is not applied"
 grep -Eq '\\[X\\].*0011_accountspayable_purchase_contract_id' <<<"$finance_migrations" \\
     || fail "finance migration 0011_accountspayable_purchase_contract_id is not applied"
 
-gunicorn_pid="$(pgrep -o -f 'gunicorn.*dtcall\\.wsgi:application' || true)"
-if [[ -n "$gunicorn_pid" ]]; then
-    kill -HUP "$gunicorn_pid"
-    reload_status="Gunicorn master ${gunicorn_pid} reloaded"
-else
-    reload_status="Gunicorn process not found; restart this Baota Python project once from the panel"
-fi
-
-echo "DTCall ${version} (${build}) deployed successfully"
+echo "DTCall ${version} (${build}) files and migrations applied"
 echo "Source backup: ${backup_dir}/application"
 echo "Database backup (${backup_status}): ${backup_result##*$'\\n'}"
-echo "$reload_status"
+echo "Restart this specific Baota Python project in the panel; no Gunicorn process was signalled."
 ''',
     }
 
@@ -295,6 +292,8 @@ def build_package(args: argparse.Namespace) -> Path:
     with tempfile.TemporaryDirectory(prefix='dtcall-release-') as temporary:
         stage = Path(temporary)
         copy_project(stage)
+        if args.license_public_key_file:
+            bundle_license_public_key(args.license_public_key_file, stage)
         copy_voice_models(stage)
         write_text(stage / 'VERSION', version + '\n')
         write_text(stage / 'BUILD', args.build.strip() + '\n')
@@ -311,7 +310,7 @@ def build_package(args: argparse.Namespace) -> Path:
                 f'Build: {args.build}\n\n'
                 '## 部署说明\n\n'
                 '上传并解压不会自动执行数据库迁移。宝塔 Gunicorn 部署必须执行包内 '
-                '`scripts/baota_update.sh`，或在项目目录运行 `python manage.py migrate --noinput`，'
+                '`scripts/baota_update.sh`，或在项目目录运行 `python manage.py prepare_database`，'
                 '确认 `customer.0012_customerorder_expiry_date_and_more` 显示 `[X]` 后再重启 Web。\n'
             ),
         )

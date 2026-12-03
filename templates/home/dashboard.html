@@ -428,15 +428,15 @@
                 <a href="{% url 'home:dashboard' %}" class="dashboard-tab is-active"
                     role="tab" aria-selected="true" aria-controls="dashboard-overview-panel"
                     data-dashboard-target="overview">数据大屏</a>
-                <a href="{% url 'home:finance_dashboard' %}" class="dashboard-tab"
+                {% if perms.user.view_finance_screen %}<a href="{% url 'home:finance_dashboard' %}" class="dashboard-tab"
                     role="tab" aria-selected="false" aria-controls="dashboard-finance-panel"
-                    data-dashboard-target="finance">财务大屏</a>
-                <a href="{% url 'home:business_dashboard' %}" class="dashboard-tab"
+                    data-dashboard-target="finance">财务大屏</a>{% endif %}
+                {% if perms.user.view_business_screen %}<a href="{% url 'home:business_dashboard' %}" class="dashboard-tab"
                     role="tab" aria-selected="false" aria-controls="dashboard-business-panel"
-                    data-dashboard-target="business">经营大屏</a>
-                <a href="{% url 'home:production_dashboard' %}" class="dashboard-tab"
+                    data-dashboard-target="business">经营大屏</a>{% endif %}
+                {% if perms.user.view_production_screen %}<a href="{% url 'home:production_dashboard' %}" class="dashboard-tab"
                     role="tab" aria-selected="false" aria-controls="dashboard-production-panel"
-                    data-dashboard-target="production">生产大屏</a>
+                    data-dashboard-target="production">生产大屏</a>{% endif %}
             </div>
             <div class="dashboard-actions mt-4 md:mt-0 flex space-x-3">
                 <div class="relative">

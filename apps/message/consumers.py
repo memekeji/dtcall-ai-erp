@@ -43,6 +43,11 @@ class ConversationConsumer(AsyncWebsocketConsumer):
             return
 
         action = payload.get('action')
+        if action in {'send', 'read'}:
+            from apps.system.middleware.deployment_license import READ_ONLY_MESSAGE, writes_allowed
+            if not await database_sync_to_async(writes_allowed)():
+                await self.send_json_error(READ_ONLY_MESSAGE, code='deployment_read_only')
+                return
         if action == 'send':
             content = payload.get('content', '')
             try:
@@ -82,7 +87,7 @@ class ConversationConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def _is_member(self):
-        return Conversation.objects.filter(
+        return self.user.has_perm('message.view_conversation_center') and Conversation.objects.filter(
             id=self.conversation_id,
             is_active=True,
             member_relations__user=self.user,
@@ -91,6 +96,8 @@ class ConversationConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def _send_message(self, content, metadata):
+        if not self.user.has_perm('message.send_conversation_message'):
+            raise PermissionError('您没有权限发送沟通消息')
         conversation = Conversation.objects.get(id=self.conversation_id)
         return ConversationMessageService.send_text(
             conversation,

@@ -1310,17 +1310,14 @@ class EnhancedIntentService:
         except AIChat.DoesNotExist:
             return base_context
 
-        previous_user_message = (
-            AIChatMessage.objects.filter(chat=chat, role='user')
-            .order_by('-created_at')
-            .first()
-        )
-        previous_assistant_message = (
-            AIChatMessage.objects.filter(chat=chat, role='assistant')
-            .exclude(runtime_payload={})
-            .order_by('-created_at')
-            .first()
-        )
+        previous_user_messages = AIChatMessage.objects.filter(chat=chat, role='user')
+        previous_assistant_messages = AIChatMessage.objects.filter(chat=chat, role='assistant').exclude(runtime_payload={})
+        history_before_id = base_context.get('history_before_id')
+        if history_before_id:
+            previous_user_messages = previous_user_messages.filter(pk__lt=history_before_id)
+            previous_assistant_messages = previous_assistant_messages.filter(pk__lt=history_before_id)
+        previous_user_message = previous_user_messages.order_by('-created_at', '-pk').first()
+        previous_assistant_message = previous_assistant_messages.order_by('-created_at', '-pk').first()
 
         base_context.update({
             'previous_user_message': previous_user_message.content if previous_user_message else '',

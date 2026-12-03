@@ -4,6 +4,8 @@ import os
 import sqlite3
 import tempfile
 from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -15,6 +17,7 @@ from apps.system.models import BackupPolicy, SystemBackup
 from apps.system.services.backup_service import (
     BackupService,
     calculate_due_slot,
+    run_due_policy,
 )
 
 
@@ -90,6 +93,27 @@ class BackupScheduleTests(TestCase):
 
 
 class BackupServiceTests(TestCase):
+    def test_mysql_backup_uses_native_dump_and_verifies_sql(self):
+        def dump(command, **kwargs):
+            target = next(arg.split('=', 1)[1] for arg in command if arg.startswith('--result-file='))
+            Path(target).write_bytes(b'-- MySQL dump 10.13\nCREATE TABLE example(id int);\n-- Dump completed on 2026-12-01\n')
+
+        with patch.object(self.service, '_database_vendor', return_value='mysql'), patch(
+            'apps.system.services.backup_service.shutil.which', return_value='mysqldump'
+        ), patch('apps.system.services.backup_service.subprocess.run', side_effect=dump) as run:
+            backup = self.service.create_backup(name='MySQL', creator=self.user)
+            self.assertTrue(backup.file_path.endswith('.sql'))
+            self.assertTrue(self.service.verify_backup(backup).ok)
+            self.assertEqual(run.call_count, 1)
+            self.assertIn('--single-transaction', run.call_args.args[0])
+
+    def test_disabled_policy_is_not_run_even_if_scheduler_loaded_old_object(self):
+        policy = BackupPolicy.objects.create(name='停用策略', interval='daily')
+        BackupPolicy.objects.filter(pk=policy.pk).update(is_active=False)
+        with patch.object(self.service, '_default_dump', side_effect=self.sqlite_dump_executor):
+            self.assertIsNone(run_due_policy(policy, service=self.service))
+        self.assertFalse(policy.backups.exists())
+
     def setUp(self):
         self.temp_media = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_media.cleanup)

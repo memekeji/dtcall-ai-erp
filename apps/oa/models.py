@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
@@ -730,3 +732,183 @@ class Schedule(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class AttendanceRule(models.Model):
+    name = models.CharField('班次名称', max_length=80, unique=True)
+    starts = models.TimeField('上班时间')
+    ends = models.TimeField('下班时间')
+    weekdays = models.CharField('工作日（1 至 7，逗号分隔）', max_length=13, default='1,2,3,4,5')
+    late_minutes = models.PositiveSmallIntegerField('迟到宽限分钟', default=0)
+    early_minutes = models.PositiveSmallIntegerField('早退宽限分钟', default=0)
+    flex_before = models.PositiveSmallIntegerField('允许提前上班（分钟）', default=0)
+    flex_after = models.PositiveSmallIntegerField('允许延后上班（分钟）', default=0)
+    location_name = models.CharField('办公地点', max_length=120, blank=True)
+    latitude = models.DecimalField('纬度', max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField('经度', max_digits=9, decimal_places=6, null=True, blank=True)
+    radius = models.PositiveIntegerField('围栏半径（米，0 表示关闭）', default=0)
+
+    def __str__(self):
+        return self.name
+
+
+class AttendanceDay(models.Model):
+    employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    department_id = models.PositiveIntegerField(db_index=True, default=0)
+    work_date = models.DateField(db_index=True)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    rest = models.BooleanField(default=False)
+    rule_snapshot = models.JSONField(default=dict, blank=True)
+    result = models.JSONField(default=dict, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True,
+                                  related_name='+')
+
+    class Meta:
+        ordering = ['-work_date', 'employee_id']
+        constraints = [
+            models.UniqueConstraint(fields=['employee', 'work_date'], name='oa_workday_employee_date'),
+            models.CheckConstraint(condition=models.Q(ends_at__gt=models.F('starts_at')), name='oa_workday_time_order'),
+        ]
+
+
+class AttendancePunch(models.Model):
+    KIND = [('in', '上班打卡'), ('out', '下班打卡')]
+    day = models.ForeignKey(AttendanceDay, on_delete=models.PROTECT, related_name='punches')
+    kind = models.CharField(max_length=3, choices=KIND)
+    recorded_at = models.DateTimeField()
+    device_at = models.DateTimeField(null=True, blank=True)
+    device = models.CharField(max_length=32, default='web')
+    location = models.JSONField(default=dict, blank=True)
+    anomaly = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['day', 'kind'], name='oa_punch_day_kind')]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            from django.core.exceptions import ValidationError
+            raise ValidationError('原始打卡不可修改，请使用补卡审批')
+        return super().save(*args, **kwargs)
+
+
+class AttendanceCorrection(models.Model):
+    day = models.ForeignKey(AttendanceDay, on_delete=models.PROTECT, related_name='corrections')
+    kind = models.CharField(max_length=3, choices=AttendancePunch.KIND)
+    corrected_at = models.DateTimeField()
+    reason = models.CharField(max_length=300)
+    approval = models.OneToOneField('approval.Approval', null=True, on_delete=models.PROTECT,
+                                   related_name='attendance_correction')
+
+    def __str__(self):
+        return f'{self.day.work_date} {self.get_kind_display()}：{self.reason[:50]}'
+
+
+class FieldVisit(models.Model):
+    employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    department_id = models.PositiveIntegerField(db_index=True, default=0)
+    customer = models.ForeignKey('customer.Customer', on_delete=models.PROTECT)
+    contact = models.ForeignKey('customer.Contact', on_delete=models.SET_NULL, null=True, blank=True)
+    opportunity = models.ForeignKey('crm.Opportunity', on_delete=models.SET_NULL, null=True, blank=True)
+    order = models.ForeignKey('customer.CustomerOrder', on_delete=models.SET_NULL, null=True, blank=True)
+    customer_name = models.CharField(max_length=255, blank=True)
+    purpose = models.CharField(max_length=200)
+    address = models.CharField(max_length=300)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    approval = models.OneToOneField('approval.Approval', null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name='field_visit')
+    activity = models.OneToOneField('crm.SalesActivity', null=True, blank=True, on_delete=models.PROTECT)
+    result = models.TextField(blank=True)
+    next_step = models.CharField(max_length=300, blank=True)
+    attachments = models.ManyToManyField('disk.DiskFile', blank=True, related_name='field_visits')
+    finished_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name='+')
+    review_note = models.CharField(max_length=300, blank=True)
+    accepted = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-starts_at', '-pk']
+        indexes = [models.Index(fields=['employee', 'starts_at'], name='oa_fieldvisit_emp_start')]
+        constraints = [models.CheckConstraint(condition=models.Q(ends_at__gt=models.F('starts_at')),
+                                              name='oa_fieldvisit_time_order')]
+
+    def __str__(self):
+        return self.purpose
+
+    @property
+    def status_label(self):
+        if self.cancelled_at:
+            return '已取消'
+        if self.reviewed_at:
+            return '已审核计入外勤' if self.accepted else '已审核不计入'
+        if self.finished_at:
+            return '已完成，待审核'
+        if self.activity_id:
+            return '已签到'
+        if self.approval_id and self.approval.status != 2:
+            return self.approval.get_status_display()
+        return '待签到'
+
+
+class VisitorAppointment(models.Model):
+    class Status(models.TextChoices):
+        BOOKED = 'booked', '待确认'
+        CONFIRMED = 'confirmed', '已确认'
+        ARRIVED = 'arrived', '在访'
+        DEPARTED = 'departed', '已离场'
+        CANCELLED = 'cancelled', '已取消'
+
+    host = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    department_id = models.PositiveIntegerField(db_index=True, default=0)
+    visitor_name = models.CharField(max_length=100)
+    phone = models.CharField(max_length=32, blank=True)
+    document_last4 = models.CharField(max_length=4, blank=True)
+    purpose = models.CharField(max_length=200)
+    starts_at = models.DateTimeField(db_index=True)
+    ends_at = models.DateTimeField()
+    schedule = models.ForeignKey(Schedule, null=True, blank=True, on_delete=models.SET_NULL)
+    meeting = models.ForeignKey(MeetingRecord, null=True, blank=True, on_delete=models.SET_NULL)
+    approval = models.OneToOneField('approval.Approval', null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name='visitor_appointment')
+    reference = models.UUIDField(default=uuid4, unique=True, editable=False)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.BOOKED)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    arrived_at = models.DateTimeField(null=True, blank=True)
+    departed_at = models.DateTimeField(null=True, blank=True)
+    arrived_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name='+')
+    departed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name='+')
+    reminded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-starts_at', '-pk']
+        indexes = [models.Index(fields=['status', 'ends_at'], name='oa_visitor_status_end')]
+        constraints = [models.CheckConstraint(condition=models.Q(ends_at__gt=models.F('starts_at')),
+                                              name='oa_visitor_time_order')]
+
+    def __str__(self):
+        return self.purpose
+
+    @property
+    def masked_phone(self):
+        return f'••••{self.phone[-4:]}' if self.phone else ''
+
+    @property
+    def overdue(self):
+        return self.status == self.Status.ARRIVED and self.ends_at < timezone.now()
+
+
+class VisitorRestriction(models.Model):
+    visitor_name = models.CharField('访客姓名', max_length=100)
+    phone = models.CharField('联系方式', max_length=32)
+    reason = models.CharField('限制原因', max_length=200)
+    active = models.BooleanField('启用', default=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['visitor_name', 'phone'], name='oa_visitor_restriction_key')]

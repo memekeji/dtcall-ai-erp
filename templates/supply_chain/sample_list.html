@@ -24,9 +24,9 @@
                 </div>
                 <div class="sc-toolbar-right">
                     <a href="{% url 'supply_chain:sample_statistics' %}" class="layui-btn layui-btn-sm layui-btn-primary"><i class="layui-icon layui-icon-chart"></i> 台账统计</a>
-                    <a href="{% url 'supply_chain:sample_create' %}" class="layui-btn layui-btn-sm">
+                    {% if perms.user.add_supply_chain_sample %}<a href="{% url 'supply_chain:sample_create' %}" class="layui-btn layui-btn-sm">
                         <i class="layui-icon layui-icon-add-1"></i> 新建打样申请
-                    </a>
+                    </a>{% endif %}
                 </div>
             </div>
         </div>

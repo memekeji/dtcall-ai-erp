@@ -1,5 +1,6 @@
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from django.http import JsonResponse
 from django.db import transaction
 from django.db.models import Q, Avg, Count, Sum, Max
@@ -11,6 +12,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import logging
 from apps.user.models import Admin
+from apps.inventory.models import StockIn, StockOut, StockTransaction
 from .models import (
     ProductionProcedure, ProcedureSet, BOM, Equipment, ProductionPlan,
     ProductionTask, QualityCheck, DataCollection, DataSource,
@@ -1970,9 +1972,13 @@ def material_issue_add(request):
     })
 
 
+@transaction.atomic
 def material_issue_edit(request, pk):
     """编辑材料出库"""
-    issue = get_object_or_404(MaterialIssue, pk=pk)
+    issue = get_object_or_404(MaterialIssue.objects.select_for_update(), pk=pk)
+    if issue.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_issue_list')
     if request.method == 'POST':
         form = MaterialIssueForm(request.POST, instance=issue)
         _style_production_form(form)
@@ -1996,12 +2002,20 @@ def material_issue_edit(request, pk):
     })
 
 
+def _posted_inventory_document(request, document, inbound=False):
+    if document.status != 3 or not request.user.has_perm(f'user.view_stock_{"in" if inbound else "out"}'):
+        return None
+    warehouse_code = StockTransaction.objects.filter(
+        reference_type=type(document).__name__, reference_id=document.pk,
+    ).order_by('pk').values_list('transaction_code', flat=True).first()
+    return (StockIn if inbound else StockOut).objects.filter(code=warehouse_code).only('id', 'code').first()
+
+
 def material_issue_detail(request, pk):
     """材料出库详情"""
     issue = get_object_or_404(
         MaterialIssue.objects.select_related('material_request', 'production_plan', 'created_by', 'approved_by'),
         pk=pk)
-    MaterialFlowService.ensure_material_issue_items(issue)
     item_rows = []
     for item in issue.items.select_related('material_request_item'):
         summary = MaterialFlowService.get_inventory_summary(item.material_code, item.material_name)
@@ -2013,13 +2027,19 @@ def material_issue_detail(request, pk):
         })
     return render(request, 'production/material_issue/detail.html', {
         'issue': issue,
+        'inventory_document': _posted_inventory_document(request, issue),
         'item_rows': item_rows,
     })
 
 
+@require_POST
+@transaction.atomic
 def material_issue_approve(request, pk):
     """审核材料出库"""
-    issue = get_object_or_404(MaterialIssue, pk=pk)
+    issue = get_object_or_404(MaterialIssue.objects.select_for_update(), pk=pk)
+    if issue.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_issue_list')
     MaterialFlowService.ensure_material_issue_items(issue)
     issue.status = 2
     issue.approved_by = request.user
@@ -2028,6 +2048,7 @@ def material_issue_approve(request, pk):
     return redirect('production:material_issue_list')
 
 
+@require_POST
 def material_issue_execute(request, pk):
     """执行材料出库"""
     issue = get_object_or_404(MaterialIssue, pk=pk)
@@ -2039,9 +2060,14 @@ def material_issue_execute(request, pk):
     return redirect('production:material_issue_list')
 
 
+@require_POST
+@transaction.atomic
 def material_issue_cancel(request, pk):
     """取消材料出库"""
-    issue = get_object_or_404(MaterialIssue, pk=pk)
+    issue = get_object_or_404(MaterialIssue.objects.select_for_update(), pk=pk)
+    if issue.status not in (1, 2):
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_issue_list')
     issue.status = 4
     issue.save()
     messages.success(request, '材料出库已取消')
@@ -2093,9 +2119,13 @@ def material_return_add(request):
     })
 
 
+@transaction.atomic
 def material_return_edit(request, pk):
     """编辑退料"""
-    material_return = get_object_or_404(MaterialReturn, pk=pk)
+    material_return = get_object_or_404(MaterialReturn.objects.select_for_update(), pk=pk)
+    if material_return.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_return_list')
     if request.method == 'POST':
         form = MaterialReturnForm(request.POST, instance=material_return)
         _style_production_form(form)
@@ -2124,17 +2154,22 @@ def material_return_detail(request, pk):
     material_return = get_object_or_404(
         MaterialReturn.objects.select_related('material_issue', 'production_plan', 'created_by', 'approved_by'),
         pk=pk)
-    MaterialFlowService.ensure_material_return_items(material_return)
     item_rows = list(material_return.items.select_related('material_issue_item'))
     return render(request, 'production/material_return/detail.html', {
         'material_return': material_return,
+        'inventory_document': _posted_inventory_document(request, material_return, inbound=True),
         'item_rows': item_rows,
     })
 
 
+@require_POST
+@transaction.atomic
 def material_return_approve(request, pk):
     """审核退料"""
-    material_return = get_object_or_404(MaterialReturn, pk=pk)
+    material_return = get_object_or_404(MaterialReturn.objects.select_for_update(), pk=pk)
+    if material_return.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_return_list')
     MaterialFlowService.ensure_material_return_items(material_return)
     material_return.status = 2
     material_return.approved_by = request.user
@@ -2143,6 +2178,7 @@ def material_return_approve(request, pk):
     return redirect('production:material_return_list')
 
 
+@require_POST
 def material_return_execute(request, pk):
     """执行退料入库"""
     material_return = get_object_or_404(MaterialReturn, pk=pk)
@@ -2154,9 +2190,14 @@ def material_return_execute(request, pk):
     return redirect('production:material_return_list')
 
 
+@require_POST
+@transaction.atomic
 def material_return_cancel(request, pk):
     """取消退料"""
-    material_return = get_object_or_404(MaterialReturn, pk=pk)
+    material_return = get_object_or_404(MaterialReturn.objects.select_for_update(), pk=pk)
+    if material_return.status not in (1, 2):
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_return_list')
     material_return.status = 4
     material_return.save()
     messages.success(request, '退料已取消')
@@ -2205,9 +2246,13 @@ def material_scrap_add(request):
     })
 
 
+@transaction.atomic
 def material_scrap_edit(request, pk):
     """编辑物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap, pk=pk)
+    material_scrap = get_object_or_404(MaterialScrap.objects.select_for_update(), pk=pk)
+    if material_scrap.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_scrap_list')
     if request.method == 'POST':
         form = MaterialScrapForm(request.POST, instance=material_scrap)
         _style_production_form(form)
@@ -2243,9 +2288,14 @@ def material_scrap_detail(request, pk):
     })
 
 
+@require_POST
+@transaction.atomic
 def material_scrap_approve(request, pk):
     """审核物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap, pk=pk)
+    material_scrap = get_object_or_404(MaterialScrap.objects.select_for_update(), pk=pk)
+    if material_scrap.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_scrap_list')
     MaterialFlowService.ensure_material_scrap_items(material_scrap)
     material_scrap.status = 2
     material_scrap.approved_by = request.user
@@ -2254,6 +2304,7 @@ def material_scrap_approve(request, pk):
     return redirect('production:material_scrap_list')
 
 
+@require_POST
 def material_scrap_execute(request, pk):
     """执行物料报废"""
     material_scrap = get_object_or_404(MaterialScrap, pk=pk)
@@ -2265,9 +2316,14 @@ def material_scrap_execute(request, pk):
     return redirect('production:material_scrap_list')
 
 
+@require_POST
+@transaction.atomic
 def material_scrap_cancel(request, pk):
     """取消物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap, pk=pk)
+    material_scrap = get_object_or_404(MaterialScrap.objects.select_for_update(), pk=pk)
+    if material_scrap.status not in (1, 2):
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:material_scrap_list')
     material_scrap.status = 4
     material_scrap.save()
     messages.success(request, '物料报废已取消')
@@ -2495,9 +2551,13 @@ def product_receipt_add(request):
                   {'form': form, 'action': '添加'})
 
 
+@transaction.atomic
 def product_receipt_edit(request, pk):
     """编辑成品入库"""
-    receipt = get_object_or_404(ProductReceipt, pk=pk)
+    receipt = get_object_or_404(ProductReceipt.objects.select_for_update(), pk=pk)
+    if receipt.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:product_receipt_list')
     if request.method == 'POST':
         form = ProductReceiptForm(request.POST, instance=receipt)
         _style_production_form(form)
@@ -2525,13 +2585,24 @@ def product_receipt_detail(request, pk):
         inventory_summary = MaterialFlowService.get_inventory_summary(product.code, product.name)
     return render(request, 'production/product_receipt/detail.html', {
         'receipt': receipt,
+        'inventory_document': _posted_inventory_document(request, receipt, inbound=True),
         'inventory_summary': inventory_summary,
     })
 
 
+@require_POST
+@transaction.atomic
 def product_receipt_approve(request, pk):
     """审核成品入库"""
-    receipt = get_object_or_404(ProductReceipt, pk=pk)
+    receipt = get_object_or_404(ProductReceipt.objects.select_for_update(), pk=pk)
+    if receipt.status != 1:
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:product_receipt_list')
+    try:
+        receipt.unit_cost_snapshot = MaterialFlowService.product_receipt_inventory_item(receipt).standard_cost
+    except MaterialFlowError as exc:
+        messages.error(request, str(exc))
+        return redirect('production:product_receipt_list')
     receipt.status = 2
     receipt.approved_by = request.user
     receipt.save()
@@ -2539,6 +2610,7 @@ def product_receipt_approve(request, pk):
     return redirect('production:product_receipt_list')
 
 
+@require_POST
 def product_receipt_execute(request, pk):
     """执行成品入库"""
     receipt = get_object_or_404(ProductReceipt, pk=pk)
@@ -2550,9 +2622,14 @@ def product_receipt_execute(request, pk):
     return redirect('production:product_receipt_list')
 
 
+@require_POST
+@transaction.atomic
 def product_receipt_cancel(request, pk):
     """取消成品入库"""
-    receipt = get_object_or_404(ProductReceipt, pk=pk)
+    receipt = get_object_or_404(ProductReceipt.objects.select_for_update(), pk=pk)
+    if receipt.status not in (1, 2):
+        messages.error(request, '当前单据状态不允许该操作')
+        return redirect('production:product_receipt_list')
     receipt.status = 4
     receipt.save()
     messages.success(request, '成品入库已取消')

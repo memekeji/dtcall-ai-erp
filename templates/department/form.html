@@ -592,7 +592,7 @@ layui.use(['form', 'layer'], function() {
         }
 
         $.ajax({
-            url: '/system/department/get_manager_phone/',
+            url: '{% url "manager_phone" %}',
             type: 'GET',
             data: {manager_id: managerId},
             dataType: 'json',

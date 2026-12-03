@@ -15,7 +15,6 @@
             <div class="layui-card-body">
                 <form class="layui-form" method="post">
                     {% csrf_token %}
-                    {{ form.created_by }}{{ form.status }}
                     <div class="layui-form-item">
                         <label class="layui-form-label">入库单号</label>
                         <div class="layui-input-block">

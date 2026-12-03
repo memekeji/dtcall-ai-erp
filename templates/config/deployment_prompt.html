@@ -1,0 +1,31 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'css/deployment.css' %}">
+<div id="deployment-status" hidden role="status" class="deployment-notice">
+    <span>部署授权不可用，当前仅可查询和导出。</span>
+    {% if request.user.is_superuser %}<a href="{% url 'system:deployment_settings' %}">续期与验证</a>{% endif %}
+</div>
+<dialog id="deployment-message" class="deployment-dialog" aria-labelledby="deployment-message-title">
+    <h2 id="deployment-message-title">系统已进入只读模式</h2>
+    <p id="deployment-message-text"></p>
+    <form method="dialog"><button type="submit" class="layui-btn layui-btn-primary">继续只读使用</button></form>
+</dialog>
+<form id="deployment-options" hidden data-status-url="{% url 'system:deployment_status' %}">
+    {% csrf_token %}
+</form>
+{% if request.user.is_superuser %}
+<dialog id="deployment-consent" class="deployment-dialog" aria-labelledby="deployment-consent-title">
+    <h2 id="deployment-consent-title">DTCall 服务协议与使用统计</h2>
+    {% include 'config/deployment_terms.html' %}
+    <form action="{% url 'system:deployment_settings' %}" method="post">
+        {% csrf_token %}
+        <input type="hidden" name="consent_version" value="2">
+        <label class="deployment-choice"><input type="checkbox" name="statistics" checked> 启用可选使用统计</label>
+        <p id="deployment-consent-error" role="alert" hidden>未能保存选择，请重试。</p>
+        <div class="deployment-actions">
+            <button type="submit" value="decline" class="layui-btn layui-btn-primary">拒绝统计</button>
+            <button type="submit" value="accept" class="layui-btn">确认选择</button>
+        </div>
+    </form>
+</dialog>
+{% endif %}
+<script defer src="{% static 'js/deployment.js' %}"></script>

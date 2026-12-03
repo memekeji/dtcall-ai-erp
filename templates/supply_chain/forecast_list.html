@@ -23,6 +23,7 @@
                     </div>
                 </div>
                 <div class="sc-toolbar-right">
+                    {% if perms.user.add_supply_chain_forecast %}
                     <form method="post" action="{% url 'supply_chain:source_sync' %}">
                         {% csrf_token %}
                         <input type="hidden" name="target" value="forecast_list">
@@ -30,10 +31,13 @@
                             <i class="layui-icon layui-icon-refresh-3"></i> 同步生产计划
                         </button>
                     </form>
+                    {% endif %}
                     <a href="{% url 'supply_chain:forecast_trend' %}" class="layui-btn layui-btn-sm layui-btn-primary"><i class="layui-icon layui-icon-chart"></i> 趋势分析</a>
+                    {% if perms.user.add_supply_chain_forecast %}
                     <a href="{% url 'supply_chain:forecast_create' %}" class="layui-btn layui-btn-sm">
                         <i class="layui-icon layui-icon-add-1"></i> 新建预测计划
                     </a>
+                    {% endif %}
                 </div>
             </div>
         </div>

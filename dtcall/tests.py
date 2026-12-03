@@ -6,7 +6,8 @@ import sys
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from urllib.parse import urlparse
 
 import yaml
@@ -23,6 +24,25 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 class InfrastructureContractTests(SimpleTestCase):
+    def test_gunicorn_database_preflight_blocks_start_on_failure(self):
+        from dtcall import gunicorn_hooks
+
+        config_path = BASE_DIR / 'gunicorn.conf.py'
+        spec = spec_from_file_location('dtcall_gunicorn_config', config_path)
+        config = module_from_spec(spec)
+        spec.loader.exec_module(config)
+        self.assertIs(config.on_reload, config.on_starting)
+        server = SimpleNamespace(log=Mock(), cfg=SimpleNamespace(uid=1000, gid=1000, initgroups=False))
+        failure = subprocess.CalledProcessError(1, 'prepare_database')
+        with patch.object(gunicorn_hooks.os, 'geteuid', return_value=0, create=True), \
+                patch.object(gunicorn_hooks.subprocess, 'run', side_effect=failure) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                config.on_starting(server)
+        run.assert_called_once_with(
+            [sys.executable, str(BASE_DIR / 'manage.py'), 'prepare_database', '--startup'],
+            cwd=BASE_DIR, check=True, user=1000, group=1000, extra_groups=[],
+        )
+
     def read_project_file(self, relative_path):
         path = BASE_DIR / relative_path
         self.assertTrue(path.is_file(), f'{relative_path} must exist')
@@ -84,7 +104,7 @@ class InfrastructureContractTests(SimpleTestCase):
         }
         self.assertTrue(required_patterns.issubset(patterns))
 
-    def test_entrypoint_forwards_commands_and_defaults_to_multi_worker_asgi_without_migrate(self):
+    def test_entrypoint_prepares_database_before_default_multi_worker_asgi_start(self):
         entrypoint = self.read_project_file('docker-entrypoint.sh')
 
         self.assertIn('if [ "$#" -gt 0 ]; then', entrypoint)
@@ -94,6 +114,7 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertIn('GUNICORN_WORKERS:-4', entrypoint)
         self.assertIn('dtcall.asgi:application', entrypoint)
         self.assertNotIn('manage.py migrate', entrypoint)
+        self.assertLess(entrypoint.index('manage.py prepare_database --startup'), entrypoint.index('exec gunicorn'))
         self.assertNotIn('||', entrypoint)
         self.assertLess(entrypoint.index('exec "$@"'), entrypoint.index('exec gunicorn'))
 
@@ -361,7 +382,7 @@ class InfrastructureContractTests(SimpleTestCase):
 
         self.assertEqual(
             services['migration']['command'],
-            ['python', 'manage.py', 'migrate', '--noinput'],
+            ['python', 'manage.py', 'prepare_database', '--startup'],
         )
         self.assertEqual(services['migration']['restart'], 'no')
 
@@ -815,6 +836,48 @@ class ProjectSmokeTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/user/login/')
+
+    def test_root_redirects_to_login_for_authenticated_user_without_permissions(self):
+        user = get_user_model().objects.create_user(
+            username='project_smoke_no_permission',
+            password='test-pass-123',
+        )
+        self.client.force_login(user)
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], '/user/login/')
+
+    def test_logout_is_available_to_authenticated_user_without_permissions(self):
+        user = get_user_model().objects.create_user(
+            username='project_smoke_logout_no_permission',
+            password='test-pass-123',
+        )
+        for path in ('/logout/', '/user/logout/'):
+            with self.subTest(path=path):
+                self.client.force_login(user)
+                session = self.client.session
+                session['admin_id'] = user.id
+                session.save()
+
+                response = self.client.get(path)
+
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response['Location'], '/user/login/')
+                self.assertNotIn('_auth_user_id', self.client.session)
+                self.assertNotIn('admin_id', self.client.session)
+
+    def test_business_page_still_requires_permissions(self):
+        user = get_user_model().objects.create_user(
+            username='project_smoke_denied',
+            password='test-pass-123',
+        )
+        self.client.force_login(user)
+
+        response = self.client.get('/user/employee/')
+
+        self.assertEqual(response.status_code, 403)
 
     def test_login_page_is_accessible(self):
         response = self.client.get(reverse('user:login'))

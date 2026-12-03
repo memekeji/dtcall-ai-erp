@@ -733,166 +733,37 @@ class DatabaseSetupConfigValidationTests(SimpleTestCase):
 
 
 class DatabaseSetupMigrationOutputTests(SimpleTestCase):
-    @patch('apps.system.database_setup.run_base_migrations')
+    @patch('apps.system.schema_startup.prepare_schema', return_value=False)
+    def test_gunicorn_application_import_can_only_check_schema(self, prepare):
+        env = {'DATABASE_ENGINE': 'sqlite', 'AUTO_MIGRATE_ON_STARTUP': 'True',
+               'DTCALL_SKIP_STARTUP_MIGRATE': '', 'SERVER_SOFTWARE': 'gunicorn/21.2.0'}
+        with patch.dict(os.environ, env):
+            database_setup.initialize_database_on_startup(web_entrypoint=True)
+            prepare.assert_called_once_with(apply=False)
+            prepare.reset_mock()
+            database_setup.initialize_database_on_startup()
+            prepare.assert_called_once_with(apply=True)
+
+    @patch('apps.system.schema_startup.prepare_schema', return_value=True)
+    def test_configured_startup_runs_schema_preparation(self, prepare):
+        with patch.dict(os.environ, {'DATABASE_ENGINE': 'sqlite', 'AUTO_MIGRATE_ON_STARTUP': 'True', 'DTCALL_SKIP_STARTUP_MIGRATE': ''}):
+            self.assertTrue(database_setup.initialize_database_on_startup())
+        prepare.assert_called_once_with(apply=True)
+
+    @patch('apps.system.schema_startup.prepare_schema', side_effect=RuntimeError('migration failed'))
+    def test_startup_refuses_to_serve_when_database_preparation_fails(self, prepare):
+        with patch.dict(os.environ, {'DATABASE_ENGINE': 'sqlite', 'AUTO_MIGRATE_ON_STARTUP': 'True', 'DTCALL_SKIP_STARTUP_MIGRATE': ''}):
+            with self.assertRaisesRegex(RuntimeError, 'migration failed'):
+                database_setup.initialize_database_on_startup()
+        prepare.assert_called_once_with(apply=True)
+
+    @patch('apps.system.schema_startup.prepare_schema')
     @patch('apps.system.database_setup.get_database_state')
-    def test_startup_migrates_configured_incomplete_database(
-        self,
-        mock_get_database_state,
-        mock_run_base_migrations,
-    ):
-        from apps.system.database_setup import (
-            DatabaseState,
-            initialize_database_on_startup,
-        )
-
-        mock_get_database_state.return_value = DatabaseState(
-            can_connect=True,
-            has_tables=False,
-        )
-
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    'DATABASE_ENGINE': 'sqlite',
-                    'AUTO_MIGRATE_ON_STARTUP': 'True',
-                    'DTCALL_SKIP_STARTUP_MIGRATE': '',
-                },
-                clear=False,
-            ),
-            patch('apps.system.database_setup.initialize_system_seed_data') as mock_seed_data,
-        ):
-            initialize_database_on_startup()
-
-        mock_run_base_migrations.assert_called_once()
-        mock_seed_data.assert_called_once_with()
-
-    @patch('apps.system.database_setup.initialize_system_seed_data')
-    @patch('apps.system.database_setup.get_database_state')
-    def test_startup_repairs_missing_seed_data_when_schema_is_complete(
-        self,
-        mock_get_database_state,
-        mock_seed_data,
-    ):
-        from apps.system.database_setup import DatabaseState, initialize_database_on_startup
-
-        mock_get_database_state.return_value = DatabaseState(
-            can_connect=True,
-            has_tables=True,
-        )
-        with patch.dict(
-            os.environ,
-            {
-                'DATABASE_ENGINE': 'sqlite',
-                'AUTO_MIGRATE_ON_STARTUP': 'True',
-                'DTCALL_SKIP_STARTUP_MIGRATE': '',
-            },
-            clear=False,
-        ):
-            self.assertFalse(initialize_database_on_startup())
-
-        mock_seed_data.assert_called_once_with()
-
-    @patch('apps.system.database_setup.call_command')
-    @patch('apps.system.database_setup.get_database_state')
-    def test_complete_schema_skips_database_migrations(
-        self,
-        mock_get_database_state,
-        mock_call_command,
-    ):
-        from apps.system.database_setup import DatabaseState, run_base_migrations
-
-        expected_state = DatabaseState(
-            can_connect=True,
-            has_tables=True,
-            missing_tables=(),
-            missing_columns={},
-        )
-        mock_get_database_state.return_value = expected_state
-
-        state = run_base_migrations()
-
-        self.assertEqual(state, expected_state)
-        mock_call_command.assert_not_called()
-
-    @patch('apps.system.database_setup.call_command')
-    @patch('apps.system.database_setup.get_database_state')
-    def test_migrations_resume_initial_schema_created_before_interruption(
-        self,
-        mock_get_database_state,
-        mock_call_command,
-    ):
-        from apps.system.database_setup import DatabaseState, run_base_migrations
-
-        initial_state = DatabaseState(can_connect=True, has_tables=False)
-        complete_state = DatabaseState(can_connect=True, has_tables=True)
-        mock_get_database_state.side_effect = [initial_state, complete_state, complete_state]
-
-        run_base_migrations()
-
-        self.assertTrue(mock_call_command.call_args.kwargs['fake_initial'])
-
-    @patch('apps.system.database_setup.call_command')
-    @patch('apps.system.database_setup.get_database_state')
-    def test_migration_output_is_forwarded_to_progress_callback(
-        self,
-        mock_get_database_state,
-        mock_call_command,
-    ):
-        from apps.system.database_setup import DatabaseState, run_base_migrations
-
-        initial_state = DatabaseState(can_connect=True, has_tables=False)
-        complete_state = DatabaseState(can_connect=True, has_tables=True)
-        mock_get_database_state.side_effect = [initial_state, complete_state, complete_state]
-        mock_call_command.side_effect = lambda *args, **kwargs: print(
-            'Applying oa.0002_initial... OK'
-        )
+    def test_migration_output_is_forwarded_to_progress_callback(self, state, prepare):
+        prepare.side_effect = lambda: print('Applying oa.0002_initial... OK')
         progress = []
-
-        run_base_migrations(progress_callback=progress.append)
-
-        self.assertTrue(any('Applying oa.0002_initial' in line for line in progress))
-
-    def test_schema_repair_skips_existing_auto_created_many_to_many_table(self):
-        from apps.system.database_setup import _repair_schema_gaps
-
-        through_meta = SimpleNamespace(
-            auto_created=True,
-            db_table='oa_approval_step_approvers',
-        )
-        field = SimpleNamespace(
-            remote_field=SimpleNamespace(through=SimpleNamespace(_meta=through_meta))
-        )
-        model = SimpleNamespace(
-            _meta=SimpleNamespace(
-                db_table='oa_approval_step',
-                local_many_to_many=[field],
-                local_fields=[],
-            )
-        )
-        tables = ['oa_approval_step_approvers']
-        schema_editor = MagicMock()
-
-        def create_model(created_model):
-            self.assertEqual(created_model._meta.local_many_to_many, [])
-            tables.append(created_model._meta.db_table)
-
-        schema_editor.create_model.side_effect = create_model
-        connection = MagicMock()
-        connection.introspection.table_names.side_effect = lambda: list(tables)
-        connection.schema_editor.return_value.__enter__.return_value = schema_editor
-
-        with (
-            patch('apps.system.database_setup.connections', {'default': connection}),
-            patch('apps.system.database_setup._migration_models_by_table', return_value={
-                'oa_approval_step': model,
-            }),
-            patch('apps.system.database_setup._table_columns', return_value=set()),
-        ):
-            _repair_schema_gaps()
-
-        self.assertEqual(model._meta.local_many_to_many, [field])
-        schema_editor.create_model.assert_called_once_with(model)
+        self.assertEqual(database_setup.run_base_migrations(progress_callback=progress.append), state.return_value)
+        self.assertEqual(progress, ['Applying oa.0002_initial... OK'])
 
     def test_database_state_marks_missing_tables_or_columns_as_incomplete(self):
         from apps.system.database_setup import DatabaseState
@@ -913,7 +784,7 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
         self.assertTrue(missing_table_state.needs_setup)
         self.assertTrue(missing_column_state.needs_setup)
     @patch('apps.system.database_setup.get_database_state')
-    @patch('apps.system.database_setup.call_command')
+    @patch('apps.system.schema_startup.prepare_schema')
     def test_migrations_do_not_depend_on_process_console(
         self,
         mock_call_command,
@@ -929,13 +800,8 @@ class DatabaseSetupMigrationOutputTests(SimpleTestCase):
                 return None
 
         mock_call_command.side_effect = lambda *args, **kwargs: print('migration output')
-        initial_state = DatabaseState(can_connect=True, has_tables=False)
         expected_state = DatabaseState(can_connect=True, has_tables=True)
-        mock_get_database_state.side_effect = [
-            initial_state,
-            expected_state,
-            expected_state,
-        ]
+        mock_get_database_state.return_value = expected_state
 
         with patch('sys.stdout', BrokenConsole()), patch('sys.stderr', BrokenConsole()):
             state = run_base_migrations()
@@ -1050,7 +916,61 @@ class UpdateCenterPermissionTests(TestCase):
         self.assertFalse(context['APP_UPDATE_ADMIN_VISIBLE'])
 
 
+@override_settings(MIDDLEWARE=[
+    item for item in settings.MIDDLEWARE
+    if item != 'apps.system.middleware.database_setup_middleware.DatabaseSetupMiddleware'
+])
 class MenuPermissionMappingTests(TestCase):
+    def test_enabled_local_menu_routes_have_configurable_permissions(self):
+        from apps.user.views.group_permission_view import GroupPermissionView, _menu_entry_codes
+
+        catalog = {item['full_codename'] for item in GroupPermissionView()._get_all_defined_permission_nodes()}
+        for menu in system_menus.values():
+            url = menu['src'].partition('?')[0]
+            if menu['status'] != 1 or not url.startswith('/') or url.startswith('//'):
+                continue
+            with self.subTest(url=url):
+                codes = _menu_entry_codes(Menu(src=menu['src']))
+                self.assertTrue(codes)
+                self.assertFalse(set(codes) - catalog)
+
+    def test_hr_and_advanced_finance_menu_nodes_are_configurable(self):
+        catalog = set(get_all_permission_codenames())
+        for url in ('/hrbp/positions/', '/hrbp/dashboard/', '/hrbp/screening/', '/hrbp/interviews/',
+                    '/hrbp/exams/', '/hrbp/onboarding/', '/hrbp/config/', '/payroll/',
+                    '/finance/payment/', '/finance/advanced/receivable/'):
+            with self.subTest(url=url):
+                self.assertIn(get_permission_from_src(url), catalog)
+
+    def test_read_only_role_can_open_its_finance_page_but_not_payroll(self):
+        from django.contrib.auth.models import Permission
+        from django.contrib.contenttypes.models import ContentType
+        from apps.home.views import _build_menu_tree
+
+        user = get_user_model().objects.create_user(username='finance-page-role', password='test-only-secret')
+        content_type, _ = ContentType.objects.get_or_create(app_label='user', model='permission')
+        perm, _ = Permission.objects.get_or_create(content_type=content_type, codename='view_payment', defaults={'name': '查看付款'})
+        user.user_permissions.add(perm)
+        menus = [Menu(id=90001, title='付款', src='/finance/payment/'), Menu(id=90002, title='薪资', src='/payroll/')]
+        self.assertEqual(_build_menu_tree(menus, user.get_all_permissions(), False)[1], menus[:1])
+        self.client.force_login(user)
+        self.assertEqual(self.client.get('/finance/payment/').status_code, 200)
+        denied = self.client.get('/payroll/')
+        self.assertContains(denied, 'dtcall:access-denied', status_code=403)
+        self.assertEqual(self.client.post('/payroll/periods/create/', HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 403)
+
+    def test_single_finance_statistics_grant_does_not_allow_other_reports(self):
+        from django.contrib.auth.models import Permission
+
+        user = get_user_model().objects.create_user(username='finance-statistics-role', password='test-only-secret')
+        user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='view_payment_record',
+        ))
+        self.client.force_login(user)
+        self.assertEqual(self.client.get('/finance/statistics/payment/').status_code, 200)
+        self.assertEqual(self.client.get('/finance/statistics/invoice/').status_code, 403)
+
+
     def test_menu_urls_map_to_expected_permissions(self):
         cases = {
             '/finance/': 'view_finance',

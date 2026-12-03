@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import time
 import zipfile
@@ -125,6 +126,17 @@ def update_center_latest_url(
     return f"{DEFAULT_UPDATE_CENTER.rstrip('/')}/api/public/updates/latest?{urlencode(query)}"
 
 
+def update_center_releases_url(
+    channel: Optional[str] = None,
+    platform: Optional[str] = None,
+) -> str:
+    query = {
+        "channel": channel or DEFAULT_UPDATE_CHANNEL,
+        "platform": platform or DEFAULT_UPDATE_PLATFORM,
+    }
+    return f"{DEFAULT_UPDATE_CENTER.rstrip('/')}/api/public/releases?{urlencode(query)}"
+
+
 def fetch_latest_release_info(
     version: Optional[str] = None,
     channel: Optional[str] = None,
@@ -145,6 +157,23 @@ def fetch_latest_release_info(
     if not isinstance(data, dict):
         raise ValueError("更新中心返回的数据格式无效")
     return data
+
+
+def fetch_release_history(
+    channel: Optional[str] = None,
+    platform: Optional[str] = None,
+    timeout: int = 20,
+) -> list[dict[str, Any]]:
+    response = requests.get(
+        update_center_releases_url(channel=channel, platform=platform),
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        raise ValueError("更新中心返回的发布列表格式无效")
+    return [item for item in data if isinstance(item, dict)]
 
 
 def fetch_release_info_for_target(
@@ -174,6 +203,8 @@ def check_for_updates() -> dict[str, Any]:
         "latest_version": None,
         "update_available": False,
         "changelog": [],
+        "updates": [],
+        "update_count": 0,
         "checked_at": datetime.now().isoformat(),
         "source": "official_update_center",
         "release": None,
@@ -196,6 +227,85 @@ def check_for_updates() -> dict[str, Any]:
                 "platform": data.get("platform") or release.get("platform") or DEFAULT_UPDATE_PLATFORM,
             }
         )
+        if update_available and latest_version:
+            channel = result["channel"]
+            platform = result["platform"]
+            try:
+                history = fetch_release_history(channel=channel, platform=platform, timeout=8)
+                updates = []
+                for item in history:
+                    item_version = item.get("version")
+                    if not item_version or item.get("status") != "published":
+                        continue
+                    if compare_versions(item_version, current_version) <= 0:
+                        continue
+                    if compare_versions(item_version, latest_version) > 0:
+                        continue
+                    if item.get("channel") and item.get("channel") != channel:
+                        continue
+                    if item.get("platform") and item.get("platform") != platform:
+                        continue
+                    updates.append(
+                        {
+                            "version": item_version,
+                            "build": item.get("build") or "",
+                            "title": item.get("title") or "",
+                            "summary": item.get("summary") or "",
+                            "published_at": item.get("publishedAt") or item.get("published_at") or "",
+                            "highlights": item.get("highlights") if isinstance(item.get("highlights"), list) else [],
+                            "release_notes": item.get("releaseNotesMarkdown") or item.get("release_notes") or "",
+                            "channel": item.get("channel") or channel,
+                            "platform": item.get("platform") or platform,
+                        }
+                    )
+                updates.sort(key=lambda item: version_parts(item["version"]))
+                latest_item = next(
+                    (
+                        item for item in updates
+                        if normalize_version(item["version"]) == normalize_version(latest_version)
+                    ),
+                    None,
+                )
+                if latest_item:
+                    latest_item["release_notes"] = latest_item["release_notes"] or result.get("release_notes") or ""
+                    latest_item["highlights"] = latest_item["highlights"] or (
+                        changelog if isinstance(changelog, list) else []
+                    )
+                    latest_item["build"] = latest_item["build"] or release.get("build") or ""
+                    latest_item["summary"] = latest_item["summary"] or release.get("summary") or ""
+                else:
+                    updates.append(
+                        {
+                            "version": latest_version,
+                            "build": release.get("build") or "",
+                            "title": release.get("title") or "",
+                            "summary": release.get("summary") or "",
+                            "published_at": release.get("publishedAt") or "",
+                            "highlights": changelog if isinstance(changelog, list) else [],
+                            "release_notes": result.get("release_notes") or "",
+                            "channel": channel,
+                            "platform": platform,
+                        }
+                    )
+                    updates.sort(key=lambda item: version_parts(item["version"]))
+                result["updates"] = updates[-50:]
+                result["update_count"] = len(result["updates"])
+            except Exception as exc:
+                result["history_error"] = str(exc)
+                result["updates"] = [
+                    {
+                        "version": latest_version,
+                        "build": release.get("build") or "",
+                        "title": release.get("title") or "",
+                        "summary": release.get("summary") or "",
+                        "published_at": release.get("publishedAt") or "",
+                        "highlights": changelog if isinstance(changelog, list) else [],
+                        "release_notes": result.get("release_notes") or "",
+                        "channel": channel,
+                        "platform": platform,
+                    }
+                ]
+                result["update_count"] = 1
     except Exception as exc:
         logger.warning("update center check failed: %s", exc)
         result["error"] = str(exc)
@@ -251,7 +361,15 @@ def backup_database() -> dict[str, Any]:
         filepath = backup_dir / f"pre_update_backup_{version}_{timestamp}.sqlite3"
         if not db_path.exists():
             return {"success": False, "error": f"DB not found: {db_path}"}
-        shutil.copy2(str(db_path), str(filepath))
+        from contextlib import closing
+
+        try:
+            with closing(sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro', uri=True)) as source, \
+                 closing(sqlite3.connect(filepath)) as target:
+                source.backup(target)
+        except sqlite3.Error as exc:
+            filepath.unlink(missing_ok=True)
+            return {"success": False, "error": str(exc)}
         return {"success": True, "file": str(filepath), "size_bytes": filepath.stat().st_size}
 
     if "mysql" in engine:
@@ -353,15 +471,18 @@ def sha256_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_release_package(release: dict[str, Any]) -> dict[str, Any]:
+def download_release_package(release: dict[str, Any], *, allow_redirects: bool = True,
+                             destination: Optional[Path] = None) -> dict[str, Any]:
     package_url = str(release.get("packageUrl") or "").strip()
     if not package_url:
         return {"success": False, "error": "发布版本未配置更新包地址"}
     filename = package_url.rstrip("/").split("/")[-1] or f"dtcall-release-{release.get('version', 'unknown')}.zip"
-    target = downloads_root() / filename
+    target = destination if destination is not None else downloads_root() / filename
     try:
-        with requests.get(package_url, stream=True, timeout=120) as response:
+        with requests.get(package_url, stream=True, timeout=120, allow_redirects=allow_redirects) as response:
             response.raise_for_status()
+            if response.status_code != 200:
+                return {"success": False, "error": f"更新包地址返回 HTTP {response.status_code}"}
             with target.open("wb") as handle:
                 for chunk in response.iter_content(chunk_size=1024 * 1024):
                     if chunk:
@@ -388,11 +509,11 @@ def verify_release_package(package_path: str | Path, expected_checksum: Optional
     return {"success": True, "checksum": actual, "file": str(path), "size_bytes": path.stat().st_size}
 
 
-def extract_release_package(package_path: str | Path) -> dict[str, Any]:
+def extract_release_package(package_path: str | Path, *, destination: Optional[Path] = None) -> dict[str, Any]:
     path = Path(package_path)
     if not path.exists():
         return {"success": False, "error": f"更新包不存在: {path}"}
-    target = staging_root() / f"{path.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    target = destination if destination is not None else staging_root() / f"{path.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     target.mkdir(parents=True, exist_ok=True)
     try:
         with zipfile.ZipFile(path, "r") as archive:

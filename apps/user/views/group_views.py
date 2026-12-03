@@ -1,14 +1,18 @@
-from django.views.generic import ListView, DetailView, CreateView, UpdateView, DeleteView
+from django.views.generic import ListView
 from django.views import View
 from django.http import JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.auth.models import Group
-from django.urls import reverse_lazy
 from django.shortcuts import render
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from apps.user.models.permission import GroupExtension, DepartmentGroup
+from apps.user.auth_backend import clear_user_permission_cache
+from apps.user.models import Admin
+from .group_permission_view import clear_permission_cache_for_group
+from .role_assignment_views import can_change_role_assignments
 
 
 class GroupListAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
@@ -73,12 +77,11 @@ class GroupListAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
 class GroupDetailAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
     """用户组详情API视图"""
-    permission_required = 'user.view_role'
+    permission_required = ('user.view_role', 'user.delete_role')
 
-    def get_permission_required(self):
-        if self.request.method == 'DELETE':
-            return ('user.delete_role',)
-        return super().get_permission_required()
+    def has_permission(self):
+        required = 'user.delete_role' if self.request.method == 'DELETE' else 'user.view_role'
+        return self.request.user.has_perm(required)
 
     def get(self, request, pk):
         """获取用户组详情"""
@@ -123,19 +126,13 @@ class GroupDetailAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
         try:
             group = Group.objects.get(id=pk)
 
-            # 删除GroupExtension
-            try:
-                extension = group.extension
-                extension.delete()
-            except ObjectDoesNotExist:
-                pass
-
-            # 删除部门角色关联
-            from apps.user.models.permission import DepartmentGroup
-            DepartmentGroup.objects.filter(group=group).delete()
-
-            # 删除角色
+            if not can_change_role_assignments(request.user, [group.id], []):
+                return JsonResponse({'code': 403, 'msg': '不能删除超出本人权限范围的角色'}, status=403)
+            member_ids = set(group.admin_set.values_list('id', flat=True))
+            department_ids = list(group.department_groups.values_list('department_id', flat=True))
             group.delete()
+            for user in Admin.objects.filter(Q(pk__in=member_ids) | Q(did__in=department_ids)).only('id', 'did'):
+                clear_user_permission_cache(user.id, user.did)
 
             return JsonResponse({
                 'code': 200,
@@ -151,66 +148,6 @@ class GroupDetailAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
                 'code': 500,
                 'msg': f'删除失败: {str(e)}'
             })
-
-
-class GroupListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
-    """角色组列表视图"""
-    model = Group
-    template_name = 'permission/index.html'
-    context_object_name = 'groups'
-    paginate_by = 10
-    permission_required = 'user.view_role'
-
-    def get_queryset(self):
-        return Group.objects.all().order_by('-id')
-
-
-class GroupDetailView(LoginRequiredMixin, PermissionRequiredMixin, DetailView):
-    """角色组详情视图"""
-    model = Group
-    template_name = 'permission/view.html'
-    context_object_name = 'group'
-    permission_required = 'user.view_role'
-
-
-class GroupCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
-    """创建角色组视图"""
-    model = Group
-    template_name = 'permission/form.html'
-    fields = ['name']
-    success_url = reverse_lazy('user:group_list')
-    permission_required = 'user.add_role'
-
-    def form_valid(self, form):
-        """在创建Group后自动创建GroupExtension"""
-        response = super().form_valid(form)
-        # 自动创建GroupExtension
-        GroupExtension.objects.get_or_create(
-            group=self.object, defaults={'status': True})
-        return response
-
-
-class GroupUpdateViewCBV(
-        LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
-    """更新角色组视图（CBV版本）"""
-    model = Group
-    template_name = 'permission/form.html'
-    fields = ['name']
-    success_url = reverse_lazy('user:group_list')
-    permission_required = 'user.change_role'
-
-
-class GroupDeleteViewCBV(
-        LoginRequiredMixin, PermissionRequiredMixin, DeleteView):
-    """删除角色组视图（CBV版本）"""
-    model = Group
-    success_url = reverse_lazy('user:group_list')
-    permission_required = 'user.delete_role'
-
-    def delete(self, request, *args, **kwargs):
-        self.object = self.get_object()
-        self.object.delete()
-        return JsonResponse({'code': 200, 'msg': 'success'})
 
 
 class GroupCreateAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
@@ -253,19 +190,23 @@ class GroupUpdateView(LoginRequiredMixin, PermissionRequiredMixin, View):
             group = Group.objects.get(id=pk)
             name = request.POST.get('name', '')
             description = request.POST.get('description', '')
-            status = request.POST.get('status', '') == 'true'
-
             if not name:
                 return JsonResponse({'code': 400, 'msg': '角色名称不能为空'})
-
-            group.name = name
-            group.save()
-
-            extension, created = GroupExtension.objects.get_or_create(
-                group=group)
-            extension.description = description
-            extension.status = status
-            extension.save()
+            extension = getattr(group, 'extension', None) or GroupExtension(group=group)
+            if 'status' in request.POST:
+                status = request.POST['status'] == 'true'
+                if status != extension.status and not (
+                    request.user.has_perm('user.toggle_role_status') and
+                    can_change_role_assignments(request.user, [], [group.id])
+                ):
+                    return JsonResponse({'code': 403, 'msg': '没有权限更改此角色状态'}, status=403)
+                extension.status = status
+            with transaction.atomic():
+                group.name = name
+                group.save(update_fields=['name'])
+                extension.description = description
+                extension.save()
+            clear_permission_cache_for_group(group.id)
 
             return JsonResponse({'code': 200, 'msg': '更新成功'})
 
@@ -283,12 +224,15 @@ class GroupStatusToggleView(LoginRequiredMixin, PermissionRequiredMixin, View):
         """切换角色状态"""
         try:
             group = Group.objects.get(id=pk)
+            if not can_change_role_assignments(request.user, [], [group.id]):
+                return JsonResponse({'code': 403, 'msg': '不能更改超出本人权限范围的角色状态'}, status=403)
 
             # 获取或创建GroupExtension
             extension, created = GroupExtension.objects.get_or_create(
                 group=group)
             extension.status = not extension.status
             extension.save()
+            clear_permission_cache_for_group(group.id)
 
             return JsonResponse({
                 'code': 200,
@@ -331,12 +275,13 @@ class RoleManagementView(LoginRequiredMixin, View):
         })
 
 
-class RoleListView(LoginRequiredMixin, ListView):
+class RoleListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
     """角色列表视图"""
     model = Group
     template_name = 'permission/role_list.html'
     context_object_name = 'roles'
     paginate_by = 20
+    permission_required = 'user.view_role'
 
     def get_queryset(self):
         """获取角色列表"""

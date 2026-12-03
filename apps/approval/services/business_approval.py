@@ -6,7 +6,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 
 from apps.approval.models import Approval, ApprovalRecord
-from apps.approval.services.default_flows import ensure_default_flows
+from apps.approval.services.default_flows import WORKFORCE_APPROVALS, ensure_default_flows
 
 
 def approvals_for_scope(user, scope, *, business_type=None):
@@ -98,7 +98,7 @@ def sync_business_record(approval):
 
 
 @transaction.atomic
-def submit_business_record(record, business_type, applicant, *, cc_user_ids=None):
+def submit_business_record(record, business_type, applicant, *, cc_user_ids=None, content=None):
     from apps.approval.views import _ensure_initial_tasks
 
     flow = ensure_default_flows()[business_type]
@@ -112,7 +112,7 @@ def submit_business_record(record, business_type, applicant, *, cc_user_ids=None
             'flow': flow,
             'applicant_id': applicant.pk,
             'status': 1,
-            'content': json.dumps({'business_id': record.pk}, ensure_ascii=False),
+            'content': content or json.dumps({'business_id': record.pk}, ensure_ascii=False),
             'cc_user_ids': list(dict.fromkeys(cc_user_ids or [])),
         },
     )
@@ -141,6 +141,8 @@ def process_business_approval(approval, user, action, comment=''):
     from apps.approval.views import _activate_next_steps, _cancel_pending_tasks
 
     approval = Approval.objects.select_for_update().get(pk=approval.pk)
+    if approval.business_type in WORKFORCE_APPROVALS and (approval.status != 1 or approval.applicant_id == user.pk):
+        raise PermissionError('只能处理他人提交的待审批申请')
     if approval.business_type == 'logistics_supplier_contract':
         revision = approval.supplier_framework_revision
         if approval.status != 1 or revision.contract.approval_id != approval.pk:

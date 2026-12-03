@@ -29,6 +29,12 @@ x-django-environment: &django-environment
   CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-https://erp.dtcall.cn,https://www.dtcall.cn,https://dtcall.cn}
   DTCALL_UPDATE_AGENT_URL: ${DTCALL_UPDATE_AGENT_URL:-http://update-agent:9010}
   DTCALL_UPDATE_AGENT_TOKEN: ${DTCALL_UPDATE_AGENT_TOKEN:-}
+  DTCALL_LICENSE_PUBLIC_KEY: ${DTCALL_LICENSE_PUBLIC_KEY:-}
+  DTCALL_LICENSE_URL: ${DTCALL_LICENSE_URL:-https://www.dtcall.cn/api/public/deployments}
+  DTCALL_SCHEMA_BACKUP_DIR: /app/backups/pre_migration
+  AUTO_MIGRATE_ON_STARTUP: ${AUTO_MIGRATE_ON_STARTUP:-true}
+  DTCALL_DEPLOYMENT_ENV: ${DTCALL_DEPLOYMENT_ENV:-docker}
+  TELEMETRY_DISABLED: ${TELEMETRY_DISABLED:-false}
   DTCALL_UPDATE_HEALTHCHECK_URL: ${DTCALL_UPDATE_HEALTHCHECK_URL:-http://web:8000/system/version/health/}
   X_FRAME_OPTIONS: ${X_FRAME_OPTIONS:-SAMEORIGIN}
   DEBUG: 'False'
@@ -77,8 +83,10 @@ services:
 
   migration:
     build: .
-    command: ['python', 'manage.py', 'migrate', '--noinput']
+    command: ['python', 'manage.py', 'prepare_database', '--startup']
     environment: *django-environment
+    volumes:
+      - schema_backups:/app/backups
     depends_on:
       db:
         condition: service_healthy
@@ -143,6 +151,7 @@ services:
       - media_data:/app/media
       - staticfiles:/app/staticfiles
       - updater_data:/app/runtime/updater
+      - schema_backups:/app/backups
     restart: unless-stopped
 
   worker:
@@ -214,6 +223,13 @@ services:
       - media_data:/app/media
     restart: unless-stopped
 
+  workforce-scheduler:
+    build: .
+    command: ["sh", "-c", "while true; do python manage.py process_workforce || true; sleep 300; done"]
+    environment: *django-environment
+    depends_on: *app-depends-on
+    restart: unless-stopped
+
   ai-orchestrator:
     build: .
     command: ['python', 'manage.py', 'run_ai_orchestrator']
@@ -257,3 +273,4 @@ volumes:
   redis_data:
   staticfiles:
   updater_data:
+  schema_backups:

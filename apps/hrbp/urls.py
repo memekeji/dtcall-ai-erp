@@ -87,3 +87,26 @@ urlpatterns = [
     path('auto-generate/<int:rule_id>/preview/', views.AutoGenerateExamPreviewView.as_view(), name='auto_generate_preview'),
     path('auto-generate/<int:rule_id>/execute/', views.AutoGenerateExamView.as_view(), name='auto_generate_execute'),
 ]
+
+# Group related routes with their role-editor entry, while keeping writes separate.
+_permissions = {
+    'dashboard': ('dashboard',),
+    'positions': ('position_list position_detail resume_list resume_report batch_report_list',
+                  'position_create position_update resume_upload resume_retry'),
+    'screening': ('screening_list pipeline_detail', 'approve_candidate reject_candidate batch_approve advance_stage'),
+    'interviews': ('interview_list', 'send_invitation send_notification'),
+    'exams': ('exam_list exam_detail exam_results question_bank_list question_bank_detail auto_rule_list auto_generate_preview',
+              'exam_create exam_create_drawer exam_edit exam_review question_create question_update question_delete '
+              'question_bank_create question_bank_edit question_bank_delete question_bank_add_question '
+              'auto_rule_create auto_rule_edit auto_generate_execute'),
+    'onboarding': ('onboarding_list', 'onboarding_manage'),
+    'config': ('config api_config', 'config_update'),
+}
+_route_permissions = {
+    route: f'user.{action}_hrbp_{section}'
+    for section, groups in _permissions.items()
+    for action, names in zip(('view', 'manage'), groups)
+    for route in names.split()
+}
+for _pattern in urlpatterns:
+    _pattern.callback.permission_required = _route_permissions[_pattern.name]

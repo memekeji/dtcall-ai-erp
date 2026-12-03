@@ -321,7 +321,9 @@ class MaterialFlowService:
             request_item.save(update_fields=['issued_quantity'])
 
     @classmethod
+    @transaction.atomic
     def execute_material_issue(cls, issue, operator):
+        issue.refresh_from_db(from_queryset=MaterialIssue.objects.select_for_update())
         if issue.status != 2:
             raise MaterialFlowError('只有已审核状态的材料出库单才能执行出库')
         warehouse = cls.get_default_warehouse()
@@ -329,6 +331,17 @@ class MaterialFlowService:
             raise MaterialFlowError('未配置可用仓库，无法执行材料出库')
 
         with transaction.atomic():
+            if issue.material_request_id:
+                request = MaterialRequest.objects.select_for_update().get(pk=issue.material_request_id)
+                if request.status != 2:
+                    raise MaterialFlowError('来源领料申请未审核或已取消')
+                remaining = {item.pk: item.request_quantity - item.issued_quantity for item in request.items.all()}
+                for line in issue.items.all():
+                    if line.issue_quantity <= 0 or line.issue_quantity > remaining.get(line.material_request_item_id, 0):
+                        raise MaterialFlowError('出库数量超出来源领料申请的未领数量')
+                    remaining[line.material_request_item_id] -= line.issue_quantity
+            if not issue.items.exists():
+                raise MaterialFlowError('出库单没有可执行明细')
             stock_out = StockOut.objects.create(
                 code=cls._inventory_doc_code('PRODOUT', issue.code),
                 stock_out_type='production',
@@ -421,7 +434,7 @@ class MaterialFlowService:
                 remark=item.get('remark', ''),
             )
 
-            inventory, _ = Inventory.objects.get_or_create(
+            inventory, _ = Inventory.objects.select_for_update().get_or_create(
                 item=inventory_item,
                 warehouse=warehouse,
                 location=location,
@@ -459,7 +472,9 @@ class MaterialFlowService:
         return stock_in
 
     @classmethod
+    @transaction.atomic
     def execute_material_return(cls, material_return, operator):
+        material_return.refresh_from_db(from_queryset=MaterialReturn.objects.select_for_update())
         if material_return.status != 2:
             raise MaterialFlowError('只有已审核状态的退料单才能执行入库')
         warehouse = cls.get_default_warehouse()
@@ -478,6 +493,8 @@ class MaterialFlowService:
                 'amount': cls._to_decimal(return_item.amount),
                 'remark': f'退料单 {material_return.code}',
             })
+        if not items or any(item['quantity'] <= 0 for item in items):
+            raise MaterialFlowError('退料单没有有效明细')
         with transaction.atomic():
             stock_in = cls._execute_stock_in(
                 'PRODIN',
@@ -495,7 +512,9 @@ class MaterialFlowService:
             return stock_in
 
     @classmethod
+    @transaction.atomic
     def execute_material_scrap(cls, material_scrap, operator):
+        material_scrap.refresh_from_db(from_queryset=MaterialScrap.objects.select_for_update())
         if material_scrap.status != 2:
             raise MaterialFlowError('只有已审核状态的报废单才能执行报废')
         warehouse = cls.get_default_warehouse()
@@ -565,24 +584,31 @@ class MaterialFlowService:
             return stock_out
 
     @classmethod
+    def product_receipt_inventory_item(cls, receipt):
+        if not receipt.production_plan_id or not receipt.production_plan.product_id:
+            raise MaterialFlowError('成品入库单缺少生产计划或关联产品')
+        product = receipt.production_plan.product
+        inventory_item = cls.resolve_inventory_item(product.code, product.name)
+        if inventory_item is None:
+            raise MaterialFlowError(f'产品 {product.code} 未在库存物料档案中建立')
+        return inventory_item
+
+    @classmethod
+    @transaction.atomic
     def execute_product_receipt(cls, receipt, operator):
+        receipt.refresh_from_db(from_queryset=ProductReceipt.objects.select_for_update())
         if receipt.status != 2:
             raise MaterialFlowError('只有已审核状态的成品入库单才能执行入库')
         warehouse = cls.get_default_warehouse()
         if warehouse is None:
             raise MaterialFlowError('未配置可用仓库，无法执行成品入库')
-        if not receipt.production_plan_id or not receipt.production_plan.product_id:
-            raise MaterialFlowError('成品入库单缺少生产计划或关联产品')
-
-        inventory_item = cls.resolve_inventory_item(
-            receipt.production_plan.product.code,
-            receipt.production_plan.product.name,
-        )
-        if inventory_item is None:
-            raise MaterialFlowError(f'产品 {receipt.production_plan.product.code} 未在库存物料档案中建立')
-
-        unit_cost = cls._to_decimal(receipt.production_plan.product.price)
+        inventory_item = cls.product_receipt_inventory_item(receipt)
+        if receipt.unit_cost_snapshot is None:
+            receipt.unit_cost_snapshot = inventory_item.standard_cost
+        unit_cost = receipt.unit_cost_snapshot
         quantity = cls._to_decimal(receipt.receipt_quantity)
+        if quantity <= 0:
+            raise MaterialFlowError('成品入库数量必须大于零')
         amount = quantity * unit_cost
 
         with transaction.atomic():
@@ -604,7 +630,7 @@ class MaterialFlowService:
                 remark=f'生产成品入库：{receipt.code}',
             )
             receipt.status = 3
-            receipt.save(update_fields=['status'])
+            receipt.save(update_fields=['status', 'unit_cost_snapshot'])
             return stock_in
 
     @classmethod

@@ -2,7 +2,8 @@
 权限控制中间件
 用于拦截所有请求并检查用户是否有相应的权限
 """
-from django.http import HttpResponseForbidden, HttpResponseRedirect, JsonResponse, HttpResponse
+from django.http import HttpResponseForbidden, HttpResponseNotFound, HttpResponseRedirect, JsonResponse, HttpResponse
+from django.template.loader import render_to_string
 from django.urls import resolve
 from django.contrib.auth import logout
 from django.core.cache import cache
@@ -12,6 +13,14 @@ import logging
 logger = logging.getLogger('django')
 
 PERMISSION_CACHE_TIMEOUT = 5 * 60
+SELF_SERVICE_ROUTES = {'user:employee_center', 'user:employee_center_update'}
+
+
+def permission_popup(request, message='您没有权限访问该页面'):
+    response = HttpResponseForbidden(render_to_string('403.html', {'permission_message': message}))
+    response['Cache-Control'] = 'no-store'
+    response['X-Frame-Options'] = 'SAMEORIGIN'
+    return response
 
 
 class PermissionMiddleware:
@@ -25,6 +34,8 @@ class PermissionMiddleware:
 
     def __call__(self, request):
         path = request.path
+        if path.startswith('/media/backups/'):
+            return HttpResponseNotFound()
 
         if self._should_skip_permission_check(path):
             return self.get_response(request)
@@ -37,13 +48,23 @@ class PermissionMiddleware:
             return self._handle_unauthenticated(request, path)
 
         if hasattr(request.user, 'is_superuser') and request.user.is_superuser:
-            return self.get_response(request)
+            return self._handle_response(request)
 
         if not self._has_permission(request, path):
             logger.warning(f"用户 {request.user.username} 尝试访问无权限的URL: {path}")
-            return HttpResponseForbidden("您没有权限访问该页面")
+            if self._is_ajax_request(request):
+                return JsonResponse({'code': 403, 'msg': '您没有权限执行此操作'}, status=403)
+            return permission_popup(request)
 
-        return self.get_response(request)
+        return self._handle_response(request)
+
+    def _handle_response(self, request):
+        response = self.get_response(request)
+        if (response.status_code == 403 and request.method in ('GET', 'HEAD')
+                and not self._is_ajax_request(request)
+                and response.get('Content-Type', '').startswith('text/html')):
+            return permission_popup(request)
+        return response
 
     def _handle_unauthenticated(self, request, path):
         """处理未登录用户请求"""
@@ -69,10 +90,14 @@ class PermissionMiddleware:
         return HttpResponseRedirect(login_url)
 
     def _should_skip_permission_check(self, path):
+        if path in ('/', '/logout/'):
+            return True
+
         skip_urls = [
             '/user/login/', '/user/logout/', '/user/login-submit/',
             '/static/', '/media/', '/favicon.ico', '/captcha/',
             '/system/version/health/',
+            '/system/deployment/',
             '/admin/', '/home/main/', '/home/dashboard/',
             '/home/quick-menus/', '/home/menu-usage/',
             '/get-new-captcha/', '/api/common/', '/setup/database/',
@@ -85,6 +110,8 @@ class PermissionMiddleware:
             '/disk/onlyoffice/document/',
             '/disk/onlyoffice/callback/',
         ]
+        if path.startswith('/home/dashboard/'):
+            return path == '/home/dashboard/'
         return any(path.startswith(url) for url in skip_urls)
 
     def _is_ajax_request(self, request):
@@ -100,18 +127,14 @@ class PermissionMiddleware:
 
     def _has_permission(self, request, path):
         try:
-            from apps.system.context_processors import get_permission_from_src
+            from apps.system.context_processors import get_permission_from_src, route_permission_requirement
             from apps.user.models import Menu
             from django.core.cache import cache
 
-            resolver_match = resolve(path)
-            view_func = resolver_match.func
-
-            permission_required = getattr(
-                view_func, 'permission_required', None)
-            if permission_required is None:
-                permission_required = getattr(
-                    getattr(view_func, 'view_class', None), 'permission_required', None)
+            resolver_match = resolve(request.path_info)
+            if resolver_match.view_name in SELF_SERVICE_ROUTES:
+                return True
+            permission_required = route_permission_requirement(resolver_match)
 
             if permission_required:
                 if isinstance(permission_required, str):

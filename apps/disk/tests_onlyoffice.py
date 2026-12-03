@@ -170,6 +170,15 @@ class OnlyOfficeIntegrationTests(TestCase):
         self.assertEqual(payload['document']['title'], disk_file.original_name)
         self.assertEqual(payload['editorConfig']['mode'], 'edit')
 
+    @patch('apps.system.middleware.deployment_license.writes_allowed', return_value=False)
+    def test_deployment_read_only_forces_owner_into_view_mode(self, _writes_allowed):
+        disk_file = self._create_disk_file()
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('disk:onlyoffice_config', args=[disk_file.id]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['editorConfig']['mode'], 'view')
+        self.assertFalse(response.json()['document']['permissions']['edit'])
+
     def test_onlyoffice_editor_config_returns_view_mode_for_shared_user(self):
         disk_file = self._create_disk_file()
         disk_file.shared_users.add(self.viewer)

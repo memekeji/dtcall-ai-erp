@@ -22,6 +22,7 @@
                     </div>
                 </div>
                 <div class="sc-toolbar-right">
+                    {% if can_sync_sources %}
                     <form method="post" action="{% url 'supply_chain:source_sync' %}">
                         {% csrf_token %}
                         <input type="hidden" name="target" value="dashboard">
@@ -29,9 +30,7 @@
                             <i class="layui-icon layui-icon-refresh-3"></i> 同步真实业务来源
                         </button>
                     </form>
-                    <a href="{% url 'supply_chain:forecast_list' %}" class="layui-btn layui-btn-sm">
-                        <i class="layui-icon layui-icon-chart-screen"></i> 进入业务台账
-                    </a>
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -81,14 +80,14 @@
                 <div class="sc-metric-panel">
                     <h4>业务入口</h4>
                     <div class="sc-action-group">
-                        <a href="{% url 'supply_chain:forecast_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">需求预测</a>
-                        <a href="{% url 'supply_chain:outsource_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">委外齐套</a>
-                        <a href="{% url 'supply_chain:pr_review_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">PR 审核</a>
-                        <a href="{% url 'supply_chain:price_review_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">单价复核</a>
-                        <a href="{% url 'supply_chain:sample_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">打样管理</a>
-                        <a href="{% url 'supply_chain:forecast_trend' %}" class="layui-btn layui-btn-sm layui-btn-primary">预测趋势</a>
-                        <a href="{% url 'supply_chain:price_review_report' %}" class="layui-btn layui-btn-sm layui-btn-primary">成本报表</a>
-                        <a href="{% url 'supply_chain:inventory_analysis' %}" class="layui-btn layui-btn-sm layui-btn-primary">库存分析</a>
+                    {% if perms.user.view_supply_chain_forecast %}<a href="{% url 'supply_chain:forecast_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">需求预测</a>{% endif %}
+                    {% if perms.user.view_supply_chain_outsource %}<a href="{% url 'supply_chain:outsource_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">委外齐套</a>{% endif %}
+                    {% if perms.user.view_supply_chain_pr_review %}<a href="{% url 'supply_chain:pr_review_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">PR 审核</a>{% endif %}
+                    {% if perms.user.view_supply_chain_price_review %}<a href="{% url 'supply_chain:price_review_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">单价复核</a>{% endif %}
+                    {% if perms.user.view_supply_chain_sample %}<a href="{% url 'supply_chain:sample_list' %}" class="layui-btn layui-btn-sm layui-btn-primary">打样管理</a>{% endif %}
+                    {% if perms.user.view_supply_chain_forecast %}<a href="{% url 'supply_chain:forecast_trend' %}" class="layui-btn layui-btn-sm layui-btn-primary">预测趋势</a>{% endif %}
+                    {% if perms.user.view_supply_chain_price_review %}<a href="{% url 'supply_chain:price_review_report' %}" class="layui-btn layui-btn-sm layui-btn-primary">成本报表</a>{% endif %}
+                    {% if perms.user.view_supply_chain_inventory_analysis %}<a href="{% url 'supply_chain:inventory_analysis' %}" class="layui-btn layui-btn-sm layui-btn-primary">库存分析</a>{% endif %}
                     </div>
                 </div>
                 <div class="sc-metric-panel">
@@ -104,6 +103,7 @@
     </div>
 
     <div class="sc-metric-list">
+        {% if perms.user.view_supply_chain_forecast %}
         <div class="sc-metric-panel">
             <h4>最新预测计划</h4>
             <table class="layui-table sc-table-compact" lay-skin="line">
@@ -117,7 +117,7 @@
                 <tbody>
                     {% for plan in recent_forecasts %}
                     <tr>
-                        <td>{{ plan.code }}</td>
+                        <td><a href="{% url 'supply_chain:forecast_detail' plan.pk %}">{{ plan.code }}</a></td>
                         <td>{{ plan.name }}</td>
                         <td><span class="sc-pill">{{ plan.get_status_display }}</span></td>
                     </tr>
@@ -127,6 +127,8 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
+        {% if perms.user.view_supply_chain_pr_review %}
         <div class="sc-metric-panel">
             <h4>最新 PR 任务</h4>
             <table class="layui-table sc-table-compact" lay-skin="line">
@@ -140,7 +142,7 @@
                 <tbody>
                     {% for task in recent_pr_tasks %}
                     <tr>
-                        <td>{{ task.code }}</td>
+                        <td><a href="{% url 'supply_chain:pr_review_detail' task.pk %}">{{ task.code }}</a></td>
                         <td>{{ task.title }}</td>
                         <td><span class="sc-pill {% if task.is_abnormal %}warning{% endif %}">{{ task.get_status_display }}</span></td>
                     </tr>
@@ -150,6 +152,8 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
+        {% if perms.user.view_supply_chain_sample %}
         <div class="sc-metric-panel">
             <h4>最新打样申请</h4>
             <table class="layui-table sc-table-compact" lay-skin="line">
@@ -163,7 +167,7 @@
                 <tbody>
                     {% for sample in recent_samples %}
                     <tr>
-                        <td>{{ sample.code }}</td>
+                        <td><a href="{% url 'supply_chain:sample_detail' sample.pk %}">{{ sample.code }}</a></td>
                         <td>{{ sample.material_name }}</td>
                         <td><span class="sc-pill {% if sample.status == 'pickup_pending' %}warning{% elif sample.status == 'picked_up' %}success{% endif %}">{{ sample.get_status_display }}</span></td>
                     </tr>
@@ -173,6 +177,7 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

@@ -9,7 +9,7 @@ from django.contrib import messages
 from django.core.cache import cache
 from ..models import Admin
 from apps.department.models import Department
-from ..models.permission import DepartmentGroup
+from apps.user.department_scope import check_employee_management, filter_employees_by_department
 from ..forms import EmployeeForm
 from apps.user.utils.date_utils import format_legacy_date
 from apps.user.utils.date_utils import current_timestamp
@@ -18,40 +18,6 @@ import datetime
 
 logger = logging.getLogger(__name__)
 
-
-def _inherit_user_department_roles(user):
-    """
-    继承用户所属部门的角色
-    当用户登录时，自动将用户加入其所在部门关联的所有角色组
-    仅支持 Admin 模型（使用 did 字段）
-    """
-    try:
-        if not user or not hasattr(user, 'did') or not user.did:
-            return
-        
-        department_id = user.did
-        
-        try:
-            department = Department.objects.get(id=department_id)
-        except Department.DoesNotExist:
-            logger.warning(f"部门不存在: {department_id}")
-            return
-        
-        links = DepartmentGroup.objects.filter(
-            department=department
-        ).select_related('group')
-        
-        added_count = 0
-        for link in links:
-            if link.group and not user.groups.filter(id=link.group.id).exists():
-                user.groups.add(link.group)
-                logger.info(f"用户 {user.username} 自动加入部门角色: {link.group.name}")
-                added_count += 1
-        
-        if added_count > 0:
-            logger.info(f"用户 {user.username} 继承部门 {department.name} 的 {added_count} 个角色")
-    except Exception as e:
-        logger.error(f"继承用户部门角色失败: {e}")
 
 class AdminListAPIView(LoginRequiredMixin, View):
     """员工列表API接口，提供JSON数据"""
@@ -354,49 +320,36 @@ class AdminDeleteView(LoginRequiredMixin, View):
             context['object'] = None
         return context
 
-# 批量导入员工
-class BatchImportView(LoginRequiredMixin, View):
-    def get(self, request):
-        return render(request, 'adm/user/batch_import.html')
-    
-    def post(self, request):
-        try:
-            file = request.FILES.get('file')
-            # 此处添加Excel文件处理逻辑
-            return JsonResponse({'code': 0, 'msg': '导入成功'}, json_dumps_params={'ensure_ascii': False})
-        except Exception as e:
-            return JsonResponse({'code': 1, 'msg': str(e)}, json_dumps_params={'ensure_ascii': False})
-
 # 重置密码
-class ResetPasswordView(LoginRequiredMixin, View):
-    
+class ResetPasswordView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    permission_required = 'user.change_employee'
+
+    @transaction.atomic
     def post(self, request, pk):
-        try:
-            
-            admin = get_object_or_404(Admin, pk=pk)
-            password = request.POST.get('password')
-            if not password:
-                return JsonResponse({'code': 1, 'msg': '密码不能为空'}, json_dumps_params={'ensure_ascii': False})
-            from django.contrib.auth.hashers import make_password
-            admin.pwd = make_password(password)
-            admin.save()
-            return JsonResponse({'code': 0, 'msg': '密码重置成功'}, json_dumps_params={'ensure_ascii': False})
-        except Exception as e:
-            return JsonResponse({'code': 1, 'msg': str(e)}, json_dumps_params={'ensure_ascii': False})
+        admin = get_object_or_404(filter_employees_by_department(Admin.objects.select_for_update(), request.user), pk=pk)
+        check_employee_management(request.user, admin)
+        password = request.POST.get('password', '')
+        if not password.strip() or len(password) > 128:
+            return JsonResponse({'code': 400, 'msg': '密码不能为空或超过128字符'}, status=400)
+        admin.set_password(password)
+        admin.pwd = admin.password
+        admin.save(update_fields=['password', 'pwd'])
+        return JsonResponse({'code': 0, 'msg': '密码重置成功'})
 
 # 更改员工状态
-class ChangeStatusView(LoginRequiredMixin, View):
-    
+class ChangeStatusView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    permission_required = 'user.change_employee'
+
+    @transaction.atomic
     def post(self, request, pk):
-        try:
-            
-            admin = get_object_or_404(Admin, pk=pk)
-            status = int(request.POST.get('status', 0))
-            admin.status = status
-            admin.save()
-            return JsonResponse({'code': 0, 'msg': '状态更新成功'}, json_dumps_params={'ensure_ascii': False})
-        except Exception as e:
-            return JsonResponse({'code': 1, 'msg': str(e)}, json_dumps_params={'ensure_ascii': False})
+        admin = get_object_or_404(filter_employees_by_department(Admin.objects.select_for_update(), request.user), pk=pk)
+        check_employee_management(request.user, admin)
+        status = request.POST.get('status')
+        if status not in {'-1', '0', '1', '2'} or (admin.pk == request.user.pk and status != '1'):
+            return JsonResponse({'code': 400, 'msg': '员工状态无效或不能停用当前账号'}, status=400)
+        admin.status = int(status)
+        admin.save(update_fields=['status'])
+        return JsonResponse({'code': 0, 'msg': '状态更新成功'})
 
 
 def login_view(request):
@@ -645,7 +598,6 @@ def login_submit(request):
             user.save(update_fields=['last_login_time', 'login_num'])
             
             # 继承用户所属部门的默认角色
-            _inherit_user_department_roles(user)
             
             # 同时设置自定义会话（保持兼容性）
             request.session['admin_id'] = user.id

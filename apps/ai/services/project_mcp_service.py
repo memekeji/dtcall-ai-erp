@@ -904,6 +904,8 @@ class ProjectMCPService:
             result['maxLength'] = field.max_length
         if internal_type == 'UUIDField':
             result['format'] = 'uuid'
+        if internal_type in {'DateField', 'DateTimeField', 'TimeField'}:
+            result['format'] = {'DateField': 'date', 'DateTimeField': 'date-time', 'TimeField': 'time'}[internal_type]
         if field.is_relation and field.target_field.get_internal_type() == 'UUIDField':
             result.update({'type': 'string', 'format': 'uuid'})
             schema_type = 'string'
@@ -911,6 +913,7 @@ class ProjectMCPService:
             result['type'] = (schema_type if isinstance(schema_type, list) else [schema_type]) + ['null']
         if field.choices:
             result['enum'] = [value for value, _label in field.flatchoices] + ([None] if field.null else [])
+            result['enumNames'] = [str(label) for _value, label in field.flatchoices] + (['未设置'] if field.null else [])
         return result
 
     def _skill_tags_for_query(self, resource: str) -> list[str]:

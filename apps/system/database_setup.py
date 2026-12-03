@@ -1,5 +1,4 @@
 import os
-import logging
 import time
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
@@ -10,12 +9,9 @@ from urllib.parse import parse_qsl, unquote, urlparse
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
-from django.core.management import call_command
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.utils import load_backend
 from django.db.migrations.executor import MigrationExecutor
-
-logger = logging.getLogger(__name__)
 
 SETUP_PATH = '/setup/database/'
 BASE_DIR = Path(settings.BASE_DIR)
@@ -266,92 +262,45 @@ def apply_database_config(config):
 
 
 def run_base_migrations(progress_callback=None):
-    state = get_database_state(force=True)
-    if state.is_schema_complete:
-        return state
-
+    from apps.system.schema_startup import prepare_schema
     output = (
         _MigrationProgressOutput(progress_callback)
         if progress_callback else StringIO()
     )
-    try:
-        with redirect_stdout(output), redirect_stderr(output):
-            call_command(
-                'migrate',
-                interactive=False,
-                run_syncdb=True,
-                fake_initial=True,
-                verbosity=1 if progress_callback else 0,
-                stdout=output,
-                stderr=output,
-            )
-    except Exception:
-        # 已有业务库缺少迁移记录时，标准迁移可能因现存表而中断；
-        # 此时先按当前迁移模型补齐缺失结构，再重新校验。
-        _repair_schema_gaps()
-        repaired_state = get_database_state(force=True)
-        if repaired_state.is_schema_complete:
-            return repaired_state
-        raise
-
-    migrated_state = get_database_state(force=True)
-    if not migrated_state.is_schema_complete:
-        _repair_schema_gaps()
+    with redirect_stdout(output), redirect_stderr(output):
+        prepare_schema()
+        output.flush()
     _clear_state_cache()
     return get_database_state(force=True)
 
 
 def initialize_system_seed_data(force=False):
     """Keep menu, permission, and default role data recoverable on every startup."""
+    from django.core.management import call_command
+
     if not force:
         from apps.user.models import Menu
         if Menu.objects.exists():
             return False
 
-    for command_name in ('init_permissions', 'init_menus'):
-        call_command(command_name, verbosity=0)
+    call_command('init_permissions', verbosity=0)
+    call_command('init_menus', '--keep-extra', verbosity=0)
     return True
 
 
-def initialize_database_on_startup():
-    """Apply migrations once before Gunicorn/ASGI starts serving requests."""
-    if os.environ.get('AUTO_MIGRATE_ON_STARTUP', 'True').strip().lower() not in (
-        '1', 'true', 'yes', 'on'
-    ):
-        return False
-    if os.environ.get('DTCALL_SKIP_STARTUP_MIGRATE', '').strip() == '1':
-        return False
+def initialize_database_on_startup(*, web_entrypoint=False):
+    """Prepare the schema, or only verify it when imported by Gunicorn."""
     if not has_explicit_database_config():
         return False
+    from apps.system.schema_startup import prepare_schema
 
-    fcntl = None
-    try:
-        lock_path = BASE_DIR / 'runtime' / 'startup-migration.lock'
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open('a+', encoding='utf-8') as lock_file:
-            try:
-                import fcntl as _fcntl
-                fcntl = _fcntl
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            except ImportError:
-                pass
-            try:
-                state = get_database_state(force=True)
-                migrated = False
-                if state.needs_setup:
-                    run_base_migrations()
-                    migrated = True
-                initialize_system_seed_data()
-                return migrated
-            finally:
-                if fcntl is not None:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-    except Exception:
-        logger.warning(
-            '启动时数据库迁移未完成，继续启动以便初始化页面处理数据库配置。',
-            exc_info=True,
-        )
-        return False
+    enabled = os.environ.get('AUTO_MIGRATE_ON_STARTUP', 'True').strip().lower() in ('1', 'true', 'yes', 'on')
+    enabled = enabled and os.environ.get('DTCALL_SKIP_STARTUP_MIGRATE', '').strip() != '1'
+    if web_entrypoint and os.environ.get('SERVER_SOFTWARE', '').lower().startswith('gunicorn/'):
+        enabled = False
+    migrated = prepare_schema(apply=enabled)
+    _clear_state_cache()
+    return migrated
 
 
 def current_form_values():
@@ -569,54 +518,6 @@ def _schema_gaps(connection, table_names=None):
             missing_columns[model._meta.db_table] = tuple(absent_columns)
 
     return tuple(sorted(missing_tables)), missing_columns
-
-
-def _repair_schema_gaps():
-    connection = connections[DEFAULT_DB_ALIAS]
-    connection.ensure_connection()
-    models_by_table = _migration_models_by_table(connection)
-
-    # 先创建整表，再处理仅缺少字段的表。每次都重新读取表名，避免模型的
-    # 多对多关系表已由 create_model 一并创建后被重复创建。
-    with connection.schema_editor() as schema_editor:
-        for model in models_by_table.values():
-            table_names = {
-                table_name.lower()
-                for table_name in connection.introspection.table_names()
-            }
-            if model._meta.db_table.lower() not in table_names:
-                many_to_many = model._meta.local_many_to_many
-                existing_auto_created_tables = {
-                    field.remote_field.through._meta.db_table.lower()
-                    for field in many_to_many
-                    if field.remote_field.through._meta.auto_created
-                    and field.remote_field.through._meta.db_table.lower() in table_names
-                }
-                if existing_auto_created_tables:
-                    model._meta.local_many_to_many = [
-                        field for field in many_to_many
-                        if field.remote_field.through._meta.db_table.lower()
-                        not in existing_auto_created_tables
-                    ]
-                try:
-                    schema_editor.create_model(model)
-                finally:
-                    if existing_auto_created_tables:
-                        model._meta.local_many_to_many = many_to_many
-
-        for model in models_by_table.values():
-            table_names = {
-                table_name.lower(): table_name
-                for table_name in connection.introspection.table_names()
-            }
-            actual_table = table_names.get(model._meta.db_table.lower())
-            if actual_table is None:
-                continue
-            available_columns = _table_columns(connection, actual_table)
-            for field in model._meta.local_fields:
-                if field.column and field.column.lower() not in available_columns:
-                    schema_editor.add_field(model, field)
-                    available_columns.add(field.column.lower())
 
 
 def _migration_models_by_table(connection):

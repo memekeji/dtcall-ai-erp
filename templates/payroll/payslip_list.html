@@ -3,66 +3,72 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>工资单</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
-    <style>
-        body { background:#f4f7fb; }
-        .wrap { padding:20px; }
-        .panel { background:#fff; border:1px solid #e5edf6; border-radius:8px; padding:16px; }
-        .toolbar { display:flex; justify-content:space-between; gap:12px; align-items:center; margin-bottom:12px; }
-    </style>
+    <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/workforce.css' %}">
+    {% include 'common/_record_editor_assets.html' %}
 </head>
 <body>
-<div class="wrap">
-    <div class="panel">
-        <div class="toolbar">
-            <h2>工资单</h2>
-            <form method="get">
-                <select name="period" class="layui-select">
+<main class="workforce workforce-management">
+    <header class="workforce-header"><h1>工资单管理</h1><span class="workforce-area">人事管理</span></header>
+    {% for message in messages %}<p class="notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
+    <section class="workforce-records" aria-labelledby="payroll-records">
+        <div class="workforce-toolbar">
+            <div><h2 id="payroll-records">工资单</h2><span class="workforce-count">{{ page.paginator.count }} 条</span></div>
+            <form method="get" class="compact">
+                {% if is_embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+                <label for="admin-period">工资期间</label>
+                <select id="admin-period" name="period">
                     <option value="">全部期间</option>
                     {% for period in periods %}
-                    <option value="{{ period.id }}" {% if current_period_id == period.id %}selected{% endif %}>{{ period.name }}</option>
+                    <option value="{{ period.id }}" {% if current_period_id == period.id|stringformat:'s' %}selected{% endif %}>{{ period.name }}</option>
                     {% endfor %}
                 </select>
-                <button class="layui-btn layui-btn-sm" type="submit">筛选</button>
+                <button class="layui-btn layui-btn-primary" type="submit"><i class="layui-icon layui-icon-search" aria-hidden="true"></i> 筛选</button>
             </form>
         </div>
-        <table class="layui-table">
+        <div class="workforce-table" tabindex="0" role="region" aria-label="工资单明细"><table class="layui-table">
             <thead>
             <tr>
-                <th>期间</th><th>员工</th><th>基本</th><th>请假</th><th>加班</th><th>奖惩</th><th>应发</th><th>实发</th><th>摘要</th><th>状态</th><th>操作</th>
+                <th>期间</th><th>员工</th><th>基本</th><th>请假</th><th>加班</th><th>奖惩</th><th>社保 / 公积金 / 个税</th><th>应发</th><th>实发</th><th>摘要</th><th>状态</th><th>操作</th>
             </tr>
             </thead>
             <tbody>
             {% for payslip in payslips %}
             <tr>
                 <td>{{ payslip.period.name }}</td>
-                <td>{{ payslip.employee.name|default:payslip.employee.username }}</td>
+                <td>{{ payslip.source_snapshot.employee_name|default:payslip.employee }}</td>
                 <td>¥{{ payslip.base_salary|floatformat:2 }}</td>
                 <td>{{ payslip.leave_days }}天 / ¥{{ payslip.leave_deduction|floatformat:2 }}</td>
                 <td>{{ payslip.overtime_hours }}h / ¥{{ payslip.overtime_amount|floatformat:2 }}</td>
                 <td>¥{{ payslip.reward_amount|floatformat:2 }} / ¥{{ payslip.punishment_amount|floatformat:2 }}</td>
+                <td>¥{{ payslip.social_security }} / ¥{{ payslip.housing_fund }} / ¥{{ payslip.tax_amount }}</td>
                 <td>¥{{ payslip.gross_salary|floatformat:2 }}</td>
                 <td>¥{{ payslip.net_salary|floatformat:2 }}</td>
-                <td>{{ payslip.smart_summary }}</td>
+                <td>{{ payslip.smart_summary }}{% with summary=payslip.source_snapshot.attendance_totals %}{% if summary %}<br>应出勤 {{ summary.scheduled_days }} 天，出勤 {{ summary.worked }} 天，外勤 {{ summary.field_days }} 天<br>迟到 {{ summary.late }}，早退 {{ summary.early }}，缺勤 {{ summary.absent }}，缺卡 {{ summary.incomplete }}{% endif %}{% endwith %}</td>
                 <td>{{ payslip.get_status_display }}</td>
                 <td>
-                    {% if payslip.status != 'paid' %}
-                    <form method="post" action="{% url 'payroll:payslip_paid' payslip.id %}">
+                    {% if payslip.status == 'draft' and perms.user.manage_payroll %}
+                    <a class="layui-btn layui-btn-xs layui-btn-primary" href="{% url 'payroll:payslip_deductions' payslip.pk %}{% if is_embedded %}?embedded=1{% endif %}" data-record-editor="编辑工资扣款">编辑扣款</a>
+                    {% elif payslip.status == 'confirmed' and perms.user.pay_payroll %}
+                    <form method="post" action="{% url 'payroll:payslip_paid' payslip.id %}{% if is_embedded %}?embedded=1{% endif %}">
                         {% csrf_token %}
                         <button class="layui-btn layui-btn-xs layui-btn-normal" type="submit">标记发放</button>
                     </form>
-                    {% else %}
+                    {% elif payslip.status == 'paid' %}
                     已发放
                     {% endif %}
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="11" style="text-align:center;color:#8a97a8;">暂无工资单，请先生成工资期间</td></tr>
+            <tr><td colspan="12"><div class="workforce-empty">暂无工资单</div></td></tr>
             {% endfor %}
             </tbody>
-        </table>
-    </div>
-</div>
+        </table></div>
+        {% if page.has_other_pages %}<nav class="workforce-pagination" aria-label="分页">{% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">上一页</a>{% endif %} 第 {{ page.number }} / {{ page.paginator.num_pages }} 页 {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">下一页</a>{% endif %}</nav>{% endif %}
+    </section>
+</main>
 </body>
 </html>

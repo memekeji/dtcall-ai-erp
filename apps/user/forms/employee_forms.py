@@ -9,6 +9,8 @@ from django.contrib.auth import get_user_model
 from apps.department.models import Department
 from apps.user.models.position import Position
 from apps.user.models import Admin, EmployeeFile, EmployeeTransfer, EmployeeDimission, RewardPunishment, EmployeeCare, EmployeeContract
+from apps.user.models.department import Department as SecondaryDepartment
+from apps.user.department_scope import can_activate_department_roles, filter_departments_by_scope, filter_employees_by_department
 from apps.user.utils.date_utils import legacy_date_to_date, parse_employee_date
 
 User = get_user_model()
@@ -119,6 +121,7 @@ class EmployeeForm(forms.ModelForm):
         return normalized
 
     def __init__(self, *args, **kwargs):
+        self.operator = kwargs.pop('operator', None)
         if args:
             args = (self.normalize_display_values(args[0]), *args[1:])
         elif kwargs.get('data') is not None:
@@ -126,13 +129,19 @@ class EmployeeForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         # 设置部门选择框的选项
         departments = Department.objects.filter(status=1).order_by('name')
+        if self.operator is not None:
+            departments = filter_departments_by_scope(departments, self.operator)
+        self.department_choices = departments
         self.fields['did'].widget.choices = [
             (0, '请选择主部门')] + [(dept.id, dept.name) for dept in departments]
         self.fields['did'].required = True  # 主部门必填
 
         # 设置次要部门选择框的查询集
-        self.fields['secondary_departments'].queryset = Department.objects.filter(
-            status=1).order_by('name')
+        self.fields['secondary_departments'].queryset = SecondaryDepartment.objects.filter(
+            status=1).order_by('title')
+        if self.operator is not None and not self.operator.is_superuser:
+            self.fields['secondary_departments'].disabled = True
+            self.fields['secondary_departments'].queryset = self.instance.secondary_departments.all() if self.instance.pk else SecondaryDepartment.objects.none()
         self.fields['secondary_departments'].required = False  # 次要部门非必填
 
         # 设置岗位职称选择框的选项
@@ -143,6 +152,9 @@ class EmployeeForm(forms.ModelForm):
 
         # 设置上级主管选择框的选项
         admins = Admin.objects.filter(status=1).order_by('name')
+        if self.operator is not None:
+            admins = filter_employees_by_department(admins, self.operator)
+        self.manager_choices = admins
         self.fields['pid'].widget.choices = [
             (0, '请选择上级主管')] + [(admin.id, admin.name) for admin in admins]
         self.fields['pid'].required = False  # 上级主管非必填
@@ -218,6 +230,22 @@ class EmployeeForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
 
+        did = cleaned_data.get('did')
+        if did is not None and not self.department_choices.filter(pk=did).exists():
+            if not self.instance.pk or did != self.initial.get('did'):
+                self.add_error('did', '请选择有效且有权管理的主部门')
+        elif did and did != self.initial.get('did') and self.operator is not None:
+            if not can_activate_department_roles(self.operator, did):
+                self.add_error('did', '不能调入授予更高权限的部门')
+        manager = cleaned_data.get('pid')
+        if manager and not self.manager_choices.filter(pk=manager).exists():
+            if manager != self.initial.get('pid'):
+                self.add_error('pid', '请选择有效且在管理范围内的主管')
+        if cleaned_data.get('status') not in {None, -1, 0, 1, 2}:
+            self.add_error('status', '员工状态无效')
+        elif self.operator is not None and self.instance.pk == self.operator.pk and cleaned_data.get('status') != 1:
+            self.add_error('status', '不能停用正在使用的账号')
+
         if self.instance and self.instance.pk:
             # 处理登录密码
             if not cleaned_data.get('password'):
@@ -244,6 +272,7 @@ class EmployeeForm(forms.ModelForm):
         # 只有在提供了新密码时，才设置密码
         if 'password' in self.cleaned_data and self.cleaned_data['password']:
             user.set_password(self.cleaned_data['password'])
+            user.pwd = user.password
 
         # 只有在提供了新SIP密码时，才设置SIP密码
         if 'sip_password' in self.cleaned_data and self.cleaned_data['sip_password']:
@@ -266,6 +295,25 @@ class EmployeeForm(forms.ModelForm):
                     self.cleaned_data['secondary_departments'])
 
         return user
+
+
+class PersonalProfileForm(forms.ModelForm):
+    email = forms.EmailField(required=False, widget=EmployeeForm.Meta.widgets['email'])
+    sex = forms.TypedChoiceField(
+        coerce=int, choices=((0, '未设置'), (1, '男'), (2, '女')),
+        label='性别', widget=forms.Select(attrs={'class': 'layui-input'}),
+    )
+
+    class Meta:
+        model = Admin
+        fields = ('name', 'sex', 'mobile', 'email', 'home_address',
+                  'current_address', 'contact', 'contact_mobile', 'desc')
+        widgets = {field: EmployeeForm.Meta.widgets[field] for field in fields}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in ('home_address', 'current_address', 'contact', 'contact_mobile', 'desc'):
+            self.fields[field].required = False
 
 
 class EmployeeFileForm(forms.ModelForm):

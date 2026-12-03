@@ -170,14 +170,27 @@
     }
 
     /* 角色分配弹窗 */
-    .role-assign-form {
+    #employee-role-dialog {
+        box-sizing: border-box;
+        width: min(440px, calc(100% - 32px));
+        max-height: calc(100% - 32px);
+        margin: auto;
         padding: 20px;
+        border: 1px solid #dbe4ef;
+        border-radius: 8px;
+        background: #fff;
+        color: #1f2937;
     }
+
+    #employee-role-dialog::backdrop { background: rgb(15 23 42 / 45%); }
+    #employee-role-dialog h3 { margin: 0 0 12px; overflow-wrap: anywhere; }
+    #employee-role-status { min-height: 1.5em; color: #9b2424; }
+    #employee-role-inherited { overflow-wrap: anywhere; }
 
     .role-list {
         max-height: 400px;
         overflow-y: auto;
-        margin: 16px 0;
+        margin: 12px 0;
         border: 1px solid #e5e7eb;
         border-radius: 8px;
         padding: 8px;
@@ -220,6 +233,7 @@
     }
 </style>
 
+<div id="department-role-workspace" data-refresh-url="{% url 'user:department_role_management' department.pk %}">
 <!-- 部门信息卡片 -->
 {% if error %}
 <div class="department-info-card">
@@ -249,24 +263,25 @@
     <h3 style="margin-top: 0; margin-bottom: 16px; font-size: 18px; font-weight: 600; color: #1f2937;">
         部门角色分配
     </h3>
-    <form id="departmentRoleForm">
+    <form id="departmentRoleForm" method="post">
         {% csrf_token %}
         <div class="role-selection-container">
             <div class="role-selection-title">选择要分配给该部门的角色：</div>
             <div class="role-selection-list" id="departmentRoleList">
                     {% for role in roles %}
                     <div class="role-selection-item">
-                        <input type="checkbox" name="department_role_ids[]" value="{{ role.id }}" id="role_{{ role.id }}" lay-skin="primary" {% if role.id in department_role_ids %}checked{% endif %}>
-                        <label for="role_{{ role.id }}" style="margin-left: 12px;">{{ role.name }}</label>
+                        <input type="checkbox" name="department_role_ids[]" value="{{ role.id }}" id="role_{{ role.id }}" {% if role.id in department_role_ids %}checked{% endif %} {% if not can_manage_department_roles or role.extension.status == False and role.id not in department_role_ids %}disabled{% endif %}>
+                        <label for="role_{{ role.id }}" style="margin-left: 12px;">{{ role.name }}{% if role.extension.status == False %}（已停用）{% endif %}</label>
                     </div>
+                    {% empty %}<p>暂无可分配角色</p>
                     {% endfor %}
                 </div>
         </div>
-        <div class="action-buttons">
-            <button type="button" class="btn-primary" onclick="saveDepartmentRoles()">
+        {% if can_manage_department_roles %}<div class="action-buttons">
+            <button type="submit" class="btn-primary">
                 <i class="layui-icon layui-icon-save"></i> 保存部门角色分配
             </button>
-        </div>
+        </div><p id="department-role-status" role="status"></p>{% endif %}
     </form>
 </div>
 {% endif %}
@@ -293,7 +308,7 @@
                 <td>
                     {% if user_role.roles %}
                     {% for role in user_role.roles %}
-                    <span class="layui-badge layui-bg-blue">{{ role.name }}</span>
+                    <span class="layui-badge layui-bg-blue">{{ role.name }}{% if role.id in user_role.inherited_role_ids %}（部门）{% endif %}{% if role.extension.status == False %}（已停用）{% endif %}</span>
                     {% endfor %}
                     {% else %}
                     <span class="layui-badge layui-bg-gray">未分配</span>
@@ -308,9 +323,9 @@
                 </td>
                 <td>
                     <div class="staff-action-buttons">
-                        <button class="staff-action-btn btn-staff-assign" onclick="assignRoles({{ user_role.user.id }}, '{{ user_role.user.name }}')">
-                            <i class="layui-icon layui-icon-set"></i> 分配角色
-                        </button>
+                        {% if can_assign_user_roles %}<button type="button" class="staff-action-btn btn-staff-assign" data-role-url="{% url 'user:user_roles' user_role.user.pk %}" data-user-id="{{ user_role.user.pk }}" data-user-name="{{ user_role.user.name|default:user_role.user.username }}">
+                            <i class="layui-icon layui-icon-set" aria-hidden="true"></i> 分配角色
+                        </button>{% else %}<span>—</span>{% endif %}
                     </div>
                 </td>
             </tr>
@@ -326,140 +341,115 @@
     </table>
 </div>
 
-<!-- 角色分配弹窗 -->
-<div id="roleAssignForm" style="display: none; padding: 20px;">
-    <form class="role-assign-form" id="roleAssignFormContent">
+{% if can_assign_user_roles %}
+<dialog id="employee-role-dialog" aria-labelledby="employee-role-title">
+    <form method="post" action="{% url 'user:user_role_assignment' %}">
         {% csrf_token %}
-        <input type="hidden" name="user_id" id="assignUserId">
-        <div class="layui-form-item">
-            <label class="layui-form-label">用户名</label>
-            <div class="layui-input-block">
-                <input type="text" id="assignUserName" readonly class="layui-input layui-bg-gray">
-            </div>
-        </div>
-        <div class="layui-form-item">
-            <label class="layui-form-label">分配角色</label>
-            <div class="layui-input-block">
-                <div class="role-list" id="roleList">
-                    {% for role in roles %}
-                    <div class="role-item">
-                        <input type="checkbox" name="role_ids[]" value="{{ role.id }}" lay-skin="primary" title="{{ role.name }}">
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
+        <input type="hidden" name="user_id">
+        <h3 id="employee-role-title">分配角色</h3>
+        <p id="employee-role-inherited"></p>
+        <fieldset class="role-list" disabled><legend>直接分配的角色</legend>
+            {% for role in roles %}
+            <label class="role-item">
+                <input type="checkbox" name="role_ids[]" value="{{ role.id }}" {% if role.extension.status == False %}data-inactive{% endif %}>
+                {{ role.name }}{% if role.extension.status == False %}（已停用）{% endif %}
+            </label>
+            {% empty %}<p>暂无可分配角色</p>{% endfor %}
+        </fieldset>
+        <p id="employee-role-status" role="status"></p>
+        <div class="action-buttons">
+            <button type="button" class="layui-btn layui-btn-primary" data-cancel autofocus>取消</button>
+            <button type="submit" class="layui-btn layui-btn-normal" disabled>保存</button>
         </div>
     </form>
+</dialog>
+{% endif %}
 </div>
 
 <script>
-layui.use(['form', 'layer', 'jquery'], function(){
-    var form = layui.form;
-    var layer = layui.layer;
-    var $ = layui.jquery;
-    
-    // 设置全局AJAX请求携带CSRF token
-    $.ajaxSetup({
-        headers: {
-            'X-CSRFToken': $('input[name="csrfmiddlewaretoken"]').val()
+(() => {
+    const panel = document.getElementById('department-role-workspace');
+    async function request(url, body) {
+        const response = await fetch(url, {
+            method: body ? 'POST' : 'GET', body,
+            headers: {'X-Requested-With': 'XMLHttpRequest'},
+            signal: AbortSignal.timeout(15000),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.code !== 200) {
+            throw new Error(result?.msg || (response.status === 403 ? '权限不足，操作未保存' : '请求失败，请重试'));
+        }
+        return result;
+    }
+
+    function refresh(message) {
+        layui.layer.msg(message);
+        const container = panel.closest('#slidePanelContent');
+        if (container) layui.jquery(container).load(panel.dataset.refreshUrl);
+        else window.location.reload();
+    }
+
+    function submit(form, status, onSuccess) {
+        if (!form || !status) return;
+        const button = form.querySelector('[type="submit"]');
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (button.disabled) return;
+            button.disabled = true;
+            status.textContent = '正在保存…';
+            try {
+                const result = await request(form.action, new FormData(form));
+                onSuccess(result.msg);
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                button.disabled = false;
+            }
+        });
+    }
+
+    const departmentForm = panel.querySelector('#departmentRoleForm');
+    if (departmentForm) {
+        departmentForm.action = panel.dataset.refreshUrl;
+        submit(departmentForm, panel.querySelector('#department-role-status'), refresh);
+    }
+
+    const dialog = panel.querySelector('dialog');
+    if (!dialog) return;
+    const form = dialog.querySelector('form');
+    const fieldset = dialog.querySelector('fieldset');
+    const save = form.querySelector('[type="submit"]');
+    const status = dialog.querySelector('[role="status"]');
+    const inherited = dialog.querySelector('#employee-role-inherited');
+    let load = 0;
+    dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
+    submit(form, status, (message) => { dialog.close(); refresh(message); });
+
+    panel.addEventListener('click', async (event) => {
+        const trigger = event.target.closest('[data-role-url]');
+        if (!trigger || dialog.open) return;
+        const current = ++load;
+        fieldset.disabled = save.disabled = true;
+        inherited.textContent = '';
+        status.textContent = '正在加载角色…';
+        for (const check of fieldset.querySelectorAll('input')) check.checked = false;
+        form.elements.user_id.value = trigger.dataset.userId;
+        dialog.querySelector('h3').textContent = '分配角色：' + trigger.dataset.userName;
+        dialog.showModal();
+        try {
+            const result = await request(trigger.dataset.roleUrl);
+            if (!dialog.open || load !== current) return;
+            const selected = new Set(result.data.map(role => String(role.id)));
+            for (const check of fieldset.querySelectorAll('input')) {
+                check.checked = selected.has(check.value);
+                check.disabled = check.hasAttribute('data-inactive') && !check.checked;
+            }
+            inherited.textContent = '主部门继承：' + (result.inherited.map(role => role.name).join('、') || '无');
+            status.textContent = '';
+            fieldset.disabled = save.disabled = false;
+        } catch (error) {
+            if (dialog.open && load === current) status.textContent = error.message;
         }
     });
-    
-    // 保存部门角色分配
-    window.saveDepartmentRoles = function() {
-        // 获取选中的角色ID
-        var selectedRoles = $('#departmentRoleForm').serialize();
-        
-        // 使用新的user应用URL
-        var departmentId = {{ department.id }};
-        var correctUrl = '/user/department/' + departmentId + '/roles/';
-        
-        // 提交表单
-        $.ajax({
-            url: correctUrl,
-            type: 'POST',
-            data: selectedRoles,
-            success: function(res) {
-                if(res.code === 200) {
-                    layer.msg('部门角色分配成功');
-                    // 刷新右侧面板内容
-                    $('#slidePanelContent').load(correctUrl);
-                } else {
-                    layer.msg(res.msg || '部门角色分配失败');
-                }
-            },
-            error: function(xhr, status, error) {
-                console.error('AJAX请求错误:', error);
-                console.error('请求URL:', correctUrl);
-                console.error('请求数据:', selectedRoles);
-                layer.msg('网络错误，请重试');
-            }
-        });
-    };
-    
-    // 分配角色给单个员工
-    window.assignRoles = function(userId, userName) {
-        $('#assignUserId').val(userId);
-        $('#assignUserName').val(userName);
-        
-        // 重置所有复选框
-        $('#roleList input[type="checkbox"]').prop('checked', false);
-        
-        // 获取用户当前角色
-        $.ajax({
-            url: '/system/permission/user/' + userId + '/roles/',
-            type: 'GET',
-            success: function(res) {
-                if(res.code === 200) {
-                    // 选中用户已有角色
-                    var userRoles = res.data;
-                    for(var i = 0; i < userRoles.length; i++) {
-                        $('#roleList input[type="checkbox"][value="' + userRoles[i].id + '"]').prop('checked', true);
-                    }
-                    form.render();
-                }
-                
-                // 打开弹窗
-                layer.open({
-                    type: 1,
-                    title: '分配角色 - ' + userName,
-                    area: ['80%', '100%'],
-                    content: $('#roleAssignForm'),
-                    shade: 0.3,
-                    btn: ['保存', '取消'],
-                    yes: function(index, layero) {
-                        // 提交表单
-                        $.ajax({
-                            url: '/system/permission/user-role-assignment/',
-                            type: 'POST',
-                            data: $('#roleAssignFormContent').serialize(),
-                            success: function(res) {
-                                if(res.code === 200) {
-                                    layer.msg('角色分配成功');
-                                    layer.close(index);
-                                    // 刷新右侧面板内容
-                                    $('#slidePanelContent').load(window.location.href);
-                                } else {
-                                    layer.msg(res.msg || '角色分配失败');
-                                }
-                            },
-                            error: function() {
-                                layer.msg('网络错误，请重试');
-                            }
-                        });
-                    },
-                    btn2: function(index) {
-                        layer.close(index);
-                    }
-                });
-            },
-            error: function() {
-                layer.msg('获取用户角色失败');
-            }
-        });
-    };
-    
-    // 初始化表单
-    form.render();
-});
+})();
 </script>

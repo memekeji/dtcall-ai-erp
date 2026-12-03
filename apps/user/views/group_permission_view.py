@@ -1,6 +1,5 @@
 """
 角色管理视图模块
-使用PermissionManager统一权限处理逻辑
 支持根据权限管理详细设计文档精确控制权限
 """
 import json
@@ -11,9 +10,12 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.contrib.auth.models import Group, Permission
 from django.shortcuts import render
 from django.core.exceptions import ObjectDoesNotExist
-from django.core.cache import cache
+from django.db.models import Q
+from django.db import transaction
 
-from apps.user.utils.permission_utils import PermissionManager
+from apps.user.auth_backend import clear_user_permission_cache, LEGACY_ROLE_PERMISSIONS
+from apps.user.models import Admin
+from apps.user.models.permission import DepartmentGroup
 from apps.user.models.menu import Menu
 from apps.user.config.permission_nodes import (
     PERMISSION_NODES,
@@ -23,15 +25,16 @@ from apps.system.middleware.data_permission_middleware import (
     DataScopeFilter,
     PermissionChecker
 )
-from apps.user.services.permission_node_mapper import permission_node_mapper
-from apps.system.context_processors import get_permission_from_src
+from apps.system.context_processors import _normalize_permission, menu_permission_requirement
 
 
-def _resolve_menu_permission_codename(menu):
-    permission_required = getattr(menu, 'permission_required', None)
-    if permission_required:
-        return permission_required
-    return get_permission_from_src(menu.src)
+def _menu_entry_codes(menu):
+    codes = menu_permission_requirement(menu)
+    if not codes:
+        return ()
+    if isinstance(codes, str):
+        codes = (codes,)
+    return tuple(LEGACY_ROLE_PERMISSIONS.get(code, code) for code in map(_normalize_permission, codes))
 
 
 def _resolve_permission_id_by_codename(codename, permission_cache=None):
@@ -47,7 +50,7 @@ def _resolve_permission_id_by_codename(codename, permission_cache=None):
     if normalized_codename in permission_cache:
         return permission_cache[normalized_codename]
     permission = Permission.objects.filter(
-        content_type__app_label='user',
+        content_type__app_label='user', content_type__model='permission',
         codename=normalized_codename,
     ).only('id').first()
     permission_cache[normalized_codename] = (
@@ -56,31 +59,30 @@ def _resolve_permission_id_by_codename(codename, permission_cache=None):
     return permission_cache[normalized_codename]
 
 
+def _configured_code(permission):
+    code = f'{permission.content_type.app_label}.{permission.codename}'
+    return LEGACY_ROLE_PERMISSIONS.get(code, code)
+
+
 def clear_permission_cache_for_group(group_id):
     """清除角色相关的所有权限缓存
 
     Args:
         group_id: 角色ID
     """
-    from apps.user.models import Admin
-
     try:
         group = Group.objects.get(id=group_id)
 
-        # 获取该角色的所有用户
-        users = Admin.objects.filter(groups=group)
+        department_ids = DepartmentGroup.objects.filter(
+            group=group,
+        ).values_list('department_id', flat=True)
+        users = Admin.objects.filter(
+            Q(groups=group) | Q(did__in=department_ids),
+        ).distinct().only('id', 'did')
 
         # 清除每个用户的菜单缓存
         for user in users:
-            cache.delete(f'menus_user_{user.id}')
-            cache.delete(f'dashboard_menu_{user.id}')
-
-        # 清除角色的权限数据缓存
-        cache.delete(f'group_permissions_{group_id}')
-        cache.delete(f'group_menu_tree_{group_id}')
-
-        # 清除系统配置缓存（因为权限配置可能影响系统配置）
-        cache.delete('system_configs')
+            clear_user_permission_cache(user.id, user.did)
 
         return True
     except Group.DoesNotExist:
@@ -95,14 +97,11 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
         """获取角色权限配置页面"""
         try:
             group = Group.objects.get(id=pk)
-            permissions = Permission.objects.all()
-            group_permissions = group.permissions.all()
-
-            permission_data = PermissionManager.get_permission_data(
-                list(permissions))
-            group_permission_ids = [perm.id for perm in group_permissions]
+            catalog = self._get_all_defined_permission_nodes()
+            granted = {_configured_code(perm) for perm in group.permissions.select_related('content_type')}
+            group_permission_ids = [item['id'] for item in catalog if item['full_codename'] in granted]
             permission_summary = self._build_permission_summary(
-                group_permission_ids)
+                group_permission_ids, catalog)
 
             try:
                 extension = group.extension
@@ -114,8 +113,6 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
             return render(request, 'permission/role_permission.html', {
                 'group': group,
-                'permissions': permission_data,
-                'group_permissions': group_permissions,
                 'group_permission_ids': group_permission_ids,
                 'permission_summary': permission_summary,
                 'menu_tree': menu_tree,
@@ -123,61 +120,49 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
             })
 
         except Group.DoesNotExist:
-            return JsonResponse({'code': 404, 'msg': '角色不存在'})
+            return JsonResponse({'code': 404, 'msg': '角色不存在'}, status=404)
 
     def post(self, request, pk):
         """更新角色权限"""
         try:
-            group = Group.objects.get(id=pk)
-            permission_ids = request.POST.getlist('permissions[]', [])
+            raw_ids = request.POST.getlist('permissions[]')
+            if any(not pid.isascii() or not pid.isdecimal() or len(pid) > 19 for pid in raw_ids):
+                return JsonResponse({'code': 400, 'msg': '权限参数无效'}, status=400)
+            selected_ids = {int(pid) for pid in raw_ids}
+            catalog = {item['id']: item['full_codename'] for item in self._get_all_defined_permission_nodes()}
+            if selected_ids - catalog.keys():
+                return JsonResponse({'code': 400, 'msg': '权限目录已更新，请刷新后重试'}, status=400)
 
-            if not permission_ids:
-                permission_ids = []
-
-            permission_ids = [int(pid) for pid in permission_ids if pid]
-
-            old_permissions = set(
-                group.permissions.values_list(
-                    'id', flat=True))
-            new_permissions = set(permission_ids)
-
-            permissions_to_add = new_permissions - old_permissions
-            permissions_to_remove = old_permissions - new_permissions
-
-            if permissions_to_remove:
-                remove_perms = Permission.objects.filter(
-                    id__in=permissions_to_remove)
-                group.permissions.remove(*remove_perms)
-
-            if permissions_to_add:
-                add_perms = Permission.objects.filter(
-                    id__in=permissions_to_add)
-                group.permissions.add(*add_perms)
-
-            clear_permission_cache_for_group(pk)
+            with transaction.atomic():
+                group = Group.objects.select_for_update().get(pk=pk)
+                old = list(group.permissions.select_related('content_type'))
+                managed_codes = set(catalog.values())
+                selected_codes = {catalog[pid] for pid in selected_ids}
+                old_codes = {_configured_code(perm) for perm in old} & managed_codes
+                if not request.user.is_superuser and not (
+                    (old_codes ^ selected_codes) <= request.user.get_all_permissions()
+                ):
+                    return JsonResponse({'code': 403, 'msg': '不能修改超出本人权限范围的授权'}, status=403)
+                unmanaged_ids = {perm.id for perm in old if _configured_code(perm) not in managed_codes}
+                group.permissions.set(selected_ids | unmanaged_ids)
+            clear_permission_cache_for_group(group.id)
 
             return JsonResponse({
                 'code': 200,
                 'msg': '权限配置成功',
                 'data': {
-                    'permissions_count': len(permission_ids),
-                    'added': len(permissions_to_add),
-                    'removed': len(permissions_to_remove)
+                    'permissions_count': len(selected_ids),
+                    'added': len(selected_codes - old_codes),
+                    'removed': len(old_codes - selected_codes),
                 }
             })
 
         except Group.DoesNotExist:
-            return JsonResponse({'code': 404, 'msg': '角色不存在'})
-        except Exception as e:
-            return JsonResponse({'code': 500, 'msg': f'保存失败: {str(e)}'})
+            return JsonResponse({'code': 404, 'msg': '角色不存在'}, status=404)
 
-    def _build_permission_summary(self, group_permission_ids):
-        all_permissions = self._get_all_defined_permission_nodes()
+    def _build_permission_summary(self, group_permission_ids, all_permissions):
         total = len(all_permissions)
-        selected = sum(
-            1 for permission in all_permissions
-            if permission['id'] in group_permission_ids
-        )
+        group_permission_ids = set(group_permission_ids)
         category_summary = defaultdict(lambda: {
             'name': '',
             'total': 0,
@@ -196,7 +181,7 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
         return {
             'total': total,
-            'selected': selected,
+            'selected': len(group_permission_ids),
             'page_total': len([
                 item for item in all_permissions
                 if item['category'] == '页面权限'
@@ -215,10 +200,11 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
         content_permissions = {
             permission.codename: permission
             for permission in Permission.objects.filter(
-                content_type__app_label='user'
+                content_type__app_label='user', content_type__model='permission'
             ).select_related('content_type')
         }
         result = []
+        seen_ids = set()
 
         def collect(
             node_key,
@@ -233,8 +219,9 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
             for permission_config in node_data.get('permissions', []):
                 codename = permission_config['codename']
                 permission = content_permissions.get(codename)
-                if not permission:
+                if not permission or permission.id in seen_ids:
                     continue
+                seen_ids.add(permission.id)
                 metadata = get_permission_metadata(
                     codename, permission_config['name'])
                 result.append({
@@ -279,7 +266,8 @@ class GroupPermissionView(LoginRequiredMixin, PermissionRequiredMixin, View):
         return _resolve_permission_id_by_codename(codename, permission_cache)
 
     def _get_menu_permission_codename(self, menu):
-        return _resolve_menu_permission_codename(menu)
+        codes = _menu_entry_codes(menu)
+        return codes[0] if codes else None
 
     def _build_menu_tree(self, group_permission_ids):
         """构建菜单树结构，包含权限信息和菜单路径
@@ -341,439 +329,55 @@ class MenuPermissionsAPIView(LoginRequiredMixin, PermissionRequiredMixin, View):
     """
     permission_required = 'user.config_role_permission'
 
-    MENU_TITLE_TO_CODE = {
-        '工作台': 'workbench',
-        '系统管理': 'system',
-        '功能模块': 'module',
-        '菜单管理': 'menu',
-        '操作日志': 'operation_log',
-        '附件管理': 'attachment',
-        '备份数据': 'backup',
-        '系统配置': 'config',
-        '人事管理': 'hr',
-        '角色管理': 'role',
-        '权限列表': 'role',
-        '部门管理': 'department',
-        '岗位职称': 'position',
-        '员工管理': 'employee',
-        '奖罚管理': 'reward_punishment',
-        '员工关怀': 'employee_care',
-        '行政办公': 'admin',
-        '固定资产': 'assets',
-        '资产管理': 'asset_management',
-        '资产归还': 'asset_return',
-        '资产维修': 'asset_repair',
-        '资产报废': 'asset_scrap',
-        '车辆管理': 'vehicle',
-        '车辆信息': 'vehicle_info',
-        '用车申请': 'vehicle_apply',
-        '车辆维修': 'vehicle_maintenance',
-        '车辆调度': 'vehicle_dispatch',
-        '车辆保养': 'vehicle_upkeep',
-        '车辆费用': 'vehicle_fee',
-        '车辆油耗': 'vehicle_oil',
-        '会议管理': 'meeting',
-        '会议室管理': 'meeting_room',
-        '会议记录': 'meeting_record',
-        '会议纪要': 'meeting_minutes',
-        '公文管理': 'document',
-        '公文起草': 'document_draft',
-        '公文审核': 'document_approve',
-        '公文发布': 'document_publish',
-        '公文查看': 'document_view',
-        '公文分类': 'document_category',
-        '用章管理': 'seal',
-        '印章管理': 'seal_management',
-        '用章申请': 'seal_application',
-        '用章记录': 'seal_record',
-        '公告列表': 'notice',
-        '公司动态': 'company_news',
-        '通知类型': 'notice_type',
-        '个人办公': 'personal',
-        '工作日历': 'work_calendar',
-        '工作汇报': 'report',
-        '财务管理': 'finance',
-        '报销管理': 'reimbursement',
-        '开票管理': 'invoice',
-        '收票管理': 'receive_invoice',
-        '回款管理': 'payment_receive',
-        '付款管理': 'payment',
-        '财务统计': 'finance_statistics',
-        '报销记录': 'reimbursement_record',
-        '开票记录': 'invoice_record',
-        '收票记录': 'receive_invoice_record',
-        '回款记录': 'payment_receive_record',
-        '付款记录': 'payment_record',
-        '客户管理': 'customer',
-        '客户列表': 'customer_list',
-        '客户公海': 'customer_pool',
-        '公海列表': 'pool_list',
-        '爬虫任务': 'spider_task',
-        'AI机器人': 'ai_robot',
-        '废弃客户': 'abandoned_customer',
-        '客户订单': 'customer_order',
-        '跟进记录': 'follow_record',
-        '拨号记录': 'call_record',
-        '客户字段管理': 'customer_field',
-        '客户字段': 'customer_field',
-        '客户来源': 'customer_source',
-        '客户等级': 'customer_grade',
-        '客户意向': 'customer_intent',
-        '跟进字段': 'follow_field',
-        '订单字段': 'order_field',
-        '产品与采购': 'basedata',
-        '合同管理': 'contract',
-        '合同列表': 'contract_list',
-        '合同模板': 'contract_template',
-        '合同归档': 'contract_archive',
-        '合同分类': 'contract_category',
-        '产品管理': 'product',
-        '服务管理': 'service',
-        '供应商管理': 'supplier',
-        '采购分类': 'purchase_category',
-        '采购项目': 'purchase_item',
-        '项目管理': 'project',
-        '项目列表': 'project_list',
-        '项目分类': 'project_category',
-        '任务列表': 'task_list',
-        '工时管理': 'workhour',
-        '文档列表': 'project_document',
-        '风险预测': 'risk_prediction',
-        '项目阶段': 'project_stage',
-        '工作类型': 'work_type',
-        '生产管理': 'production',
-        '基础信息': 'baseinfo',
-        '基本工序': 'procedure',
-        '工序集': 'procedureset',
-        'BOM管理': 'bom',
-        '设备管理': 'equipment',
-        '数据采集': 'datacollection',
-        '性能分析': 'performance_analysis',
-        'SOP管理': 'sop',
-        '产品管理': 'production_product',
-        '工艺路线': 'process',
-        '生产任务': 'production_task',
-        '生产计划': 'production_plan',
-        '生产任务': 'production_task',
-        '资源调度': 'resource_dispatch',
-        '质量管理': 'quality_check',
-        '设备监控': 'equipment_monitor',
-        'AI智能中心': 'ai',
-        '知识库管理': 'knowledge_base',
-        'AI模型配置': 'model_config',
-        'AI任务管理': 'task_management',
-        'AI工作流': 'workflow',
-        '企业网盘': 'disk',
-        '网盘首页': 'disk_index',
-        '个人文件': 'personal_file',
-        '共享文件': 'shared_file',
-        '收藏文件': 'starred_file',
-        '分享管理': 'share_management',
-        '回收站': 'recycle',
-        '审批流程': 'approval',
-        '审批类型': 'approval_type',
-        '审批流程': 'approval_flow',
-        '我的审批': 'my_approval',
-        '发起审批': 'apply_approval',
-        '待我审批': 'pending_approval',
-        '消息管理': 'message',
-        '消息中心': 'message_center',
-        '通知偏好': 'message_preference',
-        '消息统计': 'message_stats',
-    }
-
     def get(self, request, menu_id):
-        """获取指定菜单的权限配置
-
-        Args:
-            menu_id: 菜单ID
-
-        Returns:
-            JSON响应，包含菜单的查看权限和相关权限节点
-        """
         try:
-            menu = Menu.objects.get(id=menu_id)
-
-            group_permission_ids = []
-
+            menu = Menu.objects.get(pk=menu_id)
             group_id = request.GET.get('group_id')
             if group_id:
-                try:
-                    group = Group.objects.filter(id=group_id).first()
-                    if group:
-                        group_permission_ids = list(
-                            group.permissions.values_list('id', flat=True)
-                        )
-                except (ValueError, TypeError):
-                    pass
-
-            if not group_permission_ids:
-                group_ids = request.user.groups.values_list('id', flat=True)
-                for gid in group_ids:
-                    group = Group.objects.filter(id=gid).first()
-                    if group:
-                        group_permission_ids.extend(
-                            group.permissions.values_list('id', flat=True)
-                        )
-                group_permission_ids = list(set(group_permission_ids))
-
-            menu_code = self._get_menu_code(menu)
-            related_permissions = self._get_related_permissions(
-                menu_code, group_permission_ids)
-            view_permission = self._get_view_permission(menu, group_permission_ids)
-            if view_permission:
-                related_permissions = self._remove_duplicate_permission(
-                    related_permissions, view_permission['id'])
-
-            data = {
-                'menu_id': menu.id,
-                'menu_title': menu.title,
-                'menu_code': menu_code,
-                'view_permission': view_permission,
-                'permissions': related_permissions
-            }
-
-            return JsonResponse({
-                'code': 200,
-                'msg': 'success',
-                'data': data
-            })
-
+                if not group_id.isascii() or not group_id.isdecimal() or len(group_id) > 18:
+                    return JsonResponse({'code': 400, 'msg': '角色参数无效'}, status=400)
+                group = Group.objects.get(pk=int(group_id))
+                granted = {_configured_code(perm) for perm in group.permissions.select_related('content_type')}
+            else:
+                granted = request.user.get_all_permissions()
+        except Group.DoesNotExist:
+            return JsonResponse({'code': 404, 'msg': '角色不存在'}, status=404)
         except Menu.DoesNotExist:
-            return JsonResponse({
-                'code': 404,
-                'msg': '菜单不存在'
-            })
-        except Exception as e:
-            return JsonResponse({
-                'code': 500,
-                'msg': f'获取菜单权限失败: {str(e)}'
-            })
+            return JsonResponse({'code': 404, 'msg': '菜单不存在'}, status=404)
 
-    def _get_menu_code(self, menu):
-        """根据菜单获取对应的权限节点代码
+        catalog = GroupPermissionView()._get_all_defined_permission_nodes()
+        by_code = {item['full_codename']: item for item in catalog}
+        entry_codes = _menu_entry_codes(menu)
+        section_codes = set(entry_codes)
+        if not menu.src or menu.src == 'javascript:;':
+            children = defaultdict(list)
+            for item in Menu.objects.filter(status=1).only('id', 'pid', 'src'):
+                children[item.pid_id].append(item)
+            seen = {menu.id}
+            pending = children[menu.id][:]
+            while pending:
+                item = pending.pop()
+                if item.id in seen:
+                    continue
+                seen.add(item.id)
+                section_codes.update(_menu_entry_codes(item))
+                pending.extend(children[item.id])
+        pages = {by_code[code]['page_path'] for code in section_codes if code in by_code}
 
-        Args:
-            menu: Menu实例
+        def with_grant(item):
+            return {**item, 'checked': '*' in granted or item['full_codename'] in granted}
 
-        Returns:
-            权限节点代码
-        """
-        menu_title = menu.title.strip()
+        entry = by_code.get(entry_codes[0]) if entry_codes else None
+        related = {}
+        for item in catalog:
+            if item is not entry and item['page_path'] in pages:
+                related.setdefault(item['page_name'], {}).setdefault(item['category'], []).append(with_grant(item))
 
-        if menu_title in self.MENU_TITLE_TO_CODE:
-            return self.MENU_TITLE_TO_CODE[menu_title]
-
-        permission_codename = _resolve_menu_permission_codename(menu)
-        if permission_codename and permission_codename.startswith('view_'):
-            return permission_codename[5:]
-
-        return None
-
-    def _format_permission(self, permission, permission_name, group_permission_ids):
-        metadata = get_permission_metadata(permission.codename, permission_name)
-        return {
-            **metadata,
-            'id': permission.id,
-            'name': permission_name,
-            'codename': permission.codename,
-            'full_codename': (
-                f'{permission.content_type.app_label}.{permission.codename}'
-            ),
-            'checked': permission.id in group_permission_ids,
-        }
-
-    def _get_view_permission(self, menu, group_permission_ids):
-        permission_codename = _resolve_menu_permission_codename(menu)
-        if not permission_codename or isinstance(
-                permission_codename, (list, tuple, set)):
-            return None
-        normalized_codename = (
-            permission_codename.split('.', 1)[1]
-            if '.' in permission_codename else permission_codename
-        )
-        permission = Permission.objects.filter(
-            content_type__app_label='user',
-            codename=normalized_codename,
-        ).select_related('content_type').first()
-        if not permission:
-            return None
-        return self._format_permission(
-            permission, permission.name, group_permission_ids)
-
-    def _get_related_permissions(self, menu_code, group_permission_ids):
-        """根据菜单代码获取相关权限（支持层级显示）
-
-        根据设计文档要求：
-        - 点击一级菜单：显示该菜单下所有子菜单的权限
-        - 点击二级菜单：显示该二级菜单的权限
-        - 点击三级菜单：显示该三级菜单的权限
-
-        Args:
-            menu_code: 菜单代码
-            group_permission_ids: 角色已有的权限ID列表
-
-        Returns:
-            分组后的权限数据字典
-        """
-        related_perms = {}
-
-        if not menu_code:
-            return related_perms
-
-        perm_cache = permission_node_mapper._build_permission_cache()
-
-        def add_permission_to_result(codename, perm_name, group_name):
-            """将权限添加到结果中"""
-            if codename in perm_cache:
-                perm = perm_cache[codename]
-                permission_data = self._format_permission(
-                    perm, perm_name, group_permission_ids)
-
-                if group_name not in related_perms:
-                    related_perms[group_name] = {}
-
-                category_name = permission_data['category']
-                if category_name not in related_perms[group_name]:
-                    related_perms[group_name][category_name] = []
-
-                existing_ids = [
-                    item['id']
-                    for item in related_perms[group_name][category_name]
-                ]
-                if perm.id not in existing_ids:
-                    related_perms[group_name][category_name].append(
-                        permission_data)
-
-        def collect_permissions_from_config(config, group_name):
-            """从配置中收集权限"""
-            if 'permissions' in config:
-                for perm_config in config['permissions']:
-                    codename = perm_config.get('codename')
-                    perm_name = perm_config.get('name')
-                    if codename and perm_name:
-                        add_permission_to_result(
-                            codename, perm_name, group_name)
-
-            if 'children' in config:
-                for child_key, child_config in config['children'].items():
-                    child_name = child_config.get('name', child_key)
-                    collect_permissions_from_config(child_config, child_name)
-
-        def find_and_collect(node_key, node_config, node_name):
-            if node_key == menu_code:
-                collect_permissions_from_config(node_config, node_name)
-                return True
-
-            for child_key, child_config in node_config.get(
-                    'children', {}).items():
-                child_name = child_config.get('name', child_key)
-                if find_and_collect(child_key, child_config, child_name):
-                    return True
-            return False
-
-        if menu_code == 'customer_field_management':
-            customer_nodes = PERMISSION_NODES['customer']['children']
-            for field_node in (
-                    'customer_field', 'customer_source', 'customer_grade',
-                    'customer_intent', 'follow_field', 'order_field'):
-                field_config = customer_nodes[field_node]
-                collect_permissions_from_config(
-                    field_config, field_config['name'])
-        else:
-            for module_key, module_config in PERMISSION_NODES.items():
-                module_name = module_config.get('name', module_key)
-                if find_and_collect(module_key, module_config, module_name):
-                    break
-
-        if not related_perms:
-            all_perms = Permission.objects.all()
-            for perm in all_perms:
-                codename = perm.codename
-                if menu_code and (codename.startswith(f'view_{menu_code}') or
-                                  codename.startswith(f'add_{menu_code}') or
-                                  codename.startswith(f'change_{menu_code}') or
-                                  codename.startswith(f'delete_{menu_code}') or
-                                  codename.endswith(f'_{menu_code}') or
-                                  menu_code in codename):
-                    group_name = self._get_group_name(codename)
-                    permission_data = self._format_permission(
-                        perm, perm.name, group_permission_ids)
-                    category_name = permission_data['category']
-
-                    if group_name not in related_perms:
-                        related_perms[group_name] = {}
-                    if category_name not in related_perms[group_name]:
-                        related_perms[group_name][category_name] = []
-
-                    related_perms[group_name][category_name].append(
-                        permission_data)
-
-        for group_permissions in related_perms.values():
-            for permission_list in group_permissions.values():
-                permission_list.sort(
-                    key=lambda item: (
-                        item.get('category_order', 99),
-                        item.get('weight', 999),
-                        item.get('id', 0),
-                    )
-                )
-
-        return related_perms
-
-    def _remove_duplicate_permission(self, related_perms, permission_id):
-        cleaned_perms = {}
-        for group_name, group_permissions in related_perms.items():
-            cleaned_group = {}
-            for category_name, permission_list in group_permissions.items():
-                cleaned_list = [
-                    permission for permission in permission_list
-                    if permission.get('id') != permission_id
-                ]
-                if cleaned_list:
-                    cleaned_group[category_name] = cleaned_list
-            if cleaned_group:
-                cleaned_perms[group_name] = cleaned_group
-        return cleaned_perms
-
-    def _get_group_name(self, codename):
-        """根据权限codename获取分组名称"""
-        if 'workbench' in codename:
-            return '工作台'
-        elif 'config' in codename or 'module' in codename or 'menu' in codename:
-            return '系统管理'
-        elif any(x in codename for x in ['role', 'department', 'position', 'employee', 'reward', 'care']):
-            return '人事管理'
-        elif any(x in codename for x in ['asset', 'vehicle', 'meeting', 'document', 'seal', 'notice']):
-            return '行政办公'
-        elif any(x in codename for x in ['schedule', 'calendar', 'report']):
-            return '个人办公'
-        elif any(x in codename for x in ['reimbursement', 'invoice', 'payment']):
-            return '财务管理'
-        elif any(x in codename for x in ['customer', 'order', 'follow']):
-            return '客户管理'
-        elif any(codename.startswith(prefix) for prefix in [
-            'view_product', 'add_product', 'change_product', 'delete_product',
-            'view_service', 'add_service', 'change_service', 'delete_service',
-            'view_supplier', 'add_supplier', 'change_supplier', 'delete_supplier',
-            'view_purchase_category', 'add_purchase_category', 'change_purchase_category', 'delete_purchase_category',
-            'view_purchase_item', 'add_purchase_item', 'change_purchase_item', 'delete_purchase_item',
-        ]):
-            return '基础数据'
-        elif 'contract' in codename:
-            return '合同管理'
-        elif 'project' in codename or 'task' in codename:
-            return '项目管理'
-        elif any(x in codename for x in ['production', 'procedure', 'bom', 'equipment', 'quality']):
-            return '生产管理'
-        elif any(x in codename for x in ['knowledge', 'ai', 'workflow']):
-            return 'AI智能中心'
-        elif 'disk' in codename or 'file' in codename:
-            return '企业网盘'
-        elif any(x in codename for x in ['message', 'notification']):
-            return '消息管理'
-        else:
-            return '其他权限'
+        return JsonResponse({'code': 200, 'msg': 'success', 'data': {
+            'menu_id': menu.id, 'menu_title': menu.title,
+            'menu_code': entry['page_key'] if entry else None,
+            'view_permission': with_grant(entry) if entry else None, 'permissions': related,
+        }})
 
 
 class DataPermissionAPIView(LoginRequiredMixin, View):

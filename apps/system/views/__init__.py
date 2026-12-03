@@ -13,9 +13,10 @@ from django.contrib import messages
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods, require_POST
 from django.contrib.auth.decorators import user_passes_test
-from apps.system.update_permissions import can_manage_update_center
+from apps.system.update_permissions import (
+    can_manage_update_center, update_center_manage_required, update_center_view_required,
+)
 superuser_required = user_passes_test(lambda u: u.is_superuser)
-update_center_manage_required = user_passes_test(can_manage_update_center)
 from apps.system.decorators.module_check import module_active_required
 from django.core.paginator import Paginator
 from django.db.models import Q
@@ -941,6 +942,7 @@ def attachment_download(request, file_path):
 @module_active_required()
 def backup_list(request):
     """数据备份列表"""
+    from django.db import connection
     search = request.GET.get('search', '')
     backup_type = request.GET.get('backup_type', '')
     
@@ -964,6 +966,7 @@ def backup_list(request):
         'search': search,
         'backup_type': backup_type,
         'backup_types': SystemBackup.BACKUP_TYPES,
+        'mysql_backup': connection.vendor == 'mysql',
     }
     return render(request, 'backup/list.html', context)
 
@@ -1448,9 +1451,11 @@ def department_page(request):
 # ============================================================================
 
 @login_required
+@update_center_view_required
 @require_http_methods(['GET'])
 def version_info_api(request):
     """Return current version, commit, and latest available update info."""
+    from apps.system.update_agent import uses_baota_agent
     from apps.system.version_service import (
         get_current_version, get_current_commit, get_current_branch,
         check_for_updates, get_rollback_info,
@@ -1468,7 +1473,8 @@ def version_info_api(request):
             'checked_at': datetime.now().isoformat(),
         }
 
-    rollback_info = get_rollback_info()
+    baota = uses_baota_agent()
+    rollback_info = get_rollback_info() if not baota and can_manage_update_center(request.user) else None
 
     return JsonResponse({
         'success': True,
@@ -1479,8 +1485,12 @@ def version_info_api(request):
             'latest_version': update_info.get('latest_version'),
             'update_available': update_info.get('update_available', False),
             'changelog': update_info.get('changelog', []),
+            'updates': update_info.get('updates', []),
+            'update_count': update_info.get('update_count', 0),
+            'history_error': update_info.get('history_error'),
             'checked_at': update_info.get('checked_at'),
             'can_rollback': rollback_info is not None,
+            'baota_update': baota,
             'rollback_info': rollback_info,
             'source': update_info.get('source'),
             'release': update_info.get('release'),
@@ -1527,11 +1537,27 @@ def update_execute_api(request):
 
     try:
         result = dispatch_update_action('online-update', {'target_version': target})
-        status_code = 200 if result.get('success') else (503 if result.get('error_code') == 'update_agent_unavailable' else 500)
+        status_code = (202 if result.get('pending') else 200) if result.get('success') else (
+            503 if result.get('error_code') == 'update_agent_unavailable' else 500
+        )
         return JsonResponse(result, status=status_code, json_dumps_params={'ensure_ascii': False})
     except Exception as e:
         logger.error('perform_update failed: %s', e)
         return JsonResponse({'success': False, 'error': str(e)}, status=500)
+
+
+@login_required
+@update_center_manage_required
+@require_http_methods(['GET'])
+def baota_update_status_api(request):
+    from apps.system.update_agent import baota_job_status
+
+    job_id = request.GET.get('job', '')
+    result = baota_job_status(job_id) if len(job_id) == 32 else None
+    response = JsonResponse(result or {'success': False, 'error': '更新任务不存在或已被新任务替换'},
+                            status=200 if result else 404)
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @login_required
@@ -1603,12 +1629,19 @@ def update_health_api(request):
     from apps.system.version_service import get_system_health
     try:
         health = get_system_health()
+        from django.conf import settings
+        from apps.system.baota_update import baota_instance_id
+        version, build = getattr(settings, 'DTCALL_WSGI_RELEASE_IDENTITY',
+                                 (health.get('version', ''), health.get('commit', '')))
         # Keep this unauthenticated endpoint free of deployment and database details.
-        return JsonResponse({
+        response = {
             'status': health.get('status', 'degraded'),
-            'version': health.get('version', ''),
-            'commit': health.get('commit', ''),
-        }, json_dumps_params={'ensure_ascii': False})
+            'version': version,
+            'commit': build,
+        }
+        if request.META.get('REMOTE_ADDR') == '127.0.0.1' and request.headers.get('X-DTCall-Baota-Health') == '1':
+            response['instance'] = baota_instance_id(Path(settings.BASE_DIR))
+        return JsonResponse(response, json_dumps_params={'ensure_ascii': False})
     except Exception:
         return JsonResponse({'status': 'degraded', 'version': '', 'commit': ''}, status=503)
 

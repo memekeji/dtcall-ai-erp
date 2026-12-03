@@ -37,7 +37,7 @@ def get_module_from_request(request):
     if len(parts) < 1:
         return None
 
-    app = parts[0]
+    app = 'supply_chain' if parts[0] == 'supply-chain' else parts[0]
 
     # 查找对应的模块
     try:

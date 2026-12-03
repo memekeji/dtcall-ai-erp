@@ -4,6 +4,7 @@
 """
 import re
 import logging
+from apps.user.department_scope import parse_department_ids
 
 logger = logging.getLogger('django')
 
@@ -72,9 +73,8 @@ class DataPermissionMiddleware:
         if auth_did == 0 and not auth_dids and not son_dids:
             return None
 
-        auth_dids_list = list(
-            map(int, auth_dids.split(','))) if auth_dids else []
-        son_dids_list = list(map(int, son_dids.split(','))) if son_dids else []
+        auth_dids_list = parse_department_ids(auth_dids)
+        son_dids_list = parse_department_ids(son_dids)
         all_visible_dids = list(set(auth_dids_list + son_dids_list))
 
         if auth_did > 0 and auth_did not in all_visible_dids:
@@ -252,9 +252,8 @@ class DataScopeFilter:
         auth_dids = getattr(user, 'auth_dids', '')
         son_dids = getattr(user, 'son_dids', '')
 
-        auth_dids_list = list(
-            map(int, auth_dids.split(','))) if auth_dids else []
-        son_dids_list = list(map(int, son_dids.split(','))) if son_dids else []
+        auth_dids_list = parse_department_ids(auth_dids)
+        son_dids_list = parse_department_ids(son_dids)
         all_visible_dids = list(set(auth_dids_list + son_dids_list))
 
         if auth_did > 0 and auth_did not in all_visible_dids:

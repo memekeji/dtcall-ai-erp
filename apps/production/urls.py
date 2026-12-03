@@ -565,3 +565,8 @@ urlpatterns = [
     # 首页路由
     path('', views.baseinfo_index, name='production_index'),
 ]
+
+for _route in urlpatterns:
+    if (_route.name.startswith(('material_issue_', 'material_return_', 'material_scrap_', 'product_receipt_'))
+            and _route.name.endswith(('_add', '_edit', '_approve', '_execute', '_cancel'))):
+        _route.callback.permission_required = 'user.manage_production_stock'

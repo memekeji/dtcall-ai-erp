@@ -1,4 +1,7 @@
 import logging
+from urllib.parse import urlsplit
+
+from django.urls import Resolver404, resolve
 from apps.user.models import SystemConfiguration as SystemConfig, Menu
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -49,6 +52,8 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/system/log/': 'view_operation_log',
     '/system/attachment/': 'view_attachment',
     '/system/backup/': 'view_backup',
+    '/system/backup/policy/': 'view_backup_policy',
+    '/system/restore/': 'restore_backup',
     '/system/permission/role/': 'view_role',
     '/system/position/': 'view_position',
     '/system/employee/': 'view_employee',
@@ -94,7 +99,7 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/finance/invoice/': 'view_invoice',
     '/finance/receiveinvoice/': 'view_receive_invoice',
     '/finance/payment/': 'view_payment',
-    '/finance/invoice-request/': 'view_finance',
+    '/finance/invoice-request/': 'view_invoicerequest',
     '/finance/income/': 'view_payment_receive',
     '/finance/advanced/account/': 'view_finance',
     '/finance/advanced/receivable/': 'view_finance',
@@ -108,7 +113,7 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/finance/advanced/period-close/': 'view_finance',
     '/finance/advanced/budget/': 'view_finance',
     '/finance/advanced/cost-allocation/': 'view_finance',
-    '/finance/order-finance/': 'view_finance',
+    '/finance/order-finance/': 'view_orderfinancerecord',
     '/finance/advanced/fixed-asset/': 'view_finance',
     '/finance/advanced/tax/': 'view_finance',
     '/finance/advanced/financial-report/': 'view_finance',
@@ -238,12 +243,13 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/ai/knowledge-base/': 'view_knowledge_base',
     '/ai/config/models/': 'view_model_config',
     '/ai/tasks/': 'view_ai_task',
-    '/disk/': 'view_disk_index',
-    '/disk/home/': 'view_disk_index',
-    '/disk/file/': 'view_disk_index',
-    '/disk/folder/': 'view_disk_index',
+    '/ai/model-config/': 'view_model_config',
+    '/disk/': 'view_disk',
+    '/disk/home/': 'view_disk',
+    '/disk/file/': 'view_disk',
+    '/disk/folder/': 'view_disk',
     '/disk/share/': 'view_share_management',
-    '/disk/collection/': 'view_disk_index',
+    '/disk/collection/': 'view_disk',
     '/disk/starred/': 'view_starred_file',
     '/disk/personal/': 'view_personal_file',
     '/disk/recycle/': 'view_recycle',
@@ -260,8 +266,8 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/user/login/': 'view_user',
     '/user/login-submit/': 'view_user',
     '/user/logout/': 'view_user',
-    '/user/admin/': 'view_admin',
-    '/user/admin/list/': 'view_admin',
+    '/user/admin/': 'view_employee',
+    '/user/admin/list/': 'view_employee',
     '/user/employee/': 'view_employee',
     '/user/employee/list/': 'view_employee',
     '/user/employee_care/': 'view_employee_care',
@@ -314,6 +320,9 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/system/permission/': 'view_permission',
     '/data_screen/': 'view_data_screen',
     '/finance_screen/': 'view_finance_screen',
+    '/home/dashboard/finance/': 'view_finance_screen',
+    '/home/dashboard/business/': 'view_business_screen',
+    '/home/dashboard/production/': 'view_production_screen',
     '/business_screen/': 'view_business_screen',
     '/production_screen/': 'view_production_screen',
     '/personal/workcalendar/': 'view_work_calendar',
@@ -324,6 +333,17 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/personal/email/': 'view_email',
     '/personal/file/': 'view_diskfile',
     '/message/conversations/page/': 'view_conversation_center',
+    '/message/conversations/': 'view_conversation_center',
+    '/message/contacts/': 'view_conversation_center',
+    '/message/collaboration/': 'view_conversation_center',
+    '/message/share/content/': 'view_conversation_center',
+    '/message/card/action/': 'view_conversation_center',
+    '/message/unread-count/': ('view_message', 'view_conversation_center'),
+    '/message/messages/': 'view_message',
+    '/message/categories/': 'view_message_center',
+    '/message/preferences/': 'view_message_preference',
+    '/message/mark-read/': 'mark_message_read',
+    '/message/stats/': 'view_message_stats',
     '/message/page/': 'view_message_center',
     '/message/preference/': 'view_message_preference',
     '/message/stats/page/': 'view_message_stats',
@@ -348,6 +368,38 @@ MENU_URL_TO_PERMISSION_MAP = {
 MENU_URL_TO_PERMISSION_MAP_NORMALIZED = {
     key.rstrip('/'): value for key, value in MENU_URL_TO_PERMISSION_MAP.items()
 }
+MENU_URL_TO_PERMISSION_MAP_NORMALIZED.update({
+    '/hrbp/positions': 'view_hrbp_positions',
+    '/hrbp/dashboard': 'view_hrbp_dashboard',
+    '/hrbp/screening': 'view_hrbp_screening',
+    '/hrbp/interviews': 'view_hrbp_interviews',
+    '/hrbp/exams': 'view_hrbp_exams',
+    '/hrbp/onboarding': 'view_hrbp_onboarding',
+    '/hrbp/config': 'view_hrbp_config',
+    '/oa/attendance': 'view_attendance',
+    '/oa/attendance/manage': 'manage_attendance',
+    '/oa/visits': 'view_field_visits',
+    '/oa/visits/manage': 'manage_field_visits',
+    '/oa/visitors': 'view_visitors',
+    '/oa/visitors/desk': 'operate_visitors',
+    '/oa/visitors/manage': 'manage_visitors',
+    '/payroll/mine': 'view_own_payslip',
+    '/payroll': 'view_payroll',
+    '/contract/ai/review/list': 'view_contract_ai_review',
+    '/approval/my': 'view_approval_request',
+    '/approval/pending': 'view_approval_request',
+    '/approval/apply': 'add_approval_request',
+    '/approval/approval_type': 'view_approval_type',
+    '/approval/approvalflow': 'view_approval_flow',
+    **{f'/system/admin_office/{path}': permission for path, permission in {
+        'asset_repair': 'view_asset_repair', 'vehicle': 'view_vehicle_info',
+        'vehicle_maintenance': 'view_vehicle_maintenance', 'vehicle_fee': 'view_vehicle_fee',
+        'vehicle_oil': 'view_vehicle_oil', 'meeting_room': 'view_meeting_room',
+        'document/create': 'add_document', 'document': 'view_document_view',
+        'document_category': 'view_document_category', 'seal': 'view_seal_management',
+        'seal_application/create': 'add_seal_application', 'seal_application': 'view_seal_record',
+    }.items()},
+})
 
 
 def _normalize_permission(permission_code):
@@ -365,6 +417,16 @@ def get_permission_from_src(src):
         return None
 
     normalized_src = src.rstrip('/') or '/'
+    if normalized_src.startswith('/system/backup/policy/'):
+        return 'view_backup_policy'
+    if normalized_src.startswith('/approval/apply/'):
+        return 'add_approval_request'
+
+    if normalized_src.startswith('/finance/advanced/'):
+        from apps.user.config.permission_nodes import ADVANCED_FINANCE_MENUS
+        feature = ADVANCED_FINANCE_MENUS.get(normalized_src.split('/')[3])
+        if feature:
+            return f'view_{feature[0]}'
 
     if normalized_src in MENU_URL_TO_PERMISSION_MAP_NORMALIZED:
         return MENU_URL_TO_PERMISSION_MAP_NORMALIZED[normalized_src]
@@ -431,6 +493,24 @@ def get_permission_from_src(src):
     return None
 
 
+def route_permission_requirement(match):
+    view = match.func
+    return (getattr(view, 'permission_required', None)
+            or getattr(getattr(view, 'view_class', None), 'permission_required', None))
+
+
+def menu_permission_requirement(menu):
+    src = menu.src or ''
+    if not src.startswith('/') or src.startswith('//'):
+        return None
+    try:
+        path = urlsplit(src).path
+        match = resolve(path)
+    except (Resolver404, ValueError):
+        return None
+    return route_permission_requirement(match) or get_permission_from_src(path)
+
+
 def get_menus(request):
     """获取当前用户可访问的菜单列表"""
     if request.GET.get('embedded') == '1':
@@ -479,13 +559,7 @@ def get_menus(request):
 
     def check_menu_permission(menu):
         """检查用户是否有权限访问菜单"""
-        perm_codename = None
-
-        permission_required = getattr(menu, 'permission_required', None)
-        if permission_required:
-            perm_codename = permission_required
-        else:
-            perm_codename = get_permission_from_src(menu.src)
+        perm_codename = menu_permission_requirement(menu)
 
         if not perm_codename:
             return None

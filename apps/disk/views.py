@@ -1236,7 +1236,7 @@ class OnlyOfficeConfigView(View):
             request,
             disk_file,
             user=acting_user,
-            can_edit=access['can_edit'],
+            can_edit=access['can_edit'] and not getattr(request, 'deployment_read_only', False),
             share_code=access['share_code'],
             share=access['share'],
             allow_download=access['allow_download'],

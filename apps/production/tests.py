@@ -42,11 +42,18 @@ from apps.production.models import (
     WorkCompletionReport,
 )
 from apps.production.services.data_collector import DataCollectorService
-from apps.production.services.material_flow_service import MaterialFlowService
+from apps.production.services.material_flow_service import MaterialFlowError, MaterialFlowService
 from apps.production.services.monitoring_service import RealTimeDataManager
 
 
 class ProductionMaterialFlowTests(TestCase):
+    def test_stock_document_forms_do_not_accept_posted_status_or_totals(self):
+        from apps.production.forms import MaterialIssueForm, MaterialReturnForm, MaterialScrapForm, ProductReceiptForm
+
+        for form in (MaterialIssueForm, MaterialReturnForm, MaterialScrapForm, ProductReceiptForm):
+            with self.subTest(form=form.__name__):
+                self.assertFalse({'status', 'total_amount', 'created_by'} & form.base_fields.keys())
+
     def setUp(self):
         RealTimeDataManager().active_alerts = []
         self.user = get_user_model().objects.create_user(
@@ -187,7 +194,10 @@ class ProductionMaterialFlowTests(TestCase):
         )
         MaterialFlowService.ensure_material_issue_items(issue)
 
+        stale_issue = MaterialIssue.objects.get(pk=issue.pk)
         MaterialFlowService.execute_material_issue(issue, self.user)
+        with self.assertRaisesMessage(MaterialFlowError, '只有已审核状态'):
+            MaterialFlowService.execute_material_issue(stale_issue, self.user)
 
         inventory = Inventory.objects.get(item=self.material_item, warehouse=self.warehouse)
         material_request.refresh_from_db()
@@ -268,20 +278,34 @@ class ProductionMaterialFlowTests(TestCase):
         self.assertTrue(StockTransaction.objects.filter(transaction_type='scrap', reference_code='SCR-001').exists())
 
     def test_execute_product_receipt_creates_inventory_inbound(self):
+        self.finished_item.standard_cost = Decimal('12.00')
+        self.finished_item.save(update_fields=['standard_cost'])
         receipt = ProductReceipt.objects.create(
             code='PRD-001',
             production_plan=self.plan,
             created_by=self.user,
-            status=2,
+            status=1,
             receipt_date=timezone.now().date(),
             receipt_quantity=Decimal('8.00'),
             storage_location='成品区-A01',
         )
 
-        MaterialFlowService.execute_product_receipt(receipt, self.user)
+        client = Client()
+        client.force_login(self.user)
+        approve = reverse('production:product_receipt_approve', args=[receipt.pk])
+        self.assertEqual(client.get(approve).status_code, 405)
+        self.assertEqual(client.post(approve).status_code, 302)
+        self.finished_item.standard_cost = Decimal('99.00')
+        self.finished_item.save(update_fields=['standard_cost'])
+        stock_in = MaterialFlowService.execute_product_receipt(receipt, self.user)
 
         inventory = Inventory.objects.get(item=self.finished_item, warehouse=self.warehouse)
         self.assertEqual(receipt.status, 3)
+        self.assertEqual(receipt.unit_cost_snapshot, Decimal('12.00'))
+        self.assertEqual(stock_in.total_amount, Decimal('96.00'))
+        detail = reverse('inventory:stock_in_detail', args=[stock_in.pk])
+        self.assertContains(client.get(reverse('production:product_receipt_detail', args=[receipt.pk])), detail)
+        self.assertContains(client.get(detail), f"var id = '{stock_in.pk}'")
         self.assertEqual(inventory.quantity, Decimal('8.0000'))
         self.assertTrue(StockIn.objects.filter(stock_in_type='production').exists())
 

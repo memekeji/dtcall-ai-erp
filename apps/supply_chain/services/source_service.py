@@ -23,6 +23,49 @@ DEFAULT_PR_RULES = (
     ('PR-APPROVE-STANDARD', '常规需求审批', 'normal', {'is_urgent': False, 'lt_shortage': False, 'tail_order': False, 'intercompany_tail_order': False, 'outsource_tail_order': False, 'rework_order': False, 'npi_trial': False}, PRReviewRule.ACTION_APPROVE, 90),
 )
 
+SOURCE_SYNC_TYPES = ('forecast', 'outsource', 'pr', 'price_review')
+
+
+def source_sync_types(user):
+    return {kind for kind in SOURCE_SYNC_TYPES if user.has_perms([
+        f"user.{action}_supply_chain_{'pr_review' if kind == 'pr' else kind}"
+        for action in ('view', 'add')
+    ])}
+
+
+def eligible_production_plans():
+    return ProductionPlan.objects.filter(status__in=[1, 2, 3], product__isnull=False, quantity__gt=0)
+
+
+def plan_snapshot(plan):
+    return {
+        'plan_code': plan.code, 'plan_quantity': str(plan.quantity),
+        'plan_start_date': str(plan.plan_start_date), 'plan_end_date': str(plan.plan_end_date),
+        'product_code': plan.product.code, 'bom_code': plan.bom.code if plan.bom_id else '',
+    }
+
+
+def has_usable_plan_bom(plan):
+    return bool(plan.bom_id and plan.bom.status and plan.bom.product_id in (None, plan.product_id)
+                and plan.bom.items.exists() and not plan.bom.items.filter(quantity__lte=0).exists())
+
+
+def create_outsource_from_plan(plan, user, *, supplier=None, quantity=None):
+    # Callers hold the production-plan row lock so both entry points serialize on the same source.
+    existing = OutsourceIssueOrder.objects.filter(production_plan=plan).order_by('pk').first()
+    if existing:
+        return existing, False
+    order, created = _get_or_create_source(
+        OutsourceIssueOrder, prefix='OIO', source_type='production_plan', source_id=plan.pk,
+        defaults={'source_code': plan.code, 'source_snapshot': plan_snapshot(plan), 'product_id': plan.product_id,
+                  'production_plan': plan, 'quantity': quantity if quantity is not None else plan.quantity,
+                  'supplier': supplier, 'created_by': user},
+    )
+    if created:
+        OutsourceIssueStatusLog.objects.create(issue_order=order, from_status='', to_status=order.status,
+                                              message=f'从生产计划 {plan.code} 创建', operator=user)
+    return order, created
+
 
 def _get_or_create_source(model, *, prefix, source_type, source_id, defaults):
     existing = model.objects.select_for_update().filter(
@@ -41,7 +84,7 @@ def _get_or_create_source(model, *, prefix, source_type, source_id, defaults):
 
 def ensure_default_pr_rules():
     for code, name, scenario, conditions, action, priority in DEFAULT_PR_RULES:
-        PRReviewRule.objects.update_or_create(
+        PRReviewRule.objects.get_or_create(
             code=code,
             defaults={
                 'name': name,
@@ -55,73 +98,36 @@ def ensure_default_pr_rules():
 
 
 @transaction.atomic
-def sync_supply_chain_sources(*, user):
+def sync_supply_chain_sources(*, user, kinds):
     result = {
         'forecast_created': 0,
         'outsource_created': 0,
         'pr_created': 0,
         'price_review_created': 0,
-        'sample_created': 0,
         'skipped': [],
     }
-    ensure_default_pr_rules()
+    kinds = set(kinds) & source_sync_types(user)
+    if 'pr' in kinds:
+        ensure_default_pr_rules()
 
-    plans = ProductionPlan.objects.filter(status__in=[1, 2, 3], product__isnull=False).select_related('product', 'bom')
+    plans = eligible_production_plans().select_for_update().order_by('pk') if kinds & {'forecast', 'outsource'} else ()
     for plan in plans:
-        snapshot = {
-            'plan_code': plan.code,
-            'plan_quantity': str(plan.quantity),
-            'plan_start_date': str(plan.plan_start_date),
-            'plan_end_date': str(plan.plan_end_date),
-            'product_code': getattr(plan.product, 'code', ''),
-            'bom_code': getattr(plan.bom, 'code', ''),
-        }
-        _, created = _get_or_create_source(
-            DemandForecastPlan,
-            prefix='DFP',
-            source_type='production_plan',
-            source_id=plan.id,
-            defaults={
-                'name': f'{plan.name}需求预测',
-                'source_code': plan.code,
-                'source_snapshot': snapshot,
-                'product': plan.product,
-                'period_start': plan.plan_start_date,
-                'period_end': plan.plan_end_date,
-                'summary': '由生产计划同步，待基于实时业务数据运行预测',
-                'created_by': user,
-            },
-        )
-        result['forecast_created'] += int(created)
-
-        if plan.bom_id is None:
-            result['skipped'].append(f'生产计划 {plan.code} 未绑定BOM，未生成委外发料单')
-            continue
-        order, created = _get_or_create_source(
-            OutsourceIssueOrder,
-            prefix='OIO',
-            source_type='production_plan',
-            source_id=plan.id,
-            defaults={
-                'source_code': plan.code,
-                'source_snapshot': snapshot,
-                'product': plan.product,
-                'production_plan': plan,
-                'quantity': plan.quantity,
-                'created_by': user,
-            },
-        )
-        if created:
-            OutsourceIssueStatusLog.objects.create(
-                issue_order=order,
-                from_status='',
-                to_status=order.status,
-                message=f'从生产计划 {plan.code} 同步',
-                operator=user,
+        if 'forecast' in kinds:
+            _, created = _get_or_create_source(
+                DemandForecastPlan, prefix='DFP', source_type='production_plan', source_id=plan.pk,
+                defaults={'name': f'{plan.name}需求预测', 'source_code': plan.code, 'source_snapshot': plan_snapshot(plan),
+                          'product_id': plan.product_id, 'period_start': plan.plan_start_date, 'period_end': plan.plan_end_date,
+                          'summary': '由生产计划同步，待基于实时业务数据运行预测', 'created_by': user},
             )
-            result['outsource_created'] += 1
+            result['forecast_created'] += int(created)
+        if 'outsource' in kinds:
+            if not has_usable_plan_bom(plan):
+                result['skipped'].append(f'生产计划 {plan.code} 未绑定可用BOM，未生成委外发料单')
+            else:
+                _, created = create_outsource_from_plan(plan, user)
+                result['outsource_created'] += int(created)
 
-    requests = MaterialRequest.objects.filter(status=1).select_related('production_plan').prefetch_related('items')
+    requests = MaterialRequest.objects.filter(status=1).select_for_update().prefetch_related('items').order_by('pk') if 'pr' in kinds else ()
     for material_request in requests:
         evidence = {
             'request_date': str(material_request.request_date),
@@ -154,7 +160,7 @@ def sync_supply_chain_sources(*, user):
 
     purchase_items = PurchaseOrderItem.objects.filter(
         purchase_order__status__in=[1, 2, 3, 4],
-    ).select_related('purchase_order__supplier', 'item')
+    ).select_for_update().order_by('pk') if 'price_review' in kinds else ()
     for purchase_item in purchase_items:
         purchase_order = purchase_item.purchase_order
         snapshot = {

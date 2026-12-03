@@ -45,6 +45,7 @@ class PayrollPeriod(models.Model):
         default=STATUS_OPEN,
         verbose_name='状态',
     )
+    auto_generate = models.BooleanField('期末自动生成草稿', default=False)
     generated_at = models.DateTimeField(null=True, blank=True, verbose_name='生成时间')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
@@ -125,6 +126,12 @@ class Payslip(models.Model):
         return f'{self.period.name} - {self.employee}'
 
     def mark_paid(self):
+        from django.core.exceptions import ValidationError
+
+        if self.status == self.STATUS_PAID:
+            return
+        if self.status != self.STATUS_CONFIRMED:
+            raise ValidationError('请先确认工资单，再登记发放')
         self.status = self.STATUS_PAID
         self.paid_at = timezone.now()
         self.save(update_fields=['status', 'paid_at', 'updated_at'])

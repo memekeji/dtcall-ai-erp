@@ -3,7 +3,22 @@ from django.db import transaction
 from apps.approval.models import ApprovalFlow, ApprovalStep, ApprovalType
 
 
+WORKFORCE_APPROVALS = frozenset({'attendance_correction', 'field_visit', 'visitor_appointment'})
+
+
 DEFAULT_FLOW_DEFINITIONS = {
+    'attendance_correction': {
+        'name': '考勤补卡审批', 'code': 'DEFAULT_ATTENDANCE_CORRECTION',
+        'type_name': '考勤补卡', 'step_name': '部门负责人审批',
+    },
+    'field_visit': {
+        'name': '外出拜访审批', 'code': 'DEFAULT_FIELD_VISIT',
+        'type_name': '外出拜访', 'step_name': '部门负责人审批',
+    },
+    'visitor_appointment': {
+        'name': '特殊访客审批', 'code': 'DEFAULT_VISITOR_APPOINTMENT',
+        'type_name': '特殊访客', 'step_name': '部门负责人审批',
+    },
     'sales_contract': {
         'name': '销售合同审批流程',
         'code': 'DEFAULT_SALES_CONTRACT',

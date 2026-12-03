@@ -1,0 +1,42 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>部署授权与使用统计</title>
+    <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    <link rel="stylesheet" href="{% static 'css/deployment.css' %}">
+</head>
+<body><main class="deployment-settings">
+    <a href="{% url 'system:config_list' %}">返回系统配置</a>
+    <h1>部署授权与使用统计</h1>
+    <section>
+        <h2>部署授权</h2>
+        <dl>
+            <dt>部署 UUID</dt><dd><code data-deployment-uuid>{{ uuid|default:'尚未登记' }}</code></dd>
+            <dt>状态</dt><dd data-deployment-label>
+                {% if deployment_status == 'active' %}授权有效{% elif deployment_status == 'initial_grace' %}首次验证等待中{% else %}只读模式{% endif %}
+            </dd>
+        </dl>
+        <form method="post" class="deployment-actions">
+            {% csrf_token %}
+            <button name="action" value="verify" class="layui-btn">立即验证</button>
+            <a class="layui-btn layui-btn-primary" href="https://www.dtcall.cn/contact/" target="_blank" rel="noopener noreferrer">联系官网续期</a>
+        </form>
+    </section>
+    <section>
+        <h2>使用统计</h2>
+        {% include 'config/deployment_terms.html' %}
+        {% if forced_off %}<p role="status">{% if env_disabled %}已由 TELEMETRY_DISABLED 强制关闭。{% else %}已由命令行强制关闭。{% endif %}</p>{% endif %}
+        {% if delete_pending %}<p role="status">官网统计数据待清除，恢复联网后自动重试。</p>{% endif %}
+        <form method="post" class="deployment-actions">
+            {% csrf_token %}
+            <input type="hidden" name="consent_version" value="{{ consent_version }}">
+            <label class="deployment-choice"><input type="checkbox" name="enabled" value="1" {% if choice != 'declined' and not forced_off %}checked{% endif %} {% if forced_off %}disabled{% endif %}> 启用可选使用统计</label>
+            <button name="action" value="save" class="layui-btn layui-btn-primary" {% if forced_off %}disabled{% endif %}>保存统计设置</button>
+        </form>
+    </section>
+    <form id="deployment-options" hidden data-status-url="{% url 'system:deployment_status' %}">{% csrf_token %}</form>
+</main><script defer src="{% static 'js/deployment.js' %}"></script></body>
+</html>

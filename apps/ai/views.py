@@ -9,6 +9,7 @@ from django.contrib import messages
 from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 import json
@@ -930,6 +931,7 @@ class AIChatDetailView(
             'created_at': message.created_at.strftime('%Y-%m-%d %H:%M:%S')
         }
         if isinstance(payload, dict):
+            data['stream_state'] = payload.get('stream_state')
             task = payload.get('task')
             options = payload.get('options')
             if isinstance(task, dict):
@@ -1034,6 +1036,26 @@ class AIChatDetailView(
         if user_id:
             filters['user_id'] = user_id
         return AIOperation.objects.filter(**filters).order_by('-created_at').first()
+
+
+class AIChatRequestStatusView(LoginRequiredMixin, View):
+    """Recover one saved turn without resubmitting or executing it."""
+
+    def get(self, request, request_id):
+        sent = get_object_or_404(AIChatMessage, request_id=request_id, role='user', chat__user=request.user)
+        reply = sent.chat.messages.filter(role='assistant', pk__gt=sent.pk,
+            runtime_payload__reply_to_id=sent.pk).order_by('pk').first()
+        if reply is None:
+            return JsonResponse({'message': '回复尚未保存'}, status=404)
+        serializer = AIChatDetailView()
+        serializer.request = request
+        serializer.message_operations = {item.ai_message_id: item for item in
+            AIOperation.objects.filter(ai_message=reply, user=request.user).order_by('created_at')}
+        response = JsonResponse({'chat_id': sent.chat_id,
+                                 'state': reply.runtime_payload.get('stream_state', 'pending'),
+                                 'reply': serializer._serialize_message(reply)})
+        response['Cache-Control'] = 'no-store'
+        return response
 
 
 class AIChatDeleteView(
@@ -2127,27 +2149,23 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 return JsonResponse(self._build_intent_response_payload(
                     request.user, data.get('chat_id'), message, request))
 
-            if request.headers.get('Accept') == 'text/event-stream' or data.get('stream') in {True, 'true', '1', 1}:
-                response = StreamingHttpResponse(
-                    self._stream_chat_events(
-                        user=request.user,
-                        chat_id=data.get('chat_id'),
-                        message=message,
-                        request=request,
-                    ),
-                    content_type='text/event-stream; charset=utf-8',
-                )
-                response['Cache-Control'] = 'no-cache'
-                response['X-Accel-Buffering'] = 'no'
-                return response
-
+            request_id = data.get('request_id')
+            if request_id:
+                try:
+                    request_id = uuid.UUID(str(request_id))
+                except ValueError:
+                    return JsonResponse({'message': '无效的消息请求标识'}, status=400)
+            try:
+                saved_records = self._begin_chat_stream_turn(request.user, data.get('chat_id'), message, request_id)
+            except AIChat.DoesNotExist:
+                return JsonResponse({'message': '会话不存在或无权访问'}, status=404)
+            except IntegrityError:
+                if request_id and AIChatMessage.objects.filter(request_id=request_id).exists():
+                    return JsonResponse({'message': '该请求已被接收，请重新打开会话查看记录'}, status=409)
+                raise
             response = StreamingHttpResponse(
-                self._stream_chat_events(
-                    user=request.user,
-                    chat_id=data.get('chat_id'),
-                    message=message,
-                    request=request,
-                ),
+                self._stream_chat_events(user=request.user, chat_id=saved_records[0].pk, message=message,
+                                         request=request, saved_records=saved_records),
                 content_type='text/event-stream; charset=utf-8',
             )
             response['Cache-Control'] = 'no-cache'
@@ -2168,11 +2186,34 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 content_type='text/event-stream; charset=utf-8',
             )
 
-    def _stream_chat_events(self, user, chat_id, message, request=None):
-        yield self._serialize_stream_event('thinking', {'message': '正在思考....'})
+    def _begin_chat_stream_turn(self, user, chat_id, message, request_id=None):
+        with transaction.atomic():
+            chat = self._chat_for_message(user, chat_id)
+            sent = AIChatMessage.objects.create(chat=chat, role='user', content=message, request_id=request_id)
+            reply = AIChatMessage.objects.create(chat=chat, role='assistant', content='消息已保存，尚未收到完整回复。',
+                                                 runtime_payload={'stream_state': 'pending', 'reply_to_id': sent.pk})
+            chat.save(update_fields=['updated_at'])
+        return chat, sent, reply
+
+    def _stream_chat_events(self, user, chat_id, message, request=None, saved_records=None):
+        stream = self._stream_chat_events_impl(user, chat_id, message, request, saved_records)
+        # Arm cleanup even if the HTTP client closes before reading its first event.
+        next(stream)
+        return stream
+
+    def _stream_chat_events_impl(self, user, chat_id, message, request, saved_records):
+        def finish_pending(state, text):
+            if saved_records:
+                AIChatMessage.objects.filter(pk=saved_records[2].pk, runtime_payload__stream_state='pending').update(
+                    content=text, runtime_payload={'stream_state': state, 'reply_to_id': saved_records[1].pk})
+
         try:
-            follow_up_payload = self._build_pending_operation_follow_up_payload(user, chat_id, message)
+            yield None
+            yield self._serialize_stream_event('thinking', {'message': '正在思考....', 'chat_id': chat_id})
+            follow_up_payload = self._build_pending_operation_follow_up_payload(user, chat_id, message, saved_records)
             if follow_up_payload:
+                if saved_records and not follow_up_payload.get('ai_message_id'):
+                    follow_up_payload = self._enrich_intent_payload(user, chat_id, message, follow_up_payload, saved_records)
                 for chunk in self._chunk_stream_text(follow_up_payload.get('ai_message') or follow_up_payload.get('message')):
                     yield self._serialize_stream_event('chunk', {'content': chunk})
                 yield self._serialize_stream_event('done', follow_up_payload)
@@ -2194,11 +2235,14 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 elif request_obj.session.get('ai_page_context'):
                     page_context = request_obj.session.get('ai_page_context')
             intent_input = f"当前页面URL: {referrer}\n用户请求: {message}" if referrer else message
+            context = {'page_context': page_context} if page_context else {}
+            if saved_records:
+                context['history_before_id'] = saved_records[1].pk
             stream_iter = enhanced_intent_service.stream_user_request(
                 user,
                 intent_input,
                 chat_id=chat_id,
-                context={'page_context': page_context} if page_context else None,
+                context=context or None,
             )
             assistant_text = []
             final_payload = None
@@ -2210,7 +2254,6 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                     chunk = item.get('content') or ''
                     if chunk:
                         assistant_text.append(chunk)
-                        yield self._serialize_stream_event('chunk', {'content': chunk})
                 elif event_type == 'done':
                     final_payload = dict(item.get('payload') or {})
                 elif event_type == 'error':
@@ -2228,7 +2271,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             if not final_payload.get('status'):
                 final_payload['status'] = 'success' if final_payload.get('success', True) else 'error'
             if not final_payload.get('ai_message'):
-                final_payload['ai_message'] = self.get_response_text(final_payload)
+                final_payload['ai_message'] = ''.join(assistant_text) or self.get_response_text(final_payload)
             if not final_payload.get('message'):
                 final_payload['message'] = final_payload.get('ai_message') or self.get_response_text(final_payload)
             final_payload.setdefault('user_message', message)
@@ -2239,8 +2282,9 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 chat_id=chat_id,
                 message=message,
                 payload=final_payload,
+                saved_records=saved_records,
             )
-            if not assistant_text and final_payload.get('ai_message'):
+            if final_payload.get('ai_message'):
                 for chunk in self._chunk_stream_text(final_payload.get('ai_message')):
                     yield self._serialize_stream_event('chunk', {'content': chunk})
             yield self._serialize_stream_event('done', final_payload)
@@ -2253,7 +2297,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'ai_message': '抱歉，我暂时无法回答您的问题，请稍后再试。',
                 'options': [],
             }
+            finish_pending('failed', error_payload['message'])
             yield self._serialize_stream_event('error', error_payload)
+
+        finally:
+            finish_pending('interrupted', '本次回复中断，用户消息已保存。')
 
     def _build_intent_response_payload(self, user, chat_id, message, request=None):
         from apps.ai.services.intent_recognition_service import intent_recognition_service
@@ -2291,7 +2339,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             payload=intent_result,
         )
 
-    def _enrich_intent_payload(self, user, chat_id, message, payload):
+    def _enrich_intent_payload(self, user, chat_id, message, payload, saved_records=None):
         from apps.ai.services.confirmation_service import confirmation_service
         from apps.ai.services.enhanced_intent_service import enhanced_intent_service
 
@@ -2305,8 +2353,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         user_message = None
         ai_message = None
         if not payload.get('ai_message_id'):
-            chat, user_message, ai_message = self.save_chat_record(
-                user, chat_id, message, ai_response)
+            if saved_records:
+                chat, user_message, ai_message = saved_records
+            else:
+                chat, user_message, ai_message = self.save_chat_record(
+                    user, chat_id, message, ai_response)
 
         payload['ai_message'] = ai_response
         payload['user_message'] = message
@@ -2362,6 +2413,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             if hasattr(ai_message, 'created_at') and ai_message.created_at:
                 payload['ai_message_created_at'] = ai_message.created_at.strftime('%Y-%m-%d %H:%M:%S')
             ai_message.runtime_payload = {
+                **({'stream_state': 'completed' if payload.get('success') else 'failed',
+                    'reply_to_id': saved_records[1].pk} if saved_records else {}),
+                'requires_input': payload.get('requires_input', False),
+                'related_source': payload.get('related_source', message if payload.get('source') == 'ai' else ''),
+                'input_request': payload.get('input_request'),
                 'task': task,
                 'options': options,
                 'intent_type': payload.get('intent_type'),
@@ -2388,14 +2444,21 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'citations': payload.get('citations') or [],
                 'grounded': payload.get('grounded'),
             }
+            if isinstance(task, dict) and task.get('execution_mode') == 'input_form':
+                task['input_message_id'] = ai_message.pk
             update_fields = ['runtime_payload']
             if payload.get('ai_message') and getattr(ai_message, 'content', None) != payload.get('ai_message'):
                 ai_message.content = payload.get('ai_message')
                 update_fields.append('content')
             ai_message.save(update_fields=update_fields)
+            if (payload.get('source') == 'ai' and payload.get('success') and not payload.get('requires_input')
+                    and not payload.get('requires_confirmation') and not payload.get('requires_client_action')):
+                from apps.ai.services.related_actions import offer_after_success
+                payload['related_offer'] = offer_after_success(user, ai_message, payload.get('related_source', message),
+                                                               payload.get('data_type') or 'query')
         return payload
 
-    def _build_pending_operation_follow_up_payload(self, user, chat_id, message):
+    def _build_pending_operation_follow_up_payload(self, user, chat_id, message, saved_records=None):
         command = operation_service.match_pending_operation_command(message)
         if not command:
             return None
@@ -2405,7 +2468,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             if not operation:
                 return None
             result = rollback_service.rollback_operation(operation.id, user)
-            return self._build_operation_result_payload(user, chat_id, message, operation, result, 'rolled_back')
+            return self._build_operation_result_payload(user, chat_id, message, operation, result, 'rolled_back', saved_records)
 
         operation = operation_service.get_latest_preview_operation(user, chat_id=chat_id)
         if not operation:
@@ -2421,7 +2484,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 token=operation.confirmation_token,
                 user=user,
             )
-            return self._build_operation_result_payload(user, chat_id, message, operation, result, 'confirmed')
+            response = self._build_operation_result_payload(user, chat_id, message, operation, result, 'confirmed', saved_records)
+            from apps.ai.services.related_actions import after_confirmation
+            response['related_offer'] = after_confirmation(user, result)
+            return response
 
         if command == 'cancel':
             result = operation_service.cancel_operation(
@@ -2429,11 +2495,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 token=operation.confirmation_token,
                 user=user,
             )
-            return self._build_operation_result_payload(user, chat_id, message, operation, result, 'cancelled')
+            return self._build_operation_result_payload(user, chat_id, message, operation, result, 'cancelled', saved_records)
 
         return None
 
-    def _build_operation_result_payload(self, user, chat_id, message, operation, result, command):
+    def _build_operation_result_payload(self, user, chat_id, message, operation, result, command, saved_records=None):
         success = bool(result.get('success'))
         default_messages = {
             'confirmed': '已执行完成，支持按本次操作单独回退。',
@@ -2442,7 +2508,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         }
         default_message = default_messages.get(command, '操作已处理。')
         ai_response = result.get('message') or default_message
-        chat, user_message, ai_message = self.save_chat_record(user, chat_id, message, ai_response)
+        chat, user_message, ai_message = saved_records or self.save_chat_record(user, chat_id, message, ai_response)
         task = self._build_operation_result_task(operation, result, command, success)
         payload = {
             'success': success,
@@ -2473,7 +2539,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'operation_result': payload.get('operation_result'),
                 'status': payload.get('status'),
             }
-            ai_message.save(update_fields=['runtime_payload'])
+            if saved_records:
+                ai_message.content = ai_response
+                ai_message.runtime_payload['stream_state'] = 'completed' if success else 'failed'
+                ai_message.runtime_payload['reply_to_id'] = saved_records[1].pk
+            ai_message.save(update_fields=['content', 'runtime_payload'] if saved_records else ['runtime_payload'])
         return payload
 
     def _get_operation_result_intent(self, command):
@@ -2548,38 +2618,19 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
             payload=payload,
         )
 
+    def _chat_for_message(self, user, chat_id):
+        if chat_id:
+            return AIChat.objects.get(id=chat_id, user=user)
+        return AIChat.objects.create(user=user, session_id=uuid.uuid4().hex,
+                                     title=f'聊天 {timezone.now():%Y-%m-%d %H:%M:%S}')
+
+    @transaction.atomic
     def save_chat_record(self, user, chat_id, message, ai_response):
-        try:
-            chat = None
-
-            if chat_id:
-                try:
-                    chat = AIChat.objects.get(id=chat_id, user=user)
-                except AIChat.DoesNotExist:
-                    chat = None
-
-            if not chat:
-                chat = AIChat.objects.create(
-                    user=user,
-                    session_id=uuid.uuid4().hex,
-                    title=f'聊天 {timezone.now().strftime("%Y-%m-%d %H:%M:%S")}',
-                )
-
-            user_message = AIChatMessage.objects.create(
-                chat=chat,
-                role='user',
-                content=message
-            )
-
-            ai_message = AIChatMessage.objects.create(
-                chat=chat,
-                role='assistant',
-                content=ai_response
-            )
-            return chat, user_message, ai_message
-        except Exception as e:
-            logger.error(f'保存聊天记录失败: {str(e)}')
-            return None, None, None
+        chat = self._chat_for_message(user, chat_id)
+        sent = AIChatMessage.objects.create(chat=chat, role='user', content=message)
+        reply = AIChatMessage.objects.create(chat=chat, role='assistant', content=ai_response)
+        chat.save(update_fields=['updated_at'])
+        return chat, sent, reply
 
     def get_response_text(self, intent_result):
         if intent_result.get('success'):
@@ -2636,6 +2687,78 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         ]
 
 
+class AIInputOperationView(LoginRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from apps.ai.services.chat_input import complete_input
+
+        try:
+            data = json.loads(request.body or '{}')
+            if not isinstance(data, dict) or type(data.get('message_id')) is not int:
+                raise ValueError('表单参数无效')
+            with transaction.atomic():
+                message = AIChatMessage.objects.select_for_update().select_related('chat').get(
+                    pk=data['message_id'], chat__user=request.user, role='assistant')
+                payload = message.runtime_payload or {}
+                result = complete_input(request.user, payload, data.get('values'))
+                chat_id = message.chat_id
+                if result.get('resume_with_ai'):
+                    resume_prompt = result.pop('resume_prompt')
+                    resume_user_message = result.pop('resume_user_message')
+                    resume_intent_query = result.pop('resume_intent_query', '')
+                    payload['task'].update(input_submitted=True,
+                                           safety_notice='信息已提交，AI 正在继续处理。',
+                                           collected_values=result.pop('input_values'),
+                                           original_query=(payload.get('input_request') or {}).get('original_query', ''))
+                    payload['requires_input'] = False
+                    payload.pop('input_request', None)
+                    message.runtime_payload = payload
+                    message.save(update_fields=['runtime_payload'])
+                else:
+                    source = (payload.get('input_request') or {}).get('original_query', '')
+                    result['related_source'] = source
+                    description = ('已提交关联操作选择。' if (payload.get('input_request') or {}).get('tool') == 'related_consent'
+                                   else '已提交补充信息，请核对变更预览。')
+                    result = AIChatStreamView()._enrich_intent_payload(
+                        request.user, chat_id, description, result)
+                    if not (result.get('operation_id') or result.get('related_finished') or result.get('requires_input')):
+                        raise ValueError('未能生成确认预览，请重试')
+                    payload['task'].update(input_submitted=True, safety_notice='选择已处理。' if result.get('related_finished') else '已提交。')
+                    payload['requires_input'] = False
+                    payload.pop('input_request', None)
+                    message.runtime_payload = payload
+                    message.save(update_fields=['runtime_payload'])
+            if result.get('resume_with_ai'):
+                from apps.ai.services.mcp_assistant import mcp_assistant
+
+                result = mcp_assistant.process(request.user, resume_prompt, chat_id=chat_id,
+                                               intent_query=resume_intent_query)
+                result['related_source'] = resume_intent_query
+                result = AIChatStreamView()._enrich_intent_payload(
+                    request.user, chat_id, resume_user_message, result)
+            return JsonResponse(result)
+        except AIChatMessage.DoesNotExist:
+            return JsonResponse({'success': False, 'message': '表单不存在或无权访问'}, status=404)
+        except (ValueError, TypeError, KeyError, PermissionError) as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
+
+
+class AIInputOptionsView(LoginRequiredMixin, View):
+    def get(self, request, *args, **kwargs):
+        from apps.ai.services.chat_input import lookup_options
+
+        try:
+            message = AIChatMessage.objects.get(
+                pk=request.GET.get('message_id'), chat__user=request.user, role='assistant')
+            options = lookup_options(request.user, message.runtime_payload or {},
+                                     request.GET.get('field', ''), request.GET.get('q', '').strip())
+            return JsonResponse({'success': True, 'options': options})
+        except AIChatMessage.DoesNotExist:
+            return JsonResponse({'success': False, 'message': '表单不存在或无权访问'}, status=404)
+        except (ValueError, PermissionError) as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
+
+
 class AIConfirmOperationView(LoginRequiredMixin, View):
     def post(self, request, *args, **kwargs):
         try:
@@ -2656,6 +2779,9 @@ class AIConfirmOperationView(LoginRequiredMixin, View):
                 user=request.user,
                 **selection,
             )
+            if result.get('success'):
+                from apps.ai.services.related_actions import after_confirmation
+                result['related_offer'] = after_confirmation(request.user, result)
         except Exception:
             logger.exception('AI确认操作执行失败')
             return JsonResponse({

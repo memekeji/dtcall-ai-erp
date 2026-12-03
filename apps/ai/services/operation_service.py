@@ -74,11 +74,18 @@ class AIOperationService:
             context = operation.preview_payload.get('context') or {}
             if context.get('execution_source') == 'batch_mcp':
                 from apps.ai.services.batch_operations import confirm_batch
-                return confirm_batch(self, operation, confirmation, user, selected_keys)
+                result = confirm_batch(self, operation, confirmation, user, selected_keys)
+                if result.get('success') and operation.ai_message_id:
+                    result['related_parent_id'] = operation.ai_message_id
+                return result
             native_context = context if context.get('execution_source') == 'native_mcp' else {}
             module_resource = native_context.get('native_operation', '').split('.', 1)[0].split('_', 1)[0] if native_context else operation.preview_payload.get('resource', '')
             if not module_enabled(module_resource):
                 return {'success': False, 'message': '业务模块已停用，请重新查询后再试'}
+            if context.get('report_reviewer_id') and not any(
+                    item['resource'] == 'work_report' and item['intent_mode'] == 'write' and 'submit' in item['operations']
+                    for item in project_mcp_runtime.capabilities(user)):
+                return {'success': False, 'message': '当前用户已无权提交汇报'}
             if context.get('execution_source') == 'mcp' and not any(
                     item['intent_mode'] == 'write' and item['resource'] == context.get('mcp_resource')
                     and operation.operation_type in item['operations']
@@ -146,6 +153,7 @@ class AIOperationService:
             'operation_id': operation.id,
             'can_rollback': success and bool(gateway_result.get('change_set')) and (operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
             'gateway_result': gateway_result,
+            'related_parent_id': getattr(operation, 'ai_message_id', None) if success else None,
         }
 
     def match_pending_operation_command(self, message: str):

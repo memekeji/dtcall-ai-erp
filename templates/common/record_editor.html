@@ -1,0 +1,49 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+<link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
+<link rel="stylesheet" href="{% static 'css/workforce.css' %}">
+<script defer src="{% static 'js/workforce.js' %}"></script>
+</head>
+<body>
+<main class="workforce workforce-editor">
+  <header class="workforce-header"><h1>{{ title }}</h1></header>
+  {% if saved %}
+    <p role="status">已保存。</p>
+    <a class="layui-btn layui-btn-primary" href="{{ return_url }}" data-editor-close data-editor-saved>返回列表</a>
+  {% else %}
+    {% if customer_picker %}
+      <form method="get" class="compact workforce-editor-picker">
+        {% if request.GET.drawer == '1' %}<input type="hidden" name="drawer" value="1">{% endif %}
+        <label for="{{ customer_picker.id_for_label }}">客户</label>{{ customer_picker }}
+        <button class="layui-btn layui-btn-primary">载入客户资料</button>
+      </form>
+    {% endif %}
+    {% if not hide_form %}
+      <form method="post" class="fields">
+        {% csrf_token %}
+        {% if schedule_editor %}
+          {{ form.non_field_errors }}
+          {% for field in form.base_fields_for_editor %}<div>{{ field.as_field_group }}</div>{% endfor %}
+          <details class="workforce-rotation" {% if form.is_bound %}open{% endif %}>
+            <summary>设置循环轮班（选填）</summary>
+            <div class="fields">{% for field in form.rotation_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}</div>
+          </details>
+        {% else %}{{ form.as_div }}{% endif %}
+        <div class="compact workforce-editor-footer">
+          <button class="layui-btn" type="submit">保存</button>
+          <a class="layui-btn layui-btn-primary" href="{{ return_url }}" data-editor-close>取消</a>
+        </div>
+      </form>
+    {% else %}
+      <a class="layui-btn layui-btn-primary" href="{{ return_url }}" data-editor-close>取消</a>
+    {% endif %}
+  {% endif %}
+</main>
+</body>
+</html>

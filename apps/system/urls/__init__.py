@@ -1,9 +1,13 @@
 from django.urls import path, include
+from django.contrib.auth.decorators import permission_required
 from apps.system import views
+from apps.system import deployment_license_views
 
 app_name = 'system'
 
 urlpatterns = [
+    path('deployment/', deployment_license_views.status_view, name='deployment_status'),
+    path('deployment/settings/', deployment_license_views.settings_view, name='deployment_settings'),
     path('config/', views.config_list, name='config_list'),
     path('config/toggle/', views.config_toggle, name='config_toggle'),
     path('config/update/', views.config_update, name='config_update'),
@@ -33,23 +37,23 @@ urlpatterns = [
     
     # 数据备份
     path('backup/', views.backup_list, name='backup_list'),
-    path('backup/add/', views.backup_form, name='backup_add'),
-    path('backup/<int:pk>/edit/', views.backup_form, name='backup_edit'),
-    path('backup/<int:pk>/delete/', views.delete_backup, name='backup_delete'),
-    path('backup/<int:pk>/download/', views.download_backup, name='download_backup'),
-    path('backup/<int:pk>/verify/', views.verify_backup, name='verify_backup'),
+    path('backup/add/', permission_required('user.add_backup', raise_exception=True)(views.backup_form), name='backup_add'),
+    path('backup/<int:pk>/edit/', permission_required('user.change_backup', raise_exception=True)(views.backup_form), name='backup_edit'),
+    path('backup/<int:pk>/delete/', permission_required('user.delete_backup', raise_exception=True)(views.delete_backup), name='backup_delete'),
+    path('backup/<int:pk>/download/', permission_required('user.download_backup', raise_exception=True)(views.download_backup), name='download_backup'),
+    path('backup/<int:pk>/verify/', permission_required('user.change_backup', raise_exception=True)(views.verify_backup), name='verify_backup'),
     path('backup/<int:pk>/drill/', views.drill_backup, name='drill_backup'),
-    path('backup/batch-delete/', views.batch_delete_backups, name='backup_batch_delete'),
+    path('backup/batch-delete/', permission_required('user.batch_delete_backup', raise_exception=True)(views.batch_delete_backups), name='backup_batch_delete'),
     
     # 自动备份策略
     path('backup/policy/', views.backup_policy_list, name='backup_policy_list'),
-    path('backup/policy/add/', views.backup_policy_form, name='backup_policy_add'),
-    path('backup/policy/<int:pk>/edit/', views.backup_policy_form, name='backup_policy_edit'),
-    path('backup/policy/<int:pk>/delete/', views.delete_backup_policy, name='backup_policy_delete'),
-    path('backup/policy/<int:pk>/toggle/', views.backup_policy_toggle, name='backup_policy_toggle'),
+    path('backup/policy/add/', permission_required('user.change_backup', raise_exception=True)(views.backup_policy_form), name='backup_policy_add'),
+    path('backup/policy/<int:pk>/edit/', permission_required('user.change_backup', raise_exception=True)(views.backup_policy_form), name='backup_policy_edit'),
+    path('backup/policy/<int:pk>/delete/', permission_required('user.change_backup', raise_exception=True)(views.delete_backup_policy), name='backup_policy_delete'),
+    path('backup/policy/<int:pk>/toggle/', permission_required('user.change_backup', raise_exception=True)(views.backup_policy_toggle), name='backup_policy_toggle'),
     
     # 数据还原
-    path('restore/', views.restore_list, name='restore_list'),
+    path('restore/', permission_required('user.restore_backup', raise_exception=True)(views.restore_list), name='restore_list'),
     path('restore/<int:pk>/', views.restore_backup, name='restore_backup'),
     
     # 定时任务
@@ -74,6 +78,7 @@ urlpatterns = [
     path('version/info/', views.version_info_api, name='version_info_api'),
     path('version/backup/', views.update_backup_api, name='update_backup_api'),
     path('version/update/', views.update_execute_api, name='update_execute_api'),
+    path('version/update/status/', views.baota_update_status_api, name='baota_update_status_api'),
     path('version/import-package/', views.update_import_package_api, name='update_import_package_api'),
     path('version/rollback/', views.update_rollback_api, name='update_rollback_api'),
     path('version/health/', views.update_health_api, name='update_health_api'),

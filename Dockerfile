@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y \
     build-essential \
     libpq-dev \
     postgresql-client \
+    default-mysql-client \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
@@ -36,7 +37,7 @@ COPY . /app/
 
 # 启动脚本
 COPY docker-entrypoint.sh /app/
-RUN mkdir -p /app/media /app/staticfiles && \
+RUN mkdir -p /app/media /app/staticfiles /app/backups && \
     chmod +x /app/docker-entrypoint.sh && \
     chown -R dtcall:dtcall /app
 

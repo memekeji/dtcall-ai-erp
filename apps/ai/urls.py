@@ -179,6 +179,7 @@ urlpatterns = [
 
     # AI聊天
     path('chat/', views.AIChatView.as_view(), name='chat'),
+    path('chat/request/<uuid:request_id>/', views.AIChatRequestStatusView.as_view(), name='chat_request_status'),
     path(
         'chat/<int:pk>/',
         views.AIChatDetailView.as_view(),
@@ -358,6 +359,8 @@ urlpatterns = [
     path('intent/recognize/', views.AIIntentRecognizeAPIView.as_view(), name='intent_recognize'),
     path('chat/stream/', views.AIChatStreamView.as_view(), name='chat_stream'),
     path('operation/confirm/', views.AIConfirmOperationView.as_view(), name='operation_confirm'),
+    path('operation/input/', views.AIInputOperationView.as_view(), name='operation_input'),
+    path('operation/input-options/', views.AIInputOptionsView.as_view(), name='operation_input_options'),
     path('operation/cancel/', views.AICancelOperationView.as_view(), name='operation_cancel'),
     path('voice/stt/', views.LocalSTTAPIView.as_view(), name='voice_stt'),
     path('voice/tts/', views.DigitalHumanTTSAPIView.as_view(), name='voice_tts'),

@@ -10,6 +10,13 @@
         padding: 12px;
     }
 
+    .ai-input-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;margin:12px 0; }
+    .ai-input-grid label { display:block;min-width:0;overflow-wrap:anywhere; }
+    .ai-input-grid input,.ai-input-grid select,.ai-input-grid textarea { display:block;box-sizing:border-box;width:100%;margin-top:6px;padding:8px;border:1px solid #999;border-radius:4px;background:#fff;color:#222;font:inherit; }
+    .ai-input-grid :focus-visible { outline:2px solid #1677c8;outline-offset:2px; }
+    .ai-input-error { color:#b42318;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0; }
+    @media(max-width:600px) { .ai-input-grid input,.ai-input-grid select,.ai-input-grid textarea { font-size:16px; } }
+
     .ai-chat-form {
         display: flex;
         gap: 10px;
@@ -250,6 +257,8 @@ layui.use(['layer', 'jquery'], function() {
     var voiceAudioChunks = [];
     var voiceRecordingStream = null;
     var activeChatStreamController = null;
+    var chatLoadSequence = 0;
+    var chatHistoryLoading = false;
 
     var escapeHtml = (window.DTCallCommon && window.DTCallCommon.escapeHtml) || function(text) {
         return String(text || '').replace(/[&<>"']/g, function(m) {
@@ -650,6 +659,13 @@ layui.use(['layer', 'jquery'], function() {
         scrollMessagesToBottom();
     }
 
+    function appendRelatedOffer(offer) {
+        if (!offer || String(offer.chat_id) !== String(currentChatId)) return;
+        appendRenderedMessage(renderMessage('assistant', offer.content, '', offer.task, []));
+        bindRenderedTaskCards();
+        scrollMessagesToBottom();
+    }
+
     function appendUserMessage(content) {
         appendRenderedMessage(renderMessage('user', content));
     }
@@ -834,9 +850,50 @@ layui.use(['layer', 'jquery'], function() {
         var streamController = new AbortController();
         activeChatStreamController = streamController;
         var completed = false;
+        var requestId;
         var timeout = setTimeout(function() { streamController.abort(); }, 180000);
 
-        return fetch('/ai/chat/stream/', {
+        function isCurrent() {
+            return activeChatStreamController === streamController;
+        }
+
+        function recoverSavedReply(attempt) {
+            if (!isCurrent() || !requestId) return Promise.resolve(false);
+            setAssistantStreamMessage(assistantMessage, '回复连接中断，正在恢复已保存的处理结果…');
+            return fetch('/ai/chat/request/' + requestId + '/', {
+                headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store',
+                signal: AbortSignal.timeout(5000)
+            }).then(function(response) {
+                if (!response.ok) throw new Error('恢复请求失败');
+                return response.json();
+            }).then(function(result) {
+                if (!isCurrent()) return true;
+                if (result.chat_id) currentChatId = result.chat_id;
+                var reply = result.reply || {};
+                if (result.state === 'pending') {
+                    if (attempt >= 29) return false;
+                    return new Promise(function(resolve) { setTimeout(resolve, 2000); })
+                        .then(function() { return recoverSavedReply(attempt + 1); });
+                }
+                setAssistantStreamMessage(assistantMessage, reply.content || '本次处理已结束，请查看会话记录。');
+                setAssistantStreamComponents(assistantMessage, reply.components || []);
+                setAssistantStreamRecognitionMeta(assistantMessage, reply.recognition_meta);
+                setAssistantStreamCitations(assistantMessage, reply.citations);
+                setAssistantStreamTask(assistantMessage, reply.task, reply.options || []);
+                setAssistantStreamTime(assistantMessage, reply.created_at);
+                loadChats();
+                return true;
+            }).catch(function() {
+                if (!isCurrent()) return true;
+                if (attempt >= 2) return false;
+                return new Promise(function(resolve) { setTimeout(resolve, 2000); })
+                    .then(function() { return recoverSavedReply(attempt + 1); });
+            });
+        }
+
+        return Promise.resolve().then(function() {
+            requestId = window.crypto.randomUUID ? window.crypto.randomUUID() : Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function(byte) { return byte.toString(16).padStart(2, '0'); }).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
+            return fetch('/ai/chat/stream/', {
             method: 'POST',
             headers: {
                 'X-CSRFToken': csrfToken,
@@ -844,11 +901,13 @@ layui.use(['layer', 'jquery'], function() {
                 'Accept': 'text/event-stream'
             },
             body: new URLSearchParams({
-                chat_id: chatId,
+                chat_id: chatId || '',
+                request_id: requestId,
                 message: text,
                 page_context: JSON.stringify(getStoredPageContext() || {})
             }),
             signal: streamController.signal
+            });
         }).then(function(response) {
             if (!response.ok) {
                 throw new Error('HTTP ' + response.status);
@@ -863,7 +922,10 @@ layui.use(['layer', 'jquery'], function() {
             function processBuffer(finalChunk, flush) {
                 buffer += finalChunk || '';
                 buffer = consumeSSEBuffer(buffer, function(frame) {
+                    if (!isCurrent()) return;
                     if (frame.event === 'thinking') {
+                        if (activeChatStreamController !== streamController) return;
+                        if (!currentChatId && frame.data && frame.data.chat_id) currentChatId = frame.data.chat_id;
                         setAssistantStreamMessage(assistantMessage, (frame.data && frame.data.message) || '正在思考....');
                         return;
                     }
@@ -874,6 +936,7 @@ layui.use(['layer', 'jquery'], function() {
                     }
                     if (frame.event === 'done') {
                         completed = true;
+                        if (activeChatStreamController !== streamController) return;
                         var payload = frame.data || {};
                         assistantText = payload.ai_message || payload.message || assistantText;
                         setAssistantStreamMessage(assistantMessage, assistantText || '已完成处理');
@@ -885,6 +948,7 @@ layui.use(['layer', 'jquery'], function() {
                         setAssistantStreamTime(assistantMessage, payload.ai_message_created_at || '');
                         bindRenderedTaskCards();
                         if (payload.chat_id) currentChatId = payload.chat_id;
+                        appendRelatedOffer(payload.related_offer);
                         scrollMessagesToBottom();
                         loadChats();
                         if (window.parent && window.parent !== window) {
@@ -913,17 +977,22 @@ layui.use(['layer', 'jquery'], function() {
                         return;
                     }
                     processBuffer(decoder.decode(result.value, {stream: true}));
-                    if (completed) return reader.cancel();
+                    if (completed) return reader.cancel().catch(function() {});
                     return readChunk();
                 });
             }
 
             return readChunk();
         }).catch(function(error) {
-            var message = error.name === 'AbortError' ? '回复等待已结束，请重新打开会话查看处理结果。' : (error.message || '发送失败，请重试');
-            window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
-            setAssistantStreamMessage(assistantMessage, message);
-            layer.msg(message);
+            clearTimeout(timeout);
+            if (!isCurrent() || completed) return;
+            return recoverSavedReply(0).then(function(recovered) {
+                if (recovered || !isCurrent()) return;
+                var message = '暂时无法获取回复。消息可能仍在处理，请刷新当前会话核对结果，避免重复提交。';
+                window.parent.postMessage({type: 'digital_human_error', text: message}, window.location.origin);
+                setAssistantStreamMessage(assistantMessage, message);
+                layer.msg(message);
+            });
         }).finally(function() {
             clearTimeout(timeout);
             if (activeChatStreamController === streamController) {
@@ -975,6 +1044,92 @@ layui.use(['layer', 'jquery'], function() {
         });
     }
 
+    function renderInputForm(task) {
+        if (task.input_submitted) return '<div role="status">' + escapeHtml(task.safety_notice || '信息已提交。') + '</div>';
+        var html = '<form class="ai-input-form"><dl style="overflow-wrap:anywhere;white-space:pre-wrap;">';
+        function showKnown(value, prefix) {
+            Object.keys(value || {}).forEach(function(key) {
+                var path = prefix + key;
+                if (value[key] && typeof value[key] === 'object' && !Array.isArray(value[key])) {
+                    showKnown(value[key], path + '.');
+                } else if (value[key] !== null && value[key] !== '' && !(task.input_fields || {})[path]) {
+                    html += '<dt>' + escapeHtml(key) + '</dt><dd>' + escapeHtml(formatResultValue(value[key])) + '</dd>';
+                }
+            });
+        }
+        showKnown(task.input_values, '');
+        html += '</dl><div class="ai-input-grid">';
+        function inputValue(key) {
+            var value = task.input_values || {};
+            key.split('.').forEach(function(part) { value = value && value[part]; });
+            return value === undefined || value === null ? '' : value;
+        }
+        Object.keys(task.input_fields || {}).forEach(function(key, index) {
+            var field = task.input_fields[key], types = [].concat(field.type || 'string');
+            var current = inputValue(key), required = field.required !== false;
+            var id = 'ai-field-' + task.input_message_id + '-' + index;
+            var attr = ' id="' + id + '" data-input-key="' + escapeHtml(key) + '"' + (required ? ' required' : '');
+            var placeholder = field.placeholder ? ' placeholder="' + escapeHtml(field.placeholder) + '"' : '';
+            html += '<label for="' + id + '">' + escapeHtml(field.description || key) + (required ? ' *' : '');
+            if (field.lookup) {
+                html += '<input type="search" class="ai-input-lookup-search" placeholder="' + (field.lookup === 'report_reviewer' ? '搜索接收人姓名或账号' : '搜索客户名称') + '" autocomplete="off">' +
+                    '<select lay-ignore' + attr + '><option value="">请先搜索并选择</option></select>';
+            } else if (field.enum || types.indexOf('boolean') >= 0) {
+                var choices = field.enum || [true, false], labels = field.enumNames || (field.enum ? choices : ['是', '否']);
+                html += '<select lay-ignore' + attr + '><option value="">请选择</option>';
+                choices.forEach(function(value, i) {
+                    if (value !== null) html += '<option value="' + escapeHtml(JSON.stringify(value)) + '"' +
+                        (JSON.stringify(value) === JSON.stringify(current) ? ' selected' : '') + '>' + escapeHtml(labels[i]) + '</option>';
+                });
+                html += '</select>';
+            } else if (field.widget === 'textarea' || types.indexOf('object') >= 0 || types.indexOf('array') >= 0) {
+                html += '<textarea' + attr + ' rows="4"' + (placeholder || (types.indexOf('object') >= 0 || types.indexOf('array') >= 0 ? ' placeholder="JSON"' : '')) + '>' +
+                    escapeHtml(current) + '</textarea>';
+            } else {
+                var type = field.widget || (types.indexOf('integer') >= 0 || types.indexOf('number') >= 0 ? 'number' :
+                    field.format === 'date' ? 'date' : field.format === 'date-time' ? 'datetime-local' : field.format === 'time' ? 'time' : 'text');
+                html += '<input' + attr + ' type="' + type + '"' + (type === 'number' ? ' step="' + (types.indexOf('integer') >= 0 ? '1' : 'any') + '"' : '') +
+                    placeholder + (field.maxLength ? ' maxlength="' + Number(field.maxLength) + '"' : '') +
+                    (current !== '' ? ' value="' + escapeHtml(current) + '"' : '') + '>';
+            }
+            if (field.help_text) html += '<small style="display:block;margin-top:4px;color:#555;">' + escapeHtml(field.help_text) + '</small>';
+            html += '</label>';
+        });
+        return html + '</div><div class="ai-input-error" role="alert"></div><button type="submit" class="layui-btn layui-btn-sm">' +
+            escapeHtml(task.submit_label || '提交并预览') + '</button></form>';
+    }
+
+    function submitInputForm(event) {
+        event.preventDefault();
+        var $form = $(this), $card = $form.closest('.ai-task-card'), task = $card.data('task') || {};
+        if ($form.data('submitting') || !this.reportValidity()) return;
+        var values = {};
+        try {
+            $form.find('[data-input-key]').each(function() {
+                var key = $(this).attr('data-input-key'), field = task.input_fields[key], value = $(this).val();
+                var types = [].concat(field.type || 'string');
+                values[key] = this.tagName === 'SELECT' || types.indexOf('object') >= 0 || types.indexOf('array') >= 0 ? JSON.parse(value) :
+                    types.indexOf('number') >= 0 || types.indexOf('integer') >= 0 ? Number(value) : value;
+            });
+        } catch (error) { $form.find('.ai-input-error').text('请检查字段格式，明细必须为有效 JSON。');return; }
+        $form.data('submitting', true).find('button').prop('disabled', true).text('正在生成预览');
+        $form.find('.ai-input-error').text('');
+        $.ajax({url:'/ai/operation/input/',method:'POST',contentType:'application/json',dataType:'json',
+            headers:{'X-CSRFToken':csrfToken},data:JSON.stringify({message_id:task.input_message_id,values:values}),
+            success:function(response) {
+                if (!response.success) { $form.find('.ai-input-error').text(response.message || '提交失败');return; }
+                task.input_submitted = true;
+                $card.replaceWith(renderTaskCard(task, []));
+                appendRenderedMessage(renderMessage('assistant', response.ai_message || response.message, response.ai_message_created_at,
+                    response.task, response.options, response.recognition_meta, response.components, response.citations));
+                bindRenderedTaskCards();scrollMessagesToBottom();
+                appendRelatedOffer(response.related_offer);
+            },
+            error:function(xhr) { $form.find('.ai-input-error').text((xhr.responseJSON || {}).message || '提交失败，请重试'); },
+            complete:function() { $form.data('submitting', false).find('button').prop('disabled', false).text(task.submit_label || '提交并预览'); }
+        });
+    }
+
     function renderTaskCard(task, options) {
         var safeOptions = normalizeTaskOptions(task, options);
         var taskPayload = escapeHtml(JSON.stringify(task || {}));
@@ -993,6 +1148,7 @@ layui.use(['layer', 'jquery'], function() {
             html += '<div style="font-size:12px;color:#d46b08;margin-top:4px;">' + escapeHtml(task.disabled_reason) + '</div>';
         }
         html += renderBatchSelection(task);
+        if (task.execution_mode === 'input_form') html += renderInputForm(task);
         html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">';
         safeOptions.forEach(function(option, index) {
             var disabled = option.enabled === false || (task.batch_items && option.action === 'confirm_operation') ? ' disabled' : '';
@@ -1109,6 +1265,7 @@ layui.use(['layer', 'jquery'], function() {
                         bindRenderedTaskCards();
                     }
                 }
+                appendRelatedOffer(response.related_offer);
             },
             error: function(xhr) {
                 layer.close(loadingIndex);
@@ -1250,6 +1407,30 @@ layui.use(['layer', 'jquery'], function() {
                 } catch (e) {}
             }
             if ($(this).find('.ai-batch-selector').length) syncBatchSelection($(this));
+            $(this).find('.ai-input-form').off('submit').on('submit', submitInputForm);
+            $(this).find('.ai-input-lookup-search').off('input').on('input', function() {
+                var $input = $(this), $select = $input.closest('label').find('select[data-input-key]');
+                clearTimeout($input.data('lookupTimer'));
+                var priorRequest = $input.data('lookupRequest');
+                if (priorRequest) priorRequest.abort();
+                $select.empty().append($('<option>', {value: '', text: '正在搜索...'}));
+                var timer = setTimeout(function() {
+                    var request = $.getJSON('/ai/operation/input-options/', {
+                        message_id: ($input.closest('.ai-task-card').data('task') || {}).input_message_id,
+                        field: $select.attr('data-input-key'), q: $input.val()
+                    }).done(function(response) {
+                        $select.empty().append($('<option>', {value: '', text: response.options.length ? '请选择' : '没有匹配结果'}));
+                        (response.options || []).forEach(function(option) {
+                            $select.append($('<option>', {value: JSON.stringify(option.value), text: option.label}));
+                        });
+                    }).fail(function(xhr, status) {
+                        if (status === 'abort') return;
+                        $select.empty().append($('<option>', {value: '', text: (xhr.responseJSON || {}).message || '搜索失败'}));
+                    });
+                    $input.data('lookupRequest', request);
+                }, 250);
+                $input.data('lookupTimer', timer);
+            });
         });
     }
 
@@ -1322,7 +1503,7 @@ layui.use(['layer', 'jquery'], function() {
                 });
                 if (selectId) {
                     openChat(selectId);
-                } else if (!currentChatId) {
+                } else if (!currentChatId && !activeChatStreamController) {
                     var firstId = chats[0].id;
                     openChat(firstId);
                 }
@@ -1335,6 +1516,8 @@ layui.use(['layer', 'jquery'], function() {
 
     function openChat(chatId) {
         abortActiveChatStream();
+        var sequence = ++chatLoadSequence;
+        chatHistoryLoading = true;
         currentChatId = chatId;
         $('#chatMessages').html('');
         $('#chatList .layui-menu-item').removeClass('layui-this');
@@ -1345,7 +1528,8 @@ layui.use(['layer', 'jquery'], function() {
             type: 'GET',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
             success: function(res) {
-                if (String(currentChatId) !== String(chatId)) return;
+                if (sequence !== chatLoadSequence || String(currentChatId) !== String(chatId)) return;
+                chatHistoryLoading = false;
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
@@ -1358,6 +1542,8 @@ layui.use(['layer', 'jquery'], function() {
                 sendPendingMessageIfNeeded();
             },
             error: function() {
+                if (sequence !== chatLoadSequence) return;
+                chatHistoryLoading = false;
                 layer.msg('加载消息失败');
             }
         });
@@ -1411,6 +1597,11 @@ layui.use(['layer', 'jquery'], function() {
     }
 
     function sendMessage(forcedText) {
+        if (chatHistoryLoading) {
+            if (typeof forcedText === 'string') $('#chatInput').val(forcedText);
+            layer.msg('正在加载会话记录，请稍后发送');
+            return;
+        }
         if (activeChatStreamController) {
             layer.msg('当前回复仍在处理中，请等待完成后再发送');
             return;
@@ -1424,29 +1615,6 @@ layui.use(['layer', 'jquery'], function() {
         var text = typeof forcedText === 'string' ? forcedText : $('#chatInput').val();
         if (!text || !text.trim()) return;
         $('#chatInput').val('');
-
-        if (!currentChatId) {
-            $.ajax({
-                url: '/ai/chat/create/',
-                type: 'POST',
-                data: {title: 'AI助手对话', csrfmiddlewaretoken: csrfToken},
-                success: function(res) {
-                    if (res && res.status === 'success') {
-                        currentChatId = res.chat_id;
-                        loadChats();
-                        dispatchChatMessage(text);
-                    } else {
-                        $('#chatInput').val(text);
-                        layer.msg(res && res.message ? res.message : '创建会话失败');
-                    }
-                },
-                error: function() {
-                    $('#chatInput').val(text);
-                    layer.msg('创建会话失败');
-                }
-            });
-            return;
-        }
 
         dispatchChatMessage(text);
     }
@@ -1509,7 +1677,7 @@ layui.use(['layer', 'jquery'], function() {
             sendMessage();
         }
     });
-    window.addEventListener('pagehide', function() { cleanupServerVoiceInput(); });
+    window.addEventListener('pagehide', function() { abortActiveChatStream(); cleanupServerVoiceInput(); });
 
     window.addEventListener('message', function(event) {
         if (event.origin !== window.location.origin || event.source !== window.parent || !event.data || event.data.type !== 'ai_voice_message') return;

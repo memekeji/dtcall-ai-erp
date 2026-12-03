@@ -1279,7 +1279,7 @@ system_menus = {
     },
     1251: {
         "id": 1251,
-        "title": "材料出库",
+        "title": "生产领料单",
         "src": "/production/material/issue/",
         "pid_id": 1249,
         "sort": 1227,
@@ -1287,7 +1287,7 @@ system_menus = {
     },
     1252: {
         "id": 1252,
-        "title": "物料入库",
+        "title": "生产退料单",
         "src": "/production/material/return/",
         "pid_id": 1249,
         "sort": 1228,
@@ -1681,6 +1681,14 @@ system_menus = {
         "sort": 4,
         "status": 1
     },
+    12570: {"id": 12570, "title": "我的考勤", "src": "/oa/attendance/", "pid_id": 1162, "sort": 56, "status": 1},
+    12571: {"id": 12571, "title": "排班与日结", "src": "/oa/attendance/manage/", "pid_id": 1107, "sort": 57, "status": 1},
+    12572: {"id": 12572, "title": "外出拜访", "src": "/oa/visits/", "pid_id": 1162, "sort": 58, "status": 1},
+    12573: {"id": 12573, "title": "外勤审核", "src": "/oa/visits/manage/", "pid_id": 1107, "sort": 59, "status": 1},
+    12574: {"id": 12574, "title": "访客预约", "src": "/oa/visitors/", "pid_id": 1162, "sort": 60, "status": 1},
+    12575: {"id": 12575, "title": "访客前台", "src": "/oa/visitors/desk/", "pid_id": 1107, "sort": 61, "status": 1},
+    12576: {"id": 12576, "title": "访客管理", "src": "/oa/visitors/manage/", "pid_id": 1107, "sort": 62, "status": 1},
+    12577: {"id": 12577, "title": "我的工资单", "src": "/payroll/mine/", "pid_id": 1162, "sort": 63, "status": 1},
     12530: {"id": 12530, "title": "销售工作台", "src": "/customer/crm/workbench/", "pid_id": 1187, "sort": 69, "status": 1},
     12531: {"id": 12531, "title": "销售线索", "src": "/customer/crm/leads/", "pid_id": 1187, "sort": 70, "status": 1},
     12532: {"id": 12532, "title": "商机管道", "src": "/customer/crm/opportunities/", "pid_id": 1187, "sort": 71, "status": 1},

@@ -5,15 +5,67 @@
 
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Group
-from apps.user.models.permission import DepartmentGroup, GroupExtension
+from apps.user.config.permission_nodes import ADVANCED_FINANCE_MENUS, PERMISSION_NODES
 from apps.user.models import Admin
-from apps.department.models import Department
 from django.core.cache import cache
 import logging
 
 logger = logging.getLogger('django')
 
 AUTH_CACHE_TIMEOUT = 5 * 60
+
+# The role editor configures user.* nodes. These older module checks and grants
+# refer to the same operations, not to a general app-label wildcard.
+LEGACY_ROLE_PERMISSIONS = {
+    'user.view_admin': 'user.view_employee',
+    'user.view_disk_index': 'user.view_disk',
+    'marketing.view_marketingcampaign': 'user.view_ai_robot',
+    'finance.view_statistics': 'user.view_statistics',
+    **{f'ai.{action}_{model}': f'user.{action}_{code}'
+       for model, code in (('aimodelconfig', 'model_config'), ('aiknowledgebase', 'knowledge_base'),
+                           ('aiworkflow', 'ai_workflow'))
+       for action in ('view', 'add', 'change', 'delete')},
+    **{f'marketing.{code}': f'user.{code}' for code in (
+        'view_channelcredential', 'add_channelcredential', 'change_channelcredential',
+        'add_marketingcampaign', 'change_marketingcampaign',
+    )},
+    **{f'message.{entry["codename"]}': f'user.{entry["codename"]}'
+       for key in ('conversation_center', 'message_center', 'message_preference', 'message_stats')
+       for entry in PERMISSION_NODES['personal']['children'][key]['permissions']},
+    **{f'department.{action}_department': f'user.{action}_department'
+       for action in ('view', 'add', 'change', 'delete')},
+    **{f'finance.{action}_{model}': f'user.{action}_{role_code}'
+       for model, role_code in (('payment', 'payment'), ('invoice', 'invoice'),
+                                ('expense', 'reimbursement'), ('income', 'payment_receive'))
+       for action in ('view', 'add', 'change', 'delete', 'approve', 'submit')},
+    **{f'finance.{action}_{code}': f'user.{action}_{code}'
+       for code, _ in ADVANCED_FINANCE_MENUS.values()
+       for action in ('view', 'add', 'change', 'delete')},
+    **{f'finance.{code}': f'user.{code}' for code in (
+        'view_invoicerequest', 'add_invoicerequest', 'change_invoicerequest', 'view_orderfinancerecord',
+    )},
+}
+
+
+def effective_role_permissions(permissions):
+    permissions = set(permissions)
+    for legacy, configured in LEGACY_ROLE_PERMISSIONS.items():
+        if legacy in permissions or configured in permissions:
+            permissions.update((legacy, configured))
+    return permissions
+
+
+def clear_user_permission_cache(user_id, department_id=None):
+    cache.delete_many([
+        f'user_dept_groups_{user_id}_{department_id}',
+        f'user_all_groups_{user_id}',
+        f'user_group_perms_{user_id}',
+        f'user_perms_{user_id}',
+        f'user_all_perms_{user_id}',
+        f'menus_user_{user_id}',
+        f'menus_user_{user_id}_v{cache.get("menu_cache_version", 1)}',
+        f'dashboard_menu_{user_id}',
+    ])
 
 
 class AdminAuthBackend(ModelBackend):
@@ -39,15 +91,13 @@ class AdminAuthBackend(ModelBackend):
             return cached
 
         try:
-            department = Department.objects.filter(id=user_obj.did).first()
-
-            if department and department.status == 1:
-                department_groups = DepartmentGroup.objects.filter(
-                    department=department)
-                department_group_ids = {
-                    dg.group.id for dg in department_groups}
-                cache.set(cache_key, department_group_ids, AUTH_CACHE_TIMEOUT)
-                return department_group_ids
+            department_groups = Group.objects.filter(
+                department_groups__department_id=user_obj.did,
+                department_groups__department__status=1,
+            ).exclude(extension__status=False)
+            department_group_ids = set(department_groups.values_list('id', flat=True))
+            cache.set(cache_key, department_group_ids, AUTH_CACHE_TIMEOUT)
+            return department_group_ids
         except Exception as e:
             logger.error(f"获取用户部门角色失败: {e}")
 
@@ -145,7 +195,7 @@ class AdminAuthBackend(ModelBackend):
         if '*' in all_permissions:
             return True
 
-        return perm in all_permissions
+        return perm in all_permissions or LEGACY_ROLE_PERMISSIONS.get(perm) in all_permissions
 
     def has_module_perms(self, user_obj, app_label):
         """
@@ -195,26 +245,10 @@ class AdminAuthBackend(ModelBackend):
 
         all_group_ids = self._get_all_user_groups(user_obj)
 
-        permissions = set()
-
-        groups = Group.objects.filter(id__in=all_group_ids)
-
-        for group in groups:
-            try:
-                try:
-                    group_extension = GroupExtension.objects.filter(
-                        group=group).first()
-                    if group_extension is not None and not group_extension.status:
-                        continue
-                except Exception:
-                    pass
-
-                for perm in group.permissions.all():
-                    perm_str = f"{perm.content_type.app_label}.{perm.codename}"
-                    permissions.add(perm_str)
-            except Exception as e:
-                logger.error(f"获取角色权限失败 (group_id={group.id}): {e}")
-                continue
+        groups = Group.objects.filter(id__in=all_group_ids).exclude(extension__status=False)
+        permissions = {f'{app}.{code}' for app, code in groups.values_list(
+            'permissions__content_type__app_label', 'permissions__codename',
+        ) if code}
 
         cache.set(cache_key, permissions, AUTH_CACHE_TIMEOUT)
         return permissions
@@ -266,7 +300,7 @@ class AdminAuthBackend(ModelBackend):
         cache_key = f'user_all_perms_{user_obj.id}'
         cached = cache.get(cache_key)
         if cached is not None:
-            return cached
+            return effective_role_permissions(cached)
 
         user_permissions = self.get_user_permissions(user_obj, obj)
         group_permissions = self.get_group_permissions(user_obj, obj)
@@ -274,4 +308,4 @@ class AdminAuthBackend(ModelBackend):
         all_permissions = user_permissions | group_permissions
 
         cache.set(cache_key, all_permissions, AUTH_CACHE_TIMEOUT)
-        return all_permissions
+        return effective_role_permissions(all_permissions)

@@ -1669,7 +1669,7 @@
     <script src="{% static 'layui/layui.js' %}"></script>
     <script src="{% static 'js/common.js' %}"></script>
     {% if not is_embedded %}
-    <script src="{% static 'js/home.js' %}?v=20261112-navigation"></script>
+    <script src="{% static 'js/home.js' %}?v=20261201-access"></script>
     {% endif %}
 
     {% block content %}
@@ -2739,6 +2739,7 @@
 
     {% if not is_embedded %}
     <script src="{% static 'js/update.js' %}"></script>
+    {% if request.user.is_authenticated %}{% include 'config/deployment_prompt.html' %}{% endif %}
 
     <!-- 更新日记弹窗 -->
     <div class="changelog-overlay" id="changelogOverlay" style="display:none;">
