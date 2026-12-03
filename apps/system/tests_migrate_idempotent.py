@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest import skipUnless
@@ -5,6 +6,7 @@ from unittest.mock import MagicMock, call, patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db.backends.ddl_references import Columns, Statement, Table
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
 from django.db import connection, models
@@ -225,6 +227,51 @@ class MigrationRecoveryTests(SimpleTestCase):
 
 @skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')
 class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
+    def test_finance_history_replay_requires_existing_links_and_preserves_asset_values(self):
+        from django.db.migrations.executor import MigrationExecutor
+
+        from apps.finance.models import FixedAsset
+        from apps.system.migration_checkpoint import CheckpointedMigrate, TABLE
+        from apps.system.migration_recovery import ASSET_LEGACY_COLUMNS, ASSET_LINK_STEP
+        from apps.system.models import Asset
+        from apps.system.schema_startup import migration_state
+
+        asset = Asset.objects.create(asset_number='FA-test', name='Asset', purchase_date=date(2020, 1, 1),
+                                     purchase_price=Decimal('783.45'))
+        record = FixedAsset.objects.create(status='paused', accumulated_depreciation=Decimal('18.35'),
+                                           remark='Keep finance evidence')
+        recorder = MigrationRecorder(connection)
+        origin = ('finance', '0003_costallocation_financialperiodclose_financialreport_and_more')
+        affected = MigrationExecutor(connection).loader.graph.backwards_plan(origin)
+        self.addCleanup(lambda: [recorder.migration_qs.get_or_create(app=app, name=name) for app, name in affected])
+        for app, name in affected:
+            recorder.record_unapplied(app, name)
+
+        runner = CheckpointedMigrate(connection)
+        runner._ensure_journal()
+        self.addCleanup(runner._query, f'DELETE FROM {TABLE} WHERE migration=%s', [ASSET_LINK_STEP[0]])
+        runner._query(f'INSERT INTO {TABLE} (migration, step, fingerprint, completed) VALUES (%s,%s,%s,0)',
+                      ASSET_LINK_STEP)
+        with self.assertRaisesMessage(CommandError, 'contains unlinked assets'):
+            call_command('migrate_idempotent', interactive=False, verbosity=0)
+        self.assertFalse(recorder.migration_qs.filter(app=origin[0], name=origin[1]).exists())
+        record.refresh_from_db()
+        self.assertIsNone(record.asset_id)
+        self.assertEqual(record.accumulated_depreciation, Decimal('18.35'))
+        self.assertEqual(runner._query(f'SELECT completed FROM {TABLE} WHERE migration=%s',
+                                       [ASSET_LINK_STEP[0]], fetch=True), (0,))
+
+        FixedAsset.objects.filter(pk=record.pk).update(asset=asset)
+        call_command('migrate_idempotent', interactive=False, verbosity=0)
+        self.assertFalse(migration_state()[1])
+        self.assertIsNone(runner._query(f'SELECT completed FROM {TABLE} WHERE migration=%s',
+                                        [ASSET_LINK_STEP[0]], fetch=True))
+        record.refresh_from_db()
+        self.assertEqual((record.asset_id, record.status, record.accumulated_depreciation, record.remark),
+                         (asset.pk, 'paused', Decimal('18.35'), 'Keep finance evidence'))
+        columns = RecoverySchemaEditor(connection)._columns(FixedAsset._meta.db_table)
+        self.assertFalse(ASSET_LEGACY_COLUMNS & columns.keys())
+
     def test_crm_history_replay_preserves_renamed_fields_and_current_constraints(self):
         from django.db.migrations.executor import MigrationExecutor
 

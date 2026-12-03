@@ -23,6 +23,11 @@ from django.db.migrations.utils import field_references
 logger = logging.getLogger(__name__)
 PLAIN_DDL = (AddConstraint, AddField, AddIndex, AlterField, CreateModel,
              RemoveConstraint, RemoveField, RemoveIndex, RenameField)
+ASSET_LINK_STEP = ('finance.0004_alter_fixedasset_options_and_more', 2,
+                   'f514f60785c54340cefd841ad4eef338756abafac31b18bb4234df1570b69553')
+ASSET_LEGACY_COLUMNS = frozenset({
+    'asset_code', 'category', 'department_id', 'name', 'original_value', 'purchase_date', 'responsible_user_id',
+})
 
 
 class MigrationRecoveryError(RuntimeError):
@@ -74,6 +79,31 @@ def _check_from_create(ddl, name):
 class RecoverySchemaEditor(DatabaseSchemaEditor):
     pending_operations = ()
     future_operations = {}
+    asset_link_pending = False
+
+    def verified_asset_replacement(self, model, columns):
+        table = model._meta.db_table
+        if table != 'finance_fixed_asset' or ASSET_LEGACY_COLUMNS <= columns.keys() or 'asset_id' not in columns:
+            return False
+        if ASSET_LEGACY_COLUMNS & columns.keys():
+            raise MigrationRecoveryError(f'Cannot verify partially removed legacy asset columns: {table}')
+        field = self.target_fields.get((table, 'asset_id'))
+        if field is None or not field.one_to_one or not field.db_constraint:
+            return False
+        keys = self._constraints(table)
+        self._verify_column(table, field, columns['asset_id'], keys)
+        fk = self._create_fk_sql(model, field, '_fk_%(to_table)s_%(to_column)s')
+        if not self._verified_statement(fk):
+            raise MigrationRecoveryError(f'Missing verified replacement foreign key: {table}.asset_id')
+        source, target, target_id = map(self.quote_name, (table, field.target_field.model._meta.db_table,
+                                                        field.target_field.column))
+        with self.connection.cursor() as cursor:
+            cursor.execute(f'SELECT 1 FROM {source} f LEFT JOIN {target} a ON a.{target_id}=f.asset_id '
+                           f'WHERE a.{target_id} IS NULL LIMIT 1')
+            if cursor.fetchone() is not None:
+                raise MigrationRecoveryError(f'Cannot verify legacy asset conversion: {table} contains unlinked assets; '
+                                             'compare the pre-migration backup before retrying')
+        return True
 
     def _removed_later(self, model, field):
         meta = model._meta
@@ -232,6 +262,8 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
         fields = {field.column: field for field in model._meta.local_fields if field.column}
         absent = fields.keys() - columns.keys()
         obsolete = {name for name in absent if self._removed_later(model, fields[name])}
+        if self.asset_link_pending and absent == ASSET_LEGACY_COLUMNS and self.verified_asset_replacement(model, columns):
+            obsolete.update(absent)
         renamed = set()
         for name in absent - obsolete:
             field = self._renamed_later(model, fields[name])
@@ -497,6 +529,8 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
 
 @contextmanager
 def recovery_schema_editor(connection):
+    from apps.system.migration_checkpoint import _fingerprint
+
     executor = MigrationExecutor(connection)
     loader = executor.loader
     targets = loader.graph.leaf_nodes()
@@ -505,6 +539,11 @@ def recovery_schema_editor(connection):
                   for migration, _ in executor.migration_plan(targets, clean_start=True) if migration in pending
                   for index, operation in enumerate(migration.operations)]
     forward = [(migration.app_label, operation) for migration, _, operation in operations]
+    asset_link_pending = any(
+        str(migration) == ASSET_LINK_STEP[0] and index == ASSET_LINK_STEP[1]
+        and _fingerprint(migration) == ASSET_LINK_STEP[2]
+        for migration, index, _ in operations
+    )
     future = {(migration.app_label, migration.name, index): position + 1
               for position, (migration, index, operation) in enumerate(operations)}
     target_models = {model._meta.db_table: model for model in loader.project_state().apps.get_models(include_auto_created=True)}
@@ -517,7 +556,7 @@ def recovery_schema_editor(connection):
     original = connection.SchemaEditorClass
     editor = type('ConfiguredRecoverySchemaEditor', (RecoverySchemaEditor,), {
         'target_fields': target_fields, 'target_models': target_models,
-        'future_operations': future, 'forward_operations': forward,
+        'future_operations': future, 'forward_operations': forward, 'asset_link_pending': asset_link_pending,
     })
     connection.SchemaEditorClass = editor
     try:

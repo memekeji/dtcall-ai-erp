@@ -12,7 +12,7 @@ from django.core.management.commands.migrate import Command as MigrateCommand
 from django.db import router, transaction
 from django.db.migrations import AddConstraint, AddIndex, CreateModel, RemoveConstraint, RunPython, RunSQL, SeparateDatabaseAndState
 
-from apps.system.migration_recovery import MigrationRecoveryError
+from apps.system.migration_recovery import ASSET_LINK_STEP, MigrationRecoveryError
 
 
 logger = logging.getLogger(__name__)
@@ -124,8 +124,9 @@ class CheckpointedMigrate(MigrateCommand):
         expected = _fingerprint(migration)
         for step, fingerprint, completed in receipts:
             operation = migration.operations[step] if step < len(migration.operations) else None
+            key = (str(migration), step, fingerprint)
             if not completed and not (type(operation) is RunPython and fingerprint == expected
-                                      and (str(migration), step, fingerprint) in REPLAYABLE_DATA):
+                                      and (key in REPLAYABLE_DATA or key == ASSET_LINK_STEP)):
                 raise MigrationRecoveryError(f'Cannot prove the result of {migration}, operation {step + 1}; inspect the pre-migration backup')
             if fingerprint != expected or not isinstance(operation, OPAQUE_OPERATIONS):
                 raise MigrationRecoveryError(f'Migration definition changed before recovery: {migration}, operation {step + 1}')
@@ -141,16 +142,20 @@ class CheckpointedMigrate(MigrateCommand):
         receipt = self._query(f'SELECT fingerprint, completed FROM {TABLE} WHERE migration=%s AND step=%s',
                               key, fetch=True)
         replay = REPLAYABLE_DATA.get((*key, fingerprint)) if type(operation) is RunPython else None
+        asset_linked = False
+        if (*key, fingerprint) == ASSET_LINK_STEP:
+            model = from_state.apps.get_model('finance', 'FixedAsset')
+            asset_linked = editor.verified_asset_replacement(model, editor._columns(model._meta.db_table))
         if receipt == (fingerprint, 1):
             logger.info('Reusing completed data migration: %s', location)
             return
-        if receipt is not None and (not replay or receipt != (fingerprint, 0)):
+        if receipt is not None and (not (replay or asset_linked) or receipt != (fingerprint, 0)):
             raise MigrationRecoveryError(f'Cannot prove the result of {location}; inspect the pre-migration backup')
 
         # Explicit atomic=True is the contract for same-database DML only.
         # Opaque operations retain Django's original transaction behavior, but
         # an interrupted outcome cannot be assumed to be safe to replay.
-        transactional = type(operation) is RunPython and (operation.atomic is True or replay is not None)
+        transactional = type(operation) is RunPython and (operation.atomic is True or replay is not None or asset_linked)
         if transactional:
             unsafe_engine = self._query("""SELECT TABLE_NAME FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND ENGINE<>'InnoDB' LIMIT 1""", fetch=True)
@@ -167,7 +172,7 @@ class CheckpointedMigrate(MigrateCommand):
                 if replay:
                     if router.allow_migrate(connection.alias, app_label, **operation.hints):
                         replay(editor, from_state)
-                else:
+                elif not asset_linked:
                     operation.database_forwards(app_label, editor, from_state, to_state)
             if receipt is not None:
                 self._query(f'UPDATE {TABLE} SET completed=1 WHERE migration=%s AND step=%s', key)
@@ -178,3 +183,5 @@ class CheckpointedMigrate(MigrateCommand):
             self._query(f'UPDATE {TABLE} SET completed=1 WHERE migration=%s AND step=%s', key)
         if receipt is not None:
             logger.info('Resumed interrupted data migration: %s', location)
+        elif asset_linked:
+            logger.info('Reused verified fixed asset links: %s', location)
