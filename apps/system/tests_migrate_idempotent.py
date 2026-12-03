@@ -227,6 +227,40 @@ class MigrationRecoveryTests(SimpleTestCase):
 
 @skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')
 class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
+    def test_table_rename_reuses_verified_target_only_when_old_table_is_unused(self):
+        from django.db.migrations.state import ProjectState
+
+        state = ProjectState()
+        CreateModel('RenameProbe', [('id', models.AutoField(primary_key=True))],
+                    options={'db_table': 'dtcall_rename_target'}).state_forwards('test', state)
+        model = state.apps.get_model('test', 'RenameProbe')
+        old, target, child = 'dtcall_rename_old', 'dtcall_rename_target', 'dtcall_rename_child'
+        with connection.cursor() as cursor:
+            for table in (old, target):
+                cursor.execute(f'CREATE TABLE {table} (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB')
+            cursor.execute(f'INSERT INTO {target} (id) VALUES (17)')
+            try:
+                cursor.execute(f'INSERT INTO {old} (id) VALUES (27)')
+                with self.assertRaisesMessage(MigrationRecoveryError, 'hide existing rows'), RecoverySchemaEditor(connection) as editor:
+                    editor.alter_db_table(model, old, target)
+                cursor.execute(f'DELETE FROM {old} WHERE id=27')
+                cursor.execute(f'CREATE TABLE {child} (id INT PRIMARY KEY, old_id INT, FOREIGN KEY (old_id) REFERENCES {old}(id)) ENGINE=InnoDB')
+                try:
+                    with self.assertRaisesMessage(MigrationRecoveryError, 'references to the old table'), RecoverySchemaEditor(connection) as editor:
+                        editor.alter_db_table(model, old, target)
+                finally:
+                    cursor.execute(f'DROP TABLE {child}')
+                with RecoverySchemaEditor(connection) as editor:
+                    editor.target_fields = {}
+                    editor.alter_db_table(model, old, target)
+                cursor.execute(f'SELECT id FROM {target}')
+                self.assertEqual(cursor.fetchall(), ((17,),))
+                cursor.execute(f'SELECT count(*) FROM {old}')
+                self.assertEqual(cursor.fetchone(), (0,))
+            finally:
+                for table in (old, target):
+                    cursor.execute(f'DROP TABLE {table}')
+
     def test_finance_history_replay_requires_existing_links_and_preserves_asset_values(self):
         from django.db.migrations.executor import MigrationExecutor
 

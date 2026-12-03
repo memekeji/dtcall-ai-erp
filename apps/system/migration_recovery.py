@@ -353,6 +353,33 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
             return
         return super().remove_field(model, field)
 
+    def alter_db_table(self, model, old_db_table, new_db_table):
+        if (self.collect_sql or old_db_table == new_db_table
+                or new_db_table not in self.connection.introspection.table_names()):
+            return super().alter_db_table(model, old_db_table, new_db_table)
+
+        if model._meta.local_many_to_many:
+            raise MigrationRecoveryError(f'Cannot verify table rename with join tables: {old_db_table} -> {new_db_table}')
+        with self.connection.cursor() as cursor:
+            cursor.execute(f'SELECT 1 FROM {self.quote_name(old_db_table)} LIMIT 1')
+            if cursor.fetchone() is not None:
+                raise MigrationRecoveryError(f'Table rename would hide existing rows: {old_db_table} -> {new_db_table}')
+            cursor.execute('''SELECT 1 FROM information_schema.KEY_COLUMN_USAGE
+                              WHERE REFERENCED_TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME=%s
+                                AND NOT (TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s) LIMIT 1''',
+                           [old_db_table, old_db_table])
+            if cursor.fetchone() is not None:
+                raise MigrationRecoveryError(f'Table rename has references to the old table: {old_db_table}')
+            cursor.execute('SELECT @@SESSION.foreign_key_checks')
+            if cursor.fetchone() != (1,):
+                raise MigrationRecoveryError(f'Foreign key checks must be enabled to adopt {new_db_table}')
+
+        expected = {field.column for field in model._meta.local_fields if field.column}
+        if self._columns(new_db_table).keys() != expected:
+            raise MigrationRecoveryError(f'Table rename target has unexpected columns: {new_db_table}')
+        self.create_model(model)
+        logger.info('Reusing verified table rename target %s; retaining empty %s', new_db_table, old_db_table)
+
     def alter_field(self, model, old_field, new_field, strict=False):
         if not self.collect_sql and old_field.column and new_field.column and old_field.column != new_field.column:
             table = model._meta.db_table
