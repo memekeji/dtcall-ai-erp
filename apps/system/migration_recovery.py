@@ -11,7 +11,9 @@ from sqlparse import tokens
 
 from django.db.backends.ddl_references import Columns, Statement
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
-from django.db.migrations.loader import MigrationLoader
+from django.db.migrations import AddField, AlterField, RemoveField
+from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.utils import field_references
 
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,30 @@ def _check_from_create(ddl, name):
 
 
 class RecoverySchemaEditor(DatabaseSchemaEditor):
+    pending_operations = ()
+    future_operations = {}
+
+    def _removed_later(self, model, field):
+        meta = model._meta
+        label = (meta.app_label, meta.model_name)
+        if ((meta.db_table, field.column) in self.target_fields or field.primary_key or field.unique
+                or field.db_index or field.is_relation or field.generated
+                or meta.indexes or meta.constraints or meta.unique_together or meta.order_with_respect_to):
+            return False
+        # ponytail: inspect only plain field operations; opaque code and other
+        # DDL need a proven dependency analysis before expanding this rule.
+        for app, operation in self.pending_operations:
+            if type(operation) not in (AddField, AlterField, RemoveField):
+                return False
+            owner = (app, operation.model_name_lower)
+            if owner == label and operation.name == field.name:
+                return type(operation) is RemoveField
+            if operation.field is not None and (
+                operation.field.generated or field_references(owner, operation.field, label, field.name, field)
+            ):
+                return False
+        return False
+
     def _constraints(self, table):
         with self.connection.cursor() as cursor:
             return self.connection.introspection.get_constraints(cursor, table)
@@ -139,9 +165,13 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
                 raise MigrationRecoveryError(f'Unexpected storage engine: {table}')
         columns, keys = self._columns(table), self._constraints(table)
         fields = {field.column: field for field in model._meta.local_fields if field.column}
-        missing = fields.keys() - columns.keys()
+        absent = fields.keys() - columns.keys()
+        obsolete = {name for name in absent if self._removed_later(model, fields[name])}
+        missing = absent - obsolete
         if missing:
             raise MigrationRecoveryError(f'Missing columns on existing table {table}: {", ".join(sorted(missing))}')
+        if obsolete:
+            logger.info('Keeping removed historical columns absent on %s: %s', table, ', '.join(sorted(obsolete)))
         for name, row in columns.items():
             field = fields.get(name) or self.target_fields.get((table, name))
             if field is None:
@@ -331,14 +361,26 @@ class RecoverySchemaEditor(DatabaseSchemaEditor):
 
 @contextmanager
 def recovery_schema_editor(connection):
+    executor = MigrationExecutor(connection)
+    loader = executor.loader
+    targets = loader.graph.leaf_nodes()
+    pending = {migration for migration, backwards in executor.migration_plan(targets) if not backwards}
+    operations = [(migration, index, operation)
+                  for migration, _ in executor.migration_plan(targets, clean_start=True) if migration in pending
+                  for index, operation in enumerate(migration.operations)]
+    forward = [(migration.app_label, operation) for migration, _, operation in operations]
+    future = {(migration.app_label, migration.name, index): position + 1
+              for position, (migration, index, operation) in enumerate(operations)}
     target_fields = {
         (model._meta.db_table, field.column): field
-        for model in MigrationLoader(connection).project_state().apps.get_models(include_auto_created=True)
+        for model in loader.project_state().apps.get_models(include_auto_created=True)
         for field in model._meta.local_fields if field.column
     }
     # The connection wrapper is thread-local. Restore it even on migration failure.
     original = connection.SchemaEditorClass
-    editor = type('ConfiguredRecoverySchemaEditor', (RecoverySchemaEditor,), {'target_fields': target_fields})
+    editor = type('ConfiguredRecoverySchemaEditor', (RecoverySchemaEditor,), {
+        'target_fields': target_fields, 'future_operations': future, 'forward_operations': forward,
+    })
     connection.SchemaEditorClass = editor
     try:
         yield

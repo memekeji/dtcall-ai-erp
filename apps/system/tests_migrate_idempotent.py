@@ -1,12 +1,16 @@
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import MagicMock, call, patch
 
+from django.core.management import call_command
 from django.db.backends.ddl_references import Columns, Statement, Table
 from django.db.backends.mysql.schema import DatabaseSchemaEditor
-from django.db import models
-from django.db.migrations import Migration, RunPython
-from django.test import SimpleTestCase
+from django.db import connection, models
+from django.db.migrations import AddField, AlterField, CreateModel, Migration, RemoveField, RunPython
+from django.db.migrations.recorder import MigrationRecorder
+from django.test import SimpleTestCase, TransactionTestCase
+from django.utils import timezone
 
 from apps.system.migration_recovery import MigrationRecoveryError, RecoverySchemaEditor, recovery_schema_editor
 
@@ -46,6 +50,31 @@ class MigrationRecoveryTests(SimpleTestCase):
         self.editor = RecoverySchemaEditor(self.connection, atomic=False)
         self.editor.target_fields = {}
         self.cursor = self.connection.cursor.return_value.__enter__.return_value
+
+    def test_missing_historical_column_requires_a_proven_removal(self):
+        from django.db.migrations.state import ProjectState
+
+        creation = CreateModel('Schedule', [('id', models.AutoField(primary_key=True)),
+                                            ('obsolete', models.BooleanField(default=True))])
+        migration = Migration('0001_initial', 'example')
+        migration.operations = [creation]
+        state = migration.mutate_state(ProjectState())
+        model = state.apps.get_model('example', 'Schedule')
+        field = model._meta.get_field('obsolete')
+        following = [('example', AddField('unrelated', 'value', models.IntegerField(null=True))),
+                     ('example', RemoveField('schedule', 'obsolete'))]
+        self.editor.pending_operations = following
+        self.assertTrue(self.editor._removed_later(model, field))
+        for blocker in [('example', RunPython(RunPython.noop)),
+                        ('example', AlterField('schedule', 'obsolete', models.BooleanField(null=True))),
+                        ('other', AddField('job', 'ref', models.ForeignKey('example.Schedule', to_field='obsolete', on_delete=models.CASCADE)))]:
+            self.editor.pending_operations = [blocker, *following]
+            self.assertFalse(self.editor._removed_later(model, field))
+        self.editor.pending_operations = []
+        self.assertFalse(self.editor._removed_later(model, field))
+        self.editor.pending_operations = following
+        self.editor.target_fields[model._meta.db_table, field.column] = field
+        self.assertFalse(self.editor._removed_later(model, field))
 
     def test_future_nonnull_json_column_can_wait_for_its_add_field(self):
         field = models.JSONField(default=dict)
@@ -154,11 +183,43 @@ class MigrationRecoveryTests(SimpleTestCase):
         with self.assertRaisesMessage(MigrationRecoveryError, 'sample.value'):
             self.editor._verify_column('sample', field(50), row[:3] + ('YES',) + row[4:], {}, allow_wider=True)
 
-    @patch('apps.system.migration_recovery.MigrationLoader')
-    def test_editor_scope_is_restored_when_migration_fails(self, loader):
+    @patch('apps.system.migration_recovery.MigrationExecutor')
+    def test_editor_scope_is_restored_when_migration_fails(self, executor):
         original = self.connection.SchemaEditorClass
         with self.assertRaises(RuntimeError):
             with recovery_schema_editor(self.connection):
                 self.assertTrue(issubclass(self.connection.SchemaEditorClass, RecoverySchemaEditor))
                 raise RuntimeError('migration failed')
         self.assertIs(self.connection.SchemaEditorClass, original)
+
+
+@skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')
+class MySQLMigrationHistoryRecoveryTests(TransactionTestCase):
+    def test_clocked_schedule_survives_replay_of_historical_schema(self):
+        from django_celery_beat.models import ClockedSchedule, PeriodicTask
+
+        from apps.system.schema_startup import migration_state
+
+        schedule = ClockedSchedule.objects.create(clocked_time=timezone.now())
+        task = PeriodicTask.objects.create(name='history-recovery', task='tests.history_recovery',
+                                           clocked=schedule, one_off=True, enabled=False)
+        recorder = MigrationRecorder(connection)
+        records = recorder.migration_qs.filter(app='django_celery_beat', name__gte='0011')
+        original = list(records.order_by('name').values_list('name', flat=True))
+        self.assertIn('0014_remove_clockedschedule_enabled', original)
+        self.addCleanup(lambda: [recorder.migration_qs.get_or_create(app='django_celery_beat', name=name)
+                                 for name in original])
+        records.delete()
+        self.assertTrue(migration_state()[1])
+
+        call_command('migrate_idempotent', interactive=False, verbosity=0)
+        self.assertFalse(migration_state()[1])
+        self.assertEqual(list(records.order_by('name').values_list('name', flat=True)), original)
+        task.refresh_from_db()
+        schedule.refresh_from_db()
+        self.assertEqual(task.clocked_id, schedule.pk)
+        self.assertTrue(task.one_off)
+        self.assertFalse(task.enabled)
+        with connection.cursor() as cursor:
+            columns = connection.introspection.get_table_description(cursor, ClockedSchedule._meta.db_table)
+        self.assertNotIn('enabled', {column.name for column in columns})

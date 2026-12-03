@@ -10,7 +10,7 @@ from functools import partial
 
 from django.core.management.commands.migrate import Command as MigrateCommand
 from django.db import transaction
-from django.db.migrations import RunPython, RunSQL, SeparateDatabaseAndState
+from django.db.migrations import CreateModel, RunPython, RunSQL, SeparateDatabaseAndState
 
 from apps.system.migration_recovery import MigrationRecoveryError
 
@@ -48,7 +48,14 @@ class CheckpointedMigrate(MigrateCommand):
         if action == 'apply_start' and not fake:
             self._validate_receipts(migration)
             operations = list(migration.operations)
+            future = getattr(self.connection.SchemaEditorClass, 'future_operations', {})
             for index, operation in enumerate(operations):
+                offset = future.get((migration.app_label, migration.name, index))
+                if type(operation) is CreateModel and offset is not None:
+                    wrapped = copy(operation)
+                    wrapped.database_forwards = partial(self._create_with_future, operation, offset)
+                    operations[index] = wrapped
+                    continue
                 if not isinstance(operation, OPAQUE_OPERATIONS):
                     continue
                 wrapped = copy(operation)
@@ -62,6 +69,14 @@ class CheckpointedMigrate(MigrateCommand):
             # Django invokes this only after recording the completed migration.
             self._query(f'DELETE FROM {TABLE} WHERE migration = %s', [str(migration)])
         super().migration_progress_callback(action, migration, fake)
+
+    @staticmethod
+    def _create_with_future(operation, offset, app_label, editor, from_state, to_state):
+        editor.pending_operations = editor.forward_operations[offset:]
+        try:
+            operation.database_forwards(app_label, editor, from_state, to_state)
+        finally:
+            editor.pending_operations = ()
 
     def _query(self, sql, parameters=(), *, fetch=False):
         with self.connection.cursor() as cursor:
