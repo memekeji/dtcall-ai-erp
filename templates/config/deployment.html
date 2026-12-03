@@ -27,14 +27,15 @@
     </section>
     <section>
         <h2>使用统计</h2>
+        {% include 'config/deployment_terms.html' %}
         {% if forced_off %}<p role="status">{% if env_disabled %}已由 TELEMETRY_DISABLED 强制关闭。{% else %}已由命令行强制关闭。{% endif %}</p>{% endif %}
         {% if delete_pending %}<p role="status">官网统计数据待清除，恢复联网后自动重试。</p>{% endif %}
         <form method="post" class="deployment-actions">
             {% csrf_token %}
+            <input type="hidden" name="consent_version" value="{{ consent_version }}">
             <label class="deployment-choice"><input type="checkbox" name="enabled" value="1" {% if choice != 'declined' and not forced_off %}checked{% endif %} {% if forced_off %}disabled{% endif %}> 启用可选使用统计</label>
             <button name="action" value="save" class="layui-btn layui-btn-primary" {% if forced_off %}disabled{% endif %}>保存统计设置</button>
         </form>
-        <details><summary>查看服务协议及上报范围</summary>{% include 'config/deployment_terms.html' %}</details>
     </section>
     <form id="deployment-options" hidden data-status-url="{% url 'system:deployment_status' %}">{% csrf_token %}</form>
 </main><script defer src="{% static 'js/deployment.js' %}"></script></body>

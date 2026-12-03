@@ -18,6 +18,7 @@
     {% include 'config/deployment_terms.html' %}
     <form action="{% url 'system:deployment_settings' %}" method="post">
         {% csrf_token %}
+        <input type="hidden" name="consent_version" value="2">
         <label class="deployment-choice"><input type="checkbox" name="statistics" checked> 启用可选使用统计</label>
         <p id="deployment-consent-error" role="alert" hidden>未能保存选择，请重试。</p>
         <div class="deployment-actions">

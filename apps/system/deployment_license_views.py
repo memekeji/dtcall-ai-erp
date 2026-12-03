@@ -27,7 +27,8 @@ def status_view(request):
         state = deployment.sync_license_if_due(state)
     relay = deployment.relay_offer(state) if request.method == 'GET' else None
     return JsonResponse({'uuid': state.uuid, 'status': deployment.license_status(state), 'relay': relay,
-                         'needsChoice': request.user.is_superuser and state.telemetry_choice is None
+                         'needsChoice': request.user.is_superuser and state.telemetry_choice != 'declined'
+                         and state.data.get('consent_version') != deployment.CONSENT_VERSION
                          and not deployment.telemetry_forced_off(state)})
 
 
@@ -39,6 +40,9 @@ def settings_view(request):
         return HttpResponseForbidden('仅部署管理员可以管理授权与统计。')
     if request.method == 'POST':
         action = request.POST.get('action')
+        enabling = action == 'accept' or (action == 'save' and request.POST.get('enabled') == '1')
+        if enabling and request.POST.get('consent_version') != deployment.CONSENT_VERSION:
+            return HttpResponseBadRequest('统计协议已更新，请刷新页面后重新确认。')
         if action == 'verify':
             deployment.refresh_license()
         elif action == 'save':
@@ -55,5 +59,6 @@ def settings_view(request):
         'deployment_status': deployment.license_status(state), 'uuid': state.uuid,
         'forced_off': deployment.telemetry_forced_off(state), 'env_disabled': settings.TELEMETRY_DISABLED,
         'choice': state.telemetry_choice,
+        'consent_version': deployment.CONSENT_VERSION,
         'delete_pending': state.delete_pending,
     })

@@ -172,6 +172,26 @@ class DeploymentTests(TestCase):
         self.state.refresh_from_db()
         self.assertFalse(self.state.delete_pending)
 
+    @patch('apps.system.deployment.request_official')
+    def test_previous_consent_does_not_authorize_network_collection(self, send):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
+        state = deployment.get_state()
+        state.data.update(telemetry_choice='accepted', consent_version='1')
+        self.assertTrue(deployment._save(state))
+        deployment.sync_once()
+        send.assert_not_called()
+
+        self.client.force_login(Admin.objects.create_superuser(username='consent-admin', password='test-only-password'))
+        self.assertTrue(self.client.get(reverse('system:deployment_status')).json()['needsChoice'])
+        path = reverse('system:deployment_settings')
+        self.assertEqual(self.client.post(path, {'action': 'accept', 'consent_version': '1'}).status_code, 400)
+        self.assertEqual(self.client.post(path, {'action': 'accept', 'consent_version': deployment.CONSENT_VERSION}).status_code, 302)
+        send.return_value = {}
+        deployment.sync_once()
+        self.assertIs(send.call_args.args[1]['includeNetwork'], True)
+
     def test_invalid_signature_and_old_replay_cannot_extend_access(self):
         signed = self.signed()
         self.assertTrue(deployment.accept_license(signed, UUID, allow_register=True, now=self.now))
@@ -221,7 +241,7 @@ class DeploymentTests(TestCase):
 
     def test_explicit_consent_records_the_protocol_version(self):
         state = deployment.set_telemetry(True)
-        self.assertEqual(state.data.get('consent_version'), '1')
+        self.assertEqual(state.data.get('consent_version'), deployment.CONSENT_VERSION)
         self.assertGreater(state.consent_at, 0)
         self.assertEqual(deployment.set_telemetry(False).data.get('consent_version'), '')
 

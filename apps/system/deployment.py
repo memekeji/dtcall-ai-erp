@@ -29,7 +29,7 @@ from apps.system.models import DeploymentRecord
 logger = logging.getLogger(__name__)
 TEN_DAYS = 10 * 24 * 60 * 60 * 1000
 SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000
-CONSENT_VERSION = '1'
+CONSENT_VERSION = '2'
 RETRY_DELAY = 5 * 60 * 1000
 VERIFY_INTERVAL = 60 * 60 * 1000
 CLOCK_SKEW = 5 * 60 * 1000
@@ -348,14 +348,18 @@ def accept_direct_license(state, claims, binding, now):
             or abs(claims['issuedAt'] - now) > CLOCK_SKEW or claims['expiresAt'] < 0 or claims['revision'] < 1):
         return False
     previous = state.data.get('direct_license')
+    old_domain = ''
     if previous:
-        old = json.loads(_fernet().decrypt(previous.encode()))['claims']
+        cached = json.loads(_fernet().decrypt(previous.encode()))
+        old, old_domain = cached['claims'], cached['binding']['domain']
         if (claims['revision'], claims['issuedAt']) <= (old['revision'], old['issuedAt']):
             return False
     sealed = _fernet().encrypt(json.dumps({'binding': binding, 'claims': claims}).encode()).decode()
     state.data.update(uuid=str(uid), direct_license=sealed, direct_denied=False, license=None,
                       last_verified_at=now, highest_clock=max(state.highest_clock, now), license_due=now + VERIFY_INTERVAL,
                       deployment_domain=binding['domain'], portable_machine=binding.get('portable', False))
+    if binding['domain'] and not old_domain:
+        state.data.update(telemetry_due=0, reported_at=0)
     return _save(state)
 
 
@@ -464,7 +468,7 @@ def statistics(uuid):
         'uuid': uuid, 'version': get_current_version(), 'environment': environment,
         'departmentCount': Department.objects.count(), 'userRange': _range(Admin.objects.count()),
         'customerRange': _range(Customer.objects.count()), 'orderRange': _range(CustomerOrder.objects.count()),
-        'logo': logo,
+        'logo': logo, 'includeNetwork': True,
     }
 
 
