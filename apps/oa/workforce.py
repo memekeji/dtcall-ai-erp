@@ -56,14 +56,40 @@ def geofence_error(rule, location):
     return ''
 
 
-def assign_shift(employee, work_date, rule, rest=False):
+def shift_flex(day):
+    return (timedelta(minutes=day.rule_snapshot.get('flex_before', 0)),
+            timedelta(minutes=day.rule_snapshot.get('flex_after', 0)))
+
+
+def effective_shift(day, clock_in=None):
+    early, late = shift_flex(day)
+    offset = min(late, max(-early, clock_in - day.starts_at)) if clock_in else timedelta()
+    return day.starts_at + offset, day.ends_at + offset
+
+
+def punch_window(day, timestamp):
+    early, late = shift_flex(day)
+    extra = timedelta(hours=2)
+    return day.starts_at - early - extra <= timestamp <= day.ends_at + late + extra
+
+
+def attendance_days_at(employee, timestamp):
+    margin = timedelta(hours=2)
+    days = AttendanceDay.objects.select_for_update().filter(
+        employee=employee, starts_at__lte=timestamp + margin, ends_at__gt=timestamp - margin, rest=False)
+    return [day for day in days if day.starts_at - shift_flex(day)[0] <= timestamp < day.ends_at + shift_flex(day)[1]]
+
+
+def assign_shift(employee, work_date, rule, rest=False, *, respect_weekdays=True, custom_start=None, custom_end=None):
     zone = timezone.get_current_timezone()
-    start = datetime.combine(work_date, rule.starts)
-    end = datetime.combine(work_date + timedelta(days=rule.ends < rule.starts), rule.ends)
+    starts, ends = custom_start or rule.starts, custom_end or rule.ends
+    start = datetime.combine(work_date, starts)
+    end = datetime.combine(work_date + timedelta(days=ends < starts), ends)
     if settings.USE_TZ:
         start, end = timezone.make_aware(start, zone), timezone.make_aware(end, zone)
     snapshot = {
         'name': rule.name, 'late_minutes': rule.late_minutes, 'early_minutes': rule.early_minutes,
+        'flex_before': rule.flex_before, 'flex_after': rule.flex_after,
         'location_name': rule.location_name, 'radius': rule.radius,
         'latitude': float(rule.latitude) if rule.latitude is not None else None,
         'longitude': float(rule.longitude) if rule.longitude is not None else None,
@@ -75,9 +101,16 @@ def assign_shift(employee, work_date, rule, rest=False):
         day = days.select_for_update().filter(work_date=work_date).first()
         if day and (day.locked_at or day.punches.exists() or day.corrections.exists()):
             raise ValidationError(f'{employee} {work_date}已有考勤记录，不能调班')
-        is_rest = rest or str(work_date.isoweekday()) not in rule.weekdays.split(',')
-        if not is_rest and days.exclude(work_date=work_date).filter(rest=False, starts_at__lt=end, ends_at__gt=start).exists():
-            raise ValidationError(f'{employee}已有重叠班次')
+        is_rest = rest or (respect_weekdays and str(work_date.isoweekday()) not in rule.weekdays.split(','))
+        if not is_rest:
+            first = start - timedelta(minutes=rule.flex_before)
+            last = end + timedelta(minutes=rule.flex_after)
+            nearby = days.exclude(work_date=work_date).filter(rest=False, work_date__range=(
+                work_date - timedelta(days=2), work_date + timedelta(days=2)))
+            for other in nearby:
+                early, late = shift_flex(other)
+                if other.starts_at - early < last and other.ends_at + late > first:
+                    raise ValidationError(f'{employee} {work_date}与已有班次重叠（含弹性时段）')
         return days.update_or_create(work_date=work_date, defaults={
             'employee': employee, 'department_id': employee.did or 0, 'starts_at': start,
             'ends_at': end, 'rest': is_rest, 'rule_snapshot': snapshot,
@@ -93,7 +126,7 @@ def punch(day_id, employee, kind, latitude=None, longitude=None, accuracy=None, 
     existing = day.punches.filter(kind=kind).first()
     if existing:
         return existing
-    if not day.starts_at - timedelta(hours=2) <= now <= day.ends_at + timedelta(hours=2):
+    if not punch_window(day, now):
         raise ValidationError('超出班次打卡窗口，请申请补卡')
     if kind == 'in' and day.punches.filter(kind='out').exists():
         raise ValidationError('已下班打卡，请通过补卡更正上班时间')
@@ -125,7 +158,7 @@ def request_correction(day_id, employee, kind, corrected_at, reason):
     day = AttendanceDay.objects.select_for_update().get(pk=day_id, employee=employee)
     if day.locked_at or day.rest or kind not in dict(AttendancePunch.KIND):
         raise ValidationError('该班次不能补卡')
-    if not day.starts_at - timedelta(hours=2) <= corrected_at <= min(timezone.now(), day.ends_at + timedelta(hours=2)):
+    if not punch_window(day, corrected_at) or corrected_at > timezone.now():
         raise ValidationError('补卡时间必须位于该班次打卡窗口且不能晚于当前时间')
     if day.corrections.filter(kind=kind, approval__status=1).exists():
         raise ValidationError('同类补卡申请正在审批')
@@ -144,12 +177,12 @@ def settle_day(day_id, reviewer, note=''):
         return day
     if day.employee_id == reviewer.pk and not reviewer.is_superuser:
         raise PermissionDenied('不能锁定本人的考勤日结')
-    if timezone.now() < day.ends_at:
-        raise ValidationError('班次结束后才能结算')
     if day.corrections.filter(approval__status=1).exists():
         raise ValidationError('请先处理未完成的补卡审批')
-    if FieldVisit.objects.filter(employee=day.employee, activity__occurred_at__gte=day.starts_at,
-                                 activity__occurred_at__lt=day.ends_at, reviewed_at__isnull=True).exists():
+    early, late = shift_flex(day)
+    shift_visits = FieldVisit.objects.filter(employee=day.employee, activity__occurred_at__gte=day.starts_at - early,
+                                            activity__occurred_at__lt=day.ends_at + late)
+    if not day.rest and shift_visits.filter(reviewed_at__isnull=True).exists():
         raise ValidationError('请先审核此班次内已签到的外出拜访')
     punches = {item.kind: item for item in day.punches.all()}
     corrections = {item.kind: item for item in day.corrections.filter(approval__status=2).order_by('pk')}
@@ -159,16 +192,20 @@ def settle_day(day_id, reviewer, note=''):
     times = {kind: item.recorded_at for kind, item in punches.items()}
     times.update({kind: item.corrected_at for kind, item in corrections.items()})
     started, ended = times.get('in'), times.get('out')
+    expected_start, expected_end = effective_shift(day, started)
+    if started is None and not day.rest:
+        expected_end += shift_flex(day)[1]
+    if timezone.now() < expected_end:
+        raise ValidationError('实际排班时段结束后才能结算')
     if started and ended and started > ended:
         raise ValidationError('上班打卡晚于下班打卡，请先补卡更正')
-    visits = FieldVisit.objects.filter(employee=day.employee, accepted=True, reviewed_at__isnull=False,
-                                     activity__occurred_at__gte=day.starts_at, activity__occurred_at__lt=day.ends_at)
+    visits = shift_visits.filter(accepted=True, reviewed_at__isnull=False) if not day.rest else shift_visits.none()
     approvals = time_approvals(day.employee, day.work_date, day.work_date)
     leave = sum(amount for _, kind, amount in approvals if kind == 'leave')
     overtime = sum(amount for _, kind, amount in approvals if kind == 'overtime')
     day.result = {
-        'late': bool(started and started > day.starts_at + timedelta(minutes=day.rule_snapshot.get('late_minutes', 0))),
-        'early': bool(ended and ended < day.ends_at - timedelta(minutes=day.rule_snapshot.get('early_minutes', 0))),
+        'late': bool(started and started > expected_start + timedelta(minutes=day.rule_snapshot.get('late_minutes', 0))),
+        'early': bool(ended and ended < expected_end - timedelta(minutes=day.rule_snapshot.get('early_minutes', 0))),
         'absent': not day.rest and not started and not ended and leave < 1 and not visits,
         'incomplete': not day.rest and bool(started) != bool(ended),
         'worked': bool(started and ended), 'rest': day.rest,
@@ -176,6 +213,7 @@ def settle_day(day_id, reviewer, note=''):
         'approval_ids': sorted({approval.pk for approval, _, _ in approvals} | {item.approval_id for item in corrections.values()}),
         'punch_ids': [item.pk for item in punches.values()], 'anomalies': anomalies, 'review_note': note.strip(),
         'clock_in': started.isoformat() if started else None, 'clock_out': ended.isoformat() if ended else None,
+        'expected_start': expected_start.isoformat(), 'expected_end': expected_end.isoformat(),
     }
     day.locked_by = reviewer
     day.locked_at = timezone.now()
@@ -195,9 +233,7 @@ def visit_checkin(visit_id, actor, latitude, longitude, accuracy):
     now = timezone.now()
     if not visit.starts_at - timedelta(hours=1) <= now <= visit.ends_at + timedelta(hours=2):
         raise ValidationError('已超出签到窗口，请重新安排拜访')
-    matching_days = AttendanceDay.objects.select_for_update().filter(
-        employee=actor, starts_at__lte=now, ends_at__gt=now, rest=False,
-    )
+    matching_days = attendance_days_at(actor, now)
     if any(day.locked_at for day in matching_days):
         raise ValidationError('对应考勤已经锁定')
     location = location_data(latitude, longitude, accuracy, required=True)
@@ -240,8 +276,7 @@ def review_visit(visit_id, reviewer, accepted, note):
     if visit.cancelled_at or visit.reviewed_at or (accepted and not visit.finished_at):
         raise ValidationError('只有完成的拜访可以计入考勤，未完成的记录可审核为不计入')
     if accepted:
-        days = AttendanceDay.objects.select_for_update().filter(employee=visit.employee,
-                starts_at__lte=visit.activity.occurred_at, ends_at__gt=visit.activity.occurred_at)
+        days = attendance_days_at(visit.employee, visit.activity.occurred_at)
         if any(day.locked_at for day in days):
             raise ValidationError('对应考勤已锁定')
     visit.reviewed_by = reviewer

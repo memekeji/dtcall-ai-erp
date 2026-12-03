@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import time, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -35,6 +35,59 @@ class WorkforceTests(TestCase):
         self.assertEqual(AttendancePunch.objects.filter(day=day).count(), 2)
         with self.assertRaises(ValidationError):
             punch(day.pk, self.employee, 'in')
+
+    def test_flex_shift_preserves_hours_and_rule_snapshot_for_settlement(self):
+        from apps.oa.models import AttendanceRule
+        from apps.oa.workforce import assign_shift, punch, settle_day
+
+        rule = AttendanceRule.objects.create(name='Flex', starts=time(9), ends=time(17),
+                                              flex_before=60, flex_after=60)
+        for offset, expected_hours in ((-45, 8), (45, 8)):
+            with self.subTest(offset=offset):
+                date = timezone.now().date() + timedelta(days=offset)
+                day = assign_shift(self.employee, date, rule, respect_weekdays=False)
+                start = day.starts_at + timedelta(minutes=offset)
+                end = start + timedelta(hours=expected_hours)
+                with patch('apps.oa.workforce.timezone.now', return_value=start):
+                    punch(day.pk, self.employee, 'in')
+                with patch('apps.oa.workforce.timezone.now', return_value=end - timedelta(minutes=1)):
+                    with self.assertRaises(ValidationError):
+                        settle_day(day.pk, self.manager)
+                with patch('apps.oa.workforce.timezone.now', return_value=end):
+                    punch(day.pk, self.employee, 'out')
+                    result = settle_day(day.pk, self.manager).result
+                self.assertFalse(result['late'])
+                self.assertFalse(result['early'])
+                self.assertEqual(result['expected_end'], end.isoformat())
+                rule.flex_before = rule.flex_after = 0
+                with self.assertRaises(ValidationError):
+                    assign_shift(self.employee, date, rule)
+                rule.flex_before = rule.flex_after = 60
+
+    def test_rotation_repeats_rest_and_overnight_then_allows_one_day_override(self):
+        from django.urls import reverse
+        from apps.oa.models import AttendanceDay, AttendanceRule
+
+        day_rule = AttendanceRule.objects.create(name='Day', starts=time(8), ends=time(16))
+        night_rule = AttendanceRule.objects.create(name='Night', starts=time(19), ends=time(3))
+        start = timezone.now().date() + timedelta(days=1)
+        path = reverse('workforce_editor_attendance_manage_schedule') + '?drawer=1'
+        self.client.force_login(self.manager)
+        self.assertContains(self.client.get(path), 'name="rotation_14"')
+        data = {'rule': day_rule.pk, 'employee': self.employee.pk, 'start': start.isoformat(),
+                'end': (start + timedelta(days=4)).isoformat()}
+        bad = self.client.post(path, {**data, 'rotation_3': night_rule.pk})
+        self.assertTrue(bad.context['form'].non_field_errors())
+        self.assertFalse(AttendanceDay.objects.exists())
+        self.assertContains(self.client.post(path, {**data, 'rotation_2': night_rule.pk, 'rotation_3': 'rest'}), 'data-editor-saved')
+        rows = list(AttendanceDay.objects.order_by('work_date'))
+        self.assertEqual([(row.rule_snapshot['name'], row.rest) for row in rows],
+                         [('Day', False), ('Night', False), ('Day', True), ('Day', False), ('Night', False)])
+        self.assertEqual(rows[1].ends_at - rows[1].starts_at, timedelta(hours=8))
+        response = self.client.post(path, {**data, 'end': data['start'], 'custom_start': '10:15', 'custom_end': '14:30'})
+        self.assertContains(response, 'data-editor-saved')
+        rows[0].refresh_from_db()
+        self.assertEqual(rows[0].ends_at - rows[0].starts_at, timedelta(hours=4, minutes=15))
 
     def test_visit_creates_one_crm_activity_and_checks_customer_scope(self):
         from apps.crm.models import SalesActivity

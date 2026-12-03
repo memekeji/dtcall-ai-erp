@@ -121,9 +121,17 @@ def attendance_action(request, section, action, form=None):
             get_user_model().objects.filter(status=1, is_active=True, did=data['department'].pk), user).order_by('pk')[:201])
         if not users or len(users) > 200:
             raise ValidationError('所选部门没有可排班员工，或超过一次 200 人的排班上限')
+        slots = [str(data['rule'].pk), *data['rotation']]
+        rules = AttendanceRule.objects.in_bulk(int(key) for key in set(slots) - {'rest'})
         for employee in users:
             for offset in range((data['end'] - data['start']).days + 1):
-                service.assign_shift(employee, data['start'] + timedelta(days=offset), data['rule'], data['rest'])
+                slot = slots[offset % len(slots)]
+                rule = data['rule'] if slot == 'rest' else rules.get(int(slot))
+                if rule is None:
+                    raise ValidationError('班次已变更，请刷新后重新选择')
+                service.assign_shift(employee, data['start'] + timedelta(days=offset), rule, data['rest'] or slot == 'rest',
+                                     respect_weekdays=len(slots) == 1 and data['custom_start'] is None,
+                                     custom_start=data['custom_start'], custom_end=data['custom_end'])
         return '排班已保存'
     elif action == 'settle':
         service.settle_day(post.get('id'), user, text(post, 'note', 300, required=False))
@@ -245,6 +253,7 @@ def workforce_editor(request, section, action, rule_id=None, day_id=None):
             context['title'] = '编辑班次规则'
     elif action == 'schedule':
         form = ShiftForm(user, post)
+        context['schedule_editor'] = True
     elif action == 'restrict':
         service.require(user, 'restrict_visitors')
         form = RestrictionForm(post)
@@ -358,9 +367,16 @@ def workforce(request, section):
         else:
             rows = rows.filter(**{('work_date' if group == 'attendance' else 'starts_at__date'): selected_date})
     page = Paginator(rows, 25).get_page(request.GET.get('page'))
-    if section == 'attendance':
+    if group == 'attendance':
         for row in page.object_list:
-            row.punch_window = row.starts_at - timedelta(hours=2) <= context['now'] <= row.ends_at + timedelta(hours=2)
+            clock_in = next((item.recorded_at for item in row.punches.all() if item.kind == 'in'), None)
+            for correction in sorted(row.corrections.all(), key=lambda item: item.pk):
+                if correction.kind == 'in' and correction.approval_id and correction.approval.status == 2:
+                    clock_in = correction.corrected_at
+            row.expected_start, row.expected_end = service.effective_shift(row, clock_in)
+            if clock_in is None and not row.rest:
+                row.expected_end += service.shift_flex(row)[1]
+            row.punch_window = service.punch_window(row, context['now'])
             kinds = {punch.kind for punch in row.punches.all()}
             row.can_punch_in = 'in' not in kinds
             row.can_punch_out = 'out' not in kinds

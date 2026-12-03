@@ -17,6 +17,7 @@
 .workforce-editor .workforce-editor-picker { margin-bottom: 18px; }
 .workforce-editor .workforce-editor-picker select { min-width: min(100%, 200px); }
 .workforce-editor .workforce-editor-footer, .workforce-editor .fields > .errorlist { grid-column: 1 / -1; }
+.workforce-editor .workforce-rotation { grid-column: 1 / -1; border-top: 1px solid var(--dt-border); }
 .workforce-editor .errorlist { color: #8e2424; overflow-wrap: anywhere; }
 .workforce-editor .workforce-editor-footer { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--dt-border); }
 .workforce details { min-width: 0; }

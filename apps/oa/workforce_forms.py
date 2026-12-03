@@ -28,6 +28,9 @@ class LocalDateTimeField(forms.DateTimeField):
 
 
 class RuleForm(forms.ModelForm):
+    flex_before = forms.IntegerField(label='允许提前上班（分钟）', min_value=0, max_value=120, initial=0, required=False)
+    flex_after = forms.IntegerField(label='允许延后上班（分钟）', min_value=0, max_value=120, initial=0, required=False)
+
     class Meta:
         model = AttendanceRule
         fields = '__all__'
@@ -35,6 +38,9 @@ class RuleForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        for key in ('flex_before', 'flex_after'):
+            if key in data and data[key] is None:
+                data[key] = 0
         if data.get('starts') and data['starts'] == data.get('ends'):
             self.add_error('ends', '上下班时间不能相同')
         days = {part.strip() for part in data.get('weekdays', '').split(',')}
@@ -54,12 +60,27 @@ class ShiftForm(forms.Form):
     employee = forms.ModelChoiceField(get_user_model().objects.none(), label='员工（留空则按部门）', required=False)
     department = forms.ModelChoiceField(Department.objects.none(), label='部门（留空则按员工）', required=False)
     rest = forms.BooleanField(label='设为休息日', required=False)
+    custom_start = forms.TimeField(label='临时上班时间', required=False, widget=forms.TimeInput(attrs={'type': 'time'}))
+    custom_end = forms.TimeField(label='临时下班时间', required=False, widget=forms.TimeInput(attrs={'type': 'time'}))
+
+    @property
+    def base_fields_for_editor(self):
+        return [self[name] for name in self.fields if not name.startswith('rotation_')]
+
+    @property
+    def rotation_fields(self):
+        return [self[name] for name in self.fields if name.startswith('rotation_')]
 
     def __init__(self, actor, *args):
         super().__init__(*args)
         self.fields['department'].queryset = filter_departments_by_scope(Department.objects.filter(status=1), actor)
         self.fields['employee'].queryset = filter_employees_by_department(
             get_user_model().objects.filter(status=1, is_active=True), actor)
+        choices = [('', '不占用轮班位置'), ('rest', '休息日')]
+        choices.extend((str(rule.pk), rule.name) for rule in AttendanceRule.objects.order_by('name'))
+        self.fields['rule'].label = '固定班次或轮班第 1 天'
+        for index in range(2, 15):
+            self.fields[f'rotation_{index}'] = forms.ChoiceField(label=f'轮班第 {index} 天', choices=choices, required=False)
 
     def clean(self):
         data = super().clean()
@@ -68,6 +89,17 @@ class ShiftForm(forms.Form):
             self.add_error('end', '每次排班最多 62 天，且结束日期不能早于开始日期')
         if bool(data.get('employee')) == bool(data.get('department')):
             raise forms.ValidationError('请选择一名员工或一个部门')
+        rotation = [data.get(f'rotation_{index}', '') for index in range(2, 15)]
+        if '' in rotation and any(rotation[rotation.index('') + 1:]):
+            self.add_error(None, '轮班顺序必须连续，休息日请选择“休息日”')
+        custom_start, custom_end = data.get('custom_start'), data.get('custom_end')
+        if (custom_start is None) != (custom_end is None) or (custom_start is not None and custom_start == custom_end):
+            self.add_error('custom_end', '临时时段须填写不同的上下班时间')
+        if (custom_start is not None or any(rotation)) and data.get('rest'):
+            self.add_error('rest', '整段休息不能与临时时段或轮班同时使用')
+        if custom_start is not None and (start != end or any(rotation)):
+            self.add_error('custom_start', '临时时段只适用于单日排班')
+        data['rotation'] = [slot for slot in rotation if slot]
         return data
 
 

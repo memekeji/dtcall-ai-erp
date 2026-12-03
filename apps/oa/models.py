@@ -741,6 +741,8 @@ class AttendanceRule(models.Model):
     weekdays = models.CharField('工作日（1 至 7，逗号分隔）', max_length=13, default='1,2,3,4,5')
     late_minutes = models.PositiveSmallIntegerField('迟到宽限分钟', default=0)
     early_minutes = models.PositiveSmallIntegerField('早退宽限分钟', default=0)
+    flex_before = models.PositiveSmallIntegerField('允许提前上班（分钟）', default=0)
+    flex_after = models.PositiveSmallIntegerField('允许延后上班（分钟）', default=0)
     location_name = models.CharField('办公地点', max_length=120, blank=True)
     latitude = models.DecimalField('纬度', max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField('经度', max_digits=9, decimal_places=6, null=True, blank=True)
