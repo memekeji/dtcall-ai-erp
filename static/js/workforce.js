@@ -1,3 +1,37 @@
+document.querySelectorAll('a[data-record-editor]').forEach((link) => {
+  link.addEventListener('click', (event) => {
+    if (!window.layui || !window.DTCallCommon?.openRightPopup || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const url = new URL(link.href);
+    url.searchParams.set('drawer', '1');
+    window.layui.use('layer', () => {
+      window.DTCallCommon.openRightPopup(window.layui.layer, link.dataset.recordEditor, url.href, {
+        width: `${Math.min(720, window.innerWidth)}px`,
+        onClose: () => window.location.reload(),
+      });
+    });
+  });
+});
+
+function closeRecordEditor() {
+  if (window.parent === window) return false;
+  try {
+    const layer = window.parent.layui?.layer;
+    const index = layer?.getFrameIndex(window.name);
+    if (!index) return false;
+    layer.close(index);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+document.querySelectorAll('[data-editor-close]').forEach((link) => {
+  link.addEventListener('click', (event) => { if (closeRecordEditor()) event.preventDefault(); });
+});
+if (document.querySelector('[data-editor-saved]')) closeRecordEditor();
+
 document.querySelectorAll('form[data-locate]').forEach((form) => {
   let ready = false;
   let pending = false;

@@ -6,12 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>工资期间</title>
     <link rel="stylesheet" href="{% static 'layui/css/layui.css' %}">
+    {% include 'common/_record_editor_assets.html' %}
     <style>
         body { background:#f4f7fb; }
         .wrap { padding:20px; }
         .panel { background:#fff; border:1px solid #e5edf6; border-radius:8px; padding:16px; }
-        .period-form { display:grid; grid-template-columns: repeat(5, minmax(110px, 1fr)) auto; gap:10px; align-items:end; margin-bottom:16px; }
-        @media (max-width: 900px) { .period-form { grid-template-columns: 1fr 1fr; } }
     </style>
 </head>
 <body>
@@ -19,16 +18,7 @@
     <div class="panel" style="overflow-x:auto;">
         {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
         <h2 style="margin-bottom:14px;">工资期间</h2>
-        {% if perms.user.manage_payroll %}<form class="period-form" method="post" action="{% url 'payroll:period_create' %}">
-            {% csrf_token %}
-            <div><label>年份</label><input class="layui-input" name="year" type="number" value="{% now 'Y' %}"></div>
-            <div><label>月份</label><input class="layui-input" name="month" type="number" min="1" max="12"></div>
-            <div><label>工作日</label><input class="layui-input" name="work_days" value="22"></div>
-            <div><label>请假系数</label><input class="layui-input" name="leave_deduction_rate" value="1"></div>
-            <div><label>加班倍率</label><input class="layui-input" name="overtime_hour_rate" value="1.5"></div>
-            <label><input type="checkbox" name="auto_generate"> 期末自动生成草稿</label>
-            <button class="layui-btn layui-btn-normal" type="submit">新增期间</button>
-        </form>{% endif %}
+        {% if perms.user.manage_payroll %}<a class="layui-btn" href="{% url 'payroll:period_create' %}{% if is_embedded %}?embedded=1{% endif %}" data-record-editor="新增工资期间"><i class="layui-icon layui-icon-add-1" aria-hidden="true"></i> 新增期间</a>{% endif %}
         <table class="layui-table">
             <thead><tr><th>期间</th><th>工作日</th><th>请假系数</th><th>加班倍率</th><th>状态</th><th>工资单</th><th>操作</th></tr></thead>
             <tbody>

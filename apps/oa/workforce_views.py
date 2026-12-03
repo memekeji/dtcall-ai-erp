@@ -11,7 +11,7 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -96,7 +96,7 @@ def export_visitors(rows):
     return response
 
 
-def attendance_action(request, section, action):
+def attendance_action(request, section, action, form=None):
     user, post = request.user, request.POST
     if section == 'attendance':
         if action == 'punch':
@@ -105,17 +105,18 @@ def attendance_action(request, section, action):
                                  post.get('longitude'), post.get('accuracy'), device_at)
             return f'已记录{item.get_kind_display()}' + (f'，待审核：{item.anomaly}' if item.anomaly else '')
         if action == 'correct':
-            service.request_correction(post.get('id'), user, **checked(CorrectionForm(post)))
+            service.request_correction(post.get('id'), user, **checked(form if form is not None else CorrectionForm(post)))
             return '补卡申请已提交'
     elif action == 'rule':
         service.require(user, 'configure_attendance')
-        instance = AttendanceRule.objects.get(pk=post['id']) if post.get('id') else None
-        form = RuleForm(post, instance=instance)
+        if form is None:
+            instance = AttendanceRule.objects.get(pk=post['id']) if post.get('id') else None
+            form = RuleForm(post, instance=instance)
         checked(form)
         form.save()
         return '班次规则已保存，已有排班保留原规则快照'
     elif action == 'schedule':
-        data = checked(ShiftForm(user, post))
+        data = checked(form if form is not None else ShiftForm(user, post))
         users = [data['employee']] if data['employee'] else list(filter_employees_by_department(
             get_user_model().objects.filter(status=1, is_active=True, did=data['department'].pk), user).order_by('pk')[:201])
         if not users or len(users) > 200:
@@ -130,7 +131,7 @@ def attendance_action(request, section, action):
     raise Http404
 
 
-def visit_action(request, section, action):
+def visit_action(request, section, action, form=None):
     user, post = request.user, request.POST
     if section == 'visits/manage' and action == 'review':
         if post.get('accepted') not in ('yes', 'no'):
@@ -138,7 +139,8 @@ def visit_action(request, section, action):
         service.review_visit(post.get('id'), user, post['accepted'] == 'yes', text(post, 'note', 300))
         return '外勤审核已保存'
     if action == 'create':
-        form = VisitForm(user, post, customer_id=post.get('customer'), assign=section == 'visits/manage')
+        if form is None:
+            form = VisitForm(user, post, customer_id=post.get('customer'), assign=section == 'visits/manage')
         data = checked(form)
         item = form.save(commit=False)
         item.employee = data.get('assignee') or user
@@ -174,10 +176,11 @@ def visit_action(request, section, action):
     raise Http404
 
 
-def visitor_action(request, section, action):
+def visitor_action(request, section, action, form=None):
     user, post = request.user, request.POST
     if action == 'create' and section in ('visitors', 'visitors/desk'):
-        form = VisitorForm(user, post)
+        if form is None:
+            form = VisitorForm(user, post)
         data = checked(form)
         item = form.save(commit=False)
         item.created_by = user
@@ -200,12 +203,79 @@ def visitor_action(request, section, action):
         if action == 'lift':
             VisitorRestriction.objects.filter(pk=post.get('id'), active=True).update(active=False)
         else:
-            data = checked(RestrictionForm(post))
+            data = checked(form if form is not None else RestrictionForm(post))
             VisitorRestriction.objects.update_or_create(visitor_name=data['visitor_name'], phone=data['phone'], defaults={
                 'active': True, 'reason': data['reason'], 'created_by': user,
             })
         return '访客访问限制已更新'
     raise Http404
+
+
+EDITORS = {
+    'attendance/manage': {'rule': '新建班次规则', 'schedule': '安排班次'},
+    'visits': {'create': '新建拜访计划'},
+    'visits/manage': {'create': '指派拜访'},
+    'visitors': {'create': '登记访客预约'},
+    'visitors/desk': {'create': '登记访客预约'},
+    'visitors/manage': {'restrict': '新增访客限制'},
+}
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+@never_cache
+def workforce_editor(request, section, action, rule_id=None, day_id=None):
+    title = '申请补卡' if section == 'attendance' and action == 'correct' and day_id is not None else EDITORS.get(section, {}).get(action)
+    if not title:
+        raise Http404
+    user = request.user
+    service.require(user, SECTIONS[section][1])
+    if day_id is not None:
+        get_object_or_404(AttendanceDay, pk=day_id, employee=user, rest=False, locked_at__isnull=True)
+    post = request.POST if request.method == 'POST' else None
+    handler = {'attendance': attendance_action, 'visits': visit_action, 'visitors': visitor_action}[section.split('/')[0]]
+    context = {'title': title, 'return_url': section_url(section)}
+    if action == 'correct':
+        form = CorrectionForm(post)
+    elif action == 'rule':
+        service.require(user, 'configure_attendance')
+        instance = get_object_or_404(AttendanceRule, pk=rule_id) if rule_id is not None else None
+        form = RuleForm(post, instance=instance)
+        if instance:
+            context['title'] = '编辑班次规则'
+    elif action == 'schedule':
+        form = ShiftForm(user, post)
+    elif action == 'restrict':
+        service.require(user, 'restrict_visitors')
+        form = RestrictionForm(post)
+    elif section.startswith('visits'):
+        customer = post.get('customer') if post is not None else request.GET.get('customer')
+        form = VisitForm(user, post, customer_id=customer, assign=section == 'visits/manage', initial={'customer': customer})
+        context['customer_picker'] = forms.ModelChoiceField(form.fields['customer'].queryset, label='客户').get_bound_field(
+            forms.Form(initial={'customer': customer}, auto_id='id_picker_%s'), 'customer')
+        context['hide_form'] = post is None and (not valid_id(customer) or not form.fields['customer'].queryset.filter(pk=customer).exists())
+        if not context['hide_form'] and valid_id(customer) and form.fields['customer'].queryset.filter(pk=customer).exists():
+            form.fields['customer'].widget = forms.HiddenInput()
+    else:
+        form = VisitorForm(user, post)
+    if post is not None and form.is_valid():
+        try:
+            with transaction.atomic():
+                if action == 'correct':
+                    service.request_correction(day_id, user, **form.cleaned_data)
+                    message = '补卡申请已提交'
+                else:
+                    message = handler(request, section, action, form)
+        except ObjectDoesNotExist as exc:
+            raise Http404 from exc
+        except (ValidationError, ValueError) as exc:
+            form.add_error(None, exc if isinstance(exc, ValidationError) else '提交内容无效')
+        else:
+            messages.success(request, message)
+            if request.GET.get('drawer') == '1':
+                return render(request, 'common/record_editor.html', {**context, 'saved': True})
+            return redirect(context['return_url'])
+    return render(request, 'common/record_editor.html', {**context, 'form': form})
 
 
 @login_required
@@ -236,7 +306,8 @@ def workforce(request, section):
     user = request.user
     status = request.GET.get('status', '')
     context = {'title': title, 'section': section, 'group': group, 'now': timezone.now(),
-               'management': '/' in section, 'page_url': section_url(section), 'status_filter': status}
+               'management': '/' in section, 'page_url': section_url(section), 'status_filter': status,
+               'editors': EDITORS.get(section, {})}
     if group == 'attendance':
         manage = section.endswith('/manage')
         rows = attendance_rows(user, manage)
@@ -248,18 +319,10 @@ def workforce(request, section):
                 rows = rows.filter(locked_at__isnull=False)
             elif status == 'rest':
                 rows = rows.filter(rest=True)
-            context['shift_form'] = ShiftForm(user)
             if user.has_perm('user.configure_attendance'):
-                selected = request.GET.get('rule')
-                instance = AttendanceRule.objects.filter(pk=selected).first() if valid_id(selected) else None
-                context.update(rule_form=RuleForm(instance=instance), rule_instance=instance,
-                               rules=AttendanceRule.objects.order_by('name'))
+                context['rules'] = AttendanceRule.objects.order_by('name')
     elif group == 'visits':
         rows = visit_rows(user, section.endswith('/manage'))
-        customer = request.GET.get('customer')
-        context['visit_form'] = VisitForm(user, customer_id=customer, assign=section == 'visits/manage')
-        if valid_id(customer):
-            context['visit_form'].initial['customer'] = customer
         if section == 'visits':
             context['own_files'] = DiskFile.objects.filter(owner=user, delete_time__isnull=True)[:50]
         else:
@@ -273,11 +336,9 @@ def workforce(request, section):
         context['status_choices'] = VisitorAppointment.Status.choices
         if status in VisitorAppointment.Status.values:
             rows = rows.filter(status=status)
-        if section in ('visitors', 'visitors/desk'):
-            context['visitor_form'] = VisitorForm(user)
         if section == 'visitors/manage':
             if user.has_perm('user.restrict_visitors'):
-                context.update(restriction_form=RestrictionForm(), restrictions=VisitorRestriction.objects.filter(active=True).order_by('pk')[:100])
+                context['restrictions'] = VisitorRestriction.objects.filter(active=True).order_by('pk')[:100]
         reference = request.GET.get('reference', '').strip()
         if reference:
             try:
@@ -303,7 +364,6 @@ def workforce(request, section):
             kinds = {punch.kind for punch in row.punches.all()}
             row.can_punch_in = 'in' not in kinds
             row.can_punch_out = 'out' not in kinds
-            row.correction_form = CorrectionForm(auto_id=f'id_correction_{row.pk}_%s')
     if section == 'visits':
         for row in page.object_list:
             row.checkin_window = row.starts_at - timedelta(hours=1) <= context['now'] <= row.ends_at + timedelta(hours=2)

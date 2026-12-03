@@ -98,8 +98,8 @@ class VisitForm(AppointmentForm):
                       address='计划地点', starts_at='开始时间', ends_at='结束时间')
         field_classes = dict.fromkeys(('starts_at', 'ends_at'), LocalDateTimeField)
 
-    def __init__(self, actor, *args, customer_id=None, assign=False):
-        super().__init__(*args)
+    def __init__(self, actor, *args, customer_id=None, assign=False, **kwargs):
+        super().__init__(*args, **kwargs)
         customers = customer_scope(actor)
         self.fields['customer'].queryset = customers.order_by('name', 'pk')
         if not str(customer_id).isascii() or not str(customer_id).isdigit() or len(str(customer_id)) > 18:

@@ -11,6 +11,14 @@
 .workforce-toolbar > div { display: flex; align-items: baseline; gap: 10px; }
 .workforce-toolbar .compact { margin: 0; }
 .workforce-actions { margin-bottom: 16px; }
+.workforce .workforce-editor-tools { gap: 12px; margin: 0 0 16px; }
+.workforce-editor { max-width: 760px; margin-inline: auto; background: var(--dt-surface); min-height: 100vh; }
+.workforce-editor .fields { align-items: start; gap: 16px; }
+.workforce-editor .workforce-editor-picker { margin-bottom: 18px; }
+.workforce-editor .workforce-editor-picker select { min-width: min(100%, 200px); }
+.workforce-editor .workforce-editor-footer, .workforce-editor .fields > .errorlist { grid-column: 1 / -1; }
+.workforce-editor .errorlist { color: #8e2424; overflow-wrap: anywhere; }
+.workforce-editor .workforce-editor-footer { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--dt-border); }
 .workforce details { min-width: 0; }
 .workforce summary { cursor: pointer; font-weight: 600; color: var(--dt-primary-strong); padding: 8px 0; }
 .workforce-actions > details { background: var(--dt-surface); border: 1px solid var(--dt-border-strong); border-radius: var(--dt-radius); padding: 4px 16px; }

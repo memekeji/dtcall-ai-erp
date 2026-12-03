@@ -196,3 +196,43 @@ class WorkforceTests(TestCase):
         self.assertFalse(FieldVisit.objects.exists())
         self.client.post('/oa/visits/manage/', {**plan, 'customer': customer.pk})
         self.assertEqual(FieldVisit.objects.get().employee_id, self.employee.pk)
+
+    def test_visit_drawer_prefills_customer_and_keeps_validation_errors_in_place(self):
+        from django.urls import reverse
+        from apps.customer.models import Customer
+        from apps.oa.models import FieldVisit
+
+        path = reverse('workforce_editor_visits_create')
+        customer = Customer.objects.create(name='Drawer customer', belong_uid=self.manager.pk)
+        self.client.force_login(self.manager)
+        listing = self.client.get(reverse('workforce_visits'), {'date': '2026-12-03'})
+        self.assertContains(listing, path)
+        self.assertNotContains(listing, 'name="purpose"')
+        self.assertContains(self.client.get(path, {'customer': customer.pk, 'drawer': '1'}), 'name="purpose"')
+        invalid = self.client.post(path + '?drawer=1', {'customer': customer.pk, 'purpose': 'Keep input'})
+        self.assertContains(invalid, 'Keep input')
+        self.assertTrue(invalid.context['form'].errors)
+        now = timezone.now()
+        response = self.client.post(path + '?drawer=1', {
+            'customer': customer.pk, 'purpose': 'Saved in drawer', 'address': 'Office',
+            'starts_at': now.isoformat(), 'ends_at': (now + timedelta(hours=1)).isoformat(),
+        })
+        self.assertContains(response, 'data-editor-saved')
+        self.assertEqual(FieldVisit.objects.get().customer_id, customer.pk)
+
+    def test_independent_form_routes_preserve_permissions(self):
+        from django.urls import reverse
+
+        paths = [reverse(name) for name in (
+            'workforce_editor_attendance_manage_rule', 'workforce_editor_attendance_manage_schedule',
+            'workforce_editor_visits_manage_create', 'workforce_editor_visitors_desk_create',
+            'workforce_editor_visitors_manage_restrict', 'payroll:period_create',
+        )]
+        self.client.force_login(self.manager)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTemplateUsed(self.client.get(path), 'common/record_editor.html')
+        self.client.force_login(self.employee)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn(self.client.get(path).status_code, (403, 404))
