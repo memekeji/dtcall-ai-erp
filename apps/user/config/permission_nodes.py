@@ -603,14 +603,15 @@ PERMISSION_NODES = {
     'personal': {
         'name': '个人办公',
         'icon': 'layui-icon-user',
+        'permissions': [{'codename': 'view_personal', 'name': '查看个人办公首页'}],
         'children': {
             'work_calendar': {
                 'name': '工作日历',
                 'permissions': [
                     {'codename': 'view_work_calendar', 'name': '菜单查看'},
-                    {'codename': 'add_work_calendar', 'name': '新增日历'},
-                    {'codename': 'change_work_calendar', 'name': '编辑日历'},
-                    {'codename': 'delete_work_calendar', 'name': '删除日历'},
+                    {'codename': 'add_work_calendar', 'name': '新增工作记录'},
+                    {'codename': 'change_work_calendar', 'name': '编辑工作记录'},
+                    {'codename': 'delete_work_calendar', 'name': '删除工作记录'},
                 ]
             },
             'report': {
@@ -621,6 +622,14 @@ PERMISSION_NODES = {
                     {'codename': 'change_report', 'name': '编辑汇报'},
                     {'codename': 'delete_report', 'name': '删除汇报'},
                 ]
+            },
+            **{
+                key: {'name': name, 'permissions': [
+                    {'codename': f'{action}_{key}', 'name': f'{label}{name}'}
+                    for action, label in (('view', '查看'), ('add', '新增'), ('change', '编辑'), ('delete', '删除'))
+                ]}
+                for key, name in (('personal_note', '个人笔记'), ('personal_task', '个人任务'),
+                                  ('personal_contact', '个人通讯录'))
             },
             'conversation_center': {
                 'name': '沟通中心',

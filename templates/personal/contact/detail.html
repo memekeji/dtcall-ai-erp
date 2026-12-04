@@ -5,7 +5,7 @@
     <div class="layui-card-header">
         <div class="layui-row layui-col-space12 layui-align-center">
             <div class="layui-col-md8"><strong>{{ contact.name }}</strong>{% if contact.is_important %}<span class="layui-badge layui-bg-orange" style="margin-left:8px;">重要联系人</span>{% endif %}</div>
-            <div class="layui-col-md4" style="text-align:right;"><a class="layui-btn layui-btn-sm" href="{% url 'personal:contact_edit' contact.pk %}">编辑</a><a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'personal:contact_list' %}">返回</a></div>
+            <div class="layui-col-md4" style="text-align:right;">{% if perms.user.change_personal_contact %}<a class="layui-btn layui-btn-sm" href="{% url 'personal:contact_edit' contact.pk %}">编辑</a>{% endif %}<a class="layui-btn layui-btn-primary layui-btn-sm" href="{% url 'personal:contact_list' %}">返回</a></div>
         </div>
     </div>
     <div class="layui-card-body">

@@ -1,3 +1,5 @@
+from functools import partial
+
 from django.urls import path
 from . import views
 
@@ -9,7 +11,7 @@ urlpatterns = [
 
     # 工作记录
     path('record/', views.work_record_list, name='work_record_list'),
-    path('record/add/', views.work_record_form, name='work_record_add'),
+    path('record/add/', partial(views.work_record_form), name='work_record_add'),
     path(
         'record/<int:pk>/edit/',
         views.work_record_form,
@@ -22,7 +24,7 @@ urlpatterns = [
 
     # 工作汇报
     path('report/', views.work_report_list, name='work_report_list'),
-    path('report/add/', views.work_report_form, name='work_report_add'),
+    path('report/add/', partial(views.work_report_form), name='work_report_add'),
     path(
         'report/<int:pk>/edit/',
         views.work_report_form,
@@ -39,13 +41,13 @@ urlpatterns = [
 
     # 个人笔记
     path('note/', views.note_list, name='note_list'),
-    path('note/add/', views.note_form, name='note_add'),
+    path('note/add/', partial(views.note_form), name='note_add'),
     path('note/<int:pk>/edit/', views.note_form, name='note_edit'),
     path('note/<int:pk>/delete/', views.note_delete, name='note_delete'),
 
     # 个人任务
     path('task/', views.task_list, name='task_list'),
-    path('task/add/', views.task_form, name='task_add'),
+    path('task/add/', partial(views.task_form), name='task_add'),
     path('task/<int:pk>/edit/', views.task_form, name='task_edit'),
     path('task/<int:pk>/delete/', views.task_delete, name='task_delete'),
     path(
@@ -55,7 +57,7 @@ urlpatterns = [
 
     # 个人通讯录
     path('contact/', views.contact_list, name='contact_list'),
-    path('contact/add/', views.contact_form, name='contact_add'),
+    path('contact/add/', partial(views.contact_form), name='contact_add'),
     path('contact/<int:pk>/', views.contact_detail, name='contact_detail'),
     path('contact/<int:pk>/edit/', views.contact_form, name='contact_edit'),
     path(
@@ -73,7 +75,7 @@ urlpatterns = [
 
     # 会议纪要
     path('minutes/', views.minutes_list, name='minutes_list'),
-    path('minutes/add/', views.minutes_form, name='minutes_add'),
+    path('minutes/add/', partial(views.minutes_form), name='minutes_add'),
     path('minutes/<int:pk>/edit/', views.minutes_form, name='minutes_edit'),
     path(
         'minutes/<int:pk>/delete/',
@@ -100,3 +102,37 @@ urlpatterns = [
         views.minutes_preview_document,
         name='minutes_preview_document'),
 ]
+
+_permissions = {
+    'view_personal': 'dashboard',
+    'view_work_calendar': 'work_calendar work_record_list',
+    'add_work_calendar': 'work_record_add',
+    'change_work_calendar': 'work_record_edit',
+    'delete_work_calendar': 'work_record_delete',
+    'view_report': 'work_report_list work_report_detail',
+    'add_report': 'work_report_add',
+    'change_report': 'work_report_edit work_report_ai_summary',
+    'delete_report': 'work_report_delete',
+    'view_personal_note': 'note_list',
+    'add_personal_note': 'note_add',
+    'change_personal_note': 'note_edit',
+    'delete_personal_note': 'note_delete',
+    'view_personal_task': 'task_list',
+    'add_personal_task': 'task_add',
+    'change_personal_task': 'task_edit task_toggle_status',
+    'delete_personal_task': 'task_delete',
+    'view_personal_contact': 'contact_list contact_detail',
+    'add_personal_contact': 'contact_add',
+    'change_personal_contact': 'contact_edit',
+    'delete_personal_contact': 'contact_delete',
+    'view_notice': 'notice_list notice_detail',
+    'view_company_news': 'news_list news_detail',
+    'view_meeting_minutes': 'minutes_list minutes_detail minutes_download minutes_preview minutes_preview_config',
+    'add_meeting_minutes': 'minutes_add',
+    'change_meeting_minutes': 'minutes_edit',
+    'delete_meeting_minutes': 'minutes_delete',
+}
+_route_permissions = {name: f'user.{code}' for code, names in _permissions.items() for name in names.split()}
+for _route in urlpatterns:
+    if _route.name != 'minutes_preview_document':  # ONLYOFFICE fetches a separately signed document.
+        _route.callback.permission_required = _route_permissions[_route.name]

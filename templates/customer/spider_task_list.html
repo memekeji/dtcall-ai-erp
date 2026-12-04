@@ -52,9 +52,9 @@
             <button class="layui-btn layui-btn-primary" id="refresh-button" title="刷新">
                 <i class="layui-icon layui-icon-refresh"></i>
             </button>
-            <a class="layui-btn" href="{% url 'spider:task_create' %}">
+            {% if perms.user.add_spider_task %}<a class="layui-btn" href="{% url 'spider:task_create' %}">
                 <i class="layui-icon layui-icon-add-1"></i> 新建任务
-            </a>
+            </a>{% endif %}
         </div>
         <div class="task-table-wrap">
             <table class="task-table" aria-label="客户采集任务列表">

@@ -32,9 +32,9 @@
                                     <button class="layui-btn" onclick="searchData()">
                                         <i class="layui-icon layui-icon-search"></i> 搜索
                                     </button>
-                                    <a href="{% url 'personal:work_report_add' %}" class="layui-btn layui-btn-normal">
+                                    {% if perms.user.add_report %}<a href="{% url 'personal:work_report_add' %}" class="layui-btn layui-btn-normal">
                                         <i class="layui-icon layui-icon-add-1"></i> 新增汇报
-                                    </a>
+                                    </a>{% endif %}
                                 </div>
                             </div>
                         </div>
@@ -79,11 +79,15 @@
                                     </td>
                                     <td>{{ report.created_at|date:"Y-m-d H:i" }}</td>
                                     <td>
-                                        <a href="{% url 'personal:work_report_edit' report.pk %}" class="layui-btn layui-btn-xs">编辑</a>
                                         <a class="layui-btn layui-btn-xs layui-btn-primary" href="{% url 'personal:work_report_detail' report.pk %}">详情</a>
-                                        <button class="layui-btn layui-btn-xs layui-btn-warm" onclick="summarizeReport({{ report.pk }})">AI总结</button>
+                                        {% if perms.user.change_report %}
+                                        {% if report.user_id == request.user.pk %}
+                                        <a href="{% url 'personal:work_report_edit' report.pk %}" class="layui-btn layui-btn-xs">编辑</a>
                                         {% if not report.is_submitted %}
                                         <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="submitReport({{ report.pk }})">提交</button>
+                                        {% endif %}
+                                        {% endif %}
+                                        <button class="layui-btn layui-btn-xs layui-btn-warm" onclick="summarizeReport({{ report.pk }})">AI总结</button>
                                         {% endif %}
                                     </td>
                                 </tr>

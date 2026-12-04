@@ -166,9 +166,9 @@
                 <div class="layui-row layui-col-space10" style="margin-top: 15px; position: relative; z-index: 10;">
                     <div class="layui-col-md6">
                         <!-- 操作按钮区域 -->
-                        <button type="button" class="layui-btn layui-btn-normal layui-btn-sm" id="addTaskBtn" style="position: relative; z-index: 100;">
+                        {% if perms.user.add_task %}<button type="button" class="layui-btn layui-btn-normal layui-btn-sm" id="addTaskBtn" style="position: relative; z-index: 100;">
                             <i class="layui-icon layui-icon-add-1"></i> 新建任务
-                        </button>
+                        </button>{% endif %}
                         <button type="button" class="layui-btn layui-btn-primary layui-btn-sm" id="exportTaskBtn"
                             style="margin-left: 8px; position: relative; z-index: 100;">
                             <i class="layui-icon layui-icon-export"></i> 导出当前页 CSV
@@ -470,8 +470,8 @@
     <!-- 工具栏模板 -->
     <script type="text/html" id="taskToolBar">
         <a class="layui-btn layui-btn-xs" lay-event="view">详情</a>
-        <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
-        <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
+        {% if perms.user.change_task %}<a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>{% endif %}
+        {% if perms.user.delete_task %}<a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>{% endif %}
     </script>
 </body>
 

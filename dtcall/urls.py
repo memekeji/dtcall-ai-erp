@@ -9,6 +9,7 @@ from django.views.generic import RedirectView
 import apps.user.views.captcha_views
 from apps.user.views import admin_views
 from apps.project import views as project_views
+from apps.task.urls import urlpatterns as task_urlpatterns
 from apps.system.views.database_setup_views import database_setup_view
 from django.conf import settings
 from django.conf.urls.static import static
@@ -31,12 +32,9 @@ urlpatterns = [
     path('home/', include('apps.home.urls', namespace='home')),  # 首页相关
     
     # 业务应用路由
-    path('adm/task/workhour/', RedirectView.as_view(url='/task/workhour/', permanent=True)),
-    path('adm/task/workhour/datalist/', RedirectView.as_view(url='/task/workhour/datalist/', permanent=True)),
-    path('adm/task/workhour/add/', RedirectView.as_view(url='/task/workhour/add/', permanent=True)),
-    path('adm/task/workhour/edit/<int:workhour_id>/', RedirectView.as_view(url='/task/workhour/edit/%(workhour_id)s/', permanent=True)),
-    path('adm/task/workhour/delete/<int:workhour_id>/', RedirectView.as_view(url='/task/workhour/delete/%(workhour_id)s/', permanent=True)),
-    path('adm/task/workhour/stats/', RedirectView.as_view(url='/task/workhour/stats/', permanent=True)),
+    *[path('adm/task/' + str(route.pattern), route.callback)
+      for route in task_urlpatterns if route.name not in {'ai_task_estimation', 'task_list'}
+      and not route.name.endswith('_adm')],
     path('adm/', RedirectView.as_view(url='/system/', permanent=True)),  # 将adm应用重定向到system应用
     path('oa/', include('apps.oa.urls')),  # OA系统
     # path('', include('apps.department.urls')),  # 部门管理 - 已迁移到adm应用
@@ -187,9 +185,6 @@ urlpatterns = [
     path('adm/basedata/project/stage/', RedirectView.as_view(url='/project/stage/', permanent=True)),
     path('adm/basedata/project/category/', RedirectView.as_view(url='/project/category/', permanent=True)),
     path('adm/basedata/project/worktype/', RedirectView.as_view(url='/project/worktype/', permanent=True)),
-    
-    # 兼容旧路径 - 任务管理
-    path('adm/task/datalist/', RedirectView.as_view(url='/task/datalist/', permanent=True)),
     
     # 个人办公重定向
     path('personal/log/', RedirectView.as_view(url='/system/log/', permanent=True)),
@@ -354,12 +349,6 @@ urlpatterns = [
     path('adm/project/document/edit/<int:doc_id>/', project_views.ProjectDocumentEditView.as_view(), name='adm_project_document_edit'),
     path('adm/project/document/delete/<int:doc_id>/', project_views.ProjectDocumentDeleteView.as_view(), name='adm_project_document_delete'),
     path('adm/project/document/detail/<int:doc_id>/', project_views.ProjectDocumentDetailView.as_view(), name='adm_project_document_detail'),
-    
-    # 修复任务相关404错误
-    # 新增任务URL重定向，使用path替代re_path以正确保留query_string
-    path('adm/task/add/', RedirectView.as_view(url='/task/add/', permanent=True, query_string=True)),
-    path('adm/task/edit/<int:task_id>/', RedirectView.as_view(url='/task/edit/%(task_id)s/', permanent=True, query_string=True)),
-    path('adm/task/detail/<int:task_id>/', RedirectView.as_view(url='/task/detail/%(task_id)s/', permanent=True, query_string=True)),
     
     # 修复生产模块404错误
     path('adm/production/', RedirectView.as_view(url='/production/', permanent=True)),

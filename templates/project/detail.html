@@ -397,7 +397,7 @@
                         <div class="layui-card-header">
                             项目任务 ({{ tasks.count }})
                             <div class="layui-btn-group" style="float: right;">
-                                <button class="layui-btn layui-btn-sm" onclick="addTask()">新增任务</button>
+                                {% if perms.user.add_task %}<button class="layui-btn layui-btn-sm" onclick="addTask()">新增任务</button>{% endif %}
                             </div>
                         </div>
                         <div class="layui-card-body">
@@ -425,8 +425,8 @@
                                         <td>{{ task.start_date|date:"Y-m-d" }}</td>
                                         <td>{{ task.end_date|date:"Y-m-d" }}</td>
                                         <td>
-                                            <button class="layui-btn layui-btn-xs" onclick="editTask({{ task.id }})">编辑</button>
-                                            <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteTask({{ task.id }})">删除</button>
+                                            {% if perms.user.change_task %}<button class="layui-btn layui-btn-xs" onclick="editTask({{ task.id }})">编辑</button>{% endif %}
+                                            {% if perms.user.delete_task %}<button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteTask({{ task.id }})">删除</button>{% endif %}
                                         </td>
                                     </tr>
                                     {% empty %}

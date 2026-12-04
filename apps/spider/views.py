@@ -5,6 +5,7 @@ from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.views import View
 from django.views.generic import TemplateView
 
@@ -275,7 +276,7 @@ def _serialize_task(
     return data
 
 
-def _serialize_task_page(task_ids):
+def _serialize_task_page(task_ids, restrict_actions):
     if not task_ids:
         return {}
     tasks = {
@@ -298,12 +299,13 @@ def _serialize_task_page(task_ids):
     serialized = {}
     for task_id, task in tasks.items():
         run = latest_runs.get(task_id)
-        serialized[task_id] = _serialize_task(
+        data = _serialize_task(
             task,
             run=run,
             run_steps=steps_by_run.get(run.pk, ()) if run else (),
             contact_coverage=(coverages.get(run.pk) if run else None),
         )
+        serialized[task_id] = restrict_actions(data, task.created_by_id)
     return serialized
 
 
@@ -344,12 +346,24 @@ class OwnedTaskMixin(LoginRequiredMixin):
     login_url = "/user/login/"
     redirect_field_name = "next"
 
+    @cached_property
+    def task_grants(self):
+        return self.request.user.get_all_permissions()
+
+    def restrict_actions(self, data, owner_id):
+        grants = self.task_grants
+        admin = '*' in grants
+        in_scope = admin or owner_id == self.request.user.pk or 'spider.change_acquisitiontask' in grants
+        data['can_cancel'] = data['can_cancel'] and in_scope and (admin or 'user.delete_spider_task' in grants)
+        data['can_retry'] = data['can_retry'] and in_scope and (admin or 'user.change_spider_task' in grants)
+        return data
+
     def task_queryset(self, *, change=False):
         permission = (
             "spider.change_acquisitiontask" if change else "spider.view_acquisitiontask"
         )
         queryset = AcquisitionTask.objects.select_related("created_by")
-        if self.request.user.is_superuser or self.request.user.has_perm(permission):
+        if '*' in self.task_grants or permission in self.task_grants:
             return queryset
         return queryset.filter(created_by=self.request.user)
 
@@ -434,9 +448,7 @@ class AcquisitionTaskListDataView(OwnedTaskMixin, View):
             tasks = tasks.filter(name__icontains=search)
 
         legacy = SpiderTask.objects.filter(delete_time=0)
-        can_view_all = request.user.is_superuser or request.user.has_perm(
-            "spider.view_acquisitiontask"
-        )
+        can_view_all = bool({'*', 'spider.view_acquisitiontask'} & self.task_grants)
         if not can_view_all:
             legacy = legacy.filter(create_user=request.user)
         if search:
@@ -460,7 +472,7 @@ class AcquisitionTaskListDataView(OwnedTaskMixin, View):
         )[page_start:window_end]
 
         task_rows = _serialize_task_page(
-            [entry[2] for entry in page_entries if entry[3] == "task"]
+            [entry[2] for entry in page_entries if entry[3] == "task"], self.restrict_actions,
         )
         legacy_ids = [entry[2] for entry in page_entries if entry[3] == "legacy"]
         legacy_rows = {
@@ -488,7 +500,7 @@ class AcquisitionTaskDetailView(OwnedTaskMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         task = self.get_task(kwargs["pk"])
         context["task"] = task
-        context["task_data"] = _serialize_task(task, include_steps=True)
+        context["task_data"] = self.restrict_actions(_serialize_task(task, include_steps=True), task.created_by_id)
         return context
 
 
@@ -499,7 +511,7 @@ class AcquisitionTaskStatusView(OwnedTaskMixin, View):
             {
                 "code": 0,
                 "msg": "",
-                "data": _serialize_task(task, include_steps=True),
+                "data": self.restrict_actions(_serialize_task(task, include_steps=True), task.created_by_id),
             }
         )
 

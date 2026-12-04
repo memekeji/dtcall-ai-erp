@@ -7,11 +7,31 @@ from django.db import models
 from django.utils import timezone
 from apps.project.models import Task, WorkHour, Project
 from django.contrib.auth import get_user_model
-from apps.user.models import Admin
+from apps.user.department_scope import filter_employees_by_department
 
 User = get_user_model()
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
+
+
+def visible_tasks(user):
+    tasks = Task.objects.filter(delete_time__isnull=True)
+    if user.is_superuser:
+        return tasks
+    return tasks.filter(Q(creator=user) | Q(assignee=user) | Q(participants=user)
+                        | Q(project__creator=user) | Q(project__manager=user)
+                        | Q(project__members=user)).distinct()
+
+
+def assignable_projects(user):
+    projects = Project.objects.filter(delete_time__isnull=True)
+    return projects if user.is_superuser else projects.filter(
+        Q(creator=user) | Q(manager=user) | Q(members=user)).distinct()
+
+
+def visible_employees(user):
+    employees = User.objects.filter(is_active=True, status=1)
+    return filter_employees_by_department(employees, user) | employees.filter(pk=user.pk)
 
 
 def get_pagination_params(request, default_limit=DEFAULT_PAGE_SIZE):
@@ -39,8 +59,8 @@ class TaskListView(LoginRequiredMixin, View):
             return self.get_data_list(request)
 
         try:
-            projects = Project.objects.filter(delete_time__isnull=True)
-            users = Admin.objects.filter(status=1)
+            projects = assignable_projects(request.user)
+            users = visible_employees(request.user)
             return render(request, 'project/list.html', {
                 'projects': projects,
                 'users': users
@@ -166,8 +186,8 @@ class WorkHourListView(LoginRequiredMixin, View):
             return self.get_data_list(request)
 
         try:
-            tasks = Task.objects.filter(delete_time__isnull=True)
-            users = Admin.objects.filter(status=1)
+            tasks = visible_tasks(request.user)
+            users = visible_employees(request.user)
             return render(request, 'project/workhour.html', {
                 'tasks': tasks,
                 'users': users
@@ -255,9 +275,9 @@ class TaskAddView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
 
     def get(self, request):
-        projects = Project.objects.filter(delete_time__isnull=True)
+        projects = assignable_projects(request.user)
         current_project = projects.filter(pk=request.GET.get('project_id')).first()
-        users = User.objects.filter(is_active=True)
+        users = visible_employees(request.user)
 
         return render(request, 'project/task_form.html', {
             'projects': projects,
@@ -289,14 +309,13 @@ class TaskAddView(LoginRequiredMixin, View):
 
             project = None
             if project_id:
-                project = Project.objects.filter(
-                    pk=project_id, delete_time__isnull=True).first()
+                project = assignable_projects(request.user).filter(pk=project_id).first()
                 if project is None:
                     return JsonResponse({'code': 1, 'msg': '所选项目不存在或已停用'})
 
             assignee = None
             if assignee_id:
-                assignee = User.objects.filter(pk=assignee_id, is_active=True).first()
+                assignee = visible_employees(request.user).filter(pk=assignee_id).first()
                 if assignee is None:
                     return JsonResponse({'code': 1, 'msg': '所选负责人不存在或已停用'})
 
@@ -304,8 +323,8 @@ class TaskAddView(LoginRequiredMixin, View):
                 value.strip() for value in request.POST.get('participant_ids', '').split(',')
                 if value.strip()
             ]
-            if participant_ids and User.objects.filter(
-                    pk__in=participant_ids, is_active=True).count() != len(set(participant_ids)):
+            if participant_ids and visible_employees(request.user).filter(
+                    pk__in=participant_ids).count() != len(set(participant_ids)):
                 return JsonResponse({'code': 1, 'msg': '参与人员中包含不存在或已停用的员工'})
 
             # 验证必填字段
@@ -346,8 +365,9 @@ class TaskEditView(LoginRequiredMixin, View):
         if not self.has_permission(request.user, task):
             return JsonResponse({'code': 1, 'msg': '没有权限编辑此任务'})
 
-        projects = Project.objects.filter(delete_time__isnull=True)
-        users = User.objects.filter(is_active=True)
+        projects = Project.objects.filter(pk=task.project_id)
+        users = visible_employees(request.user) | User.objects.filter(
+            Q(pk=task.assignee_id) | Q(pk__in=task.participants.values('pk')))
         return render(request, 'project/task_form.html', {
             'task': task,
             'projects': projects,
@@ -390,7 +410,7 @@ class TaskEditView(LoginRequiredMixin, View):
 
             assignee = None
             if assignee_id:
-                assignee = User.objects.filter(pk=assignee_id, is_active=True).first()
+                assignee = visible_employees(request.user).filter(pk=assignee_id).first()
                 if assignee is None and str(assignee_id) == str(task.assignee_id):
                     assignee = task.assignee
                 if assignee is None:
@@ -400,8 +420,8 @@ class TaskEditView(LoginRequiredMixin, View):
                 value.strip() for value in request.POST.get('participant_ids', '').split(',')
                 if value.strip()
             ]
-            if participant_ids and User.objects.filter(
-                    pk__in=participant_ids, is_active=True).count() != len(set(participant_ids)):
+            eligible = visible_employees(request.user) | User.objects.filter(pk__in=task.participants.values('pk'))
+            if participant_ids and eligible.filter(pk__in=participant_ids).distinct().count() != len(set(participant_ids)):
                 return JsonResponse({'code': 1, 'msg': '参与人员中包含不存在或已停用的员工'})
 
             # 验证必填字段
@@ -537,8 +557,8 @@ class WorkHourAddView(LoginRequiredMixin, View):
     login_url = '/user/login/'
 
     def get(self, request):
-        tasks = Task.objects.filter(delete_time__isnull=True)
-        users = User.objects.filter(is_active=True)
+        tasks = visible_tasks(request.user)
+        users = visible_employees(request.user)
         return render(request, 'project/workhour_form.html', {
             'tasks': tasks,
             'users': users,
@@ -557,6 +577,10 @@ class WorkHourAddView(LoginRequiredMixin, View):
             # 验证必填字段
             if not all([task_id, work_date, hours]):
                 return JsonResponse({'code': 1, 'msg': '请填写任务、工作日期和工作时长'})
+
+            if not (visible_tasks(request.user).filter(pk=task_id).exists()
+                    and visible_employees(request.user).filter(pk=user_id).exists()):
+                return JsonResponse({'code': 403, 'msg': '任务或员工不在可操作范围内'}, status=403)
 
             # 创建工时记录
             work_hour = WorkHour.objects.create(
@@ -592,8 +616,8 @@ class WorkHourEditView(LoginRequiredMixin, View):
         if not self.has_permission(request.user, work_hour):
             return JsonResponse({'code': 1, 'msg': '没有权限编辑此工时记录'})
 
-        tasks = Task.objects.filter(delete_time__isnull=True)
-        users = User.objects.filter(is_active=True)
+        tasks = visible_tasks(request.user) | Task.objects.filter(pk=work_hour.task_id).distinct()
+        users = visible_employees(request.user) | User.objects.filter(pk=work_hour.user_id)
 
         return render(request, 'project/workhour_form.html', {
             'work_hour': work_hour,
@@ -621,6 +645,9 @@ class WorkHourEditView(LoginRequiredMixin, View):
             if not all([task_id, work_date, hours]):
                 return JsonResponse({'code': 1, 'msg': '请填写任务、工作日期和工作时长'})
 
+            if ((str(task_id) != str(work_hour.task_id) and not visible_tasks(request.user).filter(pk=task_id).exists())
+                    or (str(user_id) != str(work_hour.user_id) and not visible_employees(request.user).filter(pk=user_id).exists())):
+                return JsonResponse({'code': 403, 'msg': '任务或员工不在可操作范围内'}, status=403)
             old_task = work_hour.task
 
             # 更新工时记录
@@ -712,8 +739,8 @@ class WorkHourStatsView(LoginRequiredMixin, View):
             return self.get_stats_data(request)
 
         try:
-            tasks = Task.objects.filter(delete_time__isnull=True)
-            users = Admin.objects.filter(status=1)
+            tasks = visible_tasks(request.user)
+            users = visible_employees(request.user)
             return render(request, 'project/workhour_stats.html', {
                 'tasks': tasks,
                 'users': users

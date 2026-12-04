@@ -522,3 +522,11 @@ urlpatterns = [
 urlpatterns += [
     path('employee_list/', views.get_employee_list, name='employee_list'),
 ]
+
+_spider_permissions = {
+    'list': 'view', 'list_data': 'view', 'create': 'add',
+    'edit': 'change', 'action': 'change', 'delete': 'delete', 'batch_delete': 'delete',
+}
+for _route in urlpatterns:
+    if _route.name and _route.name.startswith('spider_task_'):
+        _route.callback.permission_required = f'user.{_spider_permissions[_route.name.removeprefix("spider_task_")]}_spider_task'

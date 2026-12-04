@@ -1,7 +1,9 @@
 import logging
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
-from .models import Task
+from apps.project.models import Task
+from apps.oa.utils import get_admin
+from .views import visible_tasks
 from apps.ai.services.business_result import build_business_ai_result
 from apps.ai.utils.analysis_tools import default_task_analysis_tool
 
@@ -22,10 +24,10 @@ def ai_task_estimation(request, task_id):
     智能任务工时预估与分配建议API
     """
     try:
-        task = Task.objects.get(id=task_id, delete_time=0)
+        task = visible_tasks(request.user).get(id=task_id)
         
         task_data = {
-            'name': task.name,
+            'name': task.title,
             'description': task.description,
             'status': task.status,
             'priority': task.priority,
@@ -33,7 +35,7 @@ def ai_task_estimation(request, task_id):
         
         assignee_data = {
             'name': task.assignee.username if task.assignee else '',
-            'department': task.assignee.department.name if task.assignee and task.assignee.department else ''
+            'department': get_admin(task.assignee_id)['department'],
         } if task.assignee else None
         
         result = default_task_analysis_tool.estimate_task(task_data, assignee_data)

@@ -121,7 +121,9 @@
         </form>
     </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
 <script>
 var isWorkRecordDrawer = {% if is_drawer %}true{% else %}false{% endif %};
 
@@ -143,14 +145,15 @@ layui.use(['form', 'laydate', 'layer'], function(){
 });
 
 function closeWorkRecordForm(shouldReload) {
-    if (isWorkRecordDrawer && window.parent && window.parent !== window && window.parent.layer) {
+    if (isWorkRecordDrawer && window.parent !== window && window.parent.layui?.layer) {
+        var parentLayer = window.parent.layui.layer;
         var index = null;
         try {
-            index = window.parent.layer.getFrameIndex(window.name);
+            index = parentLayer.getFrameIndex(window.name);
         } catch (e) {}
 
         if (index !== undefined && index !== null && index !== '') {
-            window.parent.layer.close(index);
+            parentLayer.close(index);
         }
         if (shouldReload && window.parent.location) {
             window.parent.location.reload();

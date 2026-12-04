@@ -26,3 +26,14 @@ urlpatterns = [
     path("<int:pk>/cancel/", views.TaskCancelView.as_view(), name="task_cancel"),
     path("<int:pk>/retry/", views.TaskRetryView.as_view(), name="task_retry"),
 ]
+
+_permissions = {
+    'view_spider_task': 'task_list task_list_data task_detail task_status',
+    'add_spider_task': 'task_create task_preview',
+    'change_spider_task': 'task_retry',
+    'delete_spider_task': 'task_cancel',
+}
+_route_permissions = {name: f'user.{code}' for code, names in _permissions.items() for name in names.split()}
+for _route in urlpatterns:
+    if _route.name != 'enterprise_dossier':
+        _route.callback.permission_required = _route_permissions[_route.name]

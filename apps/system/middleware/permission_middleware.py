@@ -4,7 +4,7 @@
 """
 from django.http import HttpResponseForbidden, HttpResponseNotFound, HttpResponseRedirect, JsonResponse, HttpResponse
 from django.template.loader import render_to_string
-from django.urls import resolve
+from django.urls import Resolver404, resolve
 from django.contrib.auth import logout
 from django.core.cache import cache
 from apps.user.models.menu import MENU_CACHE_VERSION_KEY
@@ -13,7 +13,7 @@ import logging
 logger = logging.getLogger('django')
 
 PERMISSION_CACHE_TIMEOUT = 5 * 60
-SELF_SERVICE_ROUTES = {'user:employee_center', 'user:employee_center_update'}
+SELF_SERVICE_ROUTES = {'user:employee_center', 'user:employee_center_update', 'home:menu_navigation'}
 
 
 def permission_popup(request, message='您没有权限访问该页面'):
@@ -92,6 +92,12 @@ class PermissionMiddleware:
     def _should_skip_permission_check(self, path):
         if path in ('/', '/logout/'):
             return True
+        # ONLYOFFICE receives a server-generated, expiring document token, not a browser session.
+        if path.startswith('/personal/minutes/preview/document/'):
+            try:
+                return resolve(path).view_name == 'personal:minutes_preview_document'
+            except Resolver404:
+                return False
 
         skip_urls = [
             '/user/login/', '/user/logout/', '/user/login-submit/',

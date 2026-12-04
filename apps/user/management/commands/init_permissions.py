@@ -177,6 +177,9 @@ class Command(BaseCommand):
             group.permissions.add(*permissions)
         elif new_codes:
             group.permissions.add(*permissions.filter(codename__in=new_codes))
+        if reset or (new_codes and not created):
+            from apps.user.views.group_permission_view import clear_permission_cache_for_group
+            transaction.on_commit(lambda: clear_permission_cache_for_group(group.pk))
         GroupExtension.objects.get_or_create(group=group, defaults={'description': DEFAULT_ADMIN_ROLE['description']})
         action_text = '创建' if created else '更新'
         if self.verbosity > 0:

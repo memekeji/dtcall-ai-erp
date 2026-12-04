@@ -6,12 +6,11 @@ from django.contrib.auth.models import Permission
 from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.customer.models import SpiderTask
-from apps.system.decorators.module_check import get_module_from_request
 from apps.spider.models import (
     AcquisitionRun,
     AcquisitionStep,
@@ -142,12 +141,11 @@ class AcquisitionViewTests(TestCase):
                 status=AcquisitionStep.Status.COMPLETED,
             )
 
-        get_module_from_request(
-            RequestFactory().get(reverse("spider:task_list_data"))
-        )
+        url = reverse("spider:task_list_data")
+        self.assertEqual(self.client.get(url, {"limit": 1}).status_code, 200)
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(
-                reverse("spider:task_list_data"),
+                url,
                 {"page": 2, "limit": 10},
             )
 

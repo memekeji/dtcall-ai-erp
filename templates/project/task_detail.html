@@ -199,8 +199,8 @@
         </div>
 
         <div class="layui-btn-container" style="margin-top: 15px;">
-            <button type="button" class="layui-btn" onclick="editTask({{ task.id }})"><i class="layui-icon layui-icon-edit"></i> 编辑任务</button>
-            <button type="button" class="layui-btn layui-btn-danger" onclick="deleteTask({{ task.id }})"><i class="layui-icon layui-icon-delete"></i> 删除任务</button>
+            {% if perms.user.change_task %}<button type="button" class="layui-btn" onclick="editTask({{ task.id }})"><i class="layui-icon layui-icon-edit"></i> 编辑任务</button>{% endif %}
+            {% if perms.user.delete_task %}<button type="button" class="layui-btn layui-btn-danger" onclick="deleteTask({{ task.id }})"><i class="layui-icon layui-icon-delete"></i> 删除任务</button>{% endif %}
             <button type="button" class="layui-btn layui-btn-primary" onclick="closeWindow()">返回</button>
         </div>
     </div>

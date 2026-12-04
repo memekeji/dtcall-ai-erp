@@ -28,9 +28,9 @@
                                     <button class="layui-btn" onclick="searchData()">
                                         <i class="layui-icon layui-icon-search"></i> 搜索
                                     </button>
-                                    <a href="{% url 'personal:contact_add' %}" class="layui-btn layui-btn-normal">
+                                    {% if perms.user.add_personal_contact %}<a href="{% url 'personal:contact_add' %}" class="layui-btn layui-btn-normal">
                                         <i class="layui-icon layui-icon-add-1"></i> 新增联系人
-                                    </a>
+                                    </a>{% endif %}
                                 </div>
                             </div>
                         </div>
@@ -93,7 +93,7 @@
                                     </td>
                                     <td>{{ contact.created_at|date:"Y-m-d" }}</td>
                                     <td>
-                                        <a href="{% url 'personal:contact_edit' contact.pk %}" class="layui-btn layui-btn-xs">编辑</a>
+                                        {% if perms.user.change_personal_contact %}<a href="{% url 'personal:contact_edit' contact.pk %}" class="layui-btn layui-btn-xs">编辑</a>{% endif %}
                         <a href="{% url 'personal:contact_detail' contact.pk %}" class="layui-btn layui-btn-xs layui-btn-primary">详情</a>
                                     </td>
                                 </tr>

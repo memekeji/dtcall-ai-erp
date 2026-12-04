@@ -18,6 +18,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 from apps.disk.services import onlyoffice as onlyoffice_service
 from apps.ai.services.business_result import build_business_ai_result
+from apps.department.models import Department
 
 from .models import (
     WorkRecord, WorkReport,
@@ -89,7 +90,10 @@ def work_record_form(request, pk=None):
         if form.is_valid():
             record = form.save(commit=False)
             record.user = request.user
-            record.department = request.user.department
+            record.department_id = (
+                Department.objects.filter(pk=request.user.did).values_list('pk', flat=True).first()
+                if request.user.did else None
+            )
             record.save()
             messages.success(request, '工作记录保存成功！')
             if is_drawer:
@@ -389,42 +393,30 @@ def task_toggle_status(request, pk):
 @login_required
 def dashboard(request):
     """个人办公首页"""
-    today = timezone.now().date()
-
-    # 今日工作记录
-    today_records = WorkRecord.objects.filter(
-        user=request.user,
-        work_date=today
-    ).order_by('start_time')[:5]
+    today_records = (WorkRecord.objects.filter(user=request.user, work_date=timezone.now().date())
+                     .order_by('start_time')[:5] if request.user.has_perm('user.view_work_calendar') else [])
+    tasks = (PersonalTask.objects.filter(user=request.user)
+             if request.user.has_perm('user.view_personal_task') else PersonalTask.objects.none())
+    notes = (PersonalNote.objects.filter(user=request.user)
+             if request.user.has_perm('user.view_personal_note') else PersonalNote.objects.none())
 
     # 待办任务
-    pending_tasks = PersonalTask.objects.filter(
-        user=request.user,
-        status__in=['todo', 'in_progress']
-    ).order_by('-priority', 'due_date')[:5]
+    pending = tasks.filter(status__in=['todo', 'in_progress'])
+    pending_tasks = pending.order_by('-priority', 'due_date')[:5]
 
     # 最近笔记
-    recent_notes = PersonalNote.objects.filter(
-        user=request.user
-    ).order_by('-updated_at')[:5]
+    recent_notes = notes.order_by('-updated_at')[:5]
 
     # 统计数据
     stats = {
-        'total_tasks': PersonalTask.objects.filter(
-            user=request.user).count(),
-        'completed_tasks': PersonalTask.objects.filter(
-            user=request.user,
-            status='completed').count(),
-        'pending_tasks': PersonalTask.objects.filter(
-                user=request.user,
-                status__in=[
-                    'todo',
-                    'in_progress']).count(),
-        'total_notes': PersonalNote.objects.filter(
-                        user=request.user).count(),
+        'total_tasks': tasks.count(),
+        'completed_tasks': tasks.filter(status='completed').count(),
+        'pending_tasks': pending.count(),
+        'total_notes': notes.count(),
     }
 
     context = {
+        'today_records': today_records,
         'pending_tasks': pending_tasks,
         'recent_notes': recent_notes,
         'stats': stats,

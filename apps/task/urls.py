@@ -76,3 +76,13 @@ urlpatterns = [
         views.WorkHourStatsView.as_view(),
         name='workhour_stats_adm'),
 ]
+
+_permissions = {
+    'view_task': 'task_list task_datalist task_detail ai_task_estimation',
+    'add_task': 'task_add', 'change_task': 'task_edit', 'delete_task': 'task_delete',
+    'view_workhour': 'workhour_list workhour_datalist workhour_stats',
+    'add_workhour': 'workhour_add', 'change_workhour': 'workhour_edit', 'delete_workhour': 'workhour_delete',
+}
+_route_permissions = {name: f'user.{code}' for code, names in _permissions.items() for name in names.split()}
+for _route in urlpatterns:
+    _route.callback.permission_required = _route_permissions[_route.name.removesuffix('_adm')]

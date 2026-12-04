@@ -43,9 +43,9 @@
                                     <button class="layui-btn" onclick="searchData()">
                                         <i class="layui-icon layui-icon-search"></i> 搜索
                                     </button>
-                                    <a href="{% url 'personal:task_add' %}" class="layui-btn layui-btn-normal">
+                                    {% if perms.user.add_personal_task %}<a href="{% url 'personal:task_add' %}" class="layui-btn layui-btn-normal">
                                         <i class="layui-icon layui-icon-add-1"></i> 新增任务
-                                    </a>
+                                    </a>{% endif %}
                                 </div>
                             </div>
                         </div>
@@ -105,14 +105,17 @@
                                     </td>
                                     <td>{{ task.created_at|date:"Y-m-d H:i" }}</td>
                                     <td>
+                                        {% if perms.user.change_personal_task %}
                                         <a href="{% url 'personal:task_edit' task.pk %}" class="layui-btn layui-btn-xs">编辑</a>
                                         {% if task.status != 'completed' %}
                                         <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="completeTask({{ task.pk }})">完成</button>
                                         {% endif %}
+                                        {% endif %}
+                                        {% if perms.user.delete_personal_task %}
                                         <form method="post" action="{% url 'personal:task_delete' task.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个任务吗？');">
                                             {% csrf_token %}
                                             <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
-                                        </form>
+                                        </form>{% endif %}
                                     </td>
                                 </tr>
                                 {% empty %}

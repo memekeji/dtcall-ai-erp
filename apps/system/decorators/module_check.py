@@ -38,6 +38,10 @@ def get_module_from_request(request):
         return None
 
     app = 'supply_chain' if parts[0] == 'supply-chain' else parts[0]
+    if app == 'task' or parts[:2] == ['adm', 'task']:
+        app = 'project'
+    elif app == 'spider':
+        app = 'customer'
 
     # 查找对应的模块
     try:

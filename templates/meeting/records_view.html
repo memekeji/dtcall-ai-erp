@@ -13,7 +13,7 @@
                 </span>
             </div>
             <div class="layui-col-md6 text-right">
-                <button class="layui-btn layui-btn-warm" onclick="createMinutes()">创建会议纪要</button>
+                {% if perms.user.add_meeting_minutes %}<button class="layui-btn layui-btn-warm" onclick="createMinutes()">创建会议纪要</button>{% endif %}
                 <button class="layui-btn layui-btn-primary" onclick="closeLayer()">关闭</button>
             </div>
         </div>
@@ -70,7 +70,7 @@
                                         <div class="layui-timeline-content layui-text">
                                             <div class="layui-timeline-title">{{ minute.title }}</div>
                                             <p>创建时间：{{ minute.created_at }}</p>
-                                            <a href="{% url 'personal:minutes_view' minute.id %}" class="layui-btn layui-btn-sm" target="_blank">查看详情</a>
+                                            {% if perms.user.view_meeting_minutes %}<a href="{% url 'personal:minutes_detail' minute.id %}" class="layui-btn layui-btn-sm" target="_blank">查看详情</a>{% endif %}
                                         </div>
                                     </li>
                                 {% endfor %}

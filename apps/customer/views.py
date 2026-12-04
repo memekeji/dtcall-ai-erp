@@ -2201,6 +2201,10 @@ class SpiderTaskUpdateView(SpiderTaskFormContextMixin, LoginRequiredMixin, Updat
     fields = ['task_name', 'spider_keywords', 'data_region', 'industry_limit', 'province', 'insured_count', 'contact_phone']
     success_url = reverse_lazy('customer:spider_task_list')
 
+    def get_queryset(self):
+        tasks = super().get_queryset().filter(delete_time=0)
+        return tasks if self.request.user.has_perm('spider.change_acquisitiontask') else tasks.filter(create_user=self.request.user)
+
     def form_valid(self, form):
         self.object = form.save()
         return JsonResponse({'code': 0, 'msg': '任务设置已保存', 'data': {'id': self.object.id}})
@@ -6091,7 +6095,12 @@ class SpiderTaskBatchDeleteView(LoginRequiredMixin, View):
             if not ids:
                 return JsonResponse({'status': 'error', 'message': '请选择要删除的任务'}, status=400)
             
-            SpiderTask.objects.filter(id__in=ids).delete()
+            tasks = SpiderTask.objects.filter(id__in=ids, delete_time=0)
+            if not request.user.has_perm('spider.change_acquisitiontask'):
+                tasks = tasks.filter(create_user=request.user)
+            if tasks.count() != len(set(ids)):
+                return JsonResponse({'status': 'error', 'message': '任务不存在或不在可操作范围内'}, status=404)
+            tasks.delete()
             
             return JsonResponse({'status': 'success', 'message': f'成功删除{len(ids)}个任务'})
         except Exception as e:

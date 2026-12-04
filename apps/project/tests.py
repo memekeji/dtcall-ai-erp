@@ -72,11 +72,11 @@ class TaskFormRegressionTests(TestCase):
     def setUp(self):
         self.user = Admin.objects.create_user(
             username='task-form-user', password='secret123', email='task-form@example.com',
-            name='任务表单用户',
+            name='任务表单用户', did=101,
         )
         self.member = Admin.objects.create_user(
             username='task-form-member', password='secret123', email='task-member@example.com',
-            name='任务参与人',
+            name='任务参与人', did=101,
         )
         self.project = Project.objects.create(
             name='任务表单项目', code='TASK-FORM-001', creator=self.user, manager=self.user,
@@ -195,9 +195,11 @@ class ProjectListPerformanceTests(TestCase):
             )
 
     def test_project_list_uses_constant_query_count_for_one_page(self):
+        url = reverse('project:project_datalist')
+        self.assertEqual(self.client.get(url, {'limit': 1}, HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 200)
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(
-                reverse('project:project_datalist'),
+                url,
                 {'page': 1, 'limit': 20},
                 HTTP_X_REQUESTED_WITH='XMLHttpRequest',
             )
@@ -218,9 +220,11 @@ class ProjectListPerformanceTests(TestCase):
         self.assertEqual(len(response.json()['data']), 20)
 
     def test_work_hour_list_uses_constant_query_count_for_one_page(self):
+        url = reverse('task:workhour_datalist')
+        self.assertEqual(self.client.get(url, {'limit': 1}, HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 200)
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(
-                reverse('task:workhour_datalist'),
+                url,
                 {'page': 1, 'limit': 20},
                 HTTP_X_REQUESTED_WITH='XMLHttpRequest',
             )

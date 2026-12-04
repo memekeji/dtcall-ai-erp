@@ -81,6 +81,7 @@
 
 <div class="layui-row layui-col-space15" style="margin-top: 15px;">
     <!-- 今日工作记录 -->
+    {% if perms.user.view_work_calendar %}
     <div class="layui-col-md6">
         <div class="layui-card">
             <div class="layui-card-header">
@@ -107,7 +108,9 @@
         </div>
     </div>
 
+    {% endif %}
     <!-- 待办任务 -->
+    {% if perms.user.view_personal_task %}
     <div class="layui-col-md6">
         <div class="layui-card">
             <div class="layui-card-header">
@@ -141,8 +144,10 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </div>
 
+{% if perms.user.view_personal_note %}
 <div class="layui-row layui-col-space15" style="margin-top: 15px;">
     <!-- 最近笔记 -->
     <div class="layui-col-md12">
@@ -178,6 +183,7 @@
     </div>
 </div>
 
+{% endif %}
 <!-- 快捷操作 -->
 <div class="layui-row layui-col-space15" style="margin-top: 15px;">
     <div class="layui-col-md12">
@@ -187,39 +193,39 @@
             </div>
             <div class="layui-card-body">
                 <div class="layui-row">
-                    <div class="layui-col-md2">
+                    {% if perms.user.view_work_calendar %}<div class="layui-col-md2">
                         <a href="{% url 'personal:work_calendar' %}" class="layui-btn layui-btn-fluid">
                             <i class="layui-icon layui-icon-date"></i> 工作日历
                         </a>
-                    </div>
-                    <div class="layui-col-md2">
+                    </div>{% endif %}
+                    {% if perms.user.add_personal_task %}<div class="layui-col-md2">
                         <a href="{% url 'personal:task_add' %}" class="layui-btn layui-btn-fluid layui-btn-normal">
                             <i class="layui-icon layui-icon-add-1"></i> 新增任务
                         </a>
-                    </div>
-                    <div class="layui-col-md2">
+                    </div>{% endif %}
+                    {% if perms.user.add_personal_note %}<div class="layui-col-md2">
                         <a href="{% url 'personal:note_add' %}" class="layui-btn layui-btn-fluid layui-btn-warm">
                             <i class="layui-icon layui-icon-add-1"></i> 写笔记
                         </a>
-                    </div>
-                    <div class="layui-col-md2">
+                    </div>{% endif %}
+                    {% if perms.user.add_work_calendar %}<div class="layui-col-md2">
                         <a href="{% url 'personal:work_record_add' %}"
                             class="layui-btn layui-btn-fluid layui-btn-danger">
                             <i class="layui-icon layui-icon-add-1"></i> 工作记录
                         </a>
-                    </div>
-                    <div class="layui-col-md2">
+                    </div>{% endif %}
+                    {% if perms.user.add_report %}<div class="layui-col-md2">
                         <a href="{% url 'personal:work_report_add' %}" class="layui-btn layui-btn-fluid"
                             style="background-color: #2F4056;">
                             <i class="layui-icon layui-icon-add-1"></i> 工作汇报
                         </a>
-                    </div>
-                    <div class="layui-col-md2">
+                    </div>{% endif %}
+                    {% if perms.user.add_personal_contact %}<div class="layui-col-md2">
                         <a href="{% url 'personal:contact_add' %}" class="layui-btn layui-btn-fluid"
                             style="background-color: #009688;">
                             <i class="layui-icon layui-icon-add-1"></i> 添加联系人
                         </a>
-                    </div>
+                    </div>{% endif %}
                 </div>
             </div>
         </div>

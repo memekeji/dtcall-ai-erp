@@ -11,9 +11,11 @@
                 <h3>工作日历</h3>
             </div>
             <div class="layui-col-md6" style="text-align: right;">
+                {% if perms.user.add_work_calendar %}
                 <a href="javascript:;" class="layui-btn layui-btn-sm" onclick="openWorkRecordDrawer('{% url 'personal:work_record_add' %}?drawer=1')">
                     <i class="layui-icon layui-icon-add-1"></i> 新增工作记录
                 </a>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -84,7 +86,7 @@ workData[dateKey].push({
     id: {{ record.pk }},
     title: '{{ record.title|escapejs }}',
     work_type: '{{ record.get_work_type_display|escapejs }}',
-    duration: {{ record.duration|default:0 }},
+    duration: Number('{{ record.duration|default:0|stringformat:"s"|escapejs }}'),
     progress: {{ record.progress|default:0 }},
     start_time: '{{ record.start_time|date:"H:i"|default:"" }}',
     end_time: '{{ record.end_time|date:"H:i"|default:"" }}'
@@ -93,28 +95,7 @@ workData[dateKey].push({
 
 function openWorkRecordDrawer(url, title) {
     layui.use(['layer'], function() {
-        var layer = layui.layer;
-
-        layer.open({
-            type: 2,
-            title: title || '新增工作记录',
-            shadeClose: false,
-            shade: 0.3,
-            maxmin: true,
-            area: ['80%', '100%'],
-            offset: 'r',
-            anim: 2,
-            content: url,
-            success: function(layero) {
-                if (layero && typeof layero.css === 'function') {
-                    layero.css({
-                        'right': '0',
-                        'top': '0',
-                        'height': '100%'
-                    });
-                }
-            }
-        });
+        DTCallCommon.openRightPopup(layui.layer, title || '新增工作记录', url);
     });
 }
 
@@ -235,12 +216,13 @@ function generateWorkCalendar(year, month) {
                 }
             }
             
-            // 双击添加工作记录
+            {% if perms.user.add_work_calendar %}
             cell.ondblclick = function(date) {
                 return function() {
                     openWorkRecordDrawer('{% url "personal:work_record_add" %}?drawer=1&date=' + date);
                 };
             }(dateStr);
+            {% endif %}
             
             row.appendChild(cell);
             currentDate.setDate(currentDate.getDate() + 1);
@@ -266,7 +248,7 @@ function getWorkColor(progress) {
 
 // 显示工作记录详情
 function showWorkDetail(work) {
-    var content = '<h3>' + work.title + '</h3>' +
+    var content = '<h3>' + DTCallCommon.escapeHtml(work.title) + '</h3>' +
                   '<p><strong>工作类型：</strong>' + work.work_type + '</p>' +
                   '<p><strong>工作时长：</strong>' + work.duration + ' 小时</p>' +
                   '<p><strong>完成进度：</strong>' + work.progress + '%</p>';
@@ -275,16 +257,17 @@ function showWorkDetail(work) {
         content += '<p><strong>工作时间：</strong>' + work.start_time + ' - ' + work.end_time + '</p>';
     }
     
-    content += '<div style="margin-top: 15px;">' +
-               '<a href="{% url "personal:work_record_edit" 0 %}".replace("0", work.id) class="layui-btn layui-btn-sm">编辑</a>' +
-               '</div>';
+    {% if perms.user.change_work_calendar %}
+    var editUrl = '{% url "personal:work_record_edit" 0 %}'.replace('/0/', '/' + work.id + '/');
+    content += '<p><a href="' + editUrl + '" class="layui-btn layui-btn-sm">编辑</a></p>';
+    {% endif %}
     
     document.getElementById('work-content').innerHTML = content;
     
-    layer.open({
+    layui.layer.open({
         type: 1,
         title: '工作记录详情',
-        content: $('#work-detail'),
+        content: layui.$('#work-detail'),
         area: ['350px', 'auto']
     });
 }
@@ -300,7 +283,7 @@ function showDayWorks(date, works) {
         totalProgress += work.progress;
         
         content += '<div style="padding: 8px; border-bottom: 1px solid #eee;">' +
-                   '<div style="font-weight: bold;">' + work.title + '</div>' +
+                   '<div style="font-weight: bold;">' + DTCallCommon.escapeHtml(work.title) + '</div>' +
                    '<div style="color: #666; font-size: 12px;">' + 
                    work.work_type + ' | ' + work.duration + '小时 | 进度' + work.progress + '%</div>' +
                    '</div>';
@@ -310,28 +293,11 @@ function showDayWorks(date, works) {
     content += '</div><div style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px;">' +
                '<strong>当日统计：</strong>总工时 ' + totalHours + ' 小时，平均进度 ' + avgProgress + '%</div>';
     
-    layer.open({
+    layui.layer.open({
         type: 1,
         title: '当日工作记录',
         content: content,
         area: ['400px', '420px']
-    });
-}
-
-function deleteRecord(id) {
-    layer.confirm('确定要删除这条工作记录吗？', {
-        btn: ['确定', '取消']
-    }, function(){
-        var form = document.createElement('form');
-        form.method = 'post';
-        form.action = '{% url "personal:work_record_delete" 0 %}'.replace('0', id);
-        var token = document.createElement('input');
-        token.type = 'hidden';
-        token.name = 'csrfmiddlewaretoken';
-        token.value = (document.cookie.match(/(?:^|; )csrftoken=([^;]+)/) || [])[1] || '';
-        form.appendChild(token);
-        document.body.appendChild(form);
-        form.submit();
     });
 }
 

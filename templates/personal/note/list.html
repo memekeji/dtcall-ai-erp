@@ -36,9 +36,9 @@
                                     <button class="layui-btn" onclick="searchData()">
                                         <i class="layui-icon layui-icon-search"></i> 搜索
                                     </button>
-                                    <a href="{% url 'personal:note_add' %}" class="layui-btn layui-btn-normal">
+                                    {% if perms.user.add_personal_note %}<a href="{% url 'personal:note_add' %}" class="layui-btn layui-btn-normal">
                                         <i class="layui-icon layui-icon-add-1"></i> 新增笔记
-                                    </a>
+                                    </a>{% endif %}
                                 </div>
                             </div>
                         </div>
@@ -60,7 +60,7 @@
                                 {% for note in page_obj %}
                                 <tr>
                                     <td>
-                                        <a href="{% url 'personal:note_detail' note.pk %}" style="color: #1E9FFF;">{{ note.title }}</a>
+                                        {{ note.title }}
                                     </td>
                                     <td>
                                         <span class="layui-badge layui-badge-rim">{{ note.get_category_display }}</span>
@@ -90,11 +90,12 @@
                                     </td>
                                     <td>{{ note.created_at|date:"Y-m-d H:i" }}</td>
                                     <td>
-                                        <a href="{% url 'personal:note_edit' note.pk %}" class="layui-btn layui-btn-xs">编辑</a>
+                                        {% if perms.user.change_personal_note %}<a href="{% url 'personal:note_edit' note.pk %}" class="layui-btn layui-btn-xs">编辑</a>{% endif %}
+                                        {% if perms.user.delete_personal_note %}
                                         <form method="post" action="{% url 'personal:note_delete' note.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个笔记吗？');">
                                             {% csrf_token %}
                                             <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>
-                                        </form>
+                                        </form>{% endif %}
                                     </td>
                                 </tr>
                                 {% empty %}

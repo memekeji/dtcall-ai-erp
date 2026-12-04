@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.core.management import call_command
 
 from apps.department.models import Department
+from apps.personal.models import WorkRecord, WorkReport
 from apps.user.models import Admin, EmployeeContract, Menu, SystemModule
 from apps.user.models.permission import DepartmentGroup
 from apps.user.views.group_permission_view import GroupPermissionView
@@ -43,6 +44,83 @@ class UserRoleAssignmentTests(TestCase):
         self.permission = Permission.objects.get(
             content_type__app_label='user', codename='view_role',
         )
+
+    def test_department_admin_can_open_and_save_work_record_drawer(self):
+        role = Group.objects.get(name='管理员')
+        DepartmentGroup.objects.create(department=self.department, group=role)
+        self.client.force_login(self.user)
+        url = reverse('personal:work_record_add') + '?drawer=1'
+        self.assertEqual(self.client.get(url).status_code, 200)
+        response = self.client.post(url, {
+            'title': '权限回归记录', 'content': '核对工作日历', 'work_type': 'daily',
+            'work_date': '2026-12-04', 'start_time': '09:00', 'end_time': '10:00',
+            'duration': '1', 'progress': '50', 'difficulty': '3',
+        })
+        self.assertTrue(response.context['saved_success'])
+        record = WorkRecord.objects.get(user=self.user)
+        self.assertEqual(record.department_id, self.department.pk)
+        self.assertEqual(self.client.get(reverse('personal:dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('personal:work_record_edit', args=[record.pk])).status_code, 200)
+        WorkRecord.objects.filter(pk=record.pk).update(user=self.operator)
+        self.assertEqual(self.client.get(reverse('personal:work_record_edit', args=[record.pk])).status_code, 404)
+
+    def test_personal_view_grants_do_not_expose_or_authorize_write_actions(self):
+        self.role.permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=['view_work_calendar', 'view_report'],
+        ))
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        self.client.force_login(self.user)
+        self.assertNotContains(self.client.get(reverse('personal:work_calendar')), '?drawer=1')
+        self.assertNotContains(self.client.get(reverse('personal:work_report_list')), reverse('personal:work_report_add'))
+        for route in ('personal:work_record_add', 'personal:work_report_add'):
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(reverse(route)).status_code, 403)
+                self.assertEqual(self.client.post(reverse(route), {}).status_code, 403)
+        self.assertFalse(WorkReport.objects.exists())
+
+    def test_role_editor_and_runtime_use_the_same_permissions(self):
+        cases = (
+            ('/personal/workcalendar/', 'view_work_calendar', 'add_work_calendar', '/personal/record/add/'),
+            ('/personal/note/', 'view_personal_note', 'add_personal_note', '/personal/note/add/'),
+            ('/project/task/', 'view_task', 'add_task', '/adm/task/add/'),
+            ('/task/workhour/', 'view_workhour', 'add_workhour', '/adm/task/workhour/add/'),
+            ('/customer/spider_task/', 'view_spider_task', 'add_spider_task', '/spider/create/'),
+        )
+        DepartmentGroup.objects.create(department=self.department, group=self.role)
+        for path, view_code, add_code, add_path in cases:
+            with self.subTest(path=path):
+                self.client.force_login(self.operator)
+                menu = Menu.objects.get(src=path)
+                data = self.client.get(reverse('user:menu_permissions', args=[menu.pk]),
+                                       {'group_id': self.role.pk}).json()['data']
+                self.assertEqual(data['view_permission']['codename'], view_code)
+                actions = {p['codename']: p['id'] for page in data['permissions'].values()
+                           for items in page.values() for p in items}
+                self.assertIn(add_code, actions)
+                grants = reverse('user:group_permission', args=[self.role.pk])
+                self.assertEqual(self.client.post(grants, {'permissions[]': [data['view_permission']['id']]}).status_code, 200)
+                self.client.force_login(self.user)
+                self.assertEqual(self.client.get(path).status_code, 200)
+                self.assertEqual(self.client.get(add_path).status_code, 403)
+                self.client.force_login(self.operator)
+                self.assertEqual(self.client.post(grants, {'permissions[]': [data['view_permission']['id'], actions[add_code]]}).status_code, 200)
+                self.client.force_login(self.user)
+                self.assertEqual(self.client.get(add_path).status_code, 200)
+
+    def test_workhour_grant_does_not_allow_recording_hours_on_unrelated_tasks(self):
+        from apps.project.models import Task, WorkHour
+
+        DepartmentGroup.objects.create(department=self.department, group=Group.objects.get(name='管理员'))
+        own = Task.objects.create(title='本人工时任务', creator=self.user)
+        other = Task.objects.create(title='他人工时任务', creator=self.operator)
+        self.client.force_login(self.user)
+        url = '/adm/task/workhour/add/'
+        self.assertNotContains(self.client.get(url), other.title)
+        form = {'user_id': self.user.pk, 'work_date': '2026-12-04', 'hours': '1'}
+        self.assertEqual(self.client.post(url, {**form, 'task_id': other.pk}).status_code, 403)
+        self.assertTrue(self.client.post(url, {**form, 'task_id': own.pk}).json()['code'] == 0)
+        self.assertEqual(list(WorkHour.objects.values_list('task_id', flat=True)), [own.pk])
 
     def test_individual_role_api_reads_and_replaces_direct_roles(self):
         get_url = reverse('user:user_roles', kwargs={'user_id': self.user.id})

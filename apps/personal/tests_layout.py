@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -30,6 +31,9 @@ class PersonalReportListLayoutTests(TestCase):
         self.client.force_login(self.user)
 
     def test_report_list_omits_redundant_content_heading(self):
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='add_report',
+        ))
         response = self.client.get(reverse('personal:work_report_list'))
         content = response.content.decode()
 
