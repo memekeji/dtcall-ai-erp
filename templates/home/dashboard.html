@@ -11,420 +11,15 @@
     <link rel="stylesheet" href="{% static 'css/dtcall-ui.css' %}">
     <link rel="stylesheet" href="{% static 'css/bi-dashboard.css' %}">
     <script src="{% static 'js/simple-chart.js' %}"></script>
-    <style>
-            html, body {
-                width: 100%;
-                min-height: 100%;
-                margin: 0;
-                overflow-x: hidden;
-            }
-            body {
-                display: flex;
-                flex-direction: column;
-            }
-            .dashboard-shell {
-                width: 100%;
-                max-width: none;
-                margin: 0;
-                padding-left: 24px;
-                padding-right: 24px;
-            }
-            .dashboard-topbar,
-            .dashboard-footer {
-                width: 100%;
-            }
-            .dashboard-content {
-                width: 100%;
-                flex: 1 1 auto;
-                padding: 14px 24px 24px;
-            }
-            .dashboard-heading {
-                margin-bottom: 14px !important;
-                padding: 10px 0 12px;
-                display: grid;
-                grid-template-columns: minmax(280px, 1fr) auto auto;
-                gap: 18px;
-                align-items: center;
-                border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-            }
-            .dashboard-title-copy h2 {
-                margin: 0;
-                font-size: 30px;
-                line-height: 1.15;
-            }
-            .dashboard-title-copy p {
-                margin-top: 6px;
-            }
-            .dashboard-nav {
-                margin-left: 0 !important;
-                margin-right: 0 !important;
-                white-space: nowrap;
-                overflow-x: auto;
-                scrollbar-width: thin;
-            }
-            .dashboard-tab {
-                flex: 0 0 auto;
-                padding: 8px 4px;
-                border-bottom: 2px solid transparent;
-                color: #475569;
-                font-weight: 500;
-                transition: color 0.2s ease, border-color 0.2s ease;
-            }
-            .dashboard-tab:hover,
-            .dashboard-tab.is-active {
-                color: #1677ff;
-                border-bottom-color: #1677ff;
-            }
-            .dashboard-tab.is-active {
-                font-weight: 600;
-            }
-            body[data-bi-shell] .dashboard-content {
-                color: var(--bi-text);
-                background: transparent;
-            }
-            body[data-bi-shell] .dashboard-heading {
-                padding: 18px;
-                border: 1px solid var(--bi-border);
-                border-radius: 20px;
-                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(243, 248, 255, 0.96));
-                box-shadow: 0 18px 38px rgba(148, 163, 184, 0.16);
-            }
-            body[data-bi-shell] .dashboard-title-copy h2,
-            body[data-bi-shell] .dashboard-section-title h3,
-            body[data-bi-shell] .card-gradient h3 {
-                color: var(--bi-text) !important;
-            }
-            body[data-bi-shell] .dashboard-title-copy p,
-            body[data-bi-shell] .dashboard-meta,
-            body[data-bi-shell] .dashboard-section-title span {
-                color: var(--bi-muted) !important;
-            }
-            body[data-bi-shell] .dashboard-nav {
-                padding: 4px;
-                border: 1px solid var(--bi-border);
-                border-radius: 999px;
-                background: rgba(247, 250, 255, 0.98);
-            }
-            body[data-bi-shell] .dashboard-tab {
-                padding: 8px 12px;
-                border-bottom: 0;
-                color: var(--bi-muted);
-                border-radius: 999px;
-            }
-            body[data-bi-shell] .dashboard-tab:hover,
-            body[data-bi-shell] .dashboard-tab.is-active {
-                color: #ffffff;
-                border-bottom-color: transparent;
-                background: linear-gradient(135deg, #20a6b9, #337cf4);
-                box-shadow: 0 10px 18px rgba(59, 130, 246, 0.18);
-            }
-            .dashboard-panel[hidden] {
-                display: none !important;
-            }
-            .dashboard-frame-shell {
-                position: relative;
-                width: 100%;
-                min-height: 640px;
-                background: #f8fafc;
-            }
-            .dashboard-frame {
-                display: block;
-                width: 100%;
-                min-height: 640px;
-                border: 0;
-                background: #f8fafc;
-            }
-            .dashboard-frame-loading {
-                position: absolute;
-                inset: 0;
-                z-index: 1;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                gap: 10px;
-                min-height: 320px;
-                color: #64748b;
-                background: #f8fafc;
-            }
-            .dashboard-frame-shell.is-loaded .dashboard-frame-loading {
-                display: none;
-            }
-            .dashboard-actions {
-                margin-top: 0 !important;
-                white-space: nowrap;
-            }
-            .dashboard-meta {
-                margin-top: 8px !important;
-            }
-            .dashboard-section-title {
-                margin-bottom: 12px !important;
-            }
-            .system-stat-grid {
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-                gap: 14px;
-            }
-            .system-stat-card {
-                position: relative;
-                min-height: 118px;
-                padding: 16px;
-                border: 1px solid rgba(226, 232, 240, 0.96);
-                border-radius: 8px;
-                background: linear-gradient(180deg, #ffffff 0%, #f9fbff 100%);
-                box-shadow: 0 10px 26px rgba(37, 99, 235, 0.07);
-                overflow: hidden;
-                transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-            }
-            body[data-bi-shell] .system-stat-card,
-            body[data-bi-shell] .card-gradient {
-                border-color: var(--bi-border);
-                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(244, 248, 255, 0.96));
-                box-shadow: 0 14px 34px rgba(148, 163, 184, 0.14);
-            }
-            body[data-bi-shell] .system-stat-label,
-            body[data-bi-shell] .system-stat-note,
-            body[data-bi-shell] .text-gray-500,
-            body[data-bi-shell] .text-gray-400 {
-                color: var(--bi-muted) !important;
-            }
-            body[data-bi-shell] .system-stat-value,
-            body[data-bi-shell] .text-gray-800,
-            body[data-bi-shell] table {
-                color: var(--bi-text) !important;
-            }
-            body[data-bi-shell] table thead,
-            body[data-bi-shell] table tbody,
-            body[data-bi-shell] table tr {
-                border-color: var(--bi-border) !important;
-                background: transparent !important;
-            }
-            body[data-bi-shell] .bg-gray-800,
-            body[data-bi-shell] .bg-gray-800\/50,
-            body[data-bi-shell] .hover\:bg-gray-800\/30:hover {
-                background: rgba(238, 244, 251, 0.92) !important;
-            }
-            body[data-bi-shell] .border-gray-800,
-            body[data-bi-shell] .border-gray-800\/50 {
-                border-color: rgba(148, 163, 184, 0.18) !important;
-            }
-            body[data-bi-shell] .hover\:text-white:hover,
-            body[data-bi-shell] .text-gray-400.hover\:text-white:hover {
-                color: var(--bi-text) !important;
-            }
-            .system-stat-card:hover {
-                transform: translateY(-2px);
-                box-shadow: 0 16px 32px rgba(37, 99, 235, 0.12);
-                border-color: rgba(22, 119, 255, 0.24);
-            }
-            .system-stat-card::before {
-                content: "";
-                position: absolute;
-                left: 0;
-                top: 0;
-                width: 100%;
-                height: 3px;
-                background: var(--stat-accent, #1677ff);
-            }
-            .system-stat-main {
-                display: flex;
-                align-items: flex-start;
-                justify-content: space-between;
-                gap: 12px;
-            }
-            .system-stat-label {
-                margin: 0;
-                color: #64748b;
-                font-size: 13px;
-                line-height: 1.35;
-            }
-            .system-stat-value {
-                margin: 8px 0 0;
-                color: #172033;
-                font-size: 26px;
-                font-weight: 800;
-                line-height: 1.1;
-                word-break: break-word;
-            }
-            .system-stat-note {
-                margin: 12px 0 0;
-                color: #8090a6;
-                font-size: 12px;
-                line-height: 1.4;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-            }
-            .system-stat-icon {
-                flex: 0 0 auto;
-                width: 38px;
-                height: 38px;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                border-radius: 8px;
-                color: var(--stat-accent, #1677ff);
-                background: var(--stat-soft, rgba(22, 119, 255, 0.1));
-            }
-            .system-stat-icon svg {
-                width: 20px;
-                height: 20px;
-                stroke: currentColor;
-                fill: none;
-                stroke-width: 2;
-                stroke-linecap: round;
-                stroke-linejoin: round;
-            }
-            .system-stat-card.tone-blue { --stat-accent: #1677ff; --stat-soft: rgba(22, 119, 255, 0.11); }
-            .system-stat-card.tone-green { --stat-accent: #16a34a; --stat-soft: rgba(22, 163, 74, 0.12); }
-            .system-stat-card.tone-indigo { --stat-accent: #4f46e5; --stat-soft: rgba(79, 70, 229, 0.11); }
-            .system-stat-card.tone-cyan { --stat-accent: #0891b2; --stat-soft: rgba(8, 145, 178, 0.12); }
-            .system-stat-card.tone-teal { --stat-accent: #0d9488; --stat-soft: rgba(13, 148, 136, 0.12); }
-            .system-stat-card.tone-orange { --stat-accent: #ea580c; --stat-soft: rgba(234, 88, 12, 0.12); }
-            .system-stat-card.tone-amber { --stat-accent: #d97706; --stat-soft: rgba(217, 119, 6, 0.12); }
-            .system-stat-card.tone-red { --stat-accent: #dc2626; --stat-soft: rgba(220, 38, 38, 0.1); }
-            .system-stat-card.tone-purple { --stat-accent: #7c3aed; --stat-soft: rgba(124, 58, 237, 0.1); }
-            .system-stat-card.tone-slate { --stat-accent: #475569; --stat-soft: rgba(71, 85, 105, 0.1); }
-            .transaction-table {
-                table-layout: fixed;
-            }
-            .transaction-table th,
-            .transaction-table td {
-                vertical-align: middle;
-            }
-            .transaction-customer {
-                min-width: 0;
-            }
-            .transaction-name {
-                display: block;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-            }
-            .transaction-status {
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                min-width: 64px;
-                padding: 4px 10px;
-                line-height: 1.2;
-                white-space: nowrap;
-                border-radius: 999px;
-                font-size: 12px;
-                font-weight: 600;
-            }
-            .transaction-action {
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                height: 28px;
-                padding: 0 12px;
-                border: 1px solid rgba(22, 119, 255, 0.28);
-                border-radius: 6px;
-                color: #1677ff;
-                background: rgba(22, 119, 255, 0.06);
-                font-size: 12px;
-                transition: all 0.2s ease;
-            }
-            .transaction-action:hover {
-                background: rgba(22, 119, 255, 0.12);
-                border-color: rgba(22, 119, 255, 0.5);
-            }
-            .dashboard-segment {
-                border: 1px solid rgba(191, 219, 254, 0.9);
-                background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 255, 0.98));
-                color: #5f7085;
-            }
-            .dashboard-segment.is-active {
-                border-color: rgba(59, 130, 246, 0.18);
-                background: rgba(59, 130, 246, 0.12);
-                color: #2563eb;
-            }
-            .dashboard-panel-menu {
-                color: #7b8ba1;
-            }
-            .dashboard-panel-menu:hover {
-                color: #0f172a;
-            }
-            .dashboard-footer {
-                border-top: 1px solid rgba(148, 163, 184, 0.18);
-                background: rgba(249, 251, 255, 0.88);
-                backdrop-filter: blur(12px);
-            }
-            .dashboard-footer a,
-            .dashboard-footer div {
-                color: #64748b !important;
-            }
-            .dashboard-footer a:hover {
-                color: #2563eb !important;
-            }
-            @media (max-width: 980px) {
-                .dashboard-heading {
-                    grid-template-columns: 1fr;
-                    gap: 12px;
-                }
-                .dashboard-nav,
-                .dashboard-actions {
-                    justify-content: flex-start;
-                }
-            }
-            .content-auto {
-                content-visibility: auto;
-            }
-            .text-shadow {
-                text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-            }
-            .scrollbar-hide::-webkit-scrollbar {
-                display: none;
-            }
-            .scrollbar-hide {
-                -ms-overflow-style: none;
-                scrollbar-width: none;
-            }
-            .card-gradient {
-                background: linear-gradient(145deg, rgba(255, 255, 255, 0.9), rgba(248, 250, 252, 1));
-                backdrop-filter: blur(10px);
-                border: 1px solid rgba(0, 0, 0, 0.05);
-                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
-            }
-            .animate-number {
-                animation: numberChange 2s ease-out forwards;
-            }
-            @keyframes numberChange {
-                from { opacity: 0; transform: translateY(10px); }
-                to { opacity: 1; transform: translateY(0); }
-            }
-            .pulse-ring {
-                animation: pulse 2s infinite;
-            }
-            @keyframes pulse {
-                0% { box-shadow: 0 0 0 0 rgba(22, 93, 255, 0.4); }
-                70% { box-shadow: 0 0 0 10px rgba(22, 93, 255, 0); }
-                100% { box-shadow: 0 0 0 0 rgba(22, 93, 255, 0); }
-            }
-    </style>
 </head>
 
-<body class="bg-gray-50 font-inter text-gray-800 min-h-screen bg-grid" data-bi-shell>
+<body data-bi-shell>
     <!-- 主内容区 -->
-    <main class="dashboard-content">
+    <main class="bi-shell dashboard-content">
         <!-- 页面标题 -->
-        <div class="dashboard-heading mb-8">
-            <div class="dashboard-title-copy">
-                <div>
-                    <h2 class="text-[clamp(1.5rem,3vw,2.5rem)] font-bold text-shadow">业务数据总览</h2>
-                    <p class="text-gray-400 mt-1">实时监控公司核心业务指标与数据趋势</p>
-                </div>
-
-                <!-- 数据更新时间 -->
-                <div class="dashboard-meta mt-4 flex items-center text-sm text-gray-500">
-                    <i class="fa fa-refresh mr-2 text-gray-400"></i>
-                    <span>数据最后更新: {{ last_updated|date:"Y-m-d H:i:s" }}</span>
-                    <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-success text-xs bg-success/10">
-                        <span class="w-2 h-2 bg-success rounded-full mr-1 animate-pulse"></span>实时
-                    </span>
-                </div>
-            </div>
-            <div class="dashboard-nav flex items-center space-x-6 mx-6" role="tablist" aria-label="大屏视图">
+        <header class="bi-header dashboard-heading">
+            <h1 class="bi-title">业务数据总览</h1>
+            <div class="dashboard-nav" role="tablist" aria-label="大屏视图">
                 <a href="{% url 'home:dashboard' %}" class="dashboard-tab is-active"
                     role="tab" aria-selected="true" aria-controls="dashboard-overview-panel"
                     data-dashboard-target="overview">数据大屏</a>
@@ -438,35 +33,18 @@
                     role="tab" aria-selected="false" aria-controls="dashboard-production-panel"
                     data-dashboard-target="production">生产大屏</a>{% endif %}
             </div>
-            <div class="dashboard-actions mt-4 md:mt-0 flex space-x-3">
-                <div class="relative">
-                    <select
-                        class="bg-white border border-gray-300 rounded-lg px-4 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 appearance-none">
-                        <option>今日</option>
-                        <option>本周</option>
-                        <option selected>本月</option>
-                        <option>本季度</option>
-                        <option>本年</option>
-                    </select>
-                    <div class="absolute right-3 top-1/2 transform -translate-y-1/2 pointer-events-none">
-                        <i class="fa fa-chevron-down text-gray-400 text-xs"></i>
-                    </div>
-                </div>
-                <button
-                    class="bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-lg transition-all flex items-center space-x-2 shadow-glow">
-                    <i class="fa fa-download"></i>
-                    <span>导出报告</span>
-                </button>
-            </div>
-        </div>
+            <button type="button" class="bi-button bi-quiet" data-bi-fullscreen aria-label="全屏展示" title="全屏展示" aria-pressed="false" hidden>
+                <i class="fa fa-expand" aria-hidden="true"></i>
+            </button>
+        </header>
         {% include 'home/_bi_filter.html' with dashboard_shell=True %}
         <section id="dashboard-overview-panel" class="dashboard-panel" role="tabpanel"
             data-dashboard-panel="overview">
         <!-- 系统使用情况统计 -->
-        <div class="mb-8">
-            <div class="dashboard-section-title flex items-center justify-between mb-4">
-                <h3 class="text-lg font-semibold text-gray-800">系统使用情况</h3>
-                <span class="text-sm text-gray-500">实时统计 · {{ system_stat_cards|length }} 项指标</span>
+        <div class="bi-block">
+            <div class="bi-panel-head">
+                <h2 class="bi-panel-title">核心指标</h2>
+                <span class="bi-live">更新于 {{ last_updated|date:"Y-m-d H:i:s" }}</span>
             </div>
             <div class="system-stat-grid">
                 {% for card in system_stat_cards %}
@@ -474,7 +52,7 @@
                     <div class="system-stat-main">
                         <div>
                             <p class="system-stat-label">{{ card.label }}</p>
-                            <p class="system-stat-value animate-number">{{ card.value }}</p>
+                            <p class="system-stat-value">{{ card.value }}</p>
                         </div>
                         <div class="system-stat-icon" aria-hidden="true">
                             {% if card.icon == 'users' %}
@@ -507,7 +85,6 @@
                     <div class="system-stat-main">
                         <div>
                             <p class="system-stat-label">暂无统计数据</p>
-                            <p class="system-stat-value">0</p>
                         </div>
                         <div class="system-stat-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24"><path d="M3 3h18v18H3z"></path><path d="M8 12h8"></path></svg>
@@ -520,45 +97,31 @@
         </div>
 
         <!-- 图表区域 -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+        <div class="bi-grid bi-two">
             <!-- 销售趋势图 -->
-            <div class="lg:col-span-2 card-gradient rounded-xl p-6 shadow-card">
-                <div class="flex justify-between items-center mb-6">
-                    <h3 class="font-semibold text-lg">销售业绩趋势</h3>
-                    <div class="flex space-x-2">
-                        <button class="dashboard-segment is-active px-3 py-1 text-xs rounded-full">月度</button>
-                        <button
-                            class="dashboard-segment px-3 py-1 text-xs rounded-full transition-colors">季度</button>
-                        <button
-                            class="dashboard-segment px-3 py-1 text-xs rounded-full transition-colors">年度</button>
-                    </div>
-                </div>
-                <div class="h-[300px]">
-                    <canvas id="salesTrendChart"></canvas>
+            <div class="bi-panel">
+                <div class="bi-panel-head"><h2 class="bi-panel-title">销售业绩趋势</h2><span class="bi-caption">按月 · 元</span></div>
+                <div class="bi-chart">
+                    <canvas id="salesTrendChart" role="img" aria-label="月度销售额趋势"></canvas>
                 </div>
             </div>
 
             <!-- 客户来源分布 -->
-            <div class="card-gradient rounded-xl p-6 shadow-card">
-                <div class="flex justify-between items-center mb-6">
-                    <h3 class="font-semibold text-lg">客户来源分布</h3>
-                    <button class="dashboard-panel-menu">
-                        <i class="fa fa-ellipsis-v"></i>
-                    </button>
-                </div>
-                <div class="h-[300px]">
-                    <canvas id="customerSourceChart"></canvas>
+            <div class="bi-panel">
+                <h2 class="bi-panel-title">客户来源分布</h2>
+                <div class="bi-chart">
+                    <canvas id="customerSourceChart" role="img" aria-label="客户来源分布"></canvas>
                 </div>
             </div>
         </div>
 
         <!-- 数据表格和项目状态 -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bi-grid bi-two bi-detail-grid">
             <!-- 项目状态 -->
-            <div class="card-gradient rounded-xl p-6 shadow-card">
-                <div class="flex justify-between items-center mb-6">
-                    <h3 class="font-semibold text-lg">项目完成情况</h3>
-                    <span class="text-xs text-gray-400">总计 {{ total_projects }} 个项目</span>
+            <div class="bi-panel">
+                <div class="bi-panel-head">
+                    <h2 class="bi-panel-title">项目完成情况</h2>
+                    <span class="bi-caption">共 {{ total_projects }} 个</span>
                 </div>
                 <div class="space-y-4">
                     {% for project in project_status %}
@@ -567,27 +130,24 @@
                             <span>{{ project.name }}</span>
                             <span class="font-medium">{{ project.progress }}%</span>
                         </div>
-                        <div class="w-full bg-gray-800 rounded-full h-2">
-                            <div class="h-2 rounded-full"
-                                style="width: {{ project.progress }}%; background: {{ project.color }}"></div>
+                        <div class="bi-meter" aria-hidden="true">
+                            <span style="width: {{ project.progress }}%; background: {{ project.color }}"></span>
                         </div>
                     </div>
+                    {% empty %}
+                    <div class="bi-empty">暂无项目</div>
                     {% endfor %}
                 </div>
-                <button
-                    class="w-full mt-6 py-2 text-sm text-primary border border-primary/30 rounded-lg hover:bg-primary/10 transition-colors">
-                    查看全部项目
-                </button>
             </div>
 
             <!-- 最近交易 -->
-            <div class="lg:col-span-2 card-gradient rounded-xl p-6 shadow-card">
-                <div class="flex justify-between items-center mb-6">
-                    <h3 class="font-semibold text-lg">最近交易记录</h3>
-                    <a href="/customer/orders/" class="text-sm text-primary hover:text-primary/80">查看全部</a>
+            <div class="bi-panel">
+                <div class="bi-panel-head">
+                    <h2 class="bi-panel-title">最近交易记录</h2>
+                    <a href="/customer/orders/" class="bi-back">查看全部</a>
                 </div>
-                <div class="overflow-x-auto">
-                    <table class="transaction-table w-full min-w-[600px]">
+                <div class="bi-table-wrap">
+                    <table class="bi-table transaction-table">
                         <colgroup>
                             <col style="width: 42%;">
                             <col style="width: 16%;">
@@ -635,7 +195,7 @@
         </div>
         </section>
 
-        <section id="dashboard-finance-panel" class="dashboard-panel" role="tabpanel"
+        {% if perms.user.view_finance_screen %}<section id="dashboard-finance-panel" class="dashboard-panel" role="tabpanel"
             data-dashboard-panel="finance" hidden>
             <div class="dashboard-frame-shell">
                 <div class="dashboard-frame-loading" role="status">
@@ -645,9 +205,9 @@
                 <iframe class="dashboard-frame" title="财务大屏" scrolling="no"
                     data-src="{% url 'home:finance_dashboard' %}?embedded=1"></iframe>
             </div>
-        </section>
+        </section>{% endif %}
 
-        <section id="dashboard-business-panel" class="dashboard-panel" role="tabpanel"
+        {% if perms.user.view_business_screen %}<section id="dashboard-business-panel" class="dashboard-panel" role="tabpanel"
             data-dashboard-panel="business" hidden>
             <div class="dashboard-frame-shell">
                 <div class="dashboard-frame-loading" role="status">
@@ -657,9 +217,9 @@
                 <iframe class="dashboard-frame" title="经营大屏" scrolling="no"
                     data-src="{% url 'home:business_dashboard' %}?embedded=1"></iframe>
             </div>
-        </section>
+        </section>{% endif %}
 
-        <section id="dashboard-production-panel" class="dashboard-panel" role="tabpanel"
+        {% if perms.user.view_production_screen %}<section id="dashboard-production-panel" class="dashboard-panel" role="tabpanel"
             data-dashboard-panel="production" hidden>
             <div class="dashboard-frame-shell">
                 <div class="dashboard-frame-loading" role="status">
@@ -669,24 +229,9 @@
                 <iframe class="dashboard-frame" title="生产大屏" scrolling="no"
                     data-src="{% url 'home:production_dashboard' %}?embedded=1"></iframe>
             </div>
-        </section>
+        </section>{% endif %}
     </main>
 
-    <!-- 页脚 -->
-    <footer class="dashboard-footer mt-12 py-6">
-        <div class="dashboard-shell">
-            <div class="flex flex-col md:flex-row justify-between items-center">
-                <div class="text-gray-400 text-sm">
-                    © 2023 DTCall 数据中心. 保留所有权利.
-                </div>
-                <div class="flex space-x-6 mt-4 md:mt-0">
-                    <a href="#" class="text-gray-400 hover:text-white transition-colors text-sm">使用条款</a>
-                    <a href="#" class="text-gray-400 hover:text-white transition-colors text-sm">隐私政策</a>
-                    <a href="#" class="text-gray-400 hover:text-white transition-colors text-sm">帮助中心</a>
-                </div>
-            </div>
-        </div>
-    </footer>
 
     <script>
         document.addEventListener('DOMContentLoaded', function () {
@@ -743,12 +288,10 @@
 
             function resizeDashboardFrame(frame) {
                 try {
-                    const documentElement = frame.contentDocument.documentElement;
                     const body = frame.contentDocument.body;
                     frame.style.height = Math.max(
-                        documentElement.scrollHeight,
-                        body.scrollHeight,
-                        640
+                        body.querySelector('.bi-shell')?.offsetHeight || body.scrollHeight,
+                        440
                     ) + 'px';
                 } catch (error) {
                     frame.style.height = '900px';
@@ -766,6 +309,7 @@
                     const active = tab.dataset.dashboardTarget === screen;
                     tab.classList.toggle('is-active', active);
                     tab.setAttribute('aria-selected', active ? 'true' : 'false');
+                    tab.tabIndex = active ? 0 : -1;
                 });
                 panels.forEach(function (panel) {
                     panel.hidden = panel.dataset.dashboardPanel !== screen;
@@ -786,6 +330,8 @@
                     } else {
                         resizeDashboardFrame(frame);
                     }
+                } else {
+                    window.Chart?.instances?.forEach(chart => chart.render());
                 }
                 const currentUrl = new URL(window.location.href);
                 if (currentUrl.searchParams.get('screen') !== screen) {
@@ -794,10 +340,18 @@
                 }
             }
 
-            tabs.forEach(function (tab) {
+            tabs.forEach(function (tab, index) {
                 tab.addEventListener('click', function (event) {
                     event.preventDefault();
                     activateDashboard(tab.dataset.dashboardTarget);
+                });
+                tab.addEventListener('keydown', function (event) {
+                    const next = {ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                        ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1}[event.key];
+                    if (next === undefined) return;
+                    event.preventDefault();
+                    activateDashboard(tabs[next].dataset.dashboardTarget);
+                    tabs[next].focus();
                 });
             });
 
@@ -813,250 +367,57 @@
             }
 
             document.querySelectorAll('.dashboard-frame').forEach(function (frame) {
+                let observer;
                 frame.addEventListener('load', function () {
                     frame.closest('.dashboard-frame-shell').classList.add('is-loaded');
                     resizeDashboardFrame(frame);
-                    if ('ResizeObserver' in window) {
-                        const observer = new ResizeObserver(function () {
+                    if (observer) observer.disconnect();
+                    const content = frame.contentDocument?.querySelector('.bi-shell');
+                    if (content && 'ResizeObserver' in window) {
+                        observer = new ResizeObserver(function () {
                             resizeDashboardFrame(frame);
                         });
-                        observer.observe(frame.contentDocument.documentElement);
+                        observer.observe(content);
                     }
                 });
             });
+
+            const fullscreen = document.querySelector('[data-bi-fullscreen]');
+            if (document.fullscreenEnabled && fullscreen) {
+                fullscreen.hidden = false;
+                fullscreen.addEventListener('click', async function () {
+                    try {
+                        if (document.fullscreenElement) await document.exitFullscreen();
+                        else await document.documentElement.requestFullscreen();
+                    } catch (error) {
+                        fullscreen.title = '当前无法切换全屏';
+                    }
+                });
+                document.addEventListener('fullscreenchange', function () {
+                    const active = Boolean(document.fullscreenElement);
+                    fullscreen.title = active ? '退出全屏' : '全屏展示';
+                    fullscreen.setAttribute('aria-label', fullscreen.title);
+                    fullscreen.setAttribute('aria-pressed', String(active));
+                    fullscreen.firstElementChild.className = active ? 'fa fa-compress' : 'fa fa-expand';
+                });
+            }
 
             activateDashboard(getCurrentScreen());
         });
     </script>
 
-    <!-- JavaScript -->
     <script>
-        // 等待DOM加载完成
-        document.addEventListener('DOMContentLoaded', function () {
-            // 销售趋势图
-            const salesTrendCtx = document.getElementById('salesTrendChart').getContext('2d');
-            const salesTrendChart = new Chart(salesTrendCtx, {
-                type: 'line',
-                data: {
-                    labels: {{ sales_trend.labels | safe }},
-            datasets: [
-            {
-                label: '销售额',
-                data: {{ sales_trend.data | safe }},
-            borderColor: '#165DFF',
-            backgroundColor: 'rgba(22, 93, 255, 0.1)',
-            borderWidth: 2,
-            tension: 0.4,
-            fill: true,
-            pointBackgroundColor: '#165DFF',
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            pointRadius: 4,
-            pointHoverRadius: 6,
-            pointHoverShadowColor: 'rgba(22, 93, 255, 0.5)',
-            pointHoverShadowBlur: 10,
-                        },
-            {
-                label: '无目标数据',
-                data: {{ sales_trend.target | safe }},
-            borderColor: 'rgba(143, 167, 173, 0.3)',
-            borderWidth: 1,
-            hidden: true,
-            fill: false,
-            pointRadius: 0,
-                        }
-        ]
-                },
-            options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    position: 'top',
-                    labels: {
-                        color: '#64748b',
-                        usePointStyle: true,
-                        boxWidth: 6,
-                        padding: 20
-                    }
-                },
-                tooltip: {
-                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-                    borderColor: 'rgba(148, 163, 184, 0.22)',
-                    borderWidth: 1,
-                    padding: 12,
-                    titleColor: '#0f172a',
-                    bodyColor: '#334155',
-                    bodyFont: {
-                        size: 13
-                    },
-                    titleFont: {
-                        size: 14,
-                        weight: 'bold'
-                    },
-                    displayColors: true,
-                    callbacks: {
-                        label: function (context) {
-                            return context.dataset.label + ': ¥' + context.raw.toLocaleString();
-                        }
-                    }
-                }
-            },
-            scales: {
-                x: {
-                    grid: {
-                        display: false,
-                        drawBorder: false
-                    },
-                    ticks: {
-                        color: '#64748b',
-                        padding: 10
-                    }
-                },
-                y: {
-                    grid: {
-                        color: 'rgba(148, 163, 184, 0.18)',
-                        drawBorder: false
-                    },
-                    ticks: {
-                        color: '#64748b',
-                        padding: 10,
-                        callback: function (value) {
-                            if (value >= 10000) {
-                                return '¥' + (value / 10000).toFixed(1) + '万';
-                            } else if (value >= 1000) {
-                                return '¥' + (value / 1000).toFixed(1) + 'k';
-                            }
-                            return '¥' + value;
-                        }
-                    }
-                }
-            },
-            interaction: {
-                mode: 'index',
-                intersect: false
-            },
-            animation: {
-                duration: 1500,
-                easing: 'easeOutQuart'
-            }
-        }
-            });
-
-        // 客户来源饼图
-        const customerSourceCtx = document.getElementById('customerSourceChart').getContext('2d');
-        const customerSourceChart = new Chart(customerSourceCtx, {
+        new Chart(document.getElementById('salesTrendChart'), {
+            type: 'line',
+            data: {labels: JSON.parse('{{ sales_trend.labels|default:"[]"|escapejs }}'), datasets: [
+                {label: '销售额', data: JSON.parse('{{ sales_trend.data|default:"[]"|escapejs }}'), borderColor: '#205cc0'}
+            ]}
+        });
+        new Chart(document.getElementById('customerSourceChart'), {
             type: 'doughnut',
-            data: {
-                labels: {{ customer_source.labels | safe }},
-        datasets: [{
-            data: {{ customer_source.data | safe }},
-            backgroundColor: [
-            '#165DFF',
-            '#0FC6C2',
-            '#FF7D00',
-            '#F53F3F',
-            '#722ED1',
-            '#86909C'
-        ],
-            borderWidth: 0,
-            borderRadius: 4,
-            hoverOffset: 10
-                    }]
-                },
-        options: {
-            responsive: true,
-                maintainAspectRatio: false,
-                    cutout: '70%',
-                        plugins: {
-                legend: {
-                    position: 'bottom',
-                        labels: {
-                        color: '#64748b',
-                            usePointStyle: true,
-                                boxWidth: 6,
-                                    padding: 15,
-                                        generateLabels: function(chart) {
-                                            const datasets = chart.data.datasets;
-                                            return chart.data.labels.map(function (label, i) {
-                                                const value = datasets[0].data[i];
-                                                const total = datasets[0].data.reduce((a, b) => a + b, 0);
-                                                const percentage = total ? Math.round((value / total) * 100) : 0;
-
-                                                return {
-                                                    text: `${label} (${percentage}%)`,
-                                                    fillStyle: datasets[0].backgroundColor[i],
-                                                    strokeStyle: datasets[0].borderColor,
-                                                    lineWidth: datasets[0].borderWidth,
-                                                    hidden: isNaN(datasets[0].data[i]) || chart.getDatasetMeta(0).data[i].hidden,
-                                                    index: i
-                                                };
-                                            });
-                                        }
-                    }
-                },
-                tooltip: {
-                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-                        borderColor: 'rgba(148, 163, 184, 0.22)',
-                            borderWidth: 1,
-                                padding: 12,
-                                    titleColor: '#0f172a',
-                                    bodyColor: '#334155',
-                                    callbacks: {
-                        label: function(context) {
-                            const label = context.label || '';
-                            const value = context.raw || 0;
-                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                            const percentage = total ? Math.round((value / total) * 100) : 0;
-                            return `${label}: ${value} (${percentage}%)`;
-                        }
-                    }
-                }
-            },
-            animation: {
-                animateScale: true,
-                    animateRotate: true,
-                        duration: 1500,
-                            easing: 'easeOutQuart'
-            }
-        }
-            });
-
-        // 添加卡片悬停动画
-        const cards = document.querySelectorAll('.card-gradient');
-        cards.forEach(card => {
-            card.addEventListener('mouseenter', () => {
-                card.classList.add('shadow-card-hover');
-                card.classList.add('-translate-y-1');
-            });
-            card.addEventListener('mouseleave', () => {
-                card.classList.remove('shadow-card-hover');
-                card.classList.remove('-translate-y-1');
-            });
-        });
-
-        // 数字动画效果
-        const animateValue = (obj, start, end, duration) => {
-            let startTimestamp = null;
-            const step = (timestamp) => {
-                if (!startTimestamp) startTimestamp = timestamp;
-                const progress = Math.min((timestamp - startTimestamp) / duration, 1);
-                const value = Math.floor(progress * (end - start) + start);
-                obj.innerHTML = value.toLocaleString();
-                if (progress < 1) {
-                    window.requestAnimationFrame(step);
-                }
-            };
-            window.requestAnimationFrame(step);
-        };
-
-        // 为所有数字添加动画
-        const numberElements = document.querySelectorAll('.animate-number');
-        numberElements.forEach(el => {
-            const target = parseInt(el.innerText.replace(/,/g, ''));
-            el.innerText = '0';
-            animateValue(el, 0, target, 2000);
-        });
+            data: {labels: JSON.parse('{{ customer_source.labels|default:"[]"|escapejs }}'), datasets: [
+                {data: JSON.parse('{{ customer_source.data|default:"[]"|escapejs }}'), backgroundColor: ['#205cc0', '#148478', '#c78225', '#ac4f65', '#7253ad', '#57748d']}
+            ]}
         });
     </script>
 </body>

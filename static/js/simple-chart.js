@@ -33,11 +33,11 @@
     function drawNoData(ctx, width, height) {
         ctx.save();
         ctx.clearRect(0, 0, width, height);
-        ctx.fillStyle = '#9CA3AF';
+        ctx.fillStyle = '#495e75';
         ctx.font = '14px Arial, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('No data', width / 2, height / 2);
+        ctx.fillText('暂无数据', width / 2, height / 2);
         ctx.restore();
     }
 
@@ -58,7 +58,7 @@
         ctx.restore();
     }
 
-    function drawAxis(ctx, width, height, padding, maxValue) {
+    function drawAxis(ctx, width, height, padding, minValue, maxValue) {
         ctx.save();
         ctx.strokeStyle = 'rgba(107, 114, 128, 0.2)';
         ctx.lineWidth = 1;
@@ -68,20 +68,37 @@
         ctx.lineTo(width - padding.right, height - padding.bottom);
         ctx.stroke();
 
-        ctx.fillStyle = '#9CA3AF';
+        ctx.fillStyle = '#495e75';
         ctx.font = '11px Arial, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
         for (var i = 0; i <= 4; i++) {
             var y = padding.top + (height - padding.top - padding.bottom) * i / 4;
-            var value = maxValue * (4 - i) / 4;
-            ctx.fillText(Math.round(value).toLocaleString(), padding.left - 8, y);
+            var value = minValue + (maxValue - minValue) * (4 - i) / 4;
+            var label = Math.abs(value) >= 10000 ? (value / 10000).toFixed(1) + '万' : Math.round(value).toLocaleString();
+            ctx.fillText(label, padding.left - 7, y, padding.left - 9);
             ctx.beginPath();
             ctx.moveTo(padding.left, y);
             ctx.lineTo(width - padding.right, y);
             ctx.strokeStyle = 'rgba(107, 114, 128, 0.08)';
             ctx.stroke();
         }
+        ctx.restore();
+    }
+
+    function drawLabels(ctx, labels, width, height, padding, centered) {
+        var plotWidth = width - padding.left - padding.right;
+        var step = Math.max(1, Math.ceil(labels.length * 64 / plotWidth));
+        ctx.save();
+        ctx.fillStyle = '#495e75';
+        ctx.font = '11px Arial, sans-serif';
+        ctx.textAlign = 'center';
+        labels.forEach(function (label, index) {
+            if (index % step) return;
+            var fraction = centered ? (index + .5) / labels.length : labels.length === 1 ? .5 : index / (labels.length - 1);
+            var x = padding.left + fraction * plotWidth;
+            ctx.fillText(String(label), Math.min(width - 30, x), height - 8, 58);
+        });
         ctx.restore();
     }
 
@@ -95,9 +112,11 @@
         datasets.forEach(function (dataset) {
             values = values.concat(toArray(dataset.data).map(toNumber));
         });
-        var maxValue = Math.max.apply(Math, values.concat([1])) * 1.15;
+        var minValue = Math.min.apply(Math, values.concat([0])) * 1.1;
+        var maxValue = Math.max.apply(Math, values.concat([1])) * 1.1;
         drawLegend(ctx, datasets, padding.left, 16);
-        drawAxis(ctx, width, height, padding, maxValue);
+        drawAxis(ctx, width, height, padding, minValue, maxValue);
+        drawLabels(ctx, labels, width, height, padding, false);
 
         var plotWidth = width - padding.left - padding.right;
         var plotHeight = height - padding.top - padding.bottom;
@@ -110,14 +129,14 @@
             ctx.beginPath();
             points.forEach(function (value, index) {
                 var x = padding.left + (labels.length === 1 ? plotWidth / 2 : plotWidth * index / (labels.length - 1));
-                var y = height - padding.bottom - (value / maxValue) * plotHeight;
+                var y = height - padding.bottom - ((value - minValue) / (maxValue - minValue)) * plotHeight;
                 if (index === 0) ctx.moveTo(x, y);
                 else ctx.lineTo(x, y);
             });
             ctx.stroke();
             points.forEach(function (value, index) {
                 var x = padding.left + (labels.length === 1 ? plotWidth / 2 : plotWidth * index / (labels.length - 1));
-                var y = height - padding.bottom - (value / maxValue) * plotHeight;
+                var y = height - padding.bottom - ((value - minValue) / (maxValue - minValue)) * plotHeight;
                 ctx.beginPath();
                 ctx.arc(x, y, 3, 0, Math.PI * 2);
                 ctx.fillStyle = dataset.borderColor || '#3B82F6';
@@ -133,31 +152,24 @@
         var values = toArray(dataset.data).map(toNumber);
         if (!labels.length || !values.some(function (v) { return v !== 0; })) return drawNoData(ctx, width, height);
 
-        var padding = { top: 24, right: 18, bottom: 42, left: 52 };
-        var maxValue = Math.max.apply(Math, values.concat([1])) * 1.15;
-        drawAxis(ctx, width, height, padding, maxValue);
+        var padding = { top: 12, right: 18, bottom: 24, left: 52 };
+        var minValue = Math.min.apply(Math, values.concat([0])) * 1.1;
+        var maxValue = Math.max.apply(Math, values.concat([minValue < 0 ? 0 : 1])) * 1.1;
+        drawAxis(ctx, width, height, padding, minValue, maxValue);
+        drawLabels(ctx, labels, width, height, padding, true);
 
         var plotWidth = width - padding.left - padding.right;
         var plotHeight = height - padding.top - padding.bottom;
-        var gap = 12;
-        var barWidth = Math.max((plotWidth - gap * (values.length - 1)) / values.length, 12);
+        var slot = plotWidth / values.length;
+        var barWidth = Math.min(slot * .68, 44);
+        var scale = plotHeight / (maxValue - minValue);
+        var zero = padding.top + maxValue * scale;
         var colors = toArray(dataset.backgroundColor);
         values.forEach(function (value, index) {
-            var x = padding.left + index * (barWidth + gap);
-            var h = (value / maxValue) * plotHeight;
-            var y = height - padding.bottom - h;
-            ctx.fillStyle = colors[index % colors.length] || '#3B82F6';
-            ctx.fillRect(x, y, barWidth, h);
+            var x = padding.left + (index + .5) * slot - barWidth / 2;
+            ctx.fillStyle = colors[index % colors.length] || dataset.backgroundColor || '#205cc0';
+            ctx.fillRect(x, Math.min(zero, zero - value * scale), barWidth, Math.abs(value * scale));
         });
-        ctx.save();
-        ctx.fillStyle = '#9CA3AF';
-        ctx.font = '11px Arial, sans-serif';
-        ctx.textAlign = 'center';
-        labels.forEach(function (label, index) {
-            var x = padding.left + index * (barWidth + gap) + barWidth / 2;
-            ctx.fillText(String(label).slice(0, 6), x, height - 16);
-        });
-        ctx.restore();
     }
 
     function drawDoughnut(ctx, width, height, data, options) {
@@ -168,9 +180,12 @@
         if (!labels.length || total <= 0) return drawNoData(ctx, width, height);
 
         var colors = toArray(dataset.backgroundColor);
+        var legendColumns = Math.max(1, Math.min(labels.length, Math.floor(width / 126)));
+        var legendWidth = width / legendColumns;
+        var plotHeight = height - Math.ceil(labels.length / legendColumns) * 18 - 8;
         var centerX = width / 2;
-        var centerY = height / 2 - 8;
-        var radius = Math.max(Math.min(width, height) / 2 - 34, 42);
+        var centerY = plotHeight / 2;
+        var radius = Math.max(10, Math.min(width, plotHeight) / 2 - 10);
         var cutout = parseInt((options && options.cutout) || '60', 10) / 100;
         var start = -Math.PI / 2;
         values.forEach(function (value, index) {
@@ -193,14 +208,13 @@
         ctx.save();
         ctx.font = '12px Arial, sans-serif';
         ctx.textBaseline = 'middle';
-        var y = height - 18;
-        var x = 12;
-        labels.slice(0, 4).forEach(function (label, index) {
+        labels.forEach(function (label, index) {
+            var x = 4 + index % legendColumns * legendWidth;
+            var y = plotHeight + 12 + Math.floor(index / legendColumns) * 18;
             ctx.fillStyle = colors[index % colors.length] || '#3B82F6';
             ctx.fillRect(x, y - 5, 10, 10);
-            ctx.fillStyle = '#6B7280';
-            ctx.fillText(String(label), x + 14, y);
-            x += ctx.measureText(String(label)).width + 42;
+            ctx.fillStyle = '#495e75';
+            ctx.fillText(String(label) + ' ' + Math.round((values[index] || 0) / total * 100) + '%', x + 14, y, legendWidth - 22);
         });
         ctx.restore();
     }

@@ -382,3 +382,13 @@ class DashboardPresentationTests(TestCase):
         self.assertIn("activateDashboard", content)
         self.assertNotIn("window.location.href = tab.href", content)
         self.assertEqual(content.count("data-dashboard-panel="), 4)
+        self.assertContains(response, 'data-bi-fullscreen aria-label="全屏展示"', count=1)
+        self.assertContains(response, 'id="salesTrendChart"', count=1)
+
+    def test_unavailable_screen_cannot_be_loaded_from_a_saved_tab(self):
+        self.user.is_superuser = False
+        self.user.save(update_fields=["is_superuser"])
+        response = self.client.get(reverse("home:dashboard"), {"screen": "finance"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'data-dashboard-panel="finance"')
+        self.assertNotContains(response, 'data-dashboard-target="finance"')

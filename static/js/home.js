@@ -784,6 +784,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 tabContent.className = 'layui-tab-item';
                 tabContent.setAttribute('lay-id', id);
                 const iframe = document.createElement('iframe');
+                if (id === 'dashboard') iframe.allowFullscreen = true;
                 iframe.setAttribute('src', buildIframeSrc(url));
                 iframe.style.width = '100%';
                 iframe.style.height = '100%';
@@ -902,6 +903,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         tabContent.className = 'layui-tab-item';
                         tabContent.setAttribute('lay-id', tab.id);
                         const iframe = document.createElement('iframe');
+                        if (tab.id === 'dashboard') iframe.allowFullscreen = true;
                         iframe.setAttribute('src', buildIframeSrc(normalizedUrl));
                         iframe.style.width = '100%';
                         iframe.style.height = '100%';
