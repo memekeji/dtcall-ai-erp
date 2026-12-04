@@ -494,6 +494,10 @@ def get_permission_from_src(src):
 
 
 def route_permission_requirement(match):
+    if match.view_name == 'contract:basic_data_delete':
+        resource = match.kwargs['model_name']
+        resource = {'product_category': 'product', 'service_category': 'service'}.get(resource, resource)
+        return f'user.delete_{resource}'
     view = match.func
     return (getattr(view, 'permission_required', None)
             or getattr(getattr(view, 'view_class', None), 'permission_required', None))

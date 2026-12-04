@@ -92,15 +92,31 @@ class PermissionMiddleware:
     def _should_skip_permission_check(self, path):
         if path in ('/', '/logout/'):
             return True
-        # ONLYOFFICE receives a server-generated, expiring document token, not a browser session.
-        if path.startswith('/personal/minutes/preview/document/'):
+        if path.startswith(('/api/', '/project/api/')):
             try:
-                return resolve(path).view_name == 'personal:minutes_preview_document'
+                match = resolve(path)
+            except Resolver404:
+                return False
+            # Only delegate routes with explicit DRF role enforcement, after DRF authentication.
+            from apps.user.api_permissions import RoleActionPermission
+            view_class = getattr(match.func, 'cls', None)
+            if RoleActionPermission in getattr(view_class, 'permission_classes', ()):
+                return True
+            if match.view_name in {'token_obtain_pair', 'token_refresh', 'token_verify'}:
+                return True
+        # ONLYOFFICE receives a server-generated, expiring document token, not a browser session.
+        if path.startswith(('/personal/minutes/preview/document/', '/project/document/onlyoffice/')):
+            try:
+                return resolve(path).view_name in {
+                    'personal:minutes_preview_document', 'project:project_document_onlyoffice_file',
+                    'project:project_document_onlyoffice_callback',
+                }
             except Resolver404:
                 return False
 
         skip_urls = [
             '/user/login/', '/user/logout/', '/user/login-submit/',
+            '/user/captcha/',
             '/static/', '/media/', '/favicon.ico', '/captcha/',
             '/system/version/health/',
             '/system/deployment/',

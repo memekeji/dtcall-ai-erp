@@ -45,6 +45,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
         fields = '__all__'
+        read_only_fields = ('delete_time',)
         extra_fields = ['category_id', 'manager_id', 'members_ids']
 
 
@@ -85,6 +86,7 @@ class TaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = Task
         fields = '__all__'
+        read_only_fields = ('delete_time', 'actual_hours')
         extra_fields = [
             'project_id',
             'step_id',
@@ -117,6 +119,7 @@ class ProjectDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProjectDocument
         fields = '__all__'
+        read_only_fields = ('delete_time',)
         extra_fields = ['project_id']
 
 
@@ -149,7 +152,8 @@ class CommentSerializer(serializers.ModelSerializer):
         return obj.content_type.name
 
     def get_replies(self, obj):
-        reply_queryset = obj.replies.filter(delete_time__isnull=True).select_related('user')
+        reply_queryset = obj.replies.filter(delete_time__isnull=True, content_type_id=obj.content_type_id,
+                                           object_id=obj.object_id).select_related('user')
         return [
             {
                 'id': reply.id,

@@ -2,50 +2,73 @@ from rest_framework import viewsets, permissions, filters
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
 from django.core.cache import cache
-from django.utils.decorators import method_decorator
-from django.views.decorators.cache import cache_page
-from django.views.decorators.vary import vary_on_headers
+from rest_framework.exceptions import ValidationError
 from .models import Project, ProjectStep, Task, WorkHour, ProjectDocument, ProjectCategory, ProjectStage, WorkType, Comment
 from .serializers import (
     ProjectSerializer, ProjectStepSerializer, TaskSerializer,
     WorkHourSerializer, ProjectDocumentSerializer, ProjectCategorySerializer,
     ProjectStageSerializer, WorkTypeSerializer, CommentSerializer
 )
-from django.contrib.auth import get_user_model
+from apps.user.api_permissions import RoleActionPermission
+from apps.task.views import visible_tasks, assignable_projects, visible_employees
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db.models import Q, Count, Sum
+from django.db.models import Avg, Count, Q, Sum
 from django.contrib.contenttypes.models import ContentType
 import json
 from apps.message.models import MessageUserRelation
 
 from .comment_mentions import get_project_comment_candidate_users
+from .ai_views import _get_accessible_projects
+from .views import _project_uploaded_file_allowed
 
-User = get_user_model()
+class ProjectRoleViewSet(viewsets.ModelViewSet):
+    permission_classes = [RoleActionPermission]
+
+    def get_serializer(self, *args, **kwargs):
+        serializer = super().get_serializer(*args, **kwargs)
+        if 'data' not in kwargs:
+            return serializer
+        user = self.request.user
+        instance = serializer.instance
+        projects = assignable_projects(user)
+        employees = visible_employees(user)
+        for field, queryset in {
+            'project_id': projects,
+            'step_id': ProjectStep.objects.filter(project__in=projects.values('pk')),
+            'task_id': visible_tasks(user),
+            'manager_id': employees, 'members_ids': employees,
+            'assignee_id': employees, 'participants_ids': employees, 'user_id': employees,
+        }.items():
+            relation = serializer.fields.get(field)
+            if relation is None:
+                continue
+            relation = getattr(relation, 'child_relation', relation)
+            if instance is not None:
+                current = getattr(instance, serializer.fields[field].source or field, None)
+                if hasattr(current, 'all'):
+                    queryset = queryset.model.objects.filter(Q(pk__in=queryset.values('pk')) | Q(pk__in=current.values('pk')))
+                elif current is not None:
+                    queryset = queryset.model.objects.filter(Q(pk__in=queryset.values('pk')) | Q(pk=current.pk))
+            relation.queryset = queryset
+        for field in ('project_id', 'step_id', 'task_id', 'user_id'):
+            if field in serializer.fields:
+                serializer.fields[field].required = instance is None and serializer.fields[field].required
+        return serializer
+
+    def perform_destroy(self, instance):
+        if hasattr(instance, 'delete_time'):
+            instance.delete_time = timezone.now()
+            instance.save(update_fields=['delete_time'])
+        else:
+            super().perform_destroy(instance)
 
 
-class ProjectPermission(permissions.BasePermission):
-    """项目权限控制"""
-
-    def has_object_permission(self, request, view, obj):
-        # 超级用户可以访问所有项目
-        if request.user.is_superuser:
-            return True
-        # 项目创建者、项目经理或项目成员可以访问
-        return (
-            obj.creator == request.user or
-            obj.manager == request.user or
-            request.user in obj.members.all() or
-            (hasattr(request.user, 'did')
-             and request.user.did and obj.department and obj.department.id == request.user.did)
-        )
-
-
-class ProjectViewSet(viewsets.ModelViewSet):
+class ProjectViewSet(ProjectRoleViewSet):
     """项目视图集"""
     queryset = Project.objects.filter(delete_time__isnull=True)
     serializer_class = ProjectSerializer
-    permission_classes = [permissions.IsAuthenticated, ProjectPermission]
+    role_resource = 'project'
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -59,6 +82,19 @@ class ProjectViewSet(viewsets.ModelViewSet):
     search_fields = ['name', 'code', 'description']
     ordering_fields = ['create_time', 'update_time', 'priority', 'progress']
 
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        if self.action in {'retrieve', 'stats', 'member_hours'} and not request.user.has_perm('user.view_project_detail'):
+            self.permission_denied(request)
+        if self.action in {'stats', 'member_hours'} and not request.user.has_perm('user.view_workhour'):
+            self.permission_denied(request)
+
+    def get_queryset(self):
+        user = self.request.user
+        if self.request.method in permissions.SAFE_METHODS:
+            return _get_accessible_projects(user)
+        return self.queryset if user.is_superuser else self.queryset.filter(Q(creator=user) | Q(manager=user))
+
     def perform_create(self, serializer):
         # 设置创建人
         serializer.save(creator=self.request.user)
@@ -66,14 +102,13 @@ class ProjectViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'])
     def stats(self, request, pk=None):
         """获取项目统计信息"""
-        # 使用缓存减少数据库查询
-        cache_key = f'project_stats_{pk}'
+        project = self.get_object()
+        cache_key = f'project_stats_{project.pk}'
         cached_stats = cache.get(cache_key)
 
         if cached_stats:
             return Response(cached_stats)
 
-        project = self.get_object()
         # 任务统计
         task_stats = project.tasks.aggregate(
             total=Count('id'),
@@ -103,17 +138,14 @@ class ProjectViewSet(viewsets.ModelViewSet):
             100) if budget_total > 0 else 0
 
         # 项目成员工时统计
-        member_stats = project.members.annotate(
-            total_hours=Sum(
-                'work_hours__hours', filter=Q(
-                    work_hours__task__project=project))
-        ).values('id', 'username', 'total_hours').order_by('-total_hours')
+        member_stats = WorkHour.objects.filter(task__project=project, user__in=project.members.all()).values(
+            'user_id', 'user__username').annotate(total_hours=Sum('hours')).order_by('-total_hours')
 
         # 项目阶段进度统计
         step_stats = project.steps.aggregate(
             total_steps=Count('id'),
             completed_steps=Count('id', filter=Q(progress=100)),
-            avg_progress=Count('id') and Sum('progress') / Count('id') or 0
+            avg_progress=Avg('progress'),
         )
 
         stats_data = {
@@ -124,7 +156,8 @@ class ProjectViewSet(viewsets.ModelViewSet):
                 'used': float(budget_used),
                 'percentage': round(budget_percentage, 2)
             },
-            'member_stats': list(member_stats),
+            'member_stats': [dict(id=row['user_id'], username=row['user__username'], total_hours=row['total_hours'])
+                             for row in member_stats],
             'step_stats': step_stats
         }
 
@@ -144,10 +177,10 @@ class ProjectViewSet(viewsets.ModelViewSet):
             return Response(cached_data)
 
         # 获取项目成员工时统计
+        work_hours = WorkHour._meta.get_field('user').related_query_name()
         member_hours = project.members.annotate(
             total_hours=Sum(
-                'work_hours__hours', filter=Q(
-                    work_hours__task__project=project)),
+                f'{work_hours}__hours', filter=Q(**{f'{work_hours}__task__project': project})),
             completed_tasks=Count(
                 'assigned_tasks',
                 filter=Q(
@@ -168,11 +201,11 @@ class ProjectViewSet(viewsets.ModelViewSet):
         return Response(data)
 
 
-class ProjectStepViewSet(viewsets.ModelViewSet):
+class ProjectStepViewSet(ProjectRoleViewSet):
     """项目步骤视图集"""
     queryset = ProjectStep.objects.all()
     serializer_class = ProjectStepSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'project_stage'
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -181,12 +214,17 @@ class ProjectStepViewSet(viewsets.ModelViewSet):
     search_fields = ['name', 'description']
     ordering_fields = ['sort', 'create_time']
 
+    def get_queryset(self):
+        projects = (_get_accessible_projects(self.request.user) if self.request.method in permissions.SAFE_METHODS
+                    else assignable_projects(self.request.user))
+        return self.queryset.filter(project__in=projects.values('pk'))
 
-class TaskViewSet(viewsets.ModelViewSet):
+
+class TaskViewSet(ProjectRoleViewSet):
     """任务视图集"""
     queryset = Task.objects.filter(delete_time__isnull=True)
     serializer_class = TaskSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'task'
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -195,12 +233,38 @@ class TaskViewSet(viewsets.ModelViewSet):
     search_fields = ['title', 'description']
     ordering_fields = ['create_time', 'update_time', 'priority', 'end_date']
 
+    def get_queryset(self):
+        user = self.request.user
+        tasks = visible_tasks(user)
+        if user.is_superuser or self.request.method in permissions.SAFE_METHODS:
+            return tasks
+        if self.action == 'destroy':
+            return tasks.filter(Q(creator=user) | Q(project__creator=user))
+        return tasks.filter(Q(creator=user) | Q(assignee=user) | Q(participants=user) | Q(project__manager=user))
 
-class WorkHourViewSet(viewsets.ModelViewSet):
+    def perform_create(self, serializer):
+        self._check_task_links(serializer)
+        serializer.save(creator=self.request.user)
+
+    def perform_update(self, serializer):
+        self._check_task_links(serializer)
+        serializer.save()
+
+    def _check_task_links(self, serializer):
+        data, task = serializer.validated_data, serializer.instance
+        project = data.get('project', getattr(task, 'project', None))
+        step = data.get('step', getattr(task, 'step', None))
+        if task is not None and project != task.project:
+            raise ValidationError({'project_id': '不能更换任务所属项目'})
+        if step and step.project_id != getattr(project, 'pk', None):
+            raise ValidationError({'step_id': '阶段不属于所选项目'})
+
+
+class WorkHourViewSet(ProjectRoleViewSet):
     """工时记录视图集"""
     queryset = WorkHour.objects.all()
     serializer_class = WorkHourSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'workhour'
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -209,12 +273,23 @@ class WorkHourViewSet(viewsets.ModelViewSet):
     search_fields = ['description']
     ordering_fields = ['work_date', 'create_time']
 
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_superuser:
+            return self.queryset
+        scope = Q(user=user) | Q(task__creator=user)
+        if self.action == 'destroy':
+            scope |= Q(task__project__creator=user)
+        else:
+            scope |= Q(task__assignee=user) | Q(task__project__manager=user)
+        return self.queryset.filter(scope, task__delete_time__isnull=True)
 
-class ProjectDocumentViewSet(viewsets.ModelViewSet):
+
+class ProjectDocumentViewSet(ProjectRoleViewSet):
     """项目文档视图集"""
     queryset = ProjectDocument.objects.filter(delete_time__isnull=True)
     serializer_class = ProjectDocumentSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'project_document'
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -223,58 +298,62 @@ class ProjectDocumentViewSet(viewsets.ModelViewSet):
     search_fields = ['title', 'content']
     ordering_fields = ['create_time', 'update_time']
 
+    def get_queryset(self):
+        user = self.request.user
+        documents = self.queryset.filter(project__delete_time__isnull=True)
+        if user.is_superuser:
+            return documents
+        return documents.filter(Q(creator=user) | Q(project__creator=user)
+                                | Q(project__manager=user) | Q(project__members=user)).distinct()
 
-class ProjectCategoryViewSet(viewsets.ModelViewSet):
+    def perform_create(self, serializer):
+        self._check_file(serializer)
+        serializer.save(creator=self.request.user)
+
+    def perform_update(self, serializer):
+        self._check_file(serializer)
+        serializer.save()
+
+    def _check_file(self, serializer):
+        path = serializer.validated_data.get('file_path')
+        if path and path != getattr(serializer.instance, 'file_path', None):
+            if not _project_uploaded_file_allowed(self.request, path):
+                raise ValidationError({'file_path': '请选择当前会话上传的文档'})
+
+
+class ProjectCategoryViewSet(ProjectRoleViewSet):
     """项目分类视图集"""
     queryset = ProjectCategory.objects.all()
     serializer_class = ProjectCategorySerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'project_category'
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'description']
     ordering_fields = ['sort_order', 'create_time']
 
-    @method_decorator(cache_page(3600))
-    @method_decorator(vary_on_headers('Authorization'))
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-
-class ProjectStageViewSet(viewsets.ModelViewSet):
+class ProjectStageViewSet(ProjectRoleViewSet):
     """项目阶段视图集"""
     queryset = ProjectStage.objects.all()
     serializer_class = ProjectStageSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'project_stage'
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'description']
     ordering_fields = ['sort_order', 'create_time']
 
-    @method_decorator(cache_page(3600))
-    @method_decorator(vary_on_headers('Authorization'))
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-
-class WorkTypeViewSet(viewsets.ModelViewSet):
+class WorkTypeViewSet(ProjectRoleViewSet):
     """工作类型视图集"""
     queryset = WorkType.objects.all()
     serializer_class = WorkTypeSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    role_resource = 'work_type'
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'description']
     ordering_fields = ['sort_order', 'create_time']
-
-    @method_decorator(cache_page(3600))
-    @method_decorator(vary_on_headers('Authorization'))
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
 
 class CommentPermission(permissions.BasePermission):
     """评论权限控制"""
 
     def has_object_permission(self, request, view, obj):
         # 超级用户可以管理所有评论
-        if request.user.is_superuser:
+        if request.method in permissions.SAFE_METHODS or request.user.is_superuser:
             return True
         # 评论作者可以修改和删除自己的评论
         return obj.user == request.user
@@ -284,7 +363,9 @@ class CommentViewSet(viewsets.ModelViewSet):
     """评论视图集"""
     queryset = Comment.objects.filter(delete_time__isnull=True)
     serializer_class = CommentSerializer
-    permission_classes = [permissions.IsAuthenticated, CommentPermission]
+    permission_classes = [RoleActionPermission, CommentPermission]
+    role_resource = 'project_comment'
+    role_actions = {'view': 'view_project_detail'}
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -295,7 +376,10 @@ class CommentViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         """优化查询，预取相关数据"""
-        queryset = super().get_queryset()
+        queryset = super().get_queryset().filter(
+            content_type=ContentType.objects.get_for_model(Project),
+            object_id__in=_get_accessible_projects(self.request.user).values('pk'),
+        )
         # 预取用户数据，避免N+1查询问题
         queryset = queryset.select_related('user', 'content_type', 'parent')
         return queryset
@@ -317,22 +401,21 @@ class CommentViewSet(viewsets.ModelViewSet):
                     {'error': 'Missing required parameters: content_type_id, object_id and content'}, status=400)
 
             # 获取ContentType对象
-            from django.contrib.contenttypes.models import ContentType
-            try:
-                content_type = ContentType.objects.get(id=int(content_type_id))
-            except ContentType.DoesNotExist:
-                return Response(
-                    {'error': 'Invalid content_type_id'}, status=400)
-            except ValueError as e:
-                return Response(
-                    {'error': f'Invalid content_type_id format: {str(e)}'}, status=400)
+            content_type = ContentType.objects.get_for_model(Project)
+            if str(content_type_id) != str(content_type.pk):
+                return Response({'error': 'Invalid content_type_id'}, status=400)
+            project_id = int(object_id)
+            if not _get_accessible_projects(request.user).filter(pk=project_id).exists():
+                return Response({'error': 'Project not found'}, status=404)
+            if parent_id and not self.get_queryset().filter(pk=parent_id, object_id=project_id).exists():
+                return Response({'error': 'Parent comment does not belong to this project'}, status=400)
 
             # 创建评论
             comment = Comment.objects.create(
                 user=request.user,
                 content=content,
                 content_type=content_type,
-                object_id=object_id,
+                object_id=project_id,
                 parent_id=parent_id
             )
 
@@ -492,24 +575,16 @@ class CommentViewSet(viewsets.ModelViewSet):
                 {'error': 'Missing required parameters: content_type and object_id'}, status=400)
 
         try:
-            from django.contrib.contenttypes.models import ContentType
-
-            # 支持两种参数格式：ID或模型名
-            if content_type_param.isdigit():
-                # 如果是数字，则按ID查询
-                content_type = ContentType.objects.get(
-                    id=int(content_type_param))
-            else:
-                # 如果是字符串，则按模型名查询
-                content_type = ContentType.objects.get(
-                    model=content_type_param.lower())
+            content_type = ContentType.objects.get_for_model(Project)
+            if content_type_param.lower() not in {'project', str(content_type.pk)}:
+                return Response({'error': 'Invalid content_type'}, status=400)
+            project_id = int(object_id)
+            if not _get_accessible_projects(request.user).filter(pk=project_id).exists():
+                return Response({'error': 'Project not found'}, status=404)
 
             # 获取根评论（没有父评论的评论）
-            comments = Comment.objects.filter(
-                content_type=content_type,
-                object_id=int(object_id),
-                parent__isnull=True,
-                delete_time__isnull=True
+            comments = self.get_queryset().filter(
+                object_id=project_id, parent__isnull=True,
             ).order_by('-create_time')
 
             serializer = self.get_serializer(comments, many=True)
@@ -541,7 +616,7 @@ class CommentViewSet(viewsets.ModelViewSet):
             if content_type.model != 'project':
                 return Response({'error': 'Mention candidates only support project comments'}, status=400)
 
-            project = Project.objects.get(id=int(object_id), delete_time__isnull=True)
+            project = _get_accessible_projects(request.user).get(id=int(object_id))
             users = get_project_comment_candidate_users(project)
             results = [
                 {
@@ -569,7 +644,7 @@ class CommentViewSet(viewsets.ModelViewSet):
             return Response({'error': 'Missing required parameter: object_id'}, status=400)
 
         try:
-            project = Project.objects.get(id=int(object_id), delete_time__isnull=True)
+            project = _get_accessible_projects(request.user).get(id=int(object_id))
             unread_relations = MessageUserRelation.objects.filter(
                 user=request.user,
                 is_read=False,

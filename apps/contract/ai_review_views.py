@@ -5,8 +5,9 @@ import logging
 import threading
 
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
+from .ai_views import reviewable_contracts
 
 from .models import Contract, ContractAIReview, ContractDiffRecord, ContractLegalConsultRecord
 from .contract_review_service import (
@@ -552,8 +553,8 @@ def ai_contract_review_api(request, contract_id):
     if request.method != "POST":
         return JsonResponse({"code": 405, "msg": "仅支持POST"}, status=405)
 
+    contract = get_object_or_404(reviewable_contracts(request.user), id=contract_id)
     try:
-        contract = get_object_or_404(Contract, id=contract_id, delete_time=0)
 
         # 获取合同文本：优先使用上传文件解析，其次使用content字段
         body = json.loads(request.body.decode("utf-8")) if request.body else {}
@@ -616,8 +617,8 @@ def ai_contract_review_preview_api(request, contract_id):
     if request.method != "POST":
         return JsonResponse({"code": 405, "msg": "仅支持POST"}, status=405)
 
+    contract = get_object_or_404(reviewable_contracts(request.user), id=contract_id)
     try:
-        contract = get_object_or_404(Contract, id=contract_id, delete_time=0)
         body = json.loads(request.body.decode("utf-8")) if request.body else {}
         contract_text = body.get("contract_text", "")
         contract_name = body.get("contract_name", contract.name or "")
@@ -672,7 +673,8 @@ def ai_contract_review_preview_api(request, contract_id):
 @login_required
 def ai_contract_review_history_api(request, contract_id):
     """获取合同审查历史"""
-    reviews = ContractAIReview.objects.filter(contract_id=contract_id).order_by("-reviewed_at", "-id")
+    contract = get_object_or_404(reviewable_contracts(request.user), id=contract_id)
+    reviews = ContractAIReview.objects.filter(contract=contract).order_by("-reviewed_at", "-id")
     return JsonResponse({
         "code": 0,
         "data": [_serialize_review_summary(review) for review in reviews],
@@ -682,7 +684,7 @@ def ai_contract_review_history_api(request, contract_id):
 @login_required
 def ai_contract_review_detail_api(request, review_id):
     """获取单次审查详情"""
-    review = get_object_or_404(ContractAIReview, id=review_id)
+    review = get_object_or_404(ContractAIReview, id=review_id, contract__in=reviewable_contracts(request.user))
     return JsonResponse({
         "code": 0,
         "data": _serialize_review_detail(review)
@@ -692,7 +694,7 @@ def ai_contract_review_detail_api(request, review_id):
 @login_required
 def ai_contract_review_status_api(request, review_id):
     """获取完整审查任务状态"""
-    review = get_object_or_404(ContractAIReview, id=review_id)
+    review = get_object_or_404(ContractAIReview, id=review_id, contract__in=reviewable_contracts(request.user))
     raw_payload = _safe_json_loads(review.raw_response, default={})
     status = raw_payload.get("task_status", "completed") if isinstance(raw_payload, dict) else "completed"
     return JsonResponse({
@@ -722,6 +724,10 @@ def ai_contract_file_parse_api(request):
         uploaded = request.FILES.get("file")
         contract_id = request.POST.get("contract_id", "")
         contract = None
+        if contract_id:
+            if not request.user.has_perm('user.change_contract'):
+                return JsonResponse({'code': 403, 'msg': '您没有权限修改合同'}, status=403)
+            contract = get_object_or_404(reviewable_contracts(request.user), id=int(contract_id))
 
         if not uploaded:
             return JsonResponse({"code": 400, "msg": "请选择要上传的合同文件"})
@@ -731,14 +737,10 @@ def ai_contract_file_parse_api(request):
         form_data = _match_customer_for_contract_form(extract_contract_form_data(text))
 
         # 如果提供了contract_id，更新合同扫描件和内容
-        if contract_id:
-            try:
-                contract = Contract.objects.get(id=int(contract_id), delete_time=0)
-                contract.scan_file = uploaded
-                contract.content = text
-                contract.save(update_fields=["scan_file", "content", "update_time"])
-            except Contract.DoesNotExist:
-                contract = None
+        if contract is not None:
+            contract.scan_file = uploaded
+            contract.content = text
+            contract.save(update_fields=["scan_file", "content", "update_time"])
 
         focus_review_fields = _build_focus_review_fields(contract, text)
 
@@ -758,6 +760,8 @@ def ai_contract_file_parse_api(request):
                 "focus_review_summary": _summarize_focus_review_fields(focus_review_fields),
             }
         })
+    except Http404:
+        return JsonResponse({'code': 404, 'msg': '合同不存在'}, status=404)
     except ValueError as e:
         return JsonResponse({"code": 400, "msg": str(e)})
     except Exception as e:
@@ -773,8 +777,8 @@ def ai_contract_diff_api(request, contract_id):
     if request.method != "POST":
         return JsonResponse({"code": 405, "msg": "仅支持POST"}, status=405)
 
+    contract = get_object_or_404(reviewable_contracts(request.user), id=contract_id)
     try:
-        contract = get_object_or_404(Contract, id=contract_id, delete_time=0)
 
         # 获取原始文本
         original_text = contract.content or contract.remark or ""
@@ -853,7 +857,7 @@ def ai_legal_consultation_api(request):
         contract = None
         if contract_id:
             try:
-                contract = Contract.objects.get(id=int(contract_id), delete_time=0)
+                contract = reviewable_contracts(request.user).get(id=int(contract_id))
             except (Contract.DoesNotExist, TypeError, ValueError):
                 contract = None
 
@@ -890,7 +894,7 @@ def ai_legal_knowledge_api(request):
         contract = None
         if contract_id:
             try:
-                contract = Contract.objects.get(id=int(contract_id), delete_time=0)
+                contract = reviewable_contracts(request.user).get(id=int(contract_id))
             except (Contract.DoesNotExist, TypeError, ValueError):
                 contract = None
 
@@ -955,7 +959,7 @@ def ai_contract_quick_review_api(request):
         review = None
         if contract_id:
             try:
-                contract = Contract.objects.get(id=int(contract_id), delete_time=0)
+                contract = reviewable_contracts(request.user).get(id=int(contract_id))
                 focus_review_fields = _build_focus_review_fields(contract, contract_text)
                 result["focus_review_fields"] = focus_review_fields
                 result["focus_review_summary"] = _summarize_focus_review_fields(focus_review_fields)
@@ -1004,7 +1008,7 @@ from django.shortcuts import render
 @login_required
 def ai_review_page(request, contract_id):
     """AI合同审查页面"""
-    contract = get_object_or_404(Contract, id=contract_id, delete_time=0)
+    contract = get_object_or_404(reviewable_contracts(request.user), id=contract_id)
     latest_review = ContractAIReview.objects.filter(
         contract=contract, is_latest=True
     ).first()
@@ -1045,7 +1049,7 @@ def ai_review_list_page(request):
 @login_required
 def ai_review_history_page(request, contract_id):
     """AI合同审查记录页 - 右侧弹出查看历史"""
-    contract = get_object_or_404(Contract, id=contract_id, delete_time=0)
+    contract = get_object_or_404(reviewable_contracts(request.user), id=contract_id)
     latest_review = ContractAIReview.objects.filter(contract=contract, is_latest=True).first()
     context = {
         "contract": contract,

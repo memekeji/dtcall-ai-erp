@@ -1052,6 +1052,12 @@ class ConversationExtendedAPITests(TestCase):
         )
 
     def test_non_manager_cannot_add_members(self):
+        from django.contrib.auth.models import Permission
+
+        self.member.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=('view_conversation_center', 'manage_group_conversation'),
+        ))
         self.client.force_login(self.member)
 
         response = self.client.post(

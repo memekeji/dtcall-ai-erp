@@ -1,11 +1,21 @@
 import logging
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
+from django.db.models import Q
+from apps.user.department_scope import visible_department_ids
 from .models import Contract
 from apps.ai.services.business_result import build_business_ai_result
 from apps.ai.utils.analysis_tools import default_contract_analysis_tool
 
 logger = logging.getLogger(__name__)
+
+
+def reviewable_contracts(user):
+    contracts = Contract.objects.filter(delete_time=0)
+    departments = visible_department_ids(user)
+    if departments is None:
+        return contracts
+    return contracts.filter(Q(admin_id=user.pk) | Q(did__in=departments))
 
 @login_required
 def ai_contract_risk_analysis(request, contract_id):
@@ -13,7 +23,7 @@ def ai_contract_risk_analysis(request, contract_id):
     智能合同风险分析API
     """
     try:
-        contract = Contract.objects.get(id=contract_id, delete_time=0)
+        contract = reviewable_contracts(request.user).get(id=contract_id)
         
         contract_data = {
             'name': contract.name,
@@ -43,7 +53,7 @@ def ai_contract_term_extraction(request, contract_id):
     智能合同条款提取API
     """
     try:
-        contract = Contract.objects.get(id=contract_id, delete_time=0)
+        contract = reviewable_contracts(request.user).get(id=contract_id)
         
         content = contract.content or contract.remark
         result = default_contract_analysis_tool.extract_key_terms(content)

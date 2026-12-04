@@ -1,3 +1,5 @@
+from functools import partial
+
 from django.urls import path, include
 from django.views.generic import RedirectView
 from . import views, ai_views
@@ -48,7 +50,7 @@ urlpatterns = [
 
     # 项目阶段管理路由
     path('stage/', views.project_stage_list, name='project_stage_list'),
-    path('stage/add/', views.project_stage_form, name='project_stage_add'),
+    path('stage/add/', partial(views.project_stage_form), name='project_stage_add'),
     path(
         'stage/edit/<int:pk>/',
         views.project_stage_form,
@@ -56,7 +58,7 @@ urlpatterns = [
 
     # 工作类型管理路由
     path('worktype/', views.work_type_list, name='work_type_list'),
-    path('worktype/add/', views.work_type_form, name='work_type_add'),
+    path('worktype/add/', partial(views.work_type_form), name='work_type_add'),
     path(
         'worktype/edit/<int:pk>/',
         views.work_type_form,
@@ -159,3 +161,28 @@ urlpatterns = [
         ai_views.ai_project_risk_prediction,
         name='ai_risk_prediction_api'),
 ]
+
+_permissions = {
+    'view_project': 'project_list project_list_page project_datalist',
+    'view_project_detail': 'project_detail',
+    'add_project': 'project_add', 'change_project': 'project_edit', 'delete_project': 'project_delete',
+    'view_project_category': 'project_category_list project_category_datalist',
+    'add_project_category': 'project_category_add', 'change_project_category': 'project_category_edit',
+    'delete_project_category': 'project_category_delete',
+    'view_project_stage': 'project_stage_list', 'add_project_stage': 'project_stage_add',
+    'change_project_stage': 'project_stage_edit',
+    'view_work_type': 'work_type_list', 'add_work_type': 'work_type_add', 'change_work_type': 'work_type_edit',
+    'view_project_document': 'project_document project_document_datalist project_document_detail '
+                             'project_document_onlyoffice project_document_onlyoffice_config',
+    'add_project_document': 'project_document_add project_document_upload project_document_temp_onlyoffice '
+                            'project_document_temp_onlyoffice_config',
+    'change_project_document': 'project_document_edit', 'delete_project_document': 'project_document_delete',
+    'view_risk_prediction': 'ai_risk_prediction_page_default ai_risk_prediction_page ai_risk_prediction_detail '
+                            'ai_progress_analysis_api ai_risk_prediction_api',
+}
+_codes = {name: f'user.{code}' for code, names in _permissions.items() for name in names.split()}
+for _route in urlpatterns:
+    _code = _codes.get(getattr(_route, 'name', None) or '')
+    if _code:
+        # Declare class-based grants on the class so historical aliases use the same rule.
+        getattr(_route.callback, 'view_class', _route.callback).permission_required = _code

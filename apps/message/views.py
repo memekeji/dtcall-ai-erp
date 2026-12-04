@@ -9,6 +9,7 @@ from rest_framework import viewsets, status, views
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import PermissionDenied
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.contrib.auth.decorators import login_required
@@ -106,7 +107,7 @@ class MessageCategoryViewSet(viewsets.ReadOnlyModelViewSet):
         })
 
 
-class MessageViewSet(viewsets.ModelViewSet):
+class MessageViewSet(viewsets.ReadOnlyModelViewSet):
     """消息视图集"""
     queryset = Message.objects.filter(is_active=True)
     permission_classes = [IsAuthenticated]
@@ -175,6 +176,8 @@ class MessageViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def read(self, request, pk=None):
         """标记消息为已读"""
+        if not request.user.has_perm('message.mark_message_read'):
+            raise PermissionDenied('您没有权限标记已读')
         message = self.get_object()
         MessageService.mark_as_read(message.id, request.user)
         return Response({'status': 'success'})
@@ -182,6 +185,8 @@ class MessageViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def unread(self, request, pk=None):
         """标记消息为未读"""
+        if not request.user.has_perm('message.mark_message_read'):
+            raise PermissionDenied('您没有权限标记未读')
         message = self.get_object()
         MessageService.mark_as_unread(message.id, request.user)
         return Response({'status': 'success'})
@@ -223,7 +228,6 @@ class MessageViewSet(viewsets.ModelViewSet):
     def batch_operation(self, request):
         """批量操作"""
         if not request.user.has_perm('message.batch_message_operation'):
-            from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("您没有权限执行批量操作")
         serializer = MessageBatchOperationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -231,10 +235,12 @@ class MessageViewSet(viewsets.ModelViewSet):
         message_ids = serializer.validated_data['message_ids']
         operation = serializer.validated_data['operation']
 
-        if operation == 'delete' and not request.user.has_perm(
-                'message.delete_message'):
-            from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied("您没有权限删除消息")
+        operation_permission = {
+            'delete': 'delete_message', 'read': 'mark_message_read', 'unread': 'mark_message_read',
+            'star': 'star_message', 'unstar': 'star_message',
+        }[operation]
+        if not request.user.has_perm(f'message.{operation_permission}'):
+            raise PermissionDenied('您没有权限执行此消息操作')
 
         relations = MessageUserRelation.objects.filter(
             message_id__in=message_ids,
@@ -242,9 +248,6 @@ class MessageViewSet(viewsets.ModelViewSet):
         )
 
         if operation == 'read':
-            if not request.user.has_perm('message.mark_message_read'):
-                from rest_framework.exceptions import PermissionDenied
-                raise PermissionDenied("您没有权限标记已读")
             updated_count = relations.filter(is_read=False).update(
                 is_read=True,
                 read_time=timezone.now()
@@ -348,6 +351,11 @@ class NotificationPreferenceViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = NotificationPreferenceSerializer
     http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        if request.method not in {'GET', 'HEAD', 'OPTIONS'} and not request.user.has_perm('user.change_message_preference'):
+            raise PermissionDenied('您没有权限修改通知偏好')
 
     def get_queryset(self):
         return NotificationPreference.objects.filter(user=self.request.user)

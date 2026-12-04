@@ -1073,6 +1073,9 @@ PERMISSION_NODES = {
                     {'codename': 'change_project', 'name': '编辑项目'},
                     {'codename': 'delete_project', 'name': '删除项目'},
                     {'codename': 'add_project_task', 'name': '新增项目任务'},
+                    {'codename': 'add_project_comment', 'name': '新增项目评论'},
+                    {'codename': 'change_project_comment', 'name': '编辑项目评论'},
+                    {'codename': 'delete_project_comment', 'name': '删除项目评论'},
                     {'codename': 'add_project_document', 'name': '新增项目文档'},
                 ]
             },

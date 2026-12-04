@@ -12,6 +12,7 @@ except ImportError:  # pragma: no cover - optional test dependency
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.conf import settings
+from django.contrib.auth.models import Permission
 from django.test import RequestFactory
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -999,6 +1000,9 @@ class ContractScanUploadTests(TestCase):
     @unittest.skipUnless(fitz is not None, "PyMuPDF 未安装，跳过 PDF OCR 解析测试")
     @patch('apps.contract.contract_review_service._ocr_pdf_page_with_ai', create=True)
     def test_ai_contract_file_parse_api_updates_contract_without_status_field_error(self, mock_ocr_page):
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='change_contract',
+        ))
         contract = Contract.objects.create(
             code='HT-20260703-UPLOAD-001',
             name='上传联调合同',

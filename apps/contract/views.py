@@ -38,6 +38,8 @@ from apps.common.utils import (
 from apps.common.constants import ApiResponseCode, CommonConstant
 from apps.common.business_context import BusinessContextError, get_business_context
 from apps.user.models import Admin
+from apps.user.api_permissions import RoleActionPermission
+from .ai_views import reviewable_contracts
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +191,9 @@ class ContractBasicDataDeleteView(LoginRequiredMixin, View):
         model = _get_basic_data_model(model_name)
         if not model:
             return _json_error('无效的数据类型')
+        resource = {'product_category': 'product', 'service_category': 'service'}.get(model_name, model_name)
+        if not request.user.has_perm(f'user.delete_{resource}'):
+            return JsonResponse({'code': 403, 'msg': '您没有权限删除此基础数据'}, status=403)
         try:
             _soft_delete_object(model, id)
             return _json_success('删除成功')
@@ -805,7 +810,15 @@ class ContractCategorySerializer(serializers.ModelSerializer):
             'created_at']
 
 
-class ContractCategoryViewSet(viewsets.ModelViewSet):
+class ContractCatalogViewSet(viewsets.ModelViewSet):
+    permission_classes = [RoleActionPermission]
+
+    def perform_destroy(self, instance):
+        _soft_delete_object(type(instance), instance.pk)
+
+
+class ContractCategoryViewSet(ContractCatalogViewSet):
+    role_resource = 'contract_category'
     queryset = ContractCategory.objects.filter(is_active=True)
     serializer_class = ContractCategorySerializer
 
@@ -824,7 +837,8 @@ class ProductCategorySerializer(serializers.ModelSerializer):
             'created_at']
 
 
-class ProductCategoryViewSet(viewsets.ModelViewSet):
+class ProductCategoryViewSet(ContractCatalogViewSet):
+    role_resource = 'product'
     queryset = ProductCategory.objects.filter(is_active=True)
     serializer_class = ProductCategorySerializer
 
@@ -843,7 +857,8 @@ class ServiceCategorySerializer(serializers.ModelSerializer):
             'created_at']
 
 
-class ServiceCategoryViewSet(viewsets.ModelViewSet):
+class ServiceCategoryViewSet(ContractCatalogViewSet):
+    role_resource = 'service'
     queryset = ServiceCategory.objects.filter(is_active=True)
     serializer_class = ServiceCategorySerializer
 
@@ -868,7 +883,8 @@ class ProductSerializer(serializers.ModelSerializer):
             'delete_time']
 
 
-class ProductViewSet(viewsets.ModelViewSet):
+class ProductViewSet(ContractCatalogViewSet):
+    role_resource = 'product'
     queryset = Product.objects.filter(delete_time__isnull=True)
     serializer_class = ProductSerializer
 
@@ -894,7 +910,8 @@ class ServiceSerializer(serializers.ModelSerializer):
             'created_at']
 
 
-class ServiceViewSet(viewsets.ModelViewSet):
+class ServiceViewSet(ContractCatalogViewSet):
+    role_resource = 'service'
     queryset = Service.objects.filter(is_active=True)
     serializer_class = ServiceSerializer
 
@@ -948,7 +965,8 @@ class SupplierLicenseView(LoginRequiredMixin, View):
         return FileResponse(supplier.license_file, as_attachment=True)
 
 
-class SupplierViewSet(viewsets.ModelViewSet):
+class SupplierViewSet(ContractCatalogViewSet):
+    role_resource = 'supplier'
     queryset = Supplier.objects.filter(is_active=True)
     serializer_class = SupplierSerializer
 
@@ -968,7 +986,8 @@ class PurchaseCategorySerializer(serializers.ModelSerializer):
             'created_at']
 
 
-class PurchaseCategoryViewSet(viewsets.ModelViewSet):
+class PurchaseCategoryViewSet(ContractCatalogViewSet):
+    role_resource = 'purchase_category'
     queryset = PurchaseCategory.objects.filter(is_active=True)
     serializer_class = PurchaseCategorySerializer
 
@@ -991,7 +1010,8 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
             'created_at']
 
 
-class PurchaseItemViewSet(viewsets.ModelViewSet):
+class PurchaseItemViewSet(ContractCatalogViewSet):
+    role_resource = 'purchase_item'
     queryset = PurchaseItem.objects.filter(is_active=True)
     serializer_class = PurchaseItemSerializer
 
@@ -1648,7 +1668,7 @@ class ContractDetailView(LoginRequiredMixin, View):
 
     def get(self, request, id):
         contract = get_object_or_404(
-            Contract,
+            reviewable_contracts(request.user),
             id=id,
             delete_time=CommonConstant.DELETE_TIME_ZERO
         )
@@ -1660,12 +1680,8 @@ class ContractScanUploadView(LoginRequiredMixin, View):
     redirect_field_name = 'next'
 
     def post(self, request, id):
+        contract = get_object_or_404(reviewable_contracts(request.user), id=id)
         try:
-            contract = get_object_or_404(
-                Contract,
-                id=id,
-                delete_time=CommonConstant.DELETE_TIME_ZERO
-            )
             scan_file = _get_contract_scan_file(request)
             if not scan_file:
                 return JsonResponse({
@@ -1702,22 +1718,18 @@ class ContractUpdateView(LoginRequiredMixin, View):
 
     def get(self, request, id):
         contract = get_object_or_404(
-            Contract,
+            reviewable_contracts(request.user),
             id=id,
             delete_time=CommonConstant.DELETE_TIME_ZERO
         )
         return render(request, 'contract/sales/add.html', _get_contract_form_context(contract))
 
     def post(self, request, id):
+        contract = get_object_or_404(reviewable_contracts(request.user), id=id)
         try:
             data = _parse_json_request(request)
             if not data:
                 data = request.POST.dict()
-            contract = get_object_or_404(
-                Contract,
-                id=id,
-                delete_time=CommonConstant.DELETE_TIME_ZERO
-            )
             params = _apply_contract_customer_context(
                 data,
                 request.user,
@@ -1775,10 +1787,10 @@ class ContractDeleteView(LoginRequiredMixin, View):
                 })
 
             current_time = int(time.time())
-            updated_count = Contract.objects.filter(
-                id__in=ids,
-                delete_time=CommonConstant.DELETE_TIME_ZERO
-            ).update(delete_time=current_time)
+            visible = reviewable_contracts(request.user).filter(id__in=ids)
+            if visible.count() != len(set(ids)):
+                return JsonResponse({'code': 404, 'msg': '合同不存在或不在可操作范围内'}, status=404)
+            updated_count = visible.update(delete_time=current_time)
 
             if updated_count == 0:
                 return JsonResponse({

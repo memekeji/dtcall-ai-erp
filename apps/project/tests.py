@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.auth.models import Permission
 from django.core.exceptions import FieldDoesNotExist
 from django.core.management import call_command
 from django.core import signing
@@ -662,6 +663,10 @@ class ProjectCommentMentionTests(TestCase):
         )
         self.task.participants.add(self.participant)
         self.project_content_type = ContentType.objects.get_for_model(Project)
+        self.author.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='user', content_type__model='permission',
+            codename__in=['view_project_detail', 'add_project_comment'],
+        ))
 
     def test_project_comment_candidates_include_manager_members_assignees_and_participants(self):
         response = self.client.get(
@@ -1064,6 +1069,9 @@ class ProjectDocumentOnlyOfficeTests(TestCase):
         )
 
     def test_saved_project_document_onlyoffice_config_is_editable(self):
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='change_project_document',
+        ))
         response = self.client.get(
             reverse('project:project_document_onlyoffice_config', args=[self.document.id])
         )
@@ -1072,6 +1080,26 @@ class ProjectDocumentOnlyOfficeTests(TestCase):
         payload = response.json()
         self.assertEqual(payload['editorConfig']['mode'], 'edit')
         self.assertTrue(payload['document']['permissions']['edit'])
+
+    def test_document_preview_without_edit_grant_has_no_callback(self):
+        response = self.client.get(reverse('project:project_document_onlyoffice_config', args=[self.document.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['editorConfig']['mode'], 'view')
+        self.assertNotIn('callbackUrl', response.json()['editorConfig'])
+
+    @patch('apps.disk.services.onlyoffice.fetch_saved_document')
+    def test_document_callback_cannot_write_after_edit_grant_revoked(self, fetch):
+        permission = Permission.objects.get(content_type__app_label='user', content_type__model='permission',
+                                            codename='change_project_document')
+        self.user.user_permissions.add(permission)
+        response = self.client.get(reverse('project:project_document_onlyoffice_config', args=[self.document.pk]))
+        callback = response.json()['editorConfig']['callbackUrl']
+        self.user.user_permissions.remove(permission)
+        self.client.logout()
+        response = self.client.post(callback, data={'status': 2, 'url': 'http://document-server/cache/result.docx'},
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 403)
+        fetch.assert_not_called()
 
     def test_temp_uploaded_project_document_onlyoffice_config_is_read_only(self):
         session = self.client.session
@@ -1090,8 +1118,11 @@ class ProjectDocumentOnlyOfficeTests(TestCase):
 
     @patch('apps.disk.services.onlyoffice.requests.get')
     def test_saved_project_document_onlyoffice_callback_persists_file(self, mock_get):
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', content_type__model='permission', codename='change_project_document',
+        ))
         token = signing.dumps(
-            {'doc_id': self.document.id, 'action': 'callback', 'can_edit': True},
+            {'doc_id': self.document.id, 'action': 'callback', 'actor_id': self.user.pk},
             salt='project.onlyoffice.callback',
         )
         mock_response = Mock()

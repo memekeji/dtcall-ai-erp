@@ -1425,10 +1425,15 @@ class ProjectDocumentOnlyOfficeConfigView(LoginRequiredMixin, View):
             {'doc_id': document.id, 'action': 'document'},
             salt=PROJECT_ONLYOFFICE_DOCUMENT_SALT,
         )
-        callback_token = signing.dumps(
-            {'doc_id': document.id, 'action': 'callback', 'can_edit': True},
-            salt=PROJECT_ONLYOFFICE_CALLBACK_SALT,
-        )
+        can_edit = request.user.has_perm('user.change_project_document')
+        callback_url = None
+        if can_edit:
+            callback_token = signing.dumps(
+                {'doc_id': document.id, 'action': 'callback', 'actor_id': request.user.pk},
+                salt=PROJECT_ONLYOFFICE_CALLBACK_SALT,
+            )
+            callback_url = request.build_absolute_uri(reverse(
+                'project:project_document_onlyoffice_callback', args=[document.id])) + f'?token={callback_token}'
         payload = onlyoffice_service.build_editor_config_from_urls(
             title=document.title or os.path.basename(document.file_path),
             file_ext=file_ext,
@@ -1440,12 +1445,10 @@ class ProjectDocumentOnlyOfficeConfigView(LoginRequiredMixin, View):
                 document.file_path,
             ),
             user=request.user,
-            can_edit=True,
+            can_edit=can_edit,
             allow_download=True,
             allow_copy=True,
-            callback_url=request.build_absolute_uri(
-                reverse('project:project_document_onlyoffice_callback', args=[document.id]))
-            + f'?token={callback_token}',
+            callback_url=callback_url,
         )
         return JsonResponse(payload, json_dumps_params={'ensure_ascii': False})
 
@@ -1567,7 +1570,7 @@ class ProjectDocumentOnlyOfficeCallbackView(View):
         if (
             payload.get('action') != 'callback' or
             int(payload.get('doc_id', 0)) != doc_id or
-            not payload.get('can_edit')
+            not payload.get('actor_id')
         ):
             return JsonResponse({'error': 1}, status=403)
 
@@ -1587,6 +1590,10 @@ class ProjectDocumentOnlyOfficeCallbackView(View):
 
         document = get_object_or_404(
             ProjectDocument, id=doc_id, delete_time__isnull=True)
+        actor = User.objects.filter(pk=payload['actor_id'], status=1).first()
+        if (not actor or not actor.has_perm('user.change_project_document')
+                or not _project_user_can_access_document(actor, document)):
+            return JsonResponse({'error': 1}, status=403)
         _, absolute_path = _resolve_project_file_path(document.file_path)
 
         try:

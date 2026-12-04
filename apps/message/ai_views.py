@@ -20,6 +20,7 @@ def _normalize_message_ai_result(raw_result, message, request=None, raw_input=No
 
 class MessageAIAssistantView(LoginRequiredMixin, View):
     """消息AI智能助手"""
+    permission_required = 'user.view_message'
     
     def post(self, request, message_id):
         try:

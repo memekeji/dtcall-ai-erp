@@ -42,6 +42,14 @@ def get_module_from_request(request):
         app = 'project'
     elif app == 'spider':
         app = 'customer'
+    elif parts[:2] == ['api', 'project']:
+        app = 'project'
+    elif app == 'api' and len(parts) > 1:
+        resource = parts[1].split('.', 1)[0]
+        if resource == 'contract':
+            app = 'contract'
+        elif resource in {'product', 'products', 'service', 'services', 'suppliers', 'purchase'}:
+            app = 'basedata'
 
     # 查找对应的模块
     try:

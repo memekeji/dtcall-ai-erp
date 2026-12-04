@@ -70,6 +70,32 @@ from .views import (
 
 app_name = 'contract'
 
+for _view in (
+    ai_review_list_page, ai_contract_review_api, ai_contract_review_preview_api,
+    ai_contract_review_history_api, ai_contract_review_detail_api, ai_contract_review_status_api,
+    ai_contract_file_parse_api, ai_contract_diff_api, ai_legal_consultation_api,
+    ai_legal_knowledge_api, ai_legal_consultation_history_api, ai_contract_quick_review_api,
+    ai_review_page, ai_review_history_page, ai_contract_risk_analysis, ai_contract_term_extraction,
+):
+    _view.permission_required = 'user.view_contract_ai_review'
+
+for _view, _code in (
+    (ContractAddView, 'add_contract'), (ContractDetailView, 'view_contract_detail'),
+    (ContractScanUploadView, 'change_contract'), (ContractUpdateView, 'change_contract'),
+    (ContractDeleteView, 'delete_contract'), (PurchaseDetailView, 'view_contract_detail'),
+    (PurchaseUpdateView, 'change_contract'), (PurchaseDeleteView, 'delete_contract'),
+    (ProductAddView, 'add_product'), (ProductDetailView, 'change_product'),
+    (ServicesAddView, 'add_service'), (ServicesDetailView, 'change_service'),
+    (ServiceListAddView, 'add_service'), (ServiceListEditView, 'change_service'),
+    (ProductCategoryAddView, 'add_product'), (ProductCategoryEditView, 'change_product'),
+    (ServiceCategoryAddView, 'add_service'), (ServiceCategoryEditView, 'change_service'),
+    (ContractCategoryAddView, 'add_contract_category'), (ContractCategoryEditView, 'change_contract_category'),
+    (SupplierAddView, 'add_supplier'), (SupplierEditView, 'change_supplier'),
+    (PurchaseCategoryAddView, 'add_purchase_category'), (PurchaseCategoryEditView, 'change_purchase_category'),
+    (PurchaseItemAddView, 'add_purchase_item'), (PurchaseItemEditView, 'change_purchase_item'),
+):
+    _view.permission_required = f'user.{_code}'
+
 urlpatterns = [
     path('supplier/framework-contracts/', SupplierFrameworkContractListView.as_view(), name='supplier_framework_contracts'),
     path('supplier/framework-contracts/add/', SupplierFrameworkContractCreateView.as_view(), name='supplier_framework_contract_add'),
