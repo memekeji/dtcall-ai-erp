@@ -73,28 +73,28 @@ OPERATIONS = {
             'time_range': {'type': 'string', 'enum': ['today', 'week', 'month']},
         }),
     'production.statistics.summary': read(
-        'production:statistics_production_summary', 'production.view_productionplan',
+        'production:statistics_production_summary', 'user.view_performance_analysis',
         '查询生产统计概览', {**DATE_RANGE, 'department_id': ID}),
     'production.statistics.trend': read(
-        'production:statistics_production_trend', 'production.view_productionplan',
+        'production:statistics_production_trend', 'user.view_performance_analysis',
         '查询生产趋势', {**DATE_RANGE, 'granularity': {'type': 'string', 'enum': ['day', 'week', 'month']}}),
     'production.statistics.quality': read(
-        'production:statistics_quality', 'production.view_quality_check',
+        'production:statistics_quality', 'user.view_performance_analysis',
         '查询生产质量统计', DATE_RANGE),
     'production.statistics.equipment': read(
-        'production:statistics_equipment_efficiency', 'user.view_equipment_monitor',
+        'production:statistics_equipment_efficiency', 'user.view_performance_analysis',
         '查询设备效率统计', DATE_RANGE),
     'production.statistics.labor': read(
-        'production:statistics_labor_efficiency', 'production.view_productiontask',
+        'production:statistics_labor_efficiency', 'user.view_performance_analysis',
         '查询生产人员效率统计', DATE_RANGE),
     'production.statistics.cost': read(
-        'production:statistics_cost', 'production.view_productionplan',
+        'production:statistics_cost', 'user.view_performance_analysis',
         '查询生产成本统计', DATE_RANGE),
     'production.statistics.delivery': read(
-        'production:statistics_on_time_delivery', 'production.view_productionplan',
+        'production:statistics_on_time_delivery', 'user.view_performance_analysis',
         '查询生产准时交付统计', DATE_RANGE),
     'production.statistics.report': read(
-        'production:statistics_comprehensive_report', 'production.view_productionplan',
+        'production:statistics_comprehensive_report', 'user.view_performance_analysis',
         '查询生产综合报表', DATE_RANGE),
 }
 

@@ -2409,7 +2409,8 @@ class QueryService:
                 logger.info(f"用户 {user.username} 访问 {intent} 登录态检查结果: {has_access}")
                 return has_access
             # 2. 使用Django内置权限系统检查
-            has_perm = user.has_perm(permission)
+            from apps.ai.services.permission_guard import user_has_permission
+            has_perm = user_has_permission(user, permission)
             logger.info(f"用户 {user.username} 访问 {intent} 权限检查结果: {has_perm}")
             return has_perm
 

@@ -104,19 +104,81 @@ class NativeContractTests(SimpleTestCase):
                     checked += 1
         self.assertGreater(checked, 100)
 
+    @patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True)
+    def test_native_capabilities_use_the_logged_in_role_permission(self, _module_enabled):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            is_active=True,
+            is_superuser=False,
+            status=1,
+            username='hr-viewer',
+            has_perm=lambda permission: permission == 'user.manage_hrbp_positions',
+        )
+
+        capabilities = self.registry.public_capabilities(user)
+        names = {item['resource'] for item in capabilities}
+        self.assertIn('native:hrbp.position_create', names)
+        self.assertNotIn('native:hrbp.exam_create', names)
+
+    @patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True)
+    def test_production_statistics_tool_requires_the_same_analysis_role(self, _module_enabled):
+        allowed_user = SimpleNamespace(
+            is_authenticated=True, is_active=True, is_superuser=False, status=1,
+            username='analysis-viewer',
+            has_perm=lambda permission: permission == 'user.view_performance_analysis',
+        )
+        denied_user = SimpleNamespace(
+            is_authenticated=True, is_active=True, is_superuser=False, status=1,
+            username='production-plan-viewer',
+            has_perm=lambda permission: permission == 'production.view_productionplan',
+        )
+
+        allowed = {item['resource'] for item in self.registry.public_capabilities(allowed_user)}
+        denied = {item['resource'] for item in self.registry.public_capabilities(denied_user)}
+        self.assertIn('native:production.statistics.summary', allowed)
+        self.assertNotIn('native:production.statistics.summary', denied)
+
+    def test_model_permissions_resolve_only_to_matching_role_nodes(self):
+        from apps.ai.services.permission_guard import user_has_permission
+
+        user = SimpleNamespace(
+            is_authenticated=True,
+            is_active=True,
+            is_superuser=False,
+            status=1,
+            has_perm=lambda permission: permission == 'user.view_inventory_category',
+        )
+        self.assertTrue(user_has_permission(user, 'inventory.view_inventorycategory'))
+        self.assertFalse(user_has_permission(user, 'inventory.delete_inventorycategory'))
+
+    @patch('apps.ai.services.mcp_runtime.module_enabled', return_value=True)
+    def test_inventory_tool_uses_the_inventory_role_codename(self, _module_enabled):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            is_active=True,
+            is_superuser=False,
+            status=1,
+            username='inventory-category-viewer',
+            has_perm=lambda permission: permission == 'user.view_inventory_category',
+        )
+
+        capabilities = {item['resource'] for item in self.registry.public_capabilities(user)}
+        self.assertIn('native:inventory.category.list', capabilities)
+        self.assertNotIn('native:inventory.category.create', capabilities)
+
     def test_task_and_approval_gap_routes_are_explicitly_catalogued(self):
         from django.urls import resolve, reverse
 
         expected = {
-            'task.list': ('task:task_datalist', 'project.view_task', False),
-            'task.create': ('task:task_add', 'project.add_task', True),
-            'task.update': ('task:task_edit', 'project.change_task', True),
-            'task.workhour.list': ('task:workhour_datalist', 'project.view_workhour', False),
-            'task.workhour.stats': ('task:workhour_stats', 'project.view_workhour', False),
+            'task.list': ('task:task_datalist', 'user.view_task', False),
+            'task.create': ('task:task_add', 'user.add_task', True),
+            'task.update': ('task:task_edit', 'user.change_task', True),
+            'task.workhour.list': ('task:workhour_datalist', 'user.view_workhour', False),
+            'task.workhour.stats': ('task:workhour_stats', 'user.view_workhour', False),
             'approval.my_list': ('approval:my_approval_list', 'approval.view_approval', False),
-            'approval.pending_list': ('approval:get_pending_approvals', 'approval.view_approval', False),
-            'approval.available_flows': ('approval:get_available_flows', 'approval.view_approvalflow', False),
-            'approval.action': ('approval:approval_action', 'approval.change_approvalrecord', True),
+            'approval.pending_list': ('approval:get_pending_approvals', 'user.view_approval_request', False),
+            'approval.available_flows': ('approval:get_available_flows', 'user.add_approval_request', False),
+            'approval.action': ('approval:approval_action', 'user.view_approval_request', True),
         }
         for name, (route, permission, write) in expected.items():
             with self.subTest(operation=name):
@@ -254,14 +316,14 @@ class NativeContractTests(SimpleTestCase):
             'production.progress': ('production:production_progress', 'production.view_productionplan'),
             'production.progress_detail': ('production:production_progress_plan', 'production.view_productionplan'),
             'production.alert.list': ('production:alert_api', 'user.view_equipment_monitor'),
-            'production.statistics.summary': ('production:statistics_production_summary', 'production.view_productionplan'),
-            'production.statistics.trend': ('production:statistics_production_trend', 'production.view_productionplan'),
-            'production.statistics.quality': ('production:statistics_quality', 'production.view_quality_check'),
-            'production.statistics.equipment': ('production:statistics_equipment_efficiency', 'user.view_equipment_monitor'),
-            'production.statistics.labor': ('production:statistics_labor_efficiency', 'production.view_productiontask'),
-            'production.statistics.cost': ('production:statistics_cost', 'production.view_productionplan'),
-            'production.statistics.delivery': ('production:statistics_on_time_delivery', 'production.view_productionplan'),
-            'production.statistics.report': ('production:statistics_comprehensive_report', 'production.view_productionplan'),
+            'production.statistics.summary': ('production:statistics_production_summary', 'user.view_performance_analysis'),
+            'production.statistics.trend': ('production:statistics_production_trend', 'user.view_performance_analysis'),
+            'production.statistics.quality': ('production:statistics_quality', 'user.view_performance_analysis'),
+            'production.statistics.equipment': ('production:statistics_equipment_efficiency', 'user.view_performance_analysis'),
+            'production.statistics.labor': ('production:statistics_labor_efficiency', 'user.view_performance_analysis'),
+            'production.statistics.cost': ('production:statistics_cost', 'user.view_performance_analysis'),
+            'production.statistics.delivery': ('production:statistics_on_time_delivery', 'user.view_performance_analysis'),
+            'production.statistics.report': ('production:statistics_comprehensive_report', 'user.view_performance_analysis'),
         }
         for name, (route, permission) in expected.items():
             with self.subTest(operation=name):

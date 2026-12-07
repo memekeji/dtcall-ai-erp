@@ -8,13 +8,14 @@ logged-in user's permission before the native view is called.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from django.apps import apps
 from django.core.serializers.json import DjangoJSONEncoder
 from django.http import JsonResponse
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory
-from django.urls import reverse, resolve
+from django.urls import NoReverseMatch, Resolver404, reverse, resolve
 from django.db import transaction
 
 
@@ -74,7 +75,7 @@ class NativeMCPRegistry:
         self.operations.update({name: {"name": name, "label": name, "unsupported": reason}
                                 for name, reason in finance_exclusions.items()})
         from apps.ai.services.native_workflows import OPERATIONS as workflow_operations
-        self.operations.update(workflow_operations)
+        self.operations.update({name: {**item} for name, item in workflow_operations.items()})
         from apps.ai.services.native_collaboration import OPERATIONS as collaboration_operations, UNSUPPORTED_OPERATIONS as collaboration_unsupported
         for name, item in collaboration_operations.items():
             self.operations[name] = {"name": name, **item}
@@ -102,6 +103,38 @@ class NativeMCPRegistry:
                                 if name.split('.', 1)[0] == 'message'})
         from apps.ai.services.native_marketing import OPERATIONS as marketing_operations
         self.operations.update({name: {"name": name, **item} for name, item in marketing_operations.items()})
+        self._bind_route_permissions()
+
+    def _bind_route_permissions(self):
+        """Use declared route permissions as the source of truth for native tools."""
+        from apps.system.context_processors import route_permission_requirement
+
+        audit_user = SimpleNamespace(
+            is_authenticated=True, is_superuser=False, status=1, pk=None,
+        )
+        for name, item in self.operations.items():
+            route = self._value(item, 'route')
+            if not route or self._value(item, 'unsupported'):
+                continue
+            try:
+                schema = self._input_schema(item)
+                path_schema = schema.get('properties', {}).get('path', {})
+                path_values = {}
+                for key, field in path_schema.get('properties', {}).items():
+                    field_type = field.get('type')
+                    if field_type == 'string' or isinstance(field_type, list) and 'string' in field_type:
+                        path_values[key] = '00000000-0000-0000-0000-000000000001' if field.get('format') == 'uuid' else 'mcp-audit'
+                    else:
+                        path_values[key] = field.get('const', 1)
+                _, match = self._request(audit_user, item, {'path': path_values})
+            except (KeyError, TypeError, ValueError, NoReverseMatch, Resolver404):
+                continue
+
+            declared = route_permission_requirement(match)
+            # Campaign creation checks its action permission in addition to the
+            # view permission; retain both checks in the native contract.
+            if isinstance(declared, str) and name != 'marketing.campaign_create':
+                item['permission'] = declared
 
     def get(self, name: str):
         try:
@@ -164,8 +197,9 @@ class NativeMCPRegistry:
                 model = apps.get_model(app_label, model_name)
                 scope = self._value(item, 'queryset')
                 queryset = scope(user) if scope else model._base_manager.all()
-                if app_label == 'spider' and not user.is_superuser:
-                    if not user.has_perm('spider.change_acquisitiontask'):
+                if app_label == 'spider':
+                    from apps.ai.services.permission_guard import user_has_permission
+                    if not user_has_permission(user, 'spider.change_acquisitiontask'):
                         queryset = queryset.filter(created_by=user)
                 target_instance = queryset.select_for_update().get(pk=target_id)
                 snapshot = model._base_manager.values().get(pk=target_instance.pk)
@@ -237,7 +271,8 @@ class NativeMCPRegistry:
                 target_id = (arguments.get('path') or {}).get(key) or (arguments.get('data') or {}).get(key)
                 model = apps.get_model(app_label, model_name)
                 queryset = item['queryset'](user) if item.get('queryset') else model._base_manager.all()
-                if app_label == 'spider' and not user.is_superuser and not user.has_perm('spider.change_acquisitiontask'):
+                from apps.ai.services.permission_guard import user_has_permission
+                if app_label == 'spider' and not user_has_permission(user, 'spider.change_acquisitiontask'):
                     queryset = queryset.filter(created_by=user)
                 instance = queryset.select_for_update().get(pk=target_id)
                 target_snapshot_before = model._base_manager.values().get(pk=instance.pk)
@@ -396,8 +431,9 @@ class NativeMCPRegistry:
 
     @staticmethod
     def _has_permission(user, permission):
-        return bool(getattr(user, "is_authenticated", False) and
-                    (getattr(user, "is_superuser", False) or user.has_perm(permission)))
+        from apps.ai.services.permission_guard import user_has_permission
+
+        return user_has_permission(user, permission)
 
     @classmethod
     def _check(cls, user, item):
@@ -422,7 +458,8 @@ class NativeMCPRegistry:
             # The explicit MCP permission is the route permission for native
             # calls; legacy menu path inference is only supplementary when the
             # view itself declares a stricter permission.
-            if not permission_middleware._check_permission(request, required_permission):
+            from apps.ai.services.permission_guard import user_has_permission
+            if not user_has_permission(request.user, required_permission):
                 raise PermissionError("原生接口权限校验未通过")
             declared = getattr(view_func, 'permission_required', None)
             if declared and not permission_middleware._has_permission(request, path):

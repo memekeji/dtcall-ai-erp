@@ -43,6 +43,16 @@ class MCPRuntimeTests(SimpleTestCase):
         self.assertFalse(any(item['resource'] in {'stockin', 'stockout', 'finance_bank_transaction'}
                              and item['intent_mode'] == 'write' for item in catalog))
 
+    def test_model_permission_aliases_follow_role_editor_permissions(self):
+        self.user.has_perm = lambda permission: permission == 'user.view_customer_order'
+
+        catalog = self.runtime.capabilities(self.user)
+
+        self.assertTrue(any(item['resource'] == 'order' and item['intent_mode'] == 'query'
+                            for item in catalog))
+        self.assertFalse(any(item['resource'] == 'customer' and item['intent_mode'] == 'query'
+                             for item in catalog))
+
     def test_schema_uses_real_handler_filters(self):
         keys = query_filter_keys('handle_order_list')
         self.assertIn('customer_id', keys)
