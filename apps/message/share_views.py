@@ -5,9 +5,10 @@
 from datetime import datetime
 from django.db.models import Q
 from rest_framework import views
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 import logging
+from rest_framework.exceptions import PermissionDenied
+from .permissions import MessagePermission
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,14 @@ class ShareableContentView(views.APIView):
     获取可分享的内容列表(带权限控制)
     支持项目、客户、合同、审批、任务、文件、生产、财务等模块
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    required_permission = 'view_conversation_center'
+    module_permissions = {
+        'project': 'user.view_project', 'customer': 'user.view_customer',
+        'contract': 'user.view_contract', 'approval': 'user.view_approval_request',
+        'task': 'user.view_task', 'file': 'user.view_disk', 'disk': 'user.view_disk',
+        'production': 'user.view_production_plan', 'finance': 'user.view_finance',
+    }
 
     def _format_created_at(self, value):
         """兼容 datetime 与整型时间戳的创建时间格式化。"""
@@ -90,6 +98,9 @@ class ShareableContentView(views.APIView):
             return Response({'error': '缺少module参数'}, status=400)
         
         user = request.user
+        permission = self.module_permissions[module]
+        if not user.is_superuser and not user.has_perm(permission):
+            raise PermissionDenied('您没有权限查看该模块内容')
         
         # 根据模块类型获取数据
         handlers = {

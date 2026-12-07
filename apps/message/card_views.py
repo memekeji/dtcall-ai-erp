@@ -8,10 +8,11 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import views
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.message.models import Conversation
+from .permissions import MessagePermission
 from .services import ConversationMessageService
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,37 @@ logger = logging.getLogger(__name__)
 
 class CardActionView(views.APIView):
     """卡片快捷操作视图"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    required_permission = ('view_message_center', 'view_conversation_center')
+    action_permissions = {
+        'claim': 'user.change_task',
+        'comment': 'user.add_project_comment',
+        'sign': 'user.approve_contract',
+        'update': 'user.change_production_plan',
+        'approve_finance': 'user.approve_reimbursement',
+        'follow': 'user.add_follow_record',
+        'contact': 'user.add_follow_record',
+        'complete': 'user.change_task',
+    }
+    module_view_permissions = {
+        'project': 'user.view_project',
+        'customer': 'user.view_customer',
+        'contract': 'user.view_contract',
+        'approval': 'user.view_approval_request',
+        'task': 'user.view_task',
+        'file': 'user.view_disk',
+        'disk': 'user.view_disk',
+        'production': 'user.view_production_plan',
+        'finance': 'user.view_finance',
+    }
+    action_modules = {
+        'approve': {'approval'}, 'claim': {'task'},
+        'download': {'file', 'disk', 'contract'},
+        'preview': {'file', 'disk'}, 'comment': {'task'},
+        'sign': {'contract'}, 'update': {'production'},
+        'approve_finance': {'finance'}, 'follow': {'customer'},
+        'contact': {'customer'}, 'complete': {'task'},
+    }
     
     def post(self, request):
         """执行卡片操作"""
@@ -33,6 +64,14 @@ class CardActionView(views.APIView):
             return Response({'error': '参数不完整'}, status=400)
         
         user = request.user
+        expected_modules = self.action_modules.get(action)
+        if expected_modules and module not in expected_modules:
+            return Response({'error': '操作与业务模块不匹配'}, status=400)
+        required_permission = self.action_permissions.get(action)
+        if action == 'view':
+            required_permission = self.module_view_permissions.get(module)
+        if required_permission and not user.is_superuser and not user.has_perm(required_permission):
+            raise PermissionDenied('您没有权限执行该业务操作')
         
         try:
             # 根据操作类型执行对应的逻辑

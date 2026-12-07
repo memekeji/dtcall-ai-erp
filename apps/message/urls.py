@@ -2,6 +2,9 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import views
 from . import ai_views
+from .collaboration_views import UserCollaborationView
+from .share_views import ShareableContentView
+from .card_views import CardActionView
 
 app_name = 'message'
 
@@ -58,13 +61,13 @@ urlpatterns = [
     path('ai/analyze/<int:message_id>/', ai_views.MessageAIAssistantView.as_view(), name='ai_analyze'),
     
     # 协作信息API (延迟导入避免循环依赖)
-    path('collaboration/', views.user_collaboration_view, name='user-collaboration'),
+    path('collaboration/', UserCollaborationView.as_view(), name='user-collaboration'),
     
     # 协同分享API
-    path('share/content/', views.shareable_content_view, name='shareable-content'),
+    path('share/content/', ShareableContentView.as_view(), name='shareable-content'),
     
     # 卡片操作API
-    path('card/action/', views.card_action_view, name='card-action'),
+    path('card/action/', CardActionView.as_view(), name='card-action'),
     
     path(
         'conversations/<int:conversation_id>/messages/<int:message_id>/recall/',

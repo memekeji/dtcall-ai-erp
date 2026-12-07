@@ -6,12 +6,19 @@
 from datetime import datetime
 from django.db.models import Q
 from rest_framework import views
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from .permissions import MessagePermission
 
 
 class UserCollaborationView(views.APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    required_permission = 'view_conversation_center'
+    module_permissions = {
+        'customer': 'user.view_customer', 'project': 'user.view_project',
+        'contract': 'user.view_contract', 'approval': 'user.view_approval_request',
+        'finance': 'user.view_finance', 'task': 'user.view_task',
+        'production': 'user.view_production_plan',
+    }
 
     def get(self, request):
         target_user_id = request.query_params.get('target_user_id')
@@ -32,16 +39,19 @@ class UserCollaborationView(views.APIView):
 
         current_user = request.user
         module_builders = [
-            self._get_customer_collaboration,
-            self._get_project_collaboration,
-            self._get_contract_collaboration,
-            self._get_approval_collaboration,
-            self._get_finance_collaboration,
-            self._get_task_collaboration,
-            self._get_production_collaboration,
+            ('customer', self._get_customer_collaboration),
+            ('project', self._get_project_collaboration),
+            ('contract', self._get_contract_collaboration),
+            ('approval', self._get_approval_collaboration),
+            ('finance', self._get_finance_collaboration),
+            ('task', self._get_task_collaboration),
+            ('production', self._get_production_collaboration),
         ]
         modules = []
-        for builder in module_builders:
+        for module, builder in module_builders:
+            permission = self.module_permissions[module]
+            if not current_user.is_superuser and not current_user.has_perm(permission):
+                continue
             module_data = builder(current_user, target_user)
             if module_data['count'] > 0:
                 modules.append(module_data)

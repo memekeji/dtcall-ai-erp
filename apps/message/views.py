@@ -8,7 +8,6 @@ from django.db import models
 from rest_framework import viewsets, status, views
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
@@ -46,6 +45,7 @@ from .serializers import (
 from apps.common.services import CommonService
 from apps.user.models import Admin
 from apps.department.models import Department
+from .permissions import MessagePermission
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,8 @@ class MessageCategoryViewSet(viewsets.ReadOnlyModelViewSet):
     """消息分类视图集（只读）"""
     queryset = MessageCategory.objects.filter(is_active=True)
     serializer_class = MessageCategorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    message_permissions = {'list': 'view_message_center', 'retrieve': 'view_message_center', 'all': 'view_message_center'}
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     search_fields = ['name', 'code', 'description']
     ordering_fields = ['sort_order', 'created_at']
@@ -110,7 +111,13 @@ class MessageCategoryViewSet(viewsets.ReadOnlyModelViewSet):
 class MessageViewSet(viewsets.ReadOnlyModelViewSet):
     """消息视图集"""
     queryset = Message.objects.filter(is_active=True)
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    message_permissions = {
+        'list': 'view_message', 'retrieve': 'view_message', 'create': 'create_message',
+        'read': 'mark_message_read', 'unread': 'mark_message_read',
+        'star': 'star_message', 'unstar': 'star_message',
+        'batch_operation': 'batch_message_operation',
+    }
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     search_fields = ['title', 'content']
     ordering_fields = ['created_at', 'priority']
@@ -280,7 +287,8 @@ class MessageViewSet(viewsets.ReadOnlyModelViewSet):
 
 class MessageMarkReadView(views.APIView):
     """消息已读视图"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    required_permission = 'mark_message_read'
 
     def post(self, request):
         """标记消息已读"""
@@ -307,7 +315,8 @@ class MessageMarkReadView(views.APIView):
 
 class MessageStatsView(views.APIView):
     """消息统计视图"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    required_permission = 'view_message_stats'
 
     def get(self, request):
         """获取消息统计"""
@@ -348,7 +357,12 @@ class MessageStatsView(views.APIView):
 
 class NotificationPreferenceViewSet(viewsets.ModelViewSet):
     """用户通知偏好视图集"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    message_permissions = {
+        'list': 'view_message_preference', 'retrieve': 'view_message_preference',
+        'create': 'change_message_preference', 'update': 'change_message_preference',
+        'partial_update': 'change_message_preference', 'update_settings': 'change_message_preference',
+    }
     serializer_class = NotificationPreferenceSerializer
     http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
 
@@ -415,9 +429,8 @@ class NotificationPreferenceViewSet(viewsets.ModelViewSet):
         return JsonResponse({'code': 400, 'msg': serializer.errors})
 
 
-class CanViewConversations(IsAuthenticated):
-    def has_permission(self, request, view):
-        return super().has_permission(request, view) and request.user.has_perm('message.view_conversation_center')
+class CanViewConversations(MessagePermission):
+    required_permission = 'view_conversation_center'
 
 
 class ConversationViewSet(viewsets.ReadOnlyModelViewSet):
@@ -820,7 +833,8 @@ class ConversationViewSet(viewsets.ReadOnlyModelViewSet):
 
 class UnreadCountView(views.APIView):
     """未读消息数量视图"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [MessagePermission]
+    required_permission = ('view_message', 'view_conversation_center')
 
     def get(self, request):
         """获取未读消息数量"""

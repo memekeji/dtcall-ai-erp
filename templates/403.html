@@ -3,7 +3,7 @@
 <body><dialog id="permission-denied" aria-labelledby="permission-title">
   <h1 id="permission-title">无法访问</h1>
   <p id="permission-message">{{ permission_message|default:'您没有权限访问该页面' }}</p>
-  <a href="{% url 'home:main' %}">返回工作台</a>
+  <a href="/home/main/">返回工作台</a>
 </dialog><noscript><p>{{ permission_message|default:'您没有权限访问该页面' }}</p></noscript>
 <script>
     const message = document.getElementById('permission-message').textContent;

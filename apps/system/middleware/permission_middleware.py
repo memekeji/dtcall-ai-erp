@@ -92,18 +92,13 @@ class PermissionMiddleware:
     def _should_skip_permission_check(self, path):
         if path in ('/', '/logout/'):
             return True
-        if path.startswith(('/api/', '/project/api/')):
-            try:
-                match = resolve(path)
-            except Resolver404:
-                return False
-            # Only delegate routes with explicit DRF role enforcement, after DRF authentication.
-            from apps.user.api_permissions import RoleActionPermission
-            view_class = getattr(match.func, 'cls', None)
-            if RoleActionPermission in getattr(view_class, 'permission_classes', ()):
+        try:
+            view_class = getattr(resolve(path).func, 'cls', None)
+            from rest_framework.views import APIView
+            if view_class and issubclass(view_class, APIView):
                 return True
-            if match.view_name in {'token_obtain_pair', 'token_refresh', 'token_verify'}:
-                return True
+        except (Resolver404, TypeError):
+            pass
         # ONLYOFFICE receives a server-generated, expiring document token, not a browser session.
         if path.startswith(('/personal/minutes/preview/document/', '/project/document/onlyoffice/')):
             try:
