@@ -29,10 +29,17 @@ def permission_candidates(permission_code: str) -> tuple[str, ...]:
     """Return model and role-editor spellings of one permission."""
     if not permission_code or permission_code == '__authenticated__':
         return (permission_code,)
-    if permission_code.startswith('user.'):
-        return (permission_code,)
-
     aliases = {
+        'user.view_employeefile': 'user.view_employee',
+        'user.view_asset_brand': 'user.view_asset',
+        'user.view_asset_category': 'user.view_asset',
+        'user.add_asset_brand': 'user.add_asset',
+        'user.add_asset_category': 'user.add_asset',
+        'user.change_asset_brand': 'user.change_asset',
+        'user.change_asset_category': 'user.change_asset',
+        'user.delete_asset_brand': 'user.delete_asset',
+        'user.delete_asset_category': 'user.delete_asset',
+        'user.change_message': 'user.create_message',
         'finance.view_expense': 'user.view_reimbursement',
         'finance.add_expense': 'user.add_reimbursement',
         'finance.change_expense': 'user.change_reimbursement',

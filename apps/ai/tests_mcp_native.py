@@ -166,6 +166,20 @@ class NativeContractTests(SimpleTestCase):
         self.assertIn('native:inventory.category.list', capabilities)
         self.assertNotIn('native:inventory.category.create', capabilities)
 
+    def test_admin_office_and_employee_permissions_follow_role_nodes(self):
+        from apps.ai.services.permission_guard import user_has_permission
+
+        user = SimpleNamespace(
+            is_authenticated=True, is_active=True, is_superuser=False, status=1,
+            has_perm=lambda permission: permission in {
+                'user.view_asset', 'user.view_employee', 'user.create_message',
+            },
+        )
+        self.assertTrue(user_has_permission(user, 'user.view_asset_category'))
+        self.assertTrue(user_has_permission(user, 'user.view_asset_brand'))
+        self.assertTrue(user_has_permission(user, 'user.view_employeefile'))
+        self.assertTrue(user_has_permission(user, 'user.change_message'))
+
     def test_task_and_approval_gap_routes_are_explicitly_catalogued(self):
         from django.urls import resolve, reverse
 
