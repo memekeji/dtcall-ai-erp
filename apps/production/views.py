@@ -58,6 +58,10 @@ from .services.monitoring_service import EquipmentMonitorService, AlertRuleServi
 from .services.statistics_service import ProductionStatisticsService
 
 
+def _saved_feedback(request, message):
+    messages.success(request, message, extra_tags='production-saved')
+
+
 def _style_production_form(form):
     """统一生产模块表单控件样式，使其与项目现有 layui 风格一致。"""
     for field in form.fields.values():
@@ -215,7 +219,7 @@ def _render_inline_form_page(
                 formset.save()
                 if after_save:
                     after_save(obj)
-            messages.success(request, f'{success_label}{action}成功')
+            _saved_feedback(request, f'{success_label}{action}成功')
             return redirect(success_route)
     else:
         form = form_class(instance=instance)
@@ -416,7 +420,7 @@ def _render_model_form(
             obj.save()
             if hasattr(form, 'save_m2m'):
                 form.save_m2m()
-            messages.success(request, f'{success_label}{action}成功')
+            _saved_feedback(request, f'{success_label}{action}成功')
             return redirect(success_route)
     else:
         form = form_class(instance=instance)
@@ -432,7 +436,7 @@ def _delete_model_object(request, model_class, pk, success_route, success_label)
     """删除标准模型对象并跳回列表页。"""
     obj = get_object_or_404(model_class, pk=pk)
     obj.delete()
-    messages.success(request, f'{success_label}删除成功')
+    _saved_feedback(request, f'{success_label}删除成功')
     return redirect(success_route)
 
 
@@ -620,7 +624,7 @@ def bom_copy(request, pk):
         item.bom = bom
         item.save()
 
-    messages.success(request, 'BOM复制成功')
+    _saved_feedback(request, 'BOM复制成功')
     return redirect('production:bom_list')
 
 
@@ -1021,7 +1025,7 @@ def production_task_start(request, pk):
     task.status = 2
     task.actual_start_time = timezone.now()
     task.save()
-    messages.success(request, '任务已开始')
+    _saved_feedback(request, '任务已开始')
     return redirect('production:production_task_detail', pk=pk)
 
 
@@ -1034,7 +1038,7 @@ def production_task_complete(request, pk):
     task.qualified_quantity = task.quantity
     task.save()
     task.plan.check_auto_complete()
-    messages.success(request, '任务已完成')
+    _saved_feedback(request, '任务已完成')
     return redirect('production:production_task_detail', pk=pk)
 
 
@@ -1052,7 +1056,7 @@ def production_task_quality(request, pk):
             task.completed_quantity = check.check_quantity
             task.save()
             task.update_task_status()
-            messages.success(request, '质量检查已记录')
+            _saved_feedback(request, '质量检查已记录')
             return redirect('production:production_task_detail', pk=pk)
     else:
         form = QualityCheckForm(initial={'task': task})
@@ -1068,7 +1072,7 @@ def production_task_suspend(request, pk):
     task.suspended_time = timezone.now()
     task.suspend_reason = request.POST.get('reason', '')
     task.save()
-    messages.success(request, '任务已挂起')
+    _saved_feedback(request, '任务已挂起')
     return redirect('production:production_task_detail', pk=pk)
 
 
@@ -1080,7 +1084,7 @@ def production_task_resume(request, pk):
     task.suspended_time = None
     task.suspend_reason = ''
     task.save()
-    messages.success(request, '任务已恢复')
+    _saved_feedback(request, '任务已恢复')
     return redirect('production:production_task_detail', pk=pk)
 
 
@@ -1195,7 +1199,7 @@ def data_source_add(request):
             source = form.save(commit=False)
             _apply_request_user_defaults(source, request.user)
             source.save()
-            messages.success(request, '数据源添加成功')
+            _saved_feedback(request, '数据源添加成功')
             return redirect('production:data_source_list')
     else:
         form = DataSourceForm()
@@ -1234,7 +1238,7 @@ def data_source_edit(request, pk):
             source = form.save(commit=False)
             _apply_request_user_defaults(source, request.user)
             source.save()
-            messages.success(request, '数据源编辑成功')
+            _saved_feedback(request, '数据源编辑成功')
             return redirect('production:data_source_list')
     else:
         form = DataSourceForm(instance=source)
@@ -1251,7 +1255,7 @@ def data_source_delete(request, pk):
     if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.POST:
         return JsonResponse({'code': 0, 'msg': '删除成功'})
 
-    messages.success(request, '数据源删除成功')
+    _saved_feedback(request, '数据源删除成功')
     return redirect('production:data_source_list')
 
 
@@ -1262,7 +1266,7 @@ def data_source_test(request, pk):
     try:
         result = service._test_connection(source)
         if result['success']:
-            messages.success(request, result['message'])
+            _saved_feedback(request, result['message'])
         else:
             messages.error(request, result['message'])
     except Exception as e:
@@ -1294,7 +1298,7 @@ def data_source_collect(request, pk):
                 })
 
         if result.get('success'):
-            messages.success(
+            _saved_feedback(
                 request,
                 f"手动采集成功，处理 {result.get('record_count', 0)} 条，成功 {result.get('success_count', 0)} 条，异常 {result.get('error_count', 0)} 条"
             )
@@ -1342,7 +1346,7 @@ def data_mapping_add(request):
         _style_production_form(form)
         if form.is_valid():
             mapping = form.save()
-            messages.success(request, '数据映射添加成功')
+            _saved_feedback(request, '数据映射添加成功')
             return redirect(f"{reverse('production:data_mapping_list')}?data_source={mapping.data_source_id}")
     else:
         form = DataMappingForm(initial={'data_source': request.GET.get('data_source')})
@@ -1359,7 +1363,7 @@ def data_mapping_edit(request, pk):
         _style_production_form(form)
         if form.is_valid():
             mapping = form.save()
-            messages.success(request, '数据映射编辑成功')
+            _saved_feedback(request, '数据映射编辑成功')
             return redirect(f"{reverse('production:data_mapping_list')}?data_source={mapping.data_source_id}")
     else:
         form = DataMappingForm(instance=mapping)
@@ -1377,7 +1381,7 @@ def data_mapping_delete(request, pk):
     if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.POST:
         return JsonResponse({'code': 0, 'msg': '删除成功'})
 
-    messages.success(request, '数据映射删除成功')
+    _saved_feedback(request, '数据映射删除成功')
     return redirect(f"{reverse('production:data_mapping_list')}?data_source={data_source_id}")
 
 
@@ -1499,7 +1503,7 @@ def data_collection_task_add(request):
             _apply_request_user_defaults(task, request.user)
             task.save()
             form.save_m2m()
-            messages.success(request, '数据采集任务添加成功')
+            _saved_feedback(request, '数据采集任务添加成功')
             return redirect('production:data_collection_task_list')
     else:
         form = DataCollectionTaskForm()
@@ -1521,7 +1525,7 @@ def data_collection_task_edit(request, pk):
             _apply_request_user_defaults(task, request.user)
             task.save()
             form.save_m2m()
-            messages.success(request, '数据采集任务编辑成功')
+            _saved_feedback(request, '数据采集任务编辑成功')
             return redirect('production:data_collection_task_list')
     else:
         form = DataCollectionTaskForm(instance=task)
@@ -1536,7 +1540,7 @@ def data_collection_task_delete(request, pk):
     """删除数据采集任务"""
     task = get_object_or_404(DataCollectionTask, pk=pk)
     task.delete()
-    messages.success(request, '数据采集任务删除成功')
+    _saved_feedback(request, '数据采集任务删除成功')
     return redirect('production:data_collection_task_list')
 
 
@@ -1547,7 +1551,7 @@ def data_collection_task_trigger(request, pk):
     try:
         result = service.execute_task(task)
         if result.get('success'):
-            messages.success(
+            _saved_feedback(
                 request,
                 f"任务执行成功，已完成 {result.get('success_count', 0)} 个数据源采集")
         else:
@@ -1567,7 +1571,7 @@ def sop_copy(request, pk):
     sop.name = f'{sop.name}-副本'
     sop.status = True
     sop.save()
-    messages.success(request, 'SOP复制成功')
+    _saved_feedback(request, 'SOP复制成功')
     return redirect('production:sop_list')
 
 
@@ -1641,7 +1645,7 @@ def process_route_copy(request, pk):
         item.process_route = route
         item.save()
 
-    messages.success(request, '工艺路线复制成功')
+    _saved_feedback(request, '工艺路线复制成功')
     return redirect('production:process_route_list')
 
 
@@ -1672,7 +1676,7 @@ def production_order_change_add(request):
             change = form.save(commit=False)
             change.creator = request.user
             change.save()
-            messages.success(request, '生产订单变更添加成功')
+            _saved_feedback(request, '生产订单变更添加成功')
             return redirect('production:production_order_change_list')
     else:
         form = ProductionOrderChangeForm()
@@ -1690,7 +1694,7 @@ def production_order_change_edit(request, pk):
         _style_production_form(form)
         if form.is_valid():
             form.save()
-            messages.success(request, '生产订单变更编辑成功')
+            _saved_feedback(request, '生产订单变更编辑成功')
             return redirect('production:production_order_change_list')
     else:
         form = ProductionOrderChangeForm(instance=change)
@@ -1706,7 +1710,7 @@ def production_order_change_approve(request, pk):
     change.approved_by = request.user
     change.approved_time = timezone.now()
     change.save()
-    messages.success(request, '变更已审核')
+    _saved_feedback(request, '变更已审核')
     return redirect('production:production_order_change_list')
 
 
@@ -1717,7 +1721,7 @@ def production_order_change_execute(request, pk):
         try:
             with transaction.atomic():
                 _apply_order_change(change)
-            messages.success(request, '变更已执行并同步到关联生产对象')
+            _saved_feedback(request, '变更已执行并同步到关联生产对象')
         except Exception as exc:
             messages.error(request, f'变更执行失败：{exc}')
     else:
@@ -1745,7 +1749,7 @@ def production_line_day_plan_add(request):
             day_plan = form.save(commit=False)
             _ensure_day_plan_defaults(day_plan, request.user)
             day_plan.save()
-            messages.success(request, '生产线日计划添加成功')
+            _saved_feedback(request, '生产线日计划添加成功')
             return redirect('production:production_line_day_plan_list')
     else:
         form = ProductionLineDayPlanForm()
@@ -1765,7 +1769,7 @@ def production_line_day_plan_edit(request, pk):
             day_plan = form.save(commit=False)
             _ensure_day_plan_defaults(day_plan, request.user)
             day_plan.save()
-            messages.success(request, '生产线日计划编辑成功')
+            _saved_feedback(request, '生产线日计划编辑成功')
             return redirect('production:production_line_day_plan_list')
     else:
         form = ProductionLineDayPlanForm(instance=plan)
@@ -1778,7 +1782,7 @@ def production_line_day_plan_delete(request, pk):
     """删除生产线日计划"""
     plan = get_object_or_404(ProductionLineDayPlan, pk=pk)
     plan.delete()
-    messages.success(request, '生产线日计划删除成功')
+    _saved_feedback(request, '生产线日计划删除成功')
     return redirect('production:production_line_day_plan_list')
 
 
@@ -1849,7 +1853,7 @@ def material_request_add(request):
             MaterialFlowService.ensure_document_code(material_request, 'REQ')
             material_request.save()
             MaterialFlowService.ensure_material_request_items(material_request)
-            messages.success(request, '领料申请添加成功')
+            _saved_feedback(request, '领料申请添加成功')
             return redirect('production:material_request_list')
     else:
         form = MaterialRequestForm()
@@ -1873,7 +1877,7 @@ def material_request_edit(request, pk):
         if form.is_valid():
             material_request = form.save()
             MaterialFlowService.ensure_material_request_items(material_request)
-            messages.success(request, '领料申请编辑成功')
+            _saved_feedback(request, '领料申请编辑成功')
             return redirect('production:material_request_list')
     else:
         form = MaterialRequestForm(instance=material_request)
@@ -1915,7 +1919,7 @@ def material_request_approve(request, pk):
     material_request.status = 2
     material_request.approved_by = request.user
     material_request.save()
-    messages.success(request, '领料申请已审核')
+    _saved_feedback(request, '领料申请已审核')
     return redirect('production:material_request_list')
 
 
@@ -1924,7 +1928,7 @@ def material_request_cancel(request, pk):
     material_request = get_object_or_404(MaterialRequest, pk=pk)
     material_request.status = 5
     material_request.save()
-    messages.success(request, '领料申请已取消')
+    _saved_feedback(request, '领料申请已取消')
     return redirect('production:material_request_list')
 
 
@@ -1952,7 +1956,7 @@ def material_issue_add(request):
             MaterialFlowService.ensure_document_code(issue, 'ISS')
             issue.save()
             MaterialFlowService.ensure_material_issue_items(issue)
-            messages.success(request, '材料出库添加成功')
+            _saved_feedback(request, '材料出库添加成功')
             return redirect('production:material_issue_list')
     else:
         form = MaterialIssueForm()
@@ -1985,7 +1989,7 @@ def material_issue_edit(request, pk):
         if form.is_valid():
             issue = form.save()
             MaterialFlowService.ensure_material_issue_items(issue)
-            messages.success(request, '材料出库编辑成功')
+            _saved_feedback(request, '材料出库编辑成功')
             return redirect('production:material_issue_list')
     else:
         form = MaterialIssueForm(instance=issue)
@@ -2044,7 +2048,7 @@ def material_issue_approve(request, pk):
     issue.status = 2
     issue.approved_by = request.user
     issue.save()
-    messages.success(request, '材料出库已审核')
+    _saved_feedback(request, '材料出库已审核')
     return redirect('production:material_issue_list')
 
 
@@ -2054,7 +2058,7 @@ def material_issue_execute(request, pk):
     issue = get_object_or_404(MaterialIssue, pk=pk)
     try:
         MaterialFlowService.execute_material_issue(issue, request.user)
-        messages.success(request, '材料出库已执行并同步库存')
+        _saved_feedback(request, '材料出库已执行并同步库存')
     except MaterialFlowError as exc:
         messages.error(request, str(exc))
     return redirect('production:material_issue_list')
@@ -2070,7 +2074,7 @@ def material_issue_cancel(request, pk):
         return redirect('production:material_issue_list')
     issue.status = 4
     issue.save()
-    messages.success(request, '材料出库已取消')
+    _saved_feedback(request, '材料出库已取消')
     return redirect('production:material_issue_list')
 
 
@@ -2098,7 +2102,7 @@ def material_return_add(request):
             MaterialFlowService.ensure_document_code(material_return, 'RET')
             material_return.save()
             MaterialFlowService.ensure_material_return_items(material_return)
-            messages.success(request, '退料添加成功')
+            _saved_feedback(request, '退料添加成功')
             return redirect('production:material_return_list')
     else:
         form = MaterialReturnForm()
@@ -2132,7 +2136,7 @@ def material_return_edit(request, pk):
         if form.is_valid():
             material_return = form.save()
             MaterialFlowService.ensure_material_return_items(material_return)
-            messages.success(request, '退料编辑成功')
+            _saved_feedback(request, '退料编辑成功')
             return redirect('production:material_return_list')
     else:
         form = MaterialReturnForm(instance=material_return)
@@ -2174,7 +2178,7 @@ def material_return_approve(request, pk):
     material_return.status = 2
     material_return.approved_by = request.user
     material_return.save()
-    messages.success(request, '退料已审核')
+    _saved_feedback(request, '退料已审核')
     return redirect('production:material_return_list')
 
 
@@ -2184,7 +2188,7 @@ def material_return_execute(request, pk):
     material_return = get_object_or_404(MaterialReturn, pk=pk)
     try:
         MaterialFlowService.execute_material_return(material_return, request.user)
-        messages.success(request, '退料已执行并同步库存')
+        _saved_feedback(request, '退料已执行并同步库存')
     except MaterialFlowError as exc:
         messages.error(request, str(exc))
     return redirect('production:material_return_list')
@@ -2200,7 +2204,7 @@ def material_return_cancel(request, pk):
         return redirect('production:material_return_list')
     material_return.status = 4
     material_return.save()
-    messages.success(request, '退料已取消')
+    _saved_feedback(request, '退料已取消')
     return redirect('production:material_return_list')
 
 
@@ -2228,7 +2232,7 @@ def material_scrap_add(request):
             MaterialFlowService.ensure_document_code(material_scrap, 'SCR')
             material_scrap.save()
             MaterialFlowService.ensure_material_scrap_items(material_scrap)
-            messages.success(request, '物料报废添加成功')
+            _saved_feedback(request, '物料报废添加成功')
             return redirect('production:material_scrap_list')
     else:
         form = MaterialScrapForm()
@@ -2259,7 +2263,7 @@ def material_scrap_edit(request, pk):
         if form.is_valid():
             material_scrap = form.save()
             MaterialFlowService.ensure_material_scrap_items(material_scrap)
-            messages.success(request, '物料报废编辑成功')
+            _saved_feedback(request, '物料报废编辑成功')
             return redirect('production:material_scrap_list')
     else:
         form = MaterialScrapForm(instance=material_scrap)
@@ -2300,7 +2304,7 @@ def material_scrap_approve(request, pk):
     material_scrap.status = 2
     material_scrap.approved_by = request.user
     material_scrap.save()
-    messages.success(request, '物料报废已审核')
+    _saved_feedback(request, '物料报废已审核')
     return redirect('production:material_scrap_list')
 
 
@@ -2310,7 +2314,7 @@ def material_scrap_execute(request, pk):
     material_scrap = get_object_or_404(MaterialScrap, pk=pk)
     try:
         MaterialFlowService.execute_material_scrap(material_scrap, request.user)
-        messages.success(request, '物料报废已执行并同步库存')
+        _saved_feedback(request, '物料报废已执行并同步库存')
     except MaterialFlowError as exc:
         messages.error(request, str(exc))
     return redirect('production:material_scrap_list')
@@ -2326,7 +2330,7 @@ def material_scrap_cancel(request, pk):
         return redirect('production:material_scrap_list')
     material_scrap.status = 4
     material_scrap.save()
-    messages.success(request, '物料报废已取消')
+    _saved_feedback(request, '物料报废已取消')
     return redirect('production:material_scrap_list')
 
 
@@ -2351,7 +2355,7 @@ def work_completion_report_add(request):
             report.created_by = request.user
             MaterialFlowService.ensure_document_code(report, 'WCR')
             report.save()
-            messages.success(request, '完工申报添加成功')
+            _saved_feedback(request, '完工申报添加成功')
             return redirect('production:work_completion_report_list')
     else:
         form = WorkCompletionReportForm()
@@ -2372,7 +2376,7 @@ def work_completion_report_edit(request, pk):
             if not report.created_by_id:
                 report.created_by = request.user
             report.save()
-            messages.success(request, '完工申报编辑成功')
+            _saved_feedback(request, '完工申报编辑成功')
             return redirect('production:work_completion_report_list')
     else:
         form = WorkCompletionReportForm(instance=report)
@@ -2410,7 +2414,7 @@ def work_completion_report_approve(request, pk):
             )
             MaterialFlowService.ensure_product_receipt_defaults(receipt)
             receipt.save()
-    messages.success(request, '完工申报已审核，并已同步任务进度与成品入库草稿')
+    _saved_feedback(request, '完工申报已审核，并已同步任务进度与成品入库草稿')
     return redirect('production:work_completion_report_list')
 
 
@@ -2425,7 +2429,7 @@ def work_completion_report_red_flush(request, pk):
             red_flush.completion_report = report
             red_flush.created_by = request.user
             red_flush.save()
-            messages.success(request, '红冲申请已提交')
+            _saved_feedback(request, '红冲申请已提交')
             return redirect('production:work_completion_report_list')
     else:
         form = WorkCompletionRedFlushForm(initial={
@@ -2460,7 +2464,7 @@ def work_completion_red_flush_add(request):
             red_flush = form.save(commit=False)
             red_flush.created_by = request.user
             red_flush.save()
-            messages.success(request, '完工红冲添加成功')
+            _saved_feedback(request, '完工红冲添加成功')
             return redirect('production:work_completion_red_flush_list')
     else:
         form = WorkCompletionRedFlushForm()
@@ -2477,7 +2481,7 @@ def work_completion_red_flush_approve(request, pk):
     red_flush.approved_by = request.user
     red_flush.approved_time = timezone.now()
     red_flush.save()
-    messages.success(request, '红冲已审核')
+    _saved_feedback(request, '红冲已审核')
     return redirect('production:work_completion_red_flush_list')
 
 
@@ -2512,7 +2516,7 @@ def work_completion_red_flush_execute(request, pk):
                 else:
                     receipt.save(update_fields=['receipt_quantity', 'update_time'])
 
-        messages.success(request, '红冲已执行，并同步回退未入库的成品入库草稿')
+        _saved_feedback(request, '红冲已执行，并同步回退未入库的成品入库草稿')
     else:
         messages.error(request, '红冲未审核，不能执行')
     return redirect('production:work_completion_red_flush_list')
@@ -2541,7 +2545,7 @@ def product_receipt_add(request):
             receipt.created_by = request.user
             MaterialFlowService.ensure_product_receipt_defaults(receipt)
             receipt.save()
-            messages.success(request, '成品入库添加成功')
+            _saved_feedback(request, '成品入库添加成功')
             return redirect('production:product_receipt_list')
     else:
         form = ProductReceiptForm()
@@ -2565,7 +2569,7 @@ def product_receipt_edit(request, pk):
             receipt = form.save(commit=False)
             MaterialFlowService.ensure_product_receipt_defaults(receipt)
             receipt.save()
-            messages.success(request, '成品入库编辑成功')
+            _saved_feedback(request, '成品入库编辑成功')
             return redirect('production:product_receipt_list')
     else:
         form = ProductReceiptForm(instance=receipt)
@@ -2606,7 +2610,7 @@ def product_receipt_approve(request, pk):
     receipt.status = 2
     receipt.approved_by = request.user
     receipt.save()
-    messages.success(request, '成品入库已审核')
+    _saved_feedback(request, '成品入库已审核')
     return redirect('production:product_receipt_list')
 
 
@@ -2616,7 +2620,7 @@ def product_receipt_execute(request, pk):
     receipt = get_object_or_404(ProductReceipt, pk=pk)
     try:
         MaterialFlowService.execute_product_receipt(receipt, request.user)
-        messages.success(request, '成品入库已执行并同步库存')
+        _saved_feedback(request, '成品入库已执行并同步库存')
     except MaterialFlowError as exc:
         messages.error(request, str(exc))
     return redirect('production:product_receipt_list')
@@ -2632,7 +2636,7 @@ def product_receipt_cancel(request, pk):
         return redirect('production:product_receipt_list')
     receipt.status = 4
     receipt.save()
-    messages.success(request, '成品入库已取消')
+    _saved_feedback(request, '成品入库已取消')
     return redirect('production:product_receipt_list')
 
 
@@ -2656,7 +2660,7 @@ def order_material_confirmation_add(request):
             confirmation = form.save(commit=False)
             confirmation.confirmed_by = request.user
             confirmation.save()
-            messages.success(request, '材料确认添加成功')
+            _saved_feedback(request, '材料确认添加成功')
             return redirect('production:order_material_confirmation_list')
     else:
         form = OrderMaterialConfirmationForm()
@@ -2689,7 +2693,7 @@ def resource_consumption_add(request):
             consumption = form.save(commit=False)
             consumption.created_by = request.user
             consumption.save()
-            messages.success(request, '资源消耗添加成功')
+            _saved_feedback(request, '资源消耗添加成功')
             return redirect('production:resource_consumption_list')
     else:
         form = ResourceConsumptionForm()

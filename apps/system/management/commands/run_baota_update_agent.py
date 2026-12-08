@@ -76,3 +76,6 @@ class Command(BaseCommand):
                     server.serve_forever()
                 finally:
                     socket_path.unlink(missing_ok=True)
+            if jobs.running:
+                # exec keeps the PID tracked by the panel; the non-inheritable lock closes on exec.
+                os.execv(sys.executable, [sys.executable, *sys.argv])

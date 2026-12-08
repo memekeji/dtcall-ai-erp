@@ -15,6 +15,7 @@ from django.utils import timezone
 import json
 
 from .services.workflow_service import WorkflowService
+from .services import chat_attachments
 from .services.business_feedback import record_business_ai_feedback
 from .services.operation_service import operation_service
 from .services.rollback_service import rollback_service
@@ -23,7 +24,6 @@ from .services.enterprise_agents import enterprise_agent_service
 from .models import (
     AIModelConfig,
     AIWorkflow,
-    AIWorkflowExecution,
     AIChat,
     AIChatMessage,
     AIOperation,
@@ -53,7 +53,6 @@ from .utils.tts_service import LocalTTSService, TTSError
 from .services.enhanced_intent_service import enhanced_intent_service
 from apps.common.cache_service import CacheManager
 from .services.complete_node_config import (
-    get_node_config_schema,
     get_node_full_config,
     get_all_node_configs,
     get_nodes_by_category
@@ -904,6 +903,23 @@ class AIChatDetailView(
 
     def get(self, request, *args, **kwargs):
         # 处理JSON请求，返回聊天会话数据
+        if 'attachment' in request.GET:
+            from base64 import b64decode
+            from django.http import Http404
+
+            chat = self.get_object()
+            message_id = request.GET.get('message', '')
+            index = request.GET['attachment']
+            if not message_id.isascii() or not message_id.isdecimal() or len(message_id) > 18 or index not in {'0', '1', '2'}:
+                raise Http404
+            message = get_object_or_404(chat.messages, pk=message_id, role='user')
+            attachments = message.runtime_payload.get('attachments') or []
+            if int(index) >= len(attachments) or not attachments[int(index)].get('image'):
+                raise Http404
+            response = HttpResponse(b64decode(attachments[int(index)]['image']), content_type='image/jpeg')
+            response['Cache-Control'] = 'private, no-store'
+            response['X-Content-Type-Options'] = 'nosniff'
+            return response
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             chat = self.get_object()
             messages = chat.messages.order_by('created_at')
@@ -932,6 +948,15 @@ class AIChatDetailView(
         }
         if isinstance(payload, dict):
             data['stream_state'] = payload.get('stream_state')
+            if message.role == 'user' and payload.get('attachments'):
+                from django.urls import reverse
+
+                url = reverse('ai:chat_detail', args=[message.chat_id])
+                data['attachments'] = [
+                    {'name': entry['name'], 'size': entry['size'],
+                     'image_url': f'{url}?message={message.pk}&attachment={index}' if entry.get('image') else ''}
+                    for index, entry in enumerate(payload['attachments'])
+                ]
             task = payload.get('task')
             options = payload.get('options')
             if isinstance(task, dict):
@@ -2129,7 +2154,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
 
         try:
             # 获取请求数据
-            if request.POST:
+            if request.content_type in {'multipart/form-data', 'application/x-www-form-urlencoded'}:
                 # 表单数据
                 data = request.POST
             else:
@@ -2140,12 +2165,22 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                     return JsonResponse(
                         {'status': 'error', 'message': '无效的JSON格式'})
 
+            if not hasattr(data, 'get'):
+                return JsonResponse({'message': '消息格式无效'}, status=400)
             message = data.get('message', '')
+            files = request.FILES.getlist('attachments')
+            if not isinstance(message, str):
+                return JsonResponse({'message': '消息格式无效'}, status=400)
+            message = message.strip()
 
+            if files and not message:
+                message = '请分析随消息发送的附件。'
             if not message:
                 return JsonResponse({'status': 'error', 'message': '消息不能为空'})
 
             if request.headers.get('Accept') == 'application/json' or data.get('response_format') == 'json':
+                if files:
+                    return JsonResponse({'message': '发送附件请使用流式聊天入口。'}, status=400)
                 return JsonResponse(self._build_intent_response_payload(
                     request.user, data.get('chat_id'), message, request))
 
@@ -2156,7 +2191,10 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 except ValueError:
                     return JsonResponse({'message': '无效的消息请求标识'}, status=400)
             try:
-                saved_records = self._begin_chat_stream_turn(request.user, data.get('chat_id'), message, request_id)
+                attachments = chat_attachments.prepare_attachments(files)
+                saved_records = self._begin_chat_stream_turn(request.user, data.get('chat_id'), message, request_id, attachments)
+            except ValueError as exc:
+                return JsonResponse({'message': str(exc)}, status=400)
             except AIChat.DoesNotExist:
                 return JsonResponse({'message': '会话不存在或无权访问'}, status=404)
             except IntegrityError:
@@ -2186,10 +2224,11 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 content_type='text/event-stream; charset=utf-8',
             )
 
-    def _begin_chat_stream_turn(self, user, chat_id, message, request_id=None):
+    def _begin_chat_stream_turn(self, user, chat_id, message, request_id=None, attachments=None):
         with transaction.atomic():
             chat = self._chat_for_message(user, chat_id)
-            sent = AIChatMessage.objects.create(chat=chat, role='user', content=message, request_id=request_id)
+            sent = AIChatMessage.objects.create(chat=chat, role='user', content=message, request_id=request_id,
+                                               runtime_payload={'attachments': attachments} if attachments else {})
             reply = AIChatMessage.objects.create(chat=chat, role='assistant', content='消息已保存，尚未收到完整回复。',
                                                  runtime_payload={'stream_state': 'pending', 'reply_to_id': sent.pk})
             chat.save(update_fields=['updated_at'])
@@ -2210,6 +2249,21 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
         try:
             yield None
             yield self._serialize_stream_event('thinking', {'message': '正在思考....', 'chat_id': chat_id})
+            attachments = getattr(saved_records[1], 'runtime_payload', {}).get('attachments') if saved_records else None
+            show_disk = not attachments and chat_attachments.DISK_PREVIEW_REQUEST.search(message)
+            if not attachments and not show_disk and saved_records and chat_attachments.ATTACHMENT_REFERENCE.search(message):
+                prior = saved_records[0].messages.filter(role='user', pk__lt=saved_records[1].pk,
+                    runtime_payload__has_key='attachments').order_by('-pk').first()
+                if prior:
+                    attachments = prior.runtime_payload['attachments']
+            if attachments or show_disk:
+                result = (chat_attachments.answer_attachments(message, attachments) if attachments
+                          else chat_attachments.latest_disk_preview(user))
+                result['ai_message'] = result['message']
+                result['status'] = 'success' if result['success'] else 'error'
+                result = self._enrich_intent_payload(user, chat_id, message, result, saved_records)
+                yield self._serialize_stream_event('done', result)
+                return
             follow_up_payload = self._build_pending_operation_follow_up_payload(user, chat_id, message, saved_records)
             if follow_up_payload:
                 if saved_records and not follow_up_payload.get('ai_message_id'):

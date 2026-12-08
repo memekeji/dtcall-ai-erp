@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from apps.department.models import Department
 from apps.disk.models import DiskFile, DiskFolder, DiskShare
+from PIL import Image
 
 
 @override_settings(ROOT_URLCONF='dtcall.urls')
@@ -71,6 +72,18 @@ class DiskShareFlowTests(TestCase):
             parent=parent,
         )
 
+    def test_thumbnail_requires_current_file_access_and_is_not_shared_cached(self):
+        disk_file = self._create_disk_file(name='preview.png')
+        Image.new('RGB', (8, 8)).save(os.path.join(self.media_root, disk_file.file_path))
+        url = reverse('disk:image_thumbnail', args=[disk_file.pk])
+        self.client.force_login(self.recipient)
+        disk_file.shared_users.add(self.recipient)
+        response = self.client.get(url)
+        self.assertEqual(response['Content-Type'], 'image/jpeg')
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        disk_file.shared_users.remove(self.recipient)
+        self.assertNotEqual(self.client.get(url)['Content-Type'], 'image/jpeg')
+
     def test_shared_user_can_preview_text_file_from_internal_share(self):
         disk_file = self._create_disk_file()
         disk_file.shared_users.add(self.recipient)
@@ -87,7 +100,7 @@ class DiskShareFlowTests(TestCase):
 
     def test_shared_folder_children_keeps_inherited_access(self):
         parent_folder = self._create_folder(name='parent-folder')
-        child_folder = self._create_folder(name='child-folder', parent=parent_folder)
+        self._create_folder(name='child-folder', parent=parent_folder)
         child_file = self._create_disk_file(name='child.txt')
 
         child_file.folder = parent_folder

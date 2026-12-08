@@ -2,8 +2,10 @@ import json
 import tempfile
 import os
 import sqlite3
+import sys
 from pathlib import Path
-from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
@@ -40,6 +42,58 @@ class BaotaUpdateTests(SimpleTestCase):
             self.assertEqual(result['new_version'], '2.0')
             self.assertFalse(result['pending'])
             apply.assert_called_once_with('2.0')
+
+    def test_agent_reexecutes_after_success_and_preserves_job_result(self):
+        from apps.system.baota_update import BaotaJobs
+        from apps.system.management.commands import run_baota_update_agent as agent
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.chmod(0o700)
+            socket_path = root / 'agent.sock'
+            state = root / 'job.json'
+            argv = ['manage.py', 'run_baota_update_agent', '--pid-file', '/test/master.pid']
+            server = Mock()
+            fcntl = SimpleNamespace(flock=Mock(), LOCK_EX=1, LOCK_NB=2)
+            private_dir = MagicMock(wraps=root)
+            private_dir.__truediv__.side_effect = lambda name: root / name
+            private_dir.stat.return_value = SimpleNamespace(st_uid=1001, st_mode=0o700)
+            jobs = []
+
+            def make_jobs(*args, **kwargs):
+                jobs.append(BaotaJobs(*args, **kwargs))
+                return jobs[-1]
+
+            def serve():
+                with patch('apps.system.baota_update.Thread') as thread:
+                    accepted = jobs[-1].submit('2.0')
+                    thread.call_args.kwargs['target'](*thread.call_args.kwargs['args'])
+                    self.assertEqual(json.loads(state.read_text())['job_id'], accepted['job_id'])
+
+            server.serve_forever.side_effect = serve
+            def reexec(executable, command):
+                self.assertFalse(socket_path.exists())
+                self.assertFalse(json.loads(state.read_text())['pending'])
+                self.assertEqual(command, [executable, *argv])
+                server.shutdown.assert_called_once()
+
+            with patch.object(agent, 'sys', SimpleNamespace(platform='linux', executable=sys.executable, argv=argv)), \
+                 patch.object(agent.os, 'geteuid', return_value=1001, create=True), \
+                 patch.object(agent.os, 'pidfd_open', create=True), \
+                 patch.object(agent, 'baota_agent_directory', return_value=private_dir), \
+                 patch.dict(sys.modules, {'fcntl': fcntl}), \
+                 patch.object(agent.socketserver, 'UnixStreamServer', create=True) as factory, \
+                 patch.object(agent, 'BaotaJobs', side_effect=make_jobs), \
+                 patch.object(agent, 'apply_baota_update', return_value={'success': True}), \
+                 patch.object(agent.os, 'execv', side_effect=reexec) as execute:
+                def listen(*_):
+                    socket_path.touch()
+                    return MagicMock(__enter__=Mock(return_value=server))
+
+                factory.side_effect = listen
+                agent.Command().handle(pid_file=root / 'master.pid', health_host='example.test',
+                                       health_port=8000, check_target=False)
+            execute.assert_called_once()
 
     @patch('apps.system.baota_update.backup_database', return_value={'success': False, 'error': 'offline'})
     @patch('apps.system.baota_update.verify_staged_package', return_value=('2.0', 'build-2'))

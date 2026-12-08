@@ -6,33 +6,19 @@
             {% endfor %}
         ];
 
-        var flashMsg = sessionStorage.getItem('flash_msg');
-        if (flashMsg) {
-            sessionStorage.removeItem('flash_msg');
-            try {
-                msgs = msgs.concat(JSON.parse(flashMsg));
-            } catch (e) {}
-        }
-
-        var isLayerFrame = false;
-        if (window !== window.parent) {
-            if (window.frameElement && window.frameElement.closest) {
-                isLayerFrame = !!window.frameElement.closest('.layui-layer-iframe');
-            }
-            if (!isLayerFrame && window.name && window.parent.layer && typeof window.parent.layer.getFrameIndex === 'function') {
-                try {
-                    var frameIndex = window.parent.layer.getFrameIndex(window.name);
-                    isLayerFrame = frameIndex !== undefined && frameIndex !== null && frameIndex !== '';
-                } catch (e) {}
-            }
-        }
-
-        if (isLayerFrame) {
-            if (msgs.length > 0) {
-                sessionStorage.setItem('flash_msg', JSON.stringify(msgs));
-            }
+        var frame = window.frameElement;
+        var isPopup = frame && frame.closest('.layui-layer-iframe');
+        if (isPopup && msgs.some(function(m) { return m.level.split(' ').includes('production-saved'); })) {
+            try { sessionStorage.setItem('dtcall.production.feedback:' + parent.location.href, JSON.stringify(msgs)); } catch (e) {}
             parent.location.reload();
             return;
+        }
+        if (!isPopup) {
+            try {
+                var key = 'dtcall.production.feedback:' + location.href;
+                msgs = msgs.concat(JSON.parse(sessionStorage.getItem(key) || '[]'));
+                sessionStorage.removeItem(key);
+            } catch (e) {}
         }
 
         if (msgs.length > 0 && typeof layui !== 'undefined') {

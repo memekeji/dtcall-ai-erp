@@ -81,7 +81,8 @@ function historyRace() {
         chatHistoryLoading: false, activeChatStreamController: null,
         abortActiveChatStream() {}, setHeader() {}, renderMessage: (_, text) => text,
         bindRenderedTaskCards() {}, initializeResultCharts() {}, scrollMessagesToBottom() {},
-        sendPendingMessageIfNeeded() {}, layer: {msg: text => notices.push(text)},
+        sendPendingMessageIfNeeded() {}, draftAttachments: [], renderDraftAttachments() {},
+        layer: {msg: text => notices.push(text)},
     });
     vm.runInContext(source.slice(source.indexOf('    function openChat('), source.indexOf('    function createChat(')), context);
     context.openChat(7);

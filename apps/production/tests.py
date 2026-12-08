@@ -400,8 +400,12 @@ class ProductionMaterialFlowTests(TestCase):
     def test_create_bom_with_inline_items(self):
         client = Client()
         client.force_login(self.user)
+        url = reverse('production:bom_add')
+        for response in (client.get(url), client.post(url, data={'name': '未保存'})):
+            self.assertContains(response, 'id="bom-items-body"')
+            self.assertNotContains(response, 'level: "production-saved success"')
 
-        response = client.post(reverse('production:bom_add'), data={
+        response = client.post(url, data={
             'name': '耳机BOM',
             'code': 'BOM-NEW',
             'product': self.product.pk,
@@ -424,6 +428,7 @@ class ProductionMaterialFlowTests(TestCase):
         })
 
         self.assertEqual(response.status_code, 302)
+        self.assertContains(client.get(response.url), 'level: "production-saved success"')
         bom = BOM.objects.get(code='BOM-NEW')
         self.assertEqual(bom.items.count(), 1)
         self.assertEqual(bom.items.first().total_cost, Decimal('7.50'))

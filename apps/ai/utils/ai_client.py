@@ -438,6 +438,18 @@ class OpenAIClient(BaseAIClient):
         except Exception as e:
             self._raise_safe_error("OpenAI REST 调用失败", e)
 
+    @staticmethod
+    def _responses_input(messages):
+        return [
+            {**message, 'content': [
+                {'type': 'input_text', 'text': part['text']} if part.get('type') == 'text'
+                else {'type': 'input_image', **part['image_url']} if part.get('type') == 'image_url'
+                else part
+                for part in message['content']
+            ]} if isinstance(message.get('content'), list) else message
+            for message in messages
+        ]
+
     def _rest_responses_completion(self, messages, params=None, **kwargs):
         if not self.api_key and not self._is_local_endpoint():
             raise AIClientError("OpenAI API Key 未配置")
@@ -446,7 +458,7 @@ class OpenAIClient(BaseAIClient):
         headers = self._request_headers()
         data = {
             "model": params.get("model") or kwargs.get("model") or self.model_config.get("chat", "gpt-3.5-turbo"),
-            "input": messages,
+            "input": self._responses_input(messages),
             "temperature": params.get("temperature", kwargs.get("temperature", self.model_config.get('temperature', 0.7))),
             "max_output_tokens": params.get("max_tokens", kwargs.get("max_tokens", self.model_config.get('max_tokens', 2000))),
         }
@@ -518,7 +530,7 @@ class OpenAIClient(BaseAIClient):
         try:
             response = self.client.responses.create(
                 model=params.get('model', 'gpt-3.5-turbo'),
-                input=messages,
+                input=self._responses_input(messages),
                 temperature=params.get('temperature', 0.7),
                 max_output_tokens=params.get('max_tokens', 2000),
             )

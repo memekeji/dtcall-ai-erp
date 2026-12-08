@@ -33,6 +33,10 @@
         margin: 0;
     }
 
+    .ai-attachment { margin-block: 6px; overflow-wrap: anywhere; }
+    .ai-attachment img { display: block; max-width: min(240px, 100%); max-height: 180px; object-fit: contain; margin-top: 6px; }
+    .ai-attachment .layui-btn { margin-inline-start: 8px; }
+
     .ai-voice-btn {
         min-width: 42px;
         padding: 0 12px;
@@ -218,9 +222,12 @@
                 <div class="layui-card-header" id="chatHeader">请选择一个会话</div>
                 <div class="layui-card-body" id="chatMessages" style="flex: 1; overflow: auto; background: #fafafa;"></div>
                 <div class="ai-chat-input-panel">
+                    <div id="chatAttachmentList" aria-live="polite"></div>
                     <form class="ai-chat-form" id="chatForm">
                         {% csrf_token %}
                         <input type="text" id="chatInput" autocomplete="off" placeholder="输入消息，回车发送" class="layui-input">
+                        <input type="file" id="chatFiles" hidden multiple accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.csv,.pdf,.docx">
+                        <button type="button" id="btnAttach" class="layui-btn layui-btn-primary ai-voice-btn" title="添加附件" aria-label="添加附件"><i class="layui-icon layui-icon-file" aria-hidden="true"></i></button>
                         <button type="button" class="layui-btn layui-btn-primary ai-voice-btn" id="btnVoice" title="语音输入" aria-label="语音输入">
                             <i class="layui-icon layui-icon-voice"></i>
                         </button>
@@ -320,11 +327,21 @@ layui.use(['layer', 'jquery'], function() {
         return String(value);
     }
 
+    function attachmentMarkup(name, imageUrl, link) {
+        var label = escapeHtml(name || '附件');
+        return '<div class="ai-attachment">' + (link ? '<a href="' + escapeHtml(link) + '" target="_blank" rel="noopener">' + label + ' · 打开预览</a>' : label) +
+            (imageUrl ? '<img src="' + escapeHtml(imageUrl) + '" alt="' + label + '" loading="lazy">' : '') + '</div>';
+    }
+
     function renderResultComponents(components) {
         if (!Array.isArray(components) || !components.length) return '';
         var html = '<div class="ai-result-components">';
         components.forEach(function(component) {
             if (!component || !component.type) return;
+            if (component.type === 'disk_preview' && /^\/disk\/preview\/\?file_id=\d+(?:&|$)/.test(component.url || '')) {
+                html += attachmentMarkup(component.name, /^\/disk\/image\/thumbnail\/\d+\/$/.test(component.thumbnail || '') ? component.thumbnail : '', component.url);
+                return;
+            }
             if (component.type === 'metric') {
                 html += '<div class="ai-result-metrics"><div class="ai-result-metric">' +
                     '<div class="ai-result-metric-label">' + escapeHtml(component.label || component.title || '指标') + '</div>' +
@@ -624,7 +641,7 @@ layui.use(['layer', 'jquery'], function() {
         }
     }
 
-    function renderMessage(role, content, createdAt, task, options, recognitionMeta, components, citations) {
+    function renderMessage(role, content, createdAt, task, options, recognitionMeta, components, citations, attachments) {
         var isUser = role === 'user';
         var align = isUser ? 'right' : 'left';
         var bg = isUser ? '#e6f4ff' : '#fff';
@@ -632,6 +649,10 @@ layui.use(['layer', 'jquery'], function() {
         var timeText = createdAt ? ('<div style="font-size:12px;color:#999;margin-top:6px;">' + escapeHtml(createdAt) + '</div>') : '';
 
         var displayContent = isUser ? escapeHtml(content) : escapeHtml(content).replace(/\n/g, '<br>');
+        var attachmentHtml = isUser ? (attachments || []).map(function(item) {
+            var url = /^(?:\/ai\/chat\/\d+\/\?message=\d+&attachment=[0-2]|blob:[^\s]+)$/.test(item.image_url || '') ? item.image_url : '';
+            return attachmentMarkup(item.name, url, url);
+        }).join('') : '';
         var recognitionHtml = !isUser ? renderRecognitionMeta(recognitionMeta) : '';
         var taskHtml = !isUser && task && task.type === 'business_handoff' ? renderTaskCard(task, options || task.options || []) : '';
         var componentsHtml = !isUser ? renderResultComponents(components) : '';
@@ -644,6 +665,7 @@ layui.use(['layer', 'jquery'], function() {
                 '<div style="display:inline-block;width:' + messageWidth + ';max-width:' + maxWidth + ';box-sizing:border-box;text-align:left;background:' + bg + ';border:1px solid #eee;border-radius:8px;padding:10px 12px;">' +
                     '<div style="font-size:12px;color:#666;margin-bottom:6px;">' + title + '</div>' +
                     '<div style="word-break:break-word;">' + displayContent + '</div>' +
+                    attachmentHtml +
                     componentsHtml +
                     recognitionHtml +
                     citationHtml +
@@ -666,8 +688,11 @@ layui.use(['layer', 'jquery'], function() {
         scrollMessagesToBottom();
     }
 
-    function appendUserMessage(content) {
-        appendRenderedMessage(renderMessage('user', content));
+    function appendUserMessage(content, attachments) {
+        var $message = $(renderMessage('user', content, null, null, null, null, null, null, attachments));
+        $('#chatMessages').append($message);
+        scrollMessagesToBottom();
+        return $message;
     }
 
     function appendAssistantStreamMessage() {
@@ -843,7 +868,7 @@ layui.use(['layer', 'jquery'], function() {
         }
     }
 
-    function startChatStream(text) {
+    function startChatStream(text, attachments, userMessage) {
         var chatId = currentChatId;
         var assistantText = '';
         var assistantMessage = appendAssistantStreamMessage();
@@ -893,6 +918,14 @@ layui.use(['layer', 'jquery'], function() {
 
         return Promise.resolve().then(function() {
             requestId = window.crypto.randomUUID ? window.crypto.randomUUID() : Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function(byte) { return byte.toString(16).padStart(2, '0'); }).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
+            var fields = {chat_id: chatId || '', request_id: requestId, message: text,
+                page_context: JSON.stringify(getStoredPageContext() || {})};
+            var body = new URLSearchParams(fields);
+            if (attachments && attachments.length) {
+                body = new FormData();
+                Object.keys(fields).forEach(function(key) { body.append(key, fields[key]); });
+                attachments.forEach(function(item) { body.append('attachments', item.file); });
+            }
             return fetch('/ai/chat/stream/', {
             method: 'POST',
             headers: {
@@ -900,16 +933,23 @@ layui.use(['layer', 'jquery'], function() {
                 'X-Requested-With': 'XMLHttpRequest',
                 'Accept': 'text/event-stream'
             },
-            body: new URLSearchParams({
-                chat_id: chatId || '',
-                request_id: requestId,
-                message: text,
-                page_context: JSON.stringify(getStoredPageContext() || {})
-            }),
+            body: body,
             signal: streamController.signal
             });
         }).then(function(response) {
             if (!response.ok) {
+                if (attachments && attachments.length && (response.status === 400 || response.status === 413)) {
+                    return response.json().catch(function() { return {}; }).then(function(data) {
+                        if (!isCurrent()) return;
+                        completed = true;
+                        draftAttachments = attachments;
+                        renderDraftAttachments();
+                        $('#chatInput').val(text);
+                        userMessage.remove();
+                        assistantMessage.remove();
+                        layer.msg(escapeHtml(data.message || '附件未发送，请缩小附件后重试'));
+                    });
+                }
                 throw new Error('HTTP ' + response.status);
             }
             if (!response.body || !response.body.getReader) {
@@ -1516,6 +1556,11 @@ layui.use(['layer', 'jquery'], function() {
 
     function openChat(chatId) {
         abortActiveChatStream();
+        if (String(currentChatId) !== String(chatId)) {
+            draftAttachments.forEach(function(item) { if (item.image_url) URL.revokeObjectURL(item.image_url); });
+            draftAttachments = [];
+            renderDraftAttachments();
+        }
         var sequence = ++chatLoadSequence;
         chatHistoryLoading = true;
         currentChatId = chatId;
@@ -1533,7 +1578,7 @@ layui.use(['layer', 'jquery'], function() {
                 setHeader(res.title || ('会话 #' + res.id));
                 var html = '';
                 (res.messages || []).forEach(function(m) {
-                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.components, m.citations);
+                    html += renderMessage(m.role, m.content, m.created_at, m.task, m.options, m.recognition_meta, m.components, m.citations, m.attachments);
                 });
                 $('#chatMessages').html(html);
                 bindRenderedTaskCards();
@@ -1590,10 +1635,45 @@ layui.use(['layer', 'jquery'], function() {
         });
     }
 
-    function dispatchChatMessage(text) {
+    var draftAttachments = [];
+    function renderDraftAttachments() {
+        var list = $('#chatAttachmentList').empty();
+        draftAttachments.forEach(function(item, index) {
+            var row = $(attachmentMarkup(item.name, item.image_url, ''));
+            row.append($('<button type="button" class="layui-btn layui-btn-primary layui-btn-xs">移除</button>')
+                .attr('aria-label', '移除 ' + item.name).on('click', function() {
+                    if (item.image_url) URL.revokeObjectURL(item.image_url);
+                    draftAttachments.splice(index, 1);
+                    renderDraftAttachments();
+                }));
+            list.append(row);
+        });
+    }
+
+    $('#btnAttach').on('click', function() {
+        if (activeChatStreamController || chatHistoryLoading) {
+            layer.msg('请等待当前会话加载或回复完成');
+            return;
+        }
+        $('#chatFiles').trigger('click');
+    });
+    $('#chatFiles').on('change', function() {
+        Array.from(this.files).forEach(function(file) {
+            if (draftAttachments.length >= 3 || !file.size || file.size > 5 * 1024 * 1024) {
+                layer.msg('最多 3 个非空附件，单个不超过 5 MiB');
+                return;
+            }
+            draftAttachments.push({name: file.name, file: file,
+                image_url: /\.(png|jpe?g|gif|webp)$/i.test(file.name) ? URL.createObjectURL(file) : ''});
+        });
+        this.value = '';
+        renderDraftAttachments();
+    });
+
+    function dispatchChatMessage(text, attachments) {
         abortActiveChatStream();
-        appendUserMessage(text);
-        startChatStream(text);
+        var userMessage = appendUserMessage(text, attachments);
+        startChatStream(text, attachments, userMessage);
     }
 
     function sendMessage(forcedText) {
@@ -1613,10 +1693,15 @@ layui.use(['layer', 'jquery'], function() {
             return;
         }
         var text = typeof forcedText === 'string' ? forcedText : $('#chatInput').val();
-        if (!text || !text.trim()) return;
+        var attachments = typeof forcedText === 'string' ? [] : draftAttachments;
+        if ((!text || !text.trim()) && !attachments.length) return;
+        if (attachments.length) {
+            draftAttachments = [];
+            renderDraftAttachments();
+        }
         $('#chatInput').val('');
 
-        dispatchChatMessage(text);
+        dispatchChatMessage(text || '', attachments);
     }
 
     $('#chatList').on('click', '.layui-menu-item', function() {

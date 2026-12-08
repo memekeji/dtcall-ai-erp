@@ -1801,7 +1801,8 @@ class ImageThumbnailView(LoginRequiredMixin, View):
             full_file_path = os.path.join(
                 settings.MEDIA_ROOT, disk_file.file_path)
 
-            if not os.path.exists(full_file_path):
+            is_valid, _ = validate_file_path_security(full_file_path, settings.MEDIA_ROOT)
+            if not is_valid or not os.path.isfile(full_file_path):
                 return JsonResponse({'code': 1, 'msg': '文件不存在'}, json_dumps_params={
                                     'ensure_ascii': False})
 
@@ -1812,7 +1813,7 @@ class ImageThumbnailView(LoginRequiredMixin, View):
                 response = HttpResponse(
                     thumbnail_data, content_type='image/jpeg')
                 response['Content-Disposition'] = f'inline; filename="thumb_{size}_{disk_file.name}.jpg"'
-                response['Cache-Control'] = 'public, max-age=86400'
+                response['Cache-Control'] = 'private, no-store'
                 return response
 
             except Exception as e:
