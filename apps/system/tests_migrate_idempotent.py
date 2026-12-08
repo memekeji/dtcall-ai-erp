@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from importlib import import_module
 from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import MagicMock, call, patch
@@ -12,7 +13,7 @@ from django.db.backends.mysql.schema import DatabaseSchemaEditor
 from django.db import connection, models
 from django.db.migrations import AddField, AlterField, CreateModel, Migration, RemoveField, RenameField, RunPython
 from django.db.migrations.recorder import MigrationRecorder
-from django.test import SimpleTestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from apps.system.migration_recovery import MigrationRecoveryError, RecoverySchemaEditor, recovery_schema_editor
@@ -223,6 +224,30 @@ class MigrationRecoveryTests(SimpleTestCase):
                 self.assertTrue(issubclass(self.connection.SchemaEditorClass, RecoverySchemaEditor))
                 raise RuntimeError('migration failed')
         self.assertIs(self.connection.SchemaEditorClass, original)
+
+
+class WorkforceMenuMigrationTests(TestCase):
+    def test_moves_and_restores_menu_on_renamed_table(self):
+        from apps.user.models import Menu, SystemModule
+
+        migration = import_module('apps.system.migrations.0010_workforce_hr_menus')
+        old_module = SystemModule.objects.create(name='旧菜单模块', code='audit-old-menu')
+        new_module = SystemModule.objects.create(name='新菜单模块', code='audit-new-menu')
+        source, _ = Menu.objects.update_or_create(pk=1162, defaults={'module': old_module})
+        target, _ = Menu.objects.update_or_create(pk=1107, defaults={'module': new_module})
+        child, _ = Menu.objects.update_or_create(pk=12571, defaults={'pid': source, 'module': old_module})
+        unrelated = Menu.objects.create(pid=source, module=old_module)
+        editor = connection.schema_editor()
+
+        migration.forward(None, editor)
+        child.refresh_from_db()
+        unrelated.refresh_from_db()
+        self.assertEqual((child.pid_id, child.module_id), (target.pk, new_module.pk))
+        self.assertEqual((unrelated.pid_id, unrelated.module_id), (source.pk, old_module.pk))
+
+        migration.backward(None, editor)
+        child.refresh_from_db()
+        self.assertEqual((child.pid_id, child.module_id), (source.pk, old_module.pk))
 
 
 @skipUnless(connection.vendor == 'mysql', 'Requires a MySQL test database')

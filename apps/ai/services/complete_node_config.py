@@ -14,7 +14,7 @@
 import os
 import django
 from typing import Dict, List, Any, Optional
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import logging
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dtcall.settings')
@@ -149,7 +149,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 default=[],
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "name": {"type": "string", "label": "参数名称"},
                     "type": {"type": "select", "label": "类型", "options": [
                         {"value": "string", "label": "字符串"},
                         {"value": "number", "label": "数字"},
@@ -157,8 +157,8 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                         {"value": "array", "label": "数组"},
                         {"value": "object", "label": "对象"},
                     ]},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "required": {"type": "boolean", "label": "必填", "default": False},
+                    "default": {"type": "string", "label": "默认值"},
                     "description": {"type": "string", "label": "说明"},
                 }
             ),
@@ -346,10 +346,10 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 depends_on={"input_type": ["database"]},
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "query": {"type": "text", "label": "查询语句"},
                     "fields": {"type": "array", "label": "查询字段", "default": ["*"]},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "parameters": {"type": "object", "label": "查询参数"},
+                    "timeout": {"type": "number", "label": "超时时间", "default": 30},
                     "limit": {"type": "number", "label": "限制", "default": 100},
                 }
             ),
@@ -361,11 +361,12 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 depends_on={"input_type": ["api"]},
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "api_url": {"type": "string", "label": "API地址"},
                     "method": {"type": "select", "label": "方法", "options": [
                         {"value": "GET"}, {"value": "POST"}, {"value": "PUT"}
                     ], "default": "GET"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "headers": {"type": "object", "label": "请求头"},
+                    "body": {"type": "text", "label": "请求内容"},
                     "auth_type": {"type": "select", "label": "认证", "options": [
                         {"value": "none"}, {"value": "bearer"}, {"value": "basic"}
                     ], "default": "none"},
@@ -379,9 +380,9 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 depends_on={"input_type": ["csv"]},
                 properties={
-                    "\1": {"type": "\2", "label": "\3", "default": "\4"},
+                    "file_path": {"type": "string", "label": "文件路径"},
                     "has_header": {"type": "boolean", "label": "包含表头", "default": True},
-                    "\1": {"type": "\2", "label": "\3", "default": "\4"},
+                    "delimiter": {"type": "string", "label": "分隔符", "default": ","},
                 }
             ),
         },
@@ -986,9 +987,9 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="所有可能的分类类别",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "value": {"type": "string", "label": "分类值"},
+                    "label": {"type": "string", "label": "分类名称"},
+                    "description": {"type": "string", "label": "分类说明"},
                 }
             ),
             'input_variable': FieldConfig(
@@ -1205,10 +1206,10 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="需要识别的意图列表",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "name": {"type": "string", "label": "意图名称"},
+                    "examples": {"type": "array", "label": "示例表达"},
+                    "description": {"type": "string", "label": "意图说明"},
+                    "response": {"type": "string", "label": "建议回复"},
                 }
             ),
             'input_variable': FieldConfig(
@@ -1441,8 +1442,8 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                             {"value": "is_false", "label": "为假"},
                         ]
                     ),
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "field": {"type": "string", "label": "字段"},
+                    "value": {"type": "string", "label": "比较值"},
                 },
                 depends_on={"condition_type": ["if_else", "logic"]}
             ),
@@ -1453,9 +1454,9 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="SWITCH模式的各case分支",
                 required=False,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "value": {"type": "string", "label": "匹配值"},
+                    "label": {"type": "string", "label": "分支名称"},
+                    "output": {"type": "string", "label": "输出标识"},
                 },
                 depends_on={"condition_type": ["switch"]}
             ),
@@ -1752,9 +1753,9 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="并行执行的分支列表",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "name": {"type": "string", "label": "分支名称"},
+                    "description": {"type": "string", "label": "分支说明"},
+                    "output_variable": {"type": "string", "label": "输出变量"},
                 }
             ),
             'timeout': FieldConfig(
@@ -1827,8 +1828,8 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="要聚合的源变量列表",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "name": {"type": "string", "label": "变量名称"},
+                    "alias": {"type": "string", "label": "结果名称"},
                 }
             ),
             'output_variable': FieldConfig(
@@ -1881,8 +1882,8 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="要聚合的参数",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "name": {"type": "string", "label": "参数名称"},
+                    "value": {"type": "string", "label": "参数值"},
                     "type": {"type": "select", "label": "类型", "options": [
                         {"value": "string"}, {"value": "number"},
                         {"value": "boolean"}, {
@@ -1975,8 +1976,8 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 depends_on={"assignment_type": ["conditional"]},
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "condition": {"type": "string", "label": "条件表达式"},
+                    "value": {"type": "string", "label": "赋值结果"},
                 }
             ),
             'default_value': FieldConfig(
@@ -2074,9 +2075,9 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 depends_on={"transformation_type": ["map"]},
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "source": {"type": "string", "label": "源字段"},
+                    "target": {"type": "string", "label": "目标字段"},
+                    "default": {"type": "string", "label": "默认值"},
                 }
             ),
             # 过滤配置
@@ -2096,7 +2097,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 depends_on={"transformation_type": ["sort"]},
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "field": {"type": "string", "label": "排序字段"},
                     "order": {"type": "select", "label": "方向", "options": [
                         {"value": "asc"}, {"value": "desc"}
                     ]},
@@ -2250,7 +2251,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="按这些字段进行分组",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "field": {"type": "string", "label": "分组字段"},
                 }
             ),
             'aggregations': FieldConfig(
@@ -2258,7 +2259,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 label="聚合操作",
                 required=True,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "field": {"type": "string", "label": "聚合字段"},
                     "function": FieldConfig(
                         type="select",
                         label="聚合函数",
@@ -2274,7 +2275,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                             {"value": "stddev", "label": "标准差"},
                         ]
                     ),
-                    "\1": {"type": "\2", "label": "\3"},
+                    "alias": {"type": "string", "label": "结果名称"},
                 }
             ),
             'having': FieldConfig(
@@ -2679,11 +2680,11 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="认证相关信息",
                 required=False,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3", "default": "\4"},
+                    "username": {"type": "string", "label": "用户名"},
+                    "password": {"type": "string", "label": "密码"},
+                    "token": {"type": "string", "label": "访问令牌"},
+                    "api_key": {"type": "string", "label": "API密钥"},
+                    "client_id": {"type": "string", "label": "客户端ID", "default": ""},
                 }
             ),
             'timeout': FieldConfig(
@@ -2879,10 +2880,10 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 required=False,
                 properties={
                     "fields": {"type": "array", "label": "查询字段", "default": ["*"]},
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "filters": {"type": "object", "label": "筛选条件"},
+                    "order_by": {"type": "array", "label": "排序字段"},
                     "limit": {"type": "number", "label": "限制", "default": 100},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "offset": {"type": "number", "label": "偏移量", "default": 0},
                 }
             ),
             'sql_query': FieldConfig(
@@ -3359,13 +3360,13 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
     configs['code_execution'] = NodeConfig(
         name="代码执行",
         node_type="code_execution",
-        description="执行Python代码块",
+        description="代码执行节点当前禁用，需独立隔离执行服务",
         category="其他功能",
         config_fields={
             'code': FieldConfig(
                 type="code",
                 label="代码",
-                description="要执行的Python代码",
+                description="当前不会在Web进程执行代码",
                 required=True,
                 language="python",
                 multiline=True,
@@ -3433,7 +3434,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
     configs['code_block'] = NodeConfig(
         name="代码块",
         node_type="code_block",
-        description="用于组织代码片段的容器节点",
+        description="代码块节点当前禁用，需独立隔离执行服务",
         category="其他功能",
         config_fields={
             'language': FieldConfig(
@@ -3623,8 +3624,8 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="通知接收者列表",
                 required=False,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
-                    "\1": {"type": "\2", "label": "\3"},
+                    "users": {"type": "array", "label": "用户列表"},
+                    "emails": {"type": "array", "label": "邮箱列表"},
                 },
                 depends_on={"notification_type": ["email", "in_app"]}
             ),
@@ -3684,7 +3685,7 @@ def get_all_node_configs() -> Dict[str, NodeConfig]:
                 description="选择题的选项",
                 required=False,
                 properties={
-                    "\1": {"type": "\2", "label": "\3"},
+                    "value": {"type": "string", "label": "选项值"},
                     "label": {"type": "string", "label": "选项标签"},
                 },
                 depends_on={"question_type": ["choice", "multi_choice"]}
@@ -3847,7 +3848,7 @@ def get_node_config_schema(node_type: str) -> Dict:
 
         # 添加属性定义（针对array类型）
         if field_config.properties:
-            field_schema["properties"] = field_config.properties
+            field_schema["properties"] = asdict(field_config)["properties"]
 
         schema[field_name] = field_schema
 

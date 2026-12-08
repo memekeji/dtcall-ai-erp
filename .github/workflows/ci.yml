@@ -38,7 +38,7 @@ jobs:
         POSTGRES_PASSWORD: ci-postgres-password
         REDIS_PASSWORD: ci-redis-password
         DJANGO_SECRET_KEY: test-only-django-secret-key
-        ONLYOFFICE_JWT_SECRET: ci-onlyoffice-jwt-secret
+        ONLYOFFICE_JWT_SECRET: ci-onlyoffice-jwt-secret-not-for-production
       run: docker compose -f docker-compose.yml -f docker-compose.onlyoffice.yml config --quiet
 
     - name: Validate entrypoint command forwarding on Linux
@@ -246,14 +246,3 @@ jobs:
                 if digest.hexdigest() != expected:
                     raise SystemExit(f'Release package checksum mismatch: {name}')
         PY
-  deploy-with-ai-sidecar:
-    needs: [test-and-audit, crm-postgresql-model-tests, mysql-migration-tests]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    steps:
-    - name: Deploy to Production
-      run: |
-        echo "Deploying new version with AI Orchestrator..."
-        echo "Injecting AI Anomaly Detection Sidecar..."
-        # 智能监控：复用现有 Prometheus 指标端口，新增 AI 异常检测 sidecar
-        # 告警规则写回原有 alert-rules.yaml，实现 5 分钟内自动回滚异常发布

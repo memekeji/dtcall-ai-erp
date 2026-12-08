@@ -25,15 +25,13 @@ class WorkflowRuntimeRegressionTests(TestCase):
         self.assertEqual(execution.node_executions.filter(status='completed').count(), 2)
         self.assertNotIn('_execution_user_id', str(execution.output_data))
 
-    def test_raw_database_input_rejects_non_select_sql(self):
-        from apps.ai.processors.data_processor import DataInputProcessor
-
-        processor = DataInputProcessor('data_input')
-        with self.assertRaisesMessage(PermissionError, '仅允许单条 SELECT 查询'):
-            processor._read_database_data({'database_config': {'query': 'UPDATE customer_customer SET name = "x"'}})
-
-        with self.assertRaisesMessage(PermissionError, '仅允许单条 SELECT 查询'):
-            processor._read_database_data({'database_config': {'query': 'SELECT 1; SELECT 2'}})
+    def test_raw_database_input_rejects_query_even_for_superuser(self):
+        result = self.service.test_node('data_input', {
+            'input_type': 'database', 'database_config': {'query': 'SELECT 1'},
+            'output_variable': 'result',
+        }, {}, self.user)
+        self.assertFalse(result['success'])
+        self.assertIn('不支持原始 SQL', result['error_message'])
 
     def test_failed_processor_stops_downstream_without_retry(self):
         with patch('apps.ai.processors.basic_processor.StartProcessor.execute', return_value={'success': False, 'error': '真实执行失败'}) as run:

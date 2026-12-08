@@ -46,6 +46,7 @@ pandas==2.1.3
 python-dateutil==2.8.2
 cryptography==41.0.7
 httpx==0.27.0
+concurrent-log-handler==0.9.29
 tldextract==5.1.2
 protego==0.6.2
 

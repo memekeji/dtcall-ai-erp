@@ -1,6 +1,6 @@
 import hashlib
 import json
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 
 import requests
 from django.conf import settings
@@ -337,7 +337,7 @@ def build_editor_config_from_urls(
         config['editorConfig']['callbackUrl'] = callback_url
 
     jwt_secret = get_runtime_config()['jwt_secret']
-    if jwt_secret and jwt is not None:
+    if len(jwt_secret.encode('utf-8')) >= 32 and jwt is not None:
         config['token'] = jwt.encode(config, jwt_secret, algorithm='HS256')
 
     return config
@@ -370,8 +370,8 @@ def extract_callback_token(request, payload):
 
 def validate_callback_token(request, payload):
     jwt_secret = get_runtime_config()['jwt_secret']
-    if not jwt_secret:
-        return True
+    if len(jwt_secret.encode('utf-8')) < 32:
+        return False
     if jwt is None:
         return False
 
@@ -380,7 +380,7 @@ def validate_callback_token(request, payload):
         return False
 
     try:
-        jwt.decode(token, jwt_secret, algorithms=['HS256', 'HS384', 'HS512'])
+        jwt.decode(token, jwt_secret, algorithms=['HS256'])
         return True
     except Exception:
         return False
@@ -391,10 +391,50 @@ def should_persist_status(status):
 
 
 def fetch_saved_document(url):
+    config = get_runtime_config()
+    server = urlsplit(config['server_url'])
+    target = urlsplit(str(url or ''))
+    server_port = server.port or (443 if server.scheme.lower() == 'https' else 80)
+    target_port = target.port or (443 if target.scheme.lower() == 'https' else 80)
+    if (
+        not server.hostname
+        or target.scheme.lower() != server.scheme.lower()
+        or target.hostname is None
+        or target.hostname.casefold() != server.hostname.casefold()
+        or target_port != server_port
+        or target.username is not None
+        or target.password is not None
+        or target.fragment
+    ):
+        raise ValueError('ONLYOFFICE 回调下载地址与配置的文档服务不匹配')
+
     response = requests.get(
         url,
         timeout=60,
-        verify=get_runtime_config()['verify_ssl'],
+        verify=config['verify_ssl'],
+        allow_redirects=False,
+        stream=True,
     )
-    response.raise_for_status()
-    return response.content
+    max_bytes = 100 * 1024 * 1024
+    try:
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError('ONLYOFFICE 文档下载不允许重定向')
+        try:
+            content_length = int(response.headers.get('Content-Length') or 0)
+        except (TypeError, ValueError):
+            raise ValueError('ONLYOFFICE 文档长度无效') from None
+        if content_length > max_bytes:
+            raise ValueError('ONLYOFFICE 文档超过允许大小')
+        chunks = []
+        total = 0
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError('ONLYOFFICE 文档超过允许大小')
+            chunks.append(chunk)
+        return b''.join(chunks)
+    finally:
+        response.close()

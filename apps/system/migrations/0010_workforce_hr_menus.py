@@ -2,13 +2,21 @@ from django.db import migrations
 
 
 def move_workforce_menus(apps, schema_editor, source, destination):
-    Menu = apps.get_model('user', 'Menu')
-    menus = Menu.objects.using(schema_editor.connection.alias)
-    parent = menus.filter(pk=destination).first()
-    if parent:
-        menus.filter(pk__in=(12571, 12573, 12575, 12576), pid_id=source).update(
-            pid_id=parent.pk, module_id=parent.module_id,
-        )
+    tables = schema_editor.connection.introspection.table_names()
+    # The historical app state may predate user.0002 even when its DDL is present.
+    table_name = next((name for name in ('system_menu', 'mimu_menu') if name in tables), None)
+    if table_name is None:
+        return
+    table = schema_editor.quote_name(table_name)
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute(f'SELECT module_id FROM {table} WHERE id = %s', [destination])
+        parent = cursor.fetchone()
+        if parent is not None:
+            cursor.execute(
+                f'UPDATE {table} SET pid_id = %s, module_id = %s '
+                'WHERE pid_id = %s AND id IN (12571, 12573, 12575, 12576)',
+                [destination, parent[0], source],
+            )
 
 
 def forward(apps, schema_editor):

@@ -10,6 +10,7 @@ import asyncio
 
 from apps.ai.processors.base_processor import BaseNodeProcessor, NodeProcessorRegistry
 from apps.ai.processors.condition_processor import SafeExpressionEvaluator
+from apps.ai.processors.safe_http import request_public_url
 from apps.ai.services.ai_analysis_service import AIAnalysisService
 
 logger = logging.getLogger(__name__)
@@ -329,7 +330,7 @@ class CodeExecutionProcessor(BaseNodeProcessor):
                 'type': 'string',
                 'required': True,
                 'label': '代码',
-                'description': '要执行的Python代码',
+                'description': '代码节点当前禁用，需独立隔离执行服务',
                 'multiline': True,
                 'rows': 10,
                 'placeholder': '输入您的Python代码，可使用 {{变量名}} 引用上下文变量'
@@ -361,58 +362,16 @@ class CodeExecutionProcessor(BaseNodeProcessor):
                 'required': False,
                 'label': '启用沙箱',
                 'default': True,
-                'description': '是否在沙箱环境中执行代码'
+                'description': '保留兼容字段，当前不会启用进程内执行'
             }
         }
 
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        """异步执行代码"""
-        output = {}
-
-        try:
-            code = config.get('code', '')
-            input_variables = config.get('input_variables', [])
-            output_variables = config.get('output_variables', [])
-            config.get('timeout', 30)
-            sandbox_enabled = config.get('sandbox_enabled', True)
-
-            local_vars = {}
-            for var_name in input_variables:
-                if var_name in context:
-                    local_vars[var_name] = context[var_name]
-
-            if sandbox_enabled:
-                import restrictedpython
-                result = restrictedpython.compile_restricted(
-                    code, '<string>', 'exec')
-                if result.errors:
-                    raise RuntimeError(f"代码编译错误: {result.errors}")
-
-                glb = {
-                    '__builtins__': restrictedpython.safe_builtins,
-                    '_print_': print,
-                    '_getattr_': getattr,
-                    '_setattr_': setattr,
-                    '_delattr_': delattr
-                }
-                exec(result.code, glb, local_vars)
-            else:
-                glb = {'__builtins__': __builtins__}
-                exec(code, glb, local_vars)
-
-            for var_name in output_variables:
-                if var_name in local_vars:
-                    output[var_name] = local_vars[var_name]
-
-            output['code_execution_success'] = True
-
-        except Exception as e:
-            logger.error(f"代码执行失败: {e}")
-            output['code_execution_success'] = False
-            output['error_message'] = '代码执行失败，请检查代码配置后重试'
-
-        return output
+        return {
+            'code_execution_success': False,
+            'error_message': '代码执行节点已禁用，需配置独立隔离执行服务后才能启用',
+        }
 
     def execute(self, config: Dict[str, Any],
                 context: Dict[str, Any]) -> Dict[str, Any]:
@@ -680,6 +639,7 @@ class ParallelProcessor(BaseNodeProcessor):
 
                     result['task_id'] = task_id
                     result['task_name'] = task.get('task_name', '')
+                    result['status'] = 'failed' if result.get('success') is False else 'completed'
                     return result
 
                 except Exception as e:
@@ -733,8 +693,6 @@ class ParallelProcessor(BaseNodeProcessor):
     async def _execute_api_call(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
         """执行API调用"""
-        import aiohttp
-
         output = {}
         try:
             url = config.get('url', '')
@@ -747,20 +705,20 @@ class ParallelProcessor(BaseNodeProcessor):
                 if isinstance(body, str):
                     body = body.replace(f'{{{{{key}}}}}', str(value))
 
-            timeout = aiohttp.ClientTimeout(total=config.get('timeout', 30))
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.request(method, url, headers=headers, data=body) as response:
-                    output['status_code'] = response.status
-                    output['response_time'] = response.elapsed.total_seconds()
-                    if 'application/json' in response.headers.get(
-                            'content-type', ''):
-                        output['response_body'] = await response.json()
-                    else:
-                        output['response_body'] = await response.text()
-                    output['success'] = response.status < 400
+            response = await asyncio.to_thread(
+                request_public_url, method, url, headers=headers,
+                timeout=config.get('timeout', 30),
+                **({'content': body} if isinstance(body, str) else {'data': body}),
+            )
+            output['status_code'] = response.status_code
+            output['response_time'] = response.elapsed.total_seconds()
+            output['response_body'] = (
+                response.json() if 'application/json' in response.headers.get('content-type', '')
+                else response.text
+            )
+            output['success'] = 200 <= response.status_code < 300
 
-        except Exception as e:
-            logger.error(f"并行API调用失败: {e}")
+        except Exception:
             output['success'] = False
             output['error'] = 'API调用失败，请检查接口配置后重试'
 

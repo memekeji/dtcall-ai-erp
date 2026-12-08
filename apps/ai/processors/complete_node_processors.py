@@ -7,16 +7,19 @@ Reference implementation based on Dify and Coze platform standards
 import json
 import re
 import logging
+from string import Formatter
 from typing import Dict, Any
 import asyncio
-from datetime import datetime, timedelta
-from urllib.parse import urlencode, quote
+from datetime import datetime
+from urllib.parse import quote
 import hashlib
 import uuid
 
 from apps.ai.processors.base_processor import BaseNodeProcessor, NodeProcessorRegistry
 from apps.ai.processors.condition_processor import SafeExpressionEvaluator
+from apps.ai.processors.safe_http import request_public_url
 from apps.ai.services.ai_analysis_service import AIAnalysisService
+from apps.spider.connectors.base import RetryableSourceError
 
 logger = logging.getLogger(__name__)
 
@@ -678,8 +681,8 @@ class TemplateProcessor(BaseNodeProcessor):
         try:
             if template_format == 'jinja2':
                 try:
-                    from jinja2 import Template as Jinja2Template
-                    jinja_template = Jinja2Template(template)
+                    from jinja2.sandbox import ImmutableSandboxedEnvironment
+                    jinja_template = ImmutableSandboxedEnvironment().from_string(template)
                     rendered = jinja_template.render(**render_context)
                 except ImportError:
                     for key, value in render_context.items():
@@ -688,6 +691,9 @@ class TemplateProcessor(BaseNodeProcessor):
                         rendered = rendered.replace(
                             '{{ ' + key + ' }}', str(value))
             elif template_format == 'python':
+                if any(field is not None and (not field.isidentifier() or spec)
+                       for _, field, spec, _ in Formatter().parse(template)):
+                    raise ValueError('只允许引用已配置的变量名')
                 rendered = template.format(**render_context)
             else:
                 for key, value in render_context.items():
@@ -759,37 +765,11 @@ class CodeBlockProcessor(BaseNodeProcessor):
 
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        code = config.get('code', '')
-        language = config.get('language', 'python')
-        input_vars = config.get('input_variables', [])
-        output_vars = config.get('output_variables', ['result'])
-
-        input_data = {}
-        for var in input_vars:
-            input_data[var] = context.get(var)
-
-        result = {'output': {}, 'status': 'completed'}
-
-        try:
-            if language == 'python':
-                local_context = {'input_data': input_data, 'context': context}
-                exec(code, {'__builtins__': __builtins__}, local_context)
-                if 'main' in local_context:
-                    output = local_context['main'](input_data, context)
-                    for var in output_vars:
-                        result['output'][var] = output.get(var)
-                else:
-                    for var in output_vars:
-                        if var in local_context:
-                            result['output'][var] = local_context[var]
-            else:
-                result['output']['javascript_not_implemented'] = True
-        except Exception as e:
-            logger.error(f"Code block execution failed: {e}")
-            result['output']['error'] = '代码块执行失败，请检查代码配置后重试'
-            result['status'] = 'failed'
-
-        return result
+        return {
+            'output': {},
+            'error': '代码块节点已禁用，需配置独立隔离执行服务后才能启用',
+            'status': 'failed',
+        }
 
 
 @NodeProcessorRegistry.register('tool_calling')
@@ -1075,18 +1055,17 @@ class WebhookProcessor(BaseNodeProcessor):
                         'error': 'URL required'},
                     'status': 'failed'}
 
-            import aiohttp
             try:
-                async with aiohttp.ClientSession() as session:
-                    async with session.request(method, url, json=payload, headers=headers) as resp:
-                        result['status_code'] = resp.status
-                        result['response'] = await resp.text()
-            except Exception as e:
-                logger.error(f"HTTP request execution failed: {e}")
-                result['error'] = 'HTTP请求执行失败，请检查请求配置后重试'
-                result['status'] = 'failed'
+                response = await asyncio.to_thread(
+                    request_public_url, method, url, json=payload, headers=headers,
+                )
+                response.raise_for_status()
+                result['status_code'] = response.status_code
+                result['response'] = response.text
+            except Exception:
+                return {output_var: {}, 'error': 'Webhook 请求失败，请检查请求配置', 'status': 'failed'}
         else:
-            result['message'] = 'Webhook接收配置已设置'
+            return {output_var: {}, 'error': '此节点仅支持发送 Webhook', 'status': 'failed'}
 
         return {output_var: result}
 
@@ -1214,86 +1193,7 @@ class DocumentExtractorProcessor(BaseNodeProcessor):
 
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        file_var = config.get('file_variable', '')
-        file_path = self._get_variable_value(file_var, context)
-        file_type = config.get('file_type', 'txt')
-        method = config.get('extraction_method', 'text')
-        output_var = config.get('output_variable', 'extracted_content')
-
-        if not file_path:
-            return {output_var: '', 'status': 'completed'}
-
-        try:
-            if file_type == 'image' and method == 'ocr':
-                content = await self._extract_from_image(file_path)
-            elif file_type in ['pdf', 'word', 'txt', 'markdown', 'html']:
-                content = await self._extract_from_document(file_path, file_type)
-            elif file_type in ['excel', 'csv']:
-                content = await self._extract_from_spreadsheet(file_path, file_type, method)
-            else:
-                content = ''
-
-            return {output_var: content, 'status': 'completed'}
-        except Exception as e:
-            logger.error(f"Document extraction failed: {e}")
-            return {output_var: '', 'error': '文档内容提取失败，请检查文件配置后重试', 'status': 'failed'}
-
-    async def _extract_from_image(self, file_path: str) -> str:
-        return await self.ai_service.extract_text_from_image(file_path)
-
-    async def _extract_from_document(
-            self, file_path: str, file_type: str) -> str:
-        if file_type == 'pdf':
-            return await self._extract_from_pdf(file_path)
-        elif file_type == 'word':
-            return await self._extract_from_word(file_path)
-        else:
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    return f.read()
-            except BaseException:
-                return ''
-
-    async def _extract_from_pdf(self, file_path: str) -> str:
-        try:
-            import PyPDF2
-            with open(file_path, 'rb') as f:
-                reader = PyPDF2.PdfReader(f)
-                return ''.join(page.extract_text() for page in reader.pages)
-        except Exception as e:
-            logger.error(f"PDF extraction error: {e}")
-            return ''
-
-    async def _extract_from_word(self, file_path: str) -> str:
-        try:
-            from docx import Document
-            doc = Document(file_path)
-            return '\n'.join(para.text for para in doc.paragraphs)
-        except Exception as e:
-            logger.error(f"Word extraction error: {e}")
-            return ''
-
-    async def _extract_from_spreadsheet(
-            self,
-            file_path: str,
-            file_type: str,
-            method: str) -> Any:
-        import pandas as pd
-        try:
-            if file_type == 'csv':
-                df = pd.read_csv(file_path)
-            else:
-                df = pd.read_excel(file_path)
-
-            if method == 'table':
-                return df.to_dict('records')
-            elif method == 'structured':
-                return df.to_dict('list')
-            else:
-                return df.to_string()
-        except Exception as e:
-            logger.error(f"Spreadsheet extraction error: {e}")
-            return ''
+        return {'status': 'failed', 'error': '工作流文档提取暂不支持，须先接入受权限保护的文件服务'}
 
 @NodeProcessorRegistry.register('http_request')
 class HttpRequestProcessor(BaseNodeProcessor):
@@ -1373,157 +1273,71 @@ class HttpRequestProcessor(BaseNodeProcessor):
 
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        import httpx
-
         url = self._render_template(config.get('url', ''), context)
-        method = config.get('method', 'GET')
+        method = config.get('method', 'GET').upper()
         headers = config.get('headers', {})
         params = config.get('params', {})
         body = config.get('body', '')
         body_type = config.get('body_type', 'none')
         timeout = config.get('timeout', 30)
-        retry_times = config.get('retry_times', 0)
+        retry_times = max(0, min(int(config.get('retry_times', 0)), 10))
         output_var = config.get('output_variable', 'http_response')
 
         rendered_body = self._render_template(body, context) if body else None
 
-        client_kwargs = {
-            'timeout': timeout,
-            'follow_redirects': True
-        }
+        for attempt in range(retry_times + 1):
+            try:
+                request_kwargs = {
+                    'headers': headers,
+                    'params': params,
+                    'timeout': timeout,
+                }
+                if method in ['POST', 'PUT', 'PATCH'] and body_type != 'none':
+                    if body_type == 'json':
+                        request_kwargs['json'] = json.loads(rendered_body) if rendered_body else {}
+                    elif body_type == 'form':
+                        request_kwargs['data'] = json.loads(rendered_body) if rendered_body else {}
+                    elif body_type == 'raw':
+                        request_kwargs['content'] = rendered_body.encode() if rendered_body else b''
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            for attempt in range(retry_times + 1):
-                try:
-                    request_kwargs = {
-                        'url': url,
-                        'headers': headers,
-                        'params': params
-                    }
+                response = await asyncio.to_thread(
+                    request_public_url, method, url, **request_kwargs,
+                )
+                if (method in {'GET', 'HEAD'} and attempt < retry_times
+                        and (response.status_code == 408 or response.status_code >= 500)):
+                    await asyncio.sleep(1)
+                    continue
 
-                    if method in [
-                        'POST',
-                        'PUT',
-                            'PATCH'] and body_type != 'none':
-                        if body_type == 'json':
-                            request_kwargs['json'] = json.loads(
-                                rendered_body) if rendered_body else {}
-                        elif body_type == 'form':
-                            request_kwargs['data'] = urlencode(
-                                json.loads(rendered_body)) if rendered_body else {}
-                        elif body_type == 'raw':
-                            request_kwargs['content'] = rendered_body.encode(
-                            ) if rendered_body else b''
+                result = {
+                    'status_code': response.status_code,
+                    'headers': dict(response.headers),
+                    'body': response.text,
+                    'json': None
+                }
 
-                    response = await client.request(method, **request_kwargs)
+                if response.headers.get('content-type', '').startswith('application/json'):
+                    try:
+                        result['json'] = response.json()
+                    except ValueError:
+                        pass
 
-                    result = {
-                        'status_code': response.status_code,
-                        'headers': dict(response.headers),
-                        'body': response.text,
-                        'json': None
-                    }
+                return {
+                    output_var: result,
+                    'status_code': response.status_code,
+                    'status': 'completed' if 200 <= response.status_code < 300 else 'failed'}
 
-                    if response.headers.get(
-                            'content-type', '').startswith('application/json'):
-                        try:
-                            result['json'] = response.json()
-                        except BaseException:
-                            pass
-
+            except Exception as e:
+                if (attempt == retry_times or method not in {'GET', 'HEAD'}
+                        or not isinstance(e, RetryableSourceError)):
                     return {
-                        output_var: result,
-                        'status_code': response.status_code,
-                        'status': 'completed' if response.status_code < 400 else 'failed'}
-
-                except Exception as e:
-                    if attempt == retry_times:
-                        logger.error(f"HTTP request failed: {e}")
-                        return {
-                            output_var: {},
-                            'error': 'HTTP请求执行失败，请检查请求配置后重试',
-                            'status': 'failed'}
+                        output_var: {},
+                        'error': 'HTTP请求执行失败，请检查请求配置后重试',
+                        'status': 'failed'}
 
         return {output_var: {}, 'status': 'failed'}
 
 
-class DatabaseProcessor(BaseNodeProcessor):
-    """Database operation node for SQL queries"""
 
-    def __init__(self, node_type_code: str):
-        super().__init__(node_type_code)
-
-    def _get_config_schema(self) -> Dict[str, Any]:
-        return {
-            'connection_id': {
-                'type': 'string',
-                'required': True,
-                'label': 'Database Connection',
-                'placeholder': 'Select database connection'
-            },
-            'operation': {
-                'type': 'select',
-                'required': True,
-                'label': 'Operation Type',
-                'options': [
-                    {'value': 'query', 'label': 'Query (SELECT)'},
-                    {'value': 'execute',
-                     'label': 'Execute (INSERT/UPDATE/DELETE)'},
-                    {'value': 'call', 'label': 'Stored Procedure'}
-                ]
-            },
-            'sql': {
-                'type': 'text',
-                'required': True,
-                'label': 'SQL Statement',
-                'placeholder': 'SELECT * FROM table WHERE ...'
-            },
-            'params': {
-                'type': 'object',
-                'required': False,
-                'label': 'SQL Parameters'
-            },
-            'output_variable': {
-                'type': 'string',
-                'required': True,
-                'label': 'Output Variable',
-                'default': 'query_result'
-            }
-        }
-
-    async def execute_async(
-            self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        from django.db import connection
-
-        operation = config.get('operation', 'query')
-        sql = self._render_template(config.get('sql', ''), context)
-        params = config.get('params', {})
-        output_var = config.get('output_variable', 'query_result')
-
-        try:
-            rendered_params = {
-                k: self._render_template(
-                    str(v),
-                    context) for k,
-                v in params.items()}
-
-            with connection.cursor() as cursor:
-                if operation == 'query':
-                    cursor.execute(sql, rendered_params)
-                    columns = [col[0] for col in cursor.description]
-                    rows = cursor.fetchall()
-                    result = [dict(zip(columns, row)) for row in rows]
-                else:
-                    cursor.execute(sql, rendered_params)
-                    result = {
-                        'affected_rows': cursor.rowcount,
-                        'last_insert_id': cursor.lastrowid
-                    }
-
-            return {output_var: result, 'status': 'completed'}
-        except Exception as e:
-            logger.error(f"Database operation failed: {e}")
-            return {output_var: {}, 'error': '数据库操作失败，请检查SQL配置后重试', 'status': 'failed'}
 
 
 @NodeProcessorRegistry.register('sentiment_analysis')
@@ -1564,7 +1378,7 @@ class SentimentAnalysisProcessor(BaseNodeProcessor):
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
         text_var = config.get('text_variable', '')
-        text = self._get_variable_value(text_var, context)
+        text = context.get(text_var)
         analysis_type = config.get('analysis_type', 'basic')
         output_var = config.get('output_variable', 'sentiment_result')
 
@@ -1653,59 +1467,7 @@ class ImageProcessor(BaseNodeProcessor):
 
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        from PIL import Image, ImageDraw
-        import os
-
-        image_var = config.get('image_variable', '')
-        image_path = self._get_variable_value(image_var, context)
-        operation = config.get('operation', 'resize')
-        params = config.get('operation_params', {})
-        output_var = config.get('output_variable', 'image_result')
-
-        if not image_path or not os.path.exists(image_path):
-            return {
-                output_var: '',
-                'error': 'Image not found',
-                'status': 'failed'}
-
-        try:
-            with Image.open(image_path) as img:
-                if operation == 'resize':
-                    width = params.get('width', img.width)
-                    height = params.get('height', img.height)
-                    img = img.resize((width, height), Image.LANCZOS)
-                elif operation == 'crop':
-                    x = params.get('crop_x', 0)
-                    y = params.get('crop_y', 0)
-                    w = params.get('crop_w', img.width // 2)
-                    h = params.get('crop_h', img.height // 2)
-                    img = img.crop((x, y, x + w, y + h))
-                elif operation == 'rotate':
-                    angle = params.get('rotate_angle', 0)
-                    img = img.rotate(angle, expand=True)
-                elif operation == 'watermark':
-                    text = params.get('watermark_text', 'Watermark')
-                    draw = ImageDraw.Draw(img)
-                    draw.text((10, 10), text, fill=(255, 255, 255))
-                elif operation == 'ocr':
-                    return {output_var: await self._ocr_image(image_path), 'status': 'completed'}
-                elif operation == 'describe':
-                    return {output_var: await self._describe_image(image_path), 'status': 'completed'}
-
-                output_path = image_path
-                img.save(output_path)
-                return {output_var: output_path, 'status': 'completed'}
-        except Exception as e:
-            logger.error(f"Image processing failed: {e}")
-            return {output_var: '', 'error': '图片处理失败，请检查图片配置后重试', 'status': 'failed'}
-
-    async def _ocr_image(self, image_path: str) -> str:
-        from apps.ai.services.ai_analysis_service import AIAnalysisService
-        service = AIAnalysisService()
-        return await service.extract_text_from_image(image_path)
-
-    async def _describe_image(self, image_path: str) -> str:
-        return "Image description requires vision model API"
+        return {'status': 'failed', 'error': '工作流图片处理暂不支持，须先接入受权限保护的文件服务'}
 
 @NodeProcessorRegistry.register('audio_processing')
 class AudioProcessor(BaseNodeProcessor):
@@ -1761,46 +1523,7 @@ class AudioProcessor(BaseNodeProcessor):
 
     async def execute_async(
             self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        audio_var = config.get('audio_variable', '')
-        audio_path = self._get_variable_value(audio_var, context)
-        operation = config.get('operation', 'stt')
-        params = config.get('operation_params', {})
-        output_var = config.get('output_variable', 'audio_result')
-
-        try:
-            if operation == 'stt':
-                result = await self._speech_to_text(audio_path, params)
-            elif operation == 'tts':
-                text = params.get('text', '')
-                result = await self._text_to_speech(text, params)
-            elif operation == 'duration':
-                result = await self._get_duration(audio_path)
-            elif operation == 'format':
-                result = audio_path
-            else:
-                result = audio_path
-
-            return {output_var: result, 'status': 'completed'}
-        except Exception as e:
-            logger.error(f"Audio processing failed: {e}")
-            return {output_var: '', 'error': '音频处理失败，请检查音频配置后重试', 'status': 'failed'}
-
-    async def _speech_to_text(self, audio_path: str, params: Dict) -> str:
-        from apps.ai.utils.stt_service import STTService
-        if not self.stt_service:
-            self.stt_service = STTService()
-        return await self.stt_service.transcribe(audio_path, params.get('language', 'zh-CN'))
-
-    async def _text_to_speech(self, text: str, params: Dict) -> str:
-        return f"TTS output for: {text}"
-
-    async def _get_duration(self, audio_path: str) -> float:
-        try:
-            import wave
-            with wave.open(audio_path, 'rb') as w:
-                return w.getnframes() / w.getframerate()
-        except BaseException:
-            return 0.0
+        return {'status': 'failed', 'error': '工作流音频处理暂不支持，须先接入受权限保护的文件服务'}
 
 
 class MessageQueueProcessor(BaseNodeProcessor):

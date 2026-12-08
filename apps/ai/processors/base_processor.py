@@ -4,7 +4,9 @@
 """
 
 import abc
+import re
 from typing import Dict, Any, List, Optional
+
 
 
 class BaseNodeProcessor(abc.ABC):
@@ -111,6 +113,26 @@ class BaseNodeProcessor(abc.ABC):
                 })
 
         return form_config
+
+    def _render_template(self, value: Any, context: Dict[str, Any]) -> Any:
+        if not isinstance(value, str):
+            return value
+
+        def replace(match):
+            key = (match.group(1) or match.group(2)).strip()
+            current = context
+            for part in key.split('.'):
+                if isinstance(current, dict):
+                    current = current.get(part, '')
+                elif isinstance(current, (list, tuple)) and part.isdecimal():
+                    index = int(part)
+                    current = current[index] if index < len(current) else ''
+                else:
+                    current = ''
+            return str(current if current is not None else '')
+
+        return re.sub(r'\{\{\s*([^{}]+?)\s*\}\}|\$\{([^{}]+?)\}', replace, value)
+
 
     def _generate_field_config(self,
                                field_name: str,

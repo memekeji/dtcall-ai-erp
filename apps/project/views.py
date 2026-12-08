@@ -436,7 +436,7 @@ class ProjectDetailView(LoginRequiredMixin, View):
                         'id': customer.id,
                         'name': customer.name
                     })
-            except Exception as e:
+            except Exception:
                 pass
 
         # 获取关联合同
@@ -465,7 +465,7 @@ class ProjectDetailView(LoginRequiredMixin, View):
                     'status': order.status,
                     'create_time': order.create_time.strftime('%Y-%m-%d') if order.create_time else ''
                 })
-        except Exception as e:
+        except Exception:
             pass
 
         # 获取关联供应商（通过订单关联）
@@ -487,7 +487,7 @@ class ProjectDetailView(LoginRequiredMixin, View):
                     'id': supplier.id,
                     'name': supplier.name
                 })
-        except Exception as e:
+        except Exception:
             pass
 
         # 获取关联采购记录和采购成本汇总
@@ -907,7 +907,7 @@ class ProjectEditView(LoginRequiredMixin, View):
                         customer=customer,
                         delete_time=0,
                     ).order_by('-sign_date', '-id')
-            except Exception as e:
+            except Exception:
                 pass
 
         return render(request, 'project/project_form.html', {
@@ -1601,6 +1601,8 @@ class ProjectDocumentOnlyOfficeCallbackView(View):
             with open(absolute_path, 'wb') as handle:
                 handle.write(content)
             document.save(update_fields=['update_time'])
+        except ValueError:
+            return JsonResponse({'error': 1}, status=400)
         except Exception:
             logger.exception('项目文档 ONLYOFFICE 回调保存失败: doc_id=%s', doc_id)
             return JsonResponse({'error': 1}, status=500)

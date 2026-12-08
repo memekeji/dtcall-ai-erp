@@ -2,9 +2,9 @@
 数据输入输出节点处理器
 """
 
-import os
+import base64
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any
 from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
 from .condition_processor import SafeExpressionEvaluator
 
@@ -600,7 +600,7 @@ class DataInputProcessor(BaseNodeProcessor):
                         return {
                             'input_type': input_type,
                             'success': True,
-                            'message': f"使用外部输入数据成功",
+                            'message': "使用外部输入数据成功",
                             'data_size': len(
                                 str(external_input)) if external_input else 0,
                             'output_variable': output_var,
@@ -618,9 +618,6 @@ class DataInputProcessor(BaseNodeProcessor):
             elif input_type == 'json':
                 data = self._read_json_data(config)
             elif input_type == 'database':
-                from apps.user.models import Admin
-                if not Admin.objects.filter(pk=context.get('_execution_user_id'), is_superuser=True).exists():
-                    raise PermissionError('原始数据库查询仅允许系统管理员执行')
                 data = self._read_database_data(config)
             elif input_type == 'api':
                 data = self._read_api_data(config)
@@ -641,6 +638,8 @@ class DataInputProcessor(BaseNodeProcessor):
                 'is_external_input': False
             }
 
+        except PermissionError as e:
+            return {'success': False, 'error': str(e)}
         except Exception as e:
             logger.error(f"数据输入失败: {str(e)}")
             return {
@@ -788,81 +787,14 @@ class DataInputProcessor(BaseNodeProcessor):
         return self._read_text_data(config)
 
     def _read_file_data(self, config: dict):
-        """读取文件数据"""
-        file_config = config.get('file_config', {})
-        file_type = file_config.get('file_type', 'text')
-        file_path = file_config.get('file_path', '')
-        encoding = file_config.get('encoding', 'utf-8')
-
-        if not file_path:
-            raise Exception("文件路径不能为空")
-
-        if file_type == 'json':
-            import json
-            with open(file_path, 'r', encoding=encoding) as f:
-                return json.load(f)
-        elif file_type == 'csv':
-            import csv
-            delimiter = file_config.get('delimiter', ',')
-            has_header = file_config.get('has_header', True)
-
-            with open(file_path, 'r', encoding=encoding) as f:
-                reader = csv.reader(f, delimiter=delimiter)
-                data = list(reader)
-
-                if has_header and data:
-                    headers = data[0]
-                    rows = data[1:]
-                    return [dict(zip(headers, row)) for row in rows]
-                else:
-                    return data
-        elif file_type == 'excel':
-            import pandas as pd
-            sheet_name = file_config.get('sheet_name', 0)
-            has_header = file_config.get('has_header', True)
-
-            df = pd.read_excel(
-                file_path,
-                sheet_name=sheet_name,
-                header=0 if has_header else None)
-            return df.to_dict('records')
-        elif file_type == 'xml':
-            import xml.etree.ElementTree as ET
-            tree = ET.parse(file_path)
-            root = tree.getroot()
-            return self._xml_to_dict(root)
-        else:  # text
-            with open(file_path, 'r', encoding=encoding) as f:
-                return f.read()
+        raise PermissionError('工作流不支持直接读取服务器文件')
 
     def _read_database_data(self, config: dict):
-        """读取数据库数据"""
-        db_config = config.get('database_config', {})
-        query = db_config.get('query', '')
-
-        if not query:
-            raise Exception("查询语句不能为空")
-
-        import sqlparse
-        statements = sqlparse.parse(query)
-        if len(statements) != 1 or statements[0].get_type() != 'SELECT':
-            raise PermissionError('原始数据库查询仅允许单条 SELECT 查询')
-
-        from django.db import connection
-
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(query)
-                columns = [col[0] for col in cursor.description]
-                rows = cursor.fetchall()
-                return [dict(zip(columns, row)) for row in rows]
-        except Exception as e:
-            logger.error(f"数据库查询失败: {str(e)}")
-            raise Exception("数据库查询失败，请检查查询配置后重试")
+        raise PermissionError('工作流不支持原始 SQL，请使用具备权限控制的业务操作')
 
     def _read_api_data(self, config: dict):
         """读取API数据"""
-        import requests
+        from .safe_http import request_public_url
 
         api_config = config.get('api_config', {})
         api_url = api_config.get('api_url', '')
@@ -879,46 +811,21 @@ class DataInputProcessor(BaseNodeProcessor):
         auth_type = api_config.get('auth_type', 'none')
 
         if auth_type == 'basic':
-            from requests.auth import HTTPBasicAuth
-            auth = HTTPBasicAuth(
-                auth_config.get(
-                    'username', ''), auth_config.get(
-                    'password', ''))
+            credentials = f"{auth_config.get('username', '')}:{auth_config.get('password', '')}"
+            headers['Authorization'] = 'Basic ' + base64.b64encode(credentials.encode()).decode()
         elif auth_type == 'bearer':
             headers['Authorization'] = f"Bearer {auth_config.get('token', '')}"
-            auth = None
         elif auth_type == 'api_key':
             headers['X-API-Key'] = auth_config.get('api_key', '')
-            auth = None
-        else:
-            auth = None
 
         # 发送请求
-        if method == 'GET':
-            response = requests.get(
-                api_url,
-                headers=headers,
-                auth=auth,
-                timeout=timeout)
-        elif method == 'POST':
-            response = requests.post(
-                api_url,
-                headers=headers,
-                data=body,
-                auth=auth,
-                timeout=timeout)
-        elif method == 'PUT':
-            response = requests.put(
-                api_url,
-                headers=headers,
-                data=body,
-                auth=auth,
-                timeout=timeout)
-        elif method == 'DELETE':
-            response = requests.delete(
-                api_url, headers=headers, auth=auth, timeout=timeout)
-        else:
-            raise Exception(f"不支持的HTTP方法: {method}")
+        response = request_public_url(
+            method,
+            api_url,
+            headers=headers,
+            content=body.encode() if isinstance(body, str) else body,
+            timeout=timeout,
+        )
 
         if response.status_code == 200:
             return response.json()
@@ -1222,6 +1129,8 @@ class DataOutputProcessor(BaseNodeProcessor):
             result['input_variable'] = input_var
             return result
 
+        except PermissionError as e:
+            return {'success': False, 'error': str(e)}
         except Exception as e:
             logger.error(f"数据输出失败: {str(e)}")
             return {
@@ -1232,77 +1141,7 @@ class DataOutputProcessor(BaseNodeProcessor):
             }
 
     def _write_to_file(self, config: dict, data) -> dict:
-        """写入文件"""
-        file_config = config.get('file_config', {})
-        file_type = file_config.get('file_type', 'json')
-        file_path = file_config.get('file_path', '')
-        encoding = file_config.get('encoding', 'utf-8')
-        mode = file_config.get('mode', 'overwrite')
-
-        if not file_path:
-            raise Exception("文件路径不能为空")
-
-        if file_type == 'json':
-            import json
-            write_mode = 'a' if mode == 'append' else 'w'
-            with open(file_path, write_mode, encoding=encoding) as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                if mode == 'append':
-                    f.write('\n')
-
-        elif file_type == 'csv':
-            import csv
-            delimiter = file_config.get('delimiter', ',')
-            write_mode = 'a' if mode == 'append' else 'w'
-
-            with open(file_path, write_mode, encoding=encoding, newline='') as f:
-                writer = csv.writer(f, delimiter=delimiter)
-
-                if isinstance(data, list) and data:
-                    # 如果是字典列表，写入表头和行
-                    if isinstance(data[0], dict):
-                        if mode == 'overwrite' or not os.path.exists(
-                                file_path):
-                            writer.writerow(data[0].keys())
-                        for row in data:
-                            writer.writerow(row.values())
-                    else:
-                        writer.writerow(data)
-                else:
-                    writer.writerow([data])
-
-        elif file_type == 'excel':
-            import pandas as pd
-            sheet_name = file_config.get('sheet_name', 'Sheet1')
-
-            if mode == 'append' and os.path.exists(file_path):
-                # 追加模式，读取现有文件
-                existing_df = pd.read_excel(file_path, sheet_name=sheet_name)
-                new_df = pd.DataFrame(data) if isinstance(
-                    data, list) else pd.DataFrame([data])
-                combined_df = pd.concat(
-                    [existing_df, new_df], ignore_index=True)
-                combined_df.to_excel(
-                    file_path, sheet_name=sheet_name, index=False)
-            else:
-                # 覆盖模式
-                df = pd.DataFrame(data) if isinstance(
-                    data, list) else pd.DataFrame([data])
-                df.to_excel(file_path, sheet_name=sheet_name, index=False)
-
-        else:  # text
-            write_mode = 'a' if mode == 'append' else 'w'
-            with open(file_path, write_mode, encoding=encoding) as f:
-                f.write(str(data))
-                if mode == 'append':
-                    f.write('\n')
-
-        return {
-            'success': True,
-            'message': f"数据成功写入文件: {file_path}",
-            'file_path': file_path,
-            'file_type': file_type
-        }
+        raise PermissionError('工作流不支持直接写入服务器文件')
 
     def _write_to_database(self, config, data, context):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
@@ -1322,7 +1161,7 @@ class DataOutputProcessor(BaseNodeProcessor):
 
     def _write_to_api(self, config: dict, data) -> dict:
         """写入API接口"""
-        import requests
+        from .safe_http import request_public_url
 
         api_config = config.get('api_config', {})
         api_url = api_config.get('api_url', '')
@@ -1338,41 +1177,19 @@ class DataOutputProcessor(BaseNodeProcessor):
         auth_type = api_config.get('auth_type', 'none')
 
         if auth_type == 'basic':
-            from requests.auth import HTTPBasicAuth
-            auth = HTTPBasicAuth(
-                auth_config.get(
-                    'username', ''), auth_config.get(
-                    'password', ''))
+            credentials = f"{auth_config.get('username', '')}:{auth_config.get('password', '')}"
+            headers['Authorization'] = 'Basic ' + base64.b64encode(credentials.encode()).decode()
         elif auth_type == 'bearer':
             headers['Authorization'] = f"Bearer {auth_config.get('token', '')}"
-            auth = None
-        else:
-            auth = None
 
         # 发送请求
-        if method == 'POST':
-            response = requests.post(
-                api_url,
-                json=data,
-                headers=headers,
-                auth=auth,
-                timeout=timeout)
-        elif method == 'PUT':
-            response = requests.put(
-                api_url,
-                json=data,
-                headers=headers,
-                auth=auth,
-                timeout=timeout)
-        elif method == 'PATCH':
-            response = requests.patch(
-                api_url,
-                json=data,
-                headers=headers,
-                auth=auth,
-                timeout=timeout)
-        else:
-            raise Exception(f"不支持的HTTP方法: {method}")
+        response = request_public_url(
+            method,
+            api_url,
+            json=data,
+            headers=headers,
+            timeout=timeout,
+        )
 
         if response.status_code in [200, 201, 204]:
             return {
@@ -2310,80 +2127,5 @@ class DatabaseQueryProcessor(BaseNodeProcessor):
             }
         }
 
-    def execute(self, config: Dict[str, Any],
-                context: Dict[str, Any]) -> Dict[str, Any]:
-        """执行数据库查询"""
-        from django.db import connection
-        from apps.user.models import Admin
-        import sqlparse
-        if not Admin.objects.filter(pk=context.get('_execution_user_id'), is_superuser=True).exists():
-            raise PermissionError('原始数据库查询仅允许系统管理员执行')
-        from django.core.cache import cache
-        import hashlib
-
-        query = config.get('query', '').strip()
-        output_var = config.get('output_variable', 'query_result')
-        max_rows = config.get('max_rows', 1000)
-        config.get('timeout', 30)
-        cache_result = config.get('cache_result', False)
-        cache_ttl = config.get('cache_ttl', 300)
-
-        if not query:
-            raise ValueError('SQL查询语句不能为空')
-        statements = sqlparse.parse(query)
-        if len(statements) != 1 or statements[0].get_type() != 'SELECT':
-            raise ValueError('只允许单条 SELECT 查询')
-
-        # 检查缓存
-        if cache_result:
-            cache_key = f'workflow_db_query_{hashlib.md5(query.encode()).hexdigest()}'
-            cached_result = cache.get(cache_key)
-            if cached_result is not None:
-                return {
-                    output_var: cached_result,
-                    'cached': True,
-                    'row_count': len(cached_result) if isinstance(
-                        cached_result,
-                        list) else 1,
-                    'status': 'completed'}
-
-        # 执行查询
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(query)
-                columns = [col[0] for col in cursor.description]
-                rows = cursor.fetchmany(max_rows)
-                result = [dict(zip(columns, row)) for row in rows]
-
-                # 缓存结果
-                if cache_result:
-                    cache.set(cache_key, result, cache_ttl)
-
-                return {
-                    output_var: result,
-                    'cached': False,
-                    'row_count': len(result) if isinstance(
-                        result,
-                        list) else 1,
-                    'status': 'completed'}
-        except Exception as e:
-            logger.error(f"数据库查询执行失败: {str(e)}")
-            return {
-                'error': '数据库查询执行失败，请检查SQL配置后重试',
-                'status': 'failed'
-            }
-
-    def validate_config(self, config: Dict[str, Any]) -> List[str]:
-        """验证数据库查询配置"""
-        errors = []
-        query = config.get('query', '').strip()
-
-        if not query:
-            errors.append('SQL查询语句不能为空')
-        else:
-            # 基础语法检查
-            if not query.upper().startswith(('SELECT', 'WITH')):
-                if not config.get('allow_write', False):
-                    errors.append('出于安全考虑，只允许执行SELECT查询语句')
-
-        return errors
+    def execute(self, config: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
+        return {'status': 'failed', 'error': '工作流不支持原始 SQL，请使用具备权限控制的业务操作'}

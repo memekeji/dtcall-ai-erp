@@ -2,11 +2,13 @@
 API调用节点处理器
 """
 
-import logging
-import requests
-from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from base64 import b64encode
+from time import sleep
 
-logger = logging.getLogger(__name__)
+from apps.spider.connectors.base import RetryableSourceError
+
+from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
+from .safe_http import request_public_url
 
 
 @NodeProcessorRegistry.register('api_call')
@@ -112,6 +114,7 @@ class APICallProcessor(BaseNodeProcessor):
         body = config.get('body', {})
         timeout = config.get('timeout', 30)
         retry_count = config.get('retry_count', 3)
+        retry_count = max(0, min(int(retry_count), 10)) if method in {'GET', 'HEAD'} else 0
         response_format = config.get('response_format', 'json')
 
         # 替换URL和参数中的变量
@@ -139,41 +142,34 @@ class APICallProcessor(BaseNodeProcessor):
 
         for attempt in range(retry_count + 1):
             try:
-                response = requests.request(method, url, **request_kwargs)
+                response = request_public_url(method, url, **request_kwargs)
                 status_code = response.status_code
-
-                if response.status_code == 200:
-                    # 根据响应格式处理数据
-                    if response_format == 'json':
-                        response_data = response.json()
-                    elif response_format == 'text':
-                        response_data = response.text
-                    elif response_format == 'xml':
-                        response_data = response.text
-                    else:
-                        response_data = response.content
-                    break
+                if not response.is_success:
+                    error_message = f"HTTP {status_code}"
+                    if (status_code != 408 and status_code < 500) or attempt == retry_count:
+                        break
+                    sleep(1)
+                    continue
+                if response_format == 'json':
+                    response_data = response.json() if response.content else None
+                elif response_format in {'text', 'xml'}:
+                    response_data = response.text
                 else:
-                    error_message = f"HTTP {response.status_code}: {response.text}"
-
-            except requests.exceptions.Timeout:
-                error_message = "请求超时"
-            except requests.exceptions.ConnectionError:
-                error_message = "连接错误"
-            except requests.exceptions.RequestException as e:
-                logger.error(f"API请求异常: {str(e)}")
-                error_message = "请求异常，请检查API配置后重试"
-            except Exception as e:
-                logger.error(f"API调用未知错误: {str(e)}")
+                    response_data = b64encode(response.content).decode('ascii')
+                error_message = None
+                break
+            except RetryableSourceError:
+                error_message = "连接错误或远程服务暂时不可用"
+            except Exception:
                 error_message = "API调用失败，请检查API配置后重试"
+                break
 
             # 如果不是最后一次尝试，等待后重试
             if attempt < retry_count and error_message:
-                import time
-                time.sleep(1)  # 简单的重试间隔
+                sleep(1)
 
         return {
-            'success': response_data is not None,
+            'success': error_message is None,
             'status_code': status_code,
             'response_data': response_data,
             'error_message': error_message,

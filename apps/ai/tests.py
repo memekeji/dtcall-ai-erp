@@ -14282,7 +14282,9 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
             remark='',
         )
 
-        with patch('apps.contract.ai_views.Contract.objects.get', return_value=contract), \
+        contract_scope = MagicMock()
+        contract_scope.get.return_value = contract
+        with patch('apps.contract.ai_views.reviewable_contracts', return_value=contract_scope), \
                 patch('apps.contract.ai_views.default_contract_analysis_tool.analyze_risk') as analyze:
             analyze.return_value = {
                 'summary': '付款条件不明确。',
@@ -14601,14 +14603,18 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         assignee = SimpleNamespace(username='dev', department=SimpleNamespace(name='研发部'))
         task = SimpleNamespace(
             id=10,
-            name='实现AI助手',
+            title='实现AI助手',
             description='统一业务AI返回结构',
             status=1,
             priority=3,
             assignee=assignee,
+            assignee_id=7,
         )
 
-        with patch('apps.task.ai_views.Task.objects.get', return_value=task), \
+        task_scope = MagicMock()
+        task_scope.get.return_value = task
+        with patch('apps.task.ai_views.visible_tasks', return_value=task_scope), \
+                patch('apps.task.ai_views.get_admin', return_value={'department': '研发部'}), \
                 patch('apps.task.ai_views.default_task_analysis_tool.estimate_task') as estimate:
             estimate.return_value = {
                 'summary': '预计需要 6 小时完成。',

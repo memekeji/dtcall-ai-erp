@@ -7598,11 +7598,7 @@ class QueryService:
             'project_document': '项目文档',
             'project_stage': '项目阶段',
             'project_category': '项目分类',
-            'work_type': '工作类型',
-            'supplier': '供应商',
-            'product': '产品',
-            'inventory': '库存',
-            'followup': '跟进记录'
+            'work_type': '工作类型'
         }
 
         if result_type == 'composite':

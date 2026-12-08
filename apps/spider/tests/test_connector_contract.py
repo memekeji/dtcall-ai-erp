@@ -410,6 +410,39 @@ class SafeHttpClientTests(SimpleTestCase):
         self.assertEqual(request.headers["host"], "sub.example.com")
         self.assertEqual(request.extensions["sni_hostname"], "sub.example.com")
 
+    def test_request_supports_safe_write_verbs_without_following_redirects(self):
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/admin"})
+
+        client, _ = self.make_client(handler, minimum_interval_seconds=0)
+        response = client.request(
+            "POST",
+            "https://example.com/submit",
+            headers={"content-type": "application/json"},
+            content=b'{"ok":true}',
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].method, "POST")
+        self.assertEqual(seen[0].content, b'{"ok":true}')
+
+    def test_request_rejects_private_dns_results_before_sending(self):
+        def fail_if_called(request):
+            self.fail(f"transport must not receive {request.url}")
+
+        client, _ = self.make_client(
+            fail_if_called,
+            minimum_interval_seconds=0,
+            resolver=lambda hostname: ("169.254.169.254",),
+        )
+
+        with self.assertRaises(SourceAccessRestricted):
+            client.request("POST", "https://example.com/submit", content=b"data")
+
     def test_transport_clock_and_sleeper_are_injected_without_live_network(self):
         clock = FakeClock(5.0)
         sleeps = []

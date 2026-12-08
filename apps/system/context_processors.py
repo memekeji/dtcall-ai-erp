@@ -248,7 +248,7 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/disk/home/': 'view_disk',
     '/disk/file/': 'view_disk',
     '/disk/folder/': 'view_disk',
-    '/disk/share/': 'view_share_management',
+    '/disk/share/': 'view_shared_file',
     '/disk/collection/': 'view_disk',
     '/disk/starred/': 'view_starred_file',
     '/disk/personal/': 'view_personal_file',
@@ -347,7 +347,6 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/message/page/': 'view_message_center',
     '/message/preference/': 'view_message_preference',
     '/message/stats/page/': 'view_message_stats',
-    '/finance/': 'view_finance',
     '/customer/order/': 'view_customer_order',
     '/customer/follow/': 'view_follow_record',
     '/customer/call/': 'view_call_record',
@@ -357,12 +356,6 @@ MENU_URL_TO_PERMISSION_MAP = {
     '/customer/intent/': 'view_customer_intent',
     '/customer/follow_field/': 'view_follow_field',
     '/customer/order_field/': 'view_order_field',
-    '/customer/abandoned/': 'view_abandoned_customer',
-    '/customer/public/': 'view_public_customer',
-    '/disk/starred/': 'view_starred_file',
-    '/disk/personal/': 'view_personal_file',
-    '/disk/share/': 'view_shared_file',
-    '/disk/recycle/': 'view_recycle',
 }
 
 MENU_URL_TO_PERMISSION_MAP_NORMALIZED = {

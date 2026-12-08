@@ -375,7 +375,6 @@ class InfrastructureContractTests(SimpleTestCase):
             'web',
             'worker',
             'beat',
-            'ai-orchestrator',
             'project-risk-refresh',
         ):
             self.assertIn(service_name, services)
@@ -420,10 +419,6 @@ class InfrastructureContractTests(SimpleTestCase):
                 '--scheduler',
                 'django_celery_beat.schedulers:DatabaseScheduler',
             ],
-        )
-        self.assertEqual(
-            services['ai-orchestrator']['command'],
-            ['python', 'manage.py', 'run_ai_orchestrator'],
         )
         self.assertEqual(
             services['project-risk-refresh']['command'],
@@ -479,6 +474,8 @@ class InfrastructureContractTests(SimpleTestCase):
         self.assertEqual(dtcall_settings._resolve_onlyoffice_jwt_secret(False, ''), '')
         with self.assertRaises(ImproperlyConfigured):
             dtcall_settings._resolve_onlyoffice_jwt_secret(True, '')
+        with self.assertRaises(ImproperlyConfigured):
+            dtcall_settings._resolve_onlyoffice_jwt_secret(True, 'short')
 
     def test_onlyoffice_override_closes_enabled_web_configuration(self):
         override = self.load_yaml('docker-compose.onlyoffice.yml')
@@ -536,9 +533,9 @@ class InfrastructureContractTests(SimpleTestCase):
             for step in workflow['jobs']['test-and-audit']['steps']
             if 'docker-compose.onlyoffice.yml' in step.get('run', '')
         )
-        self.assertEqual(
-            override_config_step['env']['ONLYOFFICE_JWT_SECRET'],
-            'ci-onlyoffice-jwt-secret',
+        self.assertGreaterEqual(
+            len(override_config_step['env']['ONLYOFFICE_JWT_SECRET'].encode('utf-8')),
+            32,
         )
 
         smoke = self.read_project_file('scripts/ci/docker_smoke.sh')

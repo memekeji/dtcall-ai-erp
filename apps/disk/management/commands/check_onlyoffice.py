@@ -61,8 +61,8 @@ class Command(BaseCommand):
         elif not self._is_absolute_http_url(callback_base_url):
             issues.append('ONLYOFFICE_CALLBACK_BASE_URL must be an absolute http(s) URL.')
 
-        if not jwt_secret:
-            warnings.append('ONLYOFFICE_JWT_SECRET is empty; production deployment should configure a shared secret.')
+        if len(jwt_secret.encode('utf-8')) < 32:
+            issues.append('ONLYOFFICE_JWT_SECRET must contain at least 32 UTF-8 bytes.')
 
         if not options['skip_network']:
             server_url = (options['server_url'] or runtime_config['server_url'] or '').strip()

@@ -25,7 +25,7 @@ from apps.system.models import ServiceConfiguration, ServiceCategory, ServicePro
     ONLYOFFICE_SERVER_URL='',
     ONLYOFFICE_PUBLIC_PATH='/office/',
     ONLYOFFICE_CALLBACK_BASE_URL='',
-    ONLYOFFICE_JWT_SECRET='',
+    ONLYOFFICE_JWT_SECRET='onlyoffice-test-secret-32-bytes-long',
 )
 class OnlyOfficeServiceConfigurationTests(TestCase):
     def test_enabled_service_configuration_overrides_environment_defaults(self):
@@ -55,7 +55,7 @@ class OnlyOfficeServiceConfigurationTests(TestCase):
     ONLYOFFICE_SERVER_URL='http://127.0.0.1:8082',
     ONLYOFFICE_PUBLIC_PATH='/office/',
     ONLYOFFICE_CALLBACK_BASE_URL='http://testserver',
-    ONLYOFFICE_JWT_SECRET='',
+    ONLYOFFICE_JWT_SECRET='onlyoffice-test-secret-32-bytes-long',
 )
 class OnlyOfficeIntegrationTests(TestCase):
     def setUp(self):
@@ -250,7 +250,7 @@ class OnlyOfficeIntegrationTests(TestCase):
 
         response = self.client.post(
             reverse('disk:onlyoffice_callback', args=[disk_file.id]) + '?token=' + token,
-            data='{"status": 1, "key": "noop"}',
+            data='{"status": 1, "key": "noop", "token": "' + onlyoffice_service.jwt.encode({}, 'onlyoffice-test-secret-32-bytes-long', algorithm='HS256') + '"}',
             content_type='application/json',
         )
 
@@ -265,13 +265,15 @@ class OnlyOfficeIntegrationTests(TestCase):
             salt=onlyoffice_service.CALLBACK_TOKEN_SALT,
         )
         mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.headers = {}
         mock_response.raise_for_status.return_value = None
-        mock_response.content = b'new-version'
+        mock_response.iter_content.return_value = [b'new-version']
         mock_get.return_value = mock_response
 
         response = self.client.post(
             reverse('disk:onlyoffice_callback', args=[disk_file.id]) + '?token=' + token,
-            data='{"status": 2, "key": "save-key", "url": "http://document-server/cache/result.docx", "users": ["u1"]}',
+            data='{"status": 2, "key": "save-key", "url": "http://127.0.0.1:8082/cache/result.docx", "users": ["u1"], "token": "' + onlyoffice_service.jwt.encode({}, 'onlyoffice-test-secret-32-bytes-long', algorithm='HS256') + '"}',
             content_type='application/json',
         )
 
@@ -281,6 +283,37 @@ class OnlyOfficeIntegrationTests(TestCase):
         file_path = os.path.join(self.media_root, disk_file.file_path)
         with open(file_path, 'rb') as handle:
             self.assertEqual(handle.read(), b'new-version')
+
+    @patch('apps.disk.services.onlyoffice.requests.get')
+    def test_onlyoffice_callback_rejects_download_url_outside_configured_server(self, mock_get):
+        disk_file = self._create_disk_file()
+        token = signing.dumps(
+            {'file_id': disk_file.id, 'share_code': '', 'action': 'callback', 'can_edit': True},
+            salt=onlyoffice_service.CALLBACK_TOKEN_SALT,
+        )
+
+        response = self.client.post(
+            reverse('disk:onlyoffice_callback', args=[disk_file.id]) + '?token=' + token,
+            data='{"status": 2, "url": "http://169.254.169.254/latest/meta-data/", "token": "' + onlyoffice_service.jwt.encode({}, 'onlyoffice-test-secret-32-bytes-long', algorithm='HS256') + '"}',
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        mock_get.assert_not_called()
+
+    def test_callback_jwt_validation_fails_closed_without_shared_secret(self):
+        from django.test import RequestFactory, override_settings
+
+        with override_settings(DEBUG=False, ONLYOFFICE_JWT_SECRET=''):
+            request = RequestFactory().post('/callback/')
+            self.assertFalse(onlyoffice_service.validate_callback_token(request, {}))
+
+    def test_callback_jwt_validation_rejects_short_shared_secret(self):
+        from django.test import RequestFactory, override_settings
+
+        with override_settings(DEBUG=True, ONLYOFFICE_JWT_SECRET='short'):
+            request = RequestFactory().post('/callback/')
+            self.assertFalse(onlyoffice_service.validate_callback_token(request, {}))
 
     def test_onlyoffice_document_token_is_rejected_after_share_state_changes(self):
         disk_file = self._create_disk_file()

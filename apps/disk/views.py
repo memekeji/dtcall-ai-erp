@@ -51,11 +51,11 @@ def handle_preview_errors(default_msg='操作失败'):
                 return JsonResponse({'code': 1, 'msg': '文件不存在'}, json_dumps_params={
                                     'ensure_ascii': False})
             except PermissionError:
-                logger.error(f'没有权限访问文件')
+                logger.error('没有权限访问文件')
                 return JsonResponse({'code': 1, 'msg': '没有权限访问文件'}, json_dumps_params={
                                     'ensure_ascii': False})
             except MemoryError:
-                logger.error(f'文件过大导致内存不足')
+                logger.error('文件过大导致内存不足')
                 return JsonResponse({'code': 1,
                                      'msg': '文件过大，无法在线预览，请下载后查看'},
                                     json_dumps_params={'ensure_ascii': False})
@@ -64,7 +64,7 @@ def handle_preview_errors(default_msg='操作失败'):
                                     'ensure_ascii': False})
             except TimeoutError as e:
                 logger.error(f'操作超时: {str(e)}')
-                return JsonResponse({'code': 1, 'msg': f'操作超时，请稍后重试'}, json_dumps_params={
+                return JsonResponse({'code': 1, 'msg': '操作超时，请稍后重试'}, json_dumps_params={
                                     'ensure_ascii': False})
             except Exception as e:
                 logger.error(f'{default_msg}: {str(e)}', exc_info=True)
@@ -1354,6 +1354,8 @@ class OnlyOfficeCallbackView(View):
                 ip_address=get_client_ip(request),
                 user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
             )
+        except ValueError:
+            return JsonResponse({'error': 1}, status=400)
         except Exception:
             logger.exception('ONLYOFFICE 回调保存失败: file_id=%s', file_id)
             return JsonResponse({'error': 1}, status=500)

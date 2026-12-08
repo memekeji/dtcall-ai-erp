@@ -237,6 +237,10 @@ def _resolve_onlyoffice_jwt_secret(enabled, value):
         raise ImproperlyConfigured(
             'ONLYOFFICE_JWT_SECRET must be set when ONLYOFFICE_ENABLED=True'
         )
+    if enabled and len(secret.encode('utf-8')) < 32:
+        raise ImproperlyConfigured(
+            'ONLYOFFICE_JWT_SECRET must contain at least 32 UTF-8 bytes'
+        )
     return secret
 
 
@@ -297,7 +301,6 @@ INSTALLED_APPS = [
     'apps.personal',
     'apps.production',
     'apps.ai',
-    'apps.ai_orchestrator',
     'apps.inventory',
     'apps.hrbp',
     'apps.supply_chain.apps.SupplyChainConfig',
@@ -831,7 +834,6 @@ REST_FRAMEWORK = {
 }
 
 # 临时文件配置
-import tempfile
 TEMP_DIR = tempfile.gettempdir()
 TEMP_URL = '/temp/'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -868,7 +870,7 @@ LOGGING = {
         },
         'file': {
             'level': 'INFO',
-            'class': 'logging.handlers.RotatingFileHandler',
+            'class': 'concurrent_log_handler.ConcurrentRotatingFileHandler',
             'filename': os.path.join(LOG_DIR, 'django.log'),
             'maxBytes': 1024 * 1024 * 50,  # 50MB
             'backupCount': 5,
@@ -878,7 +880,7 @@ LOGGING = {
         },
         'error_file': {
             'level': 'ERROR',
-            'class': 'logging.handlers.RotatingFileHandler',
+            'class': 'concurrent_log_handler.ConcurrentRotatingFileHandler',
             'filename': os.path.join(LOG_DIR, 'django_error.log'),
             'maxBytes': 1024 * 1024 * 20,  # 20MB
             'backupCount': 10,
@@ -888,7 +890,7 @@ LOGGING = {
         },
         'db_file': {
             'level': 'INFO',  # 将数据库日志级别从DEBUG改为INFO，减少日志量
-            'class': 'logging.handlers.RotatingFileHandler',
+            'class': 'concurrent_log_handler.ConcurrentRotatingFileHandler',
             'filename': os.path.join(LOG_DIR, 'django_db.log'),
             'maxBytes': 1024 * 1024 * 30,  # 30MB
             'backupCount': 5,
@@ -925,6 +927,12 @@ LOGGING = {
         },
     }
 }
+
+# Test workers share one checkout on Windows; rotating the same file from
+# several processes causes WinError 32 and hides the actual test result.
+if _is_test_command():
+    for handler_name in ('file', 'error_file', 'db_file'):
+        LOGGING['handlers'][handler_name] = {'class': 'logging.NullHandler'}
 
 
 # 本地离线语音模型；外部语音服务由系统服务配置管理。

@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 
 from apps.contract.models import ContractCate, Purchase
 from apps.customer.models import Customer, CustomerContract, CustomerOrder
+from apps.disk.services import onlyoffice as onlyoffice_service
 from apps.message.models import MessageUserRelation
 from apps.message.services import MessageService
 from apps.project.models import Comment, Project, ProjectCategory, ProjectDocument, ProjectRiskAnalysis, Task, WorkHour
@@ -1030,7 +1031,7 @@ class ProjectRiskRefreshSchedulerCommandTests(TestCase):
     ONLYOFFICE_SERVER_URL='http://127.0.0.1:8082',
     ONLYOFFICE_PUBLIC_PATH='/office/',
     ONLYOFFICE_CALLBACK_BASE_URL='http://testserver',
-    ONLYOFFICE_JWT_SECRET='',
+    ONLYOFFICE_JWT_SECRET='project-office-test-secret-32-bytes-long',
 )
 class ProjectDocumentOnlyOfficeTests(TestCase):
     def setUp(self):
@@ -1126,13 +1127,15 @@ class ProjectDocumentOnlyOfficeTests(TestCase):
             salt='project.onlyoffice.callback',
         )
         mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.headers = {}
         mock_response.raise_for_status.return_value = None
-        mock_response.content = b'project-doc-v2'
+        mock_response.iter_content.return_value = [b'project-doc-v2']
         mock_get.return_value = mock_response
 
         response = self.client.post(
             reverse('project:project_document_onlyoffice_callback', args=[self.document.id]) + f'?token={token}',
-            data='{"status": 2, "url": "http://document-server/cache/result.docx"}',
+            data='{"status": 2, "url": "http://127.0.0.1:8082/cache/result.docx", "token": "' + onlyoffice_service.jwt.encode({}, 'project-office-test-secret-32-bytes-long', algorithm='HS256') + '"}',
             content_type='application/json',
         )
 

@@ -4,11 +4,9 @@
 
 import logging
 import time
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 from .base_processor import BaseNodeProcessor, NodeProcessorRegistry
 from .condition_processor import SafeExpressionEvaluator
+from .safe_http import request_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -209,148 +207,25 @@ class NotificationProcessor(BaseNodeProcessor):
         return text
 
     def execute(self, config: dict, context: dict) -> dict:
-        """执行通知节点逻辑"""
         notification_type = config.get('notification_type', 'system')
-        recipients = config.get('recipients', [])
-        subject = config.get('subject', '')
-        message = config.get('message', '')
-        config.get('priority', 'normal')
-        config.get('timeout', 30)
-
-        # 替换消息中的变量
-        subject = self._replace_variables(subject, context)
-        message = self._replace_variables(message, context)
-
-        result = {
-            'notification_type': notification_type,
-            'success': False,
-            'sent_count': 0,
-            'failed_count': 0,
-            'details': []
-        }
-
+        result = {'notification_type': notification_type, 'success': False, 'sent_count': 0,
+                  'failed_count': 1, 'details': []}
+        if notification_type != 'webhook':
+            return {**result, 'error': '此通知类型未接入受控发送服务，工作流未发送通知'}
+        webhook = config.get('webhook_config', {})
+        payload = {name: self._replace_variables(config.get(name, ''), context)
+                   for name in ('subject', 'message')}
         try:
-            if notification_type == 'email':
-                self._send_email(config, recipients, subject, message, result)
-            elif notification_type == 'sms':
-                self._send_sms(config, recipients, message, result)
-            elif notification_type == 'webhook':
-                self._send_webhook(config, recipients, message, result)
-            elif notification_type == 'system':
-                self._send_system_notification(
-                    recipients, subject, message, result)
-            else:
-                result['details'].append(f"不支持的通知类型: {notification_type}")
-
-            result['success'] = result['failed_count'] == 0
-
-        except Exception as e:
-            logger.error(f"通知发送失败: {str(e)}")
-            result['details'].append("通知发送失败，请检查通知配置后重试")
-
-        return result
-
-    def _send_email(
-            self,
-            config: dict,
-            recipients: list,
-            subject: str,
-            message: str,
-            result: dict):
-        """发送邮件通知"""
-        email_config = config.get('email_config', {})
-        smtp_server = email_config.get('smtp_server', 'smtp.qq.com')
-        smtp_port = email_config.get('smtp_port', 587)
-        username = email_config.get('username', '')
-        password = email_config.get('password', '')
-        use_tls = email_config.get('use_tls', True)
-
-        for recipient in recipients:
-            try:
-                msg = MIMEMultipart()
-                msg['From'] = username
-                msg['To'] = recipient
-                msg['Subject'] = subject
-
-                msg.attach(MIMEText(message, 'plain', 'utf-8'))
-
-                server = smtplib.SMTP(smtp_server, smtp_port)
-                if use_tls:
-                    server.starttls()
-
-                server.login(username, password)
-                server.send_message(msg)
-                server.quit()
-
-                result['sent_count'] += 1
-                result['details'].append(f"邮件发送成功: {recipient}")
-
-            except Exception as e:
-                logger.error(f"邮件发送失败 {recipient}: {str(e)}")
-                result['failed_count'] += 1
-                result['details'].append(f"邮件发送失败 {recipient}: 请检查邮件通知配置后重试")
-
-    def _send_sms(
-            self,
-            config: dict,
-            recipients: list,
-            message: str,
-            result: dict):
-        """发送短信通知"""
-        sms_config = config.get('sms_config', {})
-        sms_config.get('provider', 'aliyun')
-
-        for recipient in recipients:
-            try:
-                # 这里可以集成具体的短信服务商API
-                # 目前返回占位符
-                result['sent_count'] += 1
-                result['details'].append(f"短信发送成功: {recipient}")
-
-            except Exception as e:
-                logger.error(f"短信发送失败 {recipient}: {str(e)}")
-                result['failed_count'] += 1
-                result['details'].append(f"短信发送失败 {recipient}: 请检查短信通知配置后重试")
-
-    def _send_webhook(
-            self,
-            config: dict,
-            recipients: list,
-            message: str,
-            result: dict):
-        """发送Webhook通知"""
-        config.get('webhook_config', {})
-
-        for recipient in recipients:
-            try:
-                # 这里可以集成HTTP请求发送Webhook
-                # 目前返回占位符
-                result['sent_count'] += 1
-                result['details'].append(f"Webhook发送成功: {recipient}")
-
-            except Exception as e:
-                logger.error(f"Webhook发送失败 {recipient}: {str(e)}")
-                result['failed_count'] += 1
-                result['details'].append(f"Webhook发送失败 {recipient}: 请检查Webhook通知配置后重试")
-
-    def _send_system_notification(
-            self,
-            recipients: list,
-            subject: str,
-            message: str,
-            result: dict):
-        """发送系统通知"""
-        for recipient in recipients:
-            try:
-                # 这里可以集成系统内部通知机制
-                # 目前返回占位符
-                result['sent_count'] += 1
-                result['details'].append(f"系统通知发送成功: {recipient}")
-
-            except Exception as e:
-                logger.error(f"系统通知发送失败 {recipient}: {str(e)}")
-                result['failed_count'] += 1
-                result['details'].append(f"系统通知发送失败 {recipient}: 请检查系统通知配置后重试")
+            method = webhook.get('method', 'POST').upper()
+            response = request_public_url(
+                method, self._render_template(webhook.get('url', ''), context),
+                headers=webhook.get('headers'), timeout=webhook.get('timeout', 30),
+                **({'params': payload} if method == 'GET' else {'json': payload}),
+            )
+            response.raise_for_status()
+        except Exception:
+            return {**result, 'error': 'Webhook 通知发送失败，请检查配置'}
+        return {**result, 'success': True, 'sent_count': 1, 'failed_count': 0}
 
 
 @NodeProcessorRegistry.register('delay')

@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterable
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 import httpx
@@ -80,6 +81,7 @@ class SafeHttpClient:
             timeout=timeout,
             transport=transport,
             follow_redirects=False,
+            trust_env=False,
         )
         self.max_response_bytes = max_response_bytes
         self.total_timeout = total_timeout
@@ -98,6 +100,29 @@ class SafeHttpClient:
         expected_content_types: Iterable[str] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
+        return self.request(
+            "GET",
+            url,
+            expected_content_types=expected_content_types,
+            headers=headers,
+        )
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        params=None,
+        content=None,
+        data=None,
+        json=None,
+        classify_status: bool = True,
+        expected_content_types: Iterable[str] | None = None,
+    ) -> httpx.Response:
+        method = str(method or "").upper()
+        if method not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}:
+            raise SourceAccessRestricted("HTTP method is not allowed")
         hostname, resolved_address = self._validate_url(url)
         self._wait_for_source_interval()
         started_at = self._clock()
@@ -106,9 +131,13 @@ class SafeHttpClient:
         request_headers["Host"] = self._build_host_header(url, hostname)
         pinned_url = httpx.URL(url).copy_with(host=resolved_address)
         request = self._client.build_request(
-            "GET",
+            method,
             pinned_url,
             headers=request_headers,
+            params=params,
+            content=content,
+            data=data,
+            json=json,
         )
         request.extensions["sni_hostname"] = hostname
         request.extensions["timeout"] = {
@@ -120,15 +149,21 @@ class SafeHttpClient:
         try:
             response = self._client.send(request, stream=True)
             try:
-                self._classify_status(response)
+                if classify_status:
+                    self._classify_status(response)
                 content = self._read_limited(response, started_at=started_at)
+                headers = httpx.Headers(response.headers)
+                headers.pop('content-encoding', None)
+                headers.pop('transfer-encoding', None)
+                headers['content-length'] = str(len(content))
                 result = httpx.Response(
                     response.status_code,
-                    headers=response.headers,
+                    headers=headers,
                     content=content,
                     request=response.request,
                     extensions=response.extensions,
                 )
+                result.elapsed = timedelta(seconds=self._clock() - started_at)
             finally:
                 response.close()
         except (SourceAccessRestricted, SourceRateLimited, InvalidSourceData):
