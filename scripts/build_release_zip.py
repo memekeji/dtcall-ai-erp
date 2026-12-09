@@ -228,7 +228,9 @@ else
 fi
 
 # Install required runtimes before replacing the running application's source.
-"$python_bin" -m pip install -r "$staging_dir/requirements.txt"
+"$python_bin" -m pip install --disable-pip-version-check --no-input \\
+    --index-url https://mirrors.aliyun.com/pypi/simple/ --timeout 30 --retries 3 \\
+    -r "$staging_dir/requirements.txt"
 if ! command -v ffmpeg >/dev/null 2>&1; then
     command -v apt-get >/dev/null 2>&1 || fail "ffmpeg is required for offline speech recognition"
     apt-get update && apt-get install -y ffmpeg

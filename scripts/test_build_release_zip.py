@@ -83,6 +83,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
 
         script = scripts['baota_update.sh'].replace('"${manage[@]}"', 'manage.py')
         self.assertLess(script.index('-m pip install'), script.index('rsync -a "${ownership[@]}"'))
+        self.assertIn('--index-url https://mirrors.aliyun.com/pypi/simple/', script)
         self.assertIn('ffmpeg', script)
         self.assertIn('runtime/voice/', script)
 

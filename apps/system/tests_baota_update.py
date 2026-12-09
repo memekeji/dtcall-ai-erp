@@ -3,6 +3,7 @@ import tempfile
 import os
 import sqlite3
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -11,6 +12,64 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 
 
 class BaotaUpdateTests(SimpleTestCase):
+    def test_dependency_installer_uses_project_python_and_domestic_https_index(self):
+        from apps.system.baota_update import install_baota_requirements
+
+        with patch('apps.system.baota_update.subprocess.run') as run:
+            install_baota_requirements(Path('/stage/requirements.txt'))
+
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][:3], [sys.executable, '-m', 'pip'])
+        self.assertIn('--no-input', args[0])
+        index = args[0][args[0].index('--index-url') + 1]
+        self.assertTrue(index.startswith('https://'))
+        self.assertIn('aliyun.com', index)
+        self.assertEqual(args[0][-2:], ['-r', str(Path('/stage/requirements.txt'))])
+        self.assertTrue(kwargs['check'])
+        self.assertGreaterEqual(kwargs['timeout'], 600)
+
+    def test_online_update_installs_changed_dependencies_after_backup_before_source(self):
+        from apps.system import baota_update
+
+        events = []
+        pid_file = Mock()
+        pid_file.read_text.return_value = '123'
+        release = {'version': '2.0', 'build': 'build-2', 'status': 'published',
+                   'packageUrl': 'https://www.dtcall.cn/downloads/releases/release.zip', 'checksum': 'e' * 64}
+        temporary = Mock()
+        temporary.__enter__ = Mock(return_value='/work')
+        temporary.__exit__ = Mock(return_value=False)
+        patches = [
+            patch.object(baota_update, 'BASE_DIR', Path('/project')),
+            patch.object(baota_update, 'check_baota_target', return_value=(123, '1.0')),
+            patch.object(baota_update, 'fetch_release_info_for_target', return_value={'release': release}),
+            patch.object(baota_update, 'download_release_package', return_value={'success': True, 'file': '/release.zip'}),
+            patch.object(baota_update, 'verify_release_package', return_value={'success': True}),
+            patch.object(baota_update, 'extract_release_package', return_value={'success': True, 'staging_dir': '/stage'}),
+            patch.object(baota_update, 'verify_staged_package', return_value=('2.0', 'build-2')),
+            patch.object(baota_update, 'sha256_of_file', side_effect=['new', 'old']),
+            patch.object(baota_update, 'backup_database', side_effect=lambda: (events.append('backup') or {'success': True, 'size_bytes': 1})),
+            patch.object(baota_update.tempfile, 'TemporaryDirectory', return_value=temporary),
+            patch.object(baota_update.tempfile, 'mkdtemp', return_value='/snapshot'),
+            patch.object(baota_update.os, 'pidfd_open', return_value=9, create=True),
+            patch.object(baota_update.os, 'close'),
+            patch.object(baota_update.os, 'pidfd_send_signal', create=True),
+            patch.object(baota_update.signal, 'pidfd_send_signal', create=True),
+            patch.object(baota_update.signal, 'SIGHUP', 1, create=True),
+            patch.object(baota_update, 'gunicorn_master'),
+            patch.object(baota_update, 'install_baota_requirements', side_effect=lambda path: events.append(('install', path))),
+            patch.object(baota_update, 'replace_application', side_effect=lambda *args: events.append('replace')),
+            patch.object(baota_update.subprocess, 'run'),
+            patch.object(baota_update, 'verify_running_baota'),
+        ]
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            result = baota_update.apply_baota_update('2.0', pid_file, 'example.test', 8000)
+
+        self.assertTrue(result['success'])
+        self.assertEqual(events, ['backup', ('install', Path('/stage/requirements.txt')), 'replace'])
+
     def test_wrong_project_cannot_be_signalled(self):
         from apps.system.baota_update import gunicorn_master
 

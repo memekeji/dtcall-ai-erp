@@ -24,6 +24,7 @@ from apps.system.update_center_service import (
 )
 
 logger = logging.getLogger(__name__)
+BAOTA_PIP_INDEX_URL = 'https://mirrors.aliyun.com/pypi/simple/'
 
 
 def process_cwd(proc):
@@ -126,6 +127,19 @@ def check_baota_target(pid_file, host, port):
     return pid, current
 
 
+def install_baota_requirements(requirements_file):
+    try:
+        subprocess.run([
+            sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+            '--index-url', BAOTA_PIP_INDEX_URL, '--timeout', '30', '--retries', '3',
+            '-r', str(requirements_file),
+        ], cwd=BASE_DIR, check=True, timeout=1800)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError('Python 依赖安装超时，源码尚未替换，但虚拟环境可能已部分变更；请检查宝塔执行器日志') from exc
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f'Python 依赖安装失败（pip 退出码 {exc.returncode}），源码尚未替换，但虚拟环境可能已部分变更；请检查宝塔执行器日志') from exc
+
+
 def apply_baota_update(version, pid_file, host, port):
     pid, current = check_baota_target(pid_file, host, port)
     if compare_versions(version, current) <= 0:
@@ -151,9 +165,7 @@ def apply_baota_update(version, pid_file, host, port):
         checked(verify_release_package(package, checksum))
         stage = Path(checked(extract_release_package(package, destination=work / 'source'))['staging_dir'])
         version, build = verify_staged_package(stage, release)
-        # A changed virtual environment cannot be rolled back together with source files.
-        if sha256_of_file(stage / 'requirements.txt') != sha256_of_file(BASE_DIR / 'requirements.txt'):
-            raise ValueError('此版本的 Python 依赖已变更，请使用宝塔宿主升级流程')
+        requirements_changed = sha256_of_file(stage / 'requirements.txt') != sha256_of_file(BASE_DIR / 'requirements.txt')
         backup = backup_database()
         if not backup.get('success') or not backup.get('size_bytes'):
             raise ValueError(f"数据库备份失败：{backup.get('error') or '备份为空'}，未替换应用文件")
@@ -162,6 +174,8 @@ def apply_baota_update(version, pid_file, host, port):
         pidfd = os.pidfd_open(pid)
         try:
             gunicorn_master(pid, BASE_DIR)
+            if requirements_changed:
+                install_baota_requirements(stage / 'requirements.txt')
             replace_application(stage, BASE_DIR, snapshot)
             for args in (('prepare_database',), ('ensure_default_flows',), ('collectstatic', '--noinput'), ('check',)):
                 subprocess.run([sys.executable, 'manage.py', *args], cwd=BASE_DIR, check=True, timeout=600)
