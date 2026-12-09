@@ -29,8 +29,8 @@ class EmployeeFile(models.Model):
 
     employee = models.OneToOneField(
         User, on_delete=models.CASCADE, verbose_name='员工')
-    id_card = models.CharField(max_length=18, unique=True, verbose_name='身份证号')
-    birth_date = models.DateField(verbose_name='出生日期')
+    id_card = models.CharField(max_length=18, unique=True, null=True, blank=True, default=None, verbose_name='身份证号')
+    birth_date = models.DateField(null=True, blank=True, verbose_name='出生日期')
     gender = models.CharField(
         max_length=10, choices=[
             ('male', '男'), ('female', '女')], verbose_name='性别')

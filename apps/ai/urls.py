@@ -1,6 +1,7 @@
 from django.urls import path
 from django.shortcuts import redirect
 from . import views
+from .business_agent_views import BusinessAgentView
 from .enhanced_views import (
     WorkflowEnhancedExecuteView,
     WorkflowInputFieldsView,
@@ -171,6 +172,7 @@ urlpatterns = [
     path('models/list/', ModelListView.as_view(), name='model_list'),
 
     # 智能体中心
+    path('business-agent/', BusinessAgentView.as_view(), name='business_agent'),
     path('agent-center/', views.AgentCenterView.as_view(), name='agent_center'),
     path('agent-center/data/', views.AgentCenterDataView.as_view(), name='agent_center_data'),
     path('agent-center/<str:agent_id>/detail/', views.AgentCenterDetailView.as_view(), name='agent_center_detail'),

@@ -1,0 +1,49 @@
+{% extends 'home/iframe_base.html' %}
+{% load static %}
+{% block title %}业务智能体{% endblock %}
+{% block css %}
+<style>
+.business-agent { max-width: 1100px; margin: 0 auto; padding: 24px; color: #283444; }
+.business-agent [hidden] { display: none !important; }
+.business-agent h1 { font-size: 22px; margin-bottom: 12px; }
+.business-agent h2 { font-size: 17px; margin: 24px 0 12px; }
+.business-agent p { line-height: 1.7; color: #465568; }
+.business-agent label { display: block; margin: 12px 0 6px; font-weight: 500; }
+.business-agent .agent-config { padding-bottom: 20px; border-bottom: 1px solid #dce3eb; }
+.business-agent .agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.business-agent textarea { min-height: 88px; resize: vertical; }
+.business-agent .agent-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
+.business-agent .agent-result { padding: 20px 0; border-bottom: 1px solid #dce3eb; overflow-wrap: anywhere; }
+.business-agent .agent-result h3 { font-size: 16px; margin-bottom: 10px; }
+.business-agent ul { padding-left: 22px; line-height: 1.8; list-style: disc; }
+.business-agent .agent-error { color: #a4262c; }
+.business-agent button:focus-visible, .business-agent input:focus-visible, .business-agent textarea:focus-visible, .business-agent select:focus-visible { outline: 2px solid #1765bd; outline-offset: 3px; }
+.business-agent button:disabled { opacity: .65; cursor: wait; }
+.agent-preview { white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f7fa; padding: 12px; line-height: 1.6; }
+@media (max-width: 640px) { .business-agent { padding: 16px; } .business-agent .agent-grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block content %}
+<main class="business-agent">
+    <h1 id="agentName"></h1>
+    <p>分析使用当前账号可访问的业务数据。建议不会自动联系客户，也不会自动记为已完成；写入业务前需要确认。</p>
+    <section class="agent-config" aria-label="智能体配置">
+        <h2>业务配置</h2>
+        <label><input type="checkbox" id="agentEnabled"> 启用我的业务智能体</label>
+        <label for="agentObjective">业务目标（仅对当前账号生效）</label>
+        <textarea id="agentObjective" class="layui-textarea" maxlength="2000" placeholder="例如：优先识别续约风险，给出下一次回访的具体事项" data-ai-enhance="off"></textarea>
+        <div class="agent-actions"><button type="button" class="layui-btn layui-btn-primary" id="saveAgentConfig">保存配置</button><span id="configStatus" role="status"></span></div>
+    </section>
+    <section aria-label="执行分析">
+        <h2>分析业务数据</h2>
+        <form id="businessAgentForm">
+            <div class="agent-grid" id="agentFields"></div>
+            <div class="agent-actions"><button type="submit" class="layui-btn" id="runBusinessAgent">开始分析</button><button type="button" class="layui-btn layui-btn-primary" id="stopBusinessAgent" hidden>停止后续分析</button><span id="agentProgress" role="status" aria-live="polite"></span></div>
+        </form>
+    </section>
+    <section aria-label="分析结果"><h2>分析与执行记录</h2><p id="agentEmpty">暂无分析结果。开始分析后会在这里显示依据与可执行建议。</p><div id="agentResults"></div></section>
+</main>
+{{ bootstrap|json_script:'business-agent-bootstrap' }}
+{% csrf_token %}
+{% endblock %}
+{% block script %}<script src="{% static 'js/business-agent-workbench.js' %}"></script>{% endblock %}

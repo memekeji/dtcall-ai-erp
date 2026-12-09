@@ -11112,10 +11112,12 @@ class AIFollowupAdapterTests(SimpleTestCase):
             },
         )
 
-        with patch.object(adapter.permission_guard, 'check_action_permission', return_value=SimpleNamespace(allowed=True, reason='allowed')):
+        with patch.object(adapter.permission_guard, 'check_action_permission', return_value=SimpleNamespace(allowed=True, reason='allowed')), \
+                patch('apps.customer.crm.permissions.customer_scope') as scope:
+            scope.return_value.filter.return_value.exists.return_value = True
             result = adapter.preview(
                 action,
-                user=SimpleNamespace(id=7, is_authenticated=True, has_perm=lambda code: True),
+                user=SimpleNamespace(id=7, pk=7, is_authenticated=True, has_perm=lambda code: True),
             )
 
         self.assertTrue(result['success'])
@@ -13575,7 +13577,7 @@ class EnterpriseAgentExecutionServiceTests(TestCase):
         self.assertEqual(result['result_type'], 'business_result')
         self.assertEqual(result['data']['summary'], mocked_result['summary'])
 
-    def test_direct_action_executes_gateway_and_persists_operation(self):
+    def test_direct_personal_action_executes_gateway_and_persists_operation(self):
         from apps.ai.services.enterprise_agents import enterprise_agent_service
 
         user = SimpleNamespace(id=7, is_superuser=True, is_authenticated=True)
@@ -13605,11 +13607,10 @@ class EnterpriseAgentExecutionServiceTests(TestCase):
 
             result = enterprise_agent_service.execute(
                 user=user,
-                agent_id='customer_followup_agent',
-                action_id='create_followup_task',
+                agent_id='personal_execution_agent',
+                action_id='create_personal_task',
                 params={
                     'title': '回访重点客户',
-                    'assignee_id': 9,
                     'description': 'AI 自动生成的客户跟进任务',
                 },
             )

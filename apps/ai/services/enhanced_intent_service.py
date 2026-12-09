@@ -367,6 +367,13 @@ class EnhancedIntentService:
                 'create': {'full_code': 'user.add_datacollection', 'exists': True},
             },
         },
+        'sales_task': {
+            'name': '客户跟进任务', 'module': '客户管理',
+            'list_url': '/customer/crm/activities-tasks/',
+            'create_url': '/customer/crm/activities-tasks/',
+            'write_operations': {'create'},
+            'permission': {'create': {'full_code': 'user.add_follow_record', 'exists': True}},
+        },
         'followup': {
             'name': '跟进记录',
             'module': '客户管理',

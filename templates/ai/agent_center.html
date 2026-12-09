@@ -966,6 +966,7 @@
                     '<h3>' + escapeHtml(agent.name) + '</h3>' +
                     '<p class="agent-detail-description">' + escapeHtml(agent.description || '') + '</p>' +
                 '</div>' +
+                '<div class="agent-detail-body"><button type="button" class="layui-btn layui-btn-primary" id="agentBusinessConfig">业务配置与执行记录</button></div>' +
                 '<div class="agent-action-tabs">' + actions.map(function(action) {
                     var activeClass = action.id === state.activeActionId ? ' is-active' : '';
                     return '<button type="button" class="agent-action-tab' + activeClass + '" data-action-id="' + escapeHtml(action.id) + '">' + escapeHtml(action.label) + '</button>';
@@ -1390,6 +1391,12 @@
 
         $(document).on('submit', '#agentActionForm', function(event) {
             event.preventDefault();
+        });
+
+        $(document).on('click', '#agentBusinessConfig', function() {
+            layer.open({type: 2, title: '业务配置与执行记录', offset: 'r', anim: 2,
+                area: [window.innerWidth < 768 ? '100%' : '80%', '100%'], shadeClose: false,
+                content: '/ai/business-agent/?agent_id=' + encodeURIComponent(state.activeAgent.id)});
         });
 
         var originalCollectFormParams = collectFormParams;

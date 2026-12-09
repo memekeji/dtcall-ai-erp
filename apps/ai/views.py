@@ -3336,6 +3336,8 @@ class AgentCenterExecuteView(LoginRequiredMixin, View):
     def post(self, request, *args, **kwargs):
         try:
             data = json.loads(request.body or '{}')
+            if not isinstance(data, dict):
+                return JsonResponse({'success': False, 'message': '请求必须为JSON对象'}, status=400)
         except json.JSONDecodeError:
             return JsonResponse({'success': False, 'message': '无效的JSON格式'}, status=400)
 
@@ -3348,6 +3350,10 @@ class AgentCenterExecuteView(LoginRequiredMixin, View):
             )
         except KeyError as exc:
             return JsonResponse({'success': False, 'message': str(exc)}, status=404)
+        except PermissionError as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=403)
+        except (TypeError, ValueError) as exc:
+            return JsonResponse({'success': False, 'message': str(exc)}, status=400)
         except Exception as exc:
             logger.exception('企业智能体执行失败')
             return JsonResponse({'success': False, 'message': str(exc)}, status=500)

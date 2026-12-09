@@ -10,14 +10,16 @@ class ProjectMCPSemanticCoverageTests(SimpleTestCase):
         """每个业务资源都必须能由用户可见名称命中能力目录。"""
         for resource, metadata in project_mcp_service.RESOURCE_METADATA.items():
             with self.subTest(resource=resource):
-                matches = project_mcp_service.match_capabilities('请查询' + metadata['label'])
+                verb = '请查询' if resource in project_mcp_service._get_query_permission_mapping() else '请新增'
+                matches = project_mcp_service.match_capabilities(verb + metadata['label'])
                 self.assertIn(resource, {item['resource'] for item in matches})
 
     def test_common_aliases_are_discoverable_for_every_resource(self):
         for resource, metadata in project_mcp_service.RESOURCE_METADATA.items():
             for alias in metadata.get('aliases') or []:
                 with self.subTest(resource=resource, alias=alias):
-                    matches = project_mcp_service.match_capabilities('查看' + alias)
+                    verb = '查看' if resource in project_mcp_service._get_query_permission_mapping() else '新增'
+                    matches = project_mcp_service.match_capabilities(verb + alias)
                     self.assertIn(resource, {item['resource'] for item in matches})
 
     def test_mutating_verbs_win_over_generic_query_words(self):

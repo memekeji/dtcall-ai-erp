@@ -13,7 +13,7 @@ import logging
 logger = logging.getLogger('django')
 
 PERMISSION_CACHE_TIMEOUT = 5 * 60
-SELF_SERVICE_ROUTES = {'user:employee_center', 'user:employee_center_update', 'home:menu_navigation'}
+SELF_SERVICE_ROUTES = {'user:employee_center', 'user:employee_center_update', 'home:menu_navigation', 'ai:business_agent'}
 
 
 def permission_popup(request, message='您没有权限访问该页面'):

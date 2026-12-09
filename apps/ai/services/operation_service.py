@@ -79,6 +79,12 @@ class AIOperationService:
                     result['related_parent_id'] = operation.ai_message_id
                 return result
             native_context = context if context.get('execution_source') == 'native_mcp' else {}
+            if context.get('analysis_task_id'):
+                from apps.ai.services.enterprise_agents import enterprise_agent_service
+                try:
+                    enterprise_agent_service.check_business_operation(user, operation)
+                except (PermissionError, ValueError, ObjectDoesNotExist) as exc:
+                    return {'success': False, 'message': str(exc)}
             module_resource = native_context.get('native_operation', '').split('.', 1)[0].split('_', 1)[0] if native_context else operation.preview_payload.get('resource', '')
             if not module_enabled(module_resource):
                 return {'success': False, 'message': '业务模块已停用，请重新查询后再试'}
@@ -137,7 +143,7 @@ class AIOperationService:
                     before_snapshot=json.loads(json.dumps(item.get('before_snapshot'), cls=DjangoJSONEncoder)),
                     after_snapshot=json.loads(json.dumps(item.get('after_snapshot'), cls=DjangoJSONEncoder)),
                     changed_fields=item.get('changed_fields', []),
-                    is_rollback_supported=(operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
+                    is_rollback_supported=item.get('is_rollback_supported', True) and (operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
                     rollback_metadata=item.get('rollback_metadata', {}),
                 )
 
@@ -151,7 +157,7 @@ class AIOperationService:
             'success': success,
             'message': gateway_result.get('message', ''),
             'operation_id': operation.id,
-            'can_rollback': success and bool(gateway_result.get('change_set')) and (operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
+            'can_rollback': success and any(item.get('is_rollback_supported', True) for item in gateway_result.get('change_set', [])) and (operation.confirmed_payload.get('context') or {}).get('execution_source') not in {'mcp', 'native_mcp'},
             'gateway_result': gateway_result,
             'related_parent_id': getattr(operation, 'ai_message_id', None) if success else None,
         }

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from django.db.models import Q
+from django.conf import settings
 from django.utils import timezone
 
 from apps.ai.services.module_adapters.base import AIBaseModuleAdapter
@@ -19,6 +19,10 @@ class FollowupModuleAdapter(AIBaseModuleAdapter):
     def validate(self, action):
         if action.operation not in {'create', 'update', 'delete'}:
             return {'success': False, 'message': f'暂不支持跟进记录操作: {action.operation}'}
+
+        invalid = sorted(set(action.changes or {}) - self.allowed_fields)
+        if invalid:
+            return {'success': False, 'message': '跟进记录包含不允许的字段: ' + ', '.join(invalid)}
 
         if action.operation == 'create':
             missing = [field for field in sorted(self.required_create_fields) if action.changes.get(field) in (None, '')]
@@ -59,7 +63,7 @@ class FollowupModuleAdapter(AIBaseModuleAdapter):
             after_snapshot['delete_time'] = 'NOW'
             return {'success': True, 'change_set': [self._build_change_set(getattr(followup, 'id', action.object_ids[0]), before_snapshot, after_snapshot, 'delete', ['delete_time'])]}
 
-        normalized = self._normalize_payload(action.changes or {}, user)
+        normalized = self._normalize_payload(action.changes or {}, user, partial=True)
         if not normalized['success']:
             return normalized
         after_snapshot = dict(before_snapshot)
@@ -85,7 +89,7 @@ class FollowupModuleAdapter(AIBaseModuleAdapter):
             followup.save(update_fields=['delete_time', 'update_time'])
             return {'success': True, 'message': 'deleted', 'change_set': preview['change_set']}
 
-        normalized = self._normalize_payload(action.changes or {}, user)
+        normalized = self._normalize_payload(action.changes or {}, user, partial=True)
         if not normalized['success']:
             return normalized
         payload = normalized['payload']
@@ -103,7 +107,7 @@ class FollowupModuleAdapter(AIBaseModuleAdapter):
         result = self.permission_guard.check_action_permission(user, action, permission_map[action.operation])
         return {'allowed': result.allowed, 'message': '权限不足，无法操作跟进记录' if not result.allowed else 'allowed'}
 
-    def _normalize_payload(self, changes, user):
+    def _normalize_payload(self, changes, user, partial=False):
         payload = {}
         try:
             for field, value in (changes or {}).items():
@@ -115,17 +119,28 @@ class FollowupModuleAdapter(AIBaseModuleAdapter):
                     payload[field] = value
         except (TypeError, ValueError):
             return {'success': False, 'message': '跟进记录字段格式无效，请检查客户和下次跟进时间'}
-        payload.setdefault('follow_user_id', getattr(user, 'id', 0) or 0)
-        payload.setdefault('follow_type', 'phone')
+        from apps.customer.crm.permissions import customer_scope
+        from apps.customer.models import FollowRecord
+        if 'customer_id' in payload and not customer_scope(user).filter(pk=payload['customer_id']).exists():
+            return {'success': False, 'message': '客户不存在或不在当前用户数据权限范围内'}
+        if 'follow_type' in payload and payload['follow_type'] not in dict(FollowRecord.FOLLOW_TYPE_CHOICES):
+            return {'success': False, 'message': '跟进方式无效'}
+        if 'content' in payload and not str(payload['content']).strip():
+            return {'success': False, 'message': '跟进内容不能为空'}
+        if not partial:
+            payload['follow_user_id'] = user.pk
+            payload.setdefault('follow_type', 'phone')
         return {'success': True, 'payload': payload}
 
     def _parse_datetime(self, value):
         if value in (None, ''):
             return None
-        if isinstance(value, datetime):
-            return value
         if isinstance(value, str):
-            return datetime.fromisoformat(value)
+            value = datetime.fromisoformat(value)
+        if isinstance(value, datetime):
+            if settings.USE_TZ:
+                return timezone.make_aware(value) if timezone.is_naive(value) else value
+            return timezone.make_naive(value) if timezone.is_aware(value) else value
         raise ValueError('invalid datetime')
 
     def _build_change_set(self, object_pk, before_snapshot, after_snapshot, change_type, changed_fields=None):
@@ -168,11 +183,6 @@ class FollowupModuleAdapter(AIBaseModuleAdapter):
     def _get_followup_for_action(self, followup_id, user):
         from apps.customer.models import FollowRecord
 
-        queryset = FollowRecord.objects.filter(delete_time=0)
-        if getattr(user, 'is_superuser', False):
-            return queryset.get(id=followup_id)
-        user_id = getattr(user, 'id', None)
-        return queryset.filter(
-            Q(follow_user_id=user_id) |
-            Q(customer__belong_uid=user_id)
-        ).distinct().get(id=followup_id)
+        from apps.customer.crm.permissions import customer_scope
+        queryset = FollowRecord.objects.filter(delete_time=0, customer__in=customer_scope(user))
+        return queryset.get(id=followup_id)

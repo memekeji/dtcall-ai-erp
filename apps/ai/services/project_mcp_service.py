@@ -19,6 +19,7 @@ class ProjectMCPService:
 
     RESOURCE_METADATA = {
         'customer': {'label': '客户', 'module': '客户管理', 'aliases': ['客户', '客资', '线索']},
+        'sales_task': {'label': '客户跟进任务', 'module': '客户管理', 'aliases': ['客户跟进任务', '销售任务']},
         'order': {'label': '客户订单', 'module': '客户管理', 'aliases': ['订单', '销售单', '成交订单']},
         'contract': {'label': '合同', 'module': '合同管理', 'aliases': ['合同', '协议', '签约']},
         'project': {'label': '项目', 'module': '项目管理', 'aliases': ['项目', '交付项目']},

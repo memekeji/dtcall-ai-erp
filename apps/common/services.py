@@ -61,33 +61,74 @@ class DataSyncService:
             return 4
         return 0
 
+    PROFILE_FIELDS = {
+        'birthday', 'idcard', 'sex', 'nation', 'native_place', 'current_address',
+        'home_address', 'education', 'graduate_school', 'speciality', 'graduate_day',
+        'marital_status', 'contact', 'contact_mobile', 'bank_account', 'bank_info',
+        'social_account', 'provident_account',
+    }
+
     @classmethod
     def sync_user_profile(cls, user_id=None):
-        """同步用户档案数据"""
-        try:
-            # 检查Admin模型是否可用
-            if 'Admin' not in globals():
-                logger.warning("Admin模型不可用，无法同步用户档案")
-                return
+        """创建待完善档案，只补齐已知的空字段，保留人事已核实的数据。"""
+        from apps.user.utils.date_utils import legacy_date_to_date
 
-            users = Admin.objects.filter(
-                id=user_id) if user_id else Admin.objects.all()
-
-            for user in users:
-                # 同步用户档案
-                if 'EmployeeFile' in globals():
-                    # EmployeeFile 模型没有 phone 和 email 字段，跳过这些字段的同步
-                    try:
-                        employee_file, created = EmployeeFile.objects.get_or_create(
-                            employee=user, )
-                        logger.debug(
-                            f"员工档案：{'创建' if created else '更新'} - {user.username}")
-                    except Exception as e:
-                        logger.warning(f"创建员工档案失败 {user.username}: {e}")
-
-            logger.info(f"用户档案同步完成，共同步 {users.count()} 个用户")
-        except Exception as e:
-            logger.error(f"同步用户档案失败: {str(e)}")
+        counts = dict(created=0, updated=0, unchanged=0, failed=0)
+        if Admin is None or EmployeeFile is None:
+            logger.warning("用户或员工档案模型不可用，未执行同步")
+            counts['failed'] = 1
+            return counts
+        users = Admin.objects.filter(id=user_id) if user_id is not None else Admin.objects.all()
+        text_fields = {
+            'native_place': 'native_place', 'graduate_school': 'graduate_school',
+            'major': 'speciality', 'emergency_contact': 'contact',
+            'emergency_phone': 'contact_mobile', 'bank_account': 'bank_account',
+            'bank_name': 'bank_info', 'social_security_number': 'social_account',
+            'housing_fund_number': 'provident_account',
+        }
+        for user in users.iterator():
+            try:
+                # Savepoints isolate a bad profile from login/user-save transactions.
+                with transaction.atomic():
+                    values = {key: str(getattr(user, source, '') or '').strip()
+                              for key, source in text_fields.items()}
+                    education = str(user.education or '').strip()
+                    education_codes = dict(EmployeeFile.EDUCATION_CHOICES)
+                    values.update({
+                        'id_card': str(user.idcard or '').strip() or None,
+                        'birth_date': legacy_date_to_date(user.birthday),
+                        'gender': {1: 'male', 2: 'female'}.get(user.sex, ''),
+                        'nationality': user.nation or '',
+                        'address': user.current_address or user.home_address or '',
+                        'education': education if education in education_codes else
+                            {label: code for code, label in education_codes.items()}.get(education, ''),
+                        'graduation_date': legacy_date_to_date(user.graduate_day),
+                        'marital_status': {1: 'single', 2: 'married', 3: 'divorced'}.get(user.marital_status, ''),
+                    })
+                    for name, value in values.items():
+                        limit = getattr(EmployeeFile._meta.get_field(name), 'max_length', None)
+                        if isinstance(value, str) and limit and len(value) > limit:
+                            values[name] = None if name == 'id_card' else ''
+                    if values['id_card'] and EmployeeFile.objects.filter(
+                            id_card=values['id_card']).exclude(employee=user).exists():
+                        logger.warning('员工档案身份证与其他档案重复，保留为空待核实，用户ID=%s', user.pk)
+                        values['id_card'] = None
+                    item, created = EmployeeFile.objects.get_or_create(employee=user, defaults=values)
+                    changed = []
+                    if not created:
+                        for name, value in values.items():
+                            if value not in (None, '') and getattr(item, name) in (None, ''):
+                                setattr(item, name, value)
+                                changed.append(name)
+                        if changed:
+                            item.save(update_fields=[*changed, 'updated_at'])
+                    counts['created' if created else 'updated' if changed else 'unchanged'] += 1
+            except Exception:
+                counts['failed'] += 1
+                logger.warning('员工档案同步失败，用户ID=%s', user.pk, exc_info=True)
+        logger.info('用户档案同步结果：新建=%s，补齐=%s，未变更=%s，失败=%s',
+                    counts['created'], counts['updated'], counts['unchanged'], counts['failed'])
+        return counts
 
     @classmethod
     def sync_customer_business(cls, customer_id=None):
@@ -870,9 +911,14 @@ def register_signal_handlers():
     # 注册用户档案同步信号
     if Admin is not None:
         try:
-            @receiver(post_save, sender=Admin)
+            @receiver(post_save, sender=Admin, weak=False, dispatch_uid='common.sync_user_profile')
             def sync_user_profile_on_save(sender, instance, created, **kwargs):
-                """用户保存时同步档案"""
+                """资料变更时同步；登录计数、密码更新和原始导入不触发。"""
+                if kwargs.get('raw'):
+                    return
+                fields = kwargs.get('update_fields')
+                if not created and fields is not None and not DataSyncService.PROFILE_FIELDS.intersection(fields):
+                    return
                 DataSyncService.sync_user_profile(instance.id)
             signal_handlers.append('sync_user_profile_on_save')
         except Exception as e:
@@ -1001,7 +1047,6 @@ class DataSyncTask:
 
         # 同步用户档案
         DataSyncService.sync_user_profile()
-        logger.info("用户档案同步完成")
 
         # 同步客户业务数据
         DataSyncService.sync_customer_business()

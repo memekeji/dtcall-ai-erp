@@ -29,6 +29,8 @@
             margin: 0 -15px 15px -15px;
         }
         
+        [data-customer-agent] { display: none !important; }
+        .business-agent-authorized [data-customer-agent] { display: inline-block !important; }
         /* 筛选区域样式 */
         .customer-filter-card {
             background: white;
@@ -381,6 +383,7 @@
                                     <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" onclick="showImportDialog()">
                                         <i class="layui-icon layui-icon-upload"></i> 批量导入
                                     </button>
+                                    <button type="button" class="layui-btn layui-btn-sm layui-btn-primary" id="batchCustomerAgent" data-customer-agent hidden>智能跟进选中客户</button>
                                     <button type="button" class="layui-btn layui-btn-sm layui-btn-danger" id="batchDelete">
                                         <i class="layui-icon layui-icon-delete"></i> 批量删除
                                     </button>
@@ -555,12 +558,14 @@
             <a class="layui-btn layui-btn-xs" lay-event="detail">详情</a>
             <a class="layui-btn layui-btn-xs layui-btn-normal" lay-event="edit">编辑</a>
             <a class="layui-btn layui-btn-xs layui-btn-warm" lay-event="follow">跟进</a>
+            <a class="layui-btn layui-btn-xs layui-btn-primary" lay-event="businessAgent" data-customer-agent hidden>智能跟进</a>
             <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="del">删除</a>
         </div>
     </script>
 
     <script src="/static/js/jquery.min.js"></script>
     <script src="/static/layui/layui.js"></script>
+    <script src="/static/js/business-agents.js" defer></script>
     {% csrf_token %}
     <script>
     //<![CDATA[
@@ -734,7 +739,7 @@
             
             var actionColumn = {
                 title: '操作',
-                width: 200,
+                width: 300,
                 fixed: 'right',
                 align: 'center',
                 toolbar: '#barDemo'
@@ -1659,6 +1664,7 @@
                 
                 // 客户名称
                 cardHtml += '<div class="customer-name">' + customerName + '</div>';
+                cardHtml += '<button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-customer-agent onclick="event.stopPropagation(); openBusinessAgent(\'customer_followup_agent\', [' + customerId + '])">智能跟进</button>';
                 
                 // 最新跟进记录
                 var followupText = customer.latest_followup || '暂无跟进记录';
@@ -1888,6 +1894,9 @@
                 table.on('tool(customerTable)', function(obj) {
                     var data = obj.data;
                     switch(obj.event) {
+                        case 'businessAgent':
+                            if (window.openBusinessAgent && data && data.id) window.openBusinessAgent('customer_followup_agent', [data.id]);
+                            break;
                         case 'detail':
                             if (data && data.id) {
                                 openRightPopup('客户详情', '/customer/detail/' + data.id + '/');
@@ -2073,6 +2082,11 @@
             
             // 页面按钮事件处理
             if (typeof $ === 'function') {
+                $('#batchCustomerAgent').click(function() {
+                    var selected = table.checkStatus('customerTable').data || [];
+                    if (!selected.length) { layer.msg('请选择需要智能跟进的客户'); return; }
+                    window.openBusinessAgent('customer_followup_agent', selected.map(function(item) { return item.id; }));
+                });
                 $('#batchDelete').click(function() {
                     if (!table || typeof table.checkStatus !== 'function') {
                         return;

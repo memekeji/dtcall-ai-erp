@@ -16,7 +16,7 @@ def legacy_date_to_date(value):
     try:
         if len(raw_value) == 8:
             return datetime.strptime(raw_value, '%Y%m%d').date()
-        if len(raw_value) in (10, 13):
+        if len(raw_value.lstrip('-')) in (9, 10, 13):
             timestamp = int(raw_value)
             if len(raw_value) == 13:
                 timestamp //= 1000

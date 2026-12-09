@@ -10,6 +10,7 @@ from apps.ai.services.module_adapters.contract import ContractModuleAdapter
 from apps.ai.services.module_adapters.supplier import SupplierModuleAdapter
 from apps.ai.services.module_adapters.product import ProductModuleAdapter
 from apps.ai.services.module_adapters.task import TaskModuleAdapter
+from apps.ai.services.module_adapters.sales_task import SalesTaskModuleAdapter
 from apps.ai.services.module_adapters.workhour import WorkHourModuleAdapter
 from apps.ai.services.module_adapters.notice import NoticeModuleAdapter
 from apps.ai.services.module_adapters.schedule import ScheduleModuleAdapter
@@ -66,6 +67,7 @@ class AIActionGateway:
         self.register(SupplierModuleAdapter())
         self.register(ProductModuleAdapter())
         self.register(TaskModuleAdapter())
+        self.register(SalesTaskModuleAdapter())
         self.register(WorkHourModuleAdapter())
         self.register(NoticeModuleAdapter())
         self.register(ScheduleModuleAdapter())
