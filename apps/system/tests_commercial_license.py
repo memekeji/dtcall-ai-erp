@@ -60,6 +60,15 @@ class CommercialLicenseTests(SimpleTestCase):
                 self.state.data['license'] = self.signed(**changes)
                 self.assertNotEqual(deployment.license_status(self.state, self.now), 'active')
 
+    def test_legacy_cache_cannot_mask_revoked_signed_commercial_license(self):
+        self.state.data['license'] = self.signed(status='revoked')
+        cached = {'binding': deployment.direct_binding(self.state), 'claims': {
+            'uuid': UUID, 'status': 'active', 'expiresAt': 0,
+            'issuedAt': self.now, 'revision': 100}}
+        self.state.data['direct_license'] = deployment._fernet().encrypt(json.dumps(cached).encode()).decode()
+        with patch.object(release_guard, 'PUBLIC_KEY', 'protected'), patch.object(release_guard, 'LICENSE_KEY', self.public):
+            self.assertEqual(deployment.license_status(self.state, self.now), 'revoked')
+
     def test_feature_grants_are_independent_from_production_write_access(self):
         from apps.system.middleware import deployment_license
 

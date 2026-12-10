@@ -1,0 +1,35 @@
+name: DTCall release protection verification
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+jobs:
+  protected-distribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DJANGO_SECRET_KEY: ci-release-check-only
+      DATABASE_ENGINE: sqlite
+      DATABASE_NAME: ':memory:'
+      CSRF_TRUSTED_ORIGINS: http://localhost
+      SECURE_SSL_REDIRECT: 'false'
+      SESSION_COOKIE_SECURE: 'false'
+      CSRF_COOKIE_SECURE: 'false'
+      TELEMETRY_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install existing project and release dependencies
+        run: pip install -r requirements.txt -r requirements-release.txt
+      - name: Verify signatures and license boundaries
+        run: |
+          python -m unittest scripts.test_release_protection scripts.test_license_metadata scripts.test_build_release_zip
+          python manage.py test apps.system.tests_commercial_license apps.system.tests_baota_update apps.system.tests_update_agent --noinput
+      - name: Compile core modules and verify Docker runtime and layers
+        run: python scripts/test_release_native_build.py --docker

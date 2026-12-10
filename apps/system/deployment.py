@@ -230,7 +230,8 @@ def license_status(state=None, now=None):
         return 'revoked'
     if release_guard.PUBLIC_KEY and (not state.license or 'purpose' not in state.license.get('claims', {})):
         return 'commercial_required'
-    if state.data.get('direct_license'):
+    if (not release_guard.PUBLIC_KEY and 'purpose' not in (state.license or {}).get('claims', {})
+            and state.data.get('direct_license')):
         try:
             cached = json.loads(_fernet().decrypt(state.data['direct_license'].encode()))
             binding = direct_binding(state)

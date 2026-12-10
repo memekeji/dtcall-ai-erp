@@ -96,6 +96,17 @@ def protect_tree(root, key, version, build, license_public_key=None):
                     'import importlib.machinery; from pathlib import Path; from apps.system import release_guard as g; '
                     'assert g.PUBLIC_KEY; assert any(g.__file__.endswith(s) for s in importlib.machinery.EXTENSION_SUFFIXES); '
                     'g.verify_runtime(Path.cwd())'], cwd=root, check=True)
+    # Django discovers native commands through pkgutil; exercise actual startup and imports.
+    environment = dict(os.environ, DJANGO_SETTINGS_MODULE='dtcall.settings',
+                       DJANGO_SECRET_KEY='release-build-self-check', DATABASE_ENGINE='sqlite',
+                       DATABASE_NAME=':memory:', CSRF_TRUSTED_ORIGINS='http://localhost',
+                       TELEMETRY_DISABLED='true')
+    subprocess.run([sys.executable, '-B', '-c',
+                    'import django, importlib; django.setup(); from django.core.management import get_commands; '
+                    'from apps.system import release_guard as g; '
+                    '[importlib.import_module(p[:-3].replace("/", ".")) for p in g.PROTECTED_MODULES]; '
+                    'assert all(c in get_commands() for c in ("telemetry", "run_acquisition_worker"))'],
+                   cwd=root, env=environment, check=True)
     return manifest
 
 

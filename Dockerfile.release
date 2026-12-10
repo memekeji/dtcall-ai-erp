@@ -10,6 +10,7 @@ COPY requirements.txt /app/
 RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
 COPY . /app/
 COPY docker-entrypoint.sh /app/
+RUN python -B -c "from apps.system import release_guard as g; assert g.PUBLIC_KEY; g.verify_runtime('/app')"
 RUN mkdir -p /app/media /app/staticfiles /app/backups && chmod +x /app/docker-entrypoint.sh && chown -R dtcall:dtcall /app
 ENV HOME=/home/dtcall
 USER dtcall
