@@ -34,6 +34,11 @@ class CommercialLicenseTests(SimpleTestCase):
         signature = self.key.sign(prefix + json.dumps(claims, separators=(',', ':')).encode())
         return {'claims': claims, 'signature': base64.urlsafe_b64encode(signature).decode().rstrip('=')}
 
+    def test_go_python_shared_signature_vector(self):
+        signed = json.loads("{\"claims\":{\"uuid\":\"e0381ee6-f0f7-4279-9322-38aa36fadb55\",\"status\":\"active\",\"expiresAt\":1900000000000,\"issuedAt\":1800000000000,\"revision\":3,\"publicKey\":\"JAlXVhQHIYcyLeZtJl9c6hJ/GvxyNseeAFgjGR8++qE=\",\"purpose\":\"commercial\",\"domain\":\"erp.example.test\",\"machineCode\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"features\":[\"business.write\",\"acquisition\"]},\"signature\":\"mmIKD-ioTLWoGa2ia5R_WX2DmZZPqmZTuoxoh-Ix6bNeghINLJ6kZ-hKPxK1da3ScZw76WGTko1SU6nb780NAg\"}")
+        with override_settings(DTCALL_LICENSE_PUBLIC_KEY="rwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0="):
+            self.assertIsNotNone(deployment._verify_signature(signed, UUID))
+
     def test_v3_is_bound_and_tampering_fails(self):
         signed = self.signed()
         self.assertIsNotNone(deployment._verify_signature(signed, UUID, self.now))
