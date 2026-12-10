@@ -53,6 +53,16 @@ class ReleaseProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity types'):
             self.verify()
 
+    def test_unsigned_bytecode_or_mutable_payload_is_rejected_in_candidate(self):
+        for relative in ('apps/__pycache__/unknown.cpython-311.pyc', 'media/unsigned.py'):
+            with self.subTest(path=relative):
+                extra = self.root / relative
+                extra.parent.mkdir(parents=True, exist_ok=True)
+                extra.write_bytes(b'unsigned')
+                with self.assertRaisesRegex(ValueError, 'Unsealed'):
+                    self.verify()
+                extra.unlink()
+
     def test_wrong_key_forgery_is_rejected(self):
         self.key = Ed25519PrivateKey.generate()
         self.sign()

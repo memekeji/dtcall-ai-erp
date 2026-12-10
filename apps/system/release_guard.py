@@ -108,9 +108,8 @@ def verify_tree(root, public_key, *, check_platform=True, protected_only=False, 
         entries = list(root.rglob('*'))
         if any(path.is_symlink() for path in entries):
             raise ValueError('Release symlinks are forbidden')
-        actual = {p.relative_to(root).as_posix() for p in entries if p.is_file() and '__pycache__' not in p.parts
-                  and p.relative_to(root).as_posix() not in {MANIFEST, SIGNATURE, 'checksums.sha256'}
-                  and not p.relative_to(root).as_posix().startswith(MUTABLE_PREFIXES)}
+        actual = {p.relative_to(root).as_posix() for p in entries if p.is_file()
+                  and p.relative_to(root).as_posix() not in {MANIFEST, SIGNATURE, 'checksums.sha256'}}
         if not actual <= files.keys():
             raise ValueError('Unsealed files in release tree')
     for relative, checksum in files.items():
