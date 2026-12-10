@@ -11,7 +11,7 @@
                 <h3>会议室管理</h3>
             </div>
             <div class="layui-col-md6" style="text-align: right;">
-                <a href="{% url 'system:admin_office:meeting_room_create' %}" class="layui-btn layui-btn-sm">
+                <a data-popup-title="新增会议室" href="{% url 'system:admin_office:meeting_room_create' %}" class="layui-btn layui-btn-sm">
                     <i class="layui-icon layui-icon-add-1"></i> 新增会议室
                 </a>
             </div>
@@ -45,7 +45,7 @@
                         {% endif %}
                     </td>
                     <td>
-                        <a href="{% url 'system:admin_office:meeting_room_update' room.pk %}" class="layui-btn layui-btn-xs">编辑</a>
+                        <a data-popup-title="编辑会议室" href="{% url 'system:admin_office:meeting_room_update' room.pk %}" class="layui-btn layui-btn-xs">编辑</a>
                         <form method="post" action="{% url 'system:admin_office:meeting_room_delete' room.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个会议室吗？');">
                             {% csrf_token %}
                             <button class="layui-btn layui-btn-xs layui-btn-danger" type="submit">删除</button>

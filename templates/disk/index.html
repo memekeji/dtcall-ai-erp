@@ -849,6 +849,7 @@
                                 </div>
                             </div>
                             <div class="file-actions">
+                                <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-business-agent-id="{{ file.id }}" hidden>文件智能体</button>
                                 <button class="layui-btn layui-btn-xs layui-btn-primary" onclick="event.stopPropagation();previewFile('{{ file.id }}', '{{ file.name|escapejs }}', '{{ file.file_type }}')">预览</button>
                                 <button class="layui-btn layui-btn-xs" onclick="event.stopPropagation();downloadFile('{{ file.id }}')">下载</button>
                                 <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="event.stopPropagation();shareItem('file', '{{ file.id }}')">分享</button>
@@ -1012,6 +1013,7 @@
 </div>
 
 <script src="{% static 'layui/layui.js' %}"></script>
+    <script src="/static/js/common.js"></script>
 <script src="{% static 'js/jquery.min.js' %}"></script>
 <script>
 layui.use(['layer'], function(){ window.layer = layui.layer; });

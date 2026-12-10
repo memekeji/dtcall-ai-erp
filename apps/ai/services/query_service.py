@@ -2455,7 +2455,12 @@ class QueryService:
     def handle_position_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.user.models.position import Position
-        count = Position.objects.filter(status=1).count()
+        from apps.user.department_scope import visible_department_ids
+        queryset = Position.objects.filter(status=1)
+        department_ids = visible_department_ids(user)
+        if department_ids is not None:
+            queryset = queryset.filter(did__in=department_ids)
+        count = queryset.count()
         return {
             "type": "count",
             "value": count,
@@ -2465,7 +2470,12 @@ class QueryService:
     def handle_position_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.user.models.position import Position
-        queryset = Position.objects.filter(status=1).order_by("sort")
+        from apps.user.department_scope import visible_department_ids
+        queryset = Position.objects.filter(status=1)
+        department_ids = visible_department_ids(user)
+        if department_ids is not None:
+            queryset = queryset.filter(did__in=department_ids)
+        queryset = queryset.order_by("sort")
         items = [{
             "id": p.id,
             "name": p.title,
@@ -4498,7 +4508,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理员工数量查询"""
         from apps.user.models import Admin
-        queryset = self._apply_employee_filters(Admin.objects.all(), entities)
+        from apps.user.department_scope import filter_employees_by_department
+        queryset = self._apply_employee_filters(filter_employees_by_department(Admin.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5039,7 +5050,8 @@ class QueryService:
         """处理在职员工数量查询"""
         from apps.user.models import Admin
         # 在职员工是status=1
-        count = Admin.objects.filter(status=1).count()
+        from apps.user.department_scope import filter_employees_by_department
+        count = filter_employees_by_department(Admin.objects.filter(status=1), user).count()
         return {
             'type': 'count',
             'value': count,
@@ -5052,7 +5064,8 @@ class QueryService:
         """处理离职员工数量查询"""
         from apps.user.models import Admin
         # 离职员工是status=2
-        count = Admin.objects.filter(status=2).count()
+        from apps.user.department_scope import filter_employees_by_department
+        count = filter_employees_by_department(Admin.objects.filter(status=2), user).count()
         return {
             'type': 'count',
             'value': count,
@@ -5064,7 +5077,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理员工列表查询"""
         from apps.user.models import Admin
-        queryset = self._apply_employee_filters(Admin.objects.all(), entities)
+        from apps.user.department_scope import filter_employees_by_department
+        queryset = self._apply_employee_filters(filter_employees_by_department(Admin.objects.all(), user), entities)
         employees = queryset[self._page_slice(entities)]
         employee_list = [{
             'id': employee.id,
@@ -5085,7 +5099,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理部门数量查询"""
         from apps.department.models import Department
-        queryset = self._apply_department_filters(Department.objects.all(), entities)
+        from apps.user.department_scope import filter_departments_by_scope
+        queryset = self._apply_department_filters(filter_departments_by_scope(Department.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5096,7 +5111,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理部门列表查询"""
         from apps.department.models import Department
-        queryset = self._apply_department_filters(Department.objects.all(), entities)
+        from apps.user.department_scope import filter_departments_by_scope
+        queryset = self._apply_department_filters(filter_departments_by_scope(Department.objects.all(), user), entities)
         departments = queryset[self._page_slice(entities)]
         department_list = [{
             'id': department.id,

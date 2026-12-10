@@ -128,9 +128,9 @@
         table.on('tool(knowledgeItemTable)', function(obj) {
             var data = obj.data;
             if(obj.event === 'edit'){
-                window.location.href = '{% url 'ai:knowledge_item_update' 0 %}'.replace('0', data.id);
+                window.DTCallCommon.openCurrentRightPopup('编辑知识条目', '{% url 'ai:knowledge_item_update' 0 %}'.replace('0', data.id));
             } else if(obj.event === 'detail'){
-                window.location.href = '{% url 'ai:knowledge_item_detail' 0 %}'.replace('0', data.id);
+                window.DTCallCommon.openCurrentRightPopup('查看知识条目', '{% url 'ai:knowledge_item_detail' 0 %}'.replace('0', data.id));
             } else if(obj.event === 'delete'){
                 layer.confirm('确定要删除这个知识条目吗？', function(index) {
                     layer.close(index);

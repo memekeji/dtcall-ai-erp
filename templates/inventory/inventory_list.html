@@ -44,7 +44,7 @@
                         <i class="layui-icon">&#xe67c;</i> 导出当前页
                     </button>
                 </div>
-                <table id="inventoryTable" lay-filter="inventoryTable"></table>
+                <table id="inventoryTable" lay-filter="inventoryTable" data-business-agent-table data-business-agent-id-field="item_id"></table>
             </div>
         </div>
     </div>
@@ -52,6 +52,7 @@
     <script src="/static/js/jquery.min.js"></script>
     <script src="/static/js/inventory-api.js?v=20260801"></script>
     <script src="/static/layui/layui.js"></script>
+    <script src="/static/js/common.js"></script>
     <script>
         layui.use(['table', 'layer', 'form'], function(){
             var table = layui.table;
@@ -67,6 +68,7 @@
                 page: true,
                 where: itemId ? {item_id: itemId} : {},
                 cols: [[
+                    {type: 'checkbox', fixed: 'left'},
                     {field: 'id', title: 'ID', width: 80, sort: true},
                     {field: 'item_code', title: '物料编码', width: 120},
                     {field: 'item_name', title: '物料名称', width: 150},

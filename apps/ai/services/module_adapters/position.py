@@ -36,6 +36,8 @@ class PositionModuleAdapter(AIBaseModuleAdapter):
 
         if action.operation == 'create':
             payload = self._normalize_payload(action.changes or {}, partial=False)
+            if not self._department_in_scope(payload.get('did'), user):
+                return {'success': False, 'message': '不能在当前部门数据范围外创建岗位'}
             return {'success': True, 'change_set': [self._build_change_set('NEW', None, payload, 'create')]}
 
         position = self._get_position_for_action(action.object_ids[0], user)
@@ -43,8 +45,11 @@ class PositionModuleAdapter(AIBaseModuleAdapter):
         if action.operation == 'delete':
             return {'success': True, 'change_set': [self._build_change_set(getattr(position, 'id', action.object_ids[0]), before_snapshot, None, 'delete', sorted(before_snapshot.keys()))]}
 
+        changes = self._normalize_payload(action.changes or {}, partial=True)
+        if 'did' in changes and not self._department_in_scope(changes['did'], user):
+            return {'success': False, 'message': '不能将岗位调整到当前部门数据范围外'}
         after_snapshot = dict(before_snapshot)
-        after_snapshot.update(self._normalize_payload(action.changes or {}, partial=True))
+        after_snapshot.update(changes)
         return {'success': True, 'change_set': [self._build_change_set(getattr(position, 'id', action.object_ids[0]), before_snapshot, after_snapshot, 'update', sorted((action.changes or {}).keys()))]}
 
     def execute(self, action, user, operation=None):
@@ -92,10 +97,25 @@ class PositionModuleAdapter(AIBaseModuleAdapter):
             payload.setdefault('status', 1)
         return payload
 
+    @staticmethod
+    def _department_in_scope(department_id, user):
+        from apps.user.department_scope import visible_department_ids
+
+        department_ids = visible_department_ids(user)
+        return department_ids is None or department_id in department_ids
+
     def _get_position_for_action(self, position_id, user):
+        from apps.user.department_scope import visible_department_ids
         from apps.user.models.position import Position
 
-        return Position.objects.get(id=position_id)
+        queryset = Position.objects.filter(id=position_id)
+        department_ids = visible_department_ids(user)
+        if department_ids is not None:
+            queryset = queryset.filter(did__in=department_ids)
+        try:
+            return queryset.get()
+        except Position.DoesNotExist as exc:
+            raise PermissionError('岗位不存在或不在当前用户数据范围内') from exc
 
     def _snapshot_position(self, position):
         return {

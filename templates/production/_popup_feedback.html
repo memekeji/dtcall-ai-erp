@@ -9,6 +9,7 @@
         var frame = window.frameElement;
         var isPopup = frame && frame.closest('.layui-layer-iframe');
         if (isPopup && msgs.some(function(m) { return m.level.split(' ').includes('production-saved'); })) {
+            if (window.DTCallCommon && window.DTCallCommon.closeCurrentRightPopup(true)) return;
             try { sessionStorage.setItem('dtcall.production.feedback:' + parent.location.href, JSON.stringify(msgs)); } catch (e) {}
             parent.location.reload();
             return;

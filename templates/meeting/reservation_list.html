@@ -11,7 +11,7 @@
                 <h3>会议室记录列表</h3>
             </div>
             <div class="layui-col-md6" style="text-align: right;">
-                <a href="{% url 'system:admin_office:meeting_reservation_create' %}" class="layui-btn layui-btn-sm">
+                <a data-popup-title="新增预约" href="{% url 'system:admin_office:meeting_reservation_create' %}" class="layui-btn layui-btn-sm">
                     <i class="layui-icon layui-icon-add-1"></i> 新增预约
                 </a>
             </div>
@@ -169,7 +169,7 @@ window.addEventListener('DOMContentLoaded', function() {
 
 // 定义全局函数
 window.viewReservation = function(id) {
-    window.location.href = '/system/admin_office/meeting_reservation/update/' + id + '/';
+    window.DTCallCommon.openCurrentRightPopup('查看预约', '/system/admin_office/meeting_reservation/update/' + id + '/');
 };
 
 window.approveReservation = function(id) {

@@ -369,6 +369,7 @@ layui.use(['form', 'laydate'], function() {
                 layer.close(index);
                 if (res && res.status === 'success') {
                     layer.msg(res.message || '订单已保存', {icon: 1}, function() {
+                        if (window.DTCallCommon.closeCurrentRightPopup(true)) return;
                         window.location.href = '{% url 'customer:customer_order_list' %}';
                     });
                     return;

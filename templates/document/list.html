@@ -11,7 +11,7 @@
                 <h3>公文管理</h3>
             </div>
             <div class="layui-col-md6" style="text-align: right;">
-                <a href="{% url 'system:admin_office:document_create' %}" class="layui-btn layui-btn-sm">
+                <a data-popup-title="新增公文" href="{% url 'system:admin_office:document_create' %}" class="layui-btn layui-btn-sm">
                     <i class="layui-icon layui-icon-add-1"></i> 新增公文
                 </a>
             </div>
@@ -84,9 +84,10 @@
                     </td>
                     <td>{{ document.created_at|date:"Y-m-d H:i" }}</td>
                     <td>
-                        <a href="{% url 'system:admin_office:document_detail' document.pk %}" class="layui-btn layui-btn-xs">查看</a>
+                        <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-business-agent-id="{{ document.pk }}" hidden>公文智能体</button>
+                        <a data-popup-title="查看公文" href="{% url 'system:admin_office:document_detail' document.pk %}" class="layui-btn layui-btn-xs">查看</a>
                         {% if document.author == request.user and document.status == 'draft' %}
-                            <a href="{% url 'system:admin_office:document_update' document.pk %}" class="layui-btn layui-btn-xs layui-btn-normal">编辑</a>
+                            <a data-popup-title="编辑公文" href="{% url 'system:admin_office:document_update' document.pk %}" class="layui-btn layui-btn-xs layui-btn-normal">编辑</a>
                         {% endif %}
                         {% if document.author == request.user %}
                             <form method="post" action="{% url 'system:admin_office:document_delete' document.pk %}" style="display:inline" onsubmit="return confirm('确定要删除这个公文吗？');">
@@ -98,7 +99,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="8" style="text-align: center; color: #999;">暂无数据</td>
+                    <td colspan="8" style="text-align: center; color: #666;">暂无数据</td>
                 </tr>
                 {% endfor %}
             </tbody>

@@ -88,6 +88,10 @@ urlpatterns = [
     path('user/all/', views.get_all_users, name='all_users'),
 ]
 
+for route in urlpatterns:
+    if route.name in {'meeting_record_list', 'meeting_datalist', 'meeting_view', 'meeting_get_info'}:
+        route.callback.permission_required = 'user.view_meeting_record'
+
 for section, (_, permission) in SECTIONS.items():
     def section_view(request, key=section):
         return workforce(request, key)

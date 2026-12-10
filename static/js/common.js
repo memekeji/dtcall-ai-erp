@@ -179,7 +179,7 @@ function escapeAttr(value) {
  * @param {object} options 弹窗配置
  * @returns {*} layer.open返回值
  */
-function openRightPopup(layer, title, url, options = {}) {
+function dtcallOpenRightPopup(layer, title, url, options = {}) {
     const width = options.width || '80%';
     const height = options.height || '100%';
     const onClose = options.onClose;
@@ -206,12 +206,125 @@ function openRightPopup(layer, title, url, options = {}) {
                 options.success(layero);
             }
         },
-        end: function() {
-            if (typeof onClose === 'function') {
-                onClose();
-            }
-        }
+        end: onClose
     });
+}
+
+function installRightIframePopupDefaults() {
+    if (typeof layui === 'undefined' || !layui.use) return;
+    layui.use('layer', function() {
+        const layer = layui.layer;
+        if (!layer || layer.__dtcallRightIframeDefaults) return;
+        const originalOpen = layer.open.bind(layer);
+        const savedFrames = layer.__dtcallSavedFrames || (layer.__dtcallSavedFrames = new Set());
+        layer.open = function(config) {
+            if (!config || String(config.type) !== '2') return originalOpen(config);
+
+            const options = {...config};
+            const area = Array.isArray(options.area) ? options.area : [];
+            const mobile = window.innerWidth < 768;
+            options.area = [mobile ? '100%' : (area[0] || '80%'), '100%'];
+            options.offset = 'r';
+            const contentUrl = Array.isArray(options.content) ? options.content[0] : options.content;
+            if (typeof contentUrl === 'string') {
+                try {
+                    const url = new URL(contentUrl, window.location.href);
+                    if (url.origin === window.location.origin) {
+                        url.searchParams.set('__dtcall_popup', '1');
+                        options.content = Array.isArray(options.content) ? [url.href, ...options.content.slice(1)] : url.href;
+                    }
+                } catch (_) { /* Keep non-URL iframe content unchanged. */ }
+            }
+
+            const success = options.success;
+            const end = options.end;
+            let frameIndex;
+            options.success = function(layero, index) {
+                if (layero && typeof layero.css === 'function') {
+                    layero.css({right: '0', top: '0', height: '100%'});
+                }
+                if (typeof success === 'function') success(layero, index);
+            };
+            options.end = function() {
+                if (typeof end === 'function') end.apply(this, arguments);
+                const saved = savedFrames.delete(String(frameIndex));
+                if (saved && typeof end !== 'function') window.location.reload();
+            };
+            frameIndex = originalOpen(options);
+            return frameIndex;
+        };
+        layer.__dtcallRightIframeDefaults = true;
+    });
+}
+
+function closeSavedRightIframe(event) {
+    if (event.origin !== window.location.origin || !event.data || event.data.type !== 'dtcall-popup-saved') return;
+    const layer = window.layui?.layer;
+    if (!layer?.__dtcallSavedFrames) return;
+    const frames = document.querySelectorAll('.layui-layer-iframe iframe');
+    for (const frame of frames) {
+        if (frame.contentWindow !== event.source) continue;
+        const index = layer.getFrameIndex(frame.name);
+        if (index === undefined || index === null) return;
+        layer.__dtcallSavedFrames.add(String(index));
+        layer.close(index);
+        return;
+    }
+}
+
+function markRightPopupFormActions() {
+    let isPopup = false;
+    try { isPopup = new URL(window.location.href).searchParams.get('__dtcall_popup') === '1'; } catch (_) {}
+    if (!isPopup) return;
+    function mark(form) {
+        if (!(form instanceof HTMLFormElement)) return;
+        try {
+            const action = new URL(form.getAttribute('action') || window.location.href, window.location.href);
+            if (action.origin === window.location.origin) {
+                action.searchParams.set('__dtcall_popup', '1');
+                form.action = action.href;
+            }
+        } catch (_) { /* Leave browser-native action handling intact. */ }
+    }
+    document.querySelectorAll('form').forEach(mark);
+    document.addEventListener('submit', event => mark(event.target), true);
+}
+function openOperationLink(event) {
+    const anchor = event.target.closest && event.target.closest('a[data-popup-title][href]');
+    if (!anchor || event.defaultPrevented || anchor.target || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || typeof layui === 'undefined') return;
+    const url = new URL(anchor.href, window.location.href);
+    if (url.origin !== window.location.origin) return;
+    event.preventDefault();
+    openCurrentRightPopup(anchor.dataset.popupTitle, url.href);
+}
+
+if (typeof window !== 'undefined' && !window.dtcallDrawerListenersInstalled) {
+    window.dtcallDrawerListenersInstalled = true;
+    window.addEventListener('message', closeSavedRightIframe);
+    document.addEventListener('click', openOperationLink);
+    document.addEventListener('DOMContentLoaded', markRightPopupFormActions);
+    installRightIframePopupDefaults();
+}
+function openCurrentRightPopup(title, url, options) {
+    if (typeof layui === 'undefined' || !layui.use) return null;
+    layui.use('layer', function() {
+        dtcallOpenRightPopup(layui.layer, title, url, options);
+    });
+}
+
+function closeCurrentRightPopup(saved = false) {
+    if (window.parent === window) return false;
+    try {
+        const layer = window.parent.layui && window.parent.layui.layer;
+        const index = layer && layer.getFrameIndex(window.name);
+        if (!layer || index === undefined || index === null) return false;
+        if (saved) layer.__dtcallSavedFrames?.add(String(index));
+        layer.close(index);
+        return true;
+    } catch (_) {
+        return false;
+    }
 }
 
 /**
@@ -251,7 +364,9 @@ if (typeof module !== 'undefined' && module.exports) {
         getCsrfToken,
         escapeHtml,
         escapeAttr,
-        openRightPopup
+        openRightPopup: dtcallOpenRightPopup,
+        openCurrentRightPopup,
+        closeCurrentRightPopup
     };
 }
 
@@ -264,6 +379,8 @@ if (typeof window !== 'undefined') {
         getCsrfToken,
         escapeHtml,
         escapeAttr,
-        openRightPopup
+        openRightPopup: dtcallOpenRightPopup,
+        openCurrentRightPopup,
+        closeCurrentRightPopup
     };
 }

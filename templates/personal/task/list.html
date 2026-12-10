@@ -105,6 +105,7 @@
                                     </td>
                                     <td>{{ task.created_at|date:"Y-m-d H:i" }}</td>
                                     <td>
+                                        <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-business-agent-id="{{ task.pk }}" hidden>任务智能体</button>
                                         {% if perms.user.change_personal_task %}
                                         <a href="{% url 'personal:task_edit' task.pk %}" class="layui-btn layui-btn-xs">编辑</a>
                                         {% if task.status != 'completed' %}

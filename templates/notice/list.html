@@ -79,6 +79,7 @@
                         {% endif %}
                     </td>
                     <td>
+                        <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-business-agent-id="{{ notice.pk }}" hidden>公告智能体</button>
                         {% if not notice.is_published %}
                         <button class="layui-btn layui-btn-xs" onclick="publishNotice({{ notice.id }})">发布</button>
                         {% endif %}
@@ -88,7 +89,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="6" style="text-align: center; color: #999;">暂无数据</td>
+                    <td colspan="6" style="text-align: center; color: #666;">暂无数据</td>
                 </tr>
                 {% endfor %}
             </tbody>

@@ -145,7 +145,7 @@
                         </div>
                         
                         <!-- 数据表格 -->
-                        <table class="layui-hide" id="orderTable" lay-filter="orderTable"></table>
+                        <table class="layui-hide" id="orderTable" lay-filter="orderTable" data-business-agent-table></table>
                     </div>
                 </div>
             </div>
@@ -171,6 +171,7 @@
 
     <script src="/static/js/jquery.min.js"></script>
     <script src="/static/layui/layui.js"></script>
+    <script src="/static/js/common.js"></script>
     {% csrf_token %}
     <script>
         // 检查layui是否加载

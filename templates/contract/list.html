@@ -194,6 +194,7 @@
                         <td>
                             <button class="layui-btn layui-btn-xs contract-btn" onclick="viewContract({{ contract.id }})">查看</button>
                             <button class="layui-btn layui-btn-xs contract-btn" onclick="editContract({{ contract.id }})">编辑</button>
+                            <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-business-agent-id="{{ contract.id }}" hidden>合同审查</button>
                             <button class="layui-btn layui-btn-danger layui-btn-xs contract-btn" onclick="deleteContract({{ contract.id }})">删除</button>
                         </td>
                     </tr>
@@ -215,6 +216,7 @@
     </div>
 
     <script src="/static/layui/layui.js"></script>
+    <script src="/static/js/common.js"></script>
     <script>
         // 页面初始化
         document.addEventListener('DOMContentLoaded', function() {

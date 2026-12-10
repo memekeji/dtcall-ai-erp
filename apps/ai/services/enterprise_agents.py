@@ -156,6 +156,28 @@ class EnterpriseAgentService:
         values = json.loads(config.value) if config else {}
         return {'enabled': values.get('enabled', True), 'objective': values.get('objective', '')}
 
+    def business_page(self, user, agent_id):
+        pages = {
+            'customer_followup_agent': ('客户跟进任务', '/customer/crm/activities-tasks/', 'user.view_follow_record'),
+            'project_risk_agent': ('项目管理', '/project/', 'project.view_project'),
+            'production_dispatch_agent': ('生产计划', '/production/task/plan/', 'user.view_production_plan'),
+            'inventory_health_agent': ('库存管理', '/inventory/inventory/', 'user.view_inventory'),
+            'contract_review_agent': ('合同管理', '/contract/sales/', 'user.view_contract'),
+            'finance_ops_agent': ('财务管理', '/finance/', 'user.view_finance'),
+            'approval_workbench_agent': ('待办审批', '/approval/pending/', 'user.view_approval_request'),
+            'workforce_planning_agent': ('部门管理', '/user/department/', 'department.view_department'),
+            'meeting_coordination_agent': ('会议记录', '/oa/meeting/list/', 'user.view_meeting_record'),
+            'document_flow_agent': ('公文管理', '/system/admin_office/document/', 'user.view_document_view'),
+            'admin_communication_agent': ('消息中心', '/message/page/', 'message.view_message_center'),
+            'disk_collaboration_agent': ('企业网盘', '/disk/', 'user.view_disk'),
+            'personal_execution_agent': ('我的任务', '/personal/task/', 'user.view_personal_task'),
+            'employee_masterdata_agent': ('员工管理', '/user/employee/', 'user.view_employee'),
+            'order_fulfillment_agent': ('客户订单', '/customer/orders/', 'user.view_customer_order'),
+        }
+        from apps.ai.services.permission_guard import user_has_permission
+        label, url, permission = pages[agent_id]
+        return {'label': label, 'url': url, 'allowed': permission == '__authenticated__' or user_has_permission(user, permission)}
+
     def save_business_config(self, user, agent_id, values):
         from apps.user.models.system import SystemConfiguration
         self._get_agent(agent_id)
@@ -193,12 +215,10 @@ class EnterpriseAgentService:
         self.check_business_access(user, agent.id)
         if agent.id == 'customer_followup_agent' and action.id != 'create_followup_task':
             raise ValueError('客户分析只能建议待办任务')
-        for key in ('customer_id', 'project_id', 'contract_id', 'plan_id'):
-            if key in params and str(changes.get(key, params[key])) != str(params[key]):
-                raise ValueError('建议动作不能改变当前业务对象')
+        self._check_suggestion_scope(params, changes)
         self._validate_params(action, changes)
         request = self._build_action_request(agent.id, action, changes)
-        request.context.update({'analysis_task_id': task.pk, 'analysis_action_index': action_index})
+        request.context = {**request.context, 'analysis_task_id': task.pk, 'analysis_action_index': action_index}
         previous = AIOperation.objects.select_related('confirmation').filter(user=user,
             preview_payload__context__analysis_task_id=task.pk,
             preview_payload__context__analysis_action_index=action_index, status__in=['preview', 'executed']).first()
@@ -233,6 +253,14 @@ class EnterpriseAgentService:
         for intent in ((task.result or {}).get('evidence') or {}).get('permissions', []):
             if not query_service.check_permission(user, intent):
                 raise PermissionError('分析所需权限已变化，请重新生成分析')
+
+    @staticmethod
+    def _check_suggestion_scope(params, changes):
+        for key in ('customer_id', 'project_id', 'contract_id', 'plan_id', 'item_id', 'task_id',
+                    'document_id', 'file_id', 'employee_id', 'department_id', 'meeting_id',
+                    'notice_id', 'personal_task_id', 'order_id'):
+            if params.get(key) not in (None, '') and changes.get(key) not in (None, '') and str(params[key]) != str(changes[key]):
+                raise ValueError('建议动作不能改变当前业务对象')
 
     def _build_registry(self) -> dict[str, AgentDefinition]:
         registry = [
@@ -1098,6 +1126,22 @@ class EnterpriseAgentService:
                 ],
             ),
         ]
+        selections = {
+            'inventory_health_agent': ('item_id', '物料', 'inventory_items'),
+            'approval_workbench_agent': ('task_id', '审批任务', 'approval_tasks'),
+            'workforce_planning_agent': ('department_id', '部门', 'departments'),
+            'meeting_coordination_agent': ('meeting_id', '会议', 'meetings'),
+            'document_flow_agent': ('document_id', '公文', 'documents'),
+            'admin_communication_agent': ('notice_id', '公告', 'notices'),
+            'disk_collaboration_agent': ('file_id', '文件', 'disk_files'),
+            'personal_execution_agent': ('personal_task_id', '个人任务', 'personal_tasks'),
+            'employee_masterdata_agent': ('employee_id', '员工', 'employees'),
+            'order_fulfillment_agent': ('order_id', '订单', 'orders'),
+        }
+        for agent in registry:
+            if agent.id in selections:
+                analysis = next(action for action in agent.actions if action.execution_mode == 'analysis')
+                analysis.fields.append(self._select_field(*selections[agent.id]))
         return {item.id: item for item in registry}
 
     def _serialize_agent(self, agent: AgentDefinition) -> dict[str, Any]:
@@ -1712,6 +1756,31 @@ class EnterpriseAgentService:
         'order_delivery_analysis': ['order_list', 'order_count', 'order_total'],
     }
 
+    def _selected_business_object(self, handler, user, params):
+        from apps.ai.services.query_service import query_service
+        from apps.approval.models import ApprovalTask
+        from apps.user.department_scope import filter_employees_by_department, filter_departments_by_scope
+        sources = {
+            'inventory_risk_analysis': ('item_id', InventoryItem.objects.all(), ('id', 'name', 'code', 'safety_stock', 'reorder_point')),
+            'approval_backlog_analysis': ('task_id', query_service._filter_approval_task_queryset(ApprovalTask.objects.all(), user), ('id', 'approval_id', 'handler_id', 'status')),
+            'workforce_structure_analysis': ('department_id', filter_departments_by_scope(Department.objects.all(), user), ('id', 'name', 'pid')),
+            'meeting_schedule_analysis': ('meeting_id', query_service._filter_meeting_queryset(MeetingRecord.objects.all(), user), ('id', 'title', 'meeting_date', 'status')),
+            'document_flow_analysis': ('document_id', query_service._filter_document_queryset(Document.objects.all(), user), ('id', 'title', 'content', 'status', 'department_id')),
+            'communication_delivery_analysis': ('notice_id', query_service._filter_notice_queryset(Notice.objects.all(), user), ('id', 'title', 'content', 'is_published')),
+            'disk_asset_analysis': ('file_id', query_service._filter_disk_file_queryset(DiskFile.objects.filter(delete_time__isnull=True), user), ('id', 'name', 'file_size', 'folder_id', 'owner_id')),
+            'personal_focus_analysis': ('personal_task_id', PersonalTask.objects.filter(user=user), ('id', 'title', 'description', 'status', 'due_date')),
+            'employee_masterdata_analysis': ('employee_id', filter_employees_by_department(Admin.objects.all(), user), ('id', 'name', 'did', 'position_name', 'status')),
+            'order_delivery_analysis': ('order_id', query_service._filter_customer_order_queryset(CustomerOrder.objects.all(), user), ('id', 'order_number', 'customer_id', 'amount', 'status', 'finance_status', 'expiry_date')),
+        }
+        source = sources.get(handler)
+        if not source or params.get(source[0]) in (None, ''):
+            return None
+        parameter, queryset, fields = source
+        item = queryset.filter(pk=params[parameter]).values(*fields).first()
+        if item is None:
+            raise PermissionError('所选对象不存在或不在当前用户数据范围内')
+        return item, {'type': queryset.model._meta.model_name, 'id': item['id']}
+
     def _analysis_evidence(self, handler, user, params):
         from apps.ai.services.query_service import query_service
         from apps.customer.crm.permissions import customer_scope
@@ -1777,6 +1846,10 @@ class EnterpriseAgentService:
                 evidence['object'] = {'id': instance.pk, 'name': instance.name, 'content': instance.content,
                     'remark': instance.remark, 'cost': instance.cost, 'start_time': instance.start_time, 'end_time': instance.end_time}
         else:
+            selected = self._selected_business_object(handler, user, params)
+            if selected:
+                evidence['object'], ref = selected
+                refs.append(ref)
             for intent in self.ANALYSIS_QUERIES[handler]:
                 if not query_service.check_permission(user, intent):
                     raise PermissionError('缺少分析数据权限: ' + intent)
@@ -1788,7 +1861,7 @@ class EnterpriseAgentService:
                 if isinstance(section, dict):
                     refs.extend({'type': section.get('data_type', intent), 'id': item['id']} for item in section.get('items', []) if 'id' in item)
         # 样本上限写入模型输入和返回结果，禁止将部分样本描述成完整明细。
-        evidence['coverage'] = '统计值为权限范围内总量；明细为有上限的样本，以各区块 total 和 items 数量为准。'
+        evidence['coverage'] = 'object 为本次选中对象；sections 为权限范围内的业务背景总览，不是选中对象的专属统计。明细为有上限的样本，以各区块 total 和 items 数量为准。'
         return evidence, refs
 
     def _analyze(self, handler, scenario, user, params):
@@ -1838,9 +1911,7 @@ class EnterpriseAgentService:
                 if agent.id == 'customer_followup_agent' and action.id != 'create_followup_task':
                     raise ValueError('客户分析只能建议待办任务，不能声称已完成沟通或新增联系人')
                 self._validate_params(action, item.get('params'))
-                for key in ('customer_id', 'project_id', 'contract_id', 'plan_id'):
-                    if key in params and key in (item.get('params') or {}) and str(params[key]) != str(item['params'][key]):
-                        raise ValueError('模型建议不能改变当前业务对象')
+                self._check_suggestion_scope(params, item.get('params') or {})
             result = normalize_business_ai_result(raw, scenario=scenario, source_refs=refs)
             result.update({'evidence': evidence, 'model_config_id': config['id'], 'task_id': task.pk})
             result = json.loads(json.dumps(result, cls=DjangoJSONEncoder))
@@ -1910,7 +1981,8 @@ class EnterpriseAgentService:
                    'inventory_items': 'inventory_list', 'contracts': 'contract_list', 'employees': 'employee_list',
                    'approval_tasks': 'approval_task_list', 'departments': 'department_list', 'documents': 'document_list',
                    'disk_files': 'disk_list', 'disk_folders': 'disk_folder_list', 'positions': 'position_list',
-                   'document_categories': 'document_category_list', 'work_reports': 'work_report_list'}
+                   'document_categories': 'document_category_list', 'work_reports': 'work_report_list',
+                   'meetings': 'meeting_list', 'notices': 'notice_list', 'orders': 'order_list', 'personal_tasks': 'personal_task_list'}
         if provider in intents and not (getattr(user, 'is_superuser', False) or query_service.check_permission(user, intents[provider])):
             return []
         if provider == 'customers':
@@ -1927,22 +1999,30 @@ class EnterpriseAgentService:
 
             return self._safe_option_queryset(query_service._filter_contract_queryset(Contract.objects.all(), user).order_by('-id')[:50], label_field='name', extra_field='code')
         if provider == 'employees':
-            return self._safe_option_queryset(Admin.objects.order_by('-id')[:60], label_field='name')
+            from apps.user.department_scope import filter_employees_by_department
+            return self._safe_option_queryset(filter_employees_by_department(Admin.objects.all(), user).order_by('-id')[:60], label_field='name')
         if provider == 'approval_tasks':
             queryset = ApprovalTask.objects.filter(status='pending').select_related('approval', 'step').order_by('created_at')
             if user is not None and not getattr(user, 'is_superuser', False):
                 queryset = queryset.filter(handler=user)
             return self._safe_option_queryset(queryset[:50], label_field='id', extra_label_getter=lambda item: f"{item.approval.title} / {item.step.step_name}")
         if provider == 'departments':
-            return self._safe_option_queryset(Department.objects.filter(status=1).order_by('name')[:80], label_field='name')
+            from apps.user.department_scope import filter_departments_by_scope
+            return self._safe_option_queryset(filter_departments_by_scope(Department.objects.filter(status=1), user).order_by('name')[:80], label_field='name')
+        if provider == 'meetings':
+            return self._safe_option_queryset(query_service._filter_meeting_queryset(MeetingRecord.objects.all(), user).order_by('-id')[:60], label_field='title')
+        if provider == 'notices':
+            return self._safe_option_queryset(query_service._filter_notice_queryset(Notice.objects.all(), user).order_by('-id')[:60], label_field='title')
+        if provider == 'orders':
+            return self._safe_option_queryset(query_service._filter_customer_order_queryset(CustomerOrder.objects.all(), user).order_by('-id')[:60], label_field='order_number')
+        if provider == 'personal_tasks':
+            return self._safe_option_queryset(PersonalTask.objects.filter(user=user).order_by('-id')[:60], label_field='title')
         if provider == 'document_categories':
             return self._safe_option_queryset(DocumentCategory.objects.filter(is_active=True).order_by('code')[:60], label_field='name', extra_field='code')
         if provider == 'documents':
             return self._safe_option_queryset(query_service._filter_document_queryset(Document.objects.all(), user).order_by('-updated_at')[:60], label_field='title', extra_field='document_number')
         if provider == 'disk_files':
-            queryset = DiskFile.objects.filter(delete_time__isnull=True).order_by('-update_time')
-            if user is not None and not getattr(user, 'is_superuser', False):
-                queryset = queryset.filter(owner=user)
+            queryset = query_service._filter_disk_file_queryset(DiskFile.objects.filter(delete_time__isnull=True), user).order_by('-update_time')
             return self._safe_option_queryset(queryset[:60], label_field='name', extra_label_getter=lambda item: item.get_full_path())
         if provider == 'disk_folders':
             queryset = DiskFolder.objects.filter(delete_time__isnull=True).order_by('name')
@@ -1950,7 +2030,12 @@ class EnterpriseAgentService:
                 queryset = queryset.filter(owner=user)
             return self._safe_option_queryset(queryset[:60], label_field='name', extra_label_getter=lambda item: item.get_full_path())
         if provider == 'positions':
-            return self._safe_option_queryset(Position.objects.filter(status=1).order_by('title')[:80], label_field='title')
+            from apps.user.department_scope import visible_department_ids
+            queryset = Position.objects.filter(status=1)
+            department_ids = visible_department_ids(user)
+            if department_ids is not None:
+                queryset = queryset.filter(did__in=department_ids)
+            return self._safe_option_queryset(queryset.order_by('title')[:80], label_field='title')
         if provider == 'work_reports':
             queryset = WorkReport.objects.order_by('-report_date')
             if user is not None and getattr(user, 'id', None):

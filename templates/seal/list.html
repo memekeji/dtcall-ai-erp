@@ -72,12 +72,12 @@
 <script>
 // 新增印章
 function addSeal() {
-    window.location.href = '{% url "system:admin_office:seal_create" %}';
+    window.DTCallCommon.openCurrentRightPopup('新增印章', '{% url "system:admin_office:seal_create" %}');
 }
 
 // 编辑印章
 function editSeal(id) {
-    window.location.href = '/system/admin_office/seal/update/' + id + '/';
+    window.DTCallCommon.openCurrentRightPopup('编辑印章', '/system/admin_office/seal/update/' + id + '/');
 }
 
 // 删除印章

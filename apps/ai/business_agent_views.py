@@ -40,6 +40,9 @@ class BusinessAgentView(LoginRequiredMixin, View):
                 'fields': fields, 'ids': ids, 'parameter': parameter,
                 'config': service.get_business_config(request.user, agent.id)}
             bootstrap['can_view_customer_tasks'] = request.user.has_perm('user.view_follow_record')
+            bootstrap['business_page'] = service.business_page(request.user, agent.id)
+            bootstrap['actions'] = {item.id: service._serialize_action(agent.id, item)
+                for item in agent.actions if item.execution_mode != 'analysis'}
             recent = AITask.objects.filter(user=request.user, task_type='agent_analysis',
                 status='completed', task_params__handler=action.handler_name).order_by('-id')[:20]
             history = []

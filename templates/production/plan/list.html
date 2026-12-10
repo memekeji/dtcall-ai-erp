@@ -85,6 +85,7 @@
                                     <button class="layui-btn layui-btn-xs layui-btn-primary" onclick="openRightPopup('计划详情', '{% url 'production:production_plan_detail' plan.pk %}')">详情</button>
                                     <button class="layui-btn layui-btn-xs" onclick="openRightPopup('编辑计划', '{% url 'production:production_plan_edit' plan.pk %}')">编辑</button>
                                     <button class="layui-btn layui-btn-xs layui-btn-normal" onclick="aiOptimizePlan({{ plan.pk }}, '{{ plan.name }}')">AI排程</button>
+                                    <button type="button" class="layui-btn layui-btn-xs layui-btn-primary" data-business-agent-id="{{ plan.pk }}" hidden>排产智能体</button>
                                     <button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deletePlan({{ plan.pk }}, '{{ plan.name }}')">删除</button>
                                 </div>
                             </td>
@@ -102,6 +103,7 @@
 
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="{% static 'layui/layui.js' %}"></script>
+    <script src="/static/js/common.js"></script>
     <script src="{% static 'js/ai-agent-sdk.js' %}"></script>
     <script>
         layui.use(['form'], function () {

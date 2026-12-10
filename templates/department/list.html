@@ -588,7 +588,7 @@
                         </div>
 
                         <div class="department-table-shell">
-                            <table class="layui-table" id="departmentTable" lay-filter="departmentTable"></table>
+                            <table class="layui-table" id="departmentTable" lay-filter="departmentTable" data-business-agent-table></table>
                         </div>
                     </section>
                 </div>
@@ -917,6 +917,7 @@
                 limit: 10,
                 limits: [10, 15, 20, 30],
                 cols: [[
+                    {type: 'checkbox', fixed: 'left'},
                     { field: 'id', title: 'ID', width: 80 },
                     { field: 'name', title: '部门名称', width: 280, templet: function(d) {
                         var level = d.level || 0;

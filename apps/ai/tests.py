@@ -8365,7 +8365,7 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User.objects.create_user(username='employee-active', name='在职员工', status=1)
         User.objects.create_user(username='employee-inactive', name='离职员工', status=2)
 
-        result = QueryService().handle_employee_list({'status': 'inactive'}, User.objects.create_user(username='employee-query-user'))
+        result = QueryService().handle_employee_list({'status': 'inactive'}, User.objects.create_superuser(username='employee-query-user', password='test-only'))
         names = {item['name'] for item in result['items']}
 
         self.assertEqual(names, {'离职员工'})
@@ -8376,7 +8376,7 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         from apps.department.models import Department
 
         User = get_user_model()
-        user = User.objects.create_user(username='department-query-user')
+        user = User.objects.create_superuser(username='department-query-user', password='test-only')
 
         Department.objects.create(name='启用部门', code='DEP-ACTIVE', status=1)
         Department.objects.create(name='禁用部门', code='DEP-INACTIVE', status=0)

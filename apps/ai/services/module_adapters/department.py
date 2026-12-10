@@ -59,6 +59,8 @@ class DepartmentModuleAdapter(AIBaseModuleAdapter):
             normalized = self._normalize_payload(action.changes or {})
             if not normalized['success']:
                 return normalized
+            if not self._department_in_scope(normalized['payload'].get('pid'), user):
+                return {'success': False, 'message': '不能在当前部门数据范围外创建下级部门'}
             after_snapshot = self._build_create_snapshot(normalized['payload'])
             return {'success': True, 'change_set': [self._build_change_set('NEW', None, after_snapshot, 'create')]}
 
@@ -84,6 +86,8 @@ class DepartmentModuleAdapter(AIBaseModuleAdapter):
         normalized = self._normalize_payload(action.changes or {})
         if not normalized['success']:
             return normalized
+        if 'pid' in normalized['payload'] and not self._department_in_scope(normalized['payload']['pid'], user):
+            return {'success': False, 'message': '不能将部门移动到当前数据范围外'}
         after_snapshot = dict(before_snapshot)
         after_snapshot.update(normalized['payload'])
         if 'status' in normalized['payload']:
@@ -221,7 +225,23 @@ class DepartmentModuleAdapter(AIBaseModuleAdapter):
             'is_active': getattr(department, 'is_active', True),
         }
 
+    @staticmethod
+    def _department_in_scope(department_id, user):
+        from apps.user.department_scope import visible_department_ids
+
+        department_ids = visible_department_ids(user)
+        if department_ids is None:
+            return True
+        try:
+            return int(department_id or 0) in department_ids
+        except (TypeError, ValueError):
+            return False
+
     def _get_department_for_action(self, department_id, user):
         from apps.department.models import Department
+        from apps.user.department_scope import filter_departments_by_scope
 
-        return Department.objects.get(id=department_id)
+        try:
+            return filter_departments_by_scope(Department.objects.all(), user).get(id=department_id)
+        except Department.DoesNotExist as exc:
+            raise PermissionError('部门不存在或不在当前用户数据范围内') from exc

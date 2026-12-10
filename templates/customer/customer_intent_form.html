@@ -75,6 +75,7 @@
     </div>
 
     <script src="/static/layui/layui.js"></script>
+    <script src="/static/js/common.js"></script>
     <script>
         layui.use(['form', 'layer', 'jquery'], function(){
             var form = layui.form;
@@ -99,11 +100,7 @@
             }
 
             window.closeIntentForm = function() {
-                var index = getParentLayerIndex();
-                if (isLayerFrame()) {
-                    window.parent.layer.close(index);
-                    return;
-                }
+                if (window.DTCallCommon.closeCurrentRightPopup()) return;
                 window.location.href = "{% url 'customer:customer_intent_list' %}";
             };
 
@@ -125,7 +122,7 @@
                     success: function(res) {
                         if (res.code === 0) {
                             layer.msg(res.msg || '保存成功', {icon: 1, time: 800}, function() {
-                                closeIntentForm();
+                                if (!window.DTCallCommon.closeCurrentRightPopup(true)) closeIntentForm();
                             });
                         } else {
                             layer.msg(res.msg || '保存失败', {icon: 2});

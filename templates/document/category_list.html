@@ -87,11 +87,11 @@
 
 <script>
 function addCategory() {
-    window.location.href = "{% url 'system:admin_office:document_category_create' %}";
+    window.DTCallCommon.openCurrentRightPopup('新增公文分类', "{% url 'system:admin_office:document_category_create' %}");
 }
 
 function editCategory(id) {
-    window.location.href = "{% url 'system:admin_office:document_category_update' 0 %}".replace('/0/', '/' + id + '/');
+    window.DTCallCommon.openCurrentRightPopup('编辑公文分类', "{% url 'system:admin_office:document_category_update' 0 %}".replace('/0/', '/' + id + '/'));
 }
 
 function deleteCategory(id) {

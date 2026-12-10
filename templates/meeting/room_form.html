@@ -11,6 +11,7 @@
     <div class="layui-card-body">
         <form class="layui-form" method="post">
             {% csrf_token %}
+            {% if form.errors %}<div role="alert" class="layui-form-item">{{ form.errors }}</div>{% endif %}
             <div class="layui-row layui-col-space15">
                 <div class="layui-col-md6">
                     <div class="layui-form-item">
@@ -84,7 +85,7 @@
             <div class="layui-form-item">
                 <div class="layui-input-block">
                     <button class="layui-btn" type="submit">保存</button>
-                    <a href="{% url 'system:admin_office:meeting_room_list' %}" class="layui-btn layui-btn-primary">返回</a>
+                    <a href="{% url 'system:admin_office:meeting_room_list' %}" class="layui-btn layui-btn-primary" onclick="if (window.DTCallCommon.closeCurrentRightPopup()) return false;">返回</a>
                 </div>
             </div>
         </form>

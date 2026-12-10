@@ -255,6 +255,7 @@
 
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="{% static 'layui/layui.js' %}"></script>
+    <script src="/static/js/common.js"></script>
     <script>
         layui.use(['form', 'layer', 'laydate'], function () {
             var form = layui.form;
@@ -317,22 +318,8 @@
                         if (res.code === 0) {
                             layer.msg(res.msg, { icon: 1 });
                             setTimeout(function () {
-                                var index = parent.layer.getFrameIndex(window.name);
-                                parent.layer.close(index);
-                                // 重定向到项目详情页
-                                if (res.data && res.data.id) {
-                                    try {
-                                        parent.location.href = '/adm/project/detail/' + res.data.id + '/';
-                                    } catch (redirectError) {
-                                        console.error('重定向失败:', redirectError);
-                                        // 重定向失败时显示提示并刷新列表
-                                        parent.layer.msg('项目创建成功，但重定向失败，已刷新项目列表', { icon: 1, time: 3000 });
-                                        parent.layui.table.reload('projectTable');
-                                    }
-                                } else {
-                                    // 如果没有项目ID，则刷新项目列表
-                                    parent.layer.msg('项目创建成功，但未获取到项目ID，已刷新项目列表', { icon: 1, time: 3000 });
-                                    parent.layui.table.reload('projectTable');
+                                if (!window.DTCallCommon.closeCurrentRightPopup(true)) {
+                                    window.location.href = '/project/';
                                 }
                             }, 1000);
                         } else {

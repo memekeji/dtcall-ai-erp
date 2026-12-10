@@ -83,7 +83,7 @@
             </div>
             <div class="layui-card-body table-container">
                 {% csrf_token %}
-                <table id="contractTable" class="layui-table" lay-filter="contractTable"></table>
+                <table id="contractTable" class="layui-table" lay-filter="contractTable" data-business-agent-table></table>
             </div>
         </div>
     </div>
@@ -432,5 +432,6 @@
         <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</a>
         {% endverbatim %}
     </script>
+    <script src="{% static 'js/business-agents.js' %}" defer></script>
 </body>
 </html>

@@ -250,7 +250,7 @@
                         </div>
                     </div>
 
-                    <table class="layui-table" id="employeeTable" lay-filter="employeeTable"></table>
+                            <table class="layui-table" id="employeeTable" lay-filter="employeeTable" data-business-agent-table></table>
                 </div>
             </div>
         </div>
@@ -391,6 +391,7 @@
                     layer.msg(message || (xhr.status === 403 ? '没有权限查看员工' : '员工列表加载失败，请重试'));
                 },
                 cols: [[
+                    {type: 'checkbox', fixed: 'left'},
                     { field: 'id', title: 'ID', width: 80 },
                     { field: 'thumb', title: '头像', width: 80, templet: function(d) { return '<div><img src="' + (d.thumb || '/static/img/user-avatar.png') + '" class="avatar"></div>'; } },
                     { field: 'name', title: '姓名', width: 100 },

@@ -7,7 +7,7 @@
         <i class="layui-icon layui-icon-util"></i> 待我审批
     </div>
     <div class="layui-card-body">
-        <table id="pendingTable" lay-filter="pendingTable"></table>
+        <table id="pendingTable" lay-filter="pendingTable" data-business-agent-table data-business-agent-id-field="task_id"></table>
         
         <script type="text/html" id="statusTpl">
             {% verbatim %}
@@ -44,6 +44,7 @@ layui.use(['table', 'layer'], function(){
         page: true,
         limit: 10,
         cols: [[
+            {type: 'checkbox', fixed: 'left'},
             {field: 'id', title: 'ID', width: 80, sort: true},
             {field: 'title', title: '审批标题', minWidth: 150},
             {field: 'flow_name', title: '流程名称', width: 120},

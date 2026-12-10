@@ -26,12 +26,11 @@
 {% block content %}
 <main class="business-agent">
     <h1 id="agentName"></h1>
-    <p>分析使用当前账号可访问的业务数据。建议不会自动联系客户，也不会自动记为已完成；写入业务前需要确认。</p>
     <section class="agent-config" aria-label="智能体配置">
         <h2>业务配置</h2>
         <label><input type="checkbox" id="agentEnabled"> 启用我的业务智能体</label>
         <label for="agentObjective">业务目标（仅对当前账号生效）</label>
-        <textarea id="agentObjective" class="layui-textarea" maxlength="2000" placeholder="例如：优先识别续约风险，给出下一次回访的具体事项" data-ai-enhance="off"></textarea>
+        <textarea id="agentObjective" class="layui-textarea" maxlength="2000" placeholder="填写当前业务优先目标" data-ai-enhance="off"></textarea>
         <div class="agent-actions"><button type="button" class="layui-btn layui-btn-primary" id="saveAgentConfig">保存配置</button><span id="configStatus" role="status"></span></div>
     </section>
     <section aria-label="执行分析">

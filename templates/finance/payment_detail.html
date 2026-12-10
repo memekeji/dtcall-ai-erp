@@ -87,7 +87,7 @@
             </div>
 
             <div class="finance-detail-actions">
-                <button type="button" class="layui-btn layui-btn-normal" onclick="window.location.href='/finance/payment/edit/{{ payment.id }}/'">编辑</button>
+                <button type="button" class="layui-btn layui-btn-normal" onclick="window.DTCallCommon.openCurrentRightPopup('编辑付款', '/finance/payment/edit/{{ payment.id }}/')">编辑</button>
                 <button type="button" class="layui-btn layui-btn-primary" onclick="closePopup()">关闭</button>
             </div>
         </div>

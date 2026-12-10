@@ -103,7 +103,8 @@
         (data.suggestions || []).forEach(text => suggestions.appendChild(element('li', text)));
         row.appendChild(suggestions);
         for (const [index, action] of (data.next_actions || []).entries()) {
-            const button = element('button', action.params.title || '预览建议动作', 'layui-btn layui-btn-sm layui-btn-primary');
+            const definition = (state.actions || {})[action.action_id] || {};
+            const button = element('button', definition.label || action.params.title || '预览建议动作', 'layui-btn layui-btn-sm layui-btn-primary');
             button.type = 'button';
             if ((data.executed_actions || []).includes(index)) {
                 button.textContent = '已执行，可在业务页面查看';
@@ -121,9 +122,14 @@
                     preview.appendChild(element('p', '确认以下内容后写入业务数据。'));
                     (pending.preview_change_set || []).forEach(change => {
                         const values = change.after_snapshot || {};
+                        const before = change.before_snapshot || {};
                         const labels = {title: '标题', description: '任务说明', customer_id: '客户编号', due_at: '截止时间',
                             owner_id: '负责人编号', created_by_id: '创建人编号'};
-                        const lines = Object.entries(values).map(([key, value]) => (labels[key] || key) + '：' + (value === null ? '未设置' : String(value)));
+                        Object.values(state.actions || {}).forEach(item => (item.fields || []).forEach(field => { labels[field.name] = field.label; }));
+                        const keys = change.changed_fields || Object.keys(values);
+                        const lines = keys.map(key => (labels[key] || key) + '：' +
+                            (Object.hasOwn(before, key) ? JSON.stringify(before[key]) + ' → ' : '') +
+                            (values[key] === null || values[key] === undefined ? '未设置' : String(values[key])));
                         preview.appendChild(element('pre', lines.join('\n'), 'agent-preview'));
                     });
                     document.body.appendChild(preview);
@@ -148,9 +154,9 @@
             });
             row.appendChild(button);
         }
-        if (state.agent_id === 'customer_followup_agent' && state.can_view_customer_tasks) {
-            const link = element('a', '查看客户跟进任务', 'layui-btn layui-btn-sm layui-btn-primary');
-            link.href = '/customer/crm/activities-tasks/';
+        if (state.business_page && state.business_page.allowed) {
+            const link = element('a', '查看' + state.business_page.label, 'layui-btn layui-btn-sm layui-btn-primary');
+            link.href = state.business_page.url;
             row.appendChild(link);
         }
         results.prepend(row);

@@ -1043,14 +1043,7 @@
                         }
 
                         layer.msg(res.msg || '客户添加成功', {icon: 1, time: 600}, function() {
-                            if (window.parent && window.parent !== window && window.parent.layer) {
-                                if (window.parent.layui && window.parent.layui.table) {
-                                    window.parent.layui.table.reload('customerTable');
-                                }
-                                var index = window.parent.layer.getFrameIndex(window.name);
-                                window.parent.layer.close(index);
-                                return;
-                            }
+                            if (window.DTCallCommon.closeCurrentRightPopup(true)) return;
                             window.location.href = '/customer/list/';
                         });
                     },

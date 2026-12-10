@@ -726,6 +726,12 @@ layui.use(['form', 'layer'], function() {
                 $('#departmentSubmitBtn').prop('disabled', false).html('<i class="layui-icon layui-icon-ok"></i> 保存部门');
                 if (res && res.code === 0) {
                     layer.msg('保存成功', {icon: 1, time: 800}, function() {
+                        if (window.DTCallCommon.closeCurrentRightPopup(true)) return;
+                        if (document.getElementById('slidePanelContent')?.contains($form[0])) {
+                            closeSlidePanel();
+                            layui.table.reload('departmentTable');
+                            return;
+                        }
                         window.location.href = departmentListUrl;
                     });
                     return;

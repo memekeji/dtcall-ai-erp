@@ -172,6 +172,8 @@ class MeetingView(LoginRequiredMixin, View):
         return self.list(request)
 
     def post(self, request, *args, **kwargs):
+        if request.resolver_match and request.resolver_match.url_name == 'meeting_datalist':
+            return self.list(request)
         if request.path.endswith('update_summary/'):
             return self.update_summary(request)
         if request.path.endswith('delete/'):
@@ -201,7 +203,9 @@ class MeetingView(LoginRequiredMixin, View):
 
     def list(self, request):
         if request.headers.get('x-requested-with') == 'XMLHttpRequest':
-            params = json.loads(request.body)
+            params = request.GET if request.method == 'GET' else _load_request_payload(request)
+            if not hasattr(params, 'get'):
+                return validation_error_response('查询参数格式无效')
             query = Q(deleted_at=None)
 
             if params.get('keywords'):
@@ -213,10 +217,12 @@ class MeetingView(LoginRequiredMixin, View):
                     host=params['host_id'])
 
             if params.get('diff_time'):
-                start, end = params['diff_time'].split('~')
-                start_date = datetime.strptime(start.strip(), '%Y-%m-%d')
-                end_date = datetime.strptime(
-                    end.strip() + ' 23:59:59', '%Y-%m-%d %H:%M:%S')
+                try:
+                    start, end = params['diff_time'].split('~')
+                    start_date = datetime.strptime(start.strip(), '%Y-%m-%d')
+                    end_date = datetime.strptime(end.strip() + ' 23:59:59', '%Y-%m-%d %H:%M:%S')
+                except (AttributeError, ValueError):
+                    return validation_error_response('日期范围格式无效')
                 query &= Q(meeting_date__range=(start_date, end_date))
 
             uid = request.user.id
@@ -230,10 +236,14 @@ class MeetingView(LoginRequiredMixin, View):
 
             meetings = MeetingRecord.objects.filter(query).select_related(
                 'host', 'recorder', 'room'
-            ).prefetch_related('participants', 'attendees', 'shared_users')
+            ).prefetch_related('participants', 'attendees', 'shared_users').distinct()
 
+            from django.core.paginator import Paginator
+            from apps.common.views_utils import get_pagination_params
+            page, limit = get_pagination_params(request, params=params)
+            page_obj = Paginator(meetings.order_by('-meeting_date', '-id'), limit).get_page(page)
             data = []
-            for meeting in meetings:
+            for meeting in page_obj:
                 audio_file_url = meeting.audio_file.url if meeting.audio_file else ''
                 data.append({
                     'id': meeting.id,
@@ -250,7 +260,7 @@ class MeetingView(LoginRequiredMixin, View):
                     'resolution': meeting.resolution or '',
                     'audio_file': audio_file_url
                 })
-            return success_response(data)
+            return JsonResponse({'code': 0, 'msg': '', 'data': data, 'count': page_obj.paginator.count})
         return render(request, 'meeting/records.html')
 
     def retrieve(self, request, pk):

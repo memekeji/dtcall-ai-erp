@@ -222,7 +222,13 @@ class EmployeeModuleAdapter(AIBaseModuleAdapter):
         }
 
     def _get_employee_for_action(self, employee_id, user):
+        from django.core.exceptions import PermissionDenied
         from apps.user.models.admin import Admin
+        from apps.user.department_scope import check_employee_management
 
-        queryset = Admin.objects.filter(is_superuser=False)
-        return queryset.get(id=employee_id)
+        employee = Admin.objects.filter(is_superuser=False).get(id=employee_id)
+        try:
+            check_employee_management(user, employee)
+        except PermissionDenied as exc:
+            raise PermissionError(str(exc)) from exc
+        return employee
