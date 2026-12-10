@@ -56,6 +56,13 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(is_python_release_file(path))
 
+    def test_excludes_build_policy_and_test_helpers_from_customer_package(self):
+        for path in ('AGENTS.md', 'RELEASE_PROTECTION.md', '.github/workflows/ci.yml',
+                     'requirements-release.txt', 'scripts/test_release_native_build.py',
+                     'scripts/release_protection.py', 'apps/system/tests_commercial_license.py'):
+            with self.subTest(path=path):
+                self.assertFalse(is_python_release_file(path))
+
     def test_keeps_django_source_assets_and_deployment_files(self):
         included_paths = (
             'apps/customer/views.py',
@@ -147,7 +154,8 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
             encoding='utf-8'
         )
 
-        self.assertIn("write_text(stage / 'BUILD', args.build.strip() + '\\n')", source)
+        self.assertIn("build = args.build.strip()", source)
+        self.assertIn("write_text(stage / 'BUILD', build + '\\n')", source)
 
     def test_bootstrap_agent_verifies_running_release_identity_and_migration(self):
         source = Path(__file__).with_name('bootstrap_update_agent.sh').read_text(

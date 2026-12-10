@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import requests
 
+from apps.system.release_guard import verify_candidate, remove_legacy_sources
+
 from apps.system.update_center_service import (
     BASE_DIR, backup_database, compare_versions, download_release_package,
     extract_release_package, fetch_release_info_for_target, get_current_commit, get_current_version,
@@ -51,6 +53,7 @@ def gunicorn_master(pid, root, proc_root=Path('/proc')):
 
 
 def verify_staged_package(stage, release):
+    verify_candidate(stage)
     manifest = read_manifest(stage)
     version = (stage / 'VERSION').read_text(encoding='utf-8').strip()
     build = (stage / 'BUILD').read_text(encoding='utf-8').strip()
@@ -79,11 +82,13 @@ def verify_staged_package(stage, release):
 
 
 def replace_application(stage, root, snapshot):
+    verify_candidate(stage)
     exclude = ['.env', '.env.*', '.git', 'media/', 'runtime/', 'staticfiles/', 'logs/',
                'backups/', '*.sqlite3*', '__pycache__/', '*.pid', '.venv/', 'venv/']
     command = ['rsync', '-a', '--no-owner', '--no-group', *[f'--exclude={name}' for name in exclude]]
     # Preserve mutable files and unknown panel metadata. No --delete on the running tree.
     subprocess.run([*command, f'{root}/', f'{snapshot}/'], check=True, timeout=240)
+    remove_legacy_sources(root)
     subprocess.run([*command, '--chmod=go+rX', f'{stage}/', f'{root}/'], check=True, timeout=240)
     voice = root / 'runtime' / 'voice'
     voice.mkdir(parents=True, exist_ok=True)

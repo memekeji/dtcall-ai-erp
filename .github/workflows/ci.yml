@@ -26,6 +26,9 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
+        pip install -r requirements-release.txt
+    - name: Compile and verify protected release modules
+      run: python scripts/test_release_native_build.py
     - name: Validate Docker Compose configuration
       env:
         POSTGRES_PASSWORD: ci-postgres-password
