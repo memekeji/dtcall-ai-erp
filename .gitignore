@@ -134,3 +134,6 @@ project_knowledge.db
 
 # Standalone official site project (must not be committed to this repo)
 官网-独立项目/
+
+# Isolated release compiler environment
+.release-venv/

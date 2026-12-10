@@ -25,6 +25,7 @@ from PIL import Image
 
 from apps.user.models import SystemConfiguration
 from apps.system.models import DeploymentRecord
+from apps.system import release_guard
 
 logger = logging.getLogger(__name__)
 TEN_DAYS = 10 * 24 * 60 * 60 * 1000
@@ -102,7 +103,7 @@ def _bundled_public_key(base_dir):
 
 
 def _license_verifier():
-    key = settings.DTCALL_LICENSE_PUBLIC_KEY
+    key = release_guard.LICENSE_KEY if release_guard.PUBLIC_KEY else settings.DTCALL_LICENSE_PUBLIC_KEY
     if not key and official_base() == OFFICIAL_LICENSE_BASE:
         key = _bundled_public_key(settings.BASE_DIR)
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(key, validate=True))
@@ -154,6 +155,14 @@ def _verify_signature(signed, expected_uuid, now=None):
         fields = ('uuid', 'status', 'expiresAt', 'issuedAt', 'revision')
         if isinstance(claims, dict) and 'publicKey' in claims:
             fields += ('publicKey',)
+        if isinstance(claims, dict) and 'purpose' in claims:
+            fields += ('purpose', 'domain', 'machineCode', 'features')
+            if ('publicKey' not in claims or claims['purpose'] not in {'internal', 'commercial'}
+                    or not isinstance(claims.get('domain'), str) or not isinstance(claims.get('machineCode'), str)
+                    or not isinstance(claims.get('features'), list) or not claims['features']
+                    or any(not isinstance(item, str) for item in claims['features'])
+                    or len(claims['features']) != len(set(claims['features']))):
+                return None
         if not isinstance(claims, dict) or set(claims) != set(fields) or any(type(claims[key]) is not int for key in ('issuedAt', 'expiresAt', 'revision')):
             return None
         if claims['uuid'] != expected_uuid or claims['status'] not in {'active', 'expired', 'revoked'}:
@@ -161,7 +170,7 @@ def _verify_signature(signed, expected_uuid, now=None):
         if (now is not None and abs(claims['issuedAt'] - now) > CLOCK_SKEW) or claims['issuedAt'] <= 0 or claims['expiresAt'] < 0 or claims['revision'] < 1:
             return None
         canonical = {key: claims[key] for key in fields}
-        prefix = b'dtcall-license-v2\n' if 'publicKey' in claims else b'dtcall-license-v1\n'
+        prefix = b'dtcall-license-v3\n' if 'purpose' in claims else (b'dtcall-license-v2\n' if 'publicKey' in claims else b'dtcall-license-v1\n')
         _license_verifier().verify(signature, prefix + json.dumps(canonical, separators=(',', ':')).encode())
         return claims
     except (AttributeError, KeyError, OSError, TypeError, ValueError, InvalidSignature):
@@ -171,7 +180,7 @@ def _verify_signature(signed, expected_uuid, now=None):
 def accept_license(signed, expected_uuid, *, allow_register=False, require_binding=False, now=None):
     now = int(time.time() * 1000) if now is None else int(now)
     claims = _verify_signature(signed, expected_uuid, now)
-    if claims is None:
+    if claims is None or (release_guard.PUBLIC_KEY and 'purpose' not in claims):
         return False
     for _ in range(5):
         state = get_state()
@@ -182,10 +191,18 @@ def accept_license(signed, expected_uuid, *, allow_register=False, require_bindi
                 return False
         elif require_binding or _license_bound(state):
             return False
+        if 'purpose' in claims:
+            binding = direct_binding(state)
+            if claims['domain'] != binding['domain'] or claims['machineCode'] != binding['machineCode']:
+                return False
+        elif 'purpose' in (state.license or {}).get('claims', {}):
+            return False
         previous = (state.license or {}).get('claims', {})
         if (claims['revision'], claims['issuedAt']) <= (previous.get('revision', 0), previous.get('issuedAt', 0)):
             return False
-        state.data.update(uuid=expected_uuid, license=signed, last_verified_at=min(now, claims['issuedAt']),
+        if 'purpose' in claims:
+            state.data.update(deployment_domain=claims['domain'], portable_machine=binding.get('portable', False))
+        state.data.update(uuid=expected_uuid, license=signed, direct_license=None, direct_denied=False, last_verified_at=min(now, claims['issuedAt']),
                           highest_clock=max(state.highest_clock, now), license_due=now + VERIFY_INTERVAL)
         if _save(state):
             return True
@@ -213,7 +230,10 @@ def license_status(state=None, now=None):
     effective_now = max(now, state.highest_clock)
     if state.data.get('direct_denied'):
         return 'revoked'
-    if state.data.get('direct_license'):
+    if release_guard.PUBLIC_KEY and (not state.license or 'purpose' not in state.license.get('claims', {})):
+        return 'commercial_required'
+    if (not release_guard.PUBLIC_KEY and 'purpose' not in (state.license or {}).get('claims', {})
+            and state.data.get('direct_license')):
         try:
             cached = json.loads(_fernet().decrypt(state.data['direct_license'].encode()))
             binding = direct_binding(state)
@@ -233,6 +253,12 @@ def license_status(state=None, now=None):
         claims = _verify_signature(state.license, state.uuid)
         if claims is None or ('publicKey' in claims and not _matches_binding(state, claims)):
             return 'invalid_license'
+        if 'purpose' in claims:
+            binding = direct_binding(state)
+            if claims['domain'] != binding['domain'] or claims['machineCode'] != binding['machineCode']:
+                return 'invalid_license'
+            if release_guard.PUBLIC_KEY and claims['purpose'] != 'commercial':
+                return 'commercial_required'
         if claims['status'] != 'active':
             return claims['status']
         if claims['expiresAt'] and effective_now >= claims['expiresAt']:
@@ -307,7 +333,7 @@ def _relay_mac(state, purpose, *values):
 
 def relay_offer(state):
     now = now_ms()
-    if (not state.uuid or not state.data.get('direct_license')
+    if (not state.uuid or not (state.data.get('direct_license') or state.license)
             or (now < state.last_verified_at + VERIFY_INTERVAL and license_status(state, now) == 'active')):
         return None
     try:
@@ -315,13 +341,16 @@ def relay_offer(state):
         uuid, machine, domain, nonce = state.uuid, binding['machineCode'], binding['domain'], secrets.token_hex(16)
         return {'url': f"{binding['base']}/relay", 'body': {
             'uuid': uuid, 'machineCode': machine, 'domain': domain, 'nonce': nonce, 'issuedAt': now,
-            'proof': _relay_mac(state, 'request', uuid, machine, domain, nonce, now),
+            **({'protocolVersion': 3} if release_guard.PUBLIC_KEY else {}),
+            'proof': _relay_mac(state, 'request-v3' if release_guard.PUBLIC_KEY else 'request', uuid, machine, domain, nonce, now),
         }}
     except (InvalidToken, KeyError, ValueError):
         return None
 
 
 def accept_relay(response):
+    if isinstance(response, dict) and set(response) == {'claims', 'signature'}:
+        return accept_bound_license(response)
     state = get_state()
     try:
         binding = direct_binding(state)
@@ -338,6 +367,8 @@ def accept_relay(response):
 
 
 def accept_direct_license(state, claims, binding, now):
+    if release_guard.PUBLIC_KEY or 'purpose' in (state.license or {}).get('claims', {}):
+        return False
     fields = {'uuid', 'status', 'issuedAt', 'expiresAt', 'revision'}
     if not isinstance(claims, dict) or claims.keys() != fields:
         return False
@@ -525,7 +556,15 @@ def _sync_license(state):
         binding = direct_binding(state)
         headers = {'Authorization': 'Bearer ' + _instance_secret(state)}
         result = request_official('direct', {'uuid': state.uuid, 'machineCode': binding['machineCode'],
-                                             'domain': binding['domain']}, headers=headers)
+                                             'domain': binding['domain'],
+                                             **({'protocolVersion': 3} if release_guard.PUBLIC_KEY else {})}, headers=headers)
+        if isinstance(result, dict) and set(result) == {'claims', 'signature'}:
+            if not accept_bound_license(result):
+                logger.warning('Official signed license was rejected')
+            return
+        if release_guard.PUBLIC_KEY:
+            logger.warning('Protected release requires a signed v3 commercial license; legacy response ignored')
+            return
         if not accept_direct_license(state, result, binding, now_ms()):
             logger.warning('部署授权未更新：官网响应身份或时序不匹配；保留本地缓存')
     except httpx.HTTPStatusError as exc:
@@ -574,3 +613,18 @@ def _sync_loop():
         finally:
             close_old_connections()
         time.sleep(60)
+
+
+def require_capability(capability):
+    # Local source retains existing development behavior; compiled releases require signed entitlement.
+    if not release_guard.PUBLIC_KEY:
+        return
+    release_guard.verify_runtime(settings.BASE_DIR)
+    state = get_state()
+    if not observe_clock(state, now_ms()):
+        state = get_state()
+    if license_status(state) != 'active':
+        raise PermissionError('Commercial authorization is required')
+    claims = _verify_signature(state.license, state.uuid)
+    if not claims or capability not in claims.get('features', []):
+        raise PermissionError('License does not grant this capability: ' + capability)

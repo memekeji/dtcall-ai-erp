@@ -9,6 +9,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from datetime import datetime, timezone
@@ -16,6 +17,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 EXCLUDED_RELEASE_PREFIXES = (
     'go-react-mysql-rewrite/',
     '_recovery_go_react_rewrite/',
@@ -26,6 +29,15 @@ EXCLUDED_RELEASE_PREFIXES = (
 )
 EXCLUDED_RELEASE_FILES = {
     'erp51mimu',
+    'AGENTS.md',
+    'RELEASE_PROTECTION.md',
+    'requirements-release.txt',
+    'scripts/generate_release_key.py',
+    'scripts/verify_release_package.py',
+    'scripts/publish_official_release.py',
+    'scripts/build_release_zip.py',
+    'scripts/release_protection.py',
+    'apps/system/tests_commercial_license.py',
 }
 
 
@@ -40,7 +52,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--compose-file', type=Path, default=ROOT / 'docker-compose.yml')
     parser.add_argument('--env-example', type=Path, default=ROOT / '.env.example')
     parser.add_argument('--release-notes-file', type=Path)
-    parser.add_argument('--license-public-key-file', type=Path, help='经官网运维核对的 Ed25519 公钥文件')
+    parser.add_argument('--license-public-key-file', type=Path, required=True, help='经官网运维核对的 Ed25519 公钥文件')
+    parser.add_argument('--release-signing-key-file', type=Path, required=True, help='受控发布环境中的 Ed25519 私钥文件；不进入发行物')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'dist' / 'releases')
     parser.add_argument('--image-archive', action='append', type=Path, default=[])
     return parser.parse_args()
@@ -59,6 +72,8 @@ def is_python_release_file(relative: str | Path) -> bool:
     return (
         path not in EXCLUDED_RELEASE_FILES
         and not any(path.startswith(prefix) for prefix in EXCLUDED_RELEASE_PREFIXES)
+        and not (path.startswith('scripts/') and Path(path).name.startswith('test_'))
+        and not path.startswith('.github/')
     )
 
 
@@ -114,7 +129,7 @@ def copy_voice_models(target: Path) -> None:
 
 def compose_content(path: Path) -> str:
     content = path.read_text(encoding='utf-8')
-    return content.replace('build: .', 'build: ..')
+    return content.replace('build: .', 'build:\n      context: ..\n      dockerfile: Dockerfile.release')
 
 
 def shell_scripts() -> dict[str, str]:
@@ -127,6 +142,7 @@ set -euo pipefail
 
 package="${1:?usage: baota_update.sh PACKAGE.zip}"
 project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/dtcall}"
+trusted_root="${DTCALL_TRUSTED_VERIFIER_ROOT:-$project_root}"
 python_bin="${DTCALL_BAOTA_PYTHON:-/www/server/pyporject_evn/dtcall/bin/python}"
 env_file="${DTCALL_BAOTA_ENV_FILE:-${project_root}/.env}"
 backup_root="${DTCALL_BAOTA_BACKUP_ROOT:-${project_root}/../dtcall-update-backups}"
@@ -159,7 +175,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Use Python's ZIP implementation so UTF-8 Chinese asset paths retain their names.
-"$python_bin" - "$package" "$staging_dir" <<'PY' || fail "release package validation failed"
+"$python_bin" -I - "$package" "$staging_dir" "$trusted_root" "$project_root" <<'PY' || fail "release package validation failed"
 import hashlib
 import pathlib
 import sys
@@ -179,6 +195,10 @@ try:
             if target != destination and destination not in target.parents:
                 raise ValueError(f"unsafe ZIP member path: {member.filename}")
         archive.extractall(destination)
+
+    sys.path.insert(0, str(pathlib.Path(sys.argv[3]).resolve()))
+    from apps.system.release_guard import verify_candidate
+    verify_candidate(destination)
 
     manifest_path = destination / "checksums.sha256"
     if not (destination / "VERSION").is_file():
@@ -234,6 +254,14 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
     apt-get update && apt-get install -y ffmpeg
 fi
 
+"$python_bin" -I - "$trusted_root" "$project_root" <<'PY' || fail "protected source cleanup failed"
+import pathlib
+import sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve()))
+from apps.system.release_guard import remove_legacy_sources
+remove_legacy_sources(sys.argv[2])
+PY
+
 rsync -a "${ownership[@]}" \\
     --exclude '.env' --exclude 'media/' --exclude 'runtime/' \\
     --exclude 'staticfiles/' --exclude 'logs/' --exclude '__pycache__/' \\
@@ -277,27 +305,40 @@ echo "Restart this specific Baota Python project in the panel; no Gunicorn proce
 
 
 def build_package(args: argparse.Namespace) -> Path:
+    import platform
+    if sys.platform != 'linux' or platform.machine().lower() != 'x86_64' or sys.version_info[:2] != (3, 11):
+        raise SystemExit('Official releases require CPython 3.11 on Linux x86_64')
     if args.platform != 'linux-docker-x64':
         raise SystemExit('only linux-docker-x64 is supported')
+    if args.image_archive:
+        raise SystemExit('Protected releases rebuild Docker images from the signed compiled tree; arbitrary image archives are forbidden')
     if not args.compose_file.is_file():
         raise SystemExit(f'compose file not found: {args.compose_file}')
     if not args.env_example.is_file():
         raise SystemExit(f'env example not found: {args.env_example}')
 
     version = args.version.strip().lstrip('v')
+    build = args.build.strip()
+    if not build:
+        raise SystemExit('BUILD cannot be empty')
     output_dir = args.output_dir if args.output_dir.is_absolute() else ROOT / args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f'dtcall-release-{version}-linux-x86_64.zip'
+    if output.exists():
+        raise SystemExit(f'refusing to overwrite existing release: {output}')
 
     with tempfile.TemporaryDirectory(prefix='dtcall-release-') as temporary:
         stage = Path(temporary)
         copy_project(stage)
+        # The delivery tree contains no secrets; preserve signed example configuration in Docker context.
+        write_text(stage / '.dockerignore', '.env\n.env.*\n.git/\ndist/\nmedia/\nstaticfiles/\nlogs/\nbackups/\n.venv/\n.release-venv/\n__pycache__/\n')
         if args.license_public_key_file:
             bundle_license_public_key(args.license_public_key_file, stage)
         copy_voice_models(stage)
         write_text(stage / 'VERSION', version + '\n')
-        write_text(stage / 'BUILD', args.build.strip() + '\n')
+        write_text(stage / 'BUILD', build + '\n')
         write_text(stage / 'compose' / 'docker-compose.yml', compose_content(args.compose_file))
+        write_text(stage / 'Dockerfile.release', (ROOT / 'Dockerfile.release').read_text(encoding='utf-8'))
         write_text(stage / 'compose' / '.env.example', args.env_example.read_text(encoding='utf-8'))
 
         notes = ''
@@ -307,7 +348,7 @@ def build_package(args: argparse.Namespace) -> Path:
             stage / 'release-notes.md',
             notes or (
                 f'# DTCall {version}\n\n'
-                f'Build: {args.build}\n\n'
+                f'Build: {build}\n\n'
                 '## 部署说明\n\n'
                 '上传并解压不会自动执行数据库迁移。宝塔 Gunicorn 部署必须执行包内 '
                 '`scripts/baota_update.sh`，或在项目目录运行 `python manage.py prepare_database`，'
@@ -315,18 +356,9 @@ def build_package(args: argparse.Namespace) -> Path:
             ),
         )
 
-        images = []
-        for image_archive in args.image_archive:
-            if not image_archive.is_file():
-                raise SystemExit(f'image archive not found: {image_archive}')
-            destination = stage / 'images' / image_archive.name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(image_archive, destination)
-            images.append({'file': f'images/{image_archive.name}', 'sha256': sha256(destination)})
-
         manifest = {
             'version': version,
-            'build': args.build,
+            'build': build,
             'channel': args.channel,
             'platform': args.platform,
             'package_file': output.name,
@@ -336,7 +368,7 @@ def build_package(args: argparse.Namespace) -> Path:
             'force_update': args.force_update,
             'published_at': datetime.now(timezone.utc).isoformat(),
             'release_notes': 'release-notes.md',
-            'images': images,
+            'images': [],
             'compose_files': ['compose/docker-compose.yml'],
         }
         write_text(stage / 'manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
@@ -347,19 +379,29 @@ def build_package(args: argparse.Namespace) -> Path:
             if hasattr(path, 'chmod'):
                 path.chmod(0o755)
 
+        from scripts.release_protection import load_private_key, protect_tree, public_text
+        from scripts.verify_release_package import verify_package
+        license_key = args.license_public_key_file.read_text(encoding='ascii').strip()
+        signing_key = load_private_key(args.release_signing_key_file)
+        protect_tree(stage, signing_key, version, build, license_key)
+
         checksums = []
         for path in sorted(stage.rglob('*')):
             if path.is_file() and path.name != 'checksums.sha256':
                 checksums.append(f'{sha256(path)}  {path.relative_to(stage).as_posix()}')
         write_text(stage / 'checksums.sha256', '\n'.join(checksums) + '\n')
 
-        with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        temporary_output = output.with_suffix('.zip.tmp')
+        with zipfile.ZipFile(temporary_output, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(stage.rglob('*')):
                 if path.is_file():
                     archive_name = path.relative_to(stage).as_posix()
                     archive.write(path, archive_name)
                     mode = 0o100755 if archive_name.startswith('scripts/') else 0o100644
                     archive.getinfo(archive_name).external_attr = mode << 16
+
+        verify_package(temporary_output, public_text(signing_key), version, build)
+        temporary_output.replace(output)
 
     print(output)
     print(f'sha256={sha256(output)}')

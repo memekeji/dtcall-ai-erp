@@ -1,0 +1,18 @@
+FROM docker:27-cli AS docker_cli
+FROM python:3.11-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DJANGO_SETTINGS_MODULE=dtcall.settings
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev postgresql-client default-libmysqlclient-dev default-mysql-client ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker_cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+RUN groupadd --system dtcall && useradd --system --gid dtcall --create-home --home-dir /home/dtcall dtcall
+COPY requirements.txt /app/
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
+COPY . /app/
+COPY docker-entrypoint.sh /app/
+RUN python -B -c "from apps.system import release_guard as g; assert g.PUBLIC_KEY; g.verify_runtime('/app')"
+RUN mkdir -p /app/media /app/staticfiles /app/backups && chmod +x /app/docker-entrypoint.sh && chown -R dtcall:dtcall /app
+ENV HOME=/home/dtcall
+USER dtcall
+EXPOSE 8000 9090
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

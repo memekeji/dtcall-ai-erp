@@ -158,7 +158,127 @@ jobs:
     - name: Verify migration recovery on MySQL
       run: python manage.py test apps.system.tests_migrate_idempotent -v 2
 
-  # Official package creation is gated until protected distribution verification is integrated.
+  build-official-update:
+    needs: [test-and-audit, crm-postgresql-model-tests, mysql-migration-tests]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    env:
+      DJANGO_SECRET_KEY: ci-only-release-package-build-key
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v3
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        cache: pip
+        cache-dependency-path: requirements.txt
+    - name: Install DTCall release dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements.txt -r requirements-release.txt
+    - name: Create disposable CI-only signing keys
+      run: |
+        python - <<'PY' >> "$GITHUB_ENV"
+        import base64, os
+        from pathlib import Path
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        root = Path(os.environ['RUNNER_TEMP'])
+        def write_private(name):
+            key = Ed25519PrivateKey.generate()
+            path = root / name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as output:
+                output.write(base64.b64encode(key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())) + b'\n')
+            return path
+        license_private = Ed25519PrivateKey.generate()
+        public = base64.b64encode(license_private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)) + b'\n'
+        license_path = root / 'license-ci-public.key'
+        license_path.write_bytes(public)
+        release_private = write_private("release-ci-private.key")
+        signing_key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(release_private.read_bytes()))
+        release_public_path = root / 'release-ci-public.key'
+        release_public_path.write_bytes(base64.b64encode(signing_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)) + b'\n')
+        print(f'RELEASE_SIGNING_KEY_FILE={release_private}')
+        print(f'RELEASE_PUBLIC_KEY_FILE={release_public_path}')
+        print(f'LICENSE_PUBLIC_KEY_FILE={license_path}')
+        PY
+    - name: Test release publisher and package builder
+      run: python -m unittest scripts.test_publish_official_release scripts.test_build_release_zip -v
+    - name: Install and verify offline voice assets
+      run: python manage.py setup_voice
+    - name: Prepare release version and changelog
+      env:
+        BEFORE_SHA: ${{ github.event.before }}
+        PUSH_SHA: ${{ github.sha }}
+      run: |
+        VERSION="$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
+        BUILD="${VERSION}+${GITHUB_SHA::7}"
+        if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+          RANGE="${BEFORE_SHA}..${PUSH_SHA}"
+        else
+          RANGE="${PUSH_SHA}"
+        fi
+        git log --reverse --format='- %s' "$RANGE" > release-commits.md
+        test -s release-commits.md || { echo "No commits found in this push; refusing to publish an empty release." >&2; exit 1; }
+        {
+          printf '# DTCall %s 更新日志\n\n' "$VERSION"
+          cat release-commits.md
+        } > release-notes.md
+        SUMMARY="$(head -n 1 release-commits.md | sed 's/^- //')"
+        {
+          echo "VERSION=$VERSION"
+          echo "BUILD=$BUILD"
+          echo "RELEASE_SUMMARY=$SUMMARY"
+        } >> "$GITHUB_ENV"
+    - name: Build and validate offline update package
+      run: |
+        python scripts/build_release_zip.py \
+          --version "$VERSION" \
+          --build "$BUILD" \
+          --license-public-key-file "$LICENSE_PUBLIC_KEY_FILE" \
+          --release-signing-key-file "$RELEASE_SIGNING_KEY_FILE" \
+          --release-notes-file release-notes.md
+        python scripts/verify_release_package.py \
+          --package "dist/releases/dtcall-release-${VERSION}-linux-x86_64.zip" \
+          --release-public-key-file "$RELEASE_PUBLIC_KEY_FILE" \
+          --version "$VERSION" --build "$BUILD"
+        python - "$VERSION" "dist/releases/dtcall-release-${VERSION}-linux-x86_64.zip" <<'PY'
+        import json
+        import hashlib
+        import os
+        import sys
+        import zipfile
+
+        version, package = sys.argv[1:]
+        with zipfile.ZipFile(package) as archive:
+            manifest = json.loads(archive.read('manifest.json'))
+            if manifest.get('version') != version or manifest.get('build') != os.environ['BUILD'] or manifest.get('package_file') != package.rsplit('/', 1)[-1]:
+                raise SystemExit('Release package manifest does not match the published version')
+            for required in ('release-notes.md', 'compose/docker-compose.yml', 'checksums.sha256'):
+                if required not in archive.namelist():
+                    raise SystemExit(f'Release package is missing {required}')
+            if not archive.read('release-notes.md').strip():
+                raise SystemExit('Release package changelog is empty')
+            checksums = {}
+            for line in archive.read('checksums.sha256').decode().splitlines():
+                digest, name = line.split('  ', 1)
+                checksums[name] = digest
+            packaged_files = set(archive.namelist()) - {'checksums.sha256'}
+            if set(checksums) != packaged_files:
+                raise SystemExit('Release package checksum manifest does not match its files')
+            for name, expected in checksums.items():
+                digest = hashlib.sha256()
+                with archive.open(name) as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                        digest.update(chunk)
+                if digest.hexdigest() != expected:
+                    raise SystemExit(f'Release package checksum mismatch: {name}')
+        PY
   deploy-with-ai-sidecar:
     needs: [test-and-audit, crm-postgresql-model-tests, mysql-migration-tests]
     runs-on: ubuntu-latest

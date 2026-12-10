@@ -23,3 +23,5 @@ htmlcov/
 venv/
 node_modules/
 staticfiles/
+
+.release-venv/

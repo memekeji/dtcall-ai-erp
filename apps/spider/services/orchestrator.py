@@ -1346,6 +1346,8 @@ class AcquisitionWorker:
         self.lease_duration = lease_duration
 
     def run_once(self):
+        from apps.system.deployment import require_capability
+        require_capability('acquisition')
         run = claim_next_run(
             self.worker_id,
             now=self.clock(),
