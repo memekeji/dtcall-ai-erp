@@ -179,7 +179,34 @@ jobs:
     - name: Install DTCall release dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt
+        python -m pip install -r requirements.txt -r requirements-release.txt
+    - name: Create disposable CI-only signing keys
+      run: |
+        python - <<'PY' >> "$GITHUB_ENV"
+        import base64, os
+        from pathlib import Path
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        root = Path(os.environ['RUNNER_TEMP'])
+        def write_private(name):
+            key = Ed25519PrivateKey.generate()
+            path = root / name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as output:
+                output.write(base64.b64encode(key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())) + b'\n')
+            return path
+        license_private = Ed25519PrivateKey.generate()
+        public = base64.b64encode(license_private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)) + b'\n'
+        license_path = root / 'license-ci-public.key'
+        license_path.write_bytes(public)
+        release_private = write_private("release-ci-private.key")
+        signing_key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(release_private.read_bytes()))
+        release_public_path = root / 'release-ci-public.key'
+        release_public_path.write_bytes(base64.b64encode(signing_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)) + b'\n')
+        print(f'RELEASE_SIGNING_KEY_FILE={release_private}')
+        print(f'RELEASE_PUBLIC_KEY_FILE={release_public_path}')
+        print(f'LICENSE_PUBLIC_KEY_FILE={license_path}')
+        PY
     - name: Test release publisher and package builder
       run: python -m unittest scripts.test_publish_official_release scripts.test_build_release_zip -v
     - name: Install and verify offline voice assets
@@ -213,7 +240,13 @@ jobs:
         python scripts/build_release_zip.py \
           --version "$VERSION" \
           --build "$BUILD" \
+          --license-public-key-file "$LICENSE_PUBLIC_KEY_FILE" \
+          --release-signing-key-file "$RELEASE_SIGNING_KEY_FILE" \
           --release-notes-file release-notes.md
+        python scripts/verify_release_package.py \
+          --package "dist/releases/dtcall-release-${VERSION}-linux-x86_64.zip" \
+          --release-public-key-file "$RELEASE_PUBLIC_KEY_FILE" \
+          --version "$VERSION" --build "$BUILD"
         python - "$VERSION" "dist/releases/dtcall-release-${VERSION}-linux-x86_64.zip" <<'PY'
         import json
         import hashlib

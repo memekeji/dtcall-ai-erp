@@ -33,6 +33,9 @@ EXCLUDED_RELEASE_FILES = {
     'RELEASE_PROTECTION.md',
     'requirements-release.txt',
     'scripts/generate_release_key.py',
+    'scripts/verify_release_package.py',
+    'scripts/publish_official_release.py',
+    'scripts/build_release_zip.py',
     'scripts/release_protection.py',
     'apps/system/tests_commercial_license.py',
 }
@@ -139,6 +142,7 @@ set -euo pipefail
 
 package="${1:?usage: baota_update.sh PACKAGE.zip}"
 project_root="${DTCALL_BAOTA_PROJECT_ROOT:-/www/wwwroot/dtcall}"
+trusted_root="${DTCALL_TRUSTED_VERIFIER_ROOT:-$project_root}"
 python_bin="${DTCALL_BAOTA_PYTHON:-/www/server/pyporject_evn/dtcall/bin/python}"
 env_file="${DTCALL_BAOTA_ENV_FILE:-${project_root}/.env}"
 backup_root="${DTCALL_BAOTA_BACKUP_ROOT:-${project_root}/../dtcall-update-backups}"
@@ -171,7 +175,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Use Python's ZIP implementation so UTF-8 Chinese asset paths retain their names.
-"$python_bin" -I - "$package" "$staging_dir" "$project_root" <<'PY' || fail "release package validation failed"
+"$python_bin" -I - "$package" "$staging_dir" "$trusted_root" "$project_root" <<'PY' || fail "release package validation failed"
 import hashlib
 import pathlib
 import sys
@@ -250,12 +254,12 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
     apt-get update && apt-get install -y ffmpeg
 fi
 
-"$python_bin" -I - "$project_root" <<'PY' || fail "protected source cleanup failed"
+"$python_bin" -I - "$trusted_root" "$project_root" <<'PY' || fail "protected source cleanup failed"
 import pathlib
 import sys
 sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve()))
 from apps.system.release_guard import remove_legacy_sources
-remove_legacy_sources(sys.argv[1])
+remove_legacy_sources(sys.argv[2])
 PY
 
 rsync -a "${ownership[@]}" \\
@@ -306,6 +310,8 @@ def build_package(args: argparse.Namespace) -> Path:
         raise SystemExit('Official releases require CPython 3.11 on Linux x86_64')
     if args.platform != 'linux-docker-x64':
         raise SystemExit('only linux-docker-x64 is supported')
+    if args.image_archive:
+        raise SystemExit('Protected releases rebuild Docker images from the signed compiled tree; arbitrary image archives are forbidden')
     if not args.compose_file.is_file():
         raise SystemExit(f'compose file not found: {args.compose_file}')
     if not args.env_example.is_file():
@@ -350,15 +356,6 @@ def build_package(args: argparse.Namespace) -> Path:
             ),
         )
 
-        images = []
-        for image_archive in args.image_archive:
-            if not image_archive.is_file():
-                raise SystemExit(f'image archive not found: {image_archive}')
-            destination = stage / 'images' / image_archive.name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(image_archive, destination)
-            images.append({'file': f'images/{image_archive.name}', 'sha256': sha256(destination)})
-
         manifest = {
             'version': version,
             'build': build,
@@ -371,7 +368,7 @@ def build_package(args: argparse.Namespace) -> Path:
             'force_update': args.force_update,
             'published_at': datetime.now(timezone.utc).isoformat(),
             'release_notes': 'release-notes.md',
-            'images': images,
+            'images': [],
             'compose_files': ['compose/docker-compose.yml'],
         }
         write_text(stage / 'manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
@@ -382,9 +379,11 @@ def build_package(args: argparse.Namespace) -> Path:
             if hasattr(path, 'chmod'):
                 path.chmod(0o755)
 
-        from scripts.release_protection import load_private_key, protect_tree
+        from scripts.release_protection import load_private_key, protect_tree, public_text
+        from scripts.verify_release_package import verify_package
         license_key = args.license_public_key_file.read_text(encoding='ascii').strip()
-        protect_tree(stage, load_private_key(args.release_signing_key_file), version, build, license_key)
+        signing_key = load_private_key(args.release_signing_key_file)
+        protect_tree(stage, signing_key, version, build, license_key)
 
         checksums = []
         for path in sorted(stage.rglob('*')):
@@ -401,6 +400,7 @@ def build_package(args: argparse.Namespace) -> Path:
                     mode = 0o100755 if archive_name.startswith('scripts/') else 0o100644
                     archive.getinfo(archive_name).external_attr = mode << 16
 
+        verify_package(temporary_output, public_text(signing_key), version, build)
         temporary_output.replace(output)
 
     print(output)

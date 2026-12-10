@@ -57,6 +57,8 @@ def protect_tree(root, key, version, build, license_public_key=None):
     root = Path(root).resolve()
     if (root / '.git').exists() or root == ROOT:
         raise ValueError('Refusing to compile a development checkout')
+    if not (root / 'LICENSES/Cython-APACHE-2.0.txt').is_file():
+        raise ValueError('Cython Apache license notice is required in the release')
     if not root.is_dir() or not all((root / path).is_file() for path in PROTECTED_MODULES):
         raise ValueError('Release staging lacks required protected source')
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,99}', version) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,99}', build):

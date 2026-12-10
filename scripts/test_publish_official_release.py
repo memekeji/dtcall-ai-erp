@@ -165,11 +165,12 @@ class OfficialReleasePublisherTests(unittest.TestCase):
 
     def test_main_prompts_for_code_without_echoing_it(self):
         args = argparse.Namespace(
-            package=Path('package.zip'), release_notes=Path('notes.md'), version='2.0.0', build='build-2',
+            package=Path('package.zip'), release_notes=Path('notes.md'), release_public_key_file=Path('release-public.key'), version='2.0.0', build='build-2',
             api_base_url='https://www.dtcall.cn', summary='', channel='stable', platform='linux-docker-x64'
         )
         output = io.StringIO()
         with patch.object(publish_official_release, 'parse_args', return_value=args), \
+             patch.object(publish_official_release, 'verify_publish_package'), \
              patch.object(publish_official_release.getpass, 'getpass', return_value='sensitive-code') as prompt, \
              patch.object(publish_official_release, 'publish_release', return_value={'version': '2.0.0', 'url': 'https://www.dtcall.cn/updates', 'checksum': 'a' * 64}) as publish, \
              redirect_stdout(output):
@@ -182,10 +183,21 @@ class OfficialReleasePublisherTests(unittest.TestCase):
 
     def test_no_hidden_input_support_aborts_without_publishing(self):
         with patch.object(publish_official_release, 'parse_args'), \
+             patch.object(publish_official_release, 'verify_publish_package'), \
              patch.object(publish_official_release.getpass, 'getpass', side_effect=getpass.GetPassWarning()), \
              patch.object(publish_official_release, 'publish_release') as publish, \
              redirect_stderr(io.StringIO()):
             self.assertEqual(publish_official_release.main(), 1)
+        publish.assert_not_called()
+
+    def test_invalid_package_is_rejected_before_requesting_authorization_code(self):
+        with patch.object(publish_official_release, 'parse_args'), \
+             patch.object(publish_official_release, 'verify_publish_package', side_effect=ValueError('invalid signature')), \
+             patch.object(publish_official_release.getpass, 'getpass') as prompt, \
+             patch.object(publish_official_release, 'publish_release') as publish, \
+             redirect_stderr(io.StringIO()):
+            self.assertEqual(publish_official_release.main(), 1)
+        prompt.assert_not_called()
         publish.assert_not_called()
 
     def test_missing_code_never_falls_back_to_admin_credentials(self):

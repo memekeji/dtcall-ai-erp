@@ -29,7 +29,7 @@ jobs:
         run: pip install -r requirements.txt -r requirements-release.txt
       - name: Verify signatures and license boundaries
         run: |
-          python -m unittest scripts.test_release_protection scripts.test_license_metadata scripts.test_build_release_zip
+          python -m unittest scripts.test_release_protection scripts.test_license_metadata scripts.test_build_release_zip scripts.test_publish_official_release
           python manage.py test apps.system.tests_commercial_license apps.system.tests_baota_update apps.system.tests_update_agent --noinput
       - name: Compile core modules and verify Docker runtime and layers
         run: python scripts/test_release_native_build.py --docker

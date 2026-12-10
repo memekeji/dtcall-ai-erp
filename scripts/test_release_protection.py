@@ -2,6 +2,7 @@ import base64
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,6 +63,40 @@ class ReleaseProtectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Unsealed'):
                     self.verify()
                 extra.unlink()
+
+    def test_complete_zip_and_voice_integrity_before_release(self):
+        from scripts.verify_release_package import verify_package
+
+        voice = self.root / 'runtime/voice'
+        voice.mkdir(parents=True)
+        (voice / 'model.bin').write_bytes(b'fixture voice model')
+        (voice / 'models.json').write_text(json.dumps({'files': {
+            'model.bin': guard.sha256(voice / 'model.bin')}}))
+        (self.root / 'manifest.json').write_text(json.dumps({'version': '20261210.1', 'build': 'fixture'}))
+        (self.root / 'release-notes.md').write_text('Fixture release notes')
+        (self.root / 'compose').mkdir()
+        (self.root / 'compose/docker-compose.yml').write_text('services: {}')
+        self.manifest.update(python='cpython-311', platform='linux', machine='x86_64')
+        self.manifest['files'] = {p.relative_to(self.root).as_posix(): guard.sha256(p)
+                                  for p in self.root.rglob('*') if p.is_file()
+                                  and p.name not in {guard.MANIFEST, guard.SIGNATURE}}
+        self.sign()
+        checksums = '\n'.join(f'{guard.sha256(p)}  {p.relative_to(self.root).as_posix()}'
+                              for p in self.root.rglob('*') if p.is_file())
+        (self.root / 'checksums.sha256').write_text(checksums + '\n')
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / 'fixture.zip'
+            with zipfile.ZipFile(package, 'w') as archive:
+                for path in self.root.rglob('*'):
+                    if path.is_file():
+                        archive.write(path, path.relative_to(self.root).as_posix())
+            self.assertEqual(verify_package(package, self.public, '20261210.1', 'fixture')['build'], 'fixture')
+            with self.assertRaisesRegex(ValueError, 'version, BUILD'):
+                verify_package(package, self.public, 'different', 'fixture')
+            with zipfile.ZipFile(package, 'a') as archive:
+                archive.writestr('unsigned.py', 'payload')
+            with self.assertRaisesRegex(ValueError, 'Unsealed'):
+                verify_package(package, self.public, '20261210.1', 'fixture')
 
     def test_wrong_key_forgery_is_rejected(self):
         self.key = Ed25519PrivateKey.generate()
