@@ -200,6 +200,8 @@ def accept_license(signed, expected_uuid, *, allow_register=False, require_bindi
         previous = (state.license or {}).get('claims', {})
         if (claims['revision'], claims['issuedAt']) <= (previous.get('revision', 0), previous.get('issuedAt', 0)):
             return False
+        if 'purpose' in claims:
+            state.data.update(deployment_domain=claims['domain'], portable_machine=binding.get('portable', False))
         state.data.update(uuid=expected_uuid, license=signed, direct_license=None, direct_denied=False, last_verified_at=min(now, claims['issuedAt']),
                           highest_clock=max(state.highest_clock, now), license_due=now + VERIFY_INTERVAL)
         if _save(state):
@@ -339,7 +341,7 @@ def relay_offer(state):
         uuid, machine, domain, nonce = state.uuid, binding['machineCode'], binding['domain'], secrets.token_hex(16)
         return {'url': f"{binding['base']}/relay", 'body': {
             'uuid': uuid, 'machineCode': machine, 'domain': domain, 'nonce': nonce, 'issuedAt': now,
-            'protocolVersion': 3 if release_guard.PUBLIC_KEY else 0,
+            **({'protocolVersion': 3} if release_guard.PUBLIC_KEY else {}),
             'proof': _relay_mac(state, 'request-v3' if release_guard.PUBLIC_KEY else 'request', uuid, machine, domain, nonce, now),
         }}
     except (InvalidToken, KeyError, ValueError):
@@ -555,7 +557,7 @@ def _sync_license(state):
         headers = {'Authorization': 'Bearer ' + _instance_secret(state)}
         result = request_official('direct', {'uuid': state.uuid, 'machineCode': binding['machineCode'],
                                              'domain': binding['domain'],
-                                             'protocolVersion': 3 if release_guard.PUBLIC_KEY else 0}, headers=headers)
+                                             **({'protocolVersion': 3} if release_guard.PUBLIC_KEY else {})}, headers=headers)
         if isinstance(result, dict) and set(result) == {'claims', 'signature'}:
             if not accept_bound_license(result):
                 logger.warning('Official signed license was rejected')
