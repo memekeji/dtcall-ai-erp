@@ -83,6 +83,21 @@ unzip -q "$package" -d "$staging_dir"
 [[ -f "$staging_dir/compose/docker-compose.yml" ]] || fail "release package is missing Compose configuration"
 [[ -f "$staging_dir/checksums.sha256" ]] || fail "release package is missing checksums.sha256"
 
+# Verify using previously installed code and a pinned key, never candidate Python code.
+trusted_root="${DTCALL_TRUSTED_VERIFIER_ROOT:-${deploy_root}/current}"
+python_bin="${DTCALL_VERIFY_PYTHON:-python3.11}"
+[[ -d "$trusted_root/apps/system" ]] || fail "install an independently trusted verifier before first protected deployment"
+"$python_bin" -I - "$trusted_root" "$staging_dir" <<'PY' || fail "release signature verification failed"
+import pathlib
+import sys
+trusted, candidate = map(pathlib.Path, sys.argv[1:])
+if trusted.resolve() == candidate.resolve():
+    raise ValueError("Candidate cannot verify itself")
+sys.path.insert(0, str(trusted.resolve()))
+from apps.system.release_guard import verify_candidate
+verify_candidate(candidate)
+PY
+
 (cd "$staging_dir" && sha256sum -c checksums.sha256 --quiet) || fail "release package checksum validation failed"
 
 version="$(tr -d '\r\n' < "$staging_dir/VERSION")"
@@ -103,9 +118,6 @@ else
     staging_dir=""
 fi
 
-ln -sfn "$release_dir" "${deploy_root}/current.next"
-mv -Tf "${deploy_root}/current.next" "${deploy_root}/current"
-
 compose_base_args=(
     --project-name "$project_name"
     --env-file "$env_file"
@@ -121,4 +133,6 @@ fi
 
 "${compose_command[@]}" "${compose_base_args[@]}" up -d --build
 verify_running_release
+ln -sfn "$release_dir" "${deploy_root}/current.next"
+mv -Tf "${deploy_root}/current.next" "${deploy_root}/current"
 echo "DTCall ${version} (${build}) deployed and verified"

@@ -18,6 +18,10 @@ import warnings
 from pathlib import Path
 
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 DEFAULT_API_BASE_URL = 'https://www.dtcall.cn'
 
 
@@ -31,6 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--api-base-url', default=DEFAULT_API_BASE_URL)
     parser.add_argument('--package', type=Path, required=True)
     parser.add_argument('--release-notes', type=Path, required=True)
+    parser.add_argument('--release-public-key-file', type=Path, required=True, help='独立核对的发行验签公钥文件')
     parser.add_argument('--version', required=True)
     parser.add_argument('--build', required=True)
     parser.add_argument('--summary', default='')
@@ -170,9 +175,20 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
     return {'version': version, 'url': f'{DEFAULT_API_BASE_URL}/updates', 'checksum': digest}
 
 
+def verify_publish_package(args):
+    from scripts.verify_release_package import verify_package
+    try:
+        signed = verify_package(args.package, args.release_public_key_file.read_text(encoding='ascii').strip(),
+                                args.version, args.build, notes=args.release_notes.read_text(encoding='utf-8').strip())
+    except Exception as exc:
+        raise ValueError('发行包未通过签名及完整性核验: ' + str(exc)) from exc
+    return signed
+
+
 def main() -> int:
     args = parse_args()
     try:
+        verify_publish_package(args)
         with warnings.catch_warnings():
             warnings.simplefilter('error', getpass.GetPassWarning)
             authorization_code = getpass.getpass('请输入官网后台生成的发布授权码（输入不显示）: ').strip()

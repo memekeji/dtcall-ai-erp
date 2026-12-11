@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 import requests
 import yaml
 from django.conf import settings
+from apps.system.release_guard import verify_candidate
 
 logger = logging.getLogger("django")
 
@@ -911,6 +912,12 @@ def validate_release_manifest(manifest: dict[str, Any], staging_dir: str | Path)
     compose_file = Path(staging_dir) / "compose" / "docker-compose.yml"
     if not compose_file.exists():
         return {"success": False, "error": "更新包缺少 compose/docker-compose.yml"}
+    try:
+        signed = verify_candidate(staging_dir)
+        if signed["version"] != version or signed["build"] != manifest.get("build"):
+            raise ValueError("Signed release identity differs from package manifest")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"success": False, "error": str(exc)}
     return {"success": True, "version": version, "compose_file": str(compose_file)}
 
 

@@ -7,6 +7,8 @@ from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, connections
 from django.http import JsonResponse
 
+from apps.system import release_guard
+from apps.system import deployment
 from apps.system.deployment import get_state, license_status, observe_clock, start_sync_worker
 
 READ_ONLY_MESSAGE = '部署授权已到期或待验证，当前仅可查询和导出，请联系管理员续期。'
@@ -31,7 +33,12 @@ def writes_allowed():
         if not observe_clock(state, now):
             state = get_state()
         status = license_status(state, now)
-        return status == 'active' or (status == 'initial_grace' and not settings.DTCALL_DEPLOYMENT_WORKER)
+        if status == 'active' and release_guard.PUBLIC_KEY:
+            release_guard.verify_runtime(settings.BASE_DIR)
+            claims = deployment._verify_signature(state.license, state.uuid)
+            if not claims or 'business.write' not in claims.get('features', []):
+                return False
+        return status == 'active' or (not release_guard.PUBLIC_KEY and status == 'initial_grace' and not settings.DTCALL_DEPLOYMENT_WORKER)
     except (DatabaseError, ValueError, KeyError):
         return False
 

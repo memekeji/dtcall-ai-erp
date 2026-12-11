@@ -17,6 +17,9 @@ class SystemConfig(AppConfig):
     verbose_name = '系统管理'
 
     def ready(self):
+        from django.conf import settings
+        from apps.system.release_guard import verify_runtime
+        verify_runtime(settings.BASE_DIR)
         post_migrate.connect(
             sync_system_menus_after_migrate,
             sender=self,

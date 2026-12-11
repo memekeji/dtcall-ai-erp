@@ -210,6 +210,8 @@ class KnowledgeIndexWorker:
         self.lease_seconds = lease_seconds
 
     def run_once(self, worker_id):
+        from apps.system.deployment import require_capability
+        require_capability('knowledge')
         job = self._claim(worker_id)
         if not job:
             return None
