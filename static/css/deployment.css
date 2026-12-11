@@ -7,12 +7,22 @@
     border-radius: 8px;
     box-sizing: border-box;
     color-scheme: light;
+    overflow: auto;
 }
 .deployment-dialog::backdrop { background: rgb(16 28 34 / 54%); }
 .deployment-dialog h2, .deployment-settings h2 { font-size: 1.375rem; margin: 0 0 .75rem; font-weight: 650; }
 .deployment-dialog p, .deployment-settings p { margin: .65rem 0; overflow-wrap: anywhere; }
 .deployment-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; margin: .8rem 0; }
 .deployment-actions .layui-btn { margin: 0; }
+.deployment-renewal { display: grid; gap: .55rem; margin: 1rem 0; padding: .9rem 0; border-top: 1px solid #d6e1e5; }
+.deployment-renewal[hidden] { display: none; }
+.deployment-renewal h3 { margin: 0; color: #24353b; font-size: 1rem; font-weight: 650; }
+.deployment-renewal p { margin: 0; }
+.deployment-renewal label { color: #435a60; font-size: .875rem; }
+.deployment-renewal select { width: 100%; min-height: 2.625rem; padding: .45rem .65rem; border: 1px solid #c9d5da; border-radius: 6px; background: #fff; color: #24353b; font: inherit; }
+.deployment-renewal-error { color: #9b332b; }
+.deployment-renewal-progress { color: #155d75; }
+.deployment-renewal button:disabled { cursor: not-allowed; opacity: .6; }
 .deployment-choice { display: flex; align-items: center; gap: .45rem; }
 .deployment-choice input { inline-size: 1rem; block-size: 1rem; accent-color: #08776b; }
 .deployment-notice:not([hidden]) {

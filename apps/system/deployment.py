@@ -419,9 +419,10 @@ def direct_service_base():
     return OFFICIAL_LICENSE_BASE
 
 
-def request_official(endpoint, payload, *, method='POST', headers=None):
-    with httpx.Client(timeout=httpx.Timeout(3.0, connect=2.0), follow_redirects=False) as client:
-        response = client.request(method, f'{direct_service_base()}/{endpoint}', json=payload, headers=headers)
+def request_official(endpoint, payload, *, method='POST', headers=None, timeout=3.0):
+    with httpx.Client(timeout=httpx.Timeout(timeout, connect=2.0), follow_redirects=False) as client:
+        request_data = {'params': payload} if method == 'GET' else {'json': payload}
+        response = client.request(method, f'{direct_service_base()}/{endpoint}', headers=headers, **request_data)
         if method == 'DELETE' and response.status_code == 409:
             return None
         response.raise_for_status()
@@ -503,9 +504,10 @@ def statistics(uuid):
     }
 
 
-def sync_license_if_due(state):
+def sync_license_if_due(state, *, renewal=False):
     now = now_ms()
-    if now >= state.license_due:
+    if now >= (state.data.get('renewal_check_at', 0) if renewal else state.license_due):
+        state.data['renewal_check_at'] = now + 15_000
         state.data['license_due'] = now + RETRY_DELAY
         if _save(state):
             _sync_license(state)

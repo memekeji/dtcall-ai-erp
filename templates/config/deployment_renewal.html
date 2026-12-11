@@ -1,0 +1,13 @@
+<section id="deployment-renewal" class="deployment-renewal" hidden aria-labelledby="deployment-renewal-title"
+         data-plans-url="{% url 'system:deployment_renewal_plans' %}"
+         data-order-url="{% url 'system:deployment_create_order' %}">
+    <h3 id="deployment-renewal-title">在线续费</h3>
+    <label for="deployment-renewal-plan">选择套餐</label>
+    <select id="deployment-renewal-plan" disabled><option value="">正在读取续费套餐…</option></select>
+    <p id="deployment-renewal-error" class="deployment-renewal-error" role="alert" hidden></p>
+    <p id="deployment-renewal-progress" class="deployment-renewal-progress" role="status" hidden></p>
+    <div class="deployment-actions">
+        <button id="deployment-renewal-submit" type="button" class="layui-btn" disabled>支付宝支付并续期</button>
+        <button id="deployment-renewal-retry" type="button" class="layui-btn layui-btn-primary" hidden>重新加载套餐</button>
+    </div>
+</section>

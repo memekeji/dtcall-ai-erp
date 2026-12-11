@@ -83,6 +83,90 @@ class DeploymentTests(TestCase):
             self.assertEqual(self.client.post(path, self.signed()['claims'], content_type='application/json').status_code, 400)
             self.assertEqual(deployment.get_state().uuid, '')
 
+    @patch('apps.system.deployment_license_views.deployment.request_official')
+    def test_expired_deployment_admin_can_load_renewal_plans(self, send):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
+        self.client.force_login(Admin.objects.create_superuser(username='renewal-admin', password='test-only-password'))
+        send.return_value = [{'id': 'annual', 'name': '年度续费', 'durationDays': 365, 'priceCents': 9900, 'currency': 'CNY'}]
+        response = self.client.get(reverse('system:deployment_renewal_plans'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['plans'][0]['id'], 'annual')
+        self.assertEqual(send.call_args.args[0], 'payments/plans')
+        self.assertEqual(send.call_args.kwargs['method'], 'GET')
+
+    @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
+    def test_expired_deployment_becomes_writable_after_signed_renewal(self):
+        from apps.system.middleware.deployment_license import writes_allowed
+        from apps.user.models import Admin
+
+        state = deployment.get_state()
+        public = deployment._deployment_public_key(deployment._deployment_key(deployment._instance_secret(state)))
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100, public_key=public), UUID,
+                                                  allow_register=True, now=self.now))
+        self.client.force_login(Admin.objects.create_superuser(username='paid-renewal-admin', password='test-only-password'))
+        status_url = reverse('system:deployment_status')
+        self.assertFalse(writes_allowed())
+        self.assertTrue(self.client.get(status_url).json()['canRenew'])
+        new_terms = self.signed(expires=self.now + 86400000, public_key=public, revision=2)
+        response = self.client.post(status_url, new_terms, content_type='application/json')
+        self.assertEqual(response.json()['status'], 'active')
+        self.assertFalse(response.json()['canRenew'])
+        self.assertTrue(writes_allowed())
+
+    @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
+    @patch('apps.system.deployment._sync_license')
+    def test_renewal_refresh_is_admin_only_and_throttled(self, refresh):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
+        url = reverse('system:deployment_status')
+        payload = {'refreshRenewal': True}
+        self.client.force_login(Admin.objects.create_user(username='renewal-refresh-user', password='test-only-password'))
+        self.assertEqual(self.client.post(url, payload, content_type='application/json').status_code, 403)
+        refresh.assert_not_called()
+        self.client.force_login(Admin.objects.create_superuser(username='renewal-refresh-admin', password='test-only-password'))
+        for _ in range(2):
+            self.assertEqual(self.client.post(url, payload, content_type='application/json').status_code, 200)
+        refresh.assert_called_once()
+
+    @patch('apps.system.deployment_license_views.deployment.request_official')
+    def test_renewal_order_creation_is_superuser_only_and_uses_instance_proof(self, send):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
+        order_no = 'DT20261211000000ABCDEF1234567890'
+        token = 'A' * 43
+        send.return_value = {'orderNo': order_no, 'checkoutUrl': f'https://www.dtcall.cn/renewal#orderNo={order_no}&token={token}'}
+        path = reverse('system:deployment_create_order')
+        state = deployment.get_state()
+        state.data['deployment_domain'] = 'erp.example.test'
+        self.assertTrue(deployment._save(state))
+        selection = {'planId': 'annual', 'priceCents': 9900, 'durationDays': 365}
+        self.client.force_login(Admin.objects.create_user(username='regular-renewal-user', password='test-only-password'))
+        self.assertEqual(self.client.post(path, selection, content_type='application/json').status_code, 403)
+        send.assert_not_called()
+
+        self.client.force_login(Admin.objects.create_superuser(username='renewal-admin-2', password='test-only-password'))
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(Admin.objects.get(username='renewal-admin-2'))
+        self.assertEqual(csrf_client.post(path, selection, content_type='application/json').status_code, 403)
+        response = self.client.post(path, selection, content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['checkoutUrl'], send.return_value['checkoutUrl'])
+        self.assertEqual(send.call_args.args[0], 'orders')
+        body = send.call_args.args[1]
+        self.assertEqual(body['uuid'], UUID)
+        self.assertEqual(body['planId'], 'annual')
+        self.assertEqual((body['priceCents'], body['durationDays']), (9900, 365))
+        self.assertEqual(body['domain'], 'erp.example.test')
+        self.assertRegex(body['machineCode'], r'^[0-9a-f]{64}$')
+        self.assertRegex(body['proof'], r'^[0-9a-f]{64}$')
+        self.assertEqual(send.call_args.kwargs['headers']['Authorization'].split()[0], 'Bearer')
+        send.return_value['checkoutUrl'] = send.return_value['checkoutUrl'].replace('www.dtcall.cn', 'other.example')
+        self.assertEqual(self.client.post(path, selection, content_type='application/json').status_code, 502)
+
     def test_renewal_cannot_be_rolled_back_and_expiration_beats_offline_cache(self):
         self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
         self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100, revision=2), UUID, now=self.now))

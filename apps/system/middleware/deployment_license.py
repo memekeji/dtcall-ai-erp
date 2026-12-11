@@ -16,7 +16,8 @@ SAFE_METHODS = {'GET', 'HEAD', 'OPTIONS'}
 EXEMPT_ROUTES = {
     'database_setup', 'user:login', 'user:login-submit', 'user:logout', 'logout',
     'token_obtain_pair', 'token_refresh', 'token_verify', 'system:deployment_status',
-    'system:deployment_settings', 'system:update_health_api',
+    'system:deployment_settings', 'system:deployment_renewal_plans',
+    'system:deployment_create_order', 'system:update_health_api',
 }
 EXEMPT_PATHS = {'/user/login/', '/user/login-submit/', '/user/logout/'}
 AUDIT_INSERT = re.compile(r'^INSERT INTO\s+["`\[]?(?:system_log|system_operation_log|crm_data_export_audit)["`\]]?\s*\(', re.I)
