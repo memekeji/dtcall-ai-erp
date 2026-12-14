@@ -274,7 +274,10 @@ class DeploymentTests(TestCase):
         self.assertEqual(self.client.post(path, {'action': 'accept', 'consent_version': deployment.CONSENT_VERSION}).status_code, 302)
         send.return_value = {}
         deployment.sync_once()
-        self.assertIs(send.call_args.args[1]['includeNetwork'], True)
+        self.assertEqual(set(send.call_args.args[1]), {
+            'uuid', 'version', 'environment', 'departmentCount', 'userRange',
+            'customerRange', 'orderRange', 'logo',
+        })
 
     def test_invalid_signature_and_old_replay_cannot_extend_access(self):
         signed = self.signed()
@@ -346,7 +349,10 @@ class DeploymentTests(TestCase):
         admin = Admin.objects.create_superuser(username='deployment-admin', password='not-a-real-password')
         self.client.force_login(admin)
         self.assertTrue(self.client.get(reverse('system:deployment_status')).json()['needsChoice'])
-        self.assertContains(self.client.get(reverse('system:deployment_settings')), '启用可选使用统计')
+        response = self.client.get(reverse('system:deployment_settings'))
+        self.assertContains(response, '启用可选使用统计')
+        self.assertContains(response, '即使拒绝或撤回使用统计')
+        self.assertContains(response, '公网 IPv4 / IPv6 地址')
         csrf_client = Client(enforce_csrf_checks=True)
         csrf_client.force_login(admin)
         self.assertEqual(csrf_client.post(reverse('system:deployment_settings'), {'action': 'accept'}).status_code, 403)

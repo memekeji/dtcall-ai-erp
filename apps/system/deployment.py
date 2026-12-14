@@ -500,7 +500,7 @@ def statistics(uuid):
         'uuid': uuid, 'version': get_current_version(), 'environment': environment,
         'departmentCount': Department.objects.count(), 'userRange': _range(Admin.objects.count()),
         'customerRange': _range(Customer.objects.count()), 'orderRange': _range(CustomerOrder.objects.count()),
-        'logo': logo, 'includeNetwork': True,
+        'logo': logo,
     }
 
 
