@@ -497,6 +497,36 @@ dtcall/
 └── requirements.txt             # Python依赖列表
 ```
 
+## 生成完整测试数据
+
+在已安装项目依赖的 Python 环境中运行。必须使用独立测试数据库，禁止连接生产库。
+下面的 PowerShell 命令创建独立 SQLite 测试库，不使用项目已有的 `db.sqlite3`：
+
+```powershell
+$env:DATABASE_ENGINE = 'sqlite3'
+$env:DATABASE_NAME = 'runtime/demo.sqlite3'
+python manage.py migrate --noinput
+python manage.py generate_test_data --confirm-test-database --data-count 60 --as-of 2026-12-14 --report-file runtime/demo-report.json
+```
+
+- `--data-count` 默认60，至少60，不设人为上限；例如 `--data-count 1000`。生成总量是各表及明细的总和，大规模运行需要足够的磁盘、内存和执行时间。
+- `--user-count` 不传时跟随业务数量；显式指定时不能小于 `--data-count`。
+- 覆盖当前已安装的所有项目业务模型、配置及多对多关系表。除部署身份、数据库版本这两个单例及12个固定招聘阶段外，各模型样本至少达到目标数；新增项目模型未覆盖时直接报错。
+- 固定 `--as-of` 日期可稳定重复执行。相同编号的数据只复用、不改写，重复运行不累加；提高数量会补齐缺失样本。更换日期可能增加按日/月区分的记录。
+- 数据使用 `DTCALL-DEMO` 或 `dtcall_demo_` 标识，邮箱及接口地址使用保留的 `.invalid` 域名。测试员工密码不可用且没有超级管理员权限；需要界面验收时另用 `createsuperuser` 创建本地测试管理员。
+- 外部模型、回调、渠道凭据、定时任务和备份策略保持禁用或取消状态。营销任务被抑制，不执行外呼、短信、邮件、采集或AI网络调用。备份表提供明确标识的失败样例，不伪造有效备份、签名授权或验签成功。
+- 合同附件、网盘文本、报价说明及候选人PDF是实际本地文件，位于 `media/test-data/DTCALL-DEMO/`。向量数据为明确的合成检验样例，不代表真实语义嵌入。
+- JSON报告逐项列出模型、表名、场景数量、新增数量、关联表数量和单例例外。`--clear` 始终禁用；失败会回滚本次数据库写入，并删除本次新建的测试附件，不删除已有文件。
+- 恢复到运行前状态应停止测试进程后恢复独立测试库的备份；不需要清空或替换业务库。无保留价值的全新测试库可直接弃用。
+
+回归验证：
+
+```powershell
+python manage.py test apps.common.tests_generate_test_data apps.common.tests -v 2
+```
+
+当前只在 SQLite 上完成完整运行验证；其他数据库仍需按各自迁移及约束进行验收。PostgreSQL/MySQL测试库名称需包含 `test` 或 `demo`，同样必须显式确认。
+
 ## 功能特点
 
 DT企业智能管理系统在设计上遵循高内聚低耦合的原则，具备以下显著特点：

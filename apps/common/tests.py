@@ -1,7 +1,10 @@
+import argparse
 from unittest.mock import patch
 
+from django.core.management.base import CommandError
 from django.test import RequestFactory, SimpleTestCase
 
+from apps.common.management.commands.generate_test_data import Command as GenerateTestDataCommand
 from apps.common.services import CommonService
 from apps.common.views_utils import get_pagination_params
 
@@ -29,4 +32,19 @@ class PaginationParameterTests(SimpleTestCase):
 
         request = self.factory.get('/records/', {'limit': 'invalid'})
         self.assertEqual(CommonService.get_page_size(request), 100)
+
+
+class GenerateTestDataArgumentTests(SimpleTestCase):
+    def test_data_count_has_no_upper_limit(self):
+        parser = argparse.ArgumentParser()
+        GenerateTestDataCommand().add_arguments(parser)
+
+        options = parser.parse_args(['--data-count', '501', '--user-count', '501'])
+
+        self.assertEqual(options.data_count, 501)
+        self.assertEqual(options.user_count, 501)
+
+    def test_clear_is_rejected_before_database_access(self):
+        with self.assertRaisesMessage(CommandError, '--clear 已禁用'):
+            GenerateTestDataCommand().handle(data_count=60, user_count=60, clear=True)
 
