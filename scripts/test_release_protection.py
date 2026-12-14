@@ -54,6 +54,12 @@ class ReleaseProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity types'):
             self.verify()
 
+    def test_runtime_log_files_do_not_invalidate_release(self):
+        log = self.root / 'logs/django.log'
+        log.parent.mkdir()
+        log.write_text('startup self-check output')
+        self.assertEqual(self.verify()['build'], 'fixture')
+
     def test_unsigned_bytecode_or_mutable_payload_is_rejected_in_candidate(self):
         for relative in ('apps/__pycache__/unknown.cpython-311.pyc', 'media/unsigned.py'):
             with self.subTest(path=relative):
