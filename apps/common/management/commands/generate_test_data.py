@@ -95,16 +95,21 @@ class Command(BaseCommand):
         )
         try:
             with transaction.atomic():
-                for step in steps:
-                    self.stdout.write(f'生成场景: {step.__name__}')
-                    step()
-                report = self.coverage_report()
-                if report['uncovered']:
-                    raise CommandError('存在未覆盖模型: ' + ', '.join(report['uncovered']))
-                insufficient = [name for name in self.ids if name not in LIMITED_MODELS
-                                and len(self.ids[name]) < self.count]
-                if insufficient:
-                    raise CommandError('模型样本数量不足: ' + ', '.join(sorted(insufficient)))
+                from apps.message.signals import suspend_managed_conversation_sync
+
+                with suspend_managed_conversation_sync():
+                    for step in steps:
+                        self.stdout.write(f'生成场景: {step.__name__}')
+                        step()
+                    report = self.coverage_report()
+                    if report['uncovered']:
+                        raise CommandError('存在未覆盖模型: ' + ', '.join(report['uncovered']))
+                    insufficient = [name for name in self.ids if name not in LIMITED_MODELS
+                                    and len(self.ids[name]) < self.count]
+                    if insufficient:
+                        raise CommandError('模型样本数量不足: ' + ', '.join(sorted(insufficient)))
+                from apps.message.services import ConversationService
+                ConversationService.sync_system_conversations()
         except BaseException as exc:
             for name in self.files_created:
                 self.storage.delete(name)

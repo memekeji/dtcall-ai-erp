@@ -13,6 +13,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 
 from apps.common.management.commands.generate_test_data import BUSINESS_APPS, LIMITED_MODELS, Command, PREFIX
+from apps.message.services import ConversationService
 
 
 class GenerateTestDataTests(TestCase):
@@ -28,10 +29,13 @@ class GenerateTestDataTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.command = Command(stdout=StringIO())
-        with patch('requests.sessions.Session.request', side_effect=AssertionError('external HTTP request')), \
+        with patch('apps.message.services.ConversationService.sync_system_conversations',
+                   wraps=ConversationService.sync_system_conversations) as sync_groups, \
+                patch('requests.sessions.Session.request', side_effect=AssertionError('external HTTP request')), \
                 patch('httpx.Client.send', side_effect=AssertionError('external HTTP request')), \
                 patch('httpx.AsyncClient.send', side_effect=AssertionError('external HTTP request')):
             call_command(cls.command, confirm_test_database=True, as_of=date(2026, 12, 14))
+        sync_groups.assert_called_once_with()
         cls.report = cls.command.coverage_report()
 
     def test_every_registered_model_and_automatic_relation_has_samples(self):
