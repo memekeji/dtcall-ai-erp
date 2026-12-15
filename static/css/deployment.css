@@ -18,14 +18,28 @@
 .deployment-renewal[hidden] { display: none; }
 .deployment-renewal h3 { margin: 0; color: #24353b; font-size: 1rem; font-weight: 650; }
 .deployment-renewal p { margin: 0; }
-.deployment-renewal label { color: #435a60; font-size: .875rem; }
-.deployment-renewal select { width: 100%; min-height: 2.625rem; padding: .45rem .65rem; border: 1px solid #c9d5da; border-radius: 6px; background: #fff; color: #24353b; font: inherit; }
+.deployment-plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.deployment-visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.deployment-plan-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .25rem .65rem; min-width: 0; padding: .85rem; border: 1px solid #c9d5da; border-radius: 6px; background: #fff; color: #24353b; cursor: pointer; }
+.deployment-plan-card:hover { border-color: #6b9993; background: #f7fbfa; }
+.deployment-plan-card:has(input:checked) { border-color: #08776b; background: #eff8f5; box-shadow: 0 0 0 1px #08776b; }
+.deployment-plan-card:focus-within { outline: 2px solid #155d75; outline-offset: 3px; }
+.deployment-plan-card input { grid-row: span 3; inline-size: 1rem; block-size: 1rem; margin: .15rem 0 0; accent-color: #08776b; }
+.deployment-plan-name { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+.deployment-plan-price { color: #075f55; font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.deployment-plan-term { color: #435a60; font-size: .875rem; }
+.deployment-plan-description { grid-column: 2; margin: .25rem 0 0 !important; color: #435a60; font-size: .875rem; overflow-wrap: anywhere; }
+.deployment-plans-loading { grid-column: 1 / -1; color: #435a60; }
 .deployment-renewal-error { color: #9b332b; }
 .deployment-renewal-progress { color: #155d75; }
 .deployment-renewal button:disabled { cursor: not-allowed; opacity: .6; }
 .deployment-renewal-open { margin: .4rem 0 .75rem; }
+.deployment-verify-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .4rem .75rem; }
+.deployment-verify-row [role="status"] { color: #435a60; font-size: .875rem; }
+.deployment-verify-row button:disabled { cursor: progress; opacity: .65; }
 .deployment-renewal-dialog { inline-size: min(42rem, calc(100% - 2rem)); }
 .deployment-renewal-dialog > form:last-child { margin-block-start: .5rem; }
+@media (max-width: 34rem) { .deployment-plan-grid { grid-template-columns: 1fr; } }
 .deployment-choice { display: flex; align-items: center; gap: .45rem; }
 .deployment-choice input { inline-size: 1rem; block-size: 1rem; accent-color: #08776b; }
 .deployment-notice:not([hidden]) {

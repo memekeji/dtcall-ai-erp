@@ -8,6 +8,10 @@
     <p id="deployment-message-text"></p>
     {% if request.user.is_superuser %}
     <button id="deployment-renewal-open" type="button" class="layui-btn deployment-renewal-open" hidden>续费后继续使用</button>
+    <div class="deployment-verify-row">
+        <button id="deployment-license-refresh" type="button" class="layui-btn layui-btn-primary" hidden>我已在官网调整授权，重新验证</button>
+        <span id="deployment-license-refresh-result" role="status" hidden></span>
+    </div>
     {% endif %}
     <form method="dialog"><button type="submit" class="layui-btn layui-btn-primary">继续只读使用</button></form>
 </dialog>

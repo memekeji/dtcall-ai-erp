@@ -257,7 +257,8 @@ def license_status(state=None, now=None):
             binding = direct_binding(state)
             if claims['domain'] != binding['domain'] or claims['machineCode'] != binding['machineCode']:
                 return 'invalid_license'
-            if release_guard.PUBLIC_KEY and claims['purpose'] != 'commercial':
+            if release_guard.PUBLIC_KEY and (
+                    claims['purpose'] != 'commercial' or 'business.write' not in claims['features']):
                 return 'commercial_required'
         if claims['status'] != 'active':
             return claims['status']
@@ -504,9 +505,9 @@ def statistics(uuid):
     }
 
 
-def sync_license_if_due(state, *, renewal=False):
+def sync_license_if_due(state, *, renewal=False, force=False):
     now = now_ms()
-    if now >= (state.data.get('renewal_check_at', 0) if renewal else state.license_due):
+    if force or now >= (state.data.get('renewal_check_at', 0) if renewal else state.license_due):
         state.data['renewal_check_at'] = now + 15_000
         state.data['license_due'] = now + RETRY_DELAY
         if _save(state):

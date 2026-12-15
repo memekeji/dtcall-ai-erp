@@ -32,7 +32,7 @@ def status_view(request):
                 return HttpResponseForbidden('仅部署管理员可以验证续费结果。')
             state = deployment.get_state()
             if state.uuid and deployment.license_status(state) in RENEWABLE:
-                deployment.sync_license_if_due(state, renewal=True)
+                deployment.sync_license_if_due(state, renewal=True, force=True)
         elif not deployment.accept_relay(payload):
             return JsonResponse({'msg': '未能核验官网授权响应'}, status=400)
     state = deployment.get_state()
@@ -59,9 +59,23 @@ def renewal_plans_view(request):
         return JsonResponse({'plans': []}, status=409)
     try:
         data = deployment.request_official('payments/plans', {}, method='GET')
+    except httpx.HTTPStatusError as exc:
+        message = ''
+        try:
+            payload = exc.response.json()
+            if isinstance(payload, dict) and isinstance(payload.get('message'), str):
+                message = payload['message'].strip()[:180]
+        except (ValueError, UnicodeError):
+            pass
+        return JsonResponse({'msg': message or '官网续费套餐暂不可用，请稍后重试。'}, status=503)
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return JsonResponse({'msg': '官网续费套餐暂不可用，请稍后重试。'}, status=503)
-    if not isinstance(data, list):
+    can_purchase, availability_message = True, ''
+    if isinstance(data, dict):
+        can_purchase = data.get('checkoutEnabled') is True
+        availability_message = data.get('availabilityMessage', '')
+        data = data.get('plans')
+    if not isinstance(data, list) or not isinstance(availability_message, str):
         return JsonResponse({'msg': '官网返回的套餐数据无效。'}, status=502)
     plans = []
     for item in data:
@@ -75,7 +89,8 @@ def renewal_plans_view(request):
             continue
         plans.append({'id': plan_id, 'name': name, 'description': str(item.get('description', ''))[:240],
                       'durationDays': days, 'priceCents': cents})
-    return JsonResponse({'plans': plans})
+    return JsonResponse({'plans': plans, 'canPurchase': can_purchase,
+                         'availabilityMessage': availability_message[:180]})
 
 
 @login_required

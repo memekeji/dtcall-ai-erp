@@ -7,17 +7,19 @@
     const message = document.getElementById('deployment-message');
     const renewalDialog = document.getElementById('deployment-renewal-dialog');
     const renewalOpen = document.getElementById('deployment-renewal-open');
+    const licenseRefresh = document.getElementById('deployment-license-refresh');
+    const licenseRefreshResult = document.getElementById('deployment-license-refresh-result');
     const notice = document.getElementById('deployment-status');
     const statusLabel = document.querySelector('[data-deployment-label]');
     const renewal = document.getElementById('deployment-renewal');
-    const renewalPlan = document.getElementById('deployment-renewal-plan');
+    const renewalPlans = document.getElementById('deployment-renewal-plans');
     const renewalButton = document.getElementById('deployment-renewal-submit');
     const renewalError = document.getElementById('deployment-renewal-error');
     const renewalProgress = document.getElementById('deployment-renewal-progress');
     const renewalRetry = document.getElementById('deployment-renewal-retry');
     const readOnlyMessages = {
-        expired: '部署授权已到期。你可以办理续费，也可以继续只读使用。',
-        commercial_required: '当前部署尚未获得商业授权。你可以办理续费，也可以继续只读使用。',
+        expired: '部署授权已到期。请管理员在官网调整有效期限后重新验证，或办理在线续费。',
+        commercial_required: '当前部署尚未获得商业写入授权。请管理员在官网确认商业授权与业务写入权限后重新验证，或办理在线续费。',
         revoked: '官网授权已失效。请由管理员联系官网。',
         offline_expired: '超过 10 天未能验证官网授权。恢复联网后将自动重试。',
         clock_rollback: '系统时间异常。校准服务器时间后，请重新验证授权。',
@@ -26,6 +28,7 @@
     let active = false;
     let lastNotice = '';
     let renewalPlansLoaded = false;
+    let renewalCanPurchase = false;
     let renewalPendingUntil = 0;
     let checkoutWindow = null;
     function setRenewalError(text) {
@@ -34,42 +37,72 @@
         renewalError.hidden = !text;
     }
     async function loadRenewalPlans() {
-        if (!renewal || !renewalPlan || renewalPlansLoaded) return;
+        if (!renewal || !renewalPlans || renewalPlansLoaded) return;
         renewalPlansLoaded = true;
         renewalRetry.hidden = true;
         renewalButton.disabled = true;
-        renewalPlan.disabled = true;
+        setRenewalError('');
         try {
             const response = await fetch(renewal.dataset.plansUrl, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
             const result = await response.json();
-            if (!response.ok || !Array.isArray(result.plans) || !result.plans.length) throw new Error(result.msg || '当前没有可购买的续费套餐。');
-            const placeholder = new Option('请选择套餐', '', true, true);
-            placeholder.disabled = true;
-            renewalPlan.replaceChildren(placeholder, ...result.plans.map(plan => {
-                const option = document.createElement('option');
-                option.value = plan.id;
-                option.dataset.priceCents = plan.priceCents;
-                option.dataset.durationDays = plan.durationDays;
-                option.textContent = `${plan.name} · ${plan.durationDays} 天 · ¥${(plan.priceCents / 100).toFixed(2)}`;
-                return option;
-            }));
-            renewalPlan.disabled = false;
-            setRenewalError('');
+            if (!response.ok || !Array.isArray(result.plans)) throw new Error(result.msg || '暂时无法读取续费套餐。');
+            renewalCanPurchase = result.canPurchase !== false;
+            renewalPlans.replaceChildren();
+            if (!result.plans.length) {
+                renewalPlansLoaded = false;
+                renewalRetry.hidden = false;
+                setRenewalError(result.availabilityMessage || '官网尚未配置已启用的续费套餐。');
+                return;
+            }
+            if (!renewalCanPurchase) {
+                renewalPlansLoaded = false;
+                renewalRetry.hidden = false;
+                setRenewalError(result.availabilityMessage || '官网支付配置暂不可用，请稍后重试。');
+            }
+            for (const plan of result.plans) {
+                const card = document.createElement('label');
+                card.className = 'deployment-plan-card';
+                const radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = 'deployment-renewal-plan';
+                radio.value = plan.id;
+                radio.dataset.priceCents = String(plan.priceCents);
+                radio.dataset.durationDays = String(plan.durationDays);
+                radio.setAttribute('aria-label', `${plan.name}，${plan.durationDays} 天，${(plan.priceCents / 100).toFixed(2)} 元`);
+                radio.addEventListener('change', () => { renewalButton.disabled = !renewalCanPurchase; });
+                const name = document.createElement('strong');
+                name.className = 'deployment-plan-name';
+                name.textContent = plan.name;
+                const price = document.createElement('span');
+                price.className = 'deployment-plan-price';
+                price.textContent = `¥${(plan.priceCents / 100).toFixed(2)}`;
+                const term = document.createElement('span');
+                term.className = 'deployment-plan-term';
+                term.textContent = `${plan.durationDays} 天授权`;
+                card.append(radio, name, price, term);
+                if (plan.description) {
+                    const description = document.createElement('span');
+                    description.className = 'deployment-plan-description';
+                    description.textContent = plan.description;
+                    card.append(description);
+                }
+                renewalPlans.append(card);
+            }
         } catch (error) {
             renewalPlansLoaded = false;
-            renewalPlan.replaceChildren(new Option('暂无可用套餐', ''));
+            renewalPlans.replaceChildren();
             renewalRetry.hidden = false;
             setRenewalError(error instanceof Error ? error.message : '暂时无法获取续费套餐。');
         }
     }
     renewalRetry?.addEventListener('click', loadRenewalPlans);
-    renewalPlan?.addEventListener('change', () => { renewalButton.disabled = !renewalPlan.value; });
     function showStatus(state) {
         const text = readOnlyMessages[state.status];
         if (notice) notice.hidden = !text;
         if (statusLabel) statusLabel.textContent = text || (state.status === 'active' ? '授权有效' : '首次验证等待中');
         const canRenew = Boolean(state.canRenew && text);
         if (renewalOpen) renewalOpen.hidden = !canRenew;
+        if (licenseRefresh) licenseRefresh.hidden = !canRenew;
         if (!canRenew && renewalDialog?.open) renewalDialog.close();
         if (renewal) {
             renewal.hidden = !canRenew;
@@ -97,11 +130,32 @@
         renewalDialog.showModal();
         void loadRenewalPlans();
     });
+    licenseRefresh?.addEventListener('click', async () => {
+        if (licenseRefresh.disabled) return;
+        licenseRefresh.disabled = true;
+        if (licenseRefreshResult) {
+            licenseRefreshResult.hidden = false;
+            licenseRefreshResult.textContent = '正在向官网重新验证授权…';
+        }
+        const deadline = Date.now() + 15_000;
+        while (active && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+        const state = await check(true);
+        if (state?.status === 'active') {
+            window.location.reload();
+            return;
+        }
+        if (licenseRefreshResult) {
+            licenseRefreshResult.textContent = state?.status === 'commercial_required'
+                ? '验证完成：官网记录仍未启用商业授权或业务写入权限。请先在官网保存授权，再重新验证。'
+                : state ? `验证完成：${readOnlyMessages[state.status] || '授权仍不可用。'}` : '暂时无法连接官网或验证失败，请检查网络后重试。';
+        }
+        licenseRefresh.disabled = false;
+    });
     if (renewalButton) {
         renewalButton.addEventListener('click', async () => {
-            if (!renewalPlan?.value) return;
+            const plan = renewalPlans?.querySelector('input[name="deployment-renewal-plan"]:checked');
+            if (!renewalCanPurchase || !(plan instanceof HTMLInputElement) || !plan.value) return;
             if (checkoutWindow && !checkoutWindow.closed) { checkoutWindow.focus(); return; }
-            const selected = renewalPlan.selectedOptions[0];
             checkoutWindow = window.open('about:blank', '_blank');
             if (!checkoutWindow) {
                 setRenewalError('浏览器拦截了支付页面，请允许新窗口后重试。');
@@ -115,7 +169,7 @@
                 const response = await fetch(renewal.dataset.orderUrl, {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest' },
                     credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000),
-                    body: JSON.stringify({ planId: selected.value, priceCents: Number(selected.dataset.priceCents), durationDays: Number(selected.dataset.durationDays) }),
+                    body: JSON.stringify({ planId: plan.value, priceCents: Number(plan.dataset.priceCents), durationDays: Number(plan.dataset.durationDays) }),
                 });
                 const result = await response.json();
                 if (response.status === 409) renewalPlansLoaded = false;
@@ -131,24 +185,24 @@
                 setRenewalError(error instanceof Error ? error.message : '创建订单失败，请重试。');
                 if (renewalProgress) renewalProgress.hidden = true;
             } finally {
-                renewalButton.disabled = !renewalPlansLoaded || !renewalPlan.value;
+                renewalButton.disabled = !renewalPlans?.querySelector('input[name="deployment-renewal-plan"]:checked');
                 if (!renewalPlansLoaded) void loadRenewalPlans();
             }
         });
     }
-    async function check() {
-        if (active) return;
+    async function check(forceRenewal = false) {
+        if (active) return null;
         active = true;
         try {
-            const request = Date.now() < renewalPendingUntil ? {
+            const request = forceRenewal || Date.now() < renewalPendingUntil ? {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
                 body: JSON.stringify({ refreshRenewal: true }),
             } : {};
-            const response = await fetch(statusURL, { ...request, cache: 'no-store', signal: AbortSignal.timeout(5000) });
-            if (!response.ok) return;
-            const state = await response.json();
+            const response = await fetch(statusURL, { ...request, cache: 'no-store', signal: AbortSignal.timeout(forceRenewal ? 15000 : 5000) });
+            if (!response.ok) return null;
+            let state = await response.json();
             showStatus(state);
-            if (!state.relay) return;
+            if (!state.relay) return state;
             const sendProof = (url, body) => fetch(url, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 cache: 'no-store', redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
@@ -158,15 +212,20 @@
             if (state.relay.legacyUrl && official.status === 409) {
                 official = await sendProof(state.relay.legacyUrl, { uuid: state.uuid });
             }
-            if (!official.ok) return;
+            if (!official.ok) return state;
             const { data } = await official.json();
             const verified = await fetch(statusURL, {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
                 signal: AbortSignal.timeout(5000), body: JSON.stringify(data),
             });
-            if (verified.ok) showStatus(await verified.json());
+            if (verified.ok) {
+                state = await verified.json();
+                showStatus(state);
+            }
+            return state;
         } catch {
             // The server continues using its verified offline cache.
+            return null;
         } finally {
             active = false;
         }

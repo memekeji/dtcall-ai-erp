@@ -19,7 +19,7 @@ from django.db import connection
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
-from apps.system import deployment
+from apps.system import deployment, release_guard
 from apps.system.middleware.deployment_license import DeploymentLicenseMiddleware
 from apps.system.models import DeploymentRecord
 
@@ -36,7 +36,8 @@ class DeploymentTests(TestCase):
         self.now = int(time.time() * 1000)
         self.key = Ed25519PrivateKey.generate()
         public = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-        config = override_settings(DTCALL_LICENSE_PUBLIC_KEY=base64.b64encode(public).decode(),
+        self.public = base64.b64encode(public).decode()
+        config = override_settings(DTCALL_LICENSE_PUBLIC_KEY=self.public,
                                    DTCALL_LICENSE_URL='https://custom.example/deployments', TELEMETRY_DISABLED=False)
         config.enable()
         self.addCleanup(config.disable)
@@ -109,6 +110,40 @@ class DeploymentTests(TestCase):
         self.assertEqual(send.call_args.args[0], 'payments/plans')
         self.assertEqual(send.call_args.kwargs['method'], 'GET')
 
+    @patch('apps.system.deployment_license_views.deployment.request_official')
+    def test_renewal_plans_propagate_official_configuration_reason(self, send):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
+        self.client.force_login(Admin.objects.create_superuser(username='renewal-config-admin', password='test-only-password'))
+        request = httpx.Request('GET', 'https://www.dtcall.cn/api/public/deployments/payments/plans')
+        response = httpx.Response(503, json={'code': 503, 'message': '官网在线续费未启用，请在支付宝收款设置中启用。'}, request=request)
+        send.side_effect = httpx.HTTPStatusError('Service Unavailable', request=request, response=response)
+
+        result = self.client.get(reverse('system:deployment_renewal_plans'))
+
+        self.assertEqual(result.status_code, 503)
+        self.assertIn('官网在线续费未启用', result.json()['msg'])
+
+    @patch('apps.system.deployment_license_views.deployment.request_official')
+    def test_renewal_plans_show_packages_but_prevent_checkout_when_unready(self, send):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
+        self.client.force_login(Admin.objects.create_superuser(username='renewal-disabled-admin', password='test-only-password'))
+        send.return_value = {
+            'plans': [{'id': 'annual', 'name': '年度续费', 'durationDays': 365, 'priceCents': 9900}],
+            'checkoutEnabled': False,
+            'availabilityMessage': '官网在线续费未启用。',
+        }
+
+        result = self.client.get(reverse('system:deployment_renewal_plans'))
+
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['plans'][0]['id'], 'annual')
+        self.assertFalse(result.json()['canPurchase'])
+        self.assertIn('未启用', result.json()['availabilityMessage'])
+
     @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
     def test_expired_deployment_becomes_writable_after_signed_renewal(self):
         from apps.system.middleware.deployment_license import writes_allowed
@@ -129,8 +164,56 @@ class DeploymentTests(TestCase):
         self.assertTrue(writes_allowed())
 
     @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
+    def test_manual_website_commercial_grant_can_be_reverified_immediately(self):
+        from apps.user.models import Admin
+        from apps.system.middleware import deployment_license
+
+        state = deployment.get_state()
+        secret = deployment._instance_secret(state)
+        binding = deployment.direct_binding(state)
+        public_key = deployment._deployment_public_key(deployment._deployment_key(secret))
+
+        def signed(purpose, features, revision):
+            now = deployment.now_ms()
+            claims = {
+                'uuid': UUID, 'status': 'active', 'expiresAt': now + 86_400_000, 'issuedAt': now,
+                'revision': revision, 'publicKey': public_key, 'purpose': purpose,
+                'domain': binding['domain'], 'machineCode': binding['machineCode'], 'features': features,
+            }
+            signature = self.key.sign(b'dtcall-license-v3\n' + json.dumps(claims, separators=(',', ':')).encode())
+            return {'claims': claims, 'signature': base64.urlsafe_b64encode(signature).decode().rstrip('=')}
+
+        internal = signed('internal', ['evaluation'], 1)
+        missing_write = signed('commercial', ['evaluation'], 2)
+        commercial = signed('commercial', ['business.write'], 3)
+        self.assertTrue(deployment.accept_license(internal, UUID, allow_register=True, require_binding=True))
+        self.assertTrue(deployment.accept_bound_license(missing_write))
+        with (patch.object(release_guard, 'PUBLIC_KEY', 'protected-runtime'),
+              patch.object(release_guard, 'LICENSE_KEY', self.public)):
+            self.assertEqual(deployment.license_status(), 'commercial_required')
+
+        def fetch_updated_grant(_state):
+            self.assertTrue(deployment.accept_bound_license(commercial))
+
+        self.client.force_login(Admin.objects.create_superuser(username='manual-renewal-admin', password='test-only-password'))
+        with (
+                patch.object(release_guard, 'PUBLIC_KEY', 'protected-runtime'),
+                patch.object(release_guard, 'LICENSE_KEY', self.public),
+                patch.object(release_guard, 'verify_runtime'),
+                patch.object(deployment_license, 'observe_clock', return_value=True),
+                patch.object(deployment_license, 'get_state', side_effect=deployment.get_state),
+                patch.object(deployment, '_sync_license', side_effect=fetch_updated_grant),
+        ):
+            self.assertEqual(deployment.license_status(), 'commercial_required')
+            response = self.client.post(reverse('system:deployment_status'), {'refreshRenewal': True}, content_type='application/json')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['status'], 'active')
+            self.assertFalse(response.json()['canRenew'])
+            self.assertTrue(deployment_license.writes_allowed())
+
+    @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
     @patch('apps.system.deployment._sync_license')
-    def test_renewal_refresh_is_admin_only_and_throttled(self, refresh):
+    def test_renewal_refresh_is_admin_only_and_forces_official_verification(self, refresh):
         from apps.user.models import Admin
 
         self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
@@ -142,7 +225,10 @@ class DeploymentTests(TestCase):
         self.client.force_login(Admin.objects.create_superuser(username='renewal-refresh-admin', password='test-only-password'))
         for _ in range(2):
             self.assertEqual(self.client.post(url, payload, content_type='application/json').status_code, 200)
-        refresh.assert_called_once()
+        self.assertEqual(refresh.call_count, 2)
+        state = refresh.call_args.args[0]
+        self.assertGreaterEqual(state.data['renewal_check_at'], deployment.now_ms())
+        self.assertLessEqual(state.data['renewal_check_at'], deployment.now_ms() + 15_000)
 
     @patch('apps.system.deployment_license_views.deployment.request_official')
     def test_renewal_order_creation_is_superuser_only_and_uses_instance_proof(self, send):

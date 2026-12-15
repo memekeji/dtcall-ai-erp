@@ -2,8 +2,10 @@
          data-plans-url="{% url 'system:deployment_renewal_plans' %}"
          data-order-url="{% url 'system:deployment_create_order' %}">
     <h3 id="deployment-renewal-title">在线续费</h3>
-    <label for="deployment-renewal-plan">选择套餐</label>
-    <select id="deployment-renewal-plan" disabled><option value="">正在读取续费套餐…</option></select>
+    <fieldset id="deployment-renewal-plans" class="deployment-plan-grid" aria-label="选择续费套餐">
+        <legend class="deployment-visually-hidden">选择续费套餐</legend>
+        <p class="deployment-plans-loading" role="status">正在读取续费套餐…</p>
+    </fieldset>
     <p id="deployment-renewal-error" class="deployment-renewal-error" role="alert" hidden></p>
     <p id="deployment-renewal-progress" class="deployment-renewal-progress" role="status" hidden></p>
     <div class="deployment-actions">
