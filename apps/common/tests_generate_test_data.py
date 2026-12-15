@@ -32,8 +32,7 @@ class GenerateTestDataTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.command = Command(stdout=StringIO())
-        with cls.captureOnCommitCallbacks(execute=True), \
-                patch('apps.message.services.ConversationService.sync_system_conversations',
+        with patch('apps.message.services.ConversationService.sync_system_conversations',
                    wraps=ConversationService.sync_system_conversations) as sync_groups, \
                 patch('apps.finance.services.FinanceLinkageService.ensure_customer_order_account',
                       wraps=FinanceLinkageService.ensure_customer_order_account) as ensure_finance, \
@@ -46,7 +45,8 @@ class GenerateTestDataTests(TestCase):
                 patch('requests.sessions.Session.request', side_effect=AssertionError('external HTTP request')), \
                 patch('httpx.Client.send', side_effect=AssertionError('external HTTP request')), \
                 patch('httpx.AsyncClient.send', side_effect=AssertionError('external HTTP request')):
-            call_command(cls.command, confirm_test_database=True, as_of=date(2026, 12, 14))
+            with cls.captureOnCommitCallbacks(execute=True):
+                call_command(cls.command, confirm_test_database=True, as_of=date(2026, 12, 14))
         sync_groups.assert_called_once_with()
         if ensure_finance.call_count != cls.command.count:
             raise AssertionError(

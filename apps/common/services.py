@@ -952,6 +952,8 @@ def register_signal_handlers():
             @receiver(post_save, sender=ContractModule)
             def sync_contract_module_to_customer(sender, instance, **kwargs):
                 """合同管理模块合同保存时同步到客户模块"""
+                if is_test_data_generation():
+                    return
                 # 尝试同步到客户合同模块
                 DataSyncService.sync_contract_module_to_customer_contract(
                     instance.id)
@@ -970,6 +972,8 @@ def register_signal_handlers():
             def sync_customer_business_on_order_save(
                     sender, instance, created, **kwargs):
                 """客户订单保存时刷新客户汇总，财务同步由 common.signals 统一处理。"""
+                if is_test_data_generation():
+                    return
                 DataSyncService.sync_customer_business(instance.customer_id)
             signal_handlers.append('sync_customer_business_on_order_save')
         except Exception as e:
@@ -982,6 +986,8 @@ def register_signal_handlers():
             def sync_customer_business_on_invoice_save(
                     sender, instance, **kwargs):
                 """发票保存时同步客户业务数据"""
+                if is_test_data_generation():
+                    return
                 DataSyncService.sync_customer_business(instance.customer_id)
             signal_handlers.append('sync_customer_business_on_invoice_save')
         except Exception as e:
@@ -994,6 +1000,8 @@ def register_signal_handlers():
             def sync_customer_business_on_payment_save(
                     sender, instance, **kwargs):
                 """付款记录保存时同步客户业务数据"""
+                if is_test_data_generation():
+                    return
                 # 如果付款关联了客户，直接同步
                 if hasattr(instance, 'customer_id') and instance.customer_id:
                     DataSyncService.sync_customer_business(
