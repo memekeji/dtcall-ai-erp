@@ -24,6 +24,13 @@ BUSINESS_APPS = {
     'message', 'disk', 'ai', 'spider', 'crm', 'hrbp', 'payroll', 'marketing',
     'supply_chain', 'system', 'work',
 }
+TEST_DATABASE_MARKERS = ('test', 'demo', 'yanshi')
+
+
+def is_test_database_name(name):
+    name = name.lower()
+    return any(marker in name for marker in TEST_DATABASE_MARKERS)
+
 
 # Singletons and fixed stage keys cannot be multiplied without invalidating semantics.
 LIMITED_MODELS = {
@@ -66,8 +73,9 @@ class Command(BaseCommand):
             }
             if database_path in protected:
                 raise CommandError('拒绝向项目已有业务库写入；请显式配置独立测试数据库。')
-        if connection.vendor != 'sqlite' and not any(word in database_name.lower() for word in ('test', 'demo')):
-            raise CommandError('非SQLite测试数据库名称必须包含 test 或 demo，且需显式确认。')
+        if connection.vendor != 'sqlite' and not is_test_database_name(database_name):
+            markers = '、'.join(TEST_DATABASE_MARKERS)
+            raise CommandError(f'非SQLite测试数据库名称必须包含 {markers}，且需显式确认。')
         self.day = options['as_of'] or (timezone.localdate() if settings.USE_TZ else date.today())
         self.at = datetime.combine(self.day, time(9))
         if settings.USE_TZ:

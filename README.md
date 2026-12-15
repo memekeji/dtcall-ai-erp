@@ -525,7 +525,7 @@ python manage.py generate_test_data --confirm-test-database --data-count 60 --as
 python manage.py test apps.common.tests_generate_test_data apps.common.tests -v 2
 ```
 
-当前只在 SQLite 上完成完整运行验证；其他数据库仍需按各自迁移及约束进行验收。PostgreSQL/MySQL测试库名称需包含 `test` 或 `demo`，同样必须显式确认。
+当前只在 SQLite 上完成完整运行验证；其他数据库仍需按各自迁移及约束进行验收。PostgreSQL/MySQL测试库名称需包含 `test`、`demo` 或 `yanshi`，同样必须显式确认。
 
 ## 功能特点
 

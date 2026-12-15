@@ -4,7 +4,10 @@ from unittest.mock import patch
 from django.core.management.base import CommandError
 from django.test import RequestFactory, SimpleTestCase
 
-from apps.common.management.commands.generate_test_data import Command as GenerateTestDataCommand
+from apps.common.management.commands.generate_test_data import (
+    Command as GenerateTestDataCommand,
+    is_test_database_name,
+)
 from apps.common.services import CommonService
 from apps.common.views_utils import get_pagination_params
 
@@ -47,4 +50,8 @@ class GenerateTestDataArgumentTests(SimpleTestCase):
     def test_clear_is_rejected_before_database_access(self):
         with self.assertRaisesMessage(CommandError, '--clear 已禁用'):
             GenerateTestDataCommand().handle(data_count=60, user_count=60, clear=True)
+
+    def test_yanshi_is_an_accepted_test_database_marker(self):
+        self.assertTrue(is_test_database_name('yanshidtcall'))
+        self.assertFalse(is_test_database_name('dtcall'))
 
