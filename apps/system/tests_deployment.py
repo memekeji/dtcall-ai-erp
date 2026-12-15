@@ -42,6 +42,19 @@ class DeploymentTests(TestCase):
         self.addCleanup(config.disable)
         self.state = deployment.get_state()
 
+    def test_expiration_prompt_places_renewal_in_a_separate_dialog(self):
+        from django.template.loader import render_to_string
+        from apps.user.models import Admin
+
+        request = RequestFactory().get('/')
+        request.user = Admin(pk=1, username='renewal-prompt-admin', is_superuser=True)
+        html = render_to_string('config/deployment_prompt.html', {'request': request}, request=request)
+        self.assertIn('id="deployment-renewal-open"', html)
+        self.assertIn('id="deployment-renewal-dialog"', html)
+        self.assertIn('续费后继续使用', html)
+        self.assertIn('关闭并继续只读使用', html)
+        self.assertNotIn('续期与验证', html)
+
     def signed(self, issued=None, expires=0, uuid=UUID, revision=1, public_key=None):
         issued = self.now if issued is None else issued
         claims = {'uuid': uuid, 'status': 'expired' if expires and expires <= issued else 'active',

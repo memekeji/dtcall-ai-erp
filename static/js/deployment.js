@@ -5,6 +5,8 @@
     const csrf = options.elements.csrfmiddlewaretoken.value;
     const consent = document.getElementById('deployment-consent');
     const message = document.getElementById('deployment-message');
+    const renewalDialog = document.getElementById('deployment-renewal-dialog');
+    const renewalOpen = document.getElementById('deployment-renewal-open');
     const notice = document.getElementById('deployment-status');
     const statusLabel = document.querySelector('[data-deployment-label]');
     const renewal = document.getElementById('deployment-renewal');
@@ -14,8 +16,8 @@
     const renewalProgress = document.getElementById('deployment-renewal-progress');
     const renewalRetry = document.getElementById('deployment-renewal-retry');
     const readOnlyMessages = {
-        expired: '部署授权已到期。请由部署管理员办理续费。',
-        commercial_required: '当前部署尚未获得商业授权。',
+        expired: '部署授权已到期。你可以办理续费，也可以继续只读使用。',
+        commercial_required: '当前部署尚未获得商业授权。你可以办理续费，也可以继续只读使用。',
         revoked: '官网授权已失效。请由管理员联系官网。',
         offline_expired: '超过 10 天未能验证官网授权。恢复联网后将自动重试。',
         clock_rollback: '系统时间异常。校准服务器时间后，请重新验证授权。',
@@ -66,11 +68,15 @@
         const text = readOnlyMessages[state.status];
         if (notice) notice.hidden = !text;
         if (statusLabel) statusLabel.textContent = text || (state.status === 'active' ? '授权有效' : '首次验证等待中');
+        const canRenew = Boolean(state.canRenew && text);
+        if (renewalOpen) renewalOpen.hidden = !canRenew;
+        if (!canRenew && renewalDialog?.open) renewalDialog.close();
         if (renewal) {
-            renewal.hidden = !state.canRenew || !text;
-            if (state.canRenew && text) void loadRenewalPlans();
+            renewal.hidden = !canRenew;
             if (state.status === 'active' && renewalPendingUntil) {
                 renewalPendingUntil = 0;
+                if (renewalDialog?.open) renewalDialog.close();
+                if (message?.open) message.close();
                 window.location.reload();
             }
         }
@@ -86,6 +92,11 @@
         }
         if (state.needsChoice && consent && !consent.open && !message?.open) consent.showModal();
     }
+    renewalOpen?.addEventListener('click', () => {
+        if (!renewalDialog || !renewal || renewal.hidden) return;
+        renewalDialog.showModal();
+        void loadRenewalPlans();
+    });
     if (renewalButton) {
         renewalButton.addEventListener('click', async () => {
             if (!renewalPlan?.value) return;

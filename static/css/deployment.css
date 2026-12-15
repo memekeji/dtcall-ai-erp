@@ -23,6 +23,9 @@
 .deployment-renewal-error { color: #9b332b; }
 .deployment-renewal-progress { color: #155d75; }
 .deployment-renewal button:disabled { cursor: not-allowed; opacity: .6; }
+.deployment-renewal-open { margin: .4rem 0 .75rem; }
+.deployment-renewal-dialog { inline-size: min(42rem, calc(100% - 2rem)); }
+.deployment-renewal-dialog > form:last-child { margin-block-start: .5rem; }
 .deployment-choice { display: flex; align-items: center; gap: .45rem; }
 .deployment-choice input { inline-size: 1rem; block-size: 1rem; accent-color: #08776b; }
 .deployment-notice:not([hidden]) {
