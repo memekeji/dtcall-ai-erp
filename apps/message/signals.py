@@ -1,25 +1,13 @@
 import logging
-from contextlib import contextmanager
-from contextvars import ContextVar
 
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
+from apps.common.test_data_context import is_test_data_generation
 
 from apps.department.models import Department
 from apps.user.models import Admin
 
 logger = logging.getLogger(__name__)
-_managed_conversation_sync_suspended = ContextVar(
-    'managed_conversation_sync_suspended', default=False)
-
-
-@contextmanager
-def suspend_managed_conversation_sync():
-    token = _managed_conversation_sync_suspended.set(True)
-    try:
-        yield
-    finally:
-        _managed_conversation_sync_suspended.reset(token)
 
 
 def sync_managed_conversation_groups():
@@ -35,6 +23,6 @@ def sync_managed_conversation_groups():
 @receiver(post_save, sender=Department, dispatch_uid='message.sync_groups_on_department_save')
 @receiver(post_delete, sender=Department, dispatch_uid='message.sync_groups_on_department_delete')
 def sync_groups_on_org_change(sender, **kwargs):
-    if _managed_conversation_sync_suspended.get():
+    if is_test_data_generation():
         return
     sync_managed_conversation_groups()

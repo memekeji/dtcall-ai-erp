@@ -32,10 +32,8 @@ from apps.message.services import (
     MessageService,
 )
 from apps.message.views import MessageViewSet
-from apps.message.signals import (
-    suspend_managed_conversation_sync,
-    sync_groups_on_org_change,
-)
+from apps.common.test_data_context import test_data_generation
+from apps.message.signals import sync_groups_on_org_change
 from apps.user.config.permission_nodes import PERMISSION_NODES
 from apps.user.models import Admin
 from apps.department.models import Department
@@ -45,7 +43,7 @@ from apps.project.models import Project, Task
 class ManagedConversationSignalTests(SimpleTestCase):
     def test_sync_can_be_suspended_and_resumes_after_context(self):
         with patch('apps.message.services.ConversationService.sync_system_conversations') as sync_groups:
-            with suspend_managed_conversation_sync():
+            with test_data_generation():
                 sync_groups_on_org_change(sender=Admin)
             sync_groups.assert_not_called()
 

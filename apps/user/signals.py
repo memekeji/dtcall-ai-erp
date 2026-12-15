@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.dispatch import receiver
+from apps.common.test_data_context import is_test_data_generation
 
 from apps.department.models import Department
 from apps.user.auth_backend import clear_user_permission_cache
@@ -32,6 +33,8 @@ def clear_employee_permission_cache(sender, instance, **kwargs):
 
 
 def invalidate_user(user_id, department_id, using):
+    if is_test_data_generation():
+        return
     clear_user_permission_cache(user_id, department_id)
     if transaction.get_connection(using).in_atomic_block:
         transaction.on_commit(lambda: clear_user_permission_cache(user_id, department_id), using=using)

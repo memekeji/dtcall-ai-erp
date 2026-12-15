@@ -7,6 +7,7 @@ import traceback
 from decimal import Decimal, InvalidOperation
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
+from apps.common.test_data_context import is_test_data_generation
 from django.utils import timezone
 
 # 导入所有需要的模型
@@ -158,6 +159,8 @@ def sync_contract_to_project(sender, instance, created, **kwargs):
     同步合同到项目
     当合同保存时，自动创建或更新关联的项目、订单、财务记录和开票记录
     """
+    if is_test_data_generation():
+        return
     try:
         logger.info(
             f"触发合同同步信号: ID={instance.id}, created={created}, status={instance.status}")
@@ -227,6 +230,8 @@ def sync_order_to_finance(sender, instance, created, **kwargs):
     当订单保存时，确保存在对应的财务记录
     实现订单与财务数据的自动同步
     """
+    if is_test_data_generation():
+        return
     try:
         FinanceLinkageService.ensure_customer_order_account(instance)
         logger.info(f"订单{instance.order_number}已同步{instance.get_order_type_display()}财务账款")
@@ -242,6 +247,8 @@ def sync_finance_to_order(sender, instance, created, **kwargs):
     当财务记录更新时，同步更新订单的财务状态
     确保财务数据的一致性
     """
+    if is_test_data_generation():
+        return
     try:
         # 更新订单的财务状态
         order = CustomerOrder.objects.filter(id=instance.order_id).first()
@@ -269,6 +276,8 @@ def sync_invoice_to_related(sender, instance, created, **kwargs):
     """
     当发票创建或更新时，同步更新关联的订单和财务状态
     """
+    if is_test_data_generation():
+        return
     try:
         # 如果发票关联了订单，更新订单的开票状态
         invoice_request = InvoiceRequest.objects.filter(invoice_id=instance.id).first()

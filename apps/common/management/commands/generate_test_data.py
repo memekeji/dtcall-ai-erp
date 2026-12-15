@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import logging
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -18,6 +19,7 @@ from django.utils import timezone
 
 
 PREFIX = 'DTCALL-DEMO'
+logger = logging.getLogger(__name__)
 BUSINESS_APPS = {
     'user', 'department', 'enterprise', 'customer', 'contract', 'project',
     'task', 'approval', 'production', 'inventory', 'finance', 'oa', 'personal',
@@ -95,9 +97,15 @@ class Command(BaseCommand):
         )
         try:
             with transaction.atomic():
-                from apps.message.signals import suspend_managed_conversation_sync
+                from apps.common.test_data_context import test_data_generation
+                from apps.user.auth_backend import clear_user_permission_caches
+                from apps.user.models.menu import (
+                    clear_menu_cache_data,
+                    clear_module_access_cache_data,
+                    suspend_menu_cache_invalidation,
+                )
 
-                with suspend_managed_conversation_sync():
+                with test_data_generation(), suspend_menu_cache_invalidation():
                     for step in steps:
                         self.stdout.write(f'生成场景: {step.__name__}')
                         step()
@@ -108,6 +116,16 @@ class Command(BaseCommand):
                                     and len(self.ids[name]) < self.count]
                     if insufficient:
                         raise CommandError('模型样本数量不足: ' + ', '.join(sorted(insufficient)))
+
+                def flush_test_data_caches():
+                    try:
+                        clear_menu_cache_data()
+                        clear_module_access_cache_data()
+                        clear_user_permission_caches((user.pk, user.did) for user in self.users)
+                    except Exception:
+                        logger.exception('测试数据已提交，但权限或菜单缓存失效失败')
+
+                transaction.on_commit(flush_test_data_caches)
                 from apps.message.services import ConversationService
                 ConversationService.sync_system_conversations()
         except BaseException as exc:
@@ -137,14 +155,17 @@ class Command(BaseCommand):
         if obj is None:
             obj = model(**values, **key)
             obj.save()
-            # Legacy models have nonblank empty defaults and auto timestamps.
-            # Validate all populated fields, relations, model.clean and constraints.
+            # Avoid duplicate uniqueness/check queries when the database enforces these constraints.
             exclude = [f.name for f in model._meta.fields
                        if not f.primary_key and not f.blank
                        and getattr(obj, f.attname) in ('', None, [], {})
                        and f.get_default() in ('', None, [], {})]
             try:
-                obj.full_clean(exclude=exclude)
+                obj.full_clean(
+                    exclude=exclude,
+                    validate_unique=False,
+                    validate_constraints=not connection.features.supports_table_check_constraints,
+                )
             except Exception as exc:
                 raise CommandError(f'{label} 测试记录校验失败: {exc}') from exc
             self.created[label] += 1

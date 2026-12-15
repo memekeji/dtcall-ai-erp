@@ -8,8 +8,11 @@ from apps.common.management.commands.generate_test_data import (
     Command as GenerateTestDataCommand,
     is_test_database_name,
 )
-from apps.common.services import CommonService
+from apps.common.services import CommonService, DataSyncService
+from apps.common.test_data_context import is_test_data_generation, test_data_generation
 from apps.common.views_utils import get_pagination_params
+from apps.user.auth_backend import clear_user_permission_caches
+from apps.user.signals import invalidate_user
 
 
 class PaginationParameterTests(SimpleTestCase):
@@ -38,6 +41,30 @@ class PaginationParameterTests(SimpleTestCase):
 
 
 class GenerateTestDataArgumentTests(SimpleTestCase):
+    def test_test_data_context_is_scoped_and_skips_customer_summary_queries(self):
+        self.assertFalse(is_test_data_generation())
+        with patch('apps.common.services.Customer') as customer_model:
+            with test_data_generation():
+                self.assertTrue(is_test_data_generation())
+                DataSyncService.sync_customer_business(1)
+            customer_model.objects.filter.assert_not_called()
+        self.assertFalse(is_test_data_generation())
+
+    def test_test_data_permission_cache_invalidation_is_deferred_and_batched(self):
+        with patch('apps.user.signals.clear_user_permission_cache') as clear_one:
+            with test_data_generation():
+                invalidate_user(7, 3, 'default')
+            clear_one.assert_not_called()
+            invalidate_user(7, 3, 'default')
+            clear_one.assert_called_once_with(7, 3)
+
+        with patch('apps.user.auth_backend.cache.get', return_value=2), \
+                patch('apps.user.auth_backend.cache.delete_many') as delete_many:
+            clear_user_permission_caches((user_id, user_id % 6) for user_id in range(1001))
+        self.assertEqual(delete_many.call_count, 2)
+        self.assertEqual(len(delete_many.call_args_list[0].args[0]), 8000)
+        self.assertEqual(len(delete_many.call_args_list[1].args[0]), 8)
+
     def test_data_count_has_no_upper_limit(self):
         parser = argparse.ArgumentParser()
         GenerateTestDataCommand().add_arguments(parser)

@@ -4,6 +4,7 @@ from django.dispatch import receiver
 from django.db.models.signals import post_save
 from django.db.models import Sum
 from django.db import transaction
+from apps.common.test_data_context import is_test_data_generation
 import logging
 import time
 from datetime import datetime, timedelta
@@ -133,6 +134,8 @@ class DataSyncService:
     @classmethod
     def sync_customer_business(cls, customer_id=None):
         """同步客户业务数据"""
+        if is_test_data_generation():
+            return
         try:
             # 检查Customer模型是否可用
             if 'Customer' not in globals():
@@ -914,7 +917,7 @@ def register_signal_handlers():
             @receiver(post_save, sender=Admin, weak=False, dispatch_uid='common.sync_user_profile')
             def sync_user_profile_on_save(sender, instance, created, **kwargs):
                 """资料变更时同步；登录计数、密码更新和原始导入不触发。"""
-                if kwargs.get('raw'):
+                if kwargs.get('raw') or is_test_data_generation():
                     return
                 fields = kwargs.get('update_fields')
                 if not created and fields is not None and not DataSyncService.PROFILE_FIELDS.intersection(fields):
@@ -931,6 +934,8 @@ def register_signal_handlers():
             def sync_customer_business_on_customer_contract_save(
                     sender, instance, created, **kwargs):
                 """客户合同保存时同步客户业务数据"""
+                if is_test_data_generation():
+                    return
                 DataSyncService.sync_customer_business(instance.customer.id)
                 # 如果是新创建的合同或状态变为已签署，同步到项目模块
                 if created or instance.status == 'signed':

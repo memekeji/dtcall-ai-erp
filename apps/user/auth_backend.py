@@ -3,12 +3,15 @@
 用于处理Admin模型的权限检查
 """
 
+import logging
+from itertools import islice
+
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Group
+from django.core.cache import cache
+
 from apps.user.config.permission_nodes import ADVANCED_FINANCE_MENUS, PERMISSION_NODES
 from apps.user.models import Admin
-from django.core.cache import cache
-import logging
 
 logger = logging.getLogger('django')
 
@@ -56,16 +59,26 @@ def effective_role_permissions(permissions):
 
 
 def clear_user_permission_cache(user_id, department_id=None):
-    cache.delete_many([
-        f'user_dept_groups_{user_id}_{department_id}',
-        f'user_all_groups_{user_id}',
-        f'user_group_perms_{user_id}',
-        f'user_perms_{user_id}',
-        f'user_all_perms_{user_id}',
-        f'menus_user_{user_id}',
-        f'menus_user_{user_id}_v{cache.get("menu_cache_version", 1)}',
-        f'dashboard_menu_{user_id}',
-    ])
+    clear_user_permission_caches(((user_id, department_id),))
+
+
+def clear_user_permission_caches(user_departments):
+    version = cache.get('menu_cache_version', 1)
+    users = iter(user_departments)
+    while batch := list(islice(users, 1000)):
+        keys = []
+        for user_id, department_id in batch:
+            keys.extend((
+                f'user_dept_groups_{user_id}_{department_id}',
+                f'user_all_groups_{user_id}',
+                f'user_group_perms_{user_id}',
+                f'user_perms_{user_id}',
+                f'user_all_perms_{user_id}',
+                f'menus_user_{user_id}',
+                f'menus_user_{user_id}_v{version}',
+                f'dashboard_menu_{user_id}',
+            ))
+        cache.delete_many(keys)
 
 
 class AdminAuthBackend(ModelBackend):

@@ -13,7 +13,10 @@ from django.db import connection
 from django.test import TestCase, override_settings
 
 from apps.common.management.commands.generate_test_data import BUSINESS_APPS, LIMITED_MODELS, Command, PREFIX
+from apps.finance.services import FinanceLinkageService
 from apps.message.services import ConversationService
+from apps.user.auth_backend import clear_user_permission_caches
+from apps.user.models.menu import clear_menu_cache_data, clear_module_access_cache_data
 
 
 class GenerateTestDataTests(TestCase):
@@ -29,13 +32,29 @@ class GenerateTestDataTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.command = Command(stdout=StringIO())
-        with patch('apps.message.services.ConversationService.sync_system_conversations',
+        with cls.captureOnCommitCallbacks(execute=True), \
+                patch('apps.message.services.ConversationService.sync_system_conversations',
                    wraps=ConversationService.sync_system_conversations) as sync_groups, \
+                patch('apps.finance.services.FinanceLinkageService.ensure_customer_order_account',
+                      wraps=FinanceLinkageService.ensure_customer_order_account) as ensure_finance, \
+                patch('apps.user.auth_backend.clear_user_permission_caches',
+                      wraps=clear_user_permission_caches) as clear_user_caches, \
+                patch('apps.user.models.menu.clear_menu_cache_data',
+                      wraps=clear_menu_cache_data) as clear_menu_cache, \
+                patch('apps.user.models.menu.clear_module_access_cache_data',
+                      wraps=clear_module_access_cache_data) as clear_module_cache, \
                 patch('requests.sessions.Session.request', side_effect=AssertionError('external HTTP request')), \
                 patch('httpx.Client.send', side_effect=AssertionError('external HTTP request')), \
                 patch('httpx.AsyncClient.send', side_effect=AssertionError('external HTTP request')):
             call_command(cls.command, confirm_test_database=True, as_of=date(2026, 12, 14))
         sync_groups.assert_called_once_with()
+        if ensure_finance.call_count != cls.command.count:
+            raise AssertionError(
+                f'Expected one finance linkage per generated customer order; got {ensure_finance.call_count}'
+            )
+        clear_user_caches.assert_called_once()
+        clear_menu_cache.assert_called_once_with()
+        clear_module_cache.assert_called_once_with()
         cls.report = cls.command.coverage_report()
 
     def test_every_registered_model_and_automatic_relation_has_samples(self):
