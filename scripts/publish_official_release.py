@@ -94,7 +94,6 @@ def _upload_package(base_url: str, path: Path, version: str, channel: str, platf
     request_path = urllib.parse.urlunsplit(('', '', parsed.path.rstrip('/') + '/api/publisher/releases/upload', '', ''))
     try:
         connection.putrequest('POST', request_path)
-        connection.putheader('Host', parsed.netloc)
         connection.putheader('Accept', 'application/json')
         connection.putheader('Authorization', f'Bearer {token}')
         connection.putheader('Content-Type', f'multipart/form-data; boundary={boundary}')

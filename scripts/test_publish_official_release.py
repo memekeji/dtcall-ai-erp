@@ -32,14 +32,17 @@ class OfficialReleasePublisherTests(unittest.TestCase):
 
     def setUp(self):
         self.calls = []
+        self.host_header_counts = []
         self.releases = [{'id': 7, 'version': '1.0.0', 'title': 'Existing release'}]
         self.upload_checksum = hashlib.sha256(b'zipdata').hexdigest()
         self.redirect_upload = False
         self.publish_status = 200
         calls = self.calls
+        host_header_counts = self.host_header_counts
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(handler):
+                host_header_counts.append(len(handler.headers.get_all('Host') or []))
                 body = handler.rfile.read(int(handler.headers.get('Content-Length', 0)))
                 calls.append((handler.command, handler.path, handler.headers.get('Authorization', ''), body))
                 if handler.headers.get('Authorization') != 'Bearer private-publish-code':
@@ -133,6 +136,7 @@ class OfficialReleasePublisherTests(unittest.TestCase):
 
         self.assertEqual(upload['checksum'], self.upload_checksum)
         body = self.calls[0][3]
+        self.assertEqual(self.host_header_counts, [1])
         self.assertIn(b'name="version"', body)
         self.assertIn(b'name="package"; filename="large-release.zip"', body)
         self.assertIn(b'x' * package_size, body)
