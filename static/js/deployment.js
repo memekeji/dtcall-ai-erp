@@ -36,6 +36,11 @@
         renewalError.textContent = text;
         renewalError.hidden = !text;
     }
+    function planFeatures(description, durationDays) {
+        const features = String(description || '').split(/[\r\n;；|｜]+/)
+            .flatMap(line => line.trim().split(/\s+/)).filter(Boolean);
+        return features.length ? features : [`${durationDays} 天授权`];
+    }
     async function loadRenewalPlans() {
         if (!renewal || !renewalPlans || renewalPlansLoaded) return;
         renewalPlansLoaded = true;
@@ -59,7 +64,9 @@
                 renewalRetry.hidden = false;
                 setRenewalError(result.availabilityMessage || '官网支付配置暂不可用，请稍后重试。');
             }
-            for (const plan of result.plans) {
+            const unitPrices = result.plans.map(plan => Number(plan.priceCents) / Number(plan.durationDays));
+            const bestUnitPrice = Math.min(...unitPrices.filter(Number.isFinite));
+            for (const [index, plan] of result.plans.entries()) {
                 const card = document.createElement('label');
                 card.className = 'deployment-plan-card';
                 const radio = document.createElement('input');
@@ -70,22 +77,44 @@
                 radio.dataset.durationDays = String(plan.durationDays);
                 radio.setAttribute('aria-label', `${plan.name}，${plan.durationDays} 天，${(plan.priceCents / 100).toFixed(2)} 元`);
                 radio.addEventListener('change', () => { renewalButton.disabled = !renewalCanPurchase; });
+                const head = document.createElement('div');
+                head.className = 'deployment-plan-card-head';
+                const choice = document.createElement('div');
+                choice.className = 'deployment-plan-choice';
                 const name = document.createElement('strong');
                 name.className = 'deployment-plan-name';
                 name.textContent = plan.name;
+                choice.append(name);
+                head.append(choice);
+                if (result.plans.length > 1 && unitPrices[index] === bestUnitPrice) {
+                    const badge = document.createElement('span');
+                    badge.className = 'deployment-plan-badge';
+                    badge.textContent = '单日成本最低';
+                    head.append(badge);
+                }
                 const price = document.createElement('span');
                 price.className = 'deployment-plan-price';
                 price.textContent = `¥${(plan.priceCents / 100).toFixed(2)}`;
                 const term = document.createElement('span');
                 term.className = 'deployment-plan-term';
                 term.textContent = `${plan.durationDays} 天授权`;
-                card.append(radio, name, price, term);
-                if (plan.description) {
-                    const description = document.createElement('span');
-                    description.className = 'deployment-plan-description';
-                    description.textContent = plan.description;
-                    card.append(description);
+                const features = document.createElement('ul');
+                features.className = 'deployment-plan-features';
+                for (const featureText of planFeatures(plan.description, plan.durationDays)) {
+                    const feature = document.createElement('li');
+                    feature.className = 'deployment-plan-feature';
+                    const icon = document.createElement('i');
+                    icon.className = 'layui-icon layui-icon-ok';
+                    icon.setAttribute('aria-hidden', 'true');
+                    const text = document.createElement('span');
+                    text.textContent = featureText;
+                    feature.append(icon, text);
+                    features.append(feature);
                 }
+                const selectHint = document.createElement('span');
+                selectHint.className = 'deployment-plan-select';
+                selectHint.textContent = '点击选择此方案';
+                card.append(radio, head, price, term, features, selectHint);
                 renewalPlans.append(card);
             }
         } catch (error) {

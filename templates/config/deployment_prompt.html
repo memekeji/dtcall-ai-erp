@@ -17,8 +17,13 @@
 </dialog>
 {% if request.user.is_superuser %}
 <dialog id="deployment-renewal-dialog" class="deployment-dialog deployment-renewal-dialog" aria-labelledby="deployment-renewal-page-title">
-    <h2 id="deployment-renewal-page-title">选择续费套餐</h2>
-    <p>支付成功并通过官网核验后，系统会自动恢复使用；关闭此窗口或支付未完成时，系统继续保持只读模式。</p>
+    <div class="deployment-dialog-heading">
+        <div>
+            <h2 id="deployment-renewal-page-title">续费后继续使用</h2>
+            <p>选择合适的授权周期，支付成功并通过官网核验后，系统会自动恢复完整使用。</p>
+        </div>
+        <span class="deployment-dialog-status">当前为只读模式</span>
+    </div>
     {% include 'config/deployment_renewal.html' %}
     <form method="dialog"><button type="submit" class="layui-btn layui-btn-primary">关闭并继续只读使用</button></form>
 </dialog>

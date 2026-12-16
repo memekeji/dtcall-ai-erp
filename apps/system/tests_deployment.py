@@ -74,6 +74,36 @@ class DeploymentTests(TestCase):
         self.assertEqual(deployment.license_status(self.state, self.now + deployment.TEN_DAYS - 1), 'active')
         self.assertEqual(deployment.license_status(self.state, self.now + deployment.TEN_DAYS), 'offline_expired')
 
+    def test_first_allowed_https_request_records_domain_before_admin_login(self):
+        request = RequestFactory().get('/', secure=True, HTTP_HOST='erp.example.test')
+        with override_settings(ALLOWED_HOSTS=['erp.example.test']):
+            state = deployment.observe_deployment_domain(deployment.get_state(), request)
+        self.assertEqual(state.data['deployment_domain'], 'erp.example.test')
+        self.assertEqual(state.data['license_due'], 0)
+
+    def test_domain_capture_uses_forwarded_host_and_rejects_untrusted_host(self):
+        with override_settings(ALLOWED_HOSTS=['erp.example.test']):
+            untrusted = RequestFactory().get('/', secure=True, HTTP_HOST='attacker.example')
+            state = deployment.observe_deployment_domain(deployment.get_state(), untrusted)
+        self.assertNotIn('deployment_domain', state.data)
+
+        with override_settings(ALLOWED_HOSTS=['.example.test'], USE_X_FORWARDED_HOST=True):
+            forwarded = RequestFactory().get('/', secure=True, HTTP_HOST='internal',
+                                              HTTP_X_FORWARDED_HOST='erp.example.test')
+            state = deployment.observe_deployment_domain(deployment.get_state(), forwarded)
+            self.assertEqual(state.data['deployment_domain'], 'erp.example.test')
+
+    def test_middleware_observes_domain_on_login_route(self):
+        from django.http import HttpResponse
+        from apps.system.middleware.deployment_license import DeploymentLicenseMiddleware
+
+        request = RequestFactory().get('/user/login/', secure=True, HTTP_HOST='erp.example.test')
+        with override_settings(DTCALL_DEPLOYMENT_WORKER=True, ALLOWED_HOSTS=['erp.example.test']), \
+             patch('apps.system.deployment.start_sync_worker'):
+            response = DeploymentLicenseMiddleware(lambda _request: HttpResponse('login'))(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(deployment.get_state().data['deployment_domain'], 'erp.example.test')
+
     def test_bundled_key_is_used_only_for_official_service(self):
         public = settings.DTCALL_LICENSE_PUBLIC_KEY
         with tempfile.TemporaryDirectory() as folder:

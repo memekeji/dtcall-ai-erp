@@ -69,6 +69,10 @@ class DeploymentLicenseMiddleware:
 
         if request.path_info.startswith(('/static/', '/media/')):
             return self.get_response(request)
+        if settings.DTCALL_DEPLOYMENT_WORKER:
+            state = get_state()
+            if not state.data.get('deployment_domain'):
+                deployment.observe_deployment_domain(state, request)
         try:
             route = resolve(request.path_info).view_name
         except Resolver404:

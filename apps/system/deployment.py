@@ -19,6 +19,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from django.conf import settings
+from django.core.exceptions import DisallowedHost
 from django.db import DatabaseError, close_old_connections
 from django.http.request import split_domain_port
 from PIL import Image
@@ -257,8 +258,11 @@ def license_status(state=None, now=None):
             binding = direct_binding(state)
             if claims['domain'] != binding['domain'] or claims['machineCode'] != binding['machineCode']:
                 return 'invalid_license'
+            # 生产写入与功能授权解耦：business.write 由 writes_allowed() 判定，
+            # 其余能力由 require_capability() 判定；此处只识别未授予任何商业能力的异常签发。
             if release_guard.PUBLIC_KEY and (
-                    claims['purpose'] != 'commercial' or 'business.write' not in claims['features']):
+                    claims['purpose'] != 'commercial'
+                    or not any(feature != 'evaluation' for feature in claims['features'])):
                 return 'commercial_required'
         if claims['status'] != 'active':
             return claims['status']
@@ -309,17 +313,16 @@ def direct_binding(state):
 
 
 def observe_deployment_domain(state, request):
-    if (not request.user.is_superuser or not request.is_secure()
-            or state.data.get('deployment_domain')):
-        return state
-    host, _ = split_domain_port(request.META.get('HTTP_HOST', '').lower())
-    allowed = {value.lower().rstrip('.') for value in settings.ALLOWED_HOSTS}
-    if not DOMAIN.fullmatch(host) or host not in allowed:
+    if not request.is_secure() or state.data.get('deployment_domain') or '*' in settings.ALLOWED_HOSTS:
         return state
     try:
-        if direct_binding(state)['domain']:
-            return state
-    except (InvalidToken, KeyError, ValueError):
+        host, _ = split_domain_port(request.get_host().lower())
+    except (DisallowedHost, ValueError):
+        return state
+    allowed = {value.lower().rstrip('.') for value in settings.ALLOWED_HOSTS}
+    if not DOMAIN.fullmatch(host) or not any(
+            host == value.lstrip('.') or (value.startswith('.') and host.endswith(value))
+            for value in allowed):
         return state
     state.data.update(deployment_domain=host, license_due=0)
     _save(state)
