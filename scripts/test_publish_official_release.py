@@ -120,6 +120,24 @@ class OfficialReleasePublisherTests(unittest.TestCase):
         self.assertEqual(release['status'], 'published')
         self.assertEqual(release['build'], '20261127.123')
 
+    def test_streams_large_package_multipart_without_buffering_the_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package = root / 'large-release.zip'
+            package.write_bytes(b'x' * (3 * 1024 * 1024))
+            package_size = package.stat().st_size
+            self.upload_checksum = hashlib.sha256(package.read_bytes()).hexdigest()
+            upload = publish_official_release._upload_package(
+                f'http://127.0.0.1:{self.server.server_port}', package,
+                '2.0.0', 'stable', 'linux-docker-x64', 'private-publish-code')
+
+        self.assertEqual(upload['checksum'], self.upload_checksum)
+        body = self.calls[0][3]
+        self.assertIn(b'name="version"', body)
+        self.assertIn(b'name="package"; filename="large-release.zip"', body)
+        self.assertIn(b'x' * package_size, body)
+        self.assertRegex(body[-80:].decode(), r'\r\n------DTCallRelease[0-9a-f]{32}--\r\n$')
+
     def test_invalid_publisher_code_stops_before_upload(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

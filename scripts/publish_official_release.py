@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import getpass
 import hashlib
+import http.client
 import json
 import mimetypes
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -82,22 +84,58 @@ def _upload_package(base_url: str, path: Path, version: str, channel: str, platf
             b'\r\n',
         ))
     content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
-    parts.extend((
-        f'--{boundary}\r\nContent-Disposition: form-data; name="package"; filename="{filename}"\r\nContent-Type: {content_type}\r\n\r\n'.encode(),
-        path.read_bytes(),
-        f'\r\n--{boundary}--\r\n'.encode(),
-    ))
-    result = _api_request(
-        base_url,
-        '/api/publisher/releases/upload',
-        'POST',
-        token,
-        b''.join(parts),
-        f'multipart/form-data; boundary={boundary}',
-    )
+    prefix = f'--{boundary}\r\nContent-Disposition: form-data; name="package"; filename="{filename}"\r\nContent-Type: {content_type}\r\n\r\n'.encode()
+    suffix = f'\r\n--{boundary}--\r\n'.encode()
+    body_length = sum(map(len, parts)) + len(prefix) + path.stat().st_size + len(suffix)
+    parsed = urllib.parse.urlparse(base_url)
+    connection_type = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
+    connection = connection_type(parsed.hostname, parsed.port, timeout=60,
+                                  **({'context': ssl.create_default_context()} if parsed.scheme == 'https' else {}))
+    request_path = urllib.parse.urlunsplit(('', '', parsed.path.rstrip('/') + '/api/publisher/releases/upload', '', ''))
+    try:
+        connection.putrequest('POST', request_path)
+        connection.putheader('Host', parsed.netloc)
+        connection.putheader('Accept', 'application/json')
+        connection.putheader('Authorization', f'Bearer {token}')
+        connection.putheader('Content-Type', f'multipart/form-data; boundary={boundary}')
+        connection.putheader('Content-Length', str(body_length))
+        connection.putheader('Connection', 'close')
+        connection.endheaders()
+        for part in parts:
+            connection.send(part)
+        connection.send(prefix)
+        with path.open('rb') as package_file:
+            while chunk := package_file.read(1024 * 1024):
+                connection.send(chunk)
+        connection.send(suffix)
+        response = connection.getresponse()
+        if response.status in (301, 302, 303, 307, 308):
+            raise RuntimeError('官网接口 /api/publisher/releases/upload 返回 HTTP ' + str(response.status))
+        try:
+            payload = json.loads(response.read())
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise RuntimeError('官网接口 /api/publisher/releases/upload 返回了无效 JSON') from error
+        if response.status < 200 or response.status >= 300:
+            raise RuntimeError('官网接口 /api/publisher/releases/upload 返回 HTTP ' + str(response.status))
+        if not isinstance(payload, dict) or payload.get('code') != 200:
+            message = payload.get('message', '请求失败') if isinstance(payload, dict) else '响应格式错误'
+            raise RuntimeError('官网接口 /api/publisher/releases/upload 失败：' + str(message))
+        result = payload.get('data')
+    except (OSError, http.client.HTTPException) as error:
+        raise RuntimeError('官网接口 /api/publisher/releases/upload 请求失败：' + str(error)) from None
+    finally:
+        connection.close()
     if not isinstance(result, dict):
         raise RuntimeError('官网更新包接口返回了无效数据')
     return result
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as package_file:
+        while chunk := package_file.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def publish_release(package: Path, notes_file: Path, version: str, build: str, api_base_url: str = DEFAULT_API_BASE_URL, summary: str = '', channel: str = 'stable', platform: str = 'linux-docker-x64', authorization_code: str = '') -> dict:
@@ -136,7 +174,7 @@ def publish_release(package: Path, notes_file: Path, version: str, build: str, a
         raise ValueError('更新日志内容不能为空')
 
     upload = _upload_package(base_url, package, version, channel, platform, authorization_code)
-    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+    digest = _file_sha256(package)
     if upload.get('checksum') != digest:
         raise RuntimeError('官网返回的更新包 SHA-256 与本地文件不一致')
 
