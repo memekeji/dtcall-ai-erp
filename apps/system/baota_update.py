@@ -208,6 +208,7 @@ class BaotaJobs:
     def _write(self, result):
         temporary = self.state.with_suffix('.tmp')
         temporary.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+        temporary.chmod(0o600)
         temporary.replace(self.state)
 
     def submit(self, version):

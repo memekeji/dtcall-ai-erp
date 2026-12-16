@@ -33,8 +33,10 @@ class Command(BaseCommand):
 
         directory = baota_agent_directory()
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if directory.is_symlink() or directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o077:
-            raise CommandError('宝塔执行器目录必须为当前用户所有且权限为 0700')
+        directory_stat = directory.lstat()
+        if (directory.is_symlink() or directory_stat.st_uid != os.geteuid()
+                or (directory_stat.st_mode & 0o700) != 0o700 or (directory_stat.st_mode & 0o022)):
+            raise CommandError('宝塔执行器目录必须归当前用户所有、属主可读写执行且组/其他用户不可写')
         socket_path = directory / 'agent.sock'
         if len(os.fsencode(socket_path)) >= 108:
             raise CommandError('本项目目录太长，无法创建宝塔执行器套接字')
@@ -58,6 +60,7 @@ class Command(BaseCommand):
                 self.wfile.write(json.dumps(result, ensure_ascii=False).encode('utf-8') + b'\n')
 
         with (directory / 'agent.lock').open('a') as lock:
+            os.fchmod(lock.fileno(), 0o600)
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:

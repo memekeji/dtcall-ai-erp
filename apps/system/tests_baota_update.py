@@ -116,7 +116,7 @@ class BaotaUpdateTests(SimpleTestCase):
             fcntl = SimpleNamespace(flock=Mock(), LOCK_EX=1, LOCK_NB=2)
             private_dir = MagicMock(wraps=root)
             private_dir.__truediv__.side_effect = lambda name: root / name
-            private_dir.stat.return_value = SimpleNamespace(st_uid=1001, st_mode=0o700)
+            private_dir.lstat.return_value = SimpleNamespace(st_uid=1001, st_mode=0o40700)
             jobs = []
 
             def make_jobs(*args, **kwargs):
@@ -139,6 +139,7 @@ class BaotaUpdateTests(SimpleTestCase):
             with patch.object(agent, 'sys', SimpleNamespace(platform='linux', executable=sys.executable, argv=argv)), \
                  patch.object(agent.os, 'geteuid', return_value=1001, create=True), \
                  patch.object(agent.os, 'pidfd_open', create=True), \
+                 patch.object(agent.os, 'fchmod', create=True), \
                  patch.object(agent, 'baota_agent_directory', return_value=private_dir), \
                  patch.dict(sys.modules, {'fcntl': fcntl}), \
                  patch.object(agent.socketserver, 'UnixStreamServer', create=True) as factory, \
@@ -153,6 +154,51 @@ class BaotaUpdateTests(SimpleTestCase):
                 agent.Command().handle(pid_file=root / 'master.pid', health_host='example.test',
                                        health_port=8000, check_target=False)
             execute.assert_called_once()
+
+    def test_baota_agent_accepts_755_directory_but_rejects_shared_write(self):
+        from apps.system.management.commands import run_baota_update_agent as agent
+
+        argv = ['manage.py', 'run_baota_update_agent', '--pid-file', '/test/master.pid']
+        fcntl = SimpleNamespace(flock=Mock(), LOCK_EX=1, LOCK_NB=2)
+        for mode, allowed in ((0o700, True), (0o750, True), (0o755, True), (0o770, False), (0o777, False), (0o500, False)):
+            with self.subTest(mode=oct(mode)):
+                directory = MagicMock()
+                directory.is_symlink.return_value = False
+                directory.lstat.return_value = SimpleNamespace(st_uid=1001, st_mode=0o40000 | mode)
+                checks = Mock()
+                patches = (
+                    patch.object(agent, 'sys', SimpleNamespace(platform='linux', executable=sys.executable, argv=argv)),
+                    patch.object(agent.os, 'geteuid', return_value=1001, create=True),
+                    patch.object(agent.os, 'pidfd_open', create=True),
+                    patch.object(agent, 'baota_agent_directory', return_value=directory),
+                    patch.dict(sys.modules, {'fcntl': fcntl}),
+                    patch.object(agent, 'check_baota_target', checks),
+                )
+                with ExitStack() as stack:
+                    for item in patches:
+                        stack.enter_context(item)
+                    if allowed:
+                        agent.Command().handle(pid_file=Path.cwd() / 'master.pid', health_host='example.test',
+                                               health_port=8000, check_target=True)
+                        checks.assert_called_once()
+                    else:
+                        with self.assertRaisesMessage(agent.CommandError, '组/其他用户不可写'):
+                            agent.Command().handle(pid_file=Path.cwd() / 'master.pid', health_host='example.test',
+                                                   health_port=8000, check_target=True)
+                        checks.assert_not_called()
+
+    def test_baota_job_state_is_private_even_with_a_permissive_umask(self):
+        from apps.system.baota_update import BaotaJobs
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'job.json'
+            if os.name == 'nt':
+                with patch.object(Path, 'chmod') as chmod:
+                    BaotaJobs(state, Mock())._write({'success': True})
+                chmod.assert_called_once_with(0o600)
+            else:
+                BaotaJobs(state, Mock())._write({'success': True})
+                self.assertEqual(state.stat().st_mode & 0o777, 0o600)
 
     @patch('apps.system.baota_update.backup_database', return_value={'success': False, 'error': 'offline'})
     @patch('apps.system.baota_update.verify_staged_package', return_value=('2.0', 'build-2'))
