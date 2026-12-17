@@ -27,15 +27,9 @@
 .deployment-renewal-trust .layui-icon { font-size: 1rem; }
 .deployment-plan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
 .deployment-visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.deployment-plan-card { position: relative; display: flex; flex-direction: column; min-width: 0; min-block-size: 20rem; padding: 1.15rem; border: 1px solid #d5e2e4; border-radius: 12px; background: #fff; color: #24353b; cursor: pointer; box-shadow: 0 8px 24px rgb(36 72 78 / 7%); transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.deployment-plan-card { position: relative; display: flex; flex-direction: column; min-width: 0; min-block-size: 20rem; padding: 1.15rem; border: 1px solid #d5e2e4; border-radius: 12px; background: #fff; color: #24353b; box-shadow: 0 8px 24px rgb(36 72 78 / 7%); transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .deployment-plan-card:hover { border-color: #70aaa2; box-shadow: 0 12px 28px rgb(36 72 78 / 12%); transform: translateY(-2px); }
-.deployment-plan-card:has(input:checked) { border-color: #08776b; box-shadow: 0 0 0 2px #08776b, 0 14px 30px rgb(8 119 107 / 14%); }
-.deployment-plan-card:focus-within { outline: 2px solid #155d75; outline-offset: 3px; }
-.deployment-plan-card input { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; opacity: 0; clip-path: inset(50%); }
 .deployment-plan-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; min-block-size: 2.2rem; }
-.deployment-plan-choice { display: flex; align-items: center; gap: .55rem; min-width: 0; }
-.deployment-plan-choice::before { content: ''; inline-size: 1rem; block-size: 1rem; flex: 0 0 auto; border: 1px solid #91a7ab; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 3px #fff; }
-.deployment-plan-card:has(input:checked) .deployment-plan-choice::before { border-color: #08776b; background: #08776b; }
 .deployment-plan-name { min-width: 0; overflow-wrap: anywhere; color: #1d343a; font-size: 1.05rem; font-weight: 700; }
 .deployment-plan-badge { flex: 0 0 auto; padding: .25rem .5rem; border-radius: 999px; background: #e9f6f2; color: #08776b; font-size: .72rem; font-weight: 700; white-space: nowrap; }
 .deployment-plan-price { margin-block-start: .8rem; color: #075f55; font-size: 2rem; font-weight: 750; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: 0; }
@@ -44,8 +38,7 @@
 .deployment-plan-feature { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); align-items: start; gap: .5rem; min-width: 0; color: #435a60; font-size: .86rem; line-height: 1.45; }
 .deployment-plan-feature .layui-icon { margin-block-start: .12rem; color: #08776b; font-size: .95rem; font-weight: 700; }
 .deployment-plan-description { margin: 0 !important; color: #435a60; font-size: .875rem; overflow-wrap: anywhere; }
-.deployment-plan-select { margin-block-start: auto; padding-block-start: .75rem; color: #08776b; font-size: .82rem; font-weight: 700; }
-.deployment-plan-card:not(:has(input:checked)) .deployment-plan-select { color: #52686d; }
+.deployment-plan-buy { width: 100%; margin-block-start: auto !important; }
 .deployment-plans-loading { grid-column: 1 / -1; color: #435a60; }
 .deployment-renewal-error { color: #9b332b; }
 .deployment-renewal-progress { color: #155d75; }

@@ -13,7 +13,6 @@
     const statusLabel = document.querySelector('[data-deployment-label]');
     const renewal = document.getElementById('deployment-renewal');
     const renewalPlans = document.getElementById('deployment-renewal-plans');
-    const renewalButton = document.getElementById('deployment-renewal-submit');
     const renewalError = document.getElementById('deployment-renewal-error');
     const renewalProgress = document.getElementById('deployment-renewal-progress');
     const renewalRetry = document.getElementById('deployment-renewal-retry');
@@ -31,6 +30,7 @@
     let renewalCanPurchase = false;
     let renewalPendingUntil = 0;
     let checkoutWindow = null;
+    let checkoutPlanID = '';
     function setRenewalError(text) {
         if (!renewalError) return;
         renewalError.textContent = text;
@@ -45,7 +45,6 @@
         if (!renewal || !renewalPlans || renewalPlansLoaded) return;
         renewalPlansLoaded = true;
         renewalRetry.hidden = true;
-        renewalButton.disabled = true;
         setRenewalError('');
         try {
             const response = await fetch(renewal.dataset.plansUrl, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
@@ -67,25 +66,14 @@
             const unitPrices = result.plans.map(plan => Number(plan.priceCents) / Number(plan.durationDays));
             const bestUnitPrice = Math.min(...unitPrices.filter(Number.isFinite));
             for (const [index, plan] of result.plans.entries()) {
-                const card = document.createElement('label');
+                const card = document.createElement('article');
                 card.className = 'deployment-plan-card';
-                const radio = document.createElement('input');
-                radio.type = 'radio';
-                radio.name = 'deployment-renewal-plan';
-                radio.value = plan.id;
-                radio.dataset.priceCents = String(plan.priceCents);
-                radio.dataset.durationDays = String(plan.durationDays);
-                radio.setAttribute('aria-label', `${plan.name}，${plan.durationDays} 天，${(plan.priceCents / 100).toFixed(2)} 元`);
-                radio.addEventListener('change', () => { renewalButton.disabled = !renewalCanPurchase; });
                 const head = document.createElement('div');
                 head.className = 'deployment-plan-card-head';
-                const choice = document.createElement('div');
-                choice.className = 'deployment-plan-choice';
                 const name = document.createElement('strong');
                 name.className = 'deployment-plan-name';
                 name.textContent = plan.name;
-                choice.append(name);
-                head.append(choice);
+                head.append(name);
                 if (result.plans.length > 1 && unitPrices[index] === bestUnitPrice) {
                     const badge = document.createElement('span');
                     badge.className = 'deployment-plan-badge';
@@ -111,10 +99,14 @@
                     feature.append(icon, text);
                     features.append(feature);
                 }
-                const selectHint = document.createElement('span');
-                selectHint.className = 'deployment-plan-select';
-                selectHint.textContent = '点击选择此方案';
-                card.append(radio, head, price, term, features, selectHint);
+                const buy = document.createElement('button');
+                buy.type = 'button';
+                buy.className = 'layui-btn deployment-plan-buy';
+                buy.textContent = '立即购买';
+                buy.disabled = !renewalCanPurchase;
+                buy.setAttribute('aria-label', `购买${plan.name}，${(plan.priceCents / 100).toFixed(2)} 元`);
+                buy.addEventListener('click', () => { void purchasePlan(plan, buy); });
+                card.append(head, price, term, features, buy);
                 renewalPlans.append(card);
             }
         } catch (error) {
@@ -180,44 +172,47 @@
         }
         licenseRefresh.disabled = false;
     });
-    if (renewalButton) {
-        renewalButton.addEventListener('click', async () => {
-            const plan = renewalPlans?.querySelector('input[name="deployment-renewal-plan"]:checked');
-            if (!renewalCanPurchase || !(plan instanceof HTMLInputElement) || !plan.value) return;
-            if (checkoutWindow && !checkoutWindow.closed) { checkoutWindow.focus(); return; }
-            checkoutWindow = window.open('about:blank', '_blank');
-            if (!checkoutWindow) {
-                setRenewalError('浏览器拦截了支付页面，请允许新窗口后重试。');
-                return;
-            }
-            checkoutWindow.opener = null;
-            renewalButton.disabled = true;
-            setRenewalError('');
-            if (renewalProgress) { renewalProgress.textContent = '正在创建支付宝订单…'; renewalProgress.hidden = false; }
-            try {
-                const response = await fetch(renewal.dataset.orderUrl, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest' },
-                    credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000),
-                    body: JSON.stringify({ planId: plan.value, priceCents: Number(plan.dataset.priceCents), durationDays: Number(plan.dataset.durationDays) }),
-                });
-                const result = await response.json();
-                if (response.status === 409) renewalPlansLoaded = false;
-                if (!response.ok || typeof result.checkoutUrl !== 'string') throw new Error(result.msg || '无法创建续费订单。');
-                const checkout = new URL(result.checkoutUrl);
-                if (checkout.protocol !== 'https:' || !checkout.hash) throw new Error('官网返回的支付地址不安全。');
-                checkoutWindow.location.replace(checkout.href);
-                renewalPendingUntil = Date.now() + 20 * 60 * 1000;
-                if (renewalProgress) renewalProgress.textContent = '已打开支付宝支付页面。支付完成后本系统会自动验证并恢复。';
-            } catch (error) {
-                checkoutWindow?.close();
-                checkoutWindow = null;
-                setRenewalError(error instanceof Error ? error.message : '创建订单失败，请重试。');
-                if (renewalProgress) renewalProgress.hidden = true;
-            } finally {
-                renewalButton.disabled = !renewalPlans?.querySelector('input[name="deployment-renewal-plan"]:checked');
-                if (!renewalPlansLoaded) void loadRenewalPlans();
-            }
-        });
+    async function purchasePlan(plan, button) {
+        if (!renewalCanPurchase || button.disabled) return;
+        if (checkoutWindow && !checkoutWindow.closed) {
+            checkoutWindow.focus();
+            if (checkoutPlanID !== plan.id) setRenewalError('已有其他套餐的支付页打开，请先完成或关闭当前订单。');
+            return;
+        }
+        checkoutWindow = window.open('about:blank', '_blank');
+        if (!checkoutWindow) {
+            setRenewalError('浏览器拦截了支付页面，请允许新窗口后重试。');
+            return;
+        }
+        checkoutPlanID = plan.id;
+        checkoutWindow.opener = null;
+        button.disabled = true;
+        setRenewalError('');
+        if (renewalProgress) { renewalProgress.textContent = '正在创建支付宝订单…'; renewalProgress.hidden = false; }
+        try {
+            const response = await fetch(renewal.dataset.orderUrl, {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000),
+                body: JSON.stringify({ planId: plan.id, priceCents: Number(plan.priceCents), durationDays: Number(plan.durationDays) }),
+            });
+            const result = await response.json();
+            if (response.status === 409) renewalPlansLoaded = false;
+            if (!response.ok || typeof result.checkoutUrl !== 'string') throw new Error(result.msg || '无法创建续费订单。');
+            const checkout = new URL(result.checkoutUrl);
+            if (checkout.protocol !== 'https:' || !checkout.hash) throw new Error('官网返回的支付地址不安全。');
+            checkoutWindow.location.replace(checkout.href);
+            renewalPendingUntil = Date.now() + 20 * 60 * 1000;
+            if (renewalProgress) renewalProgress.textContent = '已打开支付宝支付页面。支付完成后本系统会自动验证并恢复。';
+        } catch (error) {
+            checkoutWindow?.close();
+            checkoutWindow = null;
+            checkoutPlanID = '';
+            setRenewalError(error instanceof Error ? error.message : '创建订单失败，请重试。');
+            if (renewalProgress) renewalProgress.hidden = true;
+        } finally {
+            button.disabled = !renewalCanPurchase;
+            if (!renewalPlansLoaded) void loadRenewalPlans();
+        }
     }
     async function check(forceRenewal = false) {
         if (active) return null;
