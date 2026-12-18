@@ -32,7 +32,7 @@ class CustomerDetailAPIView(LoginRequiredMixin, View):
             
             # 获取自定义字段值
             custom_fields = {}
-            for field_value in customer.custom_fields.all():
+            for field_value in customer.custom_fields.select_related('field'):
                 custom_fields[field_value.field.name] = field_value.value
 
             # 获取负责人显示名称，优先显示name，其次nickname，最后显示username

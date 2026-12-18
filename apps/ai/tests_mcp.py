@@ -358,27 +358,52 @@ class MCPAssistantTests(SimpleTestCase):
         self.assertEqual([item[0][2]['resource'] for item in call.call_args_list], ['inventory', 'alert'])
         self.assertEqual(client.tool_completion.call_count, 2)
 
-    def test_parallel_write_calls_are_rejected_before_any_business_call(self):
+    def test_compound_writes_are_grouped_for_one_explicit_confirmation(self):
         from apps.ai.services.mcp_assistant import mcp_assistant
 
         client = MagicMock()
-        client.tool_completion.return_value = {'tool_calls': [
+        client.tool_completion.side_effect = [{'tool_calls': [
             {'id': 'write-1', 'type': 'function', 'function': {
-                'name': 'business_prepare', 'arguments': '{}',
+                'name': 'business_prepare', 'arguments': json.dumps({
+                    'resource': 'personal_note', 'operation': 'create',
+                    'changes': {'title': '整理客户资料'},
+                }),
             }},
             {'id': 'write-2', 'type': 'function', 'function': {
-                'name': 'business_prepare', 'arguments': '{}',
+                'name': 'business_prepare', 'arguments': json.dumps({
+                    'resource': 'personal_task', 'operation': 'create',
+                    'changes': {'title': '安排客户回访'},
+                }),
             }},
-        ]}
+        ]}, {'content': '两项操作都已准备，等待确认。'}]
+        preview = {
+            'success': True, 'requires_confirmation': True,
+            'action_plan': {'resource': 'personal_note', 'operation': 'create',
+                            'object_ids': [], 'changes': {'title': '整理客户资料'}, 'context': {}},
+            'change_set': [{'app_label': 'personal', 'model_name': 'PersonalNote',
+                            'object_pk': 'NEW', 'after_snapshot': {'title': '整理客户资料'}}],
+            'task': {'title': '新增笔记'}, 'components': [],
+        }
+        batch_result = {'success': True, 'requires_confirmation': True,
+                        'action_plan': {'resource': 'batch'},
+                        'task': {'batch_items': [{'key': '1'}, {'key': '2'}]}}
         with patch('apps.ai.services.mcp_assistant.AIModelConfig.get_latest_chat_runtime_config', return_value={'model_name': 'test-model'}), \
                 patch('apps.ai.services.mcp_assistant.AIClient.from_config', return_value=client), \
                 patch('apps.ai.services.mcp_runtime.project_mcp_runtime.list_tools', return_value=[]), \
-                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool') as call:
-            result = mcp_assistant.process(login_user(), '新增两条笔记')
+                patch('apps.ai.services.mcp_runtime.project_mcp_runtime.call_tool',
+                      side_effect=[preview, {**preview, 'action_plan': {**preview['action_plan'], 'resource': 'personal_task'},
+                                             'change_set': [{**preview['change_set'][0], 'model_name': 'PersonalTask',
+                                                             'after_snapshot': {'title': '安排客户回访'}}]}]) as call, \
+                patch('apps.ai.services.batch_operations.prepare_batch', return_value=batch_result) as prepare:
+            result = mcp_assistant.process(login_user(), '新建客户资料笔记，并创建客户回访任务')
 
-        self.assertFalse(result['success'])
-        self.assertIn('多个并行操作', result['message'])
-        call.assert_not_called()
+        self.assertTrue(result['success'], result)
+        self.assertTrue(result['requires_confirmation'])
+        self.assertEqual(result['action_plan']['resource'], 'batch')
+        self.assertEqual(len(result['task']['batch_items']), 2)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(len(prepare.call_args.args[2]), 2)
+        self.assertEqual(client.tool_completion.call_count, 2)
 
     def test_missing_explicit_read_resource_is_recovered_with_schema_safe_filters(self):
         from apps.ai.services.mcp_assistant import mcp_assistant

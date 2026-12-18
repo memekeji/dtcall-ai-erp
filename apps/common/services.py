@@ -590,8 +590,8 @@ class DataSyncService:
         errors = 0
         skipped = 0
 
-        # 限制每次处理的数量
-        for detail in details[:50]:
+        batch = list(details[:50])
+        for detail in batch:
             try:
                 # 以合同管理模块的数据为准进行同步
                 if 'contract_module_id' in detail:
@@ -621,20 +621,29 @@ class DataSyncService:
         errors = 0
         skipped = 0
 
-        # 限制每次处理的数量
-        for detail in details[:50]:
+        batch = list(details[:50])
+        project_ids = {int(item['project_id']) for item in batch
+                       if str(item.get('project_id', '')).isdigit()}
+        contract_ids = {int(item['contract_id']) for item in batch
+                        if str(item.get('contract_id', '')).isdigit()}
+        projects = Project.objects.in_bulk(project_ids) if 'Project' in globals() else {}
+        contracts = CustomerContract.objects.in_bulk(contract_ids) if 'CustomerContract' in globals() else {}
+        for detail in batch:
             try:
                 # 确保Project模型可用
                 if 'Project' not in globals() or 'CustomerContract' not in globals():
                     skipped += 1
                     continue
 
-                project = Project.objects.get(id=detail['project_id'])
-                contract = CustomerContract.objects.get(
-                    id=detail['contract_id'])
+                project = projects.get(int(detail['project_id']))
+                contract = contracts.get(int(detail['contract_id']))
+                if project is None or contract is None:
+                    skipped += 1
+                    logger.warning(f"项目 {detail.get('project_id')} 或合同不存在，跳过修复")
+                    continue
 
                 # 跳过已删除的记录
-                if project.delete_time > 0 or contract.delete_time > 0:
+                if (project.delete_time or 0) > 0 or (contract.delete_time or 0) > 0:
                     skipped += 1
                     continue
 
@@ -656,9 +665,6 @@ class DataSyncService:
                         f"已修复项目 {project.id} 状态，从 {detail['project_status']} 改为 {new_status}")
                 else:
                     skipped += 1
-            except (Project.DoesNotExist, CustomerContract.DoesNotExist):
-                skipped += 1
-                logger.warning(f"项目 {detail.get('project_id')} 或合同不存在，跳过修复")
             except Exception as e:
                 errors += 1
                 logger.error(
@@ -678,18 +684,24 @@ class DataSyncService:
         errors = 0
         skipped = 0
 
-        # 限制每次处理的数量
-        for detail in details[:50]:
+        batch = list(details[:50])
+        project_ids = {int(item['project_id']) for item in batch if str(item.get('project_id', '')).isdigit()}
+        projects = Project.objects.in_bulk(project_ids) if 'Project' in globals() else {}
+        for detail in batch:
             try:
                 # 确保Project模型可用
                 if 'Project' not in globals():
                     skipped += 1
                     continue
 
-                project = Project.objects.get(id=detail['project_id'])
+                project = projects.get(int(detail['project_id']))
+                if project is None:
+                    skipped += 1
+                    logger.warning(f"项目 {detail.get('project_id')} 不存在，跳过修复")
+                    continue
 
                 # 跳过已删除的项目
-                if project.delete_time > 0:
+                if (project.delete_time or 0) > 0:
                     skipped += 1
                     continue
 
@@ -703,9 +715,6 @@ class DataSyncService:
                         f"已修复项目 {project.id} 预算，更新为 {detail.get('contract_amount')}")
                 else:
                     skipped += 1
-            except Project.DoesNotExist:
-                skipped += 1
-                logger.warning(f"项目 {detail.get('project_id')} 不存在，跳过修复")
             except Exception as e:
                 errors += 1
                 logger.error(
@@ -725,16 +734,22 @@ class DataSyncService:
         errors = 0
         skipped = 0
 
-        # 限制每次处理的数量
-        for detail in details[:50]:
+        batch = list(details[:50])
+        record_ids = {int(item['finance_record_id']) for item in batch
+                      if str(item.get('finance_record_id', '')).isdigit()}
+        records = OrderFinanceRecord.objects.in_bulk(record_ids) if 'OrderFinanceRecord' in globals() else {}
+        for detail in batch:
             try:
                 # 确保OrderFinanceRecord模型可用
                 if 'OrderFinanceRecord' not in globals():
                     skipped += 1
                     continue
 
-                finance_record = OrderFinanceRecord.objects.get(
-                    id=detail['finance_record_id'])
+                finance_record = records.get(int(detail['finance_record_id']))
+                if finance_record is None:
+                    skipped += 1
+                    logger.warning(f"财务记录 {detail.get('finance_record_id')} 不存在，跳过修复")
+                    continue
 
                 # 更新财务记录金额
                 if detail.get('order_amount') != finance_record.amount:
@@ -746,10 +761,6 @@ class DataSyncService:
                         f"已修复财务记录 {finance_record.id} 金额，更新为 {detail.get('order_amount')}")
                 else:
                     skipped += 1
-            except OrderFinanceRecord.DoesNotExist:
-                skipped += 1
-                logger.warning(
-                    f"财务记录 {detail.get('finance_record_id')} 不存在，跳过修复")
             except Exception as e:
                 errors += 1
                 logger.error(
@@ -769,8 +780,25 @@ class DataSyncService:
         errors = 0
         skipped = 0
 
-        # 限制每次处理的数量
-        for detail in details[:50]:
+        batch = list(details[:50])
+        customer_contracts = CustomerContract.objects.in_bulk({
+            int(item['contract_id']) for item in batch
+            if item.get('fix_action') == 'create_contract_module'
+            and str(item.get('contract_id', '')).isdigit()
+        }) if CustomerContract is not None else {}
+        contract_modules = ContractModule.objects.in_bulk({
+            int(item['contract_module_id']) for item in batch
+            if item.get('fix_action') == 'create_customer_contract'
+            and str(item.get('contract_module_id', '')).isdigit()
+        }) if ContractModule is not None else {}
+        existing_module_codes = set(ContractModule.objects.filter(
+            code__in=[item.contract_number for item in customer_contracts.values()]
+        ).values_list('code', flat=True)) if ContractModule is not None and customer_contracts else set()
+        existing_customer_codes = set(CustomerContract.objects.filter(
+            contract_number__in=[item.code for item in contract_modules.values()]
+        ).values_list('contract_number', flat=True)) if CustomerContract is not None and contract_modules else set()
+
+        for detail in batch:
             try:
                 # 确保相关模型可用
                 if 'CustomerContract' not in globals() or 'ContractModule' not in globals():
@@ -781,12 +809,14 @@ class DataSyncService:
                 if detail.get(
                         'fix_action') == 'create_contract_module' and 'contract_id' in detail:
                     # 从客户合同创建合同管理模块记录
-                    customer_contract = CustomerContract.objects.get(
-                        id=detail['contract_id'])
+                    customer_contract = customer_contracts.get(int(detail['contract_id']))
+                    if customer_contract is None:
+                        skipped += 1
+                        logger.warning("相关客户合同不存在，跳过修复")
+                        continue
 
                     # 检查是否已存在
-                    if not ContractModule.objects.filter(
-                            code=customer_contract.contract_number).exists():
+                    if customer_contract.contract_number not in existing_module_codes:
                         contract_module = ContractModule(
                             code=customer_contract.contract_number,
                             name=customer_contract.name,
@@ -801,6 +831,7 @@ class DataSyncService:
                             update_time=int(
                                 time.time()))
                         contract_module.save()
+                        existing_module_codes.add(customer_contract.contract_number)
                         fixed += 1
                         logger.info(
                             f"已为客户合同 {customer_contract.id} 创建关联的合同管理模块记录")
@@ -808,12 +839,14 @@ class DataSyncService:
                         skipped += 1
                 elif detail.get('fix_action') == 'create_customer_contract' and 'contract_module_id' in detail:
                     # 从合同管理模块创建客户合同记录
-                    contract_module = ContractModule.objects.get(
-                        id=detail['contract_module_id'])
+                    contract_module = contract_modules.get(int(detail['contract_module_id']))
+                    if contract_module is None:
+                        skipped += 1
+                        logger.warning("相关合同管理模块记录不存在，跳过修复")
+                        continue
 
                     # 检查是否已存在
-                    if not CustomerContract.objects.filter(
-                            contract_number=contract_module.contract_number).exists():
+                    if contract_module.code not in existing_customer_codes:
                         # 状态映射
                         status_map = {
                             1: 'signed',
@@ -837,6 +870,7 @@ class DataSyncService:
                             update_time=int(
                                 time.time()))
                         customer_contract.save()
+                        existing_customer_codes.add(contract_module.code)
                         fixed += 1
                         logger.info(
                             f"已为合同管理模块 {contract_module.id} 创建关联的客户合同记录")
@@ -878,10 +912,18 @@ class DataSyncService:
                     'skipped': len(order_ids[:50])
                 }
 
-            # 限制每次处理的数量
-            for order_id in order_ids[:50]:
+            batch = list(order_ids[:50])
+            invoices = {
+                invoice.order_id: invoice
+                for invoice in CustomerInvoice.objects.filter(order_id__in=batch)
+            }
+            for order_id in batch:
                 try:
-                    invoice = CustomerInvoice.objects.get(order_id=order_id)
+                    invoice = invoices.get(order_id)
+                    if invoice is None:
+                        skipped += 1
+                        logger.warning(f"订单 {order_id} 的发票不存在，跳过修复")
+                        continue
                     invoice.status = 'paid'
                     invoice.update_time = int(time.time())
                     invoice.save()

@@ -451,6 +451,7 @@
                         <i class="layui-icon layui-icon-ok"></i> 保存部门
                     </button>
                 </div>
+                {% include 'common/_custom_field_form_fields.html' %}
             </form>
         </div>
     </div>
@@ -729,7 +730,6 @@ layui.use(['form', 'layer'], function() {
                         if (window.DTCallCommon.closeCurrentRightPopup(true)) return;
                         if (document.getElementById('slidePanelContent')?.contains($form[0])) {
                             closeSlidePanel();
-                            layui.table.reload('departmentTable');
                             return;
                         }
                         window.location.href = departmentListUrl;

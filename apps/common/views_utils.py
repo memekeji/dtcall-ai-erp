@@ -1,6 +1,7 @@
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import JsonResponse
 from django.core.paginator import Paginator
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Q
 from datetime import datetime
 
@@ -82,11 +83,15 @@ def generic_list_view(
     page, limit = get_pagination_params(request)
     paginator = Paginator(objects, limit)
     page_obj = paginator.get_page(page)
+    page_rows = list(page_obj.object_list)
+    from apps.common.custom_fields import get_list_custom_field_data
+    custom_fields, custom_values = get_list_custom_field_data(request.user, model_class, page_rows)
+    custom_field_columns = [{'key': f'custom_{field.key}', 'title': field.name} for field in custom_fields]
 
     if request.headers.get(
             'X-Requested-With') == 'XMLHttpRequest' or 'page' in request.GET and 'limit' in request.GET:
         data = []
-        for obj in page_obj:
+        for obj in page_rows:
             obj_dict = {'id': obj.id}
 
             if hasattr(obj, 'name'):
@@ -108,13 +113,16 @@ def generic_list_view(
                     obj_dict['create_time'] = obj.create_time.strftime(
                         '%Y-%m-%d %H:%M:%S')
 
+            obj_dict.update(custom_values.get(str(obj.pk), {}))
+
             data.append(obj_dict)
 
         return JsonResponse({
             'code': 0,
             'msg': '',
             'count': paginator.count,
-            'data': data
+            'data': data,
+            'custom_fields': custom_field_columns,
         })
 
     context = {
@@ -127,6 +135,7 @@ def generic_list_view(
         'add_url': add_url or f"{request.path.rstrip('/')}/add/",
         'edit_url': edit_url or f"{request.path.rstrip('/')}/{{id}}/edit/",
         'delete_url': delete_url or f"/delete/{model_class._meta.model_name}/{{id}}/",
+        'list_custom_fields_json': DjangoJSONEncoder().encode(custom_field_columns),
     }
 
     return render(request, template_name, context)
@@ -145,13 +154,22 @@ def generic_form_view(
 
     if request.method == 'POST':
         form = form_class(request.POST, instance=obj)
+        from apps.common.custom_fields import add_custom_fields_to_form
+        custom_action = 'change' if obj else 'add'
+        custom_fields = add_custom_fields_to_form(form, model_class, obj, request.user, action=custom_action)
 
         is_ajax = request.headers.get(
             'X-Requested-With') == 'XMLHttpRequest' or request.content_type == 'application/json'
 
         if form.is_valid():
             try:
-                form.save()
+                from django.db import transaction
+                with transaction.atomic():
+                    saved = form.save()
+                    if custom_fields:
+                        from apps.common.custom_fields import save_form_custom_field_values
+                        save_form_custom_field_values(request.user, model_class, saved, custom_fields,
+                                                      form.cleaned_data, action=custom_action)
                 if not is_ajax:
                     return redirect(success_url)
                 return JsonResponse(
@@ -168,12 +186,16 @@ def generic_form_view(
                     json_dumps_params={'ensure_ascii': False})
     else:
         form = form_class(instance=obj)
+        from apps.common.custom_fields import add_custom_fields_to_form
+        custom_fields = add_custom_fields_to_form(form, model_class, obj, request.user,
+                                                  action='change' if obj else 'add')
 
     context = {
         'form': form,
         'object': obj,
         'page_title': f"{'编辑' if obj else '新增'}{model_class._meta.verbose_name}",
         'back_url': success_url,
+        'custom_field_form_fields': [form[f'custom_field_{field.key}'] for field in custom_fields],
     }
 
     return render(request, template_name, context)

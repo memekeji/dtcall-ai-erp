@@ -1,5 +1,7 @@
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from apps.crm.models import CRMEvent
 from apps.customer.models import Contact, Customer
@@ -56,6 +58,50 @@ class CRMCampaignTests(TestCase):
         self.assertFalse(CampaignMember.objects.filter(
             campaign=campaign, customer=self.hidden_customer
         ).exists())
+
+    def test_audience_select_query_count_does_not_grow_with_contact_count(self):
+        from apps.customer.crm.campaigns import build_campaign_audience, create_campaign
+
+        small_owner = User.objects.create_user(username='campaign-small-owner', password='password')
+        large_owner = User.objects.create_user(username='campaign-large-owner', password='password')
+        small_campaign = create_campaign(
+            name='少量受众', channel='email', owner=small_owner,
+            content_template='测试内容', audience_filter={'province': 'SH'},
+        )
+        large_campaign = create_campaign(
+            name='较多受众', channel='email', owner=large_owner,
+            content_template='测试内容', audience_filter={'province': 'BJ'},
+        )
+        for index in range(2):
+            customer = Customer.objects.create(
+                name=f'少量受众客户{index}', belong_uid=small_owner.id, province='SH',
+            )
+            Contact.objects.create(
+                customer=customer, contact_person=f'小组联系人{index}',
+                email=f'small{index}@example.test',
+            )
+        for index in range(8):
+            customer = Customer.objects.create(
+                name=f'批量受众客户{index}', belong_uid=large_owner.id, province='BJ',
+            )
+            Contact.objects.create(
+                customer=customer, contact_person=f'联系人{index}',
+                phone=f'1390000000{index}',
+            )
+
+        with CaptureQueriesContext(connection) as small_queries:
+            small_members = build_campaign_audience(campaign=small_campaign)
+        with CaptureQueriesContext(connection) as large_queries:
+            large_members = build_campaign_audience(campaign=large_campaign)
+
+        small_selects = [query for query in small_queries.captured_queries
+                         if query['sql'].lstrip().upper().startswith('SELECT')]
+        large_selects = [query for query in large_queries.captured_queries
+                         if query['sql'].lstrip().upper().startswith('SELECT')]
+        self.assertEqual(len(small_members), 2)
+        self.assertEqual(len(large_members), 8)
+        self.assertEqual(len(small_selects), len(large_selects),
+                         [query['sql'] for query in large_queries.captured_queries])
 
     def test_delivery_queue_is_idempotent_and_never_claims_provider_success(self):
         from apps.customer.crm.campaigns import (

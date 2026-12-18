@@ -1098,6 +1098,14 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
     model = Customer
     template_name = 'customer/customer_form.html'
     success_url = reverse_lazy('customer:customer_list')
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        from apps.common.custom_fields import add_custom_fields_to_form
+        form._generic_custom_fields = add_custom_fields_to_form(
+            form, Customer, self.object, self.request.user, action='add',
+        )
+        return form
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1107,6 +1115,10 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
         _prepare_customer_custom_fields(custom_fields)
         
         context['custom_fields'] = custom_fields
+        context['custom_field_form_fields'] = [
+            context['form'][f'custom_field_{field.key}']
+            for field in getattr(context['form'], '_generic_custom_fields', [])
+        ]
         
         # 联系人表单集
         if self.request.POST:
@@ -1133,6 +1145,12 @@ class CustomerCreateView(LoginRequiredMixin, CreateView):
             try:
                 with transaction.atomic():
                     self.object = form.save()
+                    if getattr(form, '_generic_custom_fields', None):
+                        from apps.common.custom_fields import save_form_custom_field_values
+                        save_form_custom_field_values(
+                            self.request.user, Customer, self.object,
+                            form._generic_custom_fields, form.cleaned_data, action='add',
+                        )
             except IntegrityError:
                 if Customer.objects.filter(name=form.cleaned_data.get('name')).exists():
                     form.add_error('name', '客户名称已存在')
@@ -1325,6 +1343,14 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
         queryset = customer_scope(self.request.user).select_related(
             'enterprise_profile'
         )
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        from apps.common.custom_fields import add_custom_fields_to_form
+        form._generic_custom_fields = add_custom_fields_to_form(
+            form, Customer, self.object, self.request.user, action='change',
+        )
+        return form
         return visible_customer_queryset(
             self.request.user,
             queryset,
@@ -1344,6 +1370,10 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
         _prepare_customer_custom_fields(custom_fields, current_values)
         
         context['custom_fields'] = custom_fields
+        context['custom_field_form_fields'] = [
+            context['form'][f'custom_field_{field.key}']
+            for field in getattr(context['form'], '_generic_custom_fields', [])
+        ]
         
         # 联系人表单集
         if self.request.POST:
@@ -1361,6 +1391,12 @@ class CustomerUpdateView(LoginRequiredMixin, UpdateView):
             try:
                 with transaction.atomic():
                     self.object = form.save()
+                    if getattr(form, '_generic_custom_fields', None):
+                        from apps.common.custom_fields import save_form_custom_field_values
+                        save_form_custom_field_values(
+                            self.request.user, Customer, self.object,
+                            form._generic_custom_fields, form.cleaned_data, action='change',
+                        )
             except IntegrityError:
                 if Customer.objects.filter(name=form.cleaned_data.get('name')).exclude(pk=self.object.pk).exists():
                     form.add_error('name', '客户名称已存在')

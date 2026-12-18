@@ -43,6 +43,7 @@
     <button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="delete">删除</button>
 </script>
 
+{{ list_custom_fields_json|default:'[]'|json_script:'customFieldColumnsData' }}
 <script src="{% static 'js/common.js' %}"></script>
 <script>
 layui.use(['table', 'form', 'layer', 'jquery'], function() {
@@ -83,6 +84,11 @@ layui.use(['table', 'form', 'layer', 'jquery'], function() {
         {field: 'right', title: '操作', width: 120, templet: '#operationBar'}
     ];
     {% endblock %}
+
+    var customFieldColumns = JSON.parse(document.getElementById('customFieldColumnsData').textContent || '[]');
+    tableColumns = tableColumns.concat(customFieldColumns.map(function(column) {
+        return {field: column.key, title: column.title, minWidth: 140};
+    }));
 
     table.render({
         elem: '#dataTable',

@@ -1,4 +1,5 @@
 from apps.common.views_utils import generic_list_view, generic_form_view
+from django import forms
 from .forms import ProjectStageForm, ProjectCategoryForm, WorkTypeForm
 from .models import ProjectStage, ProjectCategory, WorkType
 import json
@@ -1163,10 +1164,24 @@ class ProjectCategoryAddView(LoginRequiredMixin, View):
     login_url = '/user/login/'
 
     def get(self, request):
-        return render(request, 'project/category_form.html')
+        custom_form, custom_fields = self._custom_field_form(request)
+        return render(request, 'project/category_form.html', {
+            'custom_field_form_fields': [custom_form[f'custom_field_{field.key}'] for field in custom_fields],
+        })
+
+    @staticmethod
+    def _custom_field_form(request, obj=None):
+        from apps.common.custom_fields import add_custom_fields_to_form
+        form = forms.Form(request.POST or None)
+        fields = add_custom_fields_to_form(form, ProjectCategory, obj, request.user,
+                                            action='change' if obj else 'add')
+        return form, fields
 
     def post(self, request):
         try:
+            custom_form, custom_fields = self._custom_field_form(request)
+            if not custom_form.is_valid():
+                return JsonResponse({'code': 1, 'msg': '扩展字段校验失败', 'errors': custom_form.errors})
             name = request.POST.get('name')
             description = request.POST.get('description', '')
             sort = request.POST.get('sort', 0)
@@ -1178,12 +1193,18 @@ class ProjectCategoryAddView(LoginRequiredMixin, View):
             if ProjectCategory.objects.filter(name=name).exists():
                 return JsonResponse({'code': 1, 'msg': '分类名称已存在'})
 
-            ProjectCategory.objects.create(
-                name=name,
-                description=description,
-                sort_order=int(sort),
-                is_active=is_active
-            )
+            from django.db import transaction
+            with transaction.atomic():
+                category = ProjectCategory.objects.create(
+                    name=name,
+                    description=description,
+                    sort_order=int(sort),
+                    is_active=is_active
+                )
+                if custom_fields:
+                    from apps.common.custom_fields import save_form_custom_field_values
+                    save_form_custom_field_values(request.user, ProjectCategory, category,
+                                                  custom_fields, custom_form.cleaned_data, action='add')
 
             return JsonResponse({'code': 0, 'msg': '分类创建成功'})
 
@@ -1198,14 +1219,19 @@ class ProjectCategoryEditView(LoginRequiredMixin, View):
     def get(self, request, category_id):
         try:
             category = get_object_or_404(ProjectCategory, id=category_id)
+            custom_form, custom_fields = ProjectCategoryAddView._custom_field_form(request, category)
             return render(request, 'project/category_form.html',
-                          {'category': category})
+                          {'category': category,
+                           'custom_field_form_fields': [custom_form[f'custom_field_{field.key}'] for field in custom_fields]})
         except Exception as e:
             return JsonResponse({'code': 1, 'msg': f'获取分类信息失败: {str(e)}'})
 
     def post(self, request, category_id):
         try:
             category = get_object_or_404(ProjectCategory, id=category_id)
+            custom_form, custom_fields = ProjectCategoryAddView._custom_field_form(request, category)
+            if not custom_form.is_valid():
+                return JsonResponse({'code': 1, 'msg': '扩展字段校验失败', 'errors': custom_form.errors})
 
             name = request.POST.get('name')
             description = request.POST.get('description', '')
@@ -1223,7 +1249,13 @@ class ProjectCategoryEditView(LoginRequiredMixin, View):
             category.description = description
             category.sort_order = int(sort)
             category.is_active = is_active
-            category.save()
+            from django.db import transaction
+            with transaction.atomic():
+                category.save()
+                if custom_fields:
+                    from apps.common.custom_fields import save_form_custom_field_values
+                    save_form_custom_field_values(request.user, ProjectCategory, category,
+                                                  custom_fields, custom_form.cleaned_data, action='change')
 
             return JsonResponse({'code': 0, 'msg': '分类更新成功'})
 

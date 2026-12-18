@@ -13,6 +13,8 @@
     <div class="layui-fluid" style="padding: 20px;">
         <form class="layui-form" lay-filter="categoryForm" onsubmit="return false;">
             {% csrf_token %}
+            {% include 'common/_custom_field_form_fields.html' %}
+
             <div class="layui-form-item">
                 <label class="layui-form-label">分类名称</label>
                 <div class="layui-input-block">

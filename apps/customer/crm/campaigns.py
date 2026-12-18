@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 
 from apps.crm.models import (
@@ -10,6 +11,7 @@ from apps.crm.models import (
     MarketingCampaign,
 )
 from apps.customer.crm.permissions import customer_scope
+from apps.customer.models import Contact
 
 
 def create_campaign(*, name, channel, content_template, objective='', owner=None,
@@ -45,40 +47,55 @@ def set_contact_preference(*, contact, channel, status, actor=None, reason=''):
     )
 
 
-def _latest_preference(contact_id, channel):
-    return ContactChannelPreference.objects.filter(
-        contact_id=contact_id, channel=channel
-    ).first()
-
-
 def build_campaign_audience(*, campaign, actor=None):
     if not campaign.owner_id:
         raise ValidationError('营销活动必须配置负责人后才能构建受众')
-    customers = customer_scope(campaign.owner).prefetch_related('contacts').order_by('id')
+    customers = customer_scope(campaign.owner)
     filter_spec = campaign.audience_filter or {}
     if filter_spec.get('industry_id'):
         customers = customers.filter(industry_id=filter_spec['industry_id'])
     if filter_spec.get('province'):
         customers = customers.filter(province=filter_spec['province'])
+    customers = list(customers.prefetch_related(
+        Prefetch('contacts', queryset=Contact.objects.order_by('-is_primary', 'id'),
+                 to_attr='campaign_contacts')
+    ).order_by('id'))
 
-    members = []
+    contact_ids = [contact.id for customer in customers for contact in customer.campaign_contacts]
+    existing_members = {
+        member.contact_id: member
+        for member in CampaignMember.active.filter(
+            campaign=campaign, contact_id__in=contact_ids
+        )
+    } if contact_ids else {}
+    latest_preferences = {}
+    if contact_ids:
+        for preference in ContactChannelPreference.objects.filter(
+                contact_id__in=contact_ids, channel=campaign.channel
+        ).order_by('contact_id', '-changed_at', '-id'):
+            latest_preferences.setdefault(preference.contact_id, preference)
+
+    members_by_contact = dict(existing_members)
+    new_members = []
     with transaction.atomic():
         for customer in customers:
-            for contact in customer.contacts.all().order_by('-is_primary', 'id'):
-                member = CampaignMember.active.filter(
-                    campaign=campaign, contact=contact
-                ).first()
+            for contact in customer.campaign_contacts:
+                member = existing_members.get(contact.id)
                 if member:
-                    members.append(member)
                     continue
-                preference = _latest_preference(contact.id, campaign.channel)
+                preference = latest_preferences.get(contact.id)
                 suppressed = preference and preference.status in ('opted_out', 'blocked')
-                member = CampaignMember.objects.create(
+                member = CampaignMember(
                     campaign=campaign, customer=customer, contact=contact,
                     status='suppressed' if suppressed else 'pending',
                     suppression_reason=preference.reason if suppressed else '',
                 )
-                members.append(member)
+                new_members.append(member)
+        if new_members:
+            CampaignMember.objects.bulk_create(new_members, batch_size=500)
+            members_by_contact.update({member.contact_id: member for member in new_members})
+        members = [members_by_contact[contact.id]
+                   for customer in customers for contact in customer.campaign_contacts]
         CRMAuditLog.objects.create(
             actor=actor, object_type='crm.marketing_campaign',
             object_id=str(campaign.id), action='campaign_audience_built',

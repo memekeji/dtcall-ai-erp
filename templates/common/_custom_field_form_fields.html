@@ -1,0 +1,16 @@
+{% if custom_field_form_fields %}
+<fieldset class="layui-elem-field" style="margin:18px 0">
+    <legend>扩展信息</legend>
+    <div class="layui-field-box">
+        {% for field in custom_field_form_fields %}
+        <div class="layui-form-item">
+            <label class="layui-form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %}<span style="color:#d14343"> *</span>{% endif %}</label>
+            <div class="layui-input-block">
+                {{ field }}
+                {% for error in field.errors %}<div class="layui-form-mid" style="color:#d14343">{{ error }}</div>{% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</fieldset>
+{% endif %}

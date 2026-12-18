@@ -2,6 +2,7 @@
 通用模型基类和工具类
 """
 from django.db import models
+from django.conf import settings
 from django.utils import timezone
 
 
@@ -142,6 +143,61 @@ def get_upload_path(instance, filename):
     date_path = timezone.now().strftime('%Y/%m/%d')
 
     return f"uploads/{date_path}/{new_filename}"
+
+
+class GenericCustomFieldDefinition(models.Model):
+    FIELD_TYPES = [
+        ('text', '单行文本'), ('textarea', '多行文本'), ('integer', '整数'),
+        ('number', '小数'), ('date', '日期'), ('datetime', '日期时间'),
+        ('boolean', '是/否'), ('select', '单选'),
+    ]
+    content_type = models.ForeignKey(
+        'contenttypes.ContentType', on_delete=models.CASCADE,
+        related_name='dtcall_custom_field_definitions', verbose_name='业务模块',
+    )
+    key = models.CharField(max_length=48, verbose_name='字段标识')
+    name = models.CharField(max_length=80, verbose_name='字段名称')
+    field_type = models.CharField(max_length=16, choices=FIELD_TYPES, default='text', verbose_name='字段类型')
+    options = models.JSONField(default=list, blank=True, verbose_name='选项')
+    is_required = models.BooleanField(default=False, verbose_name='必填')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    is_list_display = models.BooleanField(default=False, verbose_name='列表显示')
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name='排序')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='created_generic_custom_fields', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'common_custom_field_definition'
+        ordering = ['sort_order', 'id']
+        constraints = [models.UniqueConstraint(fields=['content_type', 'key'], name='common_custom_field_model_key_uniq')]
+
+    def __str__(self):
+        return f'{self.content_type.app_label}.{self.content_type.model}: {self.name}'
+
+
+class GenericCustomFieldRecord(models.Model):
+    content_type = models.ForeignKey(
+        'contenttypes.ContentType', on_delete=models.CASCADE,
+        related_name='dtcall_custom_field_records', verbose_name='业务模块',
+    )
+    object_id = models.CharField(max_length=100, verbose_name='业务记录ID')
+    values = models.JSONField(default=dict, blank=True, verbose_name='字段值')
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='updated_generic_custom_field_records', verbose_name='更新人',
+    )
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'common_custom_field_record'
+        constraints = [models.UniqueConstraint(fields=['content_type', 'object_id'], name='common_custom_field_record_target_uniq')]
+
+    def __str__(self):
+        return f'{self.content_type.app_label}.{self.content_type.model} #{self.object_id}'
 
 
 class TimestampMixin:

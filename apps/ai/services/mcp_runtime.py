@@ -98,6 +98,19 @@ class ProjectMCPRuntime:
                         }, 'required': ['changes'] if operations[0] == 'create' else ['object_ids'],
                             'additionalProperties': False}}
             result.append({**item, 'operations': operations})
+        from apps.common.custom_fields import available_models
+        editable_custom_models = available_models(user, require_change=True)
+        if editable_custom_models:
+            result.append({
+                'id': 'write.custom_fields.update',
+                'resource': 'custom_fields', 'module': '通用自定义字段',
+                'label': '自定义字段值', 'aliases': ['自定义字段', '扩展字段'],
+                'intent_mode': 'write', 'operations': ['create', 'update'],
+                'permission_code': None, 'execution_mode': 'mcp_preview',
+                'external': True,
+                'model_scope': [f'{model._meta.app_label}.{model._meta.model_name}'
+                                for model in editable_custom_models],
+            })
         return result
 
     def list_tools(self, user, compact=False):
@@ -158,6 +171,27 @@ class ProjectMCPRuntime:
                 'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'maxItems': 1},
                 'changes': {'type': 'object'},
             }, ['resource', 'operation']),
+            ('custom_fields_schema', '查看指定业务模型当前用户可访问的自定义字段定义及必填规则。', {
+                'app_label': {'type': 'string', 'minLength': 1, 'maxLength': 40},
+                'model': {'type': 'string', 'minLength': 1, 'maxLength': 60},
+            }, ['app_label', 'model']),
+            ('custom_fields_read', '读取一条业务记录的自定义字段值，并遵守当前用户的记录查看权限和数据范围。', {
+                'app_label': {'type': 'string', 'minLength': 1, 'maxLength': 40},
+                'model': {'type': 'string', 'minLength': 1, 'maxLength': 60},
+                'object_id': OBJECT_ID_SCHEMA,
+            }, ['app_label', 'model', 'object_id']),
+            ('custom_fields_prepare', '验证并预览一条业务记录的自定义字段修改。需要记录编辑权限；只生成待确认预览，不直接写入。', {
+                'app_label': {'type': 'string', 'minLength': 1, 'maxLength': 40},
+                'model': {'type': 'string', 'minLength': 1, 'maxLength': 60},
+                'object_id': OBJECT_ID_SCHEMA,
+                'values': {'type': 'object'},
+            }, ['app_label', 'model', 'object_id', 'values']),
+            ('custom_fields_batch_prepare', '为多条业务记录预览相同的自定义字段修改。必须提供查询得到的真实记录 ID，最多100条；工具只生成可勾选预览，确认前不写入。', {
+                'app_label': {'type': 'string', 'minLength': 1, 'maxLength': 40},
+                'model': {'type': 'string', 'minLength': 1, 'maxLength': 60},
+                'object_ids': {'type': 'array', 'items': OBJECT_ID_SCHEMA, 'minItems': 1, 'maxItems': 100},
+                'values': {'type': 'object'},
+            }, ['app_label', 'model', 'object_ids', 'values']),
             ('business_batch_prepare', '为批量修改、删除或流转展示可多选、全选的变更列表。必须提供查询得到的真实 ID 或明确筛选条件；最多100条，全部预览后由用户勾选确认，工具不会写入。', {
                 'resource': {'type': 'string', 'enum': writable},
                 'operation': {'type': 'string', 'enum': ['update', 'delete', 'approve', 'reject', 'submit', 'publish', 'withdraw', 'stock']},
@@ -191,7 +225,7 @@ class ProjectMCPRuntime:
                 definition[2]['operation_name']['description'] = '必须使用 project_capabilities 返回的真实操作名称；执行时再次按当前用户权限校验。'
         return [{'name': name, 'description': description,
                  'inputSchema': {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False},
-                 'annotations': {'readOnlyHint': name not in {'business_prepare', 'business_batch_prepare', 'native_batch_prepare', 'ui_action', 'native_operation'},
+                 'annotations': {'readOnlyHint': name not in {'business_prepare', 'custom_fields_prepare', 'custom_fields_batch_prepare', 'business_batch_prepare', 'native_batch_prepare', 'ui_action', 'native_operation'},
                                  'destructiveHint': False, 'openWorldHint': False}}
                 for name, description, properties, required in definitions]
 
@@ -205,6 +239,79 @@ class ProjectMCPRuntime:
         if name == 'request_input':
             from apps.ai.services.chat_input import prepare_custom_input
             return prepare_custom_input(user, arguments)
+        if name == 'custom_fields_batch_prepare':
+            from apps.ai.services.batch_operations import prepare_batch
+            requests = [{'tool': 'custom_fields_prepare', 'arguments': {
+                'app_label': arguments['app_label'], 'model': arguments['model'],
+                'object_id': object_id, 'values': arguments['values'],
+            }} for object_id in arguments['object_ids']]
+            previews = [self.call_tool(user, item['tool'], item['arguments']) for item in requests]
+            return prepare_batch(self, user, requests, precomputed_results=previews)
+        if name in {'custom_fields_schema', 'custom_fields_read', 'custom_fields_prepare'}:
+            from django.contrib.contenttypes.models import ContentType
+            from apps.common.custom_fields import (
+                get_business_model, get_record_values, get_target,
+            )
+            from apps.common.models import GenericCustomFieldDefinition, GenericCustomFieldRecord
+            try:
+                write = name == 'custom_fields_prepare'
+                model = get_business_model(
+                    user, arguments['app_label'], arguments['model'],
+                    action='change' if write else 'view',
+                )
+                content_type = ContentType.objects.get_for_model(model)
+                if name == 'custom_fields_schema':
+                    fields = GenericCustomFieldDefinition.objects.filter(
+                        content_type=content_type, is_active=True,
+                    ).order_by('sort_order', 'id')
+                    return {'success': True, 'fields': [{
+                        'key': field.key, 'name': field.name, 'type': field.field_type,
+                        'required': field.is_required, 'options': field.options,
+                    } for field in fields]}
+                target = get_target(user, model, arguments['object_id'], action='change' if write else 'view')
+                if name == 'custom_fields_read':
+                    fields, values = get_record_values(model, target)
+                    return {'success': True, 'fields': [{
+                        'key': field.key, 'name': field.name, 'type': field.field_type,
+                        'required': field.is_required,
+                    } for field in fields], 'values': values}
+                record = GenericCustomFieldRecord.objects.filter(
+                    content_type=content_type, object_id=str(target.pk),
+                ).first()
+                action = AIActionRequest(
+                    resource='custom_fields', operation='update' if record else 'create',
+                    changes={'app_label': model._meta.app_label, 'model': model._meta.model_name,
+                             'object_id': str(target.pk), 'values': arguments['values']},
+                    context={'execution_source': 'mcp', 'mcp_resource': 'custom_fields'},
+                )
+                preview = AIActionGateway().get_adapter('custom_fields').preview(action, user)
+                if not preview.get('success'):
+                    return preview
+                change = preview['change_set'][0]
+                message = '请核对自定义字段变更预览，确认后才会写入。'
+                return {'success': True, 'requires_confirmation': True,
+                        'intent_type': 'DATA_UPDATE', 'action': action.operation,
+                        'data_type': 'custom_fields',
+                        'action_plan': {'resource': 'custom_fields', 'operation': action.operation,
+                                        'object_ids': [], 'changes': action.changes, 'filters': {},
+                                        'context': preview['normalized_context']},
+                        'change_set': preview['change_set'], 'message': message,
+                        'components': [{'type': 'table', 'title': '自定义字段变更预览',
+                                        'columns': [{'key': key, 'label': label} for key, label in
+                                                    [('field', '字段'), ('before', '变更前'), ('after', '变更后')]],
+                                        'rows': [{'field': preview['field_labels'].get(key, key),
+                                                  'before': change['before_snapshot'].get(key, ''),
+                                                  'after': change['after_snapshot'].get(key, '')}
+                                                 for key in change['changed_fields']]}],
+                        'task': {'type': 'business_handoff', 'execution_mode': 'mcp_preview',
+                                 'title': '更新自定义字段', 'module': model._meta.app_config.verbose_name,
+                                 'data_type': 'custom_fields', 'action': action.operation,
+                                 'enabled': True, 'resource_label': model._meta.verbose_name,
+                                 'action_label': '更新字段',
+                                 'safety_notice': '确认有效期10分钟；执行时重新校验权限、记录范围与字段规则。'},
+                        'confirmation': {'required': True, 'message': message}}
+            except (PermissionDenied, ValidationError) as exc:
+                return {'success': False, 'message': str(exc)}
         if name == 'business_batch_prepare':
             from apps.ai.services.batch_operations import prepare_business_batch
             return prepare_business_batch(self, user, arguments)
@@ -215,6 +322,30 @@ class ProjectMCPRuntime:
         if name == 'project_capabilities':
             query = arguments.get('query', '').lower()
             items = [item for item in self.capabilities(user) if not query or query in json.dumps(item, ensure_ascii=False).lower()]
+            from apps.common.custom_fields import available_models
+            from apps.common.custom_fields import _has_target_permission
+            custom_models = available_models(user, require_change=False)
+            if custom_models:
+                editable_models = [model for model in custom_models
+                                   if _has_target_permission(user, model, 'change')]
+                items.append({
+                    'resource': 'custom_fields', 'module': '通用自定义字段',
+                    'intent_mode': 'query+write' if editable_models else 'query',
+                    'operations': (['schema', 'read'] +
+                                   (['prepare', 'batch_prepare'] if editable_models else [])),
+                    'permission_code': '跟随业务模型查看/编辑权限',
+                    'execution_mode': 'mcp_preview',
+                    'tool_names': (['custom_fields_schema', 'custom_fields_read'] +
+                                   (['custom_fields_prepare', 'custom_fields_batch_prepare']
+                                    if editable_models else [])),
+                    'available_models': [
+                        {'app_label': model._meta.app_label, 'model': model._meta.model_name,
+                         'label': str(model._meta.verbose_name),
+                         'can_edit': model in editable_models} for model in custom_models
+                    ],
+                })
+                if query and not query in json.dumps(items[-1], ensure_ascii=False).lower():
+                    items.pop()
             offset = arguments.get('offset', 0)
             return {'success': True, 'items': items[offset:offset + 20], 'total': len(items),
                     'next_offset': offset + 20 if offset + 20 < len(items) else None}
@@ -365,6 +496,14 @@ class ProjectMCPRuntime:
                 'confirmation': {'required': True, 'message': message}}
 
     def action_schema(self, resource, operation, adapter):
+        if resource == 'custom_fields':
+            return {'type': 'object', 'properties': {
+                'app_label': {'type': 'string', 'minLength': 1, 'maxLength': 40},
+                'model': {'type': 'string', 'minLength': 1, 'maxLength': 60},
+                'object_id': OBJECT_ID_SCHEMA,
+                'values': {'type': 'object'},
+            }, 'required': ['app_label', 'model', 'object_id', 'values'],
+                'additionalProperties': False}
         schema = project_mcp_service._build_write_input_schema(resource, operation)
         properties = {key: value for key, value in schema['properties'].items() if key != 'object_ids'}
         required = [key for key in schema['required'] if key != 'object_ids']

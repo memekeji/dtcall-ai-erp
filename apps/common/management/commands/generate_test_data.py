@@ -39,6 +39,8 @@ LIMITED_MODELS = {
     'system.DeploymentRecord': '通过现有 get_state 初始化未授权部署单例；不伪造签名许可',
     'system.SchemaVersion': '核对实际迁移指纹后维护真实版本单例',
     'hrbp.RecruitmentConfig': '使用项目现有12个招聘阶段，不虚构额外阶段键',
+    'common.GenericCustomFieldDefinition': '字段定义按业务模型配置，不作为合成业务场景重复创建',
+    'common.GenericCustomFieldRecord': '字段值依赖实际业务记录，不作为合成业务场景重复创建',
 }
 
 
@@ -190,6 +192,7 @@ class Command(BaseCommand):
 
     def coverage_report(self):
         labels = {m._meta.label for m in apps.get_models() if m._meta.app_config.name.startswith('apps.')}
+        limited = set(LIMITED_MODELS)
         return {
             'as_of': str(self.day), 'data_count': self.count, 'user_count': self.user_count,
             'models': {label: {'table': apps.get_model(label)._meta.db_table,
@@ -198,7 +201,7 @@ class Command(BaseCommand):
                        for label, ids in sorted(self.ids.items())},
             'limited_models': LIMITED_MODELS,
             'through_tables': self.through_counts,
-            'uncovered': sorted(labels - self.ids.keys()),
+            'uncovered': sorted(labels - self.ids.keys() - limited),
         }
 
     def foundation(self):

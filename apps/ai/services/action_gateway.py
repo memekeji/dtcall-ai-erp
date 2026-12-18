@@ -34,6 +34,7 @@ from apps.ai.services.module_adapters.contact import ContactModuleAdapter
 from apps.ai.services.module_adapters.production_resource import ProductionResourceModuleAdapter
 from apps.ai.services.module_adapters.alert import AlertModuleAdapter
 from apps.ai.services.module_adapters.configured_model import ConfiguredModelModuleAdapter
+from apps.ai.services.module_adapters.custom_fields import CustomFieldsModuleAdapter
 
 
 class AIActionGateway:
@@ -85,6 +86,7 @@ class AIActionGateway:
         self.register(DepartmentModuleAdapter())
         self.register(InventoryModuleAdapter())
         self.register(AlertModuleAdapter())
+        self.register(CustomFieldsModuleAdapter())
         self.register(DocumentModuleAdapter())
         self.register(StockDocumentModuleAdapter('stockin'))
         self.register(StockDocumentModuleAdapter('stockout'))

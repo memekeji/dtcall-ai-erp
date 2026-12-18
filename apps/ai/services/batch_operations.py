@@ -7,9 +7,11 @@ MAX_BATCH_SIZE = 100
 
 
 @transaction.atomic
-def prepare_batch(runtime, user, requests):
+def prepare_batch(runtime, user, requests, precomputed_results=None):
     if not requests or len(requests) > MAX_BATCH_SIZE:
         return {'success': False, 'message': '每次批量预览必须包含 1 至 100 条记录，请缩小范围。'}
+    if precomputed_results is not None and len(precomputed_results) != len(requests):
+        return {'success': False, 'message': '复合任务预览数量不一致，请重新发起操作。'}
     plans, rows, seen = [], [], set()
     for index, request in enumerate(requests, 1):
         name, arguments = request['tool'], request['arguments']
@@ -18,14 +20,20 @@ def prepare_batch(runtime, user, requests):
             schema = native_mcp_registry.schema(user, arguments['operation_name'])
             if not schema.get('write') or schema.get('external'):
                 return {'success': False, 'message': '批量预览仅支持数据库写入，不包含查询或外部服务操作。'}
-        elif name != 'business_prepare':
+        elif name not in {'business_prepare', 'custom_fields_prepare'}:
             return {'success': False, 'message': '批量操作类型无效'}
-        result = runtime.call_tool(user, name, arguments)
+        result = (precomputed_results[index - 1]
+                  if precomputed_results is not None
+                  else runtime.call_tool(user, name, arguments))
         if not result.get('success') or not result.get('requires_confirmation') or not result.get('action_plan'):
             return {'success': False, 'message': f'第 {index} 条不能操作：{result.get("message", "缺少有效预览")}'}
         plan = result['action_plan']
         targets = [(change.get('app_label'), change.get('model_name'), str(change.get('object_pk')))
                    for change in result.get('change_set') or [] if str(change.get('object_pk')) != 'NEW']
+        custom = (result.get('action_plan') or {}).get('context') or {}
+        if custom.get('custom_object_id'):
+            targets.append((custom.get('custom_app_label'), custom.get('custom_model'),
+                            str(custom['custom_object_id'])))
         if seen.intersection(targets):
             return {'success': False, 'message': '同一目标记录不能在本次批量预览中重复出现'}
         seen.update(targets)

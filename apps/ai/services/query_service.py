@@ -6732,13 +6732,14 @@ class QueryService:
         from apps.finance.models import Expense, Payment
 
         queryset = self._apply_datetime_range_filter(Payment.objects.all(), entities, 'payment_date').order_by('-payment_date')
-        expense_ids = list(queryset.values_list('expense_id', flat=True)[self._page_slice(entities)])
+        payments = list(queryset[self._page_slice(entities)])
+        expense_ids = {payment.expense_id for payment in payments if payment.expense_id}
         expense_map = {
             expense.id: expense
             for expense in Expense.objects.filter(id__in=expense_ids)
         } if expense_ids else {}
         items = []
-        for payment in queryset[self._page_slice(entities)]:
+        for payment in payments:
             expense = expense_map.get(payment.expense_id)
             items.append({
                 'id': payment.id,

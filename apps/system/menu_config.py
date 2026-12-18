@@ -87,6 +87,14 @@ system_menus = {
         "sort": 8,
         "status": 1
     },
+    12582: {
+        "id": 12582,
+        "title": "通用自定义字段",
+        "src": "/common/custom-fields/",
+        "pid_id": 1096,
+        "sort": 9,
+        "status": 1
+    },
     1107: {
         "id": 1107,
         "title": "人事管理",

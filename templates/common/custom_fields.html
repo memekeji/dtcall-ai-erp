@@ -1,0 +1,263 @@
+{% extends 'home/base.html' %}
+{% load static %}
+{% block title %}通用自定义字段{% endblock %}
+{% block content %}
+<style>
+    .custom-field-workspace { padding: 18px; color: #243247; }
+    .custom-field-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
+    .custom-field-header h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .custom-field-header p { margin: 7px 0 0; color: #657386; font-size: 13px; line-height: 1.55; }
+    .custom-field-layout { display: grid; grid-template-columns: minmax(280px, 34%) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .custom-field-section { min-width: 0; padding: 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; }
+    .custom-field-section h2 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+    .custom-field-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    .custom-field-toolbar .layui-input { min-width: 150px; }
+    .custom-field-list { max-height: 380px; overflow: auto; border-top: 1px solid #edf0f4; }
+    .custom-field-pagination { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding-top:10px; }
+    .custom-field-record { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #edf0f4; }
+    .custom-field-record button { min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+    .custom-field-record.is-selected { background: #f1f7ff; }
+    .custom-field-muted { color: #64748b; font-size: 12px; }
+    .custom-field-table { width: 100%; border-collapse: collapse; }
+    .custom-field-table th, .custom-field-table td { padding: 9px 7px; border-bottom: 1px solid #edf0f4; text-align: left; vertical-align: middle; }
+    .custom-field-table th { color: #566477; font-size: 12px; font-weight: 600; }
+    .custom-field-value-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .custom-field-value-item { min-width: 0; }
+    .custom-field-value-item label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 13px; }
+    .custom-field-value-item .layui-textarea { min-height: 78px; }
+    .custom-field-empty { padding: 28px 12px; color: #64748b; text-align: center; border: 1px dashed #d6dee8; border-radius: 6px; }
+    .custom-field-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+    .custom-field-overlay { position: fixed; inset: 0; z-index: 1998; background: rgba(18, 30, 48, .28); }
+    .custom-field-drawer { position: fixed; z-index: 1999; top: 0; right: 0; width: min(480px, 100vw); height: 100dvh; overflow-y: auto; padding: 20px; background: #fff; box-shadow: -8px 0 28px rgba(15, 23, 42, .16); transform: translateX(102%); visibility: hidden; transition: transform .2s ease, visibility .2s; }
+    .custom-field-drawer.is-open { transform: translateX(0); visibility: visible; }
+    .custom-field-drawer h2 { margin: 0 0 18px; font-size: 18px; }
+    .custom-field-drawer .layui-form-item { margin-bottom: 14px; }
+    .custom-field-drawer .layui-form-label { width: 100px; }
+    .custom-field-drawer .layui-input-block { margin-left: 130px; }
+    @media (max-width: 860px) { .custom-field-workspace { padding: 12px; } .custom-field-layout { grid-template-columns: 1fr; } .custom-field-value-grid { grid-template-columns: 1fr; } }
+</style>
+
+<main class="layui-fluid custom-field-workspace">
+    <header class="custom-field-header">
+        <div>
+            <h1>通用自定义字段</h1>
+            <p>为有权限的业务模块增加扩展字段，并维护单条业务记录的字段值。业务主表结构与现有数据保持不变。</p>
+        </div>
+        {% if can_manage_definitions %}<button type="button" class="layui-btn" id="addCustomField" disabled><i class="layui-icon layui-icon-add-1"></i>新增字段</button>{% endif %}
+    </header>
+
+    <div class="custom-field-section" style="margin-bottom:18px">
+        <h2>选择业务记录</h2>
+        <div class="custom-field-toolbar">
+            <select id="modelSelect" class="layui-input" aria-label="业务模块" style="max-width:340px">
+                <option value="">正在加载可管理模块…</option>
+            </select>
+            <input id="recordSearch" class="layui-input" type="search" maxlength="100" placeholder="按名称、编号搜索记录" disabled>
+            <button id="searchRecords" type="button" class="layui-btn layui-btn-primary" disabled><i class="layui-icon layui-icon-search"></i>搜索</button>
+        </div>
+        <p id="selectedModelHint" class="custom-field-muted">请选择一个你有查看和编辑权限的模块。</p>
+    </div>
+
+    <div class="custom-field-layout">
+        <section class="custom-field-section" aria-labelledby="recordsTitle">
+            <h2 id="recordsTitle">业务记录</h2>
+            <div id="recordList" class="custom-field-list"><div class="custom-field-empty">先选择业务模块</div></div>
+            <div id="recordPagination" class="custom-field-pagination" hidden>
+                <button type="button" class="layui-btn layui-btn-primary layui-btn-xs" id="previousRecords" aria-label="上一页"><i class="layui-icon layui-icon-left"></i></button>
+                <span class="custom-field-muted" id="recordPageStatus"></span>
+                <button type="button" class="layui-btn layui-btn-primary layui-btn-xs" id="nextRecords" aria-label="下一页"><i class="layui-icon layui-icon-right"></i></button>
+            </div>
+        </section>
+        <section class="custom-field-section" aria-labelledby="fieldsTitle">
+            <h2 id="fieldsTitle">字段与字段值</h2>
+            <div id="selectedRecord" class="custom-field-empty">选择一条业务记录后，可以查看字段配置并维护字段值。</div>
+            <div id="definitionArea" hidden>
+                <table class="custom-field-table">
+                    <thead><tr><th>字段</th><th>标识</th><th>类型</th>{% if can_manage_definitions %}<th>状态</th><th>操作</th>{% endif %}</tr></thead>
+                    <tbody id="definitionRows"></tbody>
+                </table>
+                <div id="valueArea" style="margin-top:22px"></div>
+            </div>
+        </section>
+    </div>
+</main>
+
+<div id="customFieldOverlay" class="custom-field-overlay" hidden></div>
+<aside id="customFieldDrawer" class="custom-field-drawer" aria-hidden="true" aria-labelledby="drawerTitle">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px">
+        <h2 id="drawerTitle">新增字段</h2>
+        <button id="closeCustomFieldDrawer" type="button" class="layui-btn layui-btn-primary layui-btn-sm" aria-label="关闭字段编辑"><i class="layui-icon layui-icon-close"></i></button>
+    </div>
+    <form id="definitionForm" class="layui-form">
+        {% csrf_token %}
+        <input type="hidden" name="field_id">
+        <div class="layui-form-item"><label class="layui-form-label">字段名称</label><div class="layui-input-block"><input class="layui-input" name="name" maxlength="80" required></div></div>
+        <div class="layui-form-item"><label class="layui-form-label">字段标识</label><div class="layui-input-block"><input class="layui-input" name="key" maxlength="48" pattern="[a-z][a-z0-9_]{0,47}" required><div class="layui-form-mid layui-word-aux">小写字母开头；保存后不可更改</div></div></div>
+        <div class="layui-form-item"><label class="layui-form-label">字段类型</label><div class="layui-input-block"><select name="field_type"><option value="text">单行文本</option><option value="textarea">多行文本</option><option value="integer">整数</option><option value="number">小数</option><option value="date">日期</option><option value="datetime">日期时间</option><option value="boolean">是/否</option><option value="select">单选</option></select></div></div>
+        <div class="layui-form-item" id="optionsGroup" hidden><label class="layui-form-label">选项</label><div class="layui-input-block"><textarea class="layui-textarea" name="options_text" rows="5" placeholder="每行一项，可用“值|显示名称”区分"></textarea></div></div>
+        <div class="layui-form-item"><label class="layui-form-label">排序</label><div class="layui-input-block"><input class="layui-input" name="sort_order" type="number" min="0" max="9999" value="0"></div></div>
+        <div class="layui-form-item"><div class="layui-input-block"><input type="checkbox" name="is_required" value="1" title="必填"><input type="checkbox" name="is_list_display" value="1" title="列表显示"><input type="checkbox" name="is_active" value="1" title="启用" checked></div></div>
+        <div class="custom-field-actions"><button type="button" id="cancelCustomField" class="layui-btn layui-btn-primary">取消</button><button type="submit" class="layui-btn">保存字段</button></div>
+    </form>
+</aside>
+
+<script src="{% static 'layui/layui.js' %}"></script>
+<script>
+layui.use(['form', 'layer'], function () {
+    const form = layui.form;
+    const layer = layui.layer;
+    const api = '{% url "web_common:custom_field_api" %}';
+    const state = {models: [], fields: [], selectedId: null, selectedLabel: '', definitionsLoaded: false, page: 1, pageCount: 1};
+    const canManageFields = {{ can_manage_definitions|yesno:'true,false' }};
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const model = () => $('modelSelect').value.split('/');
+    const csrf = () => document.querySelector('[name=csrfmiddlewaretoken]')?.value || decodeURIComponent((document.cookie.match(/(?:^|; )csrftoken=([^;]*)/) || [,''])[1]);
+    function queryUrl(action, extra = {}) {
+        const [app_label, model_name] = model();
+        const query = new URLSearchParams({action, app_label, model: model_name, ...extra});
+        return api + '?' + query.toString();
+    }
+    async function request(url, options) {
+        const response = await fetch(url, options);
+        const body = await response.json();
+        if (!response.ok || body.code !== 0) throw new Error(Array.isArray(body.msg) ? body.msg.join(' ') : typeof body.msg === 'string' ? body.msg : JSON.stringify(body.msg));
+        return body.data;
+    }
+    function showDrawer(editing) {
+        $('definitionForm').reset();
+        $('definitionForm').elements.field_id.value = '';
+        $('definitionForm').elements.is_active.checked = true;
+        $('definitionForm').elements.sort_order.value = 0;
+        $('drawerTitle').textContent = editing ? '编辑字段' : '新增字段';
+        if (editing) {
+            const field = state.fields.find(item => item.id === editing);
+            if (!field) return;
+            $('definitionForm').elements.field_id.value = field.id;
+            $('definitionForm').elements.name.value = field.name;
+            $('definitionForm').elements.key.value = field.key;
+            $('definitionForm').elements.key.readOnly = true;
+            $('definitionForm').elements.field_type.value = field.field_type;
+            $('definitionForm').elements.sort_order.value = field.sort_order;
+            $('definitionForm').elements.is_required.checked = field.is_required;
+            $('definitionForm').elements.is_list_display.checked = field.is_list_display;
+            $('definitionForm').elements.is_active.checked = field.is_active;
+            $('definitionForm').elements.options_text.value = (field.options || []).map(option => option.value === option.label ? option.value : option.value + '|' + option.label).join('\n');
+        } else {
+            $('definitionForm').elements.key.readOnly = false;
+        }
+        $('customFieldOverlay').hidden = false;
+        $('customFieldDrawer').classList.add('is-open');
+        $('customFieldDrawer').setAttribute('aria-hidden', 'false');
+        form.render();
+        $('definitionForm').elements.name.focus();
+    }
+    function closeDrawer() {
+        $('customFieldDrawer').classList.remove('is-open');
+        $('customFieldDrawer').setAttribute('aria-hidden', 'true');
+        $('customFieldOverlay').hidden = true;
+    }
+    function optionList(text) {
+        return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+            const parts = line.split('|', 2).map(part => part.trim());
+            return {value: parts[0], label: parts[1] || parts[0]};
+        });
+    }
+    async function loadModels() {
+        state.models = await request(api + '?action=models');
+        $('modelSelect').innerHTML = '<option value="">选择业务模块</option>' + state.models.map(item => `<option value="${esc(item.app_label)}/${esc(item.model)}">${esc(item.label)}</option>`).join('');
+        const current = '{{ app_label|escapejs }}/{{ model_name|escapejs }}';
+        if (current !== '/') $('modelSelect').value = current;
+        form.render('select');
+        if ($('modelSelect').value) await loadRecords();
+    }
+    async function loadRecords() {
+        if (!$('modelSelect').value) return;
+        $('recordSearch').disabled = false;
+        $('searchRecords').disabled = false;
+        if (canManageFields) $('addCustomField').disabled = false;
+        const term = $('recordSearch').value.trim();
+        const result = await request(queryUrl('records', {q: term, page: state.page}));
+        const records = result.items || [];
+        state.page = result.page || 1;
+        state.pageCount = result.page_count || 1;
+        $('recordPagination').hidden = state.pageCount <= 1;
+        $('recordPageStatus').textContent = `${state.page} / ${state.pageCount} · ${result.total || 0} 条`;
+        $('previousRecords').disabled = state.page <= 1;
+        $('nextRecords').disabled = state.page >= state.pageCount;
+        $('recordList').innerHTML = records.length ? records.map(item => `<div class="custom-field-record ${String(item.id) === String(state.selectedId) ? 'is-selected' : ''}"><button type="button" class="layui-btn layui-btn-primary layui-btn-sm" data-record="${esc(item.id)}">${esc(item.label)}</button><span class="custom-field-muted">#${esc(item.id)}</span></div>`).join('') : '<div class="custom-field-empty">没有匹配记录，请调整关键词或确认当前用户的数据权限。</div>';
+        if (state.selectedId && records.some(item => String(item.id) === String(state.selectedId))) await loadValues(state.selectedId, state.selectedLabel);
+    }
+    function renderValueField(field, value) {
+        const name = esc(field.key), current = value ?? '';
+        const required = field.is_required ? 'required' : '';
+        let input;
+        if (field.field_type === 'textarea') input = `<textarea name="${name}" class="layui-textarea" ${required}>${esc(current)}</textarea>`;
+        else if (field.field_type === 'select') input = `<select name="${name}" ${required}><option value="">请选择</option>${(field.options || []).map(option => `<option value="${esc(option.value)}" ${String(current) === String(option.value) ? 'selected' : ''}>${esc(option.label)}</option>`).join('')}</select>`;
+        else if (field.field_type === 'boolean') input = `<input type="checkbox" name="${name}" value="true" lay-skin="switch" lay-text="是|否" ${current === true || current === 'true' ? 'checked' : ''}>`;
+        else {
+            const type = {integer:'number', number:'number', date:'date', datetime:'datetime-local'}[field.field_type] || 'text';
+            input = `<input name="${name}" class="layui-input" type="${type}" ${field.field_type === 'number' ? 'step="any"' : field.field_type === 'integer' ? 'step="1"' : ''} value="${esc(current)}" ${required}>`;
+        }
+        return `<div class="custom-field-value-item"><label for="custom_${name}">${esc(field.name)}${field.is_required ? ' <span style="color:#c24136">*</span>' : ''}</label><div>${input}</div></div>`;
+    }
+    async function loadValues(id, label) {
+        state.selectedId = id;
+        state.selectedLabel = label;
+        const data = await request(queryUrl('values', {object_id: id}));
+        state.fields = data.fields || [];
+        state.definitionsLoaded = true;
+        $('selectedRecord').className = 'custom-field-muted';
+        $('selectedRecord').textContent = `当前记录：${label}（ID ${id}）`;
+        $('definitionArea').hidden = false;
+        $('definitionRows').innerHTML = state.fields.length ? state.fields.map(field => `<tr><td>${esc(field.name)} ${field.is_required ? '<span style="color:#c24136">必填</span>' : ''}</td><td>${esc(field.key)}</td><td>${esc(field.field_type_display)}</td>${canManageFields ? `<td>${field.is_active ? '启用' : '停用'}</td><td><button type="button" class="layui-btn layui-btn-primary layui-btn-xs" data-edit-field="${field.id}">编辑</button><button type="button" class="layui-btn layui-btn-danger layui-btn-xs" data-delete-field="${field.id}">删除</button></td>` : ''}</tr>`).join('') : `<tr><td colspan="${canManageFields ? 5 : 3}" class="custom-field-muted">该模块还没有自定义字段。</td></tr>`;
+        $('valueArea').innerHTML = `<h3 style="font-size:14px;margin:0 0 12px">记录字段值</h3>${state.fields.some(field => field.is_active) ? `<form id="recordValuesForm" class="layui-form"><div class="custom-field-value-grid">${state.fields.filter(field => field.is_active).map(field => renderValueField(field, data.values?.[field.key])).join('')}</div><div class="custom-field-actions"><button class="layui-btn" type="submit">保存字段值</button></div></form>` : '<div class="custom-field-empty">启用字段后，可以在此记录自定义信息。</div>'}`;
+        form.render();
+    }
+    $('modelSelect').addEventListener('change', async () => { state.selectedId = null; state.page = 1; $('selectedRecord').className = 'custom-field-empty'; $('selectedRecord').textContent = '选择一条业务记录后，可以查看字段配置并维护字段值。'; $('definitionArea').hidden = true; try { await loadRecords(); } catch (error) { layer.msg(error.message); } });
+    $('searchRecords').addEventListener('click', () => { state.page = 1; loadRecords().catch(error => layer.msg(error.message)); });
+    $('recordSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); state.page = 1; loadRecords().catch(error => layer.msg(error.message)); } });
+    $('previousRecords').addEventListener('click', () => { if (state.page > 1) { state.page--; loadRecords().catch(error => layer.msg(error.message)); } });
+    $('nextRecords').addEventListener('click', () => { if (state.page < state.pageCount) { state.page++; loadRecords().catch(error => layer.msg(error.message)); } });
+    $('recordList').addEventListener('click', event => { const button = event.target.closest('[data-record]'); if (!button) return; loadValues(button.dataset.record, button.textContent).then(loadRecords).catch(error => layer.msg(error.message)); });
+    if (canManageFields) $('addCustomField').addEventListener('click', () => showDrawer(false));
+    $('closeCustomFieldDrawer').addEventListener('click', closeDrawer);
+    $('cancelCustomField').addEventListener('click', closeDrawer);
+    $('customFieldOverlay').addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDrawer(); });
+    $('definitionForm').elements.field_type.addEventListener('change', event => { $('optionsGroup').hidden = event.target.value !== 'select'; });
+    $('definitionRows').addEventListener('click', async event => {
+        const edit = event.target.closest('[data-edit-field]');
+        const remove = event.target.closest('[data-delete-field]');
+        if (edit) showDrawer(Number(edit.dataset.editField));
+        if (remove && confirm('删除字段会同时清除该模块所有记录中的此字段值，确定继续吗？')) {
+            try { await request(api, {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':csrf()}, body:JSON.stringify({action:'delete_definition',...Object.fromEntries(['app_label','model'].map((key,i)=>[key,model()[i]])),field_id:Number(remove.dataset.deleteField)})}); layer.msg('字段已删除'); await loadValues(state.selectedId,state.selectedLabel); }
+            catch (error) { layer.msg(error.message); }
+        }
+    });
+    $('definitionForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
+        const fieldId = formData.get('field_id');
+        const options = optionList(formData.get('options_text') || '');
+        const payload = {action:fieldId?'update_definition':'create_definition', app_label:model()[0], model:model()[1], field_id:fieldId || undefined,
+            name:formData.get('name'), key:formData.get('key'), field_type:formData.get('field_type'), options,
+            sort_order:Number(formData.get('sort_order') || 0), is_required:formData.has('is_required'),
+            is_list_display:formData.has('is_list_display'), is_active:formData.has('is_active')};
+        try { await request(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify(payload)}); closeDrawer(); layer.msg('字段已保存'); await loadValues(state.selectedId,state.selectedLabel); }
+        catch (error) { layer.msg(error.message); }
+    });
+    $('valueArea').addEventListener('submit', async event => {
+        if (event.target.id !== 'recordValuesForm') return;
+        event.preventDefault();
+        const values = {};
+        for (const [key,value] of new FormData(event.target)) values[key] = value;
+        for (const field of state.fields.filter(field => field.is_active && field.field_type === 'boolean')) values[field.key] = event.target.elements[field.key].checked;
+        const payload = {action:'save_values',app_label:model()[0],model:model()[1],object_id:state.selectedId,values};
+        try { await request(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify(payload)}); layer.msg('字段值已保存'); await loadValues(state.selectedId,state.selectedLabel); }
+        catch (error) { layer.msg(error.message); }
+    });
+    loadModels().catch(error => { $('modelSelect').innerHTML='<option value="">无法加载可管理模块</option>'; layer.msg(error.message); });
+});
+</script>
+{% endblock %}

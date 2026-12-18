@@ -230,6 +230,12 @@ PERMISSION_NODES = {
                     {'codename': 'batch_delete_backup', 'name': '批量删除'},
                 ]
             },
+            'custom_fields': {
+                'name': '通用自定义字段',
+                'permissions': [
+                    {'codename': 'manage_custom_fields', 'name': '字段管理'},
+                ]
+            },
         }
     },
 

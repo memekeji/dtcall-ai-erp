@@ -768,6 +768,9 @@ def generic_form_view(
 
     if request.method == 'POST':
         form = form_class(request.POST, instance=obj)
+        from apps.common.custom_fields import add_custom_fields_to_form
+        custom_action = 'change' if obj else 'add'
+        custom_fields = add_custom_fields_to_form(form, model_class, obj, request.user, action=custom_action)
 
         is_ajax = request.headers.get(
             'X-Requested-With') == 'XMLHttpRequest' or request.content_type == 'application/json'
@@ -775,7 +778,13 @@ def generic_form_view(
         if is_ajax:
             if form.is_valid():
                 try:
-                    form.save()
+                    from django.db import transaction
+                    with transaction.atomic():
+                        saved = form.save()
+                        if custom_fields:
+                            from apps.common.custom_fields import save_form_custom_field_values
+                            save_form_custom_field_values(request.user, model_class, saved, custom_fields,
+                                                          form.cleaned_data, action=custom_action)
                     return JsonResponse(
                         {'code': 0, 'msg': f'{model_class._meta.verbose_name}保存成功！'})
                 except Exception as e:
@@ -786,7 +795,13 @@ def generic_form_view(
         else:
             if form.is_valid():
                 try:
-                    form.save()
+                    from django.db import transaction
+                    with transaction.atomic():
+                        saved = form.save()
+                        if custom_fields:
+                            from apps.common.custom_fields import save_form_custom_field_values
+                            save_form_custom_field_values(request.user, model_class, saved, custom_fields,
+                                                          form.cleaned_data, action=custom_action)
                     return JsonResponse(
                         {'code': 0, 'msg': f'{model_class._meta.verbose_name}保存成功！'})
                 except Exception as e:
@@ -796,12 +811,16 @@ def generic_form_view(
                     {'code': 1, 'msg': '表单验证失败', 'errors': form.errors})
     else:
         form = form_class(instance=obj)
+        from apps.common.custom_fields import add_custom_fields_to_form
+        custom_fields = add_custom_fields_to_form(form, model_class, obj, request.user,
+                                                  action='change' if obj else 'add')
 
     context = {
         'form': form,
         'object': obj,
         'page_title': f"{'编辑' if obj else '新增'}{model_class._meta.verbose_name}",
         'back_url': success_url,
+        'custom_field_form_fields': [form[f'custom_field_{field.key}'] for field in custom_fields],
     }
 
     return render(request, template_name, context)

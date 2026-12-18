@@ -70,6 +70,7 @@ class MCPAssistant:
                 '成交客户金额排名、最大成交客户用 customer_deal_ranking，需自己的客户时传 scope=owned_by_me。系统成交口径是存在未删除订单，不得擅自按订单履约状态定义成交。'
                 '查询结果为空时，只能说明没有匹配记录并复述实际使用的筛选条件；禁止编造可能原因、建议筛选条件、泛化推荐或未执行的检查。'
                 'business_prepare 只生成变更预览，用户明确确认后才会执行。不得尝试自行确认。'
+                '自定义字段先使用 custom_fields_schema 查看字段定义，再用 custom_fields_read 读取；写入调用 custom_fields_prepare，批量相同字段值调用 custom_fields_batch_prepare。'
                 '明确的写入请求不能只返回查询结果；应调用准备工具生成预览，或具体说明缺少的字段、目标、权限或能力。'
                 '批量操作在数据范围、写入字段和值已经明确时，不得以单条契约遗漏 object_ids 为由重复询问；必须调用批量预览工具列出全部候选供用户选择。'
                 '订单 status 是履约状态，finance_status 是财务同步状态，均不是收款状态。收款请先查订单财务、应收和收款记录，按真实财务流程办理。'
@@ -104,6 +105,8 @@ class MCPAssistant:
             native_tools = [tool for tool in native_tools if tool['function']['name'] in {'business_prepare','business_action_schema'}]
         components = []
         calls = []
+        prepared_action_requests = []
+        prepared_action_results = []
         called_query_resources = set()
         citations = []
         grounded = False
@@ -128,13 +131,41 @@ class MCPAssistant:
                 message = client.tool_completion(messages, native_tools)
                 tool_calls = message.get('tool_calls') or []
                 if not tool_calls:
+                    if prepared_action_requests:
+                        if len(prepared_action_requests) == 1:
+                            return {
+                                **prepared_action_results[0], 'source': 'ai', 'confidence': 1.0,
+                                'ai_available': True, 'model_name': config.get('model_name'),
+                                'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
+                            }
+                        from apps.ai.services.batch_operations import prepare_batch
+
+                        result = prepare_batch(
+                            project_mcp_runtime,
+                            user,
+                            prepared_action_requests,
+                            precomputed_results=prepared_action_results,
+                        )
+                        if result.get('success') and result.get('requires_confirmation'):
+                            result['components'] = [
+                                {'type': 'table', 'title': '复合任务预览',
+                                 'columns': [{'key': 'key', 'label': '序号'},
+                                             {'key': 'record', 'label': '记录'},
+                                             {'key': 'action', 'label': '操作'}],
+                                 'rows': (result.get('task') or {}).get('batch_items') or []}
+                            ]
+                        return {
+                            **result, 'source': 'ai', 'confidence': 1.0,
+                            'ai_available': True, 'model_name': config.get('model_name'),
+                            'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
+                        }
                     text = (message.get('content') or '').strip()
                     if not text:
                         return self._error('AI 未返回有效回复，请重试')
                     if write_requested and not write_schema_checked and not write_correction_attempted:
                         write_correction_attempted = True
                         messages.extend([{'role': 'assistant', 'content': text}, {'role': 'user', 'content':
-                            '当前请求包含写操作。请先查看相应 business_action_schema 或 native_operation_schema，'
+                        '当前请求包含写操作。请先查看相应 business_action_schema、custom_fields_schema 或 native_operation_schema，'
                             '再准备变更预览。信息不足时列明缺少的信息；不能仅返回查询结果或声称已执行。'}])
                         continue
                     if write_requested and not write_schema_checked:
@@ -142,7 +173,7 @@ class MCPAssistant:
                     if write_requested and not write_prepare_attempted and not write_prepare_correction_attempted:
                         write_prepare_correction_attempted = True
                         messages.extend([{'role': 'assistant', 'content': text}, {'role': 'user', 'content':
-                            '这是明确的业务写入请求。请调用 business_prepare 或 native_operation，传入已经收集的已知字段；'
+                            '这是明确的业务写入请求。请调用 business_prepare、custom_fields_prepare、custom_fields_batch_prepare 或 native_operation，传入已经收集的已知字段；'
                             '系统会验证必填项，缺失时会在对话显示动态表单。不得仅用文字追问或声称完成，也不得执行写入。'}])
                         continue
                     if write_requested and not write_prepare_attempted:
@@ -205,11 +236,6 @@ class MCPAssistant:
                         'citations': citations, 'grounded': grounded,
                         'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
                     }
-                if len(tool_calls) > 1:
-                    names = [((call.get('function') or {}).get('name')
-                              if isinstance(call, dict) else None) for call in tool_calls]
-                    if any(name not in self.READ_ONLY_TOOLS for name in names):
-                        return self._error('AI 返回了多个并行操作，请拆分需求后重试')
                 parsed_calls = []
                 normalized_tool_calls = []
                 invalid_argument = False
@@ -249,7 +275,7 @@ class MCPAssistant:
                     continue
 
                 for call, function, arguments in parsed_calls:
-                    if batch_write_requested and function['name'] in {'business_prepare', 'native_operation'}:
+                    if batch_write_requested and function['name'] in {'business_prepare', 'custom_fields_prepare', 'native_operation'}:
                         # Read-only native calls are allowed to discover the candidates.
                         is_read = False
                         if function['name'] == 'native_operation':
@@ -264,7 +290,7 @@ class MCPAssistant:
                         if not is_read:
                             calls.append({'name': function['name'], 'success': False})
                             messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps({
-                                'success': False, 'message': '批量写入请求必须使用 business_batch_prepare 或 native_batch_prepare，展示候选列表供用户选择确认；不能退为单条写入。'}, ensure_ascii=False)})
+                                'success': False, 'message': '普通业务批量写入使用 business_batch_prepare 或 native_batch_prepare；批量自定义字段写入使用 custom_fields_batch_prepare。请展示候选列表供用户选择确认；不能退为单条写入。'}, ensure_ascii=False)})
                             continue
                     collection_query = any(marker in str(query or '') for marker in
                                            ('收款', '回款', '到账', '应收', '已收款'))
@@ -318,11 +344,11 @@ class MCPAssistant:
                             result = call_arguments
                         else:
                             result = project_mcp_runtime.call_tool(user, function['name'], call_arguments)
-                        if write_requested and function['name'] in {'business_prepare', 'business_batch_prepare', 'native_operation'}:
+                        if write_requested and function['name'] in {'business_prepare', 'custom_fields_prepare', 'custom_fields_batch_prepare', 'business_batch_prepare', 'native_operation'}:
                             write_prepare_attempted = True
                         if result.get('requires_input') and isinstance(result.get('input_request'), dict):
                             result['input_request']['original_query'] = intent_query
-                        if function['name'] in {'business_action_schema', 'native_operation_schema'} and result.get('success'):
+                        if function['name'] in {'business_action_schema', 'custom_fields_schema', 'native_operation_schema'} and result.get('success'):
                             write_schema_checked = True
                         if (function['name'] == 'business_query' and arguments.get('resource')
                                 and result.get('success', True)):
@@ -332,6 +358,25 @@ class MCPAssistant:
                     except (ValueError, PermissionError, KeyError, TypeError) as exc:
                         result = {'success': False, 'message': str(exc)}
                     calls.append({'name': function['name'], 'success': result.get('success', True)})
+                    if (result.get('requires_confirmation') and result.get('action_plan')
+                            and function['name'] in {'business_prepare', 'custom_fields_prepare', 'native_operation'}):
+                        if len(parsed_calls) == 1:
+                            return {
+                                **result, 'source': 'ai', 'confidence': 1.0, 'ai_available': True,
+                                'model_name': config.get('model_name'),
+                                'mcp_context': {'protocol': PROTOCOL_VERSION, 'tool_calls': calls},
+                            }
+                        if len(prepared_action_requests) >= 100:
+                            return self._error('单次对话最多准备100项业务变更，请缩小复合任务范围')
+                        prepared_action_requests.append({
+                            'tool': function['name'], 'arguments': call_arguments,
+                        })
+                        prepared_action_results.append(result)
+                        encoded = json.dumps(self._model_payload(result), ensure_ascii=False,
+                                             cls=DjangoJSONEncoder)
+                        messages.append({'role': 'tool', 'tool_call_id': call['id'],
+                                         'content': encoded[:60000]})
+                        continue
                     if result.get('authoritative_answer') or result.get('requires_input') or (result.get('requires_confirmation') and result.get('action_plan')) or result.get('requires_client_action'):
                         return {
                             **result, 'source': 'ai', 'confidence': 1.0, 'ai_available': True,
