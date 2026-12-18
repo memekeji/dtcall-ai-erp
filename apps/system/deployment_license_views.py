@@ -22,26 +22,29 @@ PLAN_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{1,63}')
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def status_view(request):
+    verified = None
     if request.method == 'POST':
         try:
             payload = json.loads(request.body) if len(request.body) <= 2048 else None
         except (ValueError, UnicodeError):
             payload = None
-        if payload == {'refreshRenewal': True}:
+        if payload in ({'refreshRenewal': True}, {'refreshAuthorization': True}):
             if not request.user.is_superuser:
                 return HttpResponseForbidden('仅部署管理员可以验证续费结果。')
             state = deployment.get_state()
-            if state.uuid and deployment.license_status(state) in RENEWABLE:
-                deployment.sync_license_if_due(state, renewal=True, force=True)
-        elif not deployment.accept_relay(payload):
+            verified = deployment.refresh_license() if state.uuid else False
+        elif deployment.accept_relay(payload):
+            verified = True
+        else:
             return JsonResponse({'msg': '未能核验官网授权响应'}, status=400)
     state = deployment.get_state()
     if request.method == 'GET' and settings.DTCALL_DEPLOYMENT_WORKER:
         state = deployment.observe_deployment_domain(state, request)
         state = deployment.sync_license_if_due(state)
-    relay = deployment.relay_offer(state) if request.method == 'GET' else None
+    relay = deployment.relay_offer(state, force=verified is False) if request.method == 'GET' or verified is False else None
     status = deployment.license_status(state)
-    return JsonResponse({'uuid': state.uuid, 'status': status, 'relay': relay,
+    return JsonResponse({'uuid': state.uuid, 'status': status, 'relay': relay, 'verified': verified,
+                         'canVerify': request.user.is_superuser and bool(state.uuid),
                          'canRenew': request.user.is_superuser and bool(state.uuid) and status in RENEWABLE,
                          'needsChoice': request.user.is_superuser and state.telemetry_choice != 'declined'
                          and state.data.get('consent_version') != deployment.CONSENT_VERSION

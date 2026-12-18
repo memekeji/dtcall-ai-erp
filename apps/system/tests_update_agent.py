@@ -233,7 +233,7 @@ class UpdateComposeCommandTests(SimpleTestCase):
             compose_dir = target_dir / 'compose'
             compose_dir.mkdir()
             (compose_dir / 'docker-compose.yml').write_text(
-                'services:\n  web:\n    build: ..\n  update-agent:\n    build: ..\n',
+                'services:\n  migration:\n    build: ..\n  web:\n    build: ..\n  update-agent:\n    build: ..\n',
                 encoding='utf-8',
             )
 
@@ -247,13 +247,14 @@ class UpdateComposeCommandTests(SimpleTestCase):
         self.assertIn('--project-name', command)
         self.assertIn('dtcall', command)
         self.assertIn('web', command)
+        self.assertIn('migration', command)
         self.assertNotIn('update-agent', command)
 
 
 class RunningReleaseVerificationTests(SimpleTestCase):
     @patch('apps.system.update_center_service.time.sleep')
     @patch('apps.system.update_center_service.subprocess.run')
-    def test_verifies_web_container_build_and_employee_timestamp_migration(
+    def test_verifies_web_container_build_and_all_database_migrations(
         self, mock_run, _mock_sleep
     ):
         from apps.system.update_center_service import verify_running_release
@@ -264,11 +265,7 @@ class RunningReleaseVerificationTests(SimpleTestCase):
             Mock(returncode=0, stdout='true\n', stderr=''),
             Mock(returncode=0, stdout='2026.08.12.8\n', stderr=''),
             Mock(returncode=0, stdout='expected-build\n', stderr=''),
-            Mock(
-                returncode=0,
-                stdout='[X]  user.0004_normalize_admin_legacy_timestamps\n',
-                stderr='',
-            ),
+            Mock(returncode=0, stdout='数据库迁移与结构版本检查通过\n', stderr=''),
         ]
 
         with patch(
@@ -285,4 +282,27 @@ class RunningReleaseVerificationTests(SimpleTestCase):
         self.assertTrue(result['success'])
         self.assertEqual(result['version'], '2026.08.12.8')
         self.assertEqual(result['build'], 'expected-build')
-        self.assertTrue(result['employee_timestamp_migration_applied'])
+        self.assertTrue(result['database_schema_ready'])
+        self.assertEqual(mock_run.call_args.args[0][-3:], ['manage.py', 'prepare_database', '--check'])
+
+    @patch('apps.system.update_center_service.time.sleep')
+    @patch('apps.system.update_center_service.subprocess.run')
+    def test_running_release_is_rejected_when_database_migrations_are_pending(
+        self, mock_run, _mock_sleep
+    ):
+        from apps.system.update_center_service import verify_running_release
+
+        mock_run.side_effect = [
+            Mock(returncode=0, stdout='Docker Compose version v2\n', stderr=''),
+            Mock(returncode=0, stdout='container-id\n', stderr=''),
+            Mock(returncode=0, stdout='true\n', stderr=''),
+            Mock(returncode=0, stdout='2.0\n', stderr=''),
+            Mock(returncode=0, stdout='build-2\n', stderr=''),
+            Mock(returncode=1, stdout='', stderr='数据库仍有未完成迁移'),
+        ]
+
+        with patch('apps.system.update_center_service.compose_file_for_release', return_value=Path(__file__)):
+            result = verify_running_release('2.0', 'build-2', timeout_seconds=1, interval_seconds=0)
+
+        self.assertFalse(result['success'])
+        self.assertIn('数据库迁移或结构版本检查未通过', result['error'])

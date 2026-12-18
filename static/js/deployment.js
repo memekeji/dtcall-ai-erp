@@ -123,7 +123,7 @@
         if (statusLabel) statusLabel.textContent = text || (state.status === 'active' ? '授权有效' : '首次验证等待中');
         const canRenew = Boolean(state.canRenew && text);
         if (renewalOpen) renewalOpen.hidden = !canRenew;
-        if (licenseRefresh) licenseRefresh.hidden = !canRenew;
+        if (licenseRefresh) licenseRefresh.hidden = !state.canVerify;
         if (!canRenew && renewalDialog?.open) renewalDialog.close();
         if (renewal) {
             renewal.hidden = !canRenew;
@@ -161,14 +161,18 @@
         const deadline = Date.now() + 15_000;
         while (active && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
         const state = await check(true);
-        if (state?.status === 'active') {
+        if (state?.verified && state.status === 'active') {
             window.location.reload();
             return;
         }
         if (licenseRefreshResult) {
-            licenseRefreshResult.textContent = state?.status === 'commercial_required'
+            licenseRefreshResult.textContent = !state?.verified && state?.status === 'active'
+                ? '本次未能连接官网，仍在使用本地已验证授权；系统会继续自动重试。'
+                : state?.status === 'commercial_required'
                 ? '验证完成：官网记录仍未启用商业授权或业务写入权限。请先在官网保存授权，再重新验证。'
-                : state ? `验证完成：${readOnlyMessages[state.status] || '授权仍不可用。'}` : '暂时无法连接官网或验证失败，请检查网络后重试。';
+                : state?.verified ? `官网已响应：${readOnlyMessages[state.status] || '授权仍不可用。'}`
+                : state ? `官网核验未完成：${readOnlyMessages[state.status] || '授权仍不可用。'}`
+                : '暂时无法连接官网或验证失败，请检查网络后重试。';
         }
         licenseRefresh.disabled = false;
     });

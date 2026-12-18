@@ -6,7 +6,7 @@ import tempfile
 from unittest.mock import patch
 from pathlib import Path
 
-from scripts.build_release_zip import bundle_license_public_key, copy_voice_models, is_python_release_file, shell_scripts
+from scripts.build_release_zip import bundle_license_public_key, compose_content, copy_voice_models, is_python_release_file, shell_scripts
 
 
 class PythonReleaseFileSelectionTests(unittest.TestCase):
@@ -78,6 +78,13 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         for path in included_paths:
             with self.subTest(path=path):
                 self.assertTrue(is_python_release_file(path))
+
+    def test_release_compose_runs_database_migration_before_web(self):
+        compose = compose_content(Path(__file__).parents[1] / 'docker-compose.yml')
+
+        self.assertIn("command: ['python', 'manage.py', 'prepare_database', '--startup']", compose)
+        self.assertIn('migration:\n    condition: service_completed_successfully', compose)
+        self.assertLess(compose.index('  migration:'), compose.index('  web:'))
 
     def test_generated_install_and_update_scripts_use_privileged_agent(self):
         scripts = shell_scripts()
@@ -173,7 +180,7 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertIn('verify_running_release', source)
         self.assertIn('/app/VERSION', source)
         self.assertIn('/app/BUILD', source)
-        self.assertIn('0004_normalize_admin_legacy_timestamps', source)
+        self.assertIn('python manage.py prepare_database --check', source)
 
 
 if __name__ == '__main__':

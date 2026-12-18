@@ -191,6 +191,21 @@ class GenericCustomFieldTests(TestCase):
         request.user = self.user
         self.assertTrue(middleware._has_permission(request, request.path))
 
+    def test_workspace_view_renders_for_field_manager(self):
+        from django.contrib.auth.models import Permission
+        from apps.common.views import custom_field_workspace
+
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', codename='manage_custom_fields',
+        ))
+        request = RequestFactory().get('/common/custom-fields/?embedded=1')
+        request.user = self.user
+
+        response = custom_field_workspace(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '通用自定义字段')
+
     def test_regular_editor_cannot_change_field_definitions(self):
         from django.test import RequestFactory
         from apps.common.views import custom_field_api

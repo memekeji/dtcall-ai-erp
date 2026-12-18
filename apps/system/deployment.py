@@ -335,10 +335,11 @@ def _relay_mac(state, purpose, *values):
     return hmac.digest(key, payload, 'sha256').hex()
 
 
-def relay_offer(state):
+def relay_offer(state, *, force=False):
     now = now_ms()
     if (not state.uuid or not (state.data.get('direct_license') or state.license)
-            or (now < state.last_verified_at + VERIFY_INTERVAL and license_status(state, now) == 'active')):
+            or (not force and now < state.last_verified_at + VERIFY_INTERVAL
+                and license_status(state, now) == 'active')):
         return None
     try:
         binding = direct_binding(state)
@@ -565,29 +566,37 @@ def _sync_license(state):
                                              'domain': binding['domain'],
                                              **({'protocolVersion': 3} if release_guard.PUBLIC_KEY else {})}, headers=headers)
         if isinstance(result, dict) and set(result) == {'claims', 'signature'}:
-            if not accept_bound_license(result):
+            accepted = accept_bound_license(result)
+            if not accepted:
                 logger.warning('Official signed license was rejected')
-            return
+            return accepted
         if release_guard.PUBLIC_KEY:
             logger.warning('Protected release requires a signed v3 commercial license; legacy response ignored')
-            return
+            return False
         if not accept_direct_license(state, result, binding, now_ms()):
             logger.warning('部署授权未更新：官网响应身份或时序不匹配；保留本地缓存')
+            return False
+        return True
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 409:
             state.data['direct_denied'] = True
             _save(state)
         logger.warning('部署授权未同步：官网返回 HTTP %s', exc.response.status_code)
+        return False
     except httpx.RequestError:
         logger.warning('部署授权未同步：无法连接官网；保留本地缓存')
+        return False
     except InvalidToken:
         logger.warning('部署授权未同步：无法解密部署凭据；请检查 DJANGO_SECRET_KEY 是否变更')
+        return False
     except (KeyError, OSError, TypeError, ValueError, AttributeError):
         logger.warning('部署授权未同步：请检查授权地址及官网接口响应；保留本地缓存')
+        return False
 
 
 def refresh_license():
-    _sync_license(get_state())
+    state = get_state()
+    return bool(_sync_license(state))
 
 
 def observe_clock(state, now):

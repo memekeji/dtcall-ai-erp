@@ -794,26 +794,19 @@ def verify_running_release(
             "error": f"运行构建不匹配: 期望 {build}，实际 {running_build.stdout.strip() or 'unknown'}",
         }
 
-    migration_status = execute_in_web(
-        "python", "manage.py", "showmigrations", "user", "--plan"
-    )
+    migration_status = execute_in_web("python", "manage.py", "prepare_database", "--check")
     if migration_status.returncode != 0:
-        return {"success": False, "error": "无法检查员工数据迁移状态"}
-    migration_name = "0004_normalize_admin_legacy_timestamps"
-    if not any(
-        migration_name in line and "[X]" in line
-        for line in migration_status.stdout.splitlines()
-    ):
+        output = (migration_status.stderr or migration_status.stdout or "").strip()
         return {
             "success": False,
-            "error": f"员工时间迁移 {migration_name} 尚未应用",
+            "error": "数据库迁移或结构版本检查未通过；更新未验收。 " + output[-1000:],
         }
 
     return {
         "success": True,
         "version": normalize_version(version),
         "build": build.strip(),
-        "employee_timestamp_migration_applied": True,
+        "database_schema_ready": True,
     }
 
 

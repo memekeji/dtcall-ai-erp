@@ -39,6 +39,15 @@ class BaotaUpdateTests(SimpleTestCase):
         temporary = Mock()
         temporary.__enter__ = Mock(return_value='/work')
         temporary.__exit__ = Mock(return_value=False)
+
+        def run_command(command, **_kwargs):
+            if len(command) >= 3 and command[1:2] == ['manage.py']:
+                events.append(('command', command[2]))
+            return Mock(returncode=0, stdout='', stderr='')
+
+        def signal_master(*_args):
+            events.append('reload')
+
         patches = [
             patch.object(baota_update, 'BASE_DIR', Path('/project')),
             patch.object(baota_update, 'check_baota_target', return_value=(123, '1.0')),
@@ -54,12 +63,12 @@ class BaotaUpdateTests(SimpleTestCase):
             patch.object(baota_update.os, 'pidfd_open', return_value=9, create=True),
             patch.object(baota_update.os, 'close'),
             patch.object(baota_update.os, 'pidfd_send_signal', create=True),
-            patch.object(baota_update.signal, 'pidfd_send_signal', create=True),
+            patch.object(baota_update.signal, 'pidfd_send_signal', side_effect=signal_master, create=True),
             patch.object(baota_update.signal, 'SIGHUP', 1, create=True),
             patch.object(baota_update, 'gunicorn_master'),
             patch.object(baota_update, 'install_baota_requirements', side_effect=lambda path: events.append(('install', path))),
             patch.object(baota_update, 'replace_application', side_effect=lambda *args: events.append('replace')),
-            patch.object(baota_update.subprocess, 'run'),
+            patch.object(baota_update.subprocess, 'run', side_effect=run_command),
             patch.object(baota_update, 'verify_running_baota'),
         ]
         with ExitStack() as stack:
@@ -68,7 +77,11 @@ class BaotaUpdateTests(SimpleTestCase):
             result = baota_update.apply_baota_update('2.0', pid_file, 'example.test', 8000)
 
         self.assertTrue(result['success'])
-        self.assertEqual(events, ['backup', ('install', Path('/stage/requirements.txt')), 'replace'])
+        self.assertEqual(events, [
+            'backup', ('install', Path('/stage/requirements.txt')), 'replace',
+            ('command', 'prepare_database'), ('command', 'ensure_default_flows'),
+            ('command', 'collectstatic'), ('command', 'check'), 'reload',
+        ])
 
     def test_wrong_project_cannot_be_signalled(self):
         from apps.system.baota_update import gunicorn_master

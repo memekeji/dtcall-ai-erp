@@ -179,7 +179,13 @@ def _prepare_schema_once(backup_done):
 def prepare_schema(*, apply=True):
     if not apply:
         version, pending, _ = migration_state()
-        if pending or not SchemaVersion.objects.filter(pk=1, version=version).exists():
+        if pending:
+            raise CommandError('数据库尚有未完成迁移；请先在 Web worker 外运行 python manage.py prepare_database')
+        from apps.system.database_setup import _schema_gaps
+        missing_tables, missing_columns = _schema_gaps(connection)
+        if missing_tables or missing_columns:
+            raise CommandError(f'数据库结构检查未通过：缺少表 {missing_tables}，缺少列 {missing_columns}')
+        if not SchemaVersion.objects.filter(pk=1, version=version).exists():
             raise CommandError('数据库尚未准备好；请先在 Web worker 外运行 python manage.py prepare_database')
         return False
     backup_done = []

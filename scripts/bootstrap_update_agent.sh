@@ -42,10 +42,8 @@ verify_running_release() {
     [[ "$running_version" == "$version" ]] || fail "running web VERSION mismatch: expected ${version}, got ${running_version:-missing}"
     [[ "$running_build" == "$build" ]] || fail "running web BUILD mismatch: expected ${build}, got ${running_build:-missing}"
 
-    migration_status="$("${compose_command[@]}" "${compose_base_args[@]}" exec -T web python manage.py showmigrations user --plan 2>&1)" \
-        || fail "could not inspect user migrations in running web container"
-    grep -Eq '\[X\].*0004_normalize_admin_legacy_timestamps' <<<"$migration_status" \
-        || fail "employee timestamp migration 0004_normalize_admin_legacy_timestamps is not applied"
+    migration_status="$("${compose_command[@]}" "${compose_base_args[@]}" exec -T web python manage.py prepare_database --check 2>&1)" \
+        || fail "database migration or schema-version check failed: ${migration_status}"
 }
 
 [[ "${EUID}" -eq 0 ]] || fail "please run this script with sudo"

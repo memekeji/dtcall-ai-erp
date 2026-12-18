@@ -22,6 +22,20 @@ class SchemaStartupTests(SimpleTestCase):
         with self.assertRaisesMessage(CommandError, 'prepare_database'):
             prepare_schema(apply=False)
 
+    @patch('apps.system.schema_startup.SchemaVersion')
+    @patch('apps.system.schema_startup.migration_state', return_value=('current', False, True))
+    def test_check_rejects_missing_columns_even_when_migration_history_is_current(
+        self, state, version, repair, gaps, lock,
+    ):
+        from apps.system.schema_startup import prepare_schema
+
+        gaps.return_value = ((), {'crm_customer': ('name',)})
+        with self.assertRaisesMessage(CommandError, '缺少列'):
+            prepare_schema(apply=False)
+        version.objects.filter.assert_not_called()
+        lock.assert_not_called()
+        version.objects.update_or_create.assert_not_called()
+
     @patch('apps.system.schema_startup.time.sleep')
     @patch('apps.system.schema_startup.connection')
     @patch('apps.system.schema_startup.SchemaVersion')

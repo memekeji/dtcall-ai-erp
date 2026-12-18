@@ -254,11 +254,55 @@ class DeploymentTests(TestCase):
         refresh.assert_not_called()
         self.client.force_login(Admin.objects.create_superuser(username='renewal-refresh-admin', password='test-only-password'))
         for _ in range(2):
-            self.assertEqual(self.client.post(url, payload, content_type='application/json').status_code, 200)
+            response = self.client.post(url, payload, content_type='application/json')
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()['verified'])
         self.assertEqual(refresh.call_count, 2)
-        state = refresh.call_args.args[0]
-        self.assertGreaterEqual(state.data['renewal_check_at'], deployment.now_ms())
-        self.assertLessEqual(state.data['renewal_check_at'], deployment.now_ms() + 15_000)
+
+    @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
+    def test_admin_can_immediately_refresh_an_active_cached_authorization(self):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(
+            self.signed(expires=self.now + 86_400_000), UUID, allow_register=True, now=self.now,
+        ))
+        expired_grant = self.signed(expires=self.now - 1, revision=2)
+
+        def refresh(_state):
+            return deployment.accept_license(expired_grant, UUID, now=self.now)
+
+        self.client.force_login(Admin.objects.create_superuser(
+            username='active-license-refresh-admin', password='test-only-password',
+        ))
+        with patch('apps.system.deployment._sync_license', side_effect=refresh):
+            response = self.client.post(
+                reverse('system:deployment_status'), {'refreshAuthorization': True},
+                content_type='application/json',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['verified'])
+        self.assertTrue(response.json()['canVerify'])
+        self.assertEqual(response.json()['status'], 'expired')
+
+    @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
+    def test_unreachable_official_verification_is_not_reported_as_success(self):
+        from apps.user.models import Admin
+
+        self.assertTrue(deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now))
+        self.client.force_login(Admin.objects.create_superuser(
+            username='offline-license-refresh-admin', password='test-only-password',
+        ))
+        with patch('apps.system.deployment._sync_license', return_value=False):
+            response = self.client.post(
+                reverse('system:deployment_status'), {'refreshRenewal': True},
+                content_type='application/json',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['verified'])
+        self.assertEqual(response.json()['status'], 'active')
+        self.assertIsNotNone(response.json()['relay'])
 
     @patch('apps.system.deployment_license_views.deployment.request_official')
     def test_renewal_order_creation_is_superuser_only_and_uses_instance_proof(self, send):
@@ -324,6 +368,8 @@ class DeploymentTests(TestCase):
     def test_no_public_key_required_and_cache_is_bound_to_machine_and_domain(self, send):
         send.return_value = self.signed()['claims']
         deployment.refresh_license()
+        self.assertEqual(send.call_args.args[0], 'direct')
+        self.assertEqual(deployment.get_state().uuid, UUID)
         self.assertEqual(deployment.license_status(), 'active')
         self.assertEqual(deployment.license_status(now=self.now + deployment.TEN_DAYS), 'offline_expired')
         with override_settings(DTCALL_MACHINE_ID='other-machine'):
