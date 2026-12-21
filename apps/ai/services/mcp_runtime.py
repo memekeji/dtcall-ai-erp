@@ -250,7 +250,7 @@ class ProjectMCPRuntime:
         if name in {'custom_fields_schema', 'custom_fields_read', 'custom_fields_prepare'}:
             from django.contrib.contenttypes.models import ContentType
             from apps.common.custom_fields import (
-                get_business_model, get_record_values, get_target,
+                get_business_model, get_record_values, get_target, public_record_values,
             )
             from apps.common.models import GenericCustomFieldDefinition, GenericCustomFieldRecord
             try:
@@ -266,7 +266,7 @@ class ProjectMCPRuntime:
                     ).order_by('sort_order', 'id')
                     return {'success': True, 'fields': [{
                         'key': field.key, 'name': field.name, 'type': field.field_type,
-                        'required': field.is_required, 'options': field.options,
+                        'required': field.is_required, 'options': field.options, 'configuration': field.configuration,
                     } for field in fields]}
                 target = get_target(user, model, arguments['object_id'], action='change' if write else 'view')
                 if name == 'custom_fields_read':
@@ -274,7 +274,7 @@ class ProjectMCPRuntime:
                     return {'success': True, 'fields': [{
                         'key': field.key, 'name': field.name, 'type': field.field_type,
                         'required': field.is_required,
-                    } for field in fields], 'values': values}
+                    } for field in fields], 'values': public_record_values(user, fields, values)}
                 record = GenericCustomFieldRecord.objects.filter(
                     content_type=content_type, object_id=str(target.pk),
                 ).first()

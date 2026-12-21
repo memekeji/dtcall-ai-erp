@@ -113,7 +113,7 @@ def generic_list_view(
                     obj_dict['create_time'] = obj.create_time.strftime(
                         '%Y-%m-%d %H:%M:%S')
 
-            obj_dict.update(custom_values.get(str(obj.pk), {}))
+            obj_dict.update({f'custom_{key}': value for key, value in custom_values.get(str(obj.pk), {}).items()})
 
             data.append(obj_dict)
 

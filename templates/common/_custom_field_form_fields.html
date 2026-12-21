@@ -7,6 +7,7 @@
             <label class="layui-form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %}<span style="color:#d14343"> *</span>{% endif %}</label>
             <div class="layui-input-block">
                 {{ field }}
+                {% if field.help_text %}<div class="layui-word-aux">{{ field.help_text }}</div>{% endif %}
                 {% for error in field.errors %}<div class="layui-form-mid" style="color:#d14343">{{ error }}</div>{% endfor %}
             </div>
         </div>

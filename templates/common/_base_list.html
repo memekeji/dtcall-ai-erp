@@ -87,7 +87,7 @@ layui.use(['table', 'form', 'layer', 'jquery'], function() {
 
     var customFieldColumns = JSON.parse(document.getElementById('customFieldColumnsData').textContent || '[]');
     tableColumns = tableColumns.concat(customFieldColumns.map(function(column) {
-        return {field: column.key, title: column.title, minWidth: 140};
+        return {field: column.key, title: layui.util.escape(column.title), minWidth: 140, escape: true};
     }));
 
     table.render({

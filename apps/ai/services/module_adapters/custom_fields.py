@@ -1,9 +1,9 @@
 from apps.ai.services.action_contracts import AIActionRequest
 from apps.ai.services.module_adapters.base import AIBaseModuleAdapter
 from apps.common.custom_fields import (
-    get_business_model, get_target, preview_record_values, save_record_values,
+    get_business_model, get_target, preview_record_values, public_record_values, save_record_values,
 )
-from apps.common.models import GenericCustomFieldRecord
+from apps.common.models import GenericCustomFieldDefinition, GenericCustomFieldRecord
 import hashlib
 import json
 
@@ -15,7 +15,7 @@ def _field_definition_version(model):
         content_type=ContentType.objects.get_for_model(model),
     ).order_by('id').values(
         'id', 'key', 'name', 'field_type', 'options', 'is_required',
-        'is_active', 'sort_order', 'updated_at',
+        'is_active', 'sort_order', 'updated_at', 'configuration',
     ))
     encoded = json.dumps(rows, sort_keys=True, default=str, separators=(',', ':')).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -44,7 +44,7 @@ class CustomFieldsModuleAdapter(AIBaseModuleAdapter):
             user, changes.get('app_label'), changes.get('model'), action='change',
         )
         target = get_target(user, model, changes.get('object_id'), action='change')
-        fields, next_values = preview_record_values(model, target, changes.get('values') or {})
+        fields, next_values = preview_record_values(model, target, changes.get('values') or {}, user=user)
         record = GenericCustomFieldRecord.objects.filter(
             content_type__app_label=model._meta.app_label,
             content_type__model=model._meta.model_name,
@@ -56,6 +56,12 @@ class CustomFieldsModuleAdapter(AIBaseModuleAdapter):
             return {'success': False, 'message': '字段值已不存在，请重新读取后发起写入'}
         object_pk = str(record.pk) if record else 'NEW'
         before = dict(record.values or {}) if record else {}
+        relation_fields = list(GenericCustomFieldDefinition.objects.filter(
+            content_type__app_label=model._meta.app_label, content_type__model=model._meta.model_name,
+            field_type='relation',
+        ))
+        before = public_record_values(user, relation_fields, before)
+        next_values = public_record_values(user, relation_fields, next_values)
         change = {
             'app_label': 'common', 'model_name': 'GenericCustomFieldRecord',
             'object_pk': object_pk, 'change_type': action.operation,
@@ -94,7 +100,7 @@ class CustomFieldsModuleAdapter(AIBaseModuleAdapter):
         target = get_target(user, model, changes['object_id'], action='change')
         record = save_record_values(user, model, target, changes.get('values') or {})
         snapshot = {'id': record.pk, 'content_type_id': record.content_type_id,
-                    'object_id': record.object_id, 'values': record.values}
+                    'object_id': record.object_id, 'values': preview['change_set'][0]['after_snapshot']}
         before = preview['change_set'][0]['before_snapshot']
         return {'success': True, 'message': '自定义字段已保存', 'change_set': [{
             **preview['change_set'][0], 'object_pk': str(record.pk),

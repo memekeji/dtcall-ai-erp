@@ -10,6 +10,7 @@ import random
 from datetime import datetime
 
 from .business_context import BusinessContextError, get_business_context
+from .custom_fields import record_label as _record_label
 
 DAILY_QUOTES = [
     {"text": "每一发奋努力的背后，必有加倍的赏赐。", "author": "拿破仑·希尔"},
@@ -96,26 +97,24 @@ def _custom_field_model(user, params, action='view'):
     return get_business_model(user, params.get('app_label'), params.get('model'), action=action)
 
 
-def _record_label(obj):
-    for name in ('name', 'title', 'code', 'number', 'username', 'order_number'):
-        value = getattr(obj, name, None)
-        if value not in (None, ''):
-            return str(value)[:180]
-    return f'{obj._meta.verbose_name} #{obj.pk}'
-
-
 def _custom_field_data(model, obj, user=None):
-    from apps.common.custom_fields import get_record_values
+    from apps.common.custom_fields import get_record_values, related_record_labels
     fields, values = get_record_values(
         model, obj, include_inactive=bool(user and _custom_field_management_allowed(user)),
     )
-    return {'fields': [{
-        'id': field.id, 'key': field.key, 'name': field.name,
-        'field_type': field.field_type, 'field_type_display': field.get_field_type_display(),
-        'options': field.options, 'is_required': field.is_required,
-        'is_active': field.is_active, 'is_list_display': field.is_list_display,
-        'sort_order': field.sort_order,
-    } for field in fields], 'values': values}
+    labels = {}
+    unavailable = []
+    for field in fields:
+        value = values[field.key]
+        if field.field_type == 'relation' and value:
+            label = related_record_labels(user, field, {value}).get(value)
+            if label:
+                labels[field.key] = label
+            else:
+                values.pop(field.key)
+                unavailable.append(field.key)
+    return {'fields': [_serialize_definition(field) for field in fields],
+            'values': values, 'labels': labels, 'unavailable': unavailable}
 
 
 @login_required
@@ -123,6 +122,7 @@ def custom_field_workspace(request):
     if not _custom_field_management_allowed(request.user):
         return JsonResponse({'code': 403, 'msg': '没有通用自定义字段管理权限'}, status=403)
     from apps.common.custom_fields import available_models, scoped_queryset
+    from apps.common.models import GenericCustomFieldDefinition
 
     models = available_models(request.user, require_change=True)
     selected = None
@@ -169,6 +169,7 @@ def custom_field_workspace(request):
         'page_obj': page if selected else None,
         'search': request.GET.get('search', ''),
         'can_manage_definitions': True,
+        'field_types': GenericCustomFieldDefinition.FIELD_TYPES,
     })
 
 
@@ -178,34 +179,47 @@ def custom_field_api(request):
         params = request.GET
         if request.method == 'GET':
             action = params.get('action') or ''
-            if action == 'models':
+            if action in {'models', 'relation_models'}:
                 if not _custom_field_management_allowed(request.user):
                     raise PermissionDenied('没有通用自定义字段管理权限')
                 from apps.common.custom_fields import available_models
                 return JsonResponse({'code': 0, 'data': [{
                     'app_label': model._meta.app_label, 'model': model._meta.model_name,
                     'label': f'{model._meta.app_config.verbose_name} / {model._meta.verbose_name}',
-                } for model in available_models(request.user, require_change=True)]})
+                } for model in available_models(request.user, require_change=action == 'models')]})
             model = _custom_field_model(request.user, params)
             from apps.common.custom_fields import get_target, scoped_queryset
+            if action == 'formula_sources':
+                if not _custom_field_management_allowed(request.user):
+                    raise PermissionDenied('没有字段定义管理权限')
+                from apps.common.custom_fields import formula_sources
+                return JsonResponse({'code': 0, 'data': formula_sources(model)})
             if action == 'records':
                 queryset = scoped_queryset(request.user, model)
                 term = params.get('q', '').strip()[:100]
                 if term:
                     from django.db.models import Q
+                    from django.db.models import CharField, TextField
                     query = Q()
                     for name in ('name', 'title', 'code', 'number', 'username', 'order_number'):
                         try:
-                            model._meta.get_field(name)
+                            field = model._meta.get_field(name)
                         except Exception:
                             continue
-                        query |= Q(**{f'{name}__icontains': term})
-                    if query:
-                        queryset = queryset.filter(query)
+                        if isinstance(field, (CharField, TextField)):
+                            query |= Q(**{f'{name}__icontains': term})
+                    try:
+                        pk = model._meta.pk.to_python(term)
+                    except (ValidationError, ValueError, TypeError):
+                        pass
+                    else:
+                        query |= Q(pk=pk)
+                    queryset = queryset.filter(query) if query else queryset.none()
                 from django.core.paginator import Paginator
                 page = Paginator(queryset.order_by('-pk'), 50).get_page(params.get('page', 1))
                 return JsonResponse({'code': 0, 'data': {
-                    'items': [{'id': obj.pk, 'label': _record_label(obj)} for obj in page.object_list],
+                    'items': [{'id': str(obj.pk), 'label': _record_label(obj)} for obj in page.object_list
+                              if not callable(getattr(obj, 'can_user_access', None)) or obj.can_user_access(request.user)],
                     'page': page.number, 'page_count': page.paginator.num_pages,
                     'total': page.paginator.count,
                 }})
@@ -233,6 +247,8 @@ def custom_field_api(request):
             payload = json.loads(request.body or '{}') if request.content_type == 'application/json' else request.POST.dict()
         except (ValueError, TypeError):
             raise ValidationError('请求数据格式无效') from None
+        if not isinstance(payload, dict):
+            raise ValidationError('请求数据格式无效')
         action = payload.get('action') or ''
         model = _custom_field_model(request.user, payload, action='change')
         from apps.common.custom_fields import (
@@ -260,15 +276,19 @@ def custom_field_api(request):
         return JsonResponse({'code': 400, 'msg': '字段请求参数无效'}, status=400)
 
 
-def _definition_data(model):
-    from django.contrib.contenttypes.models import ContentType
-    from apps.common.models import GenericCustomFieldDefinition
-    return [{
+def _serialize_definition(field):
+    return {
         'id': field.id, 'key': field.key, 'name': field.name,
         'field_type': field.field_type, 'field_type_display': field.get_field_type_display(),
         'options': field.options, 'is_required': field.is_required,
         'is_active': field.is_active, 'is_list_display': field.is_list_display,
-        'sort_order': field.sort_order,
-    } for field in GenericCustomFieldDefinition.objects.filter(
+        'sort_order': field.sort_order, 'configuration': field.configuration,
+    }
+
+
+def _definition_data(model):
+    from django.contrib.contenttypes.models import ContentType
+    from apps.common.models import GenericCustomFieldDefinition
+    return [_serialize_definition(field) for field in GenericCustomFieldDefinition.objects.filter(
         content_type=ContentType.objects.get_for_model(model)
     ).order_by('sort_order', 'id')]

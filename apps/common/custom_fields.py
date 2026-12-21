@@ -1,12 +1,14 @@
 import re
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation, localcontext
+from operator import add, sub, mul, truediv
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
 from django import forms
 from django.db import transaction
+from django.db import models
 from django.utils.dateparse import parse_date, parse_datetime
 
 from apps.ai.services.permission_guard import user_has_permission
@@ -24,6 +26,8 @@ EXCLUDED_MODELS = frozenset({
 })
 SENSITIVE_FIELD_MARKERS = ('password', 'secret', 'api_key', 'private_key', 'credential', 'token')
 FIELD_KEY = re.compile(r'^[a-z][a-z0-9_]{0,47}$')
+FORMULA_OPERATORS = {'+': add, '-': sub, '*': mul, '/': truediv}
+NUMERIC_FIELDS = (models.IntegerField, models.DecimalField, models.FloatField)
 GLOBAL_REFERENCE_MODELS = frozenset({
     ('approval', 'approvaltype'), ('approval', 'approvalflow'),
     ('customer', 'customersource'), ('customer', 'customergrade'),
@@ -155,6 +159,53 @@ def _validate_options(options):
     return normalized
 
 
+def formula_sources(model):
+    native = [(f'model:{field.name}', str(field.verbose_name))
+              for field in model._meta.concrete_fields
+              if isinstance(field, NUMERIC_FIELDS) and not field.primary_key and not field.is_relation]
+    custom = GenericCustomFieldDefinition.objects.filter(
+        content_type=ContentType.objects.get_for_model(model),
+        is_active=True, field_type__in=('integer', 'number'),
+    ).values_list('key', 'name')
+    return native + [(f'custom:{key}', name) for key, name in custom]
+
+
+def _field_configuration(user, model, field_type, config):
+    if not isinstance(config, dict):
+        raise ValidationError('字段配置必须是对象')
+    if field_type == 'relation':
+        target = get_business_model(user, config.get('app_label'), config.get('model'))
+        return dict(zip(('app_label', 'model'), _model_key(target)))
+    if field_type == 'formula':
+        sources = dict(formula_sources(model))
+        left, op, right = (str(config.get(key, '')) for key in ('left', 'operator', 'right'))
+        if left not in sources or right not in sources or op not in FORMULA_OPERATORS:
+            raise ValidationError('请选择当前模块的两个数值字段及一个运算符')
+        return {'left': left, 'operator': op, 'right': right}
+    return {}
+
+
+def _computed_value(field, obj, values):
+    config = field.configuration
+    try:
+        def operand(source):
+            kind, name = source.split(':', 1)
+            raw = values.get(name) if kind == 'custom' else obj.__dict__.get(name)
+            result = Decimal(str(raw))
+            if not result.is_finite() or abs(result.adjusted()) > 100:
+                raise InvalidOperation
+            return result
+
+        with localcontext() as context:
+            context.prec = 28
+            result = FORMULA_OPERATORS[config['operator']](
+                operand(config['left']), operand(config['right']),
+            )
+            return format(result.normalize(), 'f')
+    except (DecimalException, KeyError, TypeError, ValueError):
+        return ''
+
+
 def save_definition(user, model, payload, field_id=None):
     if not _has_target_permission(user, model, 'change'):
         raise PermissionDenied('没有该业务模块的字段管理权限')
@@ -172,6 +223,7 @@ def save_definition(user, model, payload, field_id=None):
         raise ValidationError({'options': '单选字段至少配置一个选项'})
     if field_type != 'select' and options:
         raise ValidationError({'options': '仅单选字段可以配置选项'})
+    configuration = _field_configuration(user, model, field_type, payload.get('configuration', {}))
     content_type = ContentType.objects.get_for_model(model)
     if not field_id and GenericCustomFieldDefinition.objects.filter(content_type=content_type, key=key).exists():
         raise ValidationError({'key': '该字段标识已存在'})
@@ -186,12 +238,17 @@ def save_definition(user, model, payload, field_id=None):
                 raise ValidationError({'field_id': '字段不存在'})
             if definition.key != key:
                 raise ValidationError({'key': '字段标识创建后不可更改，以保护已有数据'})
+            if definition.field_type != field_type:
+                raise ValidationError('字段类型创建后不可更改')
+            if field_type == 'relation' and definition.configuration != configuration:
+                raise ValidationError('关联模块创建后不可更改，以免已有记录指向错误对象')
         else:
             definition = GenericCustomFieldDefinition(content_type=content_type, key=key, created_by=user)
         definition.name = name
         definition.field_type = field_type
         definition.options = options
-        definition.is_required = _as_bool(payload.get('is_required', False))
+        definition.configuration = configuration
+        definition.is_required = field_type != 'formula' and _as_bool(payload.get('is_required', False))
         definition.is_list_display = _as_bool(payload.get('is_list_display', False))
         try:
             definition.sort_order = max(0, min(int(payload.get('sort_order') or 0), 9999))
@@ -226,8 +283,8 @@ def validate_field_value(field, value):
             number = Decimal(str(value))
         except (InvalidOperation, ValueError, TypeError):
             raise ValidationError({field.key: f'{field.name}必须是数字'}) from None
-        if not number.is_finite():
-            raise ValidationError({field.key: f'{field.name}必须是有限数字'})
+        if not number.is_finite() or abs(number.adjusted()) > 100:
+            raise ValidationError({field.key: f'{field.name}必须是有效范围内的有限数字'})
         if field.field_type == 'integer':
             if number != number.to_integral_value():
                 raise ValidationError({field.key: f'{field.name}必须是整数'})
@@ -273,7 +330,7 @@ def save_record_values(user, model, obj, submitted, *, action='change'):
     ).first()
     is_new = record is None
     fields, values = preview_record_values(
-        model, obj, submitted, record=record, lookup_existing=not is_new,
+        model, obj, submitted, user=user, record=record, lookup_existing=not is_new,
     )
     if is_new:
         record = GenericCustomFieldRecord(content_type=content_type, object_id=str(obj.pk))
@@ -286,7 +343,7 @@ def save_record_values(user, model, obj, submitted, *, action='change'):
     return record
 
 
-def preview_record_values(model, obj, submitted, *, record=None, lookup_existing=True):
+def preview_record_values(model, obj, submitted, *, user=None, record=None, lookup_existing=True):
     if not isinstance(submitted, dict):
         raise ValidationError('自定义字段值必须是对象')
     if len(submitted) > 100 or sum(len(str(value)) for value in submitted.values()) > 25000:
@@ -304,8 +361,19 @@ def preview_record_values(model, obj, submitted, *, record=None, lookup_existing
         ).first()
     values = dict(record.values or {}) if record else {}
     for field in fields:
+        if field.field_type == 'formula':
+            if field.key in submitted:
+                raise ValidationError({field.key: '计算字段不能手动写入'})
+            continue
         if field.key in submitted:
-            values[field.key] = validate_field_value(field, submitted[field.key])
+            value = submitted[field.key]
+            if field.field_type == 'relation' and value not in (None, ''):
+                if not user or isinstance(value, bool) or not isinstance(value, (str, int)) or len(str(value)) > 100:
+                    raise ValidationError({field.key: '关联记录无效'})
+                target = get_business_model(user, field.configuration.get('app_label'), field.configuration.get('model'))
+                values[field.key] = str(get_target(user, target, value).pk)
+            else:
+                values[field.key] = validate_field_value(field, value)
         elif field.is_required and values.get(field.key) in (None, ''):
             raise ValidationError({field.key: f'{field.name}为必填项'})
     return fields, values
@@ -321,28 +389,81 @@ def get_record_values(model, obj, *, include_inactive=False):
     if not include_inactive:
         queryset = queryset.filter(is_active=True)
     fields = list(queryset.order_by('sort_order', 'id'))
-    return fields, {field.key: values.get(field.key, '') for field in fields}
+    operands = {field.key: values.get(field.key) for field in fields
+                if field.is_active and field.field_type in ('integer', 'number')}
+    return fields, {field.key: _computed_value(field, obj, operands) if field.field_type == 'formula'
+                    else values.get(field.key, '') for field in fields}
 
 
 def get_list_custom_field_data(user, model, objects):
     if not _is_business_model(model) or not _has_target_permission(user, model, 'view'):
         return [], {}
-    fields = list(GenericCustomFieldDefinition.objects.filter(
-        content_type=ContentType.objects.get_for_model(model), is_active=True, is_list_display=True,
+    definitions = list(GenericCustomFieldDefinition.objects.filter(
+        content_type=ContentType.objects.get_for_model(model), is_active=True,
     ).order_by('sort_order', 'id'))
-    object_ids = [str(obj.pk) for obj in objects]
-    if not fields or not object_ids:
+    fields = [field for field in definitions if field.is_list_display]
+    numeric_keys = {field.key for field in definitions if field.field_type in ('integer', 'number')}
+    objects = list(objects)
+    if not fields or not objects:
         return fields, {}
+    if not user.is_superuser:
+        allowed = set(scoped_queryset(user, model).filter(pk__in=[obj.pk for obj in objects]).values_list('pk', flat=True))
+        objects = [obj for obj in objects if obj.pk in allowed and (
+            not callable(getattr(obj, 'can_user_access', None)) or obj.can_user_access(user)
+        )]
+    object_ids = [str(obj.pk) for obj in objects]
     values_by_id = {
         row['object_id']: row['values'] if isinstance(row['values'], dict) else {}
         for row in GenericCustomFieldRecord.objects.filter(
             content_type=ContentType.objects.get_for_model(model), object_id__in=object_ids,
         ).values('object_id', 'values')
     }
-    return fields, {
-        object_id: {field.key: values_by_id.get(object_id, {}).get(field.key, '') for field in fields}
-        for object_id in object_ids
-    }
+    relation_labels = {}
+    for field in fields:
+        if field.field_type == 'relation':
+            ids = {values.get(field.key) for values in values_by_id.values()} - {None, ''}
+            relation_labels[field.key] = related_record_labels(user, field, ids)
+    rows = {}
+    for obj in objects:
+        object_id = str(obj.pk)
+        values = values_by_id.get(object_id, {})
+        operands = {key: values[key] for key in numeric_keys & values.keys()}
+        rows[object_id] = {
+            field.key: (_computed_value(field, obj, operands) if field.field_type == 'formula'
+                        else relation_labels[field.key].get(values.get(field.key), '') if field.field_type == 'relation'
+                        else values.get(field.key, ''))
+            for field in fields
+        }
+    return fields, rows
+
+
+def record_label(obj):
+    for name in ('name', 'title', 'code', 'number', 'username', 'order_number'):
+        value = obj.__dict__.get(name)
+        if value not in (None, ''):
+            return str(value)[:180]
+    return f'{obj._meta.verbose_name} #{obj.pk}'
+
+
+def related_record_labels(user, field, ids):
+    if not user or not ids:
+        return {}
+    try:
+        target = get_business_model(user, field.configuration.get('app_label'), field.configuration.get('model'))
+        return {str(obj.pk): record_label(obj) for obj in scoped_queryset(user, target).filter(pk__in=ids)
+                if not callable(getattr(obj, 'can_user_access', None)) or obj.can_user_access(user)}
+    except (PermissionDenied, ValidationError, ValueError, TypeError, OverflowError):
+        return {}
+
+
+def public_record_values(user, fields, values):
+    visible = dict(values)
+    for field in fields:
+        if field.field_type == 'relation' and visible.get(field.key):
+            value = visible[field.key]
+            if value not in related_record_labels(user, field, {value}):
+                visible.pop(field.key)
+    return visible
 
 
 def add_custom_fields_to_form(form, model, obj=None, user=None, *, action='view'):
@@ -357,11 +478,24 @@ def add_custom_fields_to_form(form, model, obj=None, user=None, *, action='view'
         list(GenericCustomFieldDefinition.objects.filter(
             content_type=ContentType.objects.get_for_model(model), is_active=True,
         ).order_by('sort_order', 'id')), {})
+    included = []
     for field in fields:
         name = f'custom_field_{field.key}'
         initial = values.get(field.key, '')
         required = field.is_required
-        if field.field_type == 'textarea':
+        if field.field_type == 'formula':
+            form.fields[name] = forms.CharField(label=field.name, initial=initial, disabled=True, required=False)
+        elif field.field_type == 'relation':
+            labels = related_record_labels(user, field, {initial} if initial else set())
+            if initial and initial not in labels:
+                continue
+            form.fields[name] = forms.CharField(
+                label=field.name, max_length=100, required=required,
+                initial=initial,
+                help_text=labels.get(initial, '关联记录 ID'),
+                widget=forms.TextInput(attrs={'class': 'layui-input'}),
+            )
+        elif field.field_type == 'textarea':
             form.fields[name] = forms.CharField(label=field.name, required=required,
                                                 initial=initial, widget=forms.Textarea(attrs={'class': 'layui-textarea'}))
         elif field.field_type == 'integer':
@@ -391,11 +525,13 @@ def add_custom_fields_to_form(form, model, obj=None, user=None, *, action='view'
                                                  widget=forms.TextInput(attrs={'class': 'layui-input'}))
         if field.field_type in {'integer', 'number'}:
             form.fields[name].widget.attrs['class'] = 'layui-input'
-    return fields
+        included.append(field)
+    return included
 
 
 def save_form_custom_field_values(user, model, obj, fields, cleaned_data, *, action='change'):
-    submitted = {field.key: cleaned_data[f'custom_field_{field.key}'] for field in fields}
+    submitted = {field.key: cleaned_data[f'custom_field_{field.key}'] for field in fields
+                 if field.field_type != 'formula'}
     return save_record_values(user, model, obj, submitted, action=action)
 
 

@@ -150,6 +150,7 @@ class GenericCustomFieldDefinition(models.Model):
         ('text', '单行文本'), ('textarea', '多行文本'), ('integer', '整数'),
         ('number', '小数'), ('date', '日期'), ('datetime', '日期时间'),
         ('boolean', '是/否'), ('select', '单选'),
+        ('relation', '关联记录'), ('formula', '计算字段'),
     ]
     content_type = models.ForeignKey(
         'contenttypes.ContentType', on_delete=models.CASCADE,
@@ -159,6 +160,7 @@ class GenericCustomFieldDefinition(models.Model):
     name = models.CharField(max_length=80, verbose_name='字段名称')
     field_type = models.CharField(max_length=16, choices=FIELD_TYPES, default='text', verbose_name='字段类型')
     options = models.JSONField(default=list, blank=True, verbose_name='选项')
+    configuration = models.JSONField(default=dict, blank=True, verbose_name='字段配置')
     is_required = models.BooleanField(default=False, verbose_name='必填')
     is_active = models.BooleanField(default=True, verbose_name='启用')
     is_list_display = models.BooleanField(default=False, verbose_name='列表显示')

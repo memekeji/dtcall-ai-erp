@@ -28,12 +28,17 @@
     .custom-field-empty { padding: 28px 12px; color: #64748b; text-align: center; border: 1px dashed #d6dee8; border-radius: 6px; }
     .custom-field-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
     .custom-field-overlay { position: fixed; inset: 0; z-index: 1998; background: rgba(18, 30, 48, .28); }
-    .custom-field-drawer { position: fixed; z-index: 1999; top: 0; right: 0; width: min(480px, 100vw); height: 100dvh; overflow-y: auto; padding: 20px; background: #fff; box-shadow: -8px 0 28px rgba(15, 23, 42, .16); transform: translateX(102%); visibility: hidden; transition: transform .2s ease, visibility .2s; }
+    .custom-field-drawer { position: fixed; box-sizing: border-box; z-index: 1999; top: 0; right: 0; width: min(480px, 100vw); height: 100dvh; overflow-y: auto; padding: 20px; background: #fff; box-shadow: -8px 0 28px rgba(15, 23, 42, .16); transform: translateX(102%); visibility: hidden; transition: transform .2s ease, visibility .2s; }
     .custom-field-drawer.is-open { transform: translateX(0); visibility: visible; }
     .custom-field-drawer h2 { margin: 0 0 18px; font-size: 18px; }
     .custom-field-drawer .layui-form-item { margin-bottom: 14px; }
     .custom-field-drawer .layui-form-label { width: 100px; }
     .custom-field-drawer .layui-input-block { margin-left: 130px; }
+    .custom-field-flags { display: flex; gap: 12px; flex-wrap: wrap; }
+    .custom-field-flags label { display: inline-flex; align-items: center; gap: 4px; }
+    .custom-field-relation-search { display: flex; gap: 8px; margin-top: 6px; }
+    .custom-field-relation-search input { min-width: 0; }
+    .custom-field-drawer [hidden], .custom-field-workspace [hidden] { display: none !important; }
     @media (max-width: 860px) { .custom-field-workspace { padding: 12px; } .custom-field-layout { grid-template-columns: 1fr; } .custom-field-value-grid { grid-template-columns: 1fr; } }
 </style>
 
@@ -43,7 +48,7 @@
             <h1>通用自定义字段</h1>
             <p>为有权限的业务模块增加扩展字段，并维护单条业务记录的字段值。业务主表结构与现有数据保持不变。</p>
         </div>
-        {% if can_manage_definitions %}<button type="button" class="layui-btn" id="addCustomField" disabled><i class="layui-icon layui-icon-add-1"></i>新增字段</button>{% endif %}
+        {% if can_manage_definitions %}<button type="button" class="layui-btn" id="addCustomField"><i class="layui-icon layui-icon-add-1"></i>新增字段</button>{% endif %}
     </header>
 
     <div class="custom-field-section" style="margin-bottom:18px">
@@ -83,7 +88,7 @@
 </main>
 
 <div id="customFieldOverlay" class="custom-field-overlay" hidden></div>
-<aside id="customFieldDrawer" class="custom-field-drawer" aria-hidden="true" aria-labelledby="drawerTitle">
+<aside id="customFieldDrawer" class="custom-field-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drawerTitle">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px">
         <h2 id="drawerTitle">新增字段</h2>
         <button id="closeCustomFieldDrawer" type="button" class="layui-btn layui-btn-primary layui-btn-sm" aria-label="关闭字段编辑"><i class="layui-icon layui-icon-close"></i></button>
@@ -91,12 +96,20 @@
     <form id="definitionForm" class="layui-form">
         {% csrf_token %}
         <input type="hidden" name="field_id">
+        <div class="layui-form-item"><label class="layui-form-label" for="definitionModule">业务模块</label><div class="layui-input-block"><select id="definitionModule" class="layui-input" name="module" lay-ignore required></select></div></div>
         <div class="layui-form-item"><label class="layui-form-label">字段名称</label><div class="layui-input-block"><input class="layui-input" name="name" maxlength="80" required></div></div>
         <div class="layui-form-item"><label class="layui-form-label">字段标识</label><div class="layui-input-block"><input class="layui-input" name="key" maxlength="48" pattern="[a-z][a-z0-9_]{0,47}" required><div class="layui-form-mid layui-word-aux">小写字母开头；保存后不可更改</div></div></div>
-        <div class="layui-form-item"><label class="layui-form-label">字段类型</label><div class="layui-input-block"><select name="field_type"><option value="text">单行文本</option><option value="textarea">多行文本</option><option value="integer">整数</option><option value="number">小数</option><option value="date">日期</option><option value="datetime">日期时间</option><option value="boolean">是/否</option><option value="select">单选</option></select></div></div>
+        <div class="layui-form-item"><label class="layui-form-label" for="definitionType">字段类型</label><div class="layui-input-block"><select id="definitionType" class="layui-input" name="field_type" lay-ignore>{% for value, label in field_types %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div></div>
         <div class="layui-form-item" id="optionsGroup" hidden><label class="layui-form-label">选项</label><div class="layui-input-block"><textarea class="layui-textarea" name="options_text" rows="5" placeholder="每行一项，可用“值|显示名称”区分"></textarea></div></div>
+        <div class="layui-form-item" id="relationGroup" hidden><label class="layui-form-label" for="relationModule">关联模块</label><div class="layui-input-block"><select id="relationModule" class="layui-input" name="relation_module" lay-ignore></select></div></div>
+        <div id="formulaGroup" hidden>
+            <div class="layui-form-item"><label class="layui-form-label" for="formulaLeft">第一个数值</label><div class="layui-input-block"><select id="formulaLeft" class="layui-input" name="left" lay-ignore></select></div></div>
+            <div class="layui-form-item"><label class="layui-form-label" for="formulaOperator">运算</label><div class="layui-input-block"><select id="formulaOperator" class="layui-input" name="operator" lay-ignore><option value="+">加</option><option value="-">减</option><option value="*">乘</option><option value="/">除</option></select></div></div>
+            <div class="layui-form-item"><label class="layui-form-label" for="formulaRight">第二个数值</label><div class="layui-input-block"><select id="formulaRight" class="layui-input" name="right" lay-ignore></select></div></div>
+        </div>
         <div class="layui-form-item"><label class="layui-form-label">排序</label><div class="layui-input-block"><input class="layui-input" name="sort_order" type="number" min="0" max="9999" value="0"></div></div>
-        <div class="layui-form-item"><div class="layui-input-block"><input type="checkbox" name="is_required" value="1" title="必填"><input type="checkbox" name="is_list_display" value="1" title="列表显示"><input type="checkbox" name="is_active" value="1" title="启用" checked></div></div>
+        <div class="layui-form-item"><div class="layui-input-block custom-field-flags"><label><input type="checkbox" name="is_required" value="1" lay-ignore>必填</label><label><input type="checkbox" name="is_list_display" value="1" lay-ignore>列表显示</label><label><input type="checkbox" name="is_active" value="1" lay-ignore checked>启用</label></div></div>
+        <p class="custom-field-muted" id="definitionError" role="alert" hidden></p>
         <div class="custom-field-actions"><button type="button" id="cancelCustomField" class="layui-btn layui-btn-primary">取消</button><button type="submit" class="layui-btn">保存字段</button></div>
     </form>
 </aside>
@@ -107,11 +120,14 @@ layui.use(['form', 'layer'], function () {
     const form = layui.form;
     const layer = layui.layer;
     const api = '{% url "web_common:custom_field_api" %}';
-    const state = {models: [], fields: [], selectedId: null, selectedLabel: '', definitionsLoaded: false, page: 1, pageCount: 1};
+    const state = {fields: [], selectedId: null, selectedLabel: '', page: 1, pageCount: 1};
     const canManageFields = {{ can_manage_definitions|yesno:'true,false' }};
     const $ = (id) => document.getElementById(id);
     const esc = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     const model = () => $('modelSelect').value.split('/');
+    const moduleOptions = items => '<option value="">选择业务模块</option>' + items.map(item => `<option value="${esc(item.app_label)}/${esc(item.model)}">${esc(item.label)}</option>`).join('');
+    const main = document.querySelector('.custom-field-workspace');
+    let opener, modelRequest, configRequest = 0, workspaceRequest = 0, recordRequest = 0, savingDefinition = false;
     const csrf = () => document.querySelector('[name=csrfmiddlewaretoken]')?.value || decodeURIComponent((document.cookie.match(/(?:^|; )csrftoken=([^;]*)/) || [,''])[1]);
     function queryUrl(action, extra = {}) {
         const [app_label, model_name] = model();
@@ -124,8 +140,47 @@ layui.use(['form', 'layer'], function () {
         if (!response.ok || body.code !== 0) throw new Error(Array.isArray(body.msg) ? body.msg.join(' ') : typeof body.msg === 'string' ? body.msg : JSON.stringify(body.msg));
         return body.data;
     }
+    function definitionError(message = '') {
+        $('definitionError').textContent = message;
+        $('definitionError').hidden = !message;
+    }
+    async function configureType(configuration = {}) {
+        const sequence = ++configRequest;
+        const definition = $('definitionForm').elements;
+        const type = definition.field_type.value;
+        $('optionsGroup').hidden = type !== 'select';
+        $('relationGroup').hidden = type !== 'relation';
+        $('formulaGroup').hidden = type !== 'formula';
+        definition.is_required.disabled = type === 'formula';
+        definition.relation_module.required = type === 'relation';
+        definition.left.required = definition.right.required = type === 'formula';
+        if (type === 'relation') {
+            definition.relation_module.innerHTML = '<option value="">正在加载关联模块…</option>';
+            const items = await request(api + '?action=relation_models');
+            if (sequence !== configRequest) return;
+            definition.relation_module.innerHTML = moduleOptions(items);
+            definition.relation_module.value = configuration.model ? configuration.app_label + '/' + configuration.model : '';
+        } else if (type === 'formula') {
+            definition.left.innerHTML = definition.right.innerHTML = '<option value="">请选择数值字段</option>';
+            if (!definition.module.value) return;
+            const [app_label, model] = definition.module.value.split('/');
+            const sources = await request(api + '?' + new URLSearchParams({action:'formula_sources', app_label, model}));
+            if (sequence !== configRequest) return;
+            definition.left.innerHTML = definition.right.innerHTML = '<option value="">请选择数值字段</option>' +
+                sources.map(([key, name]) => `<option value="${esc(key)}">${esc(name)}（${esc(key.split(':')[1])}）</option>`).join('');
+            definition.left.value = configuration.left || '';
+            definition.right.value = configuration.right || '';
+            definition.operator.value = configuration.operator || '+';
+        }
+    }
     function showDrawer(editing) {
+        opener = document.activeElement;
         $('definitionForm').reset();
+        definitionError();
+        const definition = $('definitionForm').elements;
+        definition.module.disabled = definition.field_type.disabled = definition.relation_module.disabled = Boolean(editing);
+        definition.module.value = $('modelSelect').value;
+        let configuration = {};
         $('definitionForm').elements.field_id.value = '';
         $('definitionForm').elements.is_active.checked = true;
         $('definitionForm').elements.sort_order.value = 0;
@@ -133,6 +188,7 @@ layui.use(['form', 'layer'], function () {
         if (editing) {
             const field = state.fields.find(item => item.id === editing);
             if (!field) return;
+            configuration = field.configuration || {};
             $('definitionForm').elements.field_id.value = field.id;
             $('definitionForm').elements.name.value = field.name;
             $('definitionForm').elements.key.value = field.key;
@@ -149,13 +205,23 @@ layui.use(['form', 'layer'], function () {
         $('customFieldOverlay').hidden = false;
         $('customFieldDrawer').classList.add('is-open');
         $('customFieldDrawer').setAttribute('aria-hidden', 'false');
+        main.inert = true;
         form.render();
-        $('definitionForm').elements.name.focus();
+        (definition.module.value ? definition.name : definition.module).focus();
+        ensureModels().then(() => {
+            if (!definition.module.value) definition.module.value = $('modelSelect').value;
+            if (definition.module.options.length < 2) definitionError('没有可管理的业务模块');
+        }).catch(error => definitionError(error.message));
+        configureType(configuration).catch(error => definitionError(error.message));
     }
     function closeDrawer() {
+        if (!$('customFieldDrawer').classList.contains('is-open')) return;
+        configRequest++;
         $('customFieldDrawer').classList.remove('is-open');
         $('customFieldDrawer').setAttribute('aria-hidden', 'true');
         $('customFieldOverlay').hidden = true;
+        main.inert = false;
+        opener?.focus();
     }
     function optionList(text) {
         return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
@@ -163,21 +229,25 @@ layui.use(['form', 'layer'], function () {
             return {value: parts[0], label: parts[1] || parts[0]};
         });
     }
+    function ensureModels() {
+        if (!modelRequest) modelRequest = request(api + '?action=models').then(items => {
+            $('modelSelect').innerHTML = $('definitionModule').innerHTML = moduleOptions(items);
+            return items;
+        }).catch(error => { modelRequest = null; throw error; });
+        return modelRequest;
+    }
     async function loadModels() {
-        state.models = await request(api + '?action=models');
-        $('modelSelect').innerHTML = '<option value="">选择业务模块</option>' + state.models.map(item => `<option value="${esc(item.app_label)}/${esc(item.model)}">${esc(item.label)}</option>`).join('');
+        await ensureModels();
         const current = '{{ app_label|escapejs }}/{{ model_name|escapejs }}';
         if (current !== '/') $('modelSelect').value = current;
-        form.render('select');
-        if ($('modelSelect').value) await loadRecords();
+        if ($('modelSelect').value) await loadWorkspace();
     }
     async function loadRecords() {
         if (!$('modelSelect').value) return;
-        $('recordSearch').disabled = false;
-        $('searchRecords').disabled = false;
-        if (canManageFields) $('addCustomField').disabled = false;
+        const sequence = ++recordRequest;
         const term = $('recordSearch').value.trim();
         const result = await request(queryUrl('records', {q: term, page: state.page}));
+        if (sequence !== recordRequest) return;
         const records = result.items || [];
         state.page = result.page || 1;
         state.pageCount = result.page_count || 1;
@@ -186,13 +256,21 @@ layui.use(['form', 'layer'], function () {
         $('previousRecords').disabled = state.page <= 1;
         $('nextRecords').disabled = state.page >= state.pageCount;
         $('recordList').innerHTML = records.length ? records.map(item => `<div class="custom-field-record ${String(item.id) === String(state.selectedId) ? 'is-selected' : ''}"><button type="button" class="layui-btn layui-btn-primary layui-btn-sm" data-record="${esc(item.id)}">${esc(item.label)}</button><span class="custom-field-muted">#${esc(item.id)}</span></div>`).join('') : '<div class="custom-field-empty">没有匹配记录，请调整关键词或确认当前用户的数据权限。</div>';
-        if (state.selectedId && records.some(item => String(item.id) === String(state.selectedId))) await loadValues(state.selectedId, state.selectedLabel);
     }
-    function renderValueField(field, value) {
+    function renderValueField(field, value, data) {
         const name = esc(field.key), current = value ?? '';
         const required = field.is_required ? 'required' : '';
         let input;
-        if (field.field_type === 'textarea') input = `<textarea name="${name}" class="layui-textarea" ${required}>${esc(current)}</textarea>`;
+        if (field.field_type === 'formula') input = `<output>${esc(current === '' ? '—' : current)}</output>`;
+        else if (field.field_type === 'relation') {
+            const config = field.configuration;
+            const unavailable = data.unavailable?.includes(field.key);
+            input = `<select class="layui-input" name="${name}" lay-ignore ${unavailable ? 'data-unavailable="1"' : required}>
+                <option value="">${unavailable ? '当前关联不可用' : '未关联'}</option>${current !== '' ? `<option value="${esc(current)}" selected>${esc(data.labels[field.key])}</option>` : ''}</select>
+                <div class="custom-field-relation-search"><input type="search" class="layui-input" aria-label="搜索关联记录" maxlength="100" placeholder="名称或记录 ID">
+                <button type="button" class="layui-btn layui-btn-primary" data-relation-search="${esc(config.app_label)}/${esc(config.model)}" aria-label="查找关联记录"><i class="layui-icon layui-icon-search"></i></button></div>`;
+        }
+        else if (field.field_type === 'textarea') input = `<textarea name="${name}" class="layui-textarea" ${required}>${esc(current)}</textarea>`;
         else if (field.field_type === 'select') input = `<select name="${name}" ${required}><option value="">请选择</option>${(field.options || []).map(option => `<option value="${esc(option.value)}" ${String(current) === String(option.value) ? 'selected' : ''}>${esc(option.label)}</option>`).join('')}</select>`;
         else if (field.field_type === 'boolean') input = `<input type="checkbox" name="${name}" value="true" lay-skin="switch" lay-text="是|否" ${current === true || current === 'true' ? 'checked' : ''}>`;
         else {
@@ -202,56 +280,146 @@ layui.use(['form', 'layer'], function () {
         return `<div class="custom-field-value-item"><label for="custom_${name}">${esc(field.name)}${field.is_required ? ' <span style="color:#c24136">*</span>' : ''}</label><div>${input}</div></div>`;
     }
     async function loadValues(id, label) {
+        const sequence = ++workspaceRequest;
         state.selectedId = id;
         state.selectedLabel = label;
         const data = await request(queryUrl('values', {object_id: id}));
-        state.fields = data.fields || [];
-        state.definitionsLoaded = true;
+        if (sequence !== workspaceRequest) return;
         $('selectedRecord').className = 'custom-field-muted';
         $('selectedRecord').textContent = `当前记录：${label}（ID ${id}）`;
-        $('definitionArea').hidden = false;
-        $('definitionRows').innerHTML = state.fields.length ? state.fields.map(field => `<tr><td>${esc(field.name)} ${field.is_required ? '<span style="color:#c24136">必填</span>' : ''}</td><td>${esc(field.key)}</td><td>${esc(field.field_type_display)}</td>${canManageFields ? `<td>${field.is_active ? '启用' : '停用'}</td><td><button type="button" class="layui-btn layui-btn-primary layui-btn-xs" data-edit-field="${field.id}">编辑</button><button type="button" class="layui-btn layui-btn-danger layui-btn-xs" data-delete-field="${field.id}">删除</button></td>` : ''}</tr>`).join('') : `<tr><td colspan="${canManageFields ? 5 : 3}" class="custom-field-muted">该模块还没有自定义字段。</td></tr>`;
-        $('valueArea').innerHTML = `<h3 style="font-size:14px;margin:0 0 12px">记录字段值</h3>${state.fields.some(field => field.is_active) ? `<form id="recordValuesForm" class="layui-form"><div class="custom-field-value-grid">${state.fields.filter(field => field.is_active).map(field => renderValueField(field, data.values?.[field.key])).join('')}</div><div class="custom-field-actions"><button class="layui-btn" type="submit">保存字段值</button></div></form>` : '<div class="custom-field-empty">启用字段后，可以在此记录自定义信息。</div>'}`;
+        renderDefinitions(data.fields || []);
+        $('valueArea').innerHTML = `<h3 style="font-size:14px;margin:0 0 12px">记录字段值</h3>${state.fields.some(field => field.is_active) ? `<form id="recordValuesForm" class="layui-form"><div class="custom-field-value-grid">${state.fields.filter(field => field.is_active).map(field => renderValueField(field, data.values?.[field.key], data)).join('')}</div><div class="custom-field-actions"><button class="layui-btn" type="submit">保存字段值</button></div></form>` : '<div class="custom-field-empty">暂无启用字段</div>'}`;
         form.render();
     }
-    $('modelSelect').addEventListener('change', async () => { state.selectedId = null; state.page = 1; $('selectedRecord').className = 'custom-field-empty'; $('selectedRecord').textContent = '选择一条业务记录后，可以查看字段配置并维护字段值。'; $('definitionArea').hidden = true; try { await loadRecords(); } catch (error) { layer.msg(error.message); } });
+    function renderDefinitions(fields) {
+        state.fields = fields;
+        $('definitionArea').hidden = false;
+        $('definitionRows').innerHTML = state.fields.length ? state.fields.map(field => `<tr><td>${esc(field.name)} ${field.is_required ? '<span style="color:#c24136">必填</span>' : ''}</td><td>${esc(field.key)}</td><td>${esc(field.field_type_display)}</td>${canManageFields ? `<td>${field.is_active ? '启用' : '停用'}</td><td><button type="button" class="layui-btn layui-btn-primary layui-btn-xs" data-edit-field="${field.id}">编辑</button><button type="button" class="layui-btn layui-btn-danger layui-btn-xs" data-delete-field="${field.id}">删除</button></td>` : ''}</tr>`).join('') : `<tr><td colspan="${canManageFields ? 5 : 3}" class="custom-field-muted">该模块还没有自定义字段。</td></tr>`;
+    }
+    async function loadWorkspace() {
+        const sequence = ++workspaceRequest;
+        recordRequest++;
+        state.selectedId = null;
+        state.page = 1;
+        $('selectedRecord').className = 'custom-field-empty';
+        $('selectedRecord').textContent = '未选择业务记录';
+        $('definitionArea').hidden = true;
+        $('valueArea').replaceChildren();
+        $('recordPagination').hidden = true;
+        const selected = Boolean($('modelSelect').value);
+        $('recordSearch').disabled = $('searchRecords').disabled = !selected;
+        $('recordList').textContent = selected ? '正在加载记录…' : '未选择业务模块';
+        if (!selected) return;
+        await Promise.all([loadRecords(), request(queryUrl('fields')).then(fields => {
+            if (sequence === workspaceRequest) renderDefinitions(fields);
+        })]);
+    }
+    $('modelSelect').addEventListener('change', () => loadWorkspace().catch(error => layer.msg(error.message)));
     $('searchRecords').addEventListener('click', () => { state.page = 1; loadRecords().catch(error => layer.msg(error.message)); });
     $('recordSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); state.page = 1; loadRecords().catch(error => layer.msg(error.message)); } });
     $('previousRecords').addEventListener('click', () => { if (state.page > 1) { state.page--; loadRecords().catch(error => layer.msg(error.message)); } });
     $('nextRecords').addEventListener('click', () => { if (state.page < state.pageCount) { state.page++; loadRecords().catch(error => layer.msg(error.message)); } });
-    $('recordList').addEventListener('click', event => { const button = event.target.closest('[data-record]'); if (!button) return; loadValues(button.dataset.record, button.textContent).then(loadRecords).catch(error => layer.msg(error.message)); });
+    $('recordList').addEventListener('click', event => {
+        const button = event.target.closest('[data-record]');
+        if (!button) return;
+        $('valueArea').replaceChildren();
+        loadValues(button.dataset.record, button.textContent).catch(error => layer.msg(error.message));
+    });
     if (canManageFields) $('addCustomField').addEventListener('click', () => showDrawer(false));
     $('closeCustomFieldDrawer').addEventListener('click', closeDrawer);
     $('cancelCustomField').addEventListener('click', closeDrawer);
     $('customFieldOverlay').addEventListener('click', closeDrawer);
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDrawer(); });
-    $('definitionForm').elements.field_type.addEventListener('change', event => { $('optionsGroup').hidden = event.target.value !== 'select'; });
+    for (const name of ['field_type', 'module']) {
+        $('definitionForm').elements[name].addEventListener('change', () => {
+            definitionError();
+            configureType().catch(error => definitionError(error.message));
+        });
+    }
+    async function refreshFields() {
+        if (state.selectedId) return loadValues(state.selectedId, state.selectedLabel);
+        const sequence = ++workspaceRequest;
+        const fields = await request(queryUrl('fields'));
+        if (sequence === workspaceRequest) renderDefinitions(fields);
+    }
     $('definitionRows').addEventListener('click', async event => {
         const edit = event.target.closest('[data-edit-field]');
         const remove = event.target.closest('[data-delete-field]');
         if (edit) showDrawer(Number(edit.dataset.editField));
         if (remove && confirm('删除字段会同时清除该模块所有记录中的此字段值，确定继续吗？')) {
-            try { await request(api, {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':csrf()}, body:JSON.stringify({action:'delete_definition',...Object.fromEntries(['app_label','model'].map((key,i)=>[key,model()[i]])),field_id:Number(remove.dataset.deleteField)})}); layer.msg('字段已删除'); await loadValues(state.selectedId,state.selectedLabel); }
+            try { await request(api, {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':csrf()}, body:JSON.stringify({action:'delete_definition',...Object.fromEntries(['app_label','model'].map((key,i)=>[key,model()[i]])),field_id:Number(remove.dataset.deleteField)})}); layer.msg('字段已删除'); await refreshFields(); }
             catch (error) { layer.msg(error.message); }
         }
     });
     $('definitionForm').addEventListener('submit', async event => {
         event.preventDefault();
+        if (savingDefinition) return;
+        const definition = event.currentTarget.elements;
         const formData = new FormData(event.currentTarget);
         const fieldId = formData.get('field_id');
-        const options = optionList(formData.get('options_text') || '');
-        const payload = {action:fieldId?'update_definition':'create_definition', app_label:model()[0], model:model()[1], field_id:fieldId || undefined,
-            name:formData.get('name'), key:formData.get('key'), field_type:formData.get('field_type'), options,
+        const module = definition.module.value;
+        const [app_label, model_name] = module.split('/');
+        const type = definition.field_type.value;
+        const [relationApp, relationModel] = definition.relation_module.value.split('/');
+        const configuration = type === 'relation' ? {app_label:relationApp, model:relationModel} :
+            type === 'formula' ? {left:definition.left.value, right:definition.right.value, operator:definition.operator.value} : {};
+        const options = type === 'select' ? optionList(formData.get('options_text') || '') : [];
+        const payload = {action:fieldId?'update_definition':'create_definition', app_label, model:model_name, field_id:fieldId || undefined,
+            name:formData.get('name'), key:formData.get('key'), field_type:type, options, configuration,
             sort_order:Number(formData.get('sort_order') || 0), is_required:formData.has('is_required'),
             is_list_display:formData.has('is_list_display'), is_active:formData.has('is_active')};
-        try { await request(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify(payload)}); closeDrawer(); layer.msg('字段已保存'); await loadValues(state.selectedId,state.selectedLabel); }
-        catch (error) { layer.msg(error.message); }
+        const submit = event.submitter;
+        savingDefinition = true;
+        if (submit) submit.disabled = true;
+        definitionError();
+        try {
+            await request(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify(payload)});
+        } catch (error) {
+            definitionError(error.message);
+            return;
+        } finally {
+            savingDefinition = false;
+            if (submit) submit.disabled = false;
+        }
+        closeDrawer();
+        layer.msg('字段已保存');
+        if ($('modelSelect').value === module) await refreshFields().catch(error => layer.msg(error.message));
+        else {
+            $('modelSelect').value = module;
+            await loadWorkspace().catch(error => layer.msg(error.message));
+        }
+    });
+    $('valueArea').addEventListener('click', async event => {
+        const button = event.target.closest('[data-relation-search]');
+        if (!button) return;
+        const [app_label, model] = button.dataset.relationSearch.split('/');
+        const select = button.parentElement.previousElementSibling;
+        const q = button.parentElement.querySelector('input').value.trim();
+        button.disabled = true;
+        try {
+            const data = await request(api + '?' + new URLSearchParams({action:'records', app_label, model, q}));
+            const selected = select.selectedOptions[0];
+            const options = [select.options[0]];
+            if (selected?.value) options.push(selected);
+            for (const item of data.items) {
+                if (item.id !== selected?.value) options.push(new Option(item.label + ' #' + item.id, item.id));
+            }
+            select.replaceChildren(...options);
+            if (selected?.value) select.value = selected.value;
+            else if (data.items.length === 1) select.value = data.items[0].id;
+            if (!data.items.length) layer.msg('没有可访问的匹配记录');
+            select.focus();
+        } catch (error) { layer.msg(error.message); }
+        finally { button.disabled = false; }
     });
     $('valueArea').addEventListener('submit', async event => {
         if (event.target.id !== 'recordValuesForm') return;
         event.preventDefault();
         const values = {};
         for (const [key,value] of new FormData(event.target)) values[key] = value;
+        for (const select of event.target.querySelectorAll('[data-unavailable]')) {
+            if (!select.value && select.dataset.unavailable) delete values[select.name];
+        }
         for (const field of state.fields.filter(field => field.is_active && field.field_type === 'boolean')) values[field.key] = event.target.elements[field.key].checked;
         const payload = {action:'save_values',app_label:model()[0],model:model()[1],object_id:state.selectedId,values};
         try { await request(api,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify(payload)}); layer.msg('字段值已保存'); await loadValues(state.selectedId,state.selectedLabel); }

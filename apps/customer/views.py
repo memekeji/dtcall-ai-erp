@@ -848,6 +848,10 @@ class CustomerListView(LoginRequiredMixin, ListView):
             is_list_display=True
         ).order_by('sort', 'id'))
         context['custom_fields'] = custom_fields
+        from apps.common.custom_fields import get_list_custom_field_data
+        extension_fields, _ = get_list_custom_field_data(self.request.user, Customer, [])
+        context['extension_columns'] = [{'field': f'extension_{field.key}', 'title': field.name}
+                                        for field in extension_fields]
         
         # 添加用户权限信息
         context['is_superuser'] = hasattr(self.request.user, 'is_superuser') and self.request.user.is_superuser
@@ -1010,6 +1014,8 @@ class CustomerListDataView(LoginRequiredMixin, View):
             
             # 构建用户ID到姓名的映射
             paginated_queryset = list(paginated_queryset)
+            from apps.common.custom_fields import get_list_custom_field_data
+            _, extension_values = get_list_custom_field_data(request.user, Customer, paginated_queryset)
             user_ids = {
                 item.belong_uid for item in paginated_queryset
                 if item.belong_uid and item.belong_uid > 0
@@ -1073,6 +1079,8 @@ class CustomerListDataView(LoginRequiredMixin, View):
                         cfv.value,
                     )
                 
+                item_data.update({f'extension_{key}': value
+                                  for key, value in extension_values.get(str(item.pk), {}).items()})
                 items.append(item_data)
 
             return JsonResponse({

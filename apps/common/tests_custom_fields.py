@@ -7,8 +7,8 @@ from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.common.custom_fields import (
-    add_custom_fields_to_form, get_list_custom_field_data, get_target, save_record_values,
-    scoped_queryset,
+    add_custom_fields_to_form, get_list_custom_field_data, get_record_values, get_target,
+    save_definition, save_record_values, scoped_queryset,
 )
 from apps.common.models import GenericCustomFieldDefinition, GenericCustomFieldRecord
 from apps.customer.forms import CustomerForm
@@ -205,6 +205,77 @@ class GenericCustomFieldTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '通用自定义字段')
+        self.assertNotContains(response, 'id="addCustomField" disabled')
+        self.assertContains(response, 'id="definitionModule"')
+
+    def test_definitions_can_be_created_and_listed_without_a_record(self):
+        from apps.common.views import custom_field_api
+
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='user', codename='manage_custom_fields',
+        ))
+        request = RequestFactory().post('/common/custom-fields/api/', {
+            'action': 'create_definition', 'app_label': 'customer', 'model': 'customer',
+            'name': '推荐客户', 'key': 'referrer', 'field_type': 'relation',
+            'configuration': {'app_label': 'customer', 'model': 'customer'}, 'is_list_display': True,
+        }, content_type='application/json')
+        request.user = self.user
+        self.assertEqual(custom_field_api(request).status_code, 200)
+        request = RequestFactory().get('/common/custom-fields/api/', {
+            'action': 'fields', 'app_label': 'customer', 'model': 'customer',
+        })
+        request.user = self.user
+        self.assertContains(custom_field_api(request), '"referrer"')
+
+    def test_relation_visibility_is_rechecked_and_target_cannot_be_reassigned(self):
+        from apps.common.views import _custom_field_data
+
+        model = {'app_label': 'customer', 'model': 'customer'}
+        payload = {'name': '推荐客户', 'key': 'referrer', 'field_type': 'relation',
+                   'configuration': model, 'is_list_display': True}
+        relation = save_definition(self.user, Customer, payload)
+        visible = Customer.objects.create(name='推荐客户A', belong_uid=self.user.pk)
+        submitted = {'renewal_date': '2027-01-15', 'referrer': visible.pk}
+        record = save_record_values(self.user, Customer, self.owned, submitted)
+        self.assertEqual(record.values['referrer'], str(visible.pk))
+        self.assertEqual(get_list_custom_field_data(self.user, Customer, [self.owned])[1][str(self.owned.pk)],
+                         {'referrer': '推荐客户A'})
+        with self.assertRaises(PermissionDenied):
+            save_record_values(self.user, Customer, self.owned, {'referrer': self.hidden.pk})
+        visible.belong_uid = self.other.pk
+        visible.save(update_fields=['belong_uid'])
+        self.assertNotIn('referrer', _custom_field_data(Customer, self.owned, self.user)['values'])
+        self.assertEqual(get_list_custom_field_data(self.user, Customer, [self.owned])[1][str(self.owned.pk)],
+                         {'referrer': ''})
+        with self.assertRaises(ValidationError):
+            save_definition(self.user, Customer, {**payload, 'field_type': 'text'}, field_id=relation.pk)
+
+    def test_formula_tracks_operand_changes_in_records_and_lists(self):
+        for key in ('quantity', 'unit_price'):
+            save_definition(self.user, Customer, {'name': key, 'key': key, 'field_type': 'number'})
+        settings = {'left': 'custom:quantity', 'operator': '*', 'right': 'custom:unit_price'}
+        payload = {'name': '总价', 'key': 'total', 'field_type': 'formula',
+                   'configuration': settings, 'is_required': True, 'is_list_display': True}
+        formula = save_definition(self.user, Customer, payload)
+        self.assertFalse(formula.is_required)
+        record = save_record_values(self.user, Customer, self.owned,
+                                    {'renewal_date': '2027-01-15', 'quantity': 3, 'unit_price': '1.25'})
+        self.assertNotIn('total', record.values)
+        self.assertEqual(get_record_values(Customer, self.owned)[1]['total'], '3.75')
+        save_record_values(self.user, Customer, self.owned, {'quantity': 4})
+        self.assertEqual(get_list_custom_field_data(self.user, Customer, [self.owned])[1][str(self.owned.pk)],
+                         {'total': '5'})
+        with self.assertRaises(ValidationError):
+            save_record_values(self.user, Customer, self.owned, {'total': 100})
+        with self.assertRaises(ValidationError):
+            save_definition(self.user, Customer, {
+                **payload, 'configuration': {**settings, 'left': 'custom:total'},
+            }, field_id=formula.pk)
+        save_definition(self.user, Customer, {
+            **payload, 'configuration': {**settings, 'operator': '/'},
+        }, field_id=formula.pk)
+        save_record_values(self.user, Customer, self.owned, {'unit_price': 0})
+        self.assertEqual(get_record_values(Customer, self.owned)[1]['total'], '')
 
     def test_regular_editor_cannot_change_field_definitions(self):
         from django.test import RequestFactory
@@ -232,4 +303,19 @@ class GenericCustomFieldTests(TestCase):
             self.assertEqual(fields[0].key, 'renewal_date')
             self.assertEqual(len(values), len(objects))
             query_counts.append(len(captured.captured_queries))
-        self.assertEqual(query_counts, [2, 2])
+        self.assertEqual(query_counts, [3, 3])
+
+    def test_generic_list_column_matches_its_payload_key_and_scope(self):
+        from apps.common.views_utils import generic_list_view
+        import json
+
+        self.definition.is_list_display = True
+        self.definition.save(update_fields=['is_list_display'])
+        save_record_values(self.user, Customer, self.owned, {'renewal_date': '2027-01-15'})
+        request = RequestFactory().get('/list/', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        request.user = self.user
+        data = json.loads(generic_list_view(request, Customer, 'common/_base_list.html').content)
+        key = data['custom_fields'][0]['key']
+        rows = {row['id']: row for row in data['data']}
+        self.assertEqual(rows[self.owned.pk][key], '2027-01-15')
+        self.assertNotIn(key, rows[self.hidden.pk])

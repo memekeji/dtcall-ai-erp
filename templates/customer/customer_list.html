@@ -568,6 +568,7 @@
     <script src="/static/js/common.js"></script>
     <script src="/static/js/business-agents.js" defer></script>
     {% csrf_token %}
+    {{ extension_columns|json_script:"customerExtensionColumns" }}
     <script>
     //<![CDATA[
         // 添加layui存在性检查
@@ -638,7 +639,7 @@
             });
 
             function isColumnVisible(column) {
-                if (!column || !column.field) return true;
+                if (!column || !column.field || column.extension) return true;
                 return !!visibleColumnKeyMap[column.field];
             }
 
@@ -738,6 +739,14 @@
                 });
             {% endif %}
             
+            var extensionColumns = JSON.parse(document.getElementById('customerExtensionColumns').textContent) || [];
+            extensionColumns.forEach(function(column) {
+                baseColumns.push({
+                    field: column.field, title: escapeHtml(column.title), minWidth: 140, extension: true,
+                    templet: function(row) { return escapeHtml(row[column.field] ?? ''); }
+                });
+            });
+
             var actionColumn = {
                 title: '操作',
                 width: 300,
