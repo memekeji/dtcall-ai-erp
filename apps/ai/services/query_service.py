@@ -5713,9 +5713,11 @@ class QueryService:
 
     def handle_procedureset_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_record_scope
         from apps.production.models import ProcedureSet
 
-        queryset = self._apply_active_status_filter(ProcedureSet.objects.all(), entities, 'status')
+        queryset = self._apply_active_status_filter(
+            production_record_scope(user, ProcedureSet), entities, 'status')
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5725,9 +5727,11 @@ class QueryService:
 
     def handle_procedureset_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_record_scope
         from apps.production.models import ProcedureSet
 
-        queryset = self._apply_active_status_filter(ProcedureSet.objects.all(), entities, 'status')
+        queryset = self._apply_active_status_filter(
+            production_record_scope(user, ProcedureSet), entities, 'status')
         items = [{
             'id': item.id,
             'name': item.name,
@@ -5745,9 +5749,11 @@ class QueryService:
 
     def handle_bom_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_bom_scope
         from apps.production.models import BOM
 
-        queryset = self._apply_active_status_filter(BOM.objects.all(), entities, 'status')
+        queryset = self._apply_active_status_filter(
+            production_bom_scope(user), entities, 'status')
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5757,10 +5763,11 @@ class QueryService:
 
     def handle_bom_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_bom_scope
         from apps.production.models import BOM
 
         queryset = self._apply_active_status_filter(
-            BOM.objects.select_related('product', 'creator').all(),
+            production_bom_scope(user).select_related('product', 'creator'),
             entities,
             'status',
         )
